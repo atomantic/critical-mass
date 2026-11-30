@@ -1,0 +1,1 @@
+- Bound Gemini L2 frame and order-book growth, reconnecting from a fresh snapshot if a market-data stream exceeds either limit.

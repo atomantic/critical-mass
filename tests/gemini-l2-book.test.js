@@ -24,6 +24,11 @@ after(restoreWebSocket);
 
 const { createGeminiWebSocketFeed } = require('../src/adapters/gemini/websocket');
 
+// Mirror the private feed budgets so these public-interface regression tests
+// exercise the exact accepted boundary and the first rejected value.
+const MAX_L2_LEVELS_PER_SIDE = 5000;
+const MAX_L2_CHANGES_PER_FRAME = MAX_L2_LEVELS_PER_SIDE * 2;
+
 /**
  * Create + open a feed, returning the socket and a getter for the latest
  * ticker. Mock timers are enabled so the heartbeat interval never fires real
@@ -172,5 +177,62 @@ describe('Gemini L2 best bid/ask book (issue #144)', () => {
     assert.equal(ticker().bid, 50, 'stale pre-reconnect levels must not survive');
     assert.equal(ticker().ask, 51);
     assert.ok(ticker().bid < ticker().ask, 'book must not be crossed after reconnect');
+  });
+});
+
+describe('Gemini L2 resource bounds', () => {
+  it('reconnects without emitting when one frame exceeds the change budget', (t) => {
+    const { feed, sock, ticker, tickers } = openFeed(t);
+
+    l2(sock, [['buy', '100', '1'], ['sell', '101', '1']]);
+    const emittedBefore = tickers().length;
+    const oversized = Array.from(
+      { length: MAX_L2_CHANGES_PER_FRAME + 1 },
+      (_, index) => ['buy', String(200 + index), '1']
+    );
+    l2(sock, oversized);
+
+    assert.equal(sock.closeCalls.length, 1, 'oversized frame must terminate the socket');
+    assert.equal(tickers().length, emittedBefore, 'rejected frame must not emit a ticker');
+
+    t.mock.timers.tick(1000);
+    const replacement = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    replacement.open();
+    l2(replacement, [['buy', '49', '1'], ['sell', '51', '1']]);
+    assert.equal(ticker().bid, 49, 'replacement connection accepts a fresh ordinary snapshot');
+    assert.equal(ticker().ask, 51);
+    feed.disconnect();
+  });
+
+  it('accepts bounded replacement but reconnects before retaining an extra level', (t) => {
+    const { feed, sock, ticker, tickers } = openFeed(t);
+    const bidsAtLimit = Array.from(
+      { length: MAX_L2_LEVELS_PER_SIDE },
+      (_, index) => ['buy', String(index + 1), '1']
+    );
+
+    l2(sock, bidsAtLimit);
+    assert.equal(sock.closeCalls.length, 0, 'the configured retained-level boundary is accepted');
+
+    // Add-before-delete order is legitimate because the frame's final state
+    // remains at the bound. The implementation stages and applies removals first.
+    l2(sock, [['buy', '5001', '1'], ['buy', '1', '0']]);
+    l2(sock, [['sell', '6000', '1']]);
+    assert.equal(sock.closeCalls.length, 0, 'same-frame replacement remains connected');
+    assert.equal(ticker().bid, 5001);
+    assert.equal(ticker().ask, 6000);
+
+    const emittedBefore = tickers().length;
+    l2(sock, [['buy', '5002', '1']]);
+    assert.equal(sock.closeCalls.length, 1, 'one extra retained level must terminate the socket');
+    assert.equal(tickers().length, emittedBefore, 'over-limit state must not reach ticker consumers');
+
+    t.mock.timers.tick(1000);
+    const replacement = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    replacement.open();
+    l2(replacement, [['buy', '99', '1'], ['sell', '101', '1']]);
+    assert.equal(ticker().bid, 99, 'reconnect rebuilds from the fresh bounded snapshot');
+    assert.equal(ticker().ask, 101);
+    feed.disconnect();
   });
 });

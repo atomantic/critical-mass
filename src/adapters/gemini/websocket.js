@@ -19,6 +19,46 @@ const { safeJsonParse } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 
 const GEMINI_WS_URL = 'wss://api.gemini.com/v2/marketdata';
+// This subscription does not configure a server-side depth. Bound the effective
+// local depth instead, and allow one snapshot frame to populate both sides up
+// to that depth. A violation reconnects so the next session rebuilds from a
+// fresh snapshot rather than continuing with an incomplete book.
+const MAX_L2_LEVELS_PER_SIDE = 5000;
+const MAX_L2_CHANGES_PER_FRAME = MAX_L2_LEVELS_PER_SIDE * 2;
+
+class GeminiL2LimitError extends Error {}
+
+/**
+ * Determine the retained level count after a staged frame without mutating the
+ * live book. Repeated updates to one price collapse to their final frame value.
+ * @param {Map<number, number>} levels
+ * @param {Map<number, number>} staged
+ * @returns {number}
+ */
+const projectedLevelCount = (levels, staged) => {
+  let count = levels.size;
+  for (const [price, qty] of staged) {
+    const exists = levels.has(price);
+    if (qty > 0 && !exists) count++;
+    else if (!(qty > 0) && exists) count--;
+  }
+  return count;
+};
+
+/**
+ * Apply removals before additions so a same-frame replacement does not exceed
+ * the validated retained-level budget even transiently.
+ * @param {Map<number, number>} levels
+ * @param {Map<number, number>} staged
+ */
+const applyLevelChanges = (levels, staged) => {
+  for (const [price, qty] of staged) {
+    if (!(qty > 0)) levels.delete(price);
+  }
+  for (const [price, qty] of staged) {
+    if (qty > 0) levels.set(price, qty);
+  }
+};
 
 /**
  * Safely parse JSON, returning null on failure
@@ -92,7 +132,10 @@ const createGeminiWebSocketFeed = (exchange, config) => {
         handleTradeMessage(message);
       }
     } catch (error) {
-      throw tagFrameError(error, type);
+      // Resource-limit violations leave this session's book intentionally
+      // unusable. Reconnect and rebuild; ordinary malformed/callback failures
+      // retain the existing market-data behavior of dropping only the frame.
+      throw tagFrameError(error, type, error instanceof GeminiL2LimitError);
     }
     // Subscription acks and other types are silently ignored
   };
@@ -140,19 +183,39 @@ const createGeminiWebSocketFeed = (exchange, config) => {
    */
   const handleL2Updates = (message) => {
     const changes = Array.isArray(message.changes) ? message.changes : [];
+    if (changes.length > MAX_L2_CHANGES_PER_FRAME) {
+      throw new GeminiL2LimitError(
+        `Gemini L2 frame has ${changes.length} changes; limit is ${MAX_L2_CHANGES_PER_FRAME}`
+      );
+    }
 
+    /** @type {Map<number, number>} */
+    const stagedBids = new Map();
+    /** @type {Map<number, number>} */
+    const stagedAsks = new Map();
     for (const change of changes) {
       if (!Array.isArray(change)) continue;
       const [side, price, qty] = change;
       const p = parseFloat(price);
       const q = parseFloat(qty);
       if (!(p > 0)) continue;
-      const levels = side === 'buy' ? bidLevels : side === 'sell' ? askLevels : null;
-      if (!levels) continue;
+      const staged = side === 'buy' ? stagedBids : side === 'sell' ? stagedAsks : null;
+      if (!staged) continue;
       // qty>0 sets/updates the level; qty=0 removes it (Gemini deletion).
-      if (q > 0) levels.set(p, q);
-      else levels.delete(p);
+      staged.set(p, q);
     }
+
+    const projectedBids = projectedLevelCount(bidLevels, stagedBids);
+    const projectedAsks = projectedLevelCount(askLevels, stagedAsks);
+    if (projectedBids > MAX_L2_LEVELS_PER_SIDE || projectedAsks > MAX_L2_LEVELS_PER_SIDE) {
+      throw new GeminiL2LimitError(
+        `Gemini L2 book would retain ${projectedBids} bids and ${projectedAsks} asks; `
+        + `limit is ${MAX_L2_LEVELS_PER_SIDE} per side`
+      );
+    }
+
+    applyLevelChanges(bidLevels, stagedBids);
+    applyLevelChanges(askLevels, stagedAsks);
 
     // Recompute the best from the live book: highest remaining bid, lowest
     // remaining ask. A removal at the prior best now drops the best to the
