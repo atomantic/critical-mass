@@ -11,6 +11,7 @@ const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-va
 const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+const { MAX_EXCHANGE_RESPONSE_BYTES, readBoundedJson, readBoundedText } = require('../../bounded-response');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -152,8 +153,15 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
             headers,
             signal,
           });
-          // Preserve big integers as strings using regex before JSON parse
-          return { response: res, rawText: await res.text() };
+          // Preserve big integers as strings using regex before JSON parse.
+          return {
+            response: res,
+            rawText: await readBoundedText(res, {
+              maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+              label: `Gemini ${endpoint} response`,
+              signal,
+            }),
+          };
         }));
       } catch (err) {
         // Network errors are NOT retried: the request may have reached the
@@ -228,7 +236,11 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         if (!response.ok) {
           throw new Error(`Gemini API ${response.status}: ${response.statusText}`);
         }
-        return response.json();
+        return readBoundedJson(response, {
+          maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+          label: `Gemini ${endpoint} response`,
+          signal,
+        });
       });
     } catch (err) {
       if (err.status || err.message?.startsWith('Gemini API')) throw err;

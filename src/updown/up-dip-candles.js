@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
+const { MAX_EXCHANGE_RESPONSE_BYTES, readBoundedJson } = require('../bounded-response');
 
 const MINUTE_MS = 60_000;
 /** timeframe -> [bucket ms, bars kept, Crypto.com name] */
@@ -50,8 +51,13 @@ const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/
 
 /** Crypto.com BTC_USD candles, oldest first; empty on any failure. */
 const fetchBtcUsd = async (tf, count) => {
-  const res = await fetch(`${CANDLE_URL}&timeframe=${TIMEFRAMES[tf][2]}&count=${Math.min(count, MAX_FETCH)}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
-  const data = res.ok ? (await res.json())?.result?.data : null;
+  const signal = AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS);
+  const res = await fetch(`${CANDLE_URL}&timeframe=${TIMEFRAMES[tf][2]}&count=${Math.min(count, MAX_FETCH)}`, { signal });
+  const data = res.ok ? (await readBoundedJson(res, {
+    maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+    label: 'Crypto.com candle response',
+    signal,
+  }))?.result?.data : null;
   if (!Array.isArray(data)) return [];
   return data
     .map((c) => ({ timestamp: c.t, open: parseFloat(c.o), high: parseFloat(c.h), low: parseFloat(c.l), close: parseFloat(c.c), volume: parseFloat(c.v) }))
@@ -62,8 +68,13 @@ const fetchBtcUsd = async (tf, count) => {
 /** Coinbase BTC-USD 1m extremes for minutes from..to inclusive; empty on any failure. */
 const fetchCoinbaseMinutes = async (from, to) => {
   const start = Math.max(from, to - (MAX_FETCH - 1) * MINUTE_MS);
-  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${MAX_FETCH}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
-  const data = res.ok ? (await res.json())?.candles : null;
+  const signal = AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS);
+  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${MAX_FETCH}`, { signal });
+  const data = res.ok ? (await readBoundedJson(res, {
+    maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+    label: 'Coinbase candle response',
+    signal,
+  }))?.candles : null;
   if (!Array.isArray(data)) return [];
   return data
     .map((c) => ({ timestamp: Number(c.start) * 1000, low: parseFloat(c.low), high: parseFloat(c.high) }))

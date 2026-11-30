@@ -11,6 +11,7 @@ const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-va
 const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+const { MAX_EXCHANGE_RESPONSE_BYTES, readBoundedText } = require('../../bounded-response');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -129,7 +130,14 @@ const createCryptocomAdapter = (keysPath = null) => {
           body: JSON.stringify(body),
           signal,
         });
-        return { response: res, rawText: await res.text() };
+        return {
+          response: res,
+          rawText: await readBoundedText(res, {
+            maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+            label: `Crypto.com ${method} response`,
+            signal,
+          }),
+        };
       }));
     } catch (err) {
       // Placement must not degrade to a plain network error: the request may
@@ -219,7 +227,14 @@ const createCryptocomAdapter = (keysPath = null) => {
           headers: { 'Content-Type': 'application/json' },
           signal,
         });
-        return { response: res, rawText: await res.text() };
+        return {
+          response: res,
+          rawText: await readBoundedText(res, {
+            maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+            label: `Crypto.com ${method} response`,
+            signal,
+          }),
+        };
       }));
     } catch (err) {
       throw createPublicNetworkError('Crypto.com', method, err);

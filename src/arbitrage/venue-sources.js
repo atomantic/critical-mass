@@ -9,6 +9,7 @@
  */
 
 const { withAbortTimeout } = require('../adapters/http');
+const { MAX_EXCHANGE_RESPONSE_BYTES, readBoundedJson } = require('../bounded-response');
 const { normalizeLevels } = require('./book-math');
 
 /** @typedef {import('./book-math').Market} Market */
@@ -29,7 +30,11 @@ const defaultFetchJson = (url) => withAbortTimeout(async (signal) => {
     error.status = res.status;
     throw error;
   }
-  return res.json();
+  return readBoundedJson(res, {
+    maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+    label: `${new URL(url).host} market-data response`,
+    signal,
+  });
 }, { timeoutMs: FETCH_TIMEOUT_MS });
 
 /** Kraken's legacy asset codes. */

@@ -8,6 +8,11 @@ const { incrementToDecimals, floorToIncrement, finiteFloat, sleep: defaultSleep 
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation');
+const {
+  MAX_EXCHANGE_RESPONSE_BYTES,
+  isResponseTooLargeError,
+  readBoundedJson,
+} = require('../../bounded-response');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -239,7 +244,14 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
               controller.abort();
               return HTTP_RETRY; // withAbortTimeout's finally clears the deadline timer
             }
-            const errData = await response.json().catch(() => ({}));
+            const errData = await readBoundedJson(response, {
+              maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+              label: `Coinbase ${method} ${apiPath.split('?')[0]} response`,
+              signal,
+            }).catch((error) => {
+              if (isResponseTooLargeError(error)) throw error;
+              return {};
+            });
             const message = errData.message || errData.error_details || response.statusText;
             const errorData = errData.error || '';
             const cleanError = new Error(`Coinbase API ${response.status}: ${message}${errorData ? ` (${errorData})` : ''}`);
@@ -256,7 +268,11 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
           if (method === 'POST' && isOrderPlacementEndpoint(apiPath)) {
             let acknowledgement;
             try {
-              acknowledgement = await response.json();
+              acknowledgement = await readBoundedJson(response, {
+                maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+                label: `Coinbase ${method} ${apiPath.split('?')[0]} response`,
+                signal,
+              });
             } catch (err) {
               throw createAmbiguousPlacementError('Coinbase', `${method} ${apiPath.split('?')[0]}`, data?.client_order_id, `undecodable response: ${err.message}`);
             }
@@ -271,7 +287,11 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
             }
             return acknowledgement;
           }
-          return await response.json();
+          return await readBoundedJson(response, {
+            maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+            label: `Coinbase ${method} ${apiPath.split('?')[0]} response`,
+            signal,
+          });
         });
         if (outcome === HTTP_RETRY) continue;
         return outcome;

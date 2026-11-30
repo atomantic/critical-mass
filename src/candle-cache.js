@@ -9,6 +9,7 @@
 const { createCandleAggregator } = require('./candle-aggregator');
 const { createContextLogger } = require('./logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('./timing-constants');
+const { MAX_EXCHANGE_RESPONSE_BYTES, readBoundedJson } = require('./bounded-response');
 
 /**
  * Context logger for the shared candle cache. `exchange` is supplied per call
@@ -70,7 +71,11 @@ const fetchCoinbaseCandles = async (tf, hours, granularity) => {
     let res, raw;
     try {
       res = await fetch(url, { signal: controller.signal });
-      raw = await res.json().catch(() => null);
+      raw = await readBoundedJson(res, {
+        maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+        label: 'Coinbase candle response',
+        signal: controller.signal,
+      }).catch(() => null);
     } catch {
       res = null;
       raw = null;
@@ -117,7 +122,11 @@ const fetchCryptocomCandles = async (tf, hours, cryptocomTf) => {
   let res, json;
   try {
     res = await fetch(url, { signal: controller.signal });
-    json = await res.json().catch(() => null);
+    json = await readBoundedJson(res, {
+      maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+      label: 'Crypto.com candle response',
+      signal: controller.signal,
+    }).catch(() => null);
   } catch {
     res = null;
     json = null;
@@ -149,7 +158,11 @@ const fetchGeminiCandles = async (tf, hours, geminiTf) => {
   let res, raw;
   try {
     res = await fetch(url, { signal: controller.signal });
-    raw = await res.json().catch(() => null);
+    raw = await readBoundedJson(res, {
+      maxBytes: MAX_EXCHANGE_RESPONSE_BYTES,
+      label: 'Gemini candle response',
+      signal: controller.signal,
+    }).catch(() => null);
   } catch {
     res = null;
     raw = null;

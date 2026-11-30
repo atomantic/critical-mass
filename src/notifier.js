@@ -11,6 +11,11 @@ const { getNotificationConfig, getConfiguredFunds, getFundConfig, getBaseCurrenc
 const { loadFundRegimeState } = require('./regime-state-store');
 const { createContextLogger } = require('./logger');
 const { NOTIFIER_REQUEST_TIMEOUT_MS } = require('./timing-constants');
+const {
+  MAX_TELEGRAM_RESPONSE_BYTES,
+  isResponseTooLargeError,
+  readBoundedJson,
+} = require('./bounded-response');
 
 /**
  * Module-level context logger. The notifier is exchange-agnostic (it fans out
@@ -30,6 +35,16 @@ const TELEGRAM_RETRY_MAX_DELAY_MS = 30_000;
 // The gateway gives the whole shutdown 30s (SHUTDOWN_TIMEOUT_MS) and awaits
 // stop() first, so the notifier's drain must finish well inside that.
 const STOP_DRAIN_DEADLINE_MS = 10_000;
+
+/** Preserve Telegram's malformed-JSON fallback, but never hide an oversized body. */
+const readTelegramResponse = (response, signal) => readBoundedJson(response, {
+  maxBytes: MAX_TELEGRAM_RESPONSE_BYTES,
+  label: 'Telegram API response',
+  signal,
+}).catch((error) => {
+  if (isResponseTooLargeError(error)) throw error;
+  return {};
+});
 
 const defaultSleep = (ms) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
@@ -312,7 +327,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
         }),
         signal: controller.signal,
       });
-      const data = await resp.json().catch(() => ({}));
+      const data = await readTelegramResponse(resp, controller.signal);
       clearTimeout(timeout);
       if (resp.ok) return { ok: true };
       const desc = data.description || resp.statusText;
@@ -725,7 +740,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
         }),
         signal: controller.signal,
       });
-      const data = await resp.json().catch(() => ({}));
+      const data = await readTelegramResponse(resp, controller.signal);
       clearTimeout(timeout);
       if (!resp.ok) {
         return { success: false, error: data.description || resp.statusText };
