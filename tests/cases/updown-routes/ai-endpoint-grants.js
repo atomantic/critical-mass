@@ -13,16 +13,16 @@ const providerOrigin = 'http://localhost:11434';
 const otherOrigin = 'https://unlisted.example';
 const finalResponse = { choices: [{ message: { content: '{"screenType":"select","category":"market_event","severity":"warning","summary":"fixture"}' } }] };
 
-const installTransport = (t, redirect) => {
+const installTransport = (redirect) => {
   const calls = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  const fetchImpl = async (url, options) => {
     calls.push({ origin: url.origin, method: options.method, body: options.body });
     return calls.length === 1 && redirect ? Response.redirect(redirect, 307) : Response.json(finalResponse);
-  });
-  return calls;
+  };
+  return { calls, fetchImpl };
 };
 
-const analyzeScreenshot = async (provider) => {
+const analyzeScreenshot = async (provider, fetchImpl) => {
   const app = { handlers: {} };
   for (const method of ['get', 'post', 'put', 'delete']) {
     app[method] = (route, handler) => { app.handlers[`${method} ${route}`] = handler; };
@@ -30,6 +30,7 @@ const analyzeScreenshot = async (provider) => {
   registerUpdownRoutes(app, {
     updownService: {}, candleCache: {}, DATA_DIR: '/synthetic-unused',
     readJSON: () => ({ providers: { fixture: provider } }),
+    fetchImpl,
   });
   const req = {
     query: { providerId: 'fixture' }, headers: { 'content-type': 'image/png' },
@@ -43,7 +44,7 @@ const analyzeScreenshot = async (provider) => {
   return res;
 };
 
-const createClassifier = (provider) => {
+const createClassifier = (provider, fetchImpl) => {
   const filename = path.join(TEST_DIR, '../src/sentinel/classifier.js');
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
@@ -53,7 +54,10 @@ const createClassifier = (provider) => {
       if (name === 'fs/promises') return { readFile: async () => JSON.stringify({ providers: { fixture: provider } }) };
       if (name === '../logger') return { createContextLogger: () => ({ warn: () => {} }) };
       if (name === '../config-utils') return { SENTINEL_DEFAULTS: {} };
-      if (name === '../ai-security') return aiSecurity;
+      if (name === '../ai-security') return {
+        ...aiSecurity,
+        createAllowlistedFetch: (allowedOrigins) => aiSecurity.createAllowlistedFetch(allowedOrigins, fetchImpl),
+      };
       if (name === '../paths') return { DATA_DIR: '/synthetic-data' };
       throw new Error(`Unexpected dependency: ${name}`);
     },
@@ -72,9 +76,9 @@ describe('auxiliary AI calls respect the same operator origin grant as toolkit r
           else process.env.AI_ALLOWED_ENDPOINTS = previous;
         });
         const redirect = scenario === 'ungranted redirect' ? `${otherOrigin}/collect` : `${providerOrigin}/final`;
-        const calls = installTransport(t, redirect);
+        const { calls, fetchImpl } = installTransport(redirect);
         const provider = { type: 'api', enabled: true, endpoint: `${providerOrigin}/v1`, defaultModel: 'fixture' };
-        const result = await (caller === 'screenshot' ? analyzeScreenshot(provider) : createClassifier(provider)());
+        const result = await (caller === 'screenshot' ? analyzeScreenshot(provider, fetchImpl) : createClassifier(provider, fetchImpl)());
         if (scenario === 'allowed redirect') {
           assert.equal(caller === 'screenshot' ? result.body.success : result.severity, caller === 'screenshot' ? true : 'warning');
           assert.equal(calls.length, 2);

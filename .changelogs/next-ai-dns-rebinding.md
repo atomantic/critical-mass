@@ -1,0 +1,1 @@
+- Validate and pin every allowlisted AI provider connection address while preserving explicit localhost and private-IP providers.

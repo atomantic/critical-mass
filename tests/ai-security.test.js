@@ -1,8 +1,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const dns = require('node:dns');
 const http = require('http');
 
-const { MAX_RESPONSE_BYTES, REDACTED, createAllowlistedFetch, redactSecrets, restoreRedactedValues, validateProvider } = require('../src/ai-security');
+const { AiEndpointError, MAX_RESPONSE_BYTES, REDACTED, createAllowlistedFetch, redactSecrets, restoreRedactedValues, validateProvider } = require('../src/ai-security');
 
 const listen = async (handler) => {
   const server = http.createServer(handler);
@@ -45,6 +46,33 @@ describe('AI provider security policy', () => {
     const guarded = createAllowlistedFetch(allowed, async () => { calls += 1; return new Response('unexpected'); });
     await assert.rejects(guarded('https://metadata.invalid/v1/models'), /origin is not allowlisted/);
     assert.equal(calls, 0);
+  });
+
+  it('blocks an allowlisted hostname that resolves to a private address at connect time', async (t) => {
+    let lookups = 0;
+    t.mock.method(dns, 'lookup', (hostname, options, callback) => {
+      if (typeof options === 'function') { callback = options; options = {}; }
+      lookups++;
+      assert.equal(hostname, 'provider.example');
+      const addresses = [{ address: '169.254.169.254', family: 4 }];
+      if (options.all) callback(null, addresses);
+      else callback(null, addresses[0].address, addresses[0].family);
+    });
+    const guarded = createAllowlistedFetch(new Set(['http://provider.example']));
+    await assert.rejects(guarded('http://provider.example/v1/models'), (error) => {
+      assert.ok(error instanceof AiEndpointError);
+      assert.match(error.message, /Blocked private\/reserved IPv4 address/);
+      return true;
+    });
+    assert.equal(lookups, 1);
+  });
+
+  it('keeps an explicitly allowlisted localhost provider reachable', async (t) => {
+    const provider = await listen((_req, res) => res.end('local model'));
+    t.after(provider.close);
+    const origin = provider.origin.replace('127.0.0.1', 'localhost');
+    const guarded = createAllowlistedFetch(new Set([origin]));
+    assert.equal(await (await guarded(`${origin}/v1/models`)).text(), 'local model');
   });
 
   it('blocks a redirect from an allowed provider to an unapproved origin', async (t) => {

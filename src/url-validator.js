@@ -290,9 +290,10 @@ async function validateEndpointUrl(url, { signal, dnsTimeoutMs = 15000 } = {}) {
  * address here closes that gap — the address that gets checked is the
  * address that gets connected to.
  *
+ * @param {{ allowBlockedAddress?: (hostname: string, address: string, family: number) => boolean }} [policy]
  * @returns {(hostname: string, options: object, callback: Function) => void}
  */
-function createSafeLookup() {
+function createSafeLookup({ allowBlockedAddress = () => false } = {}) {
   return (hostname, options, callback) => {
     if (typeof options === 'function') {
       callback = options;
@@ -305,11 +306,17 @@ function createSafeLookup() {
       // try any of them, including a private fallback after a public address.
       const addresses = Array.isArray(address) ? address : [{ address, family }];
       for (const resolved of addresses) {
-        if (resolved.family === 4 && isBlockedIPv4(resolved.address)) {
-          return callback(new Error(`Blocked private/reserved IPv4 address for ${hostname}: ${resolved.address}`));
+        if (resolved.family === 4 && isBlockedIPv4(resolved.address)
+          && !allowBlockedAddress(hostname, resolved.address, resolved.family)) {
+          return callback(Object.assign(new Error(`Blocked private/reserved IPv4 address for ${hostname}: ${resolved.address}`), {
+            code: 'ERR_BLOCKED_ADDRESS',
+          }));
         }
-        if (resolved.family === 6 && isBlockedIPv6(resolved.address)) {
-          return callback(new Error(`Blocked private/reserved IPv6 address for ${hostname}: ${resolved.address}`));
+        if (resolved.family === 6 && isBlockedIPv6(resolved.address)
+          && !allowBlockedAddress(hostname, resolved.address, resolved.family)) {
+          return callback(Object.assign(new Error(`Blocked private/reserved IPv6 address for ${hostname}: ${resolved.address}`), {
+            code: 'ERR_BLOCKED_ADDRESS',
+          }));
         }
       }
       callback(null, address, family);
