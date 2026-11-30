@@ -15,7 +15,7 @@ const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
 const { spawnSync } = require('child_process');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
-const { STAGE_PREFIX, ORIGINALS_PREFIX, JOURNAL_FILENAME, OWNER_PREFIX } = require('./restore-apply');
+const { isRestoreInternalPath } = require('./restore-apply');
 const { LOCK_FILENAME: LEGACY_MIGRATION_LOCK } = require('./legacy-namespace-migration');
 const { legacyRootArtifactTarget } = require('./migration');
 const { PER_FUND_FILES } = require('./fund-paths');
@@ -39,14 +39,14 @@ const { archivedDcaImportRefusal, dcaImportJournalPaths } = require('./fund-stat
 const PROTECTED_ARCHIVE_NAMES = new Set([
   ...PER_FUND_FILES, ...ROOT_CREDENTIAL_FILES,
   MANIFEST_FILENAME, FUND_STATE_MANIFEST_FILENAME, BASE_SNAPSHOT_FILENAME,
-  CONFIG_LOCK_DIR, JOURNAL_FILENAME, DCA_IMPORT_JOURNAL_FILENAME,
+  CONFIG_LOCK_DIR, DCA_IMPORT_JOURNAL_FILENAME,
   LEGACY_MIGRATION_LOCK, 'config.json', 'updown-state.json', 'backups',
   '.maintenance-lock',
 ].map((name) => name.normalize('NFC').toLowerCase()));
 const PROTECTED_ARCHIVE_PREFIXES = [
   ...ROOT_CREDENTIAL_FILES.map((name) => `${name}.`),
   'placement-intents.json.lock', LEGACY_MIGRATION_LOCK,
-  STAGE_PREFIX, ORIGINALS_PREFIX, OWNER_PREFIX, `${BASE_SNAPSHOT_FILENAME}.`,
+  `${BASE_SNAPSHOT_FILENAME}.`,
 ].map((name) => name.normalize('NFC').toLowerCase());
 
 /**
@@ -82,14 +82,15 @@ const parseArchivePaths = (records) => {
       if (directory) continue;
       return refuse(`unsafe member ${JSON.stringify(name)}`);
     }
+    const canonical = segments.join('/');
+    if (isRestoreInternalPath(canonical)) return refuse(`restore-internal member ${JSON.stringify(name)}`);
     for (const segment of segments) {
       const folded = segment.normalize('NFC').toLowerCase();
       const protectedName = PROTECTED_ARCHIVE_NAMES.has(folded)
-        || folded.endsWith('-keys.json') || folded.endsWith('.restore-tmp')
+        || folded.endsWith('-keys.json')
         || PROTECTED_ARCHIVE_PREFIXES.some((prefix) => folded.startsWith(prefix));
       if (protectedName && segment !== folded) return refuse(`ambiguous protected name ${JSON.stringify(name)}`);
     }
-    const canonical = segments.join('/');
     for (let i = 1; i <= segments.length; i++) {
       const prefix = segments.slice(0, i).join('/');
       const key = prefix.normalize('NFC').toLowerCase();

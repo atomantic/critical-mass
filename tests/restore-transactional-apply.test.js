@@ -39,6 +39,10 @@ const { createBackup, restoreBackup } = require('../src/backup-service');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
+const CRASHED_RESTORE_ID = '1700000000000-1234';
+const COMMITTED_RESTORE_ID = '1700000000001-1234';
+const TORN_RESTORE_ID = '1700000000002-1234';
+const OWNED_RESTORE_ID = '1700000000003-1234';
 
 /** The real implementation, captured before any test swaps it out. */
 const realRenameSync = fs.renameSync;
@@ -202,13 +206,18 @@ const waitForBarrier = async (name) => {
 const releaseBarrier = (name) => write(path.join(root, `${name}.go`), '');
 
 const seedInterruptedJournal = () => {
-  write(path.join(dataDir, '.restore-originals-crashed', 'alpha.json'), 'original generation');
+  const originalsDir = `.restore-originals-${CRASHED_RESTORE_ID}`;
+  write(path.join(dataDir, originalsDir, 'alpha.json'), 'original generation');
   write(path.join(dataDir, 'alpha.json'), 'interrupted generation');
   write(path.join(dataDir, 'created.json'), 'interrupted creation');
   write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({
-    journalVersion: JOURNAL_VERSION, restoreId: 'crashed', status: STATUS.APPLYING,
-    filename: 'crashed.zip', originalsDir: '.restore-originals-crashed',
-    entries: [{ dest: 'alpha.json', existed: true }, { dest: 'created.json', existed: false }],
+    journalVersion: JOURNAL_VERSION, restoreId: CRASHED_RESTORE_ID, status: STATUS.APPLYING,
+    filename: 'crashed.zip', originalsDir, stageDir: path.basename(stageDir),
+    entries: [
+      { dest: 'alpha.json', existed: true, operation: 'replace' },
+      { dest: 'created.json', existed: false, operation: 'replace' },
+    ],
+    createdDirs: [],
   }));
 };
 
@@ -478,11 +487,28 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(read(path.join(dataDir, 'alpha.json')), 'interrupted generation');
   });
 
-  it('does not restore coordination identities from staged payloads (#1693)', () => {
-    const name = `${OWNER_PREFIX}123-00000000-0000-0000-0000-000000000000-1`;
-    write(path.join(stageDir, name), 'archive ownership');
-    assert.equal(applyStagedFiles({ dataDir, stageDir }).success, true);
-    assert.equal(read(path.join(dataDir, name)), null);
+  it('rejects restore transaction metadata from staged payloads before changing destinations', () => {
+    const cases = [
+      JOURNAL_FILENAME,
+      '.RESTORE-JOURNAL.JSON',
+      '.restore-temp-forged/state.json',
+      '.restore-originals-forged/alpha.json',
+      `${OWNER_PREFIX}123-00000000-0000-0000-0000-000000000000-1/identity`,
+      'sub/.gamma.json.restore-tmp',
+    ];
+    for (const rel of cases) {
+      write(path.join(stageDir, rel), 'forged restore metadata');
+      const result = applyStagedFiles({ dataDir, stageDir });
+      assert.equal(result.success, false, rel);
+      assert.equal(result.rolledBack, true, rel);
+      assert.deepEqual(preRestoreState(), {
+        alpha: '{"gen":"current-alpha"}', beta: '{"gen":"current-beta"}', gamma: null,
+      }, rel);
+      assert.equal(read(path.join(dataDir, rel)), null, rel);
+      fs.rmSync(stageDir, { recursive: true, force: true });
+      fs.mkdirSync(stageDir, { recursive: true });
+      seedFixture();
+    }
   });
 
   it('applies the whole set, commits once and leaves no journal or originals behind', async () => {
@@ -797,15 +823,17 @@ describe('restore-apply — transactional application (#431)', () => {
   it('cleans up without rolling back when the crash happened after the commit point', async () => {
     applyStagedFiles({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
     // Re-create the artifacts a crash between "committed" and "cleaned" leaves.
-    const originals = path.join(dataDir, '.restore-originals-committed');
+    const originalsDir = `.restore-originals-${COMMITTED_RESTORE_ID}`;
+    const originals = path.join(dataDir, originalsDir);
     write(path.join(originals, 'alpha.json'), '{"gen":"current-alpha"}');
     write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({
       journalVersion: JOURNAL_VERSION,
-      restoreId: 'committed',
+      restoreId: COMMITTED_RESTORE_ID,
       filename: 'backup-ok.zip',
       status: STATUS.COMMITTED,
-      originalsDir: '.restore-originals-committed',
-      entries: [{ dest: 'alpha.json', existed: true }],
+      originalsDir,
+      stageDir: `.restore-temp-${COMMITTED_RESTORE_ID}`,
+      entries: [{ dest: 'alpha.json', existed: true, operation: 'replace' }],
       createdDirs: [],
     }));
 
@@ -819,11 +847,12 @@ describe('restore-apply — transactional application (#431)', () => {
   it('blocks startup when an interrupted restore cannot be rolled back', async () => {
     write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({
       journalVersion: JOURNAL_VERSION,
-      restoreId: 'torn',
+      restoreId: TORN_RESTORE_ID,
       filename: 'backup-torn.zip',
       status: STATUS.APPLYING,
-      originalsDir: '.restore-originals-torn',
-      entries: [{ dest: 'alpha.json', existed: true }],
+      originalsDir: `.restore-originals-${TORN_RESTORE_ID}`,
+      stageDir: `.restore-temp-${TORN_RESTORE_ID}`,
+      entries: [{ dest: 'alpha.json', existed: true, operation: 'replace' }],
       createdDirs: [],
     }));
 
@@ -842,6 +871,44 @@ describe('restore-apply — transactional application (#431)', () => {
     const result = guardIncompleteRestore({ processLabel: 'coinbase engine', logger: silentLogger, dataDir, exit: (code) => exits.push(code) });
     assert.deepEqual(exits, [1]);
     assert.equal(result.blocked, true);
+  });
+
+  it('rejects forged journal identifiers, statuses and paths without touching referenced files', () => {
+    const restoreId = '1700000000009-4321';
+    const outside = path.join(root, 'outside');
+    const victim = path.join(outside, 'victim.json');
+    write(victim, 'preserved');
+    fs.symlinkSync(outside, path.join(dataDir, 'linked'));
+    const valid = {
+      journalVersion: JOURNAL_VERSION,
+      restoreId,
+      filename: 'backup-forged.zip',
+      status: STATUS.APPLYING,
+      originalsDir: `.restore-originals-${restoreId}`,
+      stageDir: `.restore-temp-${restoreId}`,
+      entries: [{ dest: 'alpha.json', existed: false, operation: 'replace' }],
+      createdDirs: [],
+    };
+    const cases = [
+      { ...valid, restoreId: '../../outside', originalsDir: '.restore-originals-../../outside' },
+      { ...valid, status: 'clean-up-anything' },
+      { ...valid, originalsDir: '.restore-originals-unexpected' },
+      { ...valid, stageDir: '../outside' },
+      { ...valid, entries: [{ dest: '../outside/victim.json', existed: false, operation: 'replace' }] },
+      { ...valid, entries: [{ dest: victim, existed: false, operation: 'replace' }] },
+      { ...valid, entries: [{ dest: 'linked/victim.json', existed: false, operation: 'replace' }] },
+      { ...valid, createdDirs: ['../outside'] },
+    ];
+    for (const journal of cases) {
+      write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify(journal));
+      const result = recoverIncompleteRestore({ dataDir, logger: silentLogger });
+      assert.equal(result.blocked, true, JSON.stringify(journal));
+      assert.match(result.error, /malformed/, JSON.stringify(journal));
+      assert.equal(read(victim), 'preserved', JSON.stringify(journal));
+      assert.equal(preRestoreState().alpha, '{"gen":"current-alpha"}', JSON.stringify(journal));
+      assert.equal(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), true, 'invalid recovery evidence is retained');
+      fs.rmSync(path.join(dataDir, JOURNAL_FILENAME));
+    }
   });
 
   it('lets a clean start through untouched', async () => {
@@ -870,7 +937,8 @@ describe('restore-apply — transactional application (#431)', () => {
   it('sweeps old orphaned staging directories at startup but keeps fresh ones and journal-owned ones', async () => {
     const orphan = path.join(dataDir, '.restore-temp-orphan');
     const fresh = path.join(dataDir, '.restore-temp-fresh');
-    const owned = path.join(dataDir, '.restore-temp-owned');
+    const ownedStage = `.restore-temp-${OWNED_RESTORE_ID}`;
+    const owned = path.join(dataDir, ownedStage);
     for (const dir of [orphan, fresh, owned]) write(path.join(dir, 'x.json'), '{}');
     const anHourAgo = new Date(Date.now() - 60 * 60_000);
     for (const dir of [orphan, owned]) {
@@ -884,12 +952,12 @@ describe('restore-apply — transactional application (#431)', () => {
     // A journal that cannot be rolled back: its staging directory must survive for recovery.
     write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({
       journalVersion: JOURNAL_VERSION,
-      restoreId: 'owned',
+      restoreId: OWNED_RESTORE_ID,
       filename: 'backup-owned.zip',
       status: STATUS.APPLYING,
-      originalsDir: '.restore-originals-missing',
-      stageDir: '.restore-temp-owned',
-      entries: [{ dest: 'alpha.json', existed: true }],
+      originalsDir: `.restore-originals-${OWNED_RESTORE_ID}`,
+      stageDir: ownedStage,
+      entries: [{ dest: 'alpha.json', existed: true, operation: 'replace' }],
       createdDirs: [],
     }));
 

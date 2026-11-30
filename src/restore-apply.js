@@ -59,6 +59,7 @@ const STAGE_PREFIX = '.restore-temp-';
 /** Immutable, per-contender identities; never archive or restore these files. */
 const OWNER_PREFIX = '.restore-owner-';
 const OWNER_DIR = `${OWNER_PREFIX}lock`;
+const RESTORE_TMP_SUFFIX = '.restore-tmp';
 const OWNER_WAIT_MS = 5_000;
 const OWNER_POLL_MS = 25;
 
@@ -72,6 +73,20 @@ const STATUS = {
   COMMITTED: 'committed',
   INCOMPLETE: 'incomplete',
 };
+
+/**
+ * Restore transaction metadata is process-local control state, never backup
+ * payload. Match every path segment case-insensitively so aliases cannot land
+ * on the same file on case-insensitive or normalization-insensitive disks.
+ */
+const isRestoreInternalPath = (rel) => typeof rel === 'string' && rel.split(/[\\/]/).some((segment) => {
+  const folded = segment.normalize('NFC').toLowerCase();
+  return folded === JOURNAL_FILENAME
+    || folded.startsWith(STAGE_PREFIX)
+    || folded.startsWith(ORIGINALS_PREFIX)
+    || folded.startsWith(OWNER_PREFIX)
+    || folded.endsWith(RESTORE_TMP_SUFFIX);
+});
 
 const NOOP_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
 
@@ -88,6 +103,52 @@ const attempt = (fn) => {
   } catch (error) {
     return { ok: false, error };
   }
+};
+
+/** Return the platform-native components of a normalized relative path. */
+const relativePathParts = (value) => {
+  if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f]/.test(value)
+    || /^[A-Za-z]:/.test(value) || path.posix.isAbsolute(value) || path.win32.isAbsolute(value)) return null;
+  const parts = value.split(/[\\/]/);
+  if (parts.some((part) => !part || part === '.' || part === '..')
+    || parts.join(path.sep) !== value || path.normalize(value) !== value) return null;
+  return parts;
+};
+
+/**
+ * Prove that a relative path resolves below the data root and that no existing
+ * component redirects the eventual filesystem operation through a symlink.
+ * Missing suffixes are safe: a symlink cannot exist below a missing parent.
+ */
+const containedPathError = (dataDir, rel, label) => {
+  const parts = relativePathParts(rel);
+  if (!parts) return `${label} is not a normalized relative path`;
+  const root = path.resolve(dataDir);
+  const target = path.resolve(root, ...parts);
+  const fromRoot = path.relative(root, target);
+  if (!fromRoot || fromRoot.startsWith(`..${path.sep}`) || fromRoot === '..' || path.isAbsolute(fromRoot)) {
+    return `${label} resolves outside the data directory`;
+  }
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const stat = attempt(() => fs.lstatSync(current));
+    if (!stat.ok) {
+      if (stat.error.code === 'ENOENT') break;
+      return `${label} could not be inspected: ${stat.error.message}`;
+    }
+    if (stat.value.isSymbolicLink()) return `${label} traverses a symbolic link`;
+  }
+  return null;
+};
+
+/** Validate a generated single-segment restore artifact name. */
+const artifactPathError = (dataDir, rel, prefix, label) => {
+  const parts = relativePathParts(rel);
+  if (!parts || parts.length !== 1 || !parts[0].startsWith(prefix) || parts[0].length === prefix.length) {
+    return `${label} does not use the expected ${prefix} identifier`;
+  }
+  return containedPathError(dataDir, rel, label);
 };
 
 /**
@@ -180,6 +241,9 @@ const collectStagedSet = ({ stageDir, dataDir, skip = () => false }) => {
     const entries = fs.readdirSync(path.join(stageDir, relDir), { withFileTypes: true });
     for (const entry of entries) {
       const rel = relDir === '' ? entry.name : path.join(relDir, entry.name);
+      if (isRestoreInternalPath(rel)) {
+        throw new Error(`Staged entry ${rel} is restore transaction metadata and cannot be applied`);
+      }
       if (skip(entry.name, relDir === '', rel)) continue;
       if (entry.isDirectory()) {
         if (!fs.existsSync(path.join(dataDir, rel))) dirs.push(rel);
@@ -233,12 +297,14 @@ const validateStagedSet = ({ stageDir, dataDir, files }) => {
  * tombstones), and are journalled with exactly the same originals as removals.
  */
 const planOperations = ({ dataDir, files, dirs, absent = [] }) => {
+  if ([...files, ...dirs].some((rel) => !relativePathParts(rel) || isRestoreInternalPath(rel))) {
+    throw new Error('Invalid restore destination path');
+  }
   const operations = files.map((dest) => ({ dest, operation: 'replace' }));
   const seen = new Set(files);
   for (const entry of absent) {
     const { dest, operation, contents } = entry;
-    if (typeof dest !== 'string' || path.isAbsolute(dest) || path.normalize(dest) !== dest
-      || dest.split(path.sep).some((part) => !part || part === '.' || part === '..')
+    if (!relativePathParts(dest) || isRestoreInternalPath(dest)
       || seen.has(dest) || !['remove', 'reset'].includes(operation)
       || (operation === 'reset' && typeof contents !== 'string')) {
       throw new Error('Invalid or conflicting restore absence operation');
@@ -267,6 +333,63 @@ const planOperations = ({ dataDir, files, dirs, absent = [] }) => {
   return { operations, dirs: [...createdDirs].sort((a, b) => a.length - b.length) };
 };
 
+/** Return a schema or containment error for an untrusted recovery journal. */
+const journalValidationError = (dataDir, journal) => {
+  const malformed = (detail) => `${JOURNAL_FILENAME} is malformed (${detail})`;
+  if (!journal || typeof journal !== 'object' || Array.isArray(journal) || !Array.isArray(journal.entries)) {
+    return malformed('no entry list');
+  }
+  if (![1, JOURNAL_VERSION].includes(journal.journalVersion)) {
+    return `${JOURNAL_FILENAME} version ${JSON.stringify(journal.journalVersion)} is not supported by this build (expected ${JOURNAL_VERSION})`;
+  }
+  if (typeof journal.restoreId !== 'string' || journal.restoreId.length > 64
+    || !/^(?:0|[1-9]\d*)-(?:0|[1-9]\d*)$/.test(journal.restoreId)) {
+    return malformed('invalid restore identifier');
+  }
+  if (!Object.values(STATUS).includes(journal.status)) return malformed(`unknown status ${JSON.stringify(journal.status)}`);
+  if (typeof journal.filename !== 'string' || !journal.filename || /[\x00-\x1f\x7f]/.test(journal.filename)) {
+    return malformed('invalid archive filename');
+  }
+
+  const expectedOriginals = `${ORIGINALS_PREFIX}${journal.restoreId}`;
+  if (journal.originalsDir !== expectedOriginals) return malformed('originals directory does not match the restore identifier');
+  const originalsError = artifactPathError(dataDir, journal.originalsDir, ORIGINALS_PREFIX, 'journal originals directory');
+  if (originalsError) return malformed(originalsError);
+  const stageError = artifactPathError(dataDir, journal.stageDir, STAGE_PREFIX, 'journal staging directory');
+  if (stageError) return malformed(stageError);
+
+  const destinations = new Set();
+  for (const [index, entry] of journal.entries.entries()) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+      || typeof entry.existed !== 'boolean' || isRestoreInternalPath(entry.dest)) {
+      return malformed(`invalid entry ${index}`);
+    }
+    const destError = containedPathError(dataDir, entry.dest, `journal entry ${index} destination`);
+    if (destError) return malformed(destError);
+    if (destinations.has(entry.dest)) return malformed(`duplicate destination ${JSON.stringify(entry.dest)}`);
+    destinations.add(entry.dest);
+    const validOperation = journal.journalVersion === 1
+      ? entry.operation === undefined || entry.operation === 'replace'
+      : ['replace', 'remove', 'reset'].includes(entry.operation);
+    if (!validOperation) return malformed(`invalid operation for entry ${index}`);
+    if (entry.existed) {
+      const originalError = containedPathError(dataDir, path.join(journal.originalsDir, entry.dest), `journal entry ${index} original`);
+      if (originalError) return malformed(originalError);
+    }
+  }
+
+  if (!Array.isArray(journal.createdDirs)) return malformed('invalid created-directory list');
+  const created = new Set();
+  for (const [index, rel] of journal.createdDirs.entries()) {
+    if (isRestoreInternalPath(rel)) return malformed(`invalid created directory ${index}`);
+    const dirError = containedPathError(dataDir, rel, `journal created directory ${index}`);
+    if (dirError) return malformed(dirError);
+    if (created.has(rel)) return malformed(`duplicate created directory ${JSON.stringify(rel)}`);
+    created.add(rel);
+  }
+  return null;
+};
+
 /**
  * Read and validate the journal, if one is present.
  * @param {string} dataDir - Data directory
@@ -275,15 +398,15 @@ const planOperations = ({ dataDir, files, dirs, absent = [] }) => {
 const readJournal = (dataDir) => {
   const file = path.join(dataDir, JOURNAL_FILENAME);
   if (!fs.existsSync(file)) return { present: false };
+  const stat = attempt(() => fs.lstatSync(file));
+  if (!stat.ok || !stat.value.isFile()) {
+    return { present: true, ok: false, error: `${JOURNAL_FILENAME} is not a readable regular file` };
+  }
   const parsed = attempt(() => JSON.parse(fs.readFileSync(file, 'utf8')));
   if (!parsed.ok) return { present: true, ok: false, error: `${JOURNAL_FILENAME} is unreadable or not valid JSON: ${parsed.error.message}` };
   const journal = parsed.value;
-  if (!journal || typeof journal !== 'object' || Array.isArray(journal) || !Array.isArray(journal.entries)) {
-    return { present: true, ok: false, error: `${JOURNAL_FILENAME} is malformed (no entry list)` };
-  }
-  if (![1, JOURNAL_VERSION].includes(journal.journalVersion)) {
-    return { present: true, ok: false, error: `${JOURNAL_FILENAME} version ${JSON.stringify(journal.journalVersion)} is not supported by this build (expected ${JOURNAL_VERSION})` };
-  }
+  const validationError = journalValidationError(dataDir, journal);
+  if (validationError) return { present: true, ok: false, error: validationError };
   return { present: true, ok: true, journal };
 };
 
@@ -296,6 +419,8 @@ const readJournal = (dataDir) => {
  */
 const writeJournal = (dataDir, journal, status) => {
   const next = { ...journal, status, updatedAt: new Date().toISOString() };
+  const validationError = journalValidationError(dataDir, next);
+  if (validationError) return { ok: false, error: new Error(validationError) };
   const written = attempt(() => atomicWriteSync(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify(next, null, 2)));
   return written.ok ? { ok: true, journal: next } : { ok: false, error: written.error };
 };
@@ -459,13 +584,22 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
       ...(read.ok ? { recovery: describeArtifacts(read.journal) } : {}),
     };
   }
+  const stageRel = path.relative(path.resolve(dataDir), path.resolve(stageDir));
+  const stageError = artifactPathError(dataDir, stageRel, STAGE_PREFIX, 'restore staging directory');
+  if (stageError) {
+    return {
+      success: false,
+      code: 'staged-set-invalid',
+      error: `Could not validate the extracted archive: ${stageError}. No files were changed.`,
+      rolledBack: true,
+    };
+  }
   const startedAt = Date.now();
   // Nothing is journalled yet, so a walk that throws must be reported as a
   // refusal (rolledBack: true) — the caller then disposes of the staging tree.
   let staged;
   try {
-    staged = collectStagedSet({ stageDir, dataDir, skip: (name, isRoot, rel) =>
-      (isRoot && name.startsWith(OWNER_PREFIX)) || Boolean(skip?.(name, isRoot, rel)) });
+    staged = collectStagedSet({ stageDir, dataDir, skip });
   } catch (error) {
     logger.error(`❌ 💾 Restore refused before any write: could not read the staged set: ${error.message}`, { action: 'restore-apply', filename, error: error.message });
     return { success: false, code: 'staged-set-unreadable', error: `Could not read the extracted archive: ${error.message}. No files were changed.`, rolledBack: true };
@@ -766,5 +900,6 @@ module.exports = {
   STAGE_PREFIX,
   OWNER_PREFIX,
   OWNER_DIR,
+  isRestoreInternalPath,
   STATUS,
 };

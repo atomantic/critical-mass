@@ -884,7 +884,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     assert.equal(fs.readFileSync(baseFile, 'utf8'), '{"keep":true}');
   });
 
-  it('refuses case aliases of protected accounting, credentials, and journals', async () => {
+  it('refuses protected aliases and exact restore transaction metadata', async () => {
     const dest = makeInstall('dest-protected-case', BASE);
     const backups = path.join(dest.dataDir, 'backups');
     fs.mkdirSync(backups);
@@ -898,6 +898,12 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       'coinbase/ETH-USDC/REGIME-STATE.JSON',
       'coinbase/ETH-USDC/.DCA-IMPORT-JOURNAL.JSON',
       '.RESTORE-JOURNAL.JSON',
+      '.restore-journal.json',
+      'coinbase/ETH-USDC/.restore-journal.json',
+      '.restore-temp-forged/state.json',
+      '.restore-originals-forged/state.json',
+      '.restore-owner-forged/identity',
+      'coinbase/ETH-USDC/.state.json.restore-tmp',
     ];
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
     for (const [index, name] of cases.entries()) {

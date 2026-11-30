@@ -133,7 +133,7 @@ for (const code of ['EINVAL', 'EPERM']) {
 test('restore preserves staged permissions for a new destination under a stricter umask', (t) => {
   const root = fixture(t);
   const dataDir = path.join(root, 'data');
-  const stageDir = path.join(root, 'stage');
+  const stageDir = path.join(dataDir, '.restore-temp-permissions');
   fs.mkdirSync(dataDir);
   fs.mkdirSync(stageDir);
   const source = path.join(stageDir, 'new.json');

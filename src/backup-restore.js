@@ -14,7 +14,7 @@ const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
 const { spawnSync } = require('child_process');
 const { classifyPayloadPath } = require('./persisted-payload-validation');
-const { applyStagedFiles, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
+const { applyStagedFiles, STAGE_PREFIX, JOURNAL_FILENAME, isRestoreInternalPath } = require('./restore-apply');
 const { LEGACY_EXCHANGE, discoverLegacyArtifacts } = require('./legacy-namespace-migration');
 const {
   buildConfigSnapshot,
@@ -457,10 +457,12 @@ const extractVerifiedArchive = (sourceZipPath, dataDir, logger) => {
         ? extracted.error.message
         : (extracted.stderr ? extracted.stderr.toString().trim() : 'Unknown unzip error') };
     }
-    const inspectTree = (dir) => {
+    const inspectTree = (dir, relDir = '') => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const child = path.join(dir, entry.name);
-        if (entry.isDirectory()) inspectTree(child);
+        const rel = relDir ? path.join(relDir, entry.name) : entry.name;
+        if (isRestoreInternalPath(rel)) throw new Error(`extracted member ${rel} is restore transaction metadata`);
+        if (entry.isDirectory()) inspectTree(child, rel);
         else if (!entry.isFile()) throw new Error(`extracted member ${entry.name} is not a regular file`);
       }
     };
