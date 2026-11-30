@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
 const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, buildFill, createPriceUnavailableError } = require('../base-adapter');
-const { withAbortTimeout, createNetworkError } = require('../http');
+const { fetchFixedOrigin, withAbortTimeout, createNetworkError } = require('../http');
 const { incrementToDecimals, floorToIncrement, finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
@@ -209,7 +209,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       // the same try/signal scope. (#428)
       try {
         const outcome = await withAbortTimeout(async (signal, controller) => {
-          const response = await fetch(`${BASE_URL}${apiPath}`, {
+          const response = await fetchFixedOrigin(`${BASE_URL}${apiPath}`, {
             ...fetchOptions,
             signal,
           });

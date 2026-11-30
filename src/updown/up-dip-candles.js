@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
+const { fetchFixedOrigin } = require('../adapters/http');
 
 const MINUTE_MS = 60_000;
 /** timeframe -> [bucket ms, bars kept, Crypto.com name] */
@@ -50,7 +51,7 @@ const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/
 
 /** Crypto.com BTC_USD candles, oldest first; empty on any failure. */
 const fetchBtcUsd = async (tf, count) => {
-  const res = await fetch(`${CANDLE_URL}&timeframe=${TIMEFRAMES[tf][2]}&count=${Math.min(count, MAX_FETCH)}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+  const res = await fetchFixedOrigin(`${CANDLE_URL}&timeframe=${TIMEFRAMES[tf][2]}&count=${Math.min(count, MAX_FETCH)}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
   const data = res.ok ? (await res.json())?.result?.data : null;
   if (!Array.isArray(data)) return [];
   return data
@@ -62,7 +63,7 @@ const fetchBtcUsd = async (tf, count) => {
 /** Coinbase BTC-USD 1m extremes for minutes from..to inclusive; empty on any failure. */
 const fetchCoinbaseMinutes = async (from, to) => {
   const start = Math.max(from, to - (MAX_FETCH - 1) * MINUTE_MS);
-  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${MAX_FETCH}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+  const res = await fetchFixedOrigin(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${MAX_FETCH}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
   const data = res.ok ? (await res.json())?.candles : null;
   if (!Array.isArray(data)) return [];
   return data

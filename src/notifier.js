@@ -11,6 +11,7 @@ const { getNotificationConfig, getConfiguredFunds, getFundConfig, getBaseCurrenc
 const { loadFundRegimeState } = require('./regime-state-store');
 const { createContextLogger } = require('./logger');
 const { NOTIFIER_REQUEST_TIMEOUT_MS } = require('./timing-constants');
+const { fetchFixedOrigin } = require('./adapters/http');
 
 /**
  * Module-level context logger. The notifier is exchange-agnostic (it fans out
@@ -301,7 +302,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), NOTIFIER_REQUEST_TIMEOUT_MS);
     try {
-      const resp = await fetch(url, {
+      const resp = await fetchFixedOrigin(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -714,7 +715,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), NOTIFIER_REQUEST_TIMEOUT_MS);
     try {
-      const resp = await fetch(url, {
+      const resp = await fetchFixedOrigin(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

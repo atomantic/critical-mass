@@ -9,6 +9,7 @@
 const { createCandleAggregator } = require('./candle-aggregator');
 const { createContextLogger } = require('./logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('./timing-constants');
+const { fetchFixedOrigin } = require('./adapters/http');
 
 /**
  * Context logger for the shared candle cache. `exchange` is supplied per call
@@ -69,7 +70,7 @@ const fetchCoinbaseCandles = async (tf, hours, granularity) => {
     const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
     let res, raw;
     try {
-      res = await fetch(url, { signal: controller.signal });
+      res = await fetchFixedOrigin(url, { signal: controller.signal });
       raw = await res.json().catch(() => null);
     } catch {
       res = null;
@@ -116,7 +117,7 @@ const fetchCryptocomCandles = async (tf, hours, cryptocomTf) => {
   const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
   let res, json;
   try {
-    res = await fetch(url, { signal: controller.signal });
+    res = await fetchFixedOrigin(url, { signal: controller.signal });
     json = await res.json().catch(() => null);
   } catch {
     res = null;
@@ -148,7 +149,7 @@ const fetchGeminiCandles = async (tf, hours, geminiTf) => {
   const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
   let res, raw;
   try {
-    res = await fetch(url, { signal: controller.signal });
+    res = await fetchFixedOrigin(url, { signal: controller.signal });
     raw = await res.json().catch(() => null);
   } catch {
     res = null;

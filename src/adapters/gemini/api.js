@@ -6,7 +6,7 @@ const {
   createBaseAdapter, createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime,
   collectOrderFillsWithRetry, isUsableOrderId, buildFill, createPriceUnavailableError,
 } = require('../base-adapter');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError } = require('../http');
+const { fetchFixedOrigin, withAbortTimeout, createNetworkError, createPublicNetworkError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -147,7 +147,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       let rawText;
       try {
         ({ response, rawText } = await withAbortTimeout(async (signal) => {
-          const res = await fetch(`${REST_BASE_URL}${endpoint}`, {
+          const res = await fetchFixedOrigin(`${REST_BASE_URL}${endpoint}`, {
             method: 'POST',
             headers,
             signal,
@@ -224,7 +224,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
   const makePublicRequest = async (endpoint) => {
     try {
       return await withAbortTimeout(async (signal) => {
-        const response = await fetch(`${REST_BASE_URL}${endpoint}`, { signal });
+        const response = await fetchFixedOrigin(`${REST_BASE_URL}${endpoint}`, { signal });
         if (!response.ok) {
           throw new Error(`Gemini API ${response.status}: ${response.statusText}`);
         }

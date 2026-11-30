@@ -8,7 +8,7 @@
  * configured fund exchange (Kraken is monitor-only).
  */
 
-const { withAbortTimeout } = require('../adapters/http');
+const { fetchFixedOrigin, withAbortTimeout } = require('../adapters/http');
 const { normalizeLevels } = require('./book-math');
 
 /** @typedef {import('./book-math').Market} Market */
@@ -23,7 +23,7 @@ const FETCH_TIMEOUT_MS = 10_000;
  * @returns {Promise<any>}
  */
 const defaultFetchJson = (url) => withAbortTimeout(async (signal) => {
-  const res = await fetch(url, { signal, headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } });
+  const res = await fetchFixedOrigin(url, { signal, headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } });
   if (!res.ok) {
     const error = /** @type {any} */ (new Error(`HTTP ${res.status} from ${new URL(url).host}`));
     error.status = res.status;

@@ -1,15 +1,26 @@
 // @ts-check
 /**
- * Shared HTTP plumbing for the exchange adapters: the request deadline and the
- * `status === 'network'` error shape that callers (reconciliation, health
- * monitor, order owners) inspect. Exchange-specific signing, error-body
- * parsing and the ambiguous-placement branches stay in each adapter.
+ * Shared HTTP plumbing for outbound fixed-origin requests: redirect policy,
+ * request deadlines, and the `status === 'network'` error shape that exchange
+ * callers (reconciliation, health monitor, order owners) inspect. Signing,
+ * error-body parsing and ambiguous-placement branches stay in each caller.
  */
 
 const { REST_TIMEOUT_MS } = require('../timing-constants');
 
 /** Per-request deadline; the shared REST timeout from timing-constants. */
 const DEFAULT_REQUEST_TIMEOUT_MS = REST_TIMEOUT_MS;
+
+/**
+ * Send a request to a configured, fixed origin without following an upstream
+ * redirect. The 3xx response is returned so each caller retains its established
+ * HTTP-error behavior, but no request material reaches the redirect target.
+ * @param {string | URL | Request} input
+ * @param {RequestInit} [init]
+ * @returns {Promise<Response>}
+ */
+const fetchFixedOrigin = (input, init = {}) =>
+  globalThis.fetch(input, { ...init, redirect: 'manual' });
 
 /**
  * Run `run(signal, controller)` under an abort deadline. The timer stays armed
@@ -66,6 +77,7 @@ const createPublicNetworkError = (exchangeLabel, endpoint, err) =>
 
 module.exports = {
   DEFAULT_REQUEST_TIMEOUT_MS,
+  fetchFixedOrigin,
   withAbortTimeout,
   createNetworkError,
   createPublicNetworkError,

@@ -6,7 +6,7 @@ const {
   createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
   collectOrderFillsWithRetry, buildFill, createPriceUnavailableError,
 } = require('../base-adapter');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError } = require('../http');
+const { fetchFixedOrigin, withAbortTimeout, createNetworkError, createPublicNetworkError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -123,7 +123,7 @@ const createCryptocomAdapter = (keysPath = null) => {
     let rawText;
     try {
       ({ response, rawText } = await withAbortTimeout(async (signal) => {
-        const res = await fetch(`${REST_BASE_URL}/${method}`, {
+        const res = await fetchFixedOrigin(`${REST_BASE_URL}/${method}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -215,7 +215,7 @@ const createCryptocomAdapter = (keysPath = null) => {
     let rawText;
     try {
       ({ response, rawText } = await withAbortTimeout(async (signal) => {
-        const res = await fetch(url, {
+        const res = await fetchFixedOrigin(url, {
           headers: { 'Content-Type': 'application/json' },
           signal,
         });
