@@ -21,10 +21,18 @@ const { legacyRootArtifactTarget } = require('./migration');
 const { PER_FUND_FILES } = require('./fund-paths');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('./dca-conversion-transaction');
 const {
+  ARCHIVE_EXPANSION_SLACK_BYTES,
+  ARCHIVE_MAX_CENTRAL_DIRECTORY_BYTES,
+  ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+  ARCHIVE_MAX_ENTRIES,
+  ARCHIVE_MAX_EXPANSION_RATIO,
+  ARCHIVE_MAX_FILE_BYTES,
+  ARCHIVE_MAX_MANIFEST_BYTES,
+  ARCHIVE_MAX_MEMBER_BYTES,
+  ARCHIVE_MAX_UNCOMPRESSED_BYTES,
   FUND_STATE_MANIFEST_FILENAME,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
-  ROOT_COMPARE_MAX_BYTES,
   ROOT_CREDENTIAL_FILES,
   SPAWN_TIMEOUT_MS,
   spawnAsync,
@@ -49,6 +57,11 @@ const PROTECTED_ARCHIVE_PREFIXES = [
   STAGE_PREFIX, ORIGINALS_PREFIX, OWNER_PREFIX, `${BASE_SNAPSHOT_FILENAME}.`,
 ].map((name) => name.normalize('NFC').toLowerCase());
 
+/** @typedef {{ok: false, code: string, error: string}} ArchiveFailure */
+/** @typedef {{ok: true, entries: string[], members: Map<string, string>, memberSizes: Map<string, {compressedBytes: number, uncompressedBytes: number, mode: number}>}} ArchivePaths */
+/** @typedef {ArchivePaths & {archiveBytes: number, compressedBytes: number, uncompressedBytes: number}} InspectedArchive */
+/** @typedef {InspectedArchive | ArchiveFailure} ArchiveInspection */
+
 /**
  * Validate member destinations before extraction. unzip collapses dot and
  * repeated-slash components, so two differently-spelled names can overwrite
@@ -59,7 +72,8 @@ const PROTECTED_ARCHIVE_PREFIXES = [
  * names, and file/directory collisions before unzip can touch staging. Case
  * and Unicode-equivalent spellings are refused for portable restores on
  * case-insensitive or normalization-insensitive filesystems.
- * @returns {{ok: true, entries: string[], members: Map<string, string>} | {ok: false, code: string, error: string}}
+ * @param {Array<{name: string, directory: boolean, compressedBytes: number, uncompressedBytes: number, mode: number}>} records
+ * @returns {ArchivePaths | ArchiveFailure}
  */
 const parseArchivePaths = (records) => {
   /** @returns {{ok: false, code: string, error: string}} */
@@ -70,8 +84,9 @@ const parseArchivePaths = (records) => {
   });
   const entries = [];
   const members = new Map();
+  const memberSizes = new Map();
   const destinations = new Map();
-  for (const { name, directory } of records) {
+  for (const { name, directory, compressedBytes, uncompressedBytes, mode } of records) {
     if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\\\x00-\x1f\x7f\ufffd]/.test(name)) {
       return refuse(`unsafe member ${JSON.stringify(name)}`);
     }
@@ -101,9 +116,12 @@ const parseArchivePaths = (records) => {
       destinations.set(key, { path: prefix, kind, name });
     }
     entries.push(directory ? `${canonical}/` : canonical);
-    if (!directory) members.set(canonical, name);
+    if (!directory) {
+      members.set(canonical, name);
+      memberSizes.set(canonical, { compressedBytes, uncompressedBytes, mode });
+    }
   }
-  return { ok: true, entries, members };
+  return { ok: true, entries, members, memberSizes };
 };
 
 // Info-ZIP's text listing can render valid UTF-8 names lossily on macOS.
@@ -111,9 +129,14 @@ const parseArchivePaths = (records) => {
 // the same bytes drive both collision checks and unzip's eventual extraction.
 // The generator lets backup creation/preflight use async file reads while the
 // existing synchronous restore/inspection APIs share exactly the same rules.
-/** @returns {Generator<{position: number, length: number}, ReturnType<typeof parseArchivePaths>, Buffer>} */
+/** @param {number} size @returns {Generator<{position: number, length: number}, ArchiveInspection, Buffer>} */
 function* readArchiveDirectory(size) {
-  const fail = (reason) => { throw new Error(reason); };
+  const fail = (reason, code = 'archive-unsafe-paths') => {
+    const error = Object.assign(new Error(reason), { code });
+    throw error;
+  };
+  const refuseResources = (reason) => fail(reason, 'archive-resource-limits');
+  if (size > ARCHIVE_MAX_FILE_BYTES) refuseResources(`archive is larger than ${ARCHIVE_MAX_FILE_BYTES} bytes`);
   if (size < 22) fail('missing end-of-directory record');
   const tailStart = Math.max(0, size - 65557);
   const tail = yield { position: tailStart, length: size - tailStart };
@@ -139,29 +162,37 @@ function* readArchiveDirectory(size) {
     centralSize = Number(zip64.readBigUInt64LE(40));
     centralOffset = Number(zip64.readBigUInt64LE(48));
   } else if (tail.readUInt16LE(end + 8) !== count) fail('multi-disk ZIP is unsupported');
+  if (count > ARCHIVE_MAX_ENTRIES) refuseResources(`archive has more than ${ARCHIVE_MAX_ENTRIES} entries`);
   if (![count, centralSize, centralOffset].every(Number.isSafeInteger)
-    || count < 1 || centralSize > ROOT_COMPARE_MAX_BYTES
+    || count < 1 || centralSize > ARCHIVE_MAX_CENTRAL_DIRECTORY_BYTES
     || centralOffset < 0 || centralOffset + centralSize > tailStart + end) fail('invalid central directory bounds');
   const central = yield { position: centralOffset, length: centralSize };
   // A leading UTF-8 BOM is part of a ZIP member name, not a text-file marker.
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const decode = (bytes) => { try { return decoder.decode(bytes); } catch { return fail('member name is not valid UTF-8'); } };
-  const checkExtras = (extra, name) => {
+  const parseExtras = (extra, name) => {
+    const fields = new Map();
     for (let pos = 0; pos < extra.length;) {
       if (pos + 4 > extra.length) fail('malformed member metadata');
       const kind = extra.readUInt16LE(pos);
       const length = extra.readUInt16LE(pos + 2);
       pos += 4;
       if (pos + length > extra.length) fail('malformed member metadata');
+      if (fields.has(kind)) fail('duplicate member metadata');
+      const value = extra.subarray(pos, pos + length);
       // Reject a competing Unicode path: unzip versions differ on which name
       // they select. Identical names are unambiguous.
-      if (kind === 0x7075 && (length < 5 || extra[pos] !== 1 || decode(extra.subarray(pos + 5, pos + length)) !== name)) {
+      if (kind === 0x7075 && (length < 5 || value[0] !== 1 || decode(value.subarray(5)) !== name)) {
         fail('ambiguous Unicode member name');
       }
+      fields.set(kind, value);
       pos += length;
     }
+    return fields;
   };
   const records = [];
+  let totalCompressedBytes = 0;
+  let totalUncompressedBytes = 0;
   let cursor = 0;
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > central.length || central.readUInt32LE(cursor) !== 0x02014b50) fail('malformed central directory');
@@ -173,30 +204,44 @@ function* readArchiveDirectory(size) {
     const rawName = central.subarray(cursor + 46, cursor + 46 + nameLength);
     const name = decode(rawName);
     const extra = central.subarray(cursor + 46 + nameLength, cursor + 46 + nameLength + extraLength);
-    checkExtras(extra, name);
+    const extraFields = parseExtras(extra, name);
     const attributes = central.readUInt32LE(cursor + 38);
     const modeType = (attributes >>> 16) & 0o170000;
     const host = central.readUInt16LE(cursor + 4) >>> 8;
     if (modeType === 0o120000) fail('symbolic links are not supported');
     if (host === 3 && modeType !== 0 && modeType !== 0o100000 && modeType !== 0o040000) fail('unsupported member type');
+    let compressedBytes = central.readUInt32LE(cursor + 20);
+    let uncompressedBytes = central.readUInt32LE(cursor + 24);
     let localOffset = central.readUInt32LE(cursor + 42);
-    if (localOffset === 0xffffffff) {
-      let found = false;
-      for (let pos = 0; pos < extra.length;) {
-        const kind = extra.readUInt16LE(pos), length = extra.readUInt16LE(pos + 2);
-        pos += 4;
-        if (kind === 1) {
-          let value = pos;
-          if (central.readUInt32LE(cursor + 24) === 0xffffffff) value += 8;
-          if (central.readUInt32LE(cursor + 20) === 0xffffffff) value += 8;
-          if (value + 8 > pos + length) fail('invalid ZIP64 member offset');
-          localOffset = Number(extra.readBigUInt64LE(value));
-          found = true;
-          break;
-        }
-        pos += length;
-      }
-      if (!found) fail('missing ZIP64 member offset');
+    let disk = central.readUInt16LE(cursor + 34);
+    const zip64 = extraFields.get(1);
+    let zip64Cursor = 0;
+    /** @param {number} bytes @param {string} label */
+    const readZip64 = (bytes, label) => {
+      if (!zip64 || zip64Cursor + bytes > zip64.length) fail(`missing ZIP64 member ${label}`);
+      const value = bytes === 8 ? Number(zip64.readBigUInt64LE(zip64Cursor)) : zip64.readUInt32LE(zip64Cursor);
+      zip64Cursor += bytes;
+      if (!Number.isSafeInteger(value)) fail(`invalid ZIP64 member ${label}`);
+      return value;
+    };
+    if (uncompressedBytes === 0xffffffff) uncompressedBytes = readZip64(8, 'uncompressed size');
+    if (compressedBytes === 0xffffffff) compressedBytes = readZip64(8, 'compressed size');
+    if (localOffset === 0xffffffff) localOffset = readZip64(8, 'offset');
+    if (disk === 0xffff) disk = readZip64(4, 'disk');
+    if (disk !== 0) fail('multi-disk ZIP is unsupported');
+    if (name.endsWith('/') && (compressedBytes !== 0 || uncompressedBytes !== 0)) fail('directory member contains file data');
+    if (uncompressedBytes > ARCHIVE_MAX_MEMBER_BYTES) {
+      refuseResources(`member ${JSON.stringify(name)} is larger than ${ARCHIVE_MAX_MEMBER_BYTES} bytes`);
+    }
+    if (uncompressedBytes > ARCHIVE_EXPANSION_SLACK_BYTES
+      && BigInt(uncompressedBytes) > BigInt(Math.max(1, compressedBytes)) * BigInt(ARCHIVE_MAX_EXPANSION_RATIO)) {
+      refuseResources(`member ${JSON.stringify(name)} exceeds the ${ARCHIVE_MAX_EXPANSION_RATIO}:1 expansion limit`);
+    }
+    totalCompressedBytes += compressedBytes;
+    totalUncompressedBytes += uncompressedBytes;
+    if (!Number.isSafeInteger(totalCompressedBytes) || !Number.isSafeInteger(totalUncompressedBytes)
+      || totalUncompressedBytes > ARCHIVE_MAX_UNCOMPRESSED_BYTES) {
+      refuseResources(`archive expands beyond ${ARCHIVE_MAX_UNCOMPRESSED_BYTES} bytes`);
     }
     if (!Number.isSafeInteger(localOffset) || localOffset + 30 > centralOffset) fail('invalid local member offset');
     const local = yield { position: localOffset, length: 30 };
@@ -206,18 +251,37 @@ function* readArchiveDirectory(size) {
     const localFields = yield { position: localOffset + 30, length: localNameLength + localExtraLength };
     if (!localFields.subarray(0, localNameLength).equals(rawName)
       || local.readUInt16LE(6) !== central.readUInt16LE(cursor + 8)) fail('local and central member names or flags differ');
-    checkExtras(localFields.subarray(localNameLength), name);
-    records.push({ name, directory: name.endsWith('/') });
+    parseExtras(localFields.subarray(localNameLength), name);
+    records.push({
+      name,
+      directory: name.endsWith('/'),
+      compressedBytes,
+      uncompressedBytes,
+      mode: host === 3 ? ((attributes >>> 16) & 0o777) : 0o600,
+    });
     cursor = endEntry;
   }
   if (cursor !== central.length) fail('unexpected central directory data');
-  return parseArchivePaths(records);
+  if (totalUncompressedBytes > ARCHIVE_EXPANSION_SLACK_BYTES
+    && BigInt(totalUncompressedBytes) > BigInt(Math.max(1, totalCompressedBytes)) * BigInt(ARCHIVE_MAX_EXPANSION_RATIO)) {
+    refuseResources(`archive exceeds the ${ARCHIVE_MAX_EXPANSION_RATIO}:1 aggregate expansion limit`);
+  }
+  const parsed = parseArchivePaths(records);
+  return parsed.ok === false ? parsed : {
+    ...parsed,
+    archiveBytes: size,
+    compressedBytes: totalCompressedBytes,
+    uncompressedBytes: totalUncompressedBytes,
+  };
 }
 
-/** @returns {{ok: false, code: string, error: string}} */
+/** @param {Error & {code?: string}} error @returns {ArchiveFailure} */
 const archiveReadFailure = (error) => ({
-  ok: false, code: 'archive-unsafe-paths',
-  error: `Archive member metadata could not be verified: ${error.message}. No files were changed.`,
+  ok: false,
+  code: error.code === 'archive-resource-limits' ? error.code : 'archive-unsafe-paths',
+  error: error.code === 'archive-resource-limits'
+    ? `Archive exceeds safe resource limits: ${error.message}. No files were changed.`
+    : `Archive member metadata could not be verified: ${error.message}. No files were changed.`,
 });
 
 const inspectArchivePaths = (zipPath) => {
@@ -355,18 +419,47 @@ const payloadMemberVerdict = (entry, target, read) => {
 };
 
 /**
+ * Read one already-inspected member while enforcing both its declared size and
+ * the process-wide buffering ceiling. A lying central directory therefore
+ * fails closed after at most the declared number of bytes enters the gateway.
+ * @param {string} zipPath
+ * @param {{members: Map<string, string>, memberSizes: Map<string, {uncompressedBytes: number}>}} archive
+ * @param {string} entry
+ * @param {number} [maxBytes]
+ */
+const readArchiveMemberAsync = async (zipPath, archive, entry, maxBytes = ARCHIVE_MAX_MEMBER_BYTES) => {
+  const member = archive.members.get(entry);
+  const size = archive.memberSizes.get(entry);
+  if (!member || !size) {
+    return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, error: new Error(`Archive member ${entry} is missing`) };
+  }
+  if (size.uncompressedBytes > maxBytes) {
+    return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, error: new Error(`Archive member ${entry} exceeds its ${maxBytes}-byte read limit`) };
+  }
+  const read = await spawnAsync('unzip', ['-p', zipPath, unzipMember(member)], {
+    maxStdoutBytes: size.uncompressedBytes,
+    maxStderrBytes: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+  });
+  if (!read.error && read.status === 0 && read.stdout.length !== size.uncompressedBytes) {
+    return { ...read, status: null, error: new Error(`Archive member ${entry} did not match its declared size`) };
+  }
+  return read;
+};
+
+/**
  * Archive-local restorability (#1885): the refusals restore applies that depend
  * only on the archive itself. Destination choices (fund removal, legacy base
  * configuration) are deliberately absent, so one verdict serves publication,
  * listing, retention and the schedule anchor.
  * @param {string} zipPath
- * @param {{entries: string[], members: Map<string, string>}} archive
+ * @param {{entries: string[], members: Map<string, string>, memberSizes: Map<string, {uncompressedBytes: number}>}} archive
  */
-const checkArchiveRestorableAsync = async (zipPath, { entries, members }) => {
+const checkArchiveRestorableAsync = async (zipPath, archive) => {
+  const { entries } = archive;
   const journals = dcaImportJournalPaths(entries);
   if (journals.length > 0) return { ok: false, ...archivedDcaImportRefusal(journals) };
   for (const { entry, target } of archivePayloadMembers(entries)) {
-    const read = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))]);
+    const read = await readArchiveMemberAsync(zipPath, archive, entry);
     const verdict = payloadMemberVerdict(entry, target, read);
     if (!verdict.ok) return verdict;
   }
@@ -375,13 +468,18 @@ const checkArchiveRestorableAsync = async (zipPath, { entries, members }) => {
 
 /** Validate an archive; only listing may admit the supported pre-manifest format. */
 const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false } = {}) => {
-  const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
-  const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
-  if (integrityFailure) return integrityFailure;
   const archive = await inspectArchivePathsAsync(zipPath);
   if (archive.ok === false) return archive;
+  const integrity = await spawnAsync('unzip', ['-tq', zipPath], {
+    maxStdoutBytes: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+    maxStderrBytes: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+  });
+  const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
+  if (integrityFailure) return integrityFailure;
   const manifestName = archive.members.get(MANIFEST_FILENAME);
-  const manifestRead = manifestName ? await spawnAsync('unzip', ['-p', zipPath, unzipMember(manifestName)]) : null;
+  const manifestRead = manifestName
+    ? await readArchiveMemberAsync(zipPath, archive, MANIFEST_FILENAME, ARCHIVE_MAX_MANIFEST_BYTES)
+    : null;
   const evaluated = evaluateArchive({ archive, allowLegacy, readManifest: () => parseManifestRead(manifestRead) });
   return evaluated.ok ? checkArchiveRestorableAsync(zipPath, archive) : evaluated;
 };
@@ -391,8 +489,19 @@ const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false } = {})
  * @param {string} zipPath
  * @returns {{present: boolean, manifest?: Object, error?: string}}
  */
-const readArchiveManifest = (zipPath, member = MANIFEST_FILENAME) =>
-  parseManifestRead(spawnSync('unzip', ['-p', zipPath, unzipMember(member)], { timeout: SPAWN_TIMEOUT_MS }));
+const readArchiveManifest = (zipPath, member = MANIFEST_FILENAME, expectedBytes = ARCHIVE_MAX_MANIFEST_BYTES) => {
+  if (expectedBytes > ARCHIVE_MAX_MANIFEST_BYTES) {
+    return { present: false, error: `${MANIFEST_FILENAME} exceeds its ${ARCHIVE_MAX_MANIFEST_BYTES}-byte read limit` };
+  }
+  const result = spawnSync('unzip', ['-p', zipPath, unzipMember(member)], {
+    timeout: SPAWN_TIMEOUT_MS,
+    maxBuffer: Math.max(1, expectedBytes),
+  });
+  if (!result.error && result.status === 0 && result.stdout.length !== expectedBytes) {
+    return { present: false, error: `${MANIFEST_FILENAME} did not match its declared size` };
+  }
+  return parseManifestRead(result);
+};
 
 function parseManifestRead(result) {
   if (result.error) return { present: false, error: result.error.message };
@@ -434,6 +543,7 @@ module.exports = {
   checkDestinationAliases,
   checkTailFailure,
   payloadMemberVerdict,
+  readArchiveMemberAsync,
   validateBackupArchiveAsync,
   readArchiveManifest,
   readManifestSnapshot,

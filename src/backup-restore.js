@@ -25,6 +25,9 @@ const {
 } = require('./config-utils');
 const { normalizeExchangeTreeToPairs, normalizeLegacyRootToNamespace } = require('./migration');
 const {
+  ARCHIVE_FREE_SPACE_RESERVE_BYTES,
+  ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+  ARCHIVE_MAX_FILE_BYTES,
   isPlacementIntentOwnershipPath,
   isRootCredentialArtifact,
   MANIFEST_FILENAME,
@@ -37,7 +40,6 @@ const {
   SILENT_LOGGER,
   SPAWN_TIMEOUT_MS,
   spawnAsync,
-  unzipMember,
 } = require('./backup-common');
 const {
   collectExchangeFilesFromDir,
@@ -71,6 +73,7 @@ const {
   inspectArchivePaths,
   inspectArchivePathsAsync,
   payloadMemberVerdict,
+  readArchiveMemberAsync,
   readArchiveManifest,
   readManifestSnapshot,
 } = require('./backup-archive');
@@ -139,7 +142,9 @@ const inspectBackup = (filename, { paths: pathOverrides } = {}) => {
     return { layout, aliases };
   };
   const manifestName = archive.members.get(MANIFEST_FILENAME);
-  const read = manifestName ? readArchiveManifest(resolved.zipPath, manifestName) : { present: false };
+  const read = manifestName
+    ? readArchiveManifest(resolved.zipPath, manifestName, archive.memberSizes.get(MANIFEST_FILENAME)?.uncompressedBytes)
+    : { present: false };
   if (read.error) {
     return { success: true, filename, legacy: !read.present, compatible: false, manifestVersion: null, funds: [], removedFunds: [], error: read.error };
   }
@@ -360,17 +365,20 @@ const checkRestorePreconditions = async (filename, { paths: pathOverrides, legac
   const destination = readEffectiveConfig(paths);
   if (!destination.ok) return { ok: false, code: 'destination-config-unreadable', error: destination.error };
 
-  const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
-  const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
-  if (integrityFailure) return { ok: false, code: 'archive-corrupt', error: `Archive failed its integrity check: ${integrityFailure.error}. No files were changed.` };
   const archive = await inspectArchivePathsAsync(zipPath);
   if (archive.ok === false) return archive;
+  const integrity = await spawnAsync('unzip', ['-tq', zipPath], {
+    maxStdoutBytes: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+    maxStderrBytes: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+  });
+  const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
+  if (integrityFailure) return { ok: false, code: 'archive-corrupt', error: `Archive failed its integrity check: ${integrityFailure.error}. No files were changed.` };
   const { entries, members } = archive;
   const archivedJournals = dcaImportJournalPaths(entries);
   if (archivedJournals.length > 0) return { ok: false, ...archivedDcaImportRefusal(archivedJournals) };
 
   const legacy = !members.has(MANIFEST_FILENAME);
-  const readEntry = async (name) => (members.has(name) ? spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(name))]) : null);
+  const readEntry = async (name) => (members.has(name) ? readArchiveMemberAsync(zipPath, archive, name) : null);
   const manifestRaw = legacy ? null : await readEntry(MANIFEST_FILENAME);
   const overrideRaw = legacy && legacyBaseConfig ? await readEntry('config.json') : null;
   const resolvedSnapshot = resolveRestoreSnapshot({
@@ -433,6 +441,70 @@ const checkRestorePreconditions = async (filename, { paths: pathOverrides, legac
 };
 
 /**
+ * Refuse staging unless the filesystem can hold the bounded output and retain
+ * operational headroom for rollback journals and normal gateway writes.
+ * @param {string} dataDir
+ * @param {number} requiredBytes
+ */
+const checkStagingSpace = (dataDir, requiredBytes) => {
+  try {
+    const stat = fs.statfsSync(dataDir, { bigint: true });
+    const available = stat.bavail * stat.bsize;
+    const required = BigInt(requiredBytes) + BigInt(ARCHIVE_FREE_SPACE_RESERVE_BYTES);
+    if (available < required) {
+      return {
+        ok: false,
+        code: 'archive-insufficient-space',
+        error: `Restore requires ${requiredBytes} bytes of staging space plus a ${ARCHIVE_FREE_SPACE_RESERVE_BYTES}-byte reserve, but only ${available} bytes are available. No files were changed.`,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, code: 'archive-space-unavailable', error: `Could not verify free space for restore staging: ${error.message}. No files were changed.` };
+  }
+};
+
+/**
+ * Copy a changing backup path into the private restore area with an observed
+ * byte ceiling. The pinned copy is inspected again before decompression.
+ */
+const pinArchive = (source, target, dataDir) => {
+  let sourceFd;
+  let targetFd;
+  try {
+    sourceFd = fs.openSync(source, 'r');
+    const initial = fs.fstatSync(sourceFd);
+    if (!initial.isFile() || initial.size > ARCHIVE_MAX_FILE_BYTES) {
+      return { ok: false, code: 'archive-resource-limits', error: `Archive is larger than ${ARCHIVE_MAX_FILE_BYTES} bytes. No files were changed.` };
+    }
+    const space = checkStagingSpace(dataDir, initial.size);
+    if (!space.ok) return space;
+    targetFd = fs.openSync(target, 'wx', 0o600);
+    const buffer = Buffer.alloc(1024 * 1024);
+    let copied = 0;
+    for (;;) {
+      const read = fs.readSync(sourceFd, buffer, 0, buffer.length, null);
+      if (read === 0) break;
+      copied += read;
+      if (copied > ARCHIVE_MAX_FILE_BYTES) {
+        return { ok: false, code: 'archive-resource-limits', error: `Archive changed while being pinned and exceeded ${ARCHIVE_MAX_FILE_BYTES} bytes. No files were changed.` };
+      }
+      let offset = 0;
+      while (offset < read) offset += fs.writeSync(targetFd, buffer, offset, read - offset);
+    }
+    if (copied !== initial.size) {
+      return { ok: false, code: 'archive-corrupt', error: 'Archive changed while being pinned for restore. No files were changed.' };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, code: 'staging-failed', error: `Could not pin the archive for restore: ${error.message}. No files were changed.` };
+  } finally {
+    if (targetFd !== undefined) fs.closeSync(targetFd);
+    if (sourceFd !== undefined) fs.closeSync(sourceFd);
+  }
+};
+
+/**
  * Copy the source to a private, excluded staging directory and inspect and
  * extract that same copy. A scheduler, upload, or operator can replace the
  * original archive between calls; validating one generation and extracting
@@ -444,18 +516,29 @@ const extractVerifiedArchive = (sourceZipPath, dataDir, logger) => {
   try {
     pinnedDir = fs.mkdtempSync(path.join(dataDir, STAGE_PREFIX));
     const pinnedZipPath = path.join(pinnedDir, 'archive.zip');
-    fs.copyFileSync(sourceZipPath, pinnedZipPath, fs.constants.COPYFILE_FICLONE);
+    const pinned = pinArchive(sourceZipPath, pinnedZipPath, dataDir);
+    if (!pinned.ok) return pinned;
     const archive = inspectArchivePaths(pinnedZipPath);
     if (archive.ok === false) return { ok: false, code: archive.code, error: archive.error };
+    const space = checkStagingSpace(dataDir, archive.uncompressedBytes);
+    if (!space.ok) return space;
 
     stageDir = fs.mkdtempSync(path.join(dataDir, STAGE_PREFIX));
-    const extracted = spawnSync('unzip', ['-o', '-q', pinnedZipPath, '-d', stageDir], { timeout: SPAWN_TIMEOUT_MS });
-    if (extracted.error || extracted.status !== 0) {
+    const extracted = spawnSync(process.execPath, [path.join(__dirname, 'backup-extract-worker.js'), pinnedZipPath, stageDir], {
+      timeout: SPAWN_TIMEOUT_MS,
+      encoding: 'utf8',
+      maxBuffer: ARCHIVE_MAX_DIAGNOSTIC_BYTES,
+    });
+    let extractionResult = null;
+    try { extractionResult = extracted.stdout ? JSON.parse(extracted.stdout) : null; } catch { /* handled below */ }
+    if (extracted.error || extracted.status !== 0 || extractionResult?.ok !== true) {
       fs.rmSync(stageDir, { recursive: true, force: true });
       stageDir = null;
-      return { ok: false, code: 'archive-corrupt', error: extracted.error
-        ? extracted.error.message
-        : (extracted.stderr ? extracted.stderr.toString().trim() : 'Unknown unzip error') };
+      return {
+        ok: false,
+        code: 'archive-corrupt',
+        error: extracted.error?.message || extractionResult?.error || extracted.stderr?.trim() || 'Bounded archive extraction failed',
+      };
     }
     const inspectTree = (dir) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

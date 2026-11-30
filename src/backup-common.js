@@ -46,19 +46,40 @@ const FUND_STATE_MANIFEST_FILENAME = 'fund-state-manifest.json';
 // slow archive no longer blocks the gateway event loop or its shutdown drain;
 // the sync callers (restore, listing) still block for up to this long.
 const SPAWN_TIMEOUT_MS = 60000;
-// Largest archive entry the root-collision comparison will buffer from `unzip -p`.
-const ROOT_COMPARE_MAX_BYTES = 512 * 1024 * 1024;
+// Resource policy for imported archives. These bounds are deliberately shared
+// by listing, preflight and restore so an archive cannot become more permissive
+// as it moves closer to extraction.
+const ARCHIVE_MAX_ENTRIES = 10000;
+const ARCHIVE_MAX_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024;
+const ARCHIVE_MAX_FILE_BYTES = 1024 * 1024 * 1024;
+const ARCHIVE_MAX_MEMBER_BYTES = 64 * 1024 * 1024;
+const ARCHIVE_MAX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
+const ARCHIVE_MAX_EXPANSION_RATIO = 200;
+const ARCHIVE_EXPANSION_SLACK_BYTES = 1024 * 1024;
+const ARCHIVE_FREE_SPACE_RESERVE_BYTES = 512 * 1024 * 1024;
+const ARCHIVE_MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+const ARCHIVE_MAX_DIAGNOSTIC_BYTES = 1024 * 1024;
+// Legacy root-collision comparison still needs the complete payload, but now
+// shares the same per-member ceiling as every other buffered archive read.
+const ROOT_COMPARE_MAX_BYTES = ARCHIVE_MAX_MEMBER_BYTES;
 
 /**
  * Promise-wrapped spawn with spawnSync's result shape ({status, error, stdout,
  * stderr}), so callers keep the same exit-code and error handling.
  * @param {string} command
  * @param {string[]} args
- * @param {{cwd?: string, timeout?: number}} [options]
+ * @param {{cwd?: string, timeout?: number, maxStdoutBytes?: number, maxStderrBytes?: number}} [options]
  */
-const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS } = {}) => new Promise((resolve) => {
+const spawnAsync = (command, args, {
+  cwd,
+  timeout = SPAWN_TIMEOUT_MS,
+  maxStdoutBytes = Number.POSITIVE_INFINITY,
+  maxStderrBytes = Number.POSITIVE_INFINITY,
+} = {}) => new Promise((resolve) => {
   const out = [];
   const err = [];
+  let outBytes = 0;
+  let errBytes = 0;
   let settled = false;
   const finish = (result) => {
     if (settled) return;
@@ -67,12 +88,24 @@ const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS } = {}) => 
     resolve({ stdout: Buffer.concat(out), stderr: Buffer.concat(err), ...result });
   };
   const child = spawn(command, args, { cwd });
+  const collect = (chunks, stream, chunk, limit, label) => {
+    if (settled) return;
+    const next = stream === 'stdout' ? outBytes + chunk.length : errBytes + chunk.length;
+    if (next > limit) {
+      child.kill('SIGKILL');
+      finish({ status: null, error: new Error(`${command} exceeded its ${label} limit of ${limit} bytes`) });
+      return;
+    }
+    chunks.push(chunk);
+    if (stream === 'stdout') outBytes = next;
+    else errBytes = next;
+  };
   const timer = setTimeout(() => {
     child.kill('SIGKILL');
     finish({ status: null, error: new Error(`${command} timed out after ${timeout}ms`) });
   }, timeout);
-  child.stdout.on('data', (chunk) => out.push(chunk));
-  child.stderr.on('data', (chunk) => err.push(chunk));
+  child.stdout.on('data', (chunk) => collect(out, 'stdout', chunk, maxStdoutBytes, 'stdout'));
+  child.stderr.on('data', (chunk) => collect(err, 'stderr', chunk, maxStderrBytes, 'stderr'));
   child.on('error', (error) => finish({ status: null, error }));
   child.on('close', (status) => finish({ status, error: undefined }));
 });
@@ -196,6 +229,16 @@ module.exports = {
   MANIFEST_VERSION,
   FUND_STATE_MANIFEST_FILENAME,
   SPAWN_TIMEOUT_MS,
+  ARCHIVE_MAX_ENTRIES,
+  ARCHIVE_MAX_CENTRAL_DIRECTORY_BYTES,
+  ARCHIVE_MAX_FILE_BYTES,
+  ARCHIVE_MAX_MEMBER_BYTES,
+  ARCHIVE_MAX_UNCOMPRESSED_BYTES,
+  ARCHIVE_MAX_EXPANSION_RATIO,
+  ARCHIVE_EXPANSION_SLACK_BYTES,
+  ARCHIVE_FREE_SPACE_RESERVE_BYTES,
+  ARCHIVE_MAX_MANIFEST_BYTES,
+  ARCHIVE_MAX_DIAGNOSTIC_BYTES,
   ROOT_COMPARE_MAX_BYTES,
   spawnAsync,
   ROOT_CREDENTIAL_FILES,

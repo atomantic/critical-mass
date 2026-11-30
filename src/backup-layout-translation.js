@@ -241,7 +241,7 @@ const projectedArchivePaths = (entries, { translations, rootTranslation }) => {
  *
  * @param {Object} params
  * @param {string} params.zipPath
- * @param {{entries: string[], members: Map<string, string>}} params.archive
+ * @param {{entries: string[], members: Map<string, string>, memberSizes: Map<string, {uncompressedBytes: number}>}} params.archive
  * @param {Object|null} params.snapshot - Archive configuration snapshot, if any
  * @param {Object} params.destinationConfig - Destination's effective configuration
  * @returns {{legacyLayout: boolean, layoutTranslations: Array<{exchange: string, pair: string}>,
@@ -249,7 +249,7 @@ const projectedArchivePaths = (entries, { translations, rootTranslation }) => {
  *   unresolvableLayoutExchanges: string[]}}
  */
 const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConfig }) => {
-  const { entries, members } = archive;
+  const { entries, members, memberSizes } = archive;
   const { translations, unresolvable, rootTranslation } = planLayoutTranslation({
     exchangeFiles: collectExchangeFilesFromEntries(entries),
     rootFiles: collectRootFilesFromEntries(entries),
@@ -260,8 +260,14 @@ const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConf
     entries,
     rootTranslation,
     readEntry: (entry) => {
-      const result = spawnSync('unzip', ['-p', zipPath, unzipMember(members.get(entry))], { timeout: SPAWN_TIMEOUT_MS, maxBuffer: ROOT_COMPARE_MAX_BYTES });
-      return result.error || result.status !== 0 ? null : result.stdout;
+      const expected = memberSizes.get(entry)?.uncompressedBytes;
+      const member = members.get(entry);
+      if (!member || expected === undefined || expected > ROOT_COMPARE_MAX_BYTES) return null;
+      const result = spawnSync('unzip', ['-p', zipPath, unzipMember(member)], {
+        timeout: SPAWN_TIMEOUT_MS,
+        maxBuffer: Math.max(1, expected),
+      });
+      return result.error || result.status !== 0 || result.stdout.length !== expected ? null : result.stdout;
     },
   })];
   return {

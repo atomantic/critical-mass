@@ -25,6 +25,17 @@ const maintenance = require('../src/restore-maintenance');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 const { buildConfigSnapshot } = require('../src/config-utils');
 const {
+  ARCHIVE_EXPANSION_SLACK_BYTES,
+  ARCHIVE_MAX_ENTRIES,
+  ARCHIVE_MAX_MEMBER_BYTES,
+  ARCHIVE_MAX_UNCOMPRESSED_BYTES,
+} = require('../src/backup-common');
+const {
+  inspectArchivePaths,
+  readArchiveMemberAsync,
+  validateBackupArchiveAsync,
+} = require('../src/backup-archive');
+const {
   createBackup,
   createFundStateBackup,
   restoreBackup,
@@ -40,7 +51,8 @@ const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
 
 // A minimal stored ZIP fixture, built in Node so the tests can retain literal
 // ./ prefixes and Unix symlink metadata without requiring Python or zipnote.
-const archiveWithMembers = (file, members, { zip64 = false } = {}) => {
+const archiveWithMembers = (file, members, { zip64 = false, zip64Sizes = false } = {}) => {
+  const useZip64 = zip64 || zip64Sizes;
   const local = [];
   const central = [];
   let offset = 0;
@@ -58,43 +70,55 @@ const archiveWithMembers = (file, members, { zip64 = false } = {}) => {
     const crc = crc32(content);
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0);
-    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(zip64Sizes ? 45 : 20, 4);
     header.writeUInt16LE(0x800, 6);
     header.writeUInt32LE(crc, 14);
-    header.writeUInt32LE(content.length, 18);
-    header.writeUInt32LE(content.length, 22);
+    header.writeUInt32LE(zip64Sizes ? 0xffffffff : content.length, 18);
+    header.writeUInt32LE(zip64Sizes ? 0xffffffff : content.length, 22);
     header.writeUInt16LE(name.length, 26);
+    const localZip64Extra = zip64Sizes ? Buffer.alloc(20) : Buffer.alloc(0);
+    if (zip64Sizes) {
+      localZip64Extra.writeUInt16LE(1, 0);
+      localZip64Extra.writeUInt16LE(16, 2);
+      localZip64Extra.writeBigUInt64LE(BigInt(content.length), 4);
+      localZip64Extra.writeBigUInt64LE(BigInt(content.length), 12);
+      header.writeUInt16LE(localZip64Extra.length, 28);
+    }
     const entry = Buffer.alloc(46);
     entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(member.dos ? 0x0014 : 0x0314, 4);
-    entry.writeUInt16LE(20, 6);
+    entry.writeUInt16LE(member.dos ? (zip64Sizes ? 0x002d : 0x0014) : (zip64Sizes ? 0x032d : 0x0314), 4);
+    entry.writeUInt16LE(zip64Sizes ? 45 : 20, 6);
     entry.writeUInt16LE(0x800, 8);
     entry.writeUInt32LE(crc, 16);
-    entry.writeUInt32LE(content.length, 20);
-    entry.writeUInt32LE(content.length, 24);
+    entry.writeUInt32LE(zip64Sizes ? 0xffffffff : content.length, 20);
+    entry.writeUInt32LE(zip64Sizes ? 0xffffffff : content.length, 24);
     entry.writeUInt16LE(name.length, 28);
-    const zip64Extra = zip64 ? Buffer.alloc(12) : Buffer.alloc(0);
-    if (zip64) {
+    const zip64Values = [
+      ...(zip64Sizes ? [BigInt(content.length), BigInt(content.length)] : []),
+      ...(useZip64 ? [BigInt(offset)] : []),
+    ];
+    const zip64Extra = useZip64 ? Buffer.alloc(4 + (zip64Values.length * 8)) : Buffer.alloc(0);
+    if (useZip64) {
       zip64Extra.writeUInt16LE(1, 0);
-      zip64Extra.writeUInt16LE(8, 2);
-      zip64Extra.writeBigUInt64LE(BigInt(offset), 4);
+      zip64Extra.writeUInt16LE(zip64Values.length * 8, 2);
+      zip64Values.forEach((value, index) => zip64Extra.writeBigUInt64LE(value, 4 + (index * 8)));
       entry.writeUInt16LE(zip64Extra.length, 30);
     }
     entry.writeUInt32LE(member.dos ? (member.name.endsWith('/') ? 0x10 : 0x20) : ((member.mode ?? 0o100644) << 16) >>> 0, 38);
-    entry.writeUInt32LE(zip64 ? 0xffffffff : offset, 42);
-    local.push(header, name, content);
+    entry.writeUInt32LE(useZip64 ? 0xffffffff : offset, 42);
+    local.push(header, name, localZip64Extra, content);
     central.push(entry, name, zip64Extra);
-    offset += header.length + name.length + content.length;
+    offset += header.length + name.length + localZip64Extra.length + content.length;
   }
   const centralSize = central.reduce((sum, part) => sum + part.length, 0);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(zip64 ? 0xffff : members.length, 8);
-  end.writeUInt16LE(zip64 ? 0xffff : members.length, 10);
-  end.writeUInt32LE(zip64 ? 0xffffffff : centralSize, 12);
-  end.writeUInt32LE(zip64 ? 0xffffffff : offset, 16);
+  end.writeUInt16LE(useZip64 ? 0xffff : members.length, 8);
+  end.writeUInt16LE(useZip64 ? 0xffff : members.length, 10);
+  end.writeUInt32LE(useZip64 ? 0xffffffff : centralSize, 12);
+  end.writeUInt32LE(useZip64 ? 0xffffffff : offset, 16);
   const trailer = [];
-  if (zip64) {
+  if (useZip64) {
     const end64 = Buffer.alloc(56);
     end64.writeUInt32LE(0x06064b50, 0);
     end64.writeBigUInt64LE(44n, 4);
@@ -111,6 +135,52 @@ const archiveWithMembers = (file, members, { zip64 = false } = {}) => {
     trailer.push(end64, locator);
   }
   fs.writeFileSync(file, Buffer.concat([...local, ...central, ...trailer, end]));
+};
+
+/** Rewrite one central-directory size without allocating the declared output. */
+const rewriteCentralSizes = (file, { compressedBytes, uncompressedBytes }) => {
+  const bytes = fs.readFileSync(file);
+  const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.notEqual(central, -1);
+  if (compressedBytes !== undefined) bytes.writeUInt32LE(compressedBytes, central + 20);
+  if (uncompressedBytes !== undefined) bytes.writeUInt32LE(uncompressedBytes, central + 24);
+  fs.writeFileSync(file, bytes);
+};
+
+/** Rewrite every classic central entry to exercise aggregate accounting. */
+const rewriteAllCentralSizes = (file, compressedBytes, uncompressedBytes) => {
+  const bytes = fs.readFileSync(file);
+  const end = bytes.length - 22;
+  let cursor = bytes.readUInt32LE(end + 16);
+  const count = bytes.readUInt16LE(end + 10);
+  for (let index = 0; index < count; index++) {
+    assert.equal(bytes.readUInt32LE(cursor), 0x02014b50);
+    bytes.writeUInt32LE(compressedBytes, cursor + 20);
+    bytes.writeUInt32LE(uncompressedBytes, cursor + 24);
+    cursor += 46 + bytes.readUInt16LE(cursor + 28) + bytes.readUInt16LE(cursor + 30) + bytes.readUInt16LE(cursor + 32);
+  }
+  fs.writeFileSync(file, bytes);
+};
+
+/** Rewrite the classic EOCD member count to exercise the pre-allocation cap. */
+const rewriteEntryCount = (file, count) => {
+  const bytes = fs.readFileSync(file);
+  const end = bytes.length - 22;
+  assert.equal(bytes.readUInt32LE(end), 0x06054b50);
+  bytes.writeUInt16LE(count, end + 8);
+  bytes.writeUInt16LE(count, end + 10);
+  fs.writeFileSync(file, bytes);
+};
+
+/** Rewrite the first ZIP64 uncompressed-size value in a central entry. */
+const rewriteZip64UncompressedSize = (file, bytesDeclared) => {
+  const bytes = fs.readFileSync(file);
+  const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.notEqual(central, -1);
+  const extra = central + 46 + bytes.readUInt16LE(central + 28);
+  assert.equal(bytes.readUInt16LE(extra), 1);
+  bytes.writeBigUInt64LE(BigInt(bytesDeclared), extra + 4);
+  fs.writeFileSync(file, bytes);
 };
 
 /**
@@ -830,20 +900,101 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
   });
 
-  it('accepts ZIP64 directory and local-offset metadata through inspection and restore', async () => {
+  it('accepts ZIP64 directory, member-size, and local-offset metadata through inspection and restore', async () => {
     const dest = makeInstall('dest-zip64', BASE);
     const backups = path.join(dest.dataDir, 'backups');
     fs.mkdirSync(backups);
     const filename = 'backup-zip64.zip';
     archiveWithMembers(path.join(backups, filename), [
       { name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[]}' },
-    ], { zip64: true });
+    ], { zip64Sizes: true });
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
     assert.equal(inspectBackup(filename, options).legacy, true);
     assert.deepEqual(await checkRestorePreconditions(filename, options), { ok: true });
     const restored = restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
+  });
+
+  it('rejects oversized, high-expansion, and over-count archives before decompression', async () => {
+    const dest = makeInstall('dest-archive-budgets', BASE);
+    const backups = path.join(dest.dataDir, 'backups');
+    fs.mkdirSync(backups);
+    const cases = [
+      {
+        filename: 'backup-oversized-member.zip',
+        mutate: (file) => rewriteCentralSizes(file, { uncompressedBytes: ARCHIVE_MAX_MEMBER_BYTES + 1 }),
+      },
+      {
+        filename: 'backup-oversized-zip64-member.zip',
+        archiveOptions: { zip64Sizes: true },
+        mutate: (file) => rewriteZip64UncompressedSize(file, ARCHIVE_MAX_MEMBER_BYTES + 1),
+      },
+      {
+        filename: 'backup-high-expansion.zip',
+        mutate: (file) => rewriteCentralSizes(file, { compressedBytes: 1, uncompressedBytes: ARCHIVE_EXPANSION_SLACK_BYTES + 1 }),
+      },
+      {
+        filename: 'backup-oversized-aggregate.zip',
+        members: Array.from(
+          { length: Math.floor(ARCHIVE_MAX_UNCOMPRESSED_BYTES / ARCHIVE_MAX_MEMBER_BYTES) + 1 },
+          (_, index) => ({ name: `notes/${index}.txt`, content: '' }),
+        ),
+        mutate: (file) => rewriteAllCentralSizes(file, ARCHIVE_MAX_MEMBER_BYTES, ARCHIVE_MAX_MEMBER_BYTES),
+      },
+      {
+        filename: 'backup-too-many-members.zip',
+        mutate: (file) => rewriteEntryCount(file, ARCHIVE_MAX_ENTRIES + 1),
+      },
+    ];
+    for (const { filename, archiveOptions, members, mutate } of cases) {
+      const file = path.join(backups, filename);
+      archiveWithMembers(file, members || [{ name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[]}' }], archiveOptions);
+      mutate(file);
+      const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
+      assert.equal(inspectBackup(filename, options).code, 'archive-resource-limits');
+      assert.equal((await validateBackupArchiveAsync(file, { allowLegacy: true })).code, 'archive-resource-limits');
+      assert.equal((await checkRestorePreconditions(filename, options)).code, 'archive-resource-limits');
+      assert.equal(restoreBackup(filename, options).code, 'archive-resource-limits');
+      assert.equal(fs.existsSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json')), false);
+    }
+  });
+
+  it('caps observed member output when metadata understates decompressed bytes', async () => {
+    const dest = makeInstall('dest-archive-observed-budget', BASE);
+    const backups = path.join(dest.dataDir, 'backups');
+    fs.mkdirSync(backups);
+    const filename = 'backup-understated-member.zip';
+    const file = path.join(backups, filename);
+    archiveWithMembers(file, [{ name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[{"id":"must-not-expand"}]}' }]);
+    rewriteCentralSizes(file, { uncompressedBytes: 1 });
+
+    const archive = inspectArchivePaths(file);
+    assert.equal(archive.ok, true);
+    if (archive.ok === false) return;
+    const read = await readArchiveMemberAsync(file, archive, 'coinbase/ETH-USDC/state.json');
+    assert.match(read.error?.message || '', /stdout limit/);
+    const restored = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+    assert.equal(restored.code, 'archive-corrupt');
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json')), false);
+  });
+
+  it('retains the configured free-space reserve before creating restore output', () => {
+    const dest = makeInstall('dest-archive-reserve', BASE);
+    const backups = path.join(dest.dataDir, 'backups');
+    fs.mkdirSync(backups);
+    const filename = 'backup-no-staging-space.zip';
+    archiveWithMembers(path.join(backups, filename), [{ name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[]}' }]);
+    const fsAny = /** @type {any} */ (fs);
+    const statfsSync = fsAny.statfsSync;
+    fsAny.statfsSync = () => ({ bavail: 1n, bsize: 1n });
+    try {
+      const restored = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+      assert.equal(restored.code, 'archive-insufficient-space');
+      assert.equal(fs.existsSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json')), false);
+    } finally {
+      fsAny.statfsSync = statfsSync;
+    }
   });
 
   it('reads a literal bracketed accounting member rather than an unzip wildcard match', async () => {
