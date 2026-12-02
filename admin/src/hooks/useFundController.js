@@ -121,6 +121,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const summary = summarySnapshot?.fund === selectedFund ? summarySnapshot.data : null
   const committedFundRef = useRef(selectedFund)
   const actionFenceRef = useRef({ navigationGeneration: 0, actionGeneration: 0 })
+  const pendingActionRef = useRef(null)
   const summaryRequestRef = useRef({ generation: 0, controller: null })
   const statusRequestRef = useRef({ generation: 0, controller: null, routeSnapshot: null })
   const pathname = location.pathname
@@ -146,6 +147,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       committedFundRef.current = selectedFund
       actionFenceRef.current.navigationGeneration += 1
       actionFenceRef.current.actionGeneration += 1
+      pendingActionRef.current = null
 
       summaryRequestRef.current.generation += 1
       summaryRequestRef.current.controller?.abort()
@@ -177,7 +179,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
     }
   }, [selectedFund])
 
-  const beginFundAction = (setPending) => {
+  const beginFundAction = (action, setPending) => {
+    if (pendingActionRef.current === action) return null
+    pendingActionRef.current = action
+
     // A control result is authoritative over any status read begun before it.
     // This specifically prevents an old Start refresh from overwriting a Stop.
     invalidateStatusRead()
@@ -361,10 +366,11 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   // Start regime engine
   const handleStartRegime = async () => {
-    const actionGeneration = beginFundAction(setStarting)
+    const token = beginFundAction('start', setStarting)
+    if (!token) return
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/start${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(actionGeneration)) return
+      if (!isCurrentFundAction(token)) return
       if (result.ok) {
         invalidateStatusRead()
         if (result.data?.autoClosed) {
@@ -394,16 +400,20 @@ export default function useFundController({ location, navigate, addToast, isGlob
         addToast({ type: 'error', title: 'Failed to start regime engine', message: describeMutationFailure(result) })
       }
     } finally {
-      if (isCurrentFundAction(actionGeneration)) setStarting(false)
+      if (isCurrentFundAction(token)) {
+        pendingActionRef.current = null
+        setStarting(false)
+      }
     }
   }
 
   // Stop regime engine
   const handleStopRegime = async () => {
-    const actionGeneration = beginFundAction(setStopping)
+    const token = beginFundAction('stop', setStopping)
+    if (!token) return
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/stop${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(actionGeneration)) return
+      if (!isCurrentFundAction(token)) return
       if (result.ok) {
         invalidateStatusRead()
         patchFundState(currentExchange, currentPair, { regimeRunning: false, engineDown: false })
@@ -413,7 +423,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
         addToast({ type: 'error', title: 'Failed to stop regime engine', message: describeMutationFailure(result) })
       }
     } finally {
-      if (isCurrentFundAction(actionGeneration)) setStopping(false)
+      if (isCurrentFundAction(token)) {
+        pendingActionRef.current = null
+        setStopping(false)
+      }
     }
   }
 
@@ -425,10 +438,11 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   // Submit close — drain current cycle, then auto-stop
   const submitCloseFund = async () => {
-    const actionGeneration = beginFundAction(setClosing)
+    const token = beginFundAction('close', setClosing)
+    if (!token) return
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/close${pairQuery()}`, { reason: closeFundReason || undefined }, { allowEmpty: true })
-      if (!isCurrentFundAction(actionGeneration)) return
+      if (!isCurrentFundAction(token)) return
       if (result.ok) {
         invalidateStatusRead()
         setRegimeLifecycle('draining')
@@ -444,7 +458,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
         addToast({ type: 'error', title: 'Failed to close fund', message: describeMutationFailure(result) })
       }
     } finally {
-      if (isCurrentFundAction(actionGeneration)) setClosing(false)
+      if (isCurrentFundAction(token)) {
+        pendingActionRef.current = null
+        setClosing(false)
+      }
     }
   }
 
@@ -455,10 +472,11 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   // Submit reopen — lifecycle 'closed' → 'active'. Does NOT restart the engine.
   const submitReopenFund = async () => {
-    const actionGeneration = beginFundAction(setReopening)
+    const token = beginFundAction('reopen', setReopening)
+    if (!token) return
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/reopen${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(actionGeneration)) return
+      if (!isCurrentFundAction(token)) return
       if (result.ok) {
         invalidateStatusRead()
         setRegimeLifecycle('active')
@@ -474,7 +492,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
         addToast({ type: 'error', title: 'Failed to reopen fund', message: describeMutationFailure(result) })
       }
     } finally {
-      if (isCurrentFundAction(actionGeneration)) setReopening(false)
+      if (isCurrentFundAction(token)) {
+        pendingActionRef.current = null
+        setReopening(false)
+      }
     }
   }
 
@@ -484,17 +505,19 @@ export default function useFundController({ location, navigate, addToast, isGlob
   }
 
   const handleExecuteResetDryRun = async () => {
-    const actionGeneration = beginFundAction(setResetting)
+    const token = beginFundAction('reset', setResetting)
+    if (!token) return
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/dry-run/reset${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(actionGeneration)) return
+      if (!isCurrentFundAction(token)) return
       if (result.ok) {
         invalidateStatusRead()
       } else {
         addToast({ type: 'error', title: 'Failed to reset dry-run state', message: describeMutationFailure(result) })
       }
     } finally {
-      if (isCurrentFundAction(actionGeneration)) {
+      if (isCurrentFundAction(token)) {
+        pendingActionRef.current = null
         setResetting(false)
         setResetDryRunConfirm(false)
       }
