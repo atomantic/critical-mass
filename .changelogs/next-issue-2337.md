@@ -1,2 +1,3 @@
 - Docker now reports the container as unhealthy when the dashboard gateway stops responding, even if the exchange engines are still running.
 - CI, Docker build and release jobs now have explicit time limits so stalled jobs fail sooner.
+- The Docker runtime includes Alpine's BusyBox security fix for CVE-2026-140044.
