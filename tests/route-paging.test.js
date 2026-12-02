@@ -30,14 +30,12 @@ describe('GET /api/sentinel/alerts paging', () => {
   };
   const run = (handler, query) => { let body; handler({ query }, { json: (b) => { body = b; } }); return body; };
 
-  it('returns the full envelope (items + alias) without paging params', () => {
+  it('returns the full envelope without paging params', () => {
     const all = [1, 2, 3, 4, 5].map((id) => ({ id }));
-    assert.deepEqual(run(setup(), {}), { success: true, items: all, alerts: all, total: 5, limit: MAX_PAGE_LIMIT, offset: 0 });
+    assert.deepEqual(run(setup(), {}), { success: true, items: all, total: 5, limit: MAX_PAGE_LIMIT, offset: 0 });
   });
   it('returns a page with total', () => {
     const body = run(setup(), { limit: '2', offset: '1' });
-    assert.deepEqual(body.items, [{ id: 2 }, { id: 3 }]);
-    assert.deepEqual(body.alerts, body.items);
-    assert.equal(body.total, 5);
+    assert.deepEqual(body, { success: true, items: [{ id: 2 }, { id: 3 }], total: 5, limit: 2, offset: 1 });
   });
 });

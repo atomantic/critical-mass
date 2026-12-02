@@ -75,11 +75,6 @@ module.exports = (app, { DATA_DIR, trackBackgroundWork }, { allowedOrigins = par
 
   app.get('/api/providers/samples', (req, res) => sendRedacted(res, { providers: providers.samples() }));
 
-  app.get('/api/providers/:id', (req, res) => {
-    const provider = providers.get(req.params.id);
-    return provider ? sendRedacted(res, provider) : providerNotFound(res);
-  });
-
   app.post('/api/providers', (req, res) => {
     res.status(201);
     sendRedacted(res, providers.create(req.body || {}));

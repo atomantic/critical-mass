@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     if (url === '/api/arbitrage/status') return ok(status)
     if (url === '/api/arbitrage/snapshot') return ok(snapshot)
-    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity], alerts: [opportunity] })
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity] })
     return ok({ success: true })
   }))
 })

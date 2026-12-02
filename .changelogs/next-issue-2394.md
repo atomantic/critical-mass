@@ -1,0 +1,1 @@
+- Removed unused admin API endpoints and engine requests. Paged UpDown trades and Sentinel and Arbitrage alerts now return a single list under `items`.

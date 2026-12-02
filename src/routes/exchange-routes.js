@@ -14,8 +14,6 @@ const {
   getGlobalConfig,
   getConfiguredFunds,
   getEnabledExchanges,
-  getFundsForExchange,
-  getDefaultPair,
   resolveConfiguredPair,
   getRegimeConfig,
   setFundEnabled,
@@ -25,13 +23,13 @@ const {
   productIdMatchesPair,
   getFundStateConflict,
 } = require('../config-utils');
-const { createContextLogger, getLogFile } = require('../logger');
+const { createContextLogger } = require('../logger');
 const { syncFundOrders, runIntervalCycle, resumePendingBuy, executeConsolidation, reconcilePlacementIntent, retryFailedSell } = require('../dca-engine');
 const { shouldAutoResumeRegime, readBooleanFlag } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate, validateAndSanitizeRegimeConfig, EXCHANGE_CONFIG_SCHEMA } = require('../config-validator');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { resolvePairParam, createIPCResolver, asyncRoute, tradeResultStatusCode, parsePaging, pagedEnvelope, isDcaBusy, sendDcaBusyResponse } = require('./route-utils');
+const { resolvePairParam, createIPCResolver, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -74,10 +72,10 @@ const exchangeLogger = (exchange, pair, route) => createContextLogger({
 
 /**
  * @param {import('express').Express} app
- * @param {{exchangeIPCMap: Object, parseTSV: Function, calculateCostBasis: Function, getNextTradeInfo: Function}} deps
+ * @param {{exchangeIPCMap: Object}} deps
  */
 module.exports = (app, deps) => {
-  const { exchangeIPCMap, parseTSV, calculateCostBasis, getNextTradeInfo } = deps;
+  const { exchangeIPCMap } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
   const getEngineDown = (exchange) => {
     const ipc = exchangeIPCMap?.[exchange];
@@ -125,31 +123,6 @@ module.exports = (app, deps) => {
   });
 
   // ========= Fund Management =========
-
-  // List funds (pairs) configured on an exchange
-  app.get('/api/:exchange/funds', (req, res) => {
-    const { exchange } = req.params;
-    const funds = getFundsForExchange(exchange);
-    const engineDown = getEngineDown(exchange);
-    res.json({
-      exchange,
-      defaultPair: getDefaultPair(exchange),
-      funds: funds.map((pair) => {
-        const config = getFundConfig(exchange, pair);
-        const regimeState = regimeStateStore.loadFundRegimeState(exchange, pair);
-        return {
-          pair,
-          productId: config.productId,
-          enabled: config.enabled,
-          dryRun: config.dryRun,
-          strategy: config.dcaStrategy || 'fixed',
-          regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
-          engineDown,
-          lifecycle: regimeState?.position?.lifecycle || 'active',
-        };
-      }),
-    });
-  });
 
   // Add a new fund (exchange + pair). Validates pair format, refuses
   // duplicates, and verifies the productId is supported by the adapter.
@@ -313,8 +286,10 @@ module.exports = (app, deps) => {
   });
 
   // Get config for an exchange/fund (?pair= optional)
-  app.get('/api/:exchange/config', (req, res) => {
+  app.get('/api/:exchange/config', (req, res, next) => {
     const { exchange } = req.params;
+    // Keep the reserved backup namespace out of exchange config routing.
+    if (exchange.toLowerCase() === 'backups') return next();
     const { pair, error } = resolvePairParam(req);
     if (error) return res.status(400).json({ success: false, error });
     const config = getFundConfig(exchange, pair);
@@ -443,16 +418,6 @@ module.exports = (app, deps) => {
     const config = getFundConfig(exchange, pair);
     const state = dcaState.loadState(config, exchange, pair);
     res.json(state);
-  });
-
-  // Get transactions for an exchange/fund (?pair= optional)
-  app.get('/api/:exchange/transactions', (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-    const logFile = getLogFile(exchange, pair);
-    const transactions = parseTSV(logFile);
-    res.json(pagedEnvelope(transactions, parsePaging(req.query)));
   });
 
   // Get live status for an exchange

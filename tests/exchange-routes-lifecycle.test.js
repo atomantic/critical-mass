@@ -155,7 +155,6 @@ const setup = (ipcRequest = () => Promise.resolve({ success: true }), ipcConnect
   if (ipcConnected !== null) ipc.isConnected = () => ipcConnected;
   registerExchangeRoutes(app, {
     exchangeIPCMap: { coinbase: ipc },
-    parseTSV: () => [],
     calculateCostBasis: () => ({}),
     getNextTradeInfo: () => ({}),
   });
@@ -189,7 +188,7 @@ describe('fund lifecycle routes', () => {
       ['disconnected engine with auto-resume enabled', false, true, false],
       ['IPC client without connectivity reporting', null, false, true],
     ]) {
-      it(`reports both exchange and fund-list status for a ${name}`, async () => {
+      it(`reports exchange fund status for a ${name}`, async () => {
         const { app } = setup(undefined, connected);
         writeRunningFlag('coinbase', 'BTC-USDC');
 
@@ -197,11 +196,6 @@ describe('fund lifecycle routes', () => {
         const exchangeFund = exchanges.body.exchanges.find((fund) => fund.pair === 'BTC-USDC');
         assert.equal(exchangeFund.engineDown, expectedDown);
         assert.equal(exchangeFund.regimeRunning, expectedRunning);
-
-        const funds = await invoke(app, 'GET /api/:exchange/funds', { params: { exchange: 'coinbase' } });
-        const listedFund = funds.body.funds.find((fund) => fund.pair === 'BTC-USDC');
-        assert.equal(listedFund.engineDown, expectedDown);
-        assert.equal(listedFund.regimeRunning, expectedRunning);
       });
     }
   });
@@ -617,8 +611,8 @@ describe('fund lifecycle routes', () => {
       assert.equal(freshState.position.realizedPnL, 0, 'fresh fund must not inherit old realized P&L');
       assert.ok(!realFs.existsSync(path.join(fundDir('coinbase', 'SOL-USDC'), 'fill-ledger.json')), 'fresh fund must not inherit the old ledger');
 
-      const remaining = await invoke(app, 'GET /api/:exchange/funds', { params: { exchange: 'coinbase' } });
-      const pairs = remaining.body.funds.map((f) => f.pair);
+      const remaining = await invoke(app, 'GET /api/exchanges');
+      const pairs = remaining.body.exchanges.filter((fund) => fund.exchange === 'coinbase').map((fund) => fund.pair);
       assert.ok(pairs.includes('SOL-USDC'), 'the pair should be available again after its old directory is archived');
       assert.ok(pairs.includes('BTC-USDC') && pairs.includes('ETH-USDC'), 'other funds on the exchange must survive');
     });
@@ -644,8 +638,8 @@ describe('fund lifecycle routes', () => {
       // Simulate a fresh process: same files on disk, no in-process cache.
       configUtils._resetConfigCacheForTests();
 
-      const remaining = await invoke(app, 'GET /api/:exchange/funds', { params: { exchange: 'coinbase' } });
-      const pairs = remaining.body.funds.map((f) => f.pair);
+      const remaining = await invoke(app, 'GET /api/exchanges');
+      const pairs = remaining.body.exchanges.filter((fund) => fund.exchange === 'coinbase').map((fund) => fund.pair);
       assert.deepStrictEqual(pairs, ['BTC-USDC'], 'base-config fund must not resurrect');
 
       // A second delete attempt now sees it as gone rather than silently
@@ -718,41 +712,6 @@ describe('fund lifecycle routes', () => {
         params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
       });
       assert.equal(after.body.dryRun, true, 'disk state must match persisted:true even though the engine rejected it');
-    });
-  });
-
-  describe('GET /api/:exchange/transactions (issue #543)', () => {
-    it('resolves the requested pair, so two funds on one exchange see distinct histories', async () => {
-      // Real logger + real parseTSV, writing under the same tempRoot the
-      // fundPaths.getExchangeDataDir patch in beforeEach points at — this
-      // exercises getLogFile's actual per-fund path resolution end to end,
-      // not a mock of it.
-      const { logBuy } = require('../src/logger');
-      const { parseTSV } = require('../src/shared-utils');
-      const state = { usdcFundSize: 100, assetReserves: 0, outstandingOrdersUSDC: 0, outstandingOrdersAsset: 0 };
-      logBuy({ price: 100, assetAmount: 1, usdcAmount: 100, orderId: 'buy-btc' }, state, 'coinbase', 'BTC-USDC');
-      logBuy({ price: 3000, assetAmount: 1, usdcAmount: 3000, orderId: 'buy-eth' }, state, 'coinbase', 'ETH-USDC');
-
-      setupFsMocks(BASE_CONFIG);
-      const app = createFakeApp();
-      registerExchangeRoutes(app, {
-        exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
-        parseTSV,
-        calculateCostBasis: () => ({}),
-        getNextTradeInfo: () => ({}),
-      });
-
-      const btc = await invoke(app, 'GET /api/:exchange/transactions', {
-        params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
-      });
-      const eth = await invoke(app, 'GET /api/:exchange/transactions', {
-        params: { exchange: 'coinbase' }, query: { pair: 'ETH-USDC' },
-      });
-
-      assert.equal(btc.body.items.length, 1);
-      assert.equal(btc.body.items[0]['Order ID'], 'buy-btc');
-      assert.equal(eth.body.items.length, 1);
-      assert.equal(eth.body.items[0]['Order ID'], 'buy-eth');
     });
   });
 });

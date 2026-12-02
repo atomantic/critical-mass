@@ -19,7 +19,7 @@ const ok = (body = {}) => ({ ok: true, status: 200, json: async () => body })
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     if (url === '/api/sentinel/status') return ok(status)
-    if (url.startsWith('/api/sentinel/alerts')) return ok({ alerts: [alert], items: [alert] })
+    if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [alert] })
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return ok({ success: true })
     return ok()
   }))

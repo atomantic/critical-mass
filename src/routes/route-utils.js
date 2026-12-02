@@ -244,15 +244,13 @@ const parsePaging = (query, defaultLimit = MAX_PAGE_LIMIT) => {
 };
 
 /**
- * The one paged-list envelope: `{ success, items, total, limit, offset }`. `alias`
- * also publishes the page under a legacy key (`trades`, `alerts`) for one release.
+ * The one paged-list envelope: `{ success, items, total, limit, offset }`.
  * @param {Array} all - the full list
  * @param {{limit: number, offset: number}} paging
- * @param {string} [alias]
  */
-const pagedEnvelope = (all, paging, alias) => {
+const pagedEnvelope = (all, paging) => {
   const items = all.slice(paging.offset, paging.offset + paging.limit);
-  return { success: true, items, ...(alias && { [alias]: items }), total: all.length, limit: paging.limit, offset: paging.offset };
+  return { success: true, items, total: all.length, limit: paging.limit, offset: paging.offset };
 };
 
 module.exports = { parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, resolvePairParam, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, withConfiguredPair, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };

@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Route tests for the regime engine's operational control endpoints
- * (issue #407): lifecycle start/close/reopen, force-regime and set-body-tp
+ * (issue #407): lifecycle start/close/reopen and set-body-tp
  * parameter validation, and the GET /status offline fallback.
  *
  * These mock the IPC boundary (`exchangeIPCMap[exchange].request`) rather
@@ -328,49 +328,6 @@ describe('POST /api/:exchange/regime/reopen', () => {
 
     assert.equal(res.statusCode, 503);
     assert.equal(res.body.success, false);
-  });
-});
-
-describe('POST /api/:exchange/regime/force-regime', () => {
-  afterEach(() => mock.restoreAll());
-
-  for (const badRegime of ['BULL', 'CRASH']) {
-    it(`rejects an unknown regime (${badRegime}) with 400 and never calls IPC`, async () => {
-      let ipcCalls = 0;
-      const app = setupApp(() => { ipcCalls += 1; return Promise.resolve({ success: true }); });
-
-      const res = await invoke(app, 'POST /api/:exchange/regime/force-regime', reqFor({ regime: badRegime }));
-
-      assert.equal(res.statusCode, 400);
-      assert.equal(res.body.success, false);
-      assert.match(res.body.error, /Invalid regime/);
-      assert.equal(ipcCalls, 0);
-    });
-  }
-
-  it('rejects a missing regime with 400', async () => {
-    const app = setupApp(() => Promise.resolve({ success: true }));
-
-    const res = await invoke(app, 'POST /api/:exchange/regime/force-regime', reqFor({}));
-
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.success, false);
-  });
-
-  it('accepts a valid regime, normalizing case, and forwards it uppercase over IPC', async () => {
-    let seen;
-    const app = setupApp((op, payload) => {
-      seen = { op, payload };
-      return Promise.resolve({ success: true, message: 'Regime forced to HARVEST' });
-    });
-
-    const res = await invoke(app, 'POST /api/:exchange/regime/force-regime', reqFor({ regime: 'harvest', reason: 'macro shift' }));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
-    assert.equal(seen.op, 'regime:force-regime');
-    assert.equal(seen.payload.regime, 'HARVEST');
-    assert.equal(seen.payload.reason, 'macro shift');
   });
 });
 
@@ -1409,9 +1366,7 @@ describe('regime operator and dry-run route forwarding', () => {
     ['GET', 'manual-trades', IPC_CHANNELS.REGIME_MANUAL_TRADES, {}, { success: true, trades: [{ id: 'trade-1' }] }],
     ['POST', 'manual-trade/:tradeId/check', IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { tradeId: 'trade-1' },
       { success: true, trade: { id: 'trade-1', status: 'pending' } }],
-    ['GET', 'dry-run/pnl', IPC_CHANNELS.REGIME_DRY_RUN_PNL, {}, { success: true, isDryRun: true, pnl: { realized: 4 } }],
     ['POST', 'dry-run/reset', IPC_CHANNELS.REGIME_DRY_RUN_RESET, {}, { success: true, status: { cyclesCompleted: 0 } }],
-    ['GET', 'dry-run/state', IPC_CHANNELS.REGIME_DRY_RUN_STATE, {}, { success: true, isDryRun: true, dryRunState: { trades: [] } }],
   ]) {
     it(`${method} /regime/${endpoint} forwards its payload and returns the IPC reply`, async () => {
       const request = mock.fn(async () => reply);
@@ -1428,32 +1383,6 @@ describe('regime operator and dry-run route forwarding', () => {
       ]);
     });
   }
-
-  it('defaults, validates and clamps the dry-run log limit before forwarding', async () => {
-    const reply = { success: true, isDryRun: true, log: [{ event: 'simulated fill' }] };
-    const request = mock.fn(async () => reply);
-    const app = setupApp(request);
-    const limits = [
-      [{}, 100],
-      [{ limit: 'invalid' }, 100],
-      [{ limit: '0' }, 100],
-      [{ limit: '25' }, 25],
-      [{ limit: '9999' }, 500],
-    ];
-    for (const [query, expectedLimit] of limits) {
-      const req = reqFor({});
-      const res = await invoke(app, 'GET /api/:exchange/regime/dry-run/log', {
-        ...req, query: { ...req.query, ...query, offset: '12' },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(res.body, reply);
-      assert.deepEqual(request.mock.calls.at(-1).arguments, [
-        IPC_CHANNELS.REGIME_DRY_RUN_LOG, { limit: expectedLimit }, 'cryptocom', 'CRO_USD',
-      ]);
-    }
-    assert.equal(request.mock.callCount(), limits.length);
-  });
 
   it('returns the live-mode dry-run reset refusal as HTTP 400', async () => {
     const reply = { success: false, error: 'Not in dry-run mode' };
