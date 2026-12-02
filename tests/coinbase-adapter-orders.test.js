@@ -366,3 +366,16 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     assert.equal(orderPosts, 1, 'a stalled placement body read must never trigger a second placement POST');
   });
 });
+
+describe('coinbase getOrder response validation', () => {
+  it('reports a missing or non-object order as a network error with endpoint metadata', async () => {
+    for (const body of [null, {}, { order: null }, { order: [] }]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      installFetchMock(() => body);
+      await assert.rejects(
+        () => adapter.getOrder('order-123'),
+        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/orders/historical/order-123' && /malformed/.test(error.message),
+      );
+    }
+  });
+});

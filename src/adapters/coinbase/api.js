@@ -342,11 +342,12 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     // family can echo a non-empty cursor on the final page, and a stuck cursor
     // that round-trips to the same page would otherwise spin an infinite loop
     // on the hot path (entry sizing, reconcile) — burning rate limit until
-    // restart. Guards: honor has_next === false, stop on a repeated cursor,
+    // restart. Guards: honor has_next === false, reject incomplete pagination,
     // cap total pages, and encodeURIComponent the opaque cursor token. (#208C)
     const basePath = '/api/v3/brokerage/accounts?limit=250';
     const MAX_PAGES = 1000;
     let cursor = null;
+    const seenCursors = new Set();
     let allMatchingAccounts = [];
 
     // Collect all accounts for this currency across pages
@@ -354,12 +355,26 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
       const data = await makeRequest('GET', apiPath);
 
-      const matches = (data.accounts || []).filter(a => a.currency === currency);
+      if (!Array.isArray(data?.accounts)) {
+        throw createNetworkError('Coinbase accounts response is malformed: expected accounts array', 'GET /api/v3/brokerage/accounts');
+      }
+      const matches = data.accounts.filter(a => a.currency === currency);
       allMatchingAccounts = allMatchingAccounts.concat(matches);
 
       const nextCursor = data.cursor;
-      cursor = (data.has_next !== false && nextCursor && nextCursor !== cursor) ? nextCursor : null;
-      if (!cursor) break;
+      if (data.has_next === false || (data.has_next == null && !nextCursor)) {
+        cursor = null;
+        break;
+      }
+      if (typeof nextCursor !== 'string' || !nextCursor.trim() || seenCursors.has(nextCursor)) {
+        throw createNetworkError('Coinbase accounts pagination is incomplete: missing or repeated cursor', 'GET /api/v3/brokerage/accounts');
+      }
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
+    }
+
+    if (cursor) {
+      throw createNetworkError(`Coinbase accounts pagination exceeded ${MAX_PAGES}-page limit`, 'GET /api/v3/brokerage/accounts');
     }
 
     if (allMatchingAccounts.length === 0) {
@@ -532,7 +547,10 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    */
   adapter.getOrder = async (orderId) => {
     const data = await makeRequest('GET', `/api/v3/brokerage/orders/historical/${orderId}`);
-    const order = data.order;
+    const order = data?.order;
+    if (!order || typeof order !== 'object' || Array.isArray(order)) {
+      throw createNetworkError(`Coinbase order response is malformed for order ${orderId}`, `GET /api/v3/brokerage/orders/historical/${orderId}`);
+    }
 
     return {
       orderId: order.order_id,

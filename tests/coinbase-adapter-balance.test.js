@@ -87,10 +87,57 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
       has_next: true,
     }));
 
-    const bal = await adapter.getAccountBalance('BTC');
-    // First page (no cursor) → STUCK, second page (cursor=STUCK) repeats → stop.
-    assert.equal(calls.length, 2, 'should break once the cursor repeats');
-    assert.equal(bal.total, 0);
+    await assert.rejects(
+      () => adapter.getAccountBalance('BTC'),
+      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+    );
+    assert.equal(calls.length, 2, 'should stop once the cursor repeats');
+  });
+
+  it('stops a multi-page cursor cycle when a cursor is seen again', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const { calls } = installFetchMock((url) => {
+      const cursor = url.searchParams.get('cursor');
+      if (!cursor) return { accounts: [], cursor: 'A', has_next: true };
+      if (cursor === 'A') return { accounts: [], cursor: 'B', has_next: true };
+      return { accounts: [], cursor: 'A', has_next: true };
+    });
+
+    await assert.rejects(
+      () => adapter.getAccountBalance('BTC'),
+      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+    );
+    assert.equal(calls.length, 3);
+  });
+
+  it('rejects a missing or non-array accounts field as a network error', async () => {
+    for (const body of [{ has_next: false }, { accounts: {}, has_next: false }]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      installFetchMock(() => body);
+      await assert.rejects(
+        () => adapter.getAccountBalance('BTC'),
+        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/accounts' && /expected accounts array/.test(error.message),
+      );
+    }
+  });
+
+  it('rejects a missing cursor when Coinbase reports another page', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({ accounts: [], has_next: true }));
+    await assert.rejects(
+      () => adapter.getAccountBalance('BTC'),
+      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+    );
+  });
+
+  it('rejects when the page budget is exhausted before pagination completes', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const { calls } = installFetchMock((_url, allCalls) => ({ accounts: [], cursor: `page-${allCalls.length}`, has_next: true }));
+    await assert.rejects(
+      () => adapter.getAccountBalance('BTC'),
+      (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/accounts' && /exceeded 1000-page limit/.test(error.message),
+    );
+    assert.equal(calls.length, 1000);
   });
 
   it('encodeURIComponent-encodes an opaque cursor containing =, +, /', async () => {
