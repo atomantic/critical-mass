@@ -5,8 +5,8 @@ const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
 const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, createPriceUnavailableError, awaitAndAccountQueuedTime } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId,
+  parseStrictNonNegativeDecimal, prepareOrderSize, prepareLimitOrder, roundAndFormat,
+  toOrderFill, toReconciliationFill,
 } = require('../normalize');
 const { withAbortTimeout, createNetworkError, describeTransportError } = require('../http');
 const { finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
@@ -57,52 +57,67 @@ const RECONCILIATION_MAX_PAGES = 10000;
 
 /**
  * @param {any} raw
- * @param {{seenTrades: Set<string>, feeCurrency: string}} [reconciliation]
- * @returns {import('../normalize').NormalizedTrade|null}
+ * @returns {import('../normalize').NormalizedTrade}
  */
-const parseTrade = (raw, reconciliation) => {
-  const tradeId = reconciliation
-    ? takeReconciliationTradeId(raw.trade_id, reconciliation.seenTrades)
-    : raw.trade_id;
-  if (reconciliation && !tradeId) return null;
-
+const parseTrade = (raw) => {
   // Coinbase's size_in_quote flag changes the currency of the raw size.
-  const price = parseFloat(reconciliation ? raw.price || 0 : raw.price);
-  const rawSize = parseFloat(reconciliation ? raw.size || 0 : raw.size);
+  const price = parseFloat(raw.price);
+  const rawSize = parseFloat(raw.size);
   const sizeInQuote = raw.size_in_quote === true || raw.size_in_quote === 'true';
   const size = sizeInQuote && price > 0 ? rawSize / price : rawSize;
-  const commission = parseFloat(raw.commission || 0);
   const tradeTime = raw.trade_time;
-  const liquidityIndicator = raw.liquidity_indicator;
-  const trade = {
-    tradeId,
-    orderId: reconciliation ? String(raw.order_id || '') : raw.order_id,
+  const commission = parseFloat(raw.commission || 0);
+  const commissionDetail = raw.commission_detail_total || {};
+  const totalCommission = commissionDetail.total_commission;
+  return {
+    tradeId: raw.trade_id,
+    orderId: raw.order_id,
     productId: raw.product_id,
-    side: reconciliation ? String(raw.side || '') : raw.side,
+    side: raw.side,
     price,
     size,
     sizeInQuote: sizeInQuote ? rawSize : price * size,
     commission,
-    tradeTime,
-    liquidityIndicator,
-  };
-  if (reconciliation) {
-    return {
-      ...trade,
-      feeCurrency: reconciliation.feeCurrency,
-      timestamp: new Date(tradeTime).getTime(),
-      liquidityIndicator: liquidityIndicator || 'TAKER',
-    };
-  }
-
-  // Keep the raw breakdown for order-fill diagnostics.
-  const commissionDetail = raw.commission_detail_total || {};
-  return {
-    ...trade,
-    totalCommission: parseFloat(commissionDetail.total_commission || raw.commission || 0),
+    totalCommission: totalCommission ? parseFloat(totalCommission) : commission,
     rebate: parseFloat(commissionDetail.rebate || 0),
+    tradeTime,
+    timestamp: new Date(tradeTime).getTime(),
+    liquidityIndicator: raw.liquidity_indicator,
     commissionDetail,
   };
+};
+
+/**
+ * Identical copies contribute one execution. Refuse conflicting economics
+ * before either reader can use the result to size or reconcile inventory.
+ * @param {any[]} rawFills
+ * @param {string} scope
+ * @param {boolean} [reconciliation] Reconciliation uses string IDs and skips absent IDs
+ * @returns {import('../normalize').NormalizedTrade[]}
+ */
+const parseUniqueTrades = (rawFills, scope, reconciliation = false) => {
+  const seen = new Map();
+  const trades = [];
+  for (const raw of rawFills) {
+    const trade = parseTrade(raw);
+    const tradeId = reconciliation ? String(trade.tradeId || '') : trade.tradeId;
+    if (typeof tradeId !== 'string' || !tradeId) {
+      // Leave malformed order-fill IDs visible to the order caller's validation.
+      if (!reconciliation) trades.push(trade);
+      continue;
+    }
+    const prior = seen.get(tradeId);
+    if (prior) {
+      // commissionDetail is debug-only; normalized scalar fields are canonical.
+      if (Object.keys(trade).some(key => key !== 'commissionDetail' && !Object.is(prior[key], trade[key]))) {
+        throw new Error(`Conflicting Coinbase fill data for trade ${tradeId} on ${scope}`);
+      }
+      continue;
+    }
+    seen.set(tradeId, trade);
+    trades.push(reconciliation ? { ...trade, tradeId } : trade);
+  }
+  return trades;
 };
 
 /**
@@ -542,8 +557,13 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     // Get product details for proper rounding
     const product = await adapter.getProductDetails(productId);
 
-    const { size, price: limitPrice, roundedAmount, roundedPrice } =
-      prepareLimitOrder(product, baseAmount, price, { checkMinimum: false });
+    const { size, price: limitPrice, roundedAmount, roundedPrice, rejected } = prepareLimitOrder(product, baseAmount, price);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount, limitPrice: roundedPrice, postOnly,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,
@@ -854,23 +874,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: exceeded ${ORDER_FILLS_MAX_PAGES}-page budget`);
     }
 
-    const fillsByTradeId = new Map();
-    return allFills.map(raw => toOrderFill(parseTrade(raw))).filter(fill => {
-      // Dedup before callers size bodies/recovery orders, but reject conflicting
-      // copies instead of hiding malformed economics behind a valid execution.
-      const tradeId = fill.tradeId;
-      if (typeof tradeId !== 'string' || !tradeId) return true;
-      const prior = fillsByTradeId.get(tradeId);
-      if (prior) {
-        // commissionDetail is debug-only; normalized scalar fields are canonical.
-        if (Object.keys(fill).some(key => key !== 'commissionDetail' && !Object.is(prior[key], fill[key]))) {
-          throw new Error(`Conflicting Coinbase fill data for trade ${tradeId} on order ${orderId}`);
-        }
-        return false;
-      }
-      fillsByTradeId.set(tradeId, fill);
-      return true;
-    });
+    return parseUniqueTrades(allFills, `order ${orderId}`).map(toOrderFill);
   };
 
   /**
@@ -932,11 +936,15 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       cursor = nextCursor;
     }
 
-    const reconciliation = { seenTrades: new Set(), feeCurrency: normalizedProductId.split('-')[1] || 'USDC' };
-    const fills = rawFills.flatMap(raw => {
-      const trade = parseTrade(raw, reconciliation);
-      return trade ? [toReconciliationFill(trade)] : [];
-    });
+    const feeCurrency = normalizedProductId.split('-')[1] || 'USDC';
+    const fills = parseUniqueTrades(rawFills, `product ${normalizedProductId}`, true)
+      .map(trade => toReconciliationFill({
+        ...trade,
+        orderId: String(trade.orderId || ''),
+        side: String(trade.side || ''),
+        feeCurrency,
+        liquidityIndicator: trade.liquidityIndicator || 'TAKER',
+      }));
     // Callers that must prove a fill is absent (placement-evidence) check this;
     // non-enumerable so the array still compares and serializes as before.
     if (!complete) Object.defineProperty(fills, 'incomplete', { value: true });
@@ -974,16 +982,23 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @param {number} baseAmount - Amount of base currency to sell
    * @param {number} stopPrice - Price that triggers the order
    * @param {number} limitPrice - Limit price for execution once triggered
-   * @returns {Promise<{orderId: string, clientOrderId: string, success: boolean, errorMessage?: string, baseSize: number, stopPrice: number, limitPrice: number}>}
+   * @returns {Promise<LimitSellResult & {stopPrice: number}>}
    */
   adapter.placeStopLimitSell = async (productId, baseAmount, stopPrice, limitPrice) => {
     const clientOrderId = crypto.randomUUID();
 
     const product = await adapter.getProductDetails(productId);
 
-    const { size, price, roundedAmount, roundedPrice: roundedLimitPrice } =
-      prepareLimitOrder(product, baseAmount, limitPrice, { checkMinimum: false });
+    const { size, price, roundedAmount, roundedPrice: roundedLimitPrice, rejected } =
+      prepareLimitOrder(product, baseAmount, limitPrice);
     const { rounded: roundedStopPrice, formatted: stop } = roundAndFormat(stopPrice, product.quoteIncrement);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount, stopPrice: roundedStopPrice,
+        limitPrice: roundedLimitPrice,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,
@@ -1008,13 +1023,20 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * Place a market sell order using base currency amount
    * @param {string} productId - Product ID (e.g., 'BTC-USDC')
    * @param {number} baseAmount - Amount of base currency to sell
-   * @returns {Promise<{orderId: string, clientOrderId: string, success: boolean, errorMessage?: string, baseSize: number}>}
+   * @returns {Promise<{orderId: string, clientOrderId: string, status: import('../../types').ExchangeOrderStatus,
+   *   success: boolean, errorMessage?: string, baseSize: number}>}
    */
   adapter.placeMarketSell = async (productId, baseAmount) => {
     const clientOrderId = crypto.randomUUID();
 
     const product = await adapter.getProductDetails(productId);
-    const { rounded: roundedAmount, formatted: size } = roundAndFormat(baseAmount, product.baseIncrement);
+    const { roundedAmount, size, rejected } = prepareOrderSize(product, baseAmount);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,

@@ -91,7 +91,10 @@ const parseTrade = (raw, reconciliation) => {
   if (reconciliation && !tradeId) return null;
 
   const time = raw.create_time || raw.trade_time;
-  const liquidityIndicator = raw.liquidity_indicator || 'TAKER';
+  const numericTime = Number(time || 0);
+  const tradeDate = new Date(Number.isFinite(numericTime) ? numericTime : time);
+  // Exchange v1 calls its maker/taker classification taker_side.
+  const liquidityIndicator = raw.taker_side || raw.liquidity_indicator || 'TAKER';
   // 'fees' is a cash flow (charges negative). Legacy 'fee' uses cost sign.
   // An explicit zero in 'fees' takes precedence over the legacy field.
   const commission = raw.fees !== undefined ? -parseFloat(raw.fees || 0) : parseFloat(raw.fee || 0);
@@ -103,10 +106,10 @@ const parseTrade = (raw, reconciliation) => {
     price: parseFloat(raw.traded_price || raw.price || 0),
     size: parseFloat(raw.traded_quantity || raw.quantity || 0),
     commission,
-    tradeTime: reconciliation ? undefined : (time ? new Date(time) : new Date()).toISOString(),
-    timestamp: reconciliation ? Number(time || 0) : undefined,
+    tradeTime: undefined,
+    timestamp: time || reconciliation ? tradeDate.getTime() : Date.now(),
     feeCurrency: reconciliation ? raw.fee_instrument_name || raw.fee_currency || reconciliation.feeCurrency : undefined,
-    liquidityIndicator: reconciliation ? raw.taker_side || liquidityIndicator : liquidityIndicator,
+    liquidityIndicator,
   };
 };
 
@@ -515,7 +518,7 @@ const createCryptocomAdapter = (keysPath = null) => {
       return {
         orderId: '',
         status: ORDER_STATUS.REJECTED,
-        clientOrderId: '',
+        clientOrderId,
         success: false,
         errorMessage: prepared.rejected,
         baseSize: roundedAmount,
@@ -963,7 +966,7 @@ const createCryptocomAdapter = (keysPath = null) => {
       expected: cumulativeQuantity,
       label: 'Crypto.com',
       orderId,
-      sumOf: (t) => parseFloat(t.traded_quantity || t.quantity || 0),
+      sumOf: (trade) => trade.size,
       fetchMatching: async () => {
         const rawTrades = await walkTrades({
           instrument,
@@ -971,11 +974,16 @@ const createCryptocomAdapter = (keysPath = null) => {
           endNs: BigInt(Math.trunc(windowEndMs)) * NS_PER_MS,
           budget,
         });
-        return rawTrades.filter(t => String(t.order_id) === String(orderId));
+        return rawTrades
+          .filter(trade => String(trade.order_id) === String(orderId))
+          .map(raw => parseTrade(raw));
       },
     });
 
-    return matching.map(raw => toOrderFill(parseTrade(raw)));
+    return matching.map(trade => toOrderFill({
+      ...trade,
+      tradeTime: new Date(trade.timestamp).toISOString(),
+    }));
   };
 
   /**

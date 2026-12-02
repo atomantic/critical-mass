@@ -34,25 +34,28 @@ const roundAndFormat = (value, increment, tick = parseFloat(increment)) => {
 /**
  * @param {import('../types').ProductDetails} product
  * @param {number} baseAmount
- * @param {number} price
- * @param {{checkMinimum?: boolean}} [options]
- * @returns {{roundedAmount: number, roundedPrice: number, minimum?: number, baseIncrement: number,
- *   size?: string, price?: string, rejected?: string}}
+ * @returns {{roundedAmount: number, minimum: number, baseIncrement: number, size?: string, rejected?: string}}
  */
-const prepareLimitOrder = (product, baseAmount, price, { checkMinimum = true } = {}) => {
+const prepareOrderSize = (product, baseAmount) => {
   const baseIncrement = parseFloat(product.baseIncrement);
   const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-  const roundedPrice = floorToIncrement(price, parseFloat(product.quoteIncrement));
-  const minimum = checkMinimum ? parseFloat(product.baseMinSize) || baseIncrement : undefined;
-  const amounts = { roundedAmount, roundedPrice, minimum, baseIncrement };
-  if (checkMinimum && roundedAmount < minimum) {
+  const minimum = parseFloat(product.baseMinSize) || baseIncrement;
+  const amounts = { roundedAmount, minimum, baseIncrement };
+  if (roundedAmount < minimum) {
     return { ...amounts, rejected: `Order quantity ${baseAmount} rounds to ${roundedAmount}, below minimum ${minimum}` };
   }
-  return {
-    ...amounts,
-    size: formatAtIncrement(roundedAmount, product.baseIncrement),
-    price: formatAtIncrement(roundedPrice, product.quoteIncrement),
-  };
+  return { ...amounts, size: formatAtIncrement(roundedAmount, product.baseIncrement) };
+};
+
+/**
+ * @param {import('../types').ProductDetails} product
+ * @param {number} baseAmount
+ * @param {number} price
+ */
+const prepareLimitOrder = (product, baseAmount, price) => {
+  const size = prepareOrderSize(product, baseAmount);
+  const roundedPrice = floorToIncrement(price, parseFloat(product.quoteIncrement));
+  return { ...size, roundedPrice, price: size.rejected ? undefined : formatAtIncrement(roundedPrice, product.quoteIncrement) };
 };
 
 /**
@@ -100,6 +103,7 @@ const takeReconciliationTradeId = (rawId, seen) => {
 
 module.exports = {
   parseStrictNonNegativeDecimal,
+  prepareOrderSize,
   prepareLimitOrder,
   roundAndFormat,
   toOrderFill,
