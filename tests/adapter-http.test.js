@@ -144,3 +144,22 @@ for (const exchange of balanceCases) {
     });
   });
 }
+
+describe('Coinbase private read envelopes', () => {
+  it('rejects malformed roots and explicit API errors before mapping candle rows', async t => {
+    const adapter = createCoinbaseAdapter();
+    adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: privateKey });
+    const fetch = t.mock.method(global, 'fetch');
+    const read = () => adapter.getCandles('BTC-USD', 1, 2, 'ONE_DAY');
+    for (const body of [null, 'unexpected', [], {}]) {
+      fetch.mock.mockImplementation(async () => Response.json(body));
+      await assert.rejects(read, { status: 'network', code: 'MALFORMED_RESPONSE' });
+    }
+    const error = { error: 'UNAVAILABLE', message: 'maintenance', candles: [] };
+    fetch.mock.mockImplementation(async () => Response.json(error));
+    await assert.rejects(read, { status: 200, responseData: error, message: /maintenance/ });
+    fetch.mock.mockImplementation(async () => Response.json({ candles: [] }));
+    assert.deepEqual(await read(), []);
+    assert.equal(fetch.mock.callCount(), 6);
+  });
+});

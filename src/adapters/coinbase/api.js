@@ -199,11 +199,18 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     classifyAck: data => data?.success === false
       ? Boolean(getPlacementRejection(data))
       : isUsableOrderId(data?.order_id || data?.success_response?.order_id),
-    toApiError: (response, data, { endpoint }) => {
-      if (response.ok) return null;
-      const message = data?.message || data?.error_details || response.statusText;
+    toApiError: (response, data, { method, endpoint }) => {
+      if (response.ok) {
+        if (method !== 'GET') return null;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length === 0) {
+          return Object.assign(createNetworkError(`Coinbase API malformed response envelope on ${endpoint}`, endpoint),
+            { code: 'MALFORMED_RESPONSE' });
+        }
+        if (!data.error && !data.error_response && !data.failure_response && data.success !== false) return null;
+      }
+      const message = getPlacementRejection(data) || data?.message || data?.error_details || response.statusText;
       return Object.assign(new Error(`Coinbase API ${response.status}: ${message}${data?.error ? ` (${data.error})` : ''}`), {
-        status: response.status, endpoint,
+        status: response.status, endpoint, responseData: data,
       });
     },
     retryPolicy: ({ method, path }, ctx) => {
@@ -227,6 +234,13 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   const makeRequest = async (method, path, payload = null) => request({
     method, path, endpoint: `${method} ${path}`, payload, credentials: adapter.loadCredentials(),
   });
+
+  // These callers represent malformed data as PRICE_UNAVAILABLE, incomplete
+  // orders or incomplete fills. Keep their domain-specific recovery signals.
+  const malformedAsNull = error => {
+    if (error.code === 'MALFORMED_RESPONSE' || (error.status >= 200 && error.status < 300)) return null;
+    throw error;
+  };
 
   /**
    * Get account balance for a specific currency (handles pagination)
@@ -299,7 +313,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @returns {Promise<number>} Current price
    */
   adapter.getCurrentPrice = async (productId) => {
-    const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`);
+    const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`).catch(malformedAsNull);
     const price = parseFloat(data?.price);
     if (!Number.isFinite(price) || price <= 0) {
       throw createPriceUnavailableError('coinbase', productId, data?.price);
@@ -553,7 +567,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     let cursor = null;
     let truncated = false;
     for (let page = 1; ; page++) {
-      const data = await makeRequest('GET', cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath);
+      const data = await makeRequest('GET', cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath).catch(malformedAsNull);
       // A page without an orders array is not evidence of an empty book.
       if (!Array.isArray(data?.orders)) {
         truncated = true;
@@ -656,7 +670,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     for (let page = 0; page < ORDER_FILLS_MAX_PAGES; page++) {
       // Cursors are opaque tokens that may contain =, +, / — encode before interpolating.
       const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
-      const data = await makeRequest('GET', apiPath);
+      const data = await makeRequest('GET', apiPath).catch(malformedAsNull);
 
       if (!data || typeof data !== 'object' || !Array.isArray(data.fills)
         || (data.has_next !== undefined && typeof data.has_next !== 'boolean')
@@ -734,7 +748,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     for (let page = 0; page < RECONCILIATION_MAX_PAGES; page++) {
       signal?.throwIfAborted();
       const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
-      const data = await makeRequest('GET', apiPath);
+      const data = await makeRequest('GET', apiPath).catch(malformedAsNull);
       // A page without a fills array ({}, an error body) proves nothing about the
       // history; never let it end pagination as if the history were complete.
       if (!Array.isArray(data?.fills)) {
