@@ -510,6 +510,7 @@ const isPostOnlyRejection = (errorOrMessage) => {
   const msg = String(raw || '').toLowerCase();
   return msg.includes('post_only') ||
          msg.includes('post only') ||
+         msg.includes('makerorcancelwouldtake') ||
          msg.includes('would cross') ||
          msg.includes('would immediately match') ||
          msg.includes('price is too aggressive');

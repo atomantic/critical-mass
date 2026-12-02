@@ -549,6 +549,22 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       });
 
       let result;
+      let takerRetryAttempted = false;
+      const retryTakeProfitAsTaker = async () => {
+        takerRetryAttempted = true;
+        logger.info(`⚡ [${exchange}] TP price ${fmtPrice(roundedPrice)} below bid — retrying as taker order`, {
+          orderType: 'take_profit',
+          price: roundedPrice,
+          retryMode: 'taker',
+        });
+        const takerClientOrderId = newClientOrderId();
+        return placeWithUnknownReconcile(
+          adapter,
+          productId,
+          () => adapter.placeLimitSell(productId, roundedQty, roundedPrice, { postOnly: false, clientOrderId: takerClientOrderId }),
+          intentFor('take_profit_taker', 'sell', { price: roundedPrice, size: roundedQty, clientOrderId: takerClientOrderId }),
+        );
+      };
       try {
         // Reconcile an ambiguous 'unknown' outcome by client_order_id (issue
         // #226 follow-up) instead of treating a network error as a clean
@@ -564,22 +580,15 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         // POST_ONLY_REJ means TP price is below current bid — price already passed TP level.
         // Retry without POST_ONLY so the order fills immediately as a taker.
         if (isPostOnlyRejection(err)) {
-          logger.info(`⚡ [${exchange}] TP price ${fmtPrice(roundedPrice)} below bid — retrying as taker order`, {
-            orderType: 'take_profit',
-            price: roundedPrice,
-            retryMode: 'taker',
-          });
           // The post-only order was definitively rejected; this is a new order.
-          const takerClientOrderId = newClientOrderId();
-          result = await placeWithUnknownReconcile(
-            adapter,
-            productId,
-            () => adapter.placeLimitSell(productId, roundedQty, roundedPrice, { postOnly: false, clientOrderId: takerClientOrderId }),
-            intentFor('take_profit_taker', 'sell', { price: roundedPrice, size: roundedQty, clientOrderId: takerClientOrderId }),
-          );
+          result = await retryTakeProfitAsTaker();
         } else {
           throw err;
         }
+      }
+
+      if (!takerRetryAttempted && !result.success && !result.pending && isPostOnlyRejection(result.errorMessage)) {
+        result = await retryTakeProfitAsTaker();
       }
 
       if (result.success) {
