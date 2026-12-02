@@ -135,9 +135,27 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               </span>
             </div>
             <div className="flex justify-between">
+              <span className="text-gray-400">{CONFIG_FIELD_LABELS.orderStaleMs}</span>
+              <span className={config?.orderStaleMs !== previewParams.orderStaleMs ? 'text-yellow-400' : 'text-gray-300'}>
+                {formatInterval(previewParams.orderStaleMs)}
+              </span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetBps}</span>
               <span className={config?.entryOffsetBps !== previewParams.entryOffsetBps ? 'text-yellow-400' : 'text-gray-300'}>
                 {previewParams.entryOffsetBps}bps
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetUpBps}</span>
+              <span className={config?.entryOffsetUpBps !== previewParams.entryOffsetUpBps ? 'text-yellow-400' : 'text-gray-300'}>
+                {previewParams.entryOffsetUpBps}bps
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetDownBps}</span>
+              <span className={config?.entryOffsetDownBps !== previewParams.entryOffsetDownBps ? 'text-yellow-400' : 'text-gray-300'}>
+                {previewParams.entryOffsetDownBps}bps
               </span>
             </div>
             <div className="flex justify-between">
@@ -156,6 +174,12 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.maxCycleBuys}</span>
               <span className={config?.maxCycleBuys !== previewParams.maxCycleBuys ? 'text-yellow-400' : 'text-gray-300'}>
                 {previewParams.maxCycleBuys}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-400">{CONFIG_FIELD_LABELS.mergeProximityScale}</span>
+              <span className={config?.mergeProximityScale !== previewParams.mergeProximityScale ? 'text-yellow-400' : 'text-gray-300'}>
+                {previewParams.mergeProximityScale}
               </span>
             </div>
           </div>
