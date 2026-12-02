@@ -6,11 +6,10 @@
  * baseline (`typecheck-baseline.json`, `{ "<posix path>": <count> }`).
  *
  * Fails when a file has more errors than its baseline, or a file missing from
- * the baseline (a clean file) has any. With --strict-ratchet it also fails
- * when counts improve until the baseline is lowered.
+ * the baseline (a clean file) has any. Improvements print a reminder to lower
+ * the baseline, but do not fail the check.
  *
  *   npm run typecheck                 check against the baseline
- *   npm run typecheck -- --strict-ratchet    require exact counts (CI)
  *   npm run typecheck -- --update     lower the baseline (never raises a count,
  *                                     never adds a file; creates it if absent)
  *   npm run typecheck -- --update --force
@@ -181,7 +180,6 @@ function main(argv) {
   if (improvements.length > 0) {
     console.log(`typecheck: ${improvements.length} file(s) improved. Lower the baseline with: npm run typecheck -- --update`);
     for (const i of improvements) console.log(`  ${i.file}: ${i.from} -> ${i.to}`);
-    if (argv.includes('--strict-ratchet')) return 1;
   }
   console.log(`typecheck: ok (${total} errors in ${files} files, none worse than baseline).`);
   return 0;

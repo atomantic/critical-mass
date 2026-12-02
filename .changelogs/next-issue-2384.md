@@ -1,0 +1,1 @@
+- CI accepts improvements to the typecheck baseline; releases now record accumulated reductions.
