@@ -29,7 +29,6 @@ const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL'
 
 /**
  * @param {Object} deps
- * @returns {{snapshotDryRunState: Function, saveDryRunState: Function, saveDryRunStateGuarded: Function, loadDryRunState: Function, refreshRealizedFromCyclePairs: Function, syncActiveCycleIdAfterRecalc: Function, resyncLiveCycleCountersAfterRecalc: Function, saveLiveState: Function, saveLiveStateGuarded: Function, describeReloadBlocker: Function, reloadStateFromDisk: Function, loadLiveState: Function}}
  */
 const createEngineStatePersistence = ({
   exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger,

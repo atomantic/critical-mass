@@ -175,6 +175,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // per-tick caller cannot flood the log.
   const LOOKUP_WARN_INTERVAL_MS = 60_000;
   const lookupWarnedAt = new Map();
+  /** @type {import('./regime-engine-context').RegimeEngineCore['lookupOrNull']} */
   const lookupOrNull = (label, subject, lookup) => lookup.catch(err => {
     const key = `${label}:${subject}`;
     const now = Date.now();
@@ -939,6 +940,20 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     } catch (err) {
       logger.warn(`⚠️ [${exchange}] Post-size-optimizer dry-run state save failed (non-fatal): ${err.message}`, { error: err.message });
     }
+  };
+
+  // Late-bound callbacks are read only when a satellite invokes them.
+  /** @satisfies {import('./regime-engine-context').RegimeEngineCore} */
+  const core = {
+    exchange, pair, productId, baseCurrency, fundLabel, isDryRun, config, logger,
+    positionState, fillLedger, positionSizer, engineLocks, orphanGate, pendingMergeTpOrders,
+    getAdapter: () => adapter,
+    getOrderExecutor: () => orderExecutor,
+    getPriceIncrement: () => priceIncrement,
+    lookupOrNull,
+    saveLiveState: () => saveLiveState(),
+    placeBodyTp: (body) => placeBodyTp(body),
+    cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
   };
 
   // State persistence (dry-run + live save/load, SIGUSR1 reload, realized-P&L refresh).
@@ -2603,21 +2618,18 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // Built here, after every collaborator it captures is declared; startImpl
   // only reaches it once start() runs, after the factory has returned.
   const startupRecovery = createStartupRecovery({
-    exchange, pair, productId, baseCurrency, fundLabel, config, logger,
-    positionState, replacePositionState, createInitialPositionState,
-    fillLedger, closedTrades, pendingMergeTpOrders, completedMergeTpOrders,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
+    core,
+    replacePositionState, createInitialPositionState,
+    closedTrades, completedMergeTpOrders,
     getRecoveryModule: () => recoveryModule,
-    getPriceIncrement: () => priceIncrement,
     getProductDetails: () => productDetails,
-    lookupOrNull, restoredEntryStaleMs, calculateDynamicTpPercent,
+    restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-    cancelBodyTpForReplace, placeBodyTp, placeTakeProfitOrder,
-    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp, orphanGate,
+    placeTakeProfitOrder,
+    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
     isRectificationUnsafe: () => tpPlacementInFlight.size > 0 || engineLocks.getFlags().fillInProgress > 0,
     recoverUnbookedOwnedEntryTranches, sealLegacyClosure,
-    loadLiveState, saveLiveState, refreshRealizedFromCyclePairs,
+    loadLiveState, refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
   });
 
@@ -2838,14 +2850,11 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // announcedCaps), so the evaluator reads and replaces them through accessors.
   // Built here, after every collaborator it captures is declared.
   const { evaluateEntryTrigger, evaluateLadderEntry } = createEntryEvaluator({
-    exchange, productId, isDryRun, config, exchangeConfig, logger, fundEventData,
-    positionState, engineLocks,
-    healthMonitor, tailEvents, regimeDetector, positionSizer, riskManager, ladderCalculator,
+    core,
+    exchangeConfig, fundEventData,
+    healthMonitor, tailEvents, regimeDetector, riskManager, ladderCalculator,
     getMacroRegime: () => macroRegime,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
     getMarketState: () => marketState,
-    getPriceIncrement: () => priceIncrement,
     getCycleResetGeneration: () => cycleResetGeneration,
     getFlashCancelSweep: () => flashCancelSweep,
     getLoggedEntryBlockKinds: () => loggedEntryBlockKinds,
@@ -2856,9 +2865,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     setAnnouncedCaps: (v) => { announcedCaps = v; },
     getLowBalancePauseLogged: () => lowBalancePauseLogged,
     setLowBalancePauseLogged: (v) => { lowBalancePauseLogged = v; },
-    lookupOrNull, blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
+    blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
-    saveLiveState,
   });
 
   // Operator-triggered actions (position update/recalc, roll-up / Collapse All,
@@ -2872,21 +2880,19 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
-    exchange, pair, productId, baseCurrency, fundLabel, config, logger, callbacks,
-    positionState, replacePositionState,
-    fillLedger, riskManager, ladderCalculator, engineLocks,
-    pendingMergeTpOrders, dustWaitLoggedQty, tpPlacementInFlight, orphanGate,
+    core,
+    callbacks,
+    replacePositionState,
+    riskManager, ladderCalculator,
+    dustWaitLoggedQty, tpPlacementInFlight,
     getIsRunning: () => isRunning,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
     getMarketState: () => marketState,
-    getPriceIncrement: () => priceIncrement,
     getCycleResetGeneration: () => cycleResetGeneration,
-    lookupOrNull, captureEntryAdmission, getState, getStatus,
-    bookMergeTpCancelExecution, completeMergeSnapshot, cancelBodyTpForReplace,
-    placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
+    captureEntryAdmission, getState, getStatus,
+    bookMergeTpCancelExecution, completeMergeSnapshot,
+    placeBodyTpWithRetry, placeTakeProfitOrder,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
-    saveLiveState, refreshRealizedFromCyclePairs,
+    refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
   });
 

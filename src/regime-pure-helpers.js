@@ -119,7 +119,7 @@ const ENTRY_OFFSET_KEY_BY_MOMENTUM = { up: 'entryOffsetUpBps', down: 'entryOffse
  * DOWN momentum: larger offset to catch the falling price.
  * NEUTRAL: the default config offset.
  * @param {string} momentumDirection
- * @param {Record<string, number>} config
+ * @param {Pick<import('./types').RegimeStrategyConfig, 'entryOffsetBps' | 'entryOffsetUpBps' | 'entryOffsetDownBps'>} config
  * @param {{ offsetMult: number }} macroMult
  * @returns {number}
  */
@@ -131,7 +131,7 @@ const entryOffsetBps = (momentumDirection, config, macroMult) =>
  * buy orders — i.e. a prior handleOrderFill attempt already committed this buy
  * (issue #131). Used to make the buy-fill branch idempotent against a retry
  * that re-enters after the dedup key was cleared on a post-commit throw.
- * @param {Array<{sourceOrderIds?: string[], buyOrders?: Array<{orderId: string}>}>} bodies
+ * @param {Array<{sourceOrderIds?: string[], buyOrders?: Array<{orderId?: string}>}>} bodies
  * @param {string} orderId
  * @returns {boolean}
  */
