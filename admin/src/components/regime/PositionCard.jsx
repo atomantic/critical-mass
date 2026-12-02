@@ -125,7 +125,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       </div>
 
       {/* Celestial Bodies Summary */}
-      {celestial?.enabled && (
+      {celestial && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-gray-400">Celestial Bodies</span>

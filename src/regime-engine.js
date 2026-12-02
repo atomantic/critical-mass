@@ -18,6 +18,7 @@ const { trackPendingWrite } = require('./pending-writes');
 const { getAdapter } = require('./adapters');
 const { getUnaccountedFills } = require('./sync-fills');
 const { getRegimeConfig, updateRegimeConfig, getBaseCurrency, getQuoteCurrency, getConfiguredFunds, loadConfig, normalizeExchangeBlock } = require('./config-utils');
+const { LEGACY_CELESTIAL_FLAG } = require('./config-schema');
 const { createFillLedger, FillValidationError } = require('./fill-ledger');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('./buy-fill-correction');
 const { applySellCorrectionCapital } = require('./sell-fill-correction');
@@ -1064,6 +1065,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    * @returns {Promise<{success: boolean, error?: string}>}
    */
   const startImpl = async () => {
+    if (exchangeConfig.regime?.[LEGACY_CELESTIAL_FLAG] === false) {
+      logger.warn('The Enable Celestial Bodies setting was removed. Celestial bodies are now always shown.');
+    }
     logger.info(`🚀 [${exchange}] ${modeLabel}Starting regime engine for ${productId}`);
 
     // Fetch product details for price tick size (affects TP price rounding)

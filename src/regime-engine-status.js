@@ -138,7 +138,6 @@ const buildRegimeEngineStatus = ({
       ladderSpacingMode: config.ladderSpacingMode || 'sqrt',
       ladderSizeMode: config.ladderSizeMode || 'fibonacci',
       ladderMinSpacingPct: config.ladderMinSpacingPct || 0.5,
-      celestialEnabled: config.celestialEnabled !== false,
       maxCelestialBodies: config.maxCelestialBodies || 10,
       mergeProximityScale: config.mergeProximityScale ?? 1.0,
       macroEnabled: config.macroEnabled || false,
@@ -167,10 +166,9 @@ const buildRegimeEngineStatus = ({
       pendingOrders: positionState.pendingLadderOrders?.length || 0,
       committedUsdc: (positionState.pendingLadderOrders || []).reduce((sum, o) => sum + (o.sizeUsdc || 0), 0),
     } : null,
-    celestial: celestialHierarchy.buildCelestialPayload(positionState, config),
+    celestial: celestialHierarchy.buildCelestialPayload(positionState),
     // Body TP aggregates (legacy key "satellites" kept for UI compat)
     satellites: {
-      enabled: config.celestialEnabled !== false,
       active: (positionState.celestialBodies || []).length,
       completed: positionState.celestialState?.bodiesCompleted || 0,
       realizedPnL: positionState.celestialState?.bodiesRealizedPnL || 0,

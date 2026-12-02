@@ -156,7 +156,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
           {/* Middle Column: Position & Risk */}
           <div className="space-y-4">
             {/* 3D Celestial Visualization */}
-            {status?.celestial?.enabled && (
+            {status?.celestial && (
               <Suspense fallback={<div className="bg-gray-800 rounded-lg p-4 text-xs text-gray-400">Loading celestial system...</div>}>
                 <CelestialVisualization
                   celestial={status.celestial}

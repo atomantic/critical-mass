@@ -119,18 +119,18 @@ it('keeps reactive, ladder and auto-switch visibility with an edited-only payloa
   await save({ regime: { ladderAutoSwitch: true } })
 })
 
-it('keeps macro, celestial and TP auto-management conditional fields and save values', async () => {
+it('always shows celestial settings and keeps macro and TP auto-management conditional', async () => {
   setup({ macroEnabled: false, celestialEnabled: false, tpAutoManaged: false })
   expect(screen.queryByLabelText('Update Interval')).toBeNull()
   expect(screen.queryByLabelText('Evaluation Cycles')).toBeNull()
-  expect(screen.queryByText(/Higher tiers have wider TP targets/)).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Enable Celestial Bodies' })).toBeNull()
+  expect(screen.getByLabelText('Max Celestial Bodies')).toBeTruthy()
+  expect(screen.getByText(/Higher tiers have wider TP targets/)).toBeTruthy()
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Macro Regime' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Enable Celestial Bodies' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Auto-Management' }))
   expect(screen.getByLabelText('Update Interval')).toBeTruthy()
   expect(screen.getByLabelText('Evaluation Cycles')).toBeTruthy()
-  expect(screen.getByText(/Higher tiers have wider TP targets/)).toBeTruthy()
-  await save({ regime: { macroEnabled: true, celestialEnabled: true, tpAutoManaged: true } })
+  await save({ regime: { macroEnabled: true, tpAutoManaged: true } })
 })
 
 it('saves size auto-management changes as validated regime diffs', async () => {

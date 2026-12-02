@@ -40,7 +40,7 @@ it('Systems tier cards show the shared percentage range for each tier', () => {
 
 it('the config hierarchy card lists each tier with its shared capital range for the deployment cap', () => {
   render(<CelestialHierarchyCard
-    regimeConfig={{ celestialEnabled: true, maxUsdcDeployed: 1000 }} baseCurrency="BTC" defaults={{}}
+    regimeConfig={{ maxUsdcDeployed: 1000 }} baseCurrency="BTC" defaults={{}}
     handleRegimeChange={() => {}}
   />)
   for (const tier of TIERS) {

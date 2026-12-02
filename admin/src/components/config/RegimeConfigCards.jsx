@@ -114,35 +114,23 @@ export function CelestialHierarchyCard(props) {
   const fv = (key) => fieldValue(regimeConfig, defaults, key)
   return (
     <SectionCard title="Celestial Hierarchy" className="lg:col-span-2">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3">
-        {fields('switch')}
-        {fv('celestialEnabled') && (
-          <span className="text-xs text-cyan-400">
-            Buys become celestial bodies that consolidate and promote through tiers
-          </span>
-        )}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {fields()}
       </div>
-      {fv('celestialEnabled') && (
-        <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {fields()}
+      <div className="mt-2 text-xs text-gray-400">
+        Each buy creates a celestial body. Bodies merge when TP prices are close, and promote to higher tiers as mass grows.
+        Tiers: {CELESTIAL_TIERS.map(t => `${t.emoji} ${t.label.toLowerCase()}`).join(' → ')}.
+        Higher tiers have wider TP targets and hold more {baseCurrency}.
+      </div>
+      <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-9 gap-1 text-xs text-center">
+        {CELESTIAL_TIERS.map(tier => (
+          <div key={tier.name} className="bg-gray-800/50 rounded-sm p-1">
+            <div>{tier.emoji}</div>
+            <div className="text-gray-400">{tier.label}</div>
+            <div className="text-gray-400">{formatTierCapitalRange(tier, fv('maxUsdcDeployed'))}</div>
           </div>
-          <div className="mt-2 text-xs text-gray-400">
-            Each buy creates a celestial body. Bodies merge when TP prices are close, and promote to higher tiers as mass grows.
-            Tiers: {CELESTIAL_TIERS.map(t => `${t.emoji} ${t.label.toLowerCase()}`).join(' → ')}.
-            Higher tiers have wider TP targets and hold more {baseCurrency}.
-          </div>
-          <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-9 gap-1 text-xs text-center">
-            {CELESTIAL_TIERS.map(tier => (
-              <div key={tier.name} className="bg-gray-800/50 rounded-sm p-1">
-                <div>{tier.emoji}</div>
-                <div className="text-gray-400">{tier.label}</div>
-                <div className="text-gray-400">{formatTierCapitalRange(tier, fv('maxUsdcDeployed'))}</div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+        ))}
+      </div>
     </SectionCard>
   )
 }

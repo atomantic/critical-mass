@@ -119,7 +119,7 @@ describe('disclosure cards', () => {
   it('renders every editable field and assigns each disclosure its rendered fields', () => {
     stub()
     // Auto-switch exposes the ladder settings while reactive mode still shows tail events.
-    const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true, celestialEnabled: true,
+    const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true,
       autoAggressivenessEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true }
     mount(regime)
     render(<AggressivenessControl config={regime} presets={{}} />)

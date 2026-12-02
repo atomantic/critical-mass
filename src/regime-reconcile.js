@@ -55,7 +55,7 @@ const { buildPartialFillData } = require('./regime-pure-helpers');
  */
 const createReconcileLoop = ({
   core: {
-    exchange, productId, isDryRun, config, logger, positionState, fillLedger, positionSizer,
+    exchange, productId, isDryRun, logger, positionState, fillLedger, positionSizer,
     engineLocks, getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
     saveLiveState,
     orphanGate = { blocks: () => false },
@@ -533,13 +533,9 @@ const createReconcileLoop = ({
           if (bodies.length > 0) {
             celestialHierarchy.syncPositionState(positionState, bodies);
           }
-          // rebuildPositionFromFills excludes body-owned buys, so the cycleBuys
-          // copied above is 0 in celestial mode — restore it from the all-buys
-          // count so a reconcile-triggered rebuild doesn't wipe the live counter
-          // and re-open per-cycle step exposure (issue #210-A).
-          if (config.celestialEnabled !== false) {
-            positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
-          }
+          // Restore the all-buys count after rebuilding so body-owned buys
+          // still contribute to the per-cycle entry limit (issue #210-A).
+          positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
           logger.info(`🔄 [${exchange}] Position reconciled from exchange (${bodies.length} bodies, lifecycle=${positionState.lifecycle || 'n/a'} preserved)`);
         }
       })

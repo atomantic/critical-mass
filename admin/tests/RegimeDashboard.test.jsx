@@ -22,7 +22,7 @@ function runningStatus() {
     position: { cycleBuys: 3, totalAsset: 0.1, totalCostBasis: 5000, avgCostBasis: 50000, ladderActive: true, lastEntryTime: Date.now() - 5000 },
     regime: { mode: 'HARVEST', since: Date.now() }, health: { mode: 'ACTIVE' },
     risk: { currentDrawdownPercent: 2, isDrawdownPaused: true },
-    celestial: { enabled: true, bodiesActive: 2, bodies: [{ id: 'body-1' }, { id: 'body-2' }] },
+    celestial: { bodiesActive: 2, bodies: [{ id: 'body-1' }, { id: 'body-2' }] },
     ladder: { active: true, pendingOrders: 1, committedUsdc: 250 },
     pendingOrders: [{ orderId: 'ladder-1', type: 'ladder', side: 'buy', size: 0.01, price: 59000, timestamp: Date.now() }],
     placementIntents: [{ id: 'intent-1', needsAttention: true, status: 'unresolved', action: 'entry', side: 'buy', size: 0.01, price: 59000, clientOrderId: 'client-1', createdAt: Date.now(), recoveryHint: 'Check exchange order' }],

@@ -48,7 +48,7 @@ const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL'
  */
 const createEngineStatePersistence = ({
   core: {
-    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
+    exchange, pair, baseCurrency, fundLabel, isDryRun, logger, positionState, fillLedger,
     engineLocks, getOrderExecutor,
   },
   replacePositionState, createInitialPositionState,
@@ -258,9 +258,7 @@ const createEngineStatePersistence = ({
     if (bodies.length > 0) {
       celestialHierarchy.syncPositionState(positionState, bodies);
     }
-    if (config.celestialEnabled !== false) {
-      positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
-    }
+    positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
     logger.info(`🔧 [${exchange}] Resynced live-cycle counters after attributing ${recalc.liveCycleOrphansAttributed} orphan fill(s): cycleBuys ${before.cycleBuys} → ${positionState.cycleBuys}, ${baseCurrency} ${before.totalAsset} → ${positionState.totalAsset}`, {
       liveCycleOrphansAttributed: recalc.liveCycleOrphansAttributed,
       cycleBuys: positionState.cycleBuys,

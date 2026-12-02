@@ -945,13 +945,9 @@ const createStartupRecovery = ({
     const savedTotalBTC = positionState.totalAsset;
     const savedCyclesCompleted = positionState.cyclesCompleted;
     // Cross-validate: if fill ledger has buys in the current cycle, the cycle is NOT completed
-    // (saved state may have been corrupted by a previous buggy restart). In celestial mode
-    // every engine buy is body-owned, so count ALL buys — getCurrentCycleBuysCount excludes
-    // body-owned buys and would wrongly report an active cycle as completed (issue #210-A).
-    const celestialMode = config.celestialEnabled !== false;
-    const fillLedgerHasBuys = celestialMode
-      ? fillLedger.getCurrentCycleAllBuysCount() > 0
-      : fillLedger.getCurrentCycleBuysCount() > 0;
+    // (saved state may have been corrupted by a previous buggy restart). Include
+    // body-owned buys so an active cycle is never mistaken for a completed one (#210-A).
+    const fillLedgerHasBuys = fillLedger.getCurrentCycleAllBuysCount() > 0;
     const cycleWasCompleted = hasSavedState && savedTotalBTC === 0 && savedCyclesCompleted > 0
       && !fillLedgerHasBuys;
 
@@ -975,14 +971,9 @@ const createStartupRecovery = ({
       lastTpPrice: savedTpPrice,
     });
 
-    // Auto-correct cycleBuys from fill ledger (source of truth). In celestial
-    // mode all engine buys are body-owned, so count ALL current-cycle buys —
-    // getCurrentCycleBuysCount excludes them and would zero the restored
-    // counter, letting a mid-cycle restart double the per-cycle step exposure
-    // (issue #210-A).
-    const actualCycleBuys = celestialMode
-      ? fillLedger.getCurrentCycleAllBuysCount()
-      : fillLedger.getCurrentCycleBuysCount();
+    // Include body-owned buys so a mid-cycle restart preserves the per-cycle
+    // entry limit (#210-A).
+    const actualCycleBuys = fillLedger.getCurrentCycleAllBuysCount();
     if (positionState.cycleBuys !== actualCycleBuys) {
       logger.info(`🔧 [${exchange}] Auto-correcting cycleBuys: ${positionState.cycleBuys} -> ${actualCycleBuys} (from fill ledger)`);
       positionState.cycleBuys = actualCycleBuys;

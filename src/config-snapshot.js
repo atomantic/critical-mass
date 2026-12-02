@@ -24,6 +24,7 @@ const {
   GLOBAL_SECRET_KEYS,
   REPLACED_GLOBAL_SECTIONS,
   REGIME_DEFAULTS,
+  LEGACY_CELESTIAL_FLAG,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
   resolveFundConfig,
@@ -104,17 +105,22 @@ const SNAPSHOT_GLOBAL_KEYS = Object.freeze([...new Set([
   ...GLOBAL_PORTABLE_SECTION_KEYS,
 ])]);
 
+const RETIRED_REGIME_FIELDS = [LEGACY_CELESTIAL_FLAG];
+
 /**
- * Snapshot FIELD revision: how many fields the three allowlists above carry.
+ * Snapshot FIELD revision: allowlist size plus two per retired field,
+ * so each addition or retirement advances the marker by one.
  *
  * The allowlists are derived from the live defaults objects, so they widen on
  * every ordinary feature commit while `CONFIG_SNAPSHOT_VERSION` deliberately
- * stays put. Without a second marker a reader cannot tell "a version-1 payload
+ * stays put. It also advances when the reader can migrate a retired field.
+ * Without a second marker a reader cannot tell "a version-1 payload
  * written by a newer build" from "a version-1 payload it fully understands",
  * so it took the strict-rejection path meant for crafted archives and refused
  * the whole restore over one unknown knob (#567).
  */
-const CONFIG_SNAPSHOT_FIELD_REVISION = SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length;
+const CONFIG_SNAPSHOT_FIELD_REVISION = SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length
+  + SNAPSHOT_GLOBAL_KEYS.length + 2 * RETIRED_REGIME_FIELDS.length;
 
 // Before revision 129, the archive did not carry UpDown or arbitrage settings.
 const MONITOR_SETTINGS_REVISION = 129;
@@ -269,6 +275,10 @@ const validateConfigSnapshot = (snapshot) => {
         }
         for (const key of Object.keys(fund.regime)) {
           if (SNAPSHOT_REGIME_KEYS.includes(key)) continue;
+          if (RETIRED_REGIME_FIELDS.includes(key)) {
+            delete fund.regime[key];
+            continue;
+          }
           const fatal = dropOrReject(fund.regime, key, `${exchange}/${pair}.regime.${key}`, `configuration snapshot fund "${exchange}/${pair}" carries unsupported regime field "${key}"`);
           if (fatal) return { valid: false, error: fatal };
         }

@@ -264,7 +264,7 @@ it('weights total-return APY by deposits and separates the realized run rate fro
 
 it('shows each fund card\'s celestial system in 3D', async () => {
   const withBodies = status(100, 0)
-  withBodies.celestial = { enabled: true, bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }, { id: 'b', tier: 'planet', costBasis: 40 }] }
+  withBodies.celestial = { bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }, { id: 'b', tier: 'planet', costBasis: 40 }] }
   fetch.mockImplementation(async url => ({ ok: true, json: async () => url === '/api/exchanges'
     ? { exchanges: [exchangeList[0]] } : { status: withBodies } }))
   render(<Overview />)

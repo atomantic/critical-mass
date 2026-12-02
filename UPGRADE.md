@@ -436,14 +436,14 @@ Inside the manifest, the configuration snapshot carries **two** markers, and the
 
 | Marker | Meaning | Bump it when |
 | --- | --- | --- |
-| `version` (`CONFIG_SNAPSHOT_VERSION`) | The snapshot's *shape*. A mismatch is fatal — the reader cannot interpret the payload at all. | A field is **removed**, **re-typed**, or **moved**. |
-| `fieldRevision` (`CONFIG_SNAPSHOT_FIELD_REVISION`) | How many fields the snapshot allowlists carry. | A field is **added** to `DEFAULTS`, `REGIME_DEFAULTS` or `GLOBAL_DEFAULTS`. Never bump `version` for this. |
+| `version` (`CONFIG_SNAPSHOT_VERSION`) | The snapshot's *shape*. A mismatch is fatal — the reader cannot interpret the payload at all. | A field is removed, retyped, or moved in a way that prevents cross-build restore. |
+| `fieldRevision` (`CONFIG_SNAPSHOT_FIELD_REVISION`) | Snapshot allowlist size plus two per retired field. | A field is **added** to `DEFAULTS`, `REGIME_DEFAULTS` or `GLOBAL_DEFAULTS`, or retired with a backward-compatible reader migration. |
 
-**The rule for contributors: adding a config field bumps the field revision, never the snapshot version; removing or re-typing one bumps the version.** A test asserts the field-revision constant equals the combined allowlist size, so adding a key without bumping it fails CI.
+Additions and backward-compatible field retirements advance the field revision. Reserve snapshot version changes for incompatible changes.
 
 This makes restoring *across* builds work in both directions:
 
-- **Older archive → newer build.** Its fields are a subset of what this build knows; it restores unchanged.
+- **Older archive → newer build.** The reader restores supported fields and discards any known retired fields.
 - **Newer archive → older build** (the multi-machine and rollback cases). Because the archive's field revision is strictly greater than the running build's, a setting the build has no concept of is **ignored rather than fatal**: it is dropped from the reconstructed configuration, the machine keeps its own default for it, and the restore dialog lists the dropped settings as a pre-restore warning (`droppedFields`). The restore itself proceeds. Upgrade the destination first if you need those settings applied.
 
 Tolerance stops at the allowlist: a dropped field is **never** written to `data/config.json`, so a crafted archive still cannot smuggle a credential in through an unknown key. At an equal or older field revision an unknown key remains a hard rejection, as before.
