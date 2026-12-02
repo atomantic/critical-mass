@@ -24,6 +24,7 @@ const { createVisionClient, parseFiniteNumber, sanitizeExtractedFields } = requi
 const {
   buildScorecardAnalysis,
   buildIndicatorTimeframeHeatmap,
+  isScorecardOutcomeIncluded,
 } = require('../updown/scorecard-analytics');
 
 /**
@@ -269,11 +270,10 @@ module.exports = (app, deps) => {
   // ~3MB, so reads are async and the newest days are cached by (size, mtime):
   // a cached, unchanged closed day costs one stat() instead of a read +
   // JSON.parse on the gateway event loop. Only the newest MAX_CACHED_DAYS
-  // journals are kept, which covers the default 7-day window and bounds memory;
-  // older days in the 30-day view are re-read on each request. Stat happens
+  // journals are kept, which covers the full 30-day view and bounds memory. Stat happens
   // before the read, so a cached entry is never older than its signature; an
   // append in between just forces a re-read next poll.
-  const MAX_CACHED_DAYS = 10;
+  const MAX_CACHED_DAYS = 31;
   const dayRecordCache = new Map(); // file (YYYY-MM-DD.jsonl) -> { sig, records }
   let lastAnalysis = null; // { key: file signature, result } for the most recent request
 
@@ -283,7 +283,56 @@ module.exports = (app, deps) => {
     const sig = `${size}:${mtimeMs}`;
     const cached = dayRecordCache.get(file);
     if (cached && cached.sig === sig) return { sig, records: cached.records };
-    const records = parseJsonlRecords(await fs.promises.readFile(filePath, 'utf-8'));
+    const records = parseJsonlRecords(await fs.promises.readFile(filePath, 'utf-8'))
+      .flatMap((record) => {
+        if (!record) return [record];
+        if (record.type === 'outcome') {
+          // Keep a minimal first-wins key for discarded outcomes: analytics
+          // dedupes raw history before applying the inclusion predicate.
+          if (!isScorecardOutcomeIncluded(record)) {
+            return [{
+              type: record.type,
+              predictionId: record.predictionId,
+              window: record.window,
+              priceSource: record.priceSource,
+              trainingOnly: record.trainingOnly,
+              compositeDirection: record.compositeDirection,
+            }];
+          }
+          return [{
+            type: record.type,
+            predictionId: record.predictionId,
+            window: record.window,
+            priceSource: record.priceSource,
+            compositeDirection: record.compositeDirection,
+            alignedIndicators: record.alignedIndicators,
+            indicatorTfResults: record.indicatorTfResults,
+            priceChangeBps: record.priceChangeBps,
+            predictionTs: record.predictionTs,
+            ts: record.ts,
+            compositeCorrect: record.compositeCorrect,
+            indicatorResults: record.indicatorResults,
+            tfResults: record.tfResults,
+            contractOutcome: record.contractOutcome,
+            perpCorrect: record.perpCorrect,
+          }];
+        }
+        if (record.type === 'prediction') {
+          return [{
+            type: record.type,
+            id: record.id,
+            priceSource: record.priceSource,
+            compositeDirection: record.compositeDirection,
+            timeframes: record.timeframes,
+            contract: record.contract ? { range: record.contract.range } : undefined,
+          }];
+        }
+        if (record.type === 'weights') {
+          return [{ type: record.type, ts: record.ts, weights: record.weights, priceSource: record.priceSource }];
+        }
+        if (record.type === 'perp_fill') return [record];
+        return [];
+      });
     dayRecordCache.set(file, { sig, records });
     // Evict the oldest journal date (file names sort chronologically) rather than
     // the least recently used: a 30-day request reads oldest-first, so LRU would
