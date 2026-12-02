@@ -173,9 +173,10 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
             const snapshots = eng._test.getMergeTpSnapshots();
             assert.equal(snapshots.pending.has(orderId), false);
             assert.equal(snapshots.completed.get(orderId).assetQty, 0.01);
-            assert.equal(target.tpOrderId, null);
-            assert.equal(target.assetOnOrder, 0);
-            assert.equal(target.tpPrice, 0);
+            const saved = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'regime-state.json'), 'utf8'));
+            const persisted = saved.position.celestialBodies.find(body => body.id === target.id);
+            assert.equal(persisted.tpOrderId, orderId);
+            assert.equal(persisted.pendingTpCancelExecution.filledSize, 0.004);
             return [{
               tradeId: 'tp-target-t1',
               orderId: 'tp-target',
@@ -242,6 +243,61 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
       (newBody.sourceOrderIds || []).includes('buy-new') || (newBody.buyOrders || []).some(o => o.orderId === 'buy-new'),
       'the new body owns the incoming buy order',
     );
+  });
+
+  it('persists the cancelled target TP until reconcile can book its missing fills', async () => {
+    const orderId = 'tp-buy-merge-retry';
+    const target = makeBody('target-retry', 50000, 0.01, orderId);
+    const execution = { orderId, filledSize: 0.004, filledValue: 202, averageFilledPrice: 50500, totalFees: 0.02 };
+    const placements = [];
+    let cancelled = false;
+    let indexed = false;
+    const eng = makeEngine({
+      bodies: [target],
+      adapter: {
+        getOrder: async (id) => ({ status: id === orderId && cancelled ? 'CANCELLED' : 'OPEN' }),
+        getOpenOrders: async () => [],
+        getOrderFills: async (id) => {
+          if (id !== orderId) return buyFills(id, 0.01, 50000);
+          if (!indexed) throw Object.assign(new Error('fills still indexing'), { incompleteFills: true });
+          return [{ ...buyFills(id, 0.004, 50500)[0], side: 'sell', totalCommission: '0.02' }];
+        },
+      },
+      executor: {
+        cancelBodyTpOrder: async () => { cancelled = true; return { cancelled: true, ...execution }; },
+        placeBodyTpOrder: async (size, price, bodyId) => {
+          placements.push({ bodyId, size });
+          return { success: true, orderId: `buy-merge-replaced-${placements.length}` };
+        },
+      },
+    });
+
+    await eng._test.handleOrderFill({ orderId: 'buy-merge-retry', side: 'buy', filledSize: 0.01, averageFilledPrice: 50000 });
+    const state = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'regime-state.json'), 'utf8'));
+    const persisted = state.position.celestialBodies.find(body => body.id === target.id);
+    for (const body of [target, persisted]) {
+      assert.equal(body.tpOrderId, orderId);
+      assert.equal(body.tpPrice, 50500);
+      assert.equal(body.assetOnOrder, 0.01 * 0.9);
+      assert.equal(body.assetQty, 0.01);
+      assert.deepEqual(body.pendingTpCancelExecution, execution);
+    }
+    assert.equal(eng._test.getMergeTpSnapshots().completed.has(orderId), false);
+    await eng._test.ensureTakeProfitPlaced();
+    assert.equal(placements.filter(p => p.bodyId === target.id).length, 0);
+    assert.equal(state.position.celestialBodies.length, 2, 'incoming buy has its own body');
+
+    indexed = true;
+    await Promise.all(eng._test.reconcileBodyTps());
+    const replacements = placements.filter(p => p.bodyId === target.id);
+    assert.equal(replacements.length, 1);
+    assert.ok(replacements[0].size > 0 && replacements[0].size <= 0.006);
+    assert.equal(target.assetQty, 0.006);
+    assert.equal(target.costBasis, 300);
+    assert.equal(target.pendingTpCancelExecution, undefined);
+    const booking = eng.getFillLedger().getSellBooking(orderId);
+    assert.equal(booking.bookedSize, 0.004);
+    assert.ok(Math.abs(booking.bodyPnl - 1.98) < 1e-9);
   });
 
   it('books reserves and completes the cycle (does NOT treat as partial) when the target TP fills its FULL planned size during the cancel race (codex review finding on #669)', async () => {
@@ -459,26 +515,58 @@ describe('buy-merge cancellation outcomes — characterization (#331)', () => {
         assert.equal(bodies[0].tpOrderId, 'tp-replacement');
       } else assert.deepEqual(target, before);
       const snapshots = eng._test.getMergeTpSnapshots();
-      assert.equal(snapshots.pending.has('tp-target'), !result);
+      assert.equal(snapshots.pending.has('tp-target'), false);
       assert.equal(snapshots.completed.has('tp-target'), merges);
     });
   }
 });
 
+const CLOSED_TRADES = path.join(JUNK_DIR, 'closed-trades.json');
+const readClosed = () => (fs.existsSync(CLOSED_TRADES) ? JSON.parse(fs.readFileSync(CLOSED_TRADES, 'utf8')) : []);
+const sellFills = (orderId, size, price) => [{
+  tradeId: `${orderId}-t1`,
+  orderId,
+  side: 'sell',
+  price: String(price),
+  size: String(size),
+  totalCommission: '0.5',
+  rebate: '0',
+  liquidityIndicator: 'MAKER',
+  tradeTime: new Date().toISOString(),
+}];
+const findTrade = (id) => readClosed().find(t => t.sellOrderId === id);
+
+it('closes the last body cycle when its TP fills after a rejected buy-merge cancellation', async () => {
+  const orderId = 'tp-after-cancel-rejection';
+  const target = makeBody('target', 50000, 0.01, orderId);
+  const eng = makeEngine({
+    bodies: [target],
+    adapter: {
+      getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),
+      getOrderFills: async (id) => id === orderId
+        ? sellFills(id, target.assetOnOrder, 50500)
+        : buyFills(id, 0.01, 50000),
+    },
+    executor: { cancelBodyTpOrder: async () => { throw new Error('cancel rejected'); } },
+  });
+  const pos = eng._getPositionState();
+  pos.cycleBuys = 1;
+  const cyclesBefore = pos.cyclesCompleted;
+
+  await assert.rejects(eng._test.handleOrderFill({
+    orderId: 'buy-new', side: 'buy', filledSize: 0.01, averageFilledPrice: 50000,
+  }), /cancel rejected/);
+  await eng._test.handleOrderFill({
+    orderId, side: 'sell', status: 'FILLED', filledSize: target.assetOnOrder, averageFilledPrice: 50500,
+  });
+
+  assert.ok(findTrade(orderId), 'the full body TP records a closed trade');
+  assert.equal(pos.cyclesCompleted, cyclesBefore + 1);
+  assert.equal(pos.celestialBodies.length, 0);
+  assert.equal(pos.cycleBuys, 0, 'the cycle resets after the last body closes');
+});
+
 describe('untracked sell with no bodies — only the engine\'s own TP closes the cycle (issue #672)', () => {
-  const CLOSED_TRADES = path.join(JUNK_DIR, 'closed-trades.json');
-  const readClosed = () => (fs.existsSync(CLOSED_TRADES) ? JSON.parse(fs.readFileSync(CLOSED_TRADES, 'utf8')) : []);
-  const sellFills = (orderId, size, price) => [{
-    tradeId: `${orderId}-t1`,
-    orderId,
-    side: 'sell',
-    price: String(price),
-    size: String(size),
-    totalCommission: '0.5',
-    rebate: '0',
-    liquidityIndicator: 'MAKER',
-    tradeTime: new Date().toISOString(),
-  }];
   const makeCoreEngine = ({ orderId, activeTpOrderId = null, executor } = {}) => {
     const acknowledged = [];
     const eng = makeEngine({
@@ -494,7 +582,6 @@ describe('untracked sell with no bodies — only the engine\'s own TP closes the
     eng._getConfig().maxUsdcDeployed = 10000;
     return { eng, pos, acknowledged, fill: { orderId, side: 'sell', status: 'FILLED', filledSize: 0.01, averageFilledPrice: 50000 } };
   };
-  const findTrade = (id) => readClosed().find(t => t.sellOrderId === id);
 
   it('a foreign (manual) sell is annotated untrackedSell and never credits capital, bumps cycles, or records a trade', async () => {
     const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'manual-672' });

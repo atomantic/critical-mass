@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { isOrderStillOpen } = require('../../../src/shared-utils');
+const { isOrderStillOpen, isOrderConfirmedAbsent } = require('../../../src/shared-utils');
 
 // 2026-07-15 coinbase incident: body mrkuoyu0's TP 0824cc36 was placed at
 // 10:14:23; 6s later the reconcile loop's getOrder() read it as CANCELLED
@@ -34,5 +34,20 @@ describe('isOrderStillOpen', () => {
     assert.equal(isOrderStillOpen(undefined, orderId), false);
     assert.equal(isOrderStillOpen('nope', orderId), false);
     assert.equal(isOrderStillOpen([null, { orderId: undefined }], orderId), false);
+  });
+});
+
+describe('isOrderConfirmedAbsent', () => {
+  it('requires a complete listing that omits the order', () => {
+    const orderId = 'tp-order';
+    const truncated = Object.defineProperty([], 'incomplete', { value: true });
+    assert.equal(isOrderConfirmedAbsent(truncated, orderId), false);
+    assert.equal(isOrderConfirmedAbsent(null, orderId), false);
+    assert.equal(isOrderConfirmedAbsent(undefined, orderId), false);
+    // @ts-expect-error The exchange may return a malformed payload.
+    assert.equal(isOrderConfirmedAbsent({ orders: [] }, orderId), false);
+    assert.equal(isOrderConfirmedAbsent([{ orderId }], orderId), false);
+    assert.equal(isOrderConfirmedAbsent([{ orderId: 'other-tp' }], orderId), true);
+    assert.equal(isOrderConfirmedAbsent([], orderId), true);
   });
 });

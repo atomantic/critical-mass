@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import AddFundModal from '../src/components/AddFundModal'
 
@@ -48,4 +49,30 @@ it.each([
     method: 'POST',
     body: JSON.stringify({ pair: otherPair, productId: otherPair, totalAllocation: 5000, dryRun: true }),
   }))
+})
+
+it('submits once and keeps the form busy until the created-fund refresh finishes', async () => {
+  const fetchMock = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ success: true }) }))
+  vi.stubGlobal('fetch', fetchMock)
+  const refresh = Promise.withResolvers()
+  const onCreated = vi.fn(() => refresh.promise)
+  function Modal() {
+    const [open, setOpen] = useState(true)
+    return <AddFundModal open={open} onCreated={onCreated} onClose={() => setOpen(false)} />
+  }
+  render(<Modal />)
+
+  const form = screen.getByRole('button', { name: 'Create Fund' }).closest('form')
+  act(() => {
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+  })
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({ method: 'POST' }))
+  await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
+  expect(screen.getByLabelText('Pair').disabled).toBe(true)
+  fireEvent.submit(form)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await act(async () => refresh.resolve())
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

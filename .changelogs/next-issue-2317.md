@@ -1,0 +1,1 @@
+- Keep Coinbase order placements pending when the exchange returns an unusable order ID, invalid fill size, or mismatched product, so Critical Mass cannot submit a replacement before reconciliation.

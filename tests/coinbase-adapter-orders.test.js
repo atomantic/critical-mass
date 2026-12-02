@@ -97,17 +97,27 @@ afterEach(() => {
   if (keysPath && fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
 });
 
-describe('coinbase getOrder response validation', () => {
-  it('reports a missing or non-object order as a network error with endpoint metadata', async () => {
-    for (const body of [null, {}, { order: null }, { order: [] }]) {
-      const adapter = createCoinbaseAdapter(keysPath);
-      installFetchMock(() => body);
-      await assert.rejects(
-        () => adapter.getOrder('order-123'),
-        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/orders/historical/order-123' && /malformed/.test(error.message),
-      );
-    }
+it('retains a Coinbase placement rejection code when its message is missing or blank', async (t) => {
+  const clock = useVirtualClock(t);
+  const adapter = createCoinbaseAdapter(keysPath);
+  adapter.getProductDetails = async () => ({
+    baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',
+    quoteMinSize: '1', price: 100,
   });
+
+  const code = 'INVALID_LIMIT_PRICE_POST_ONLY';
+  for (const rejection of [
+    { error_response: { error: code } },
+    { error_response: { error: code, message: '' } },
+    { error_response: { error: code, message: ' ' } },
+    { failure_response: { error: code } },
+  ]) {
+    const { calls } = installFetchMock(() => ({ success: false, ...rejection }));
+    const result = await clock.run(adapter.placeLimitBuy('BTC-USDC', 0.01, 100));
+    assert.equal(result.success, false);
+    assert.equal(result.errorMessage, code);
+    assert.equal(calls.length, 1);
+  }
 });
 
 it('sends the supplied market-buy client order id and generates one when omitted', async () => {
@@ -354,5 +364,18 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     await pending;
 
     assert.equal(orderPosts, 1, 'a stalled placement body read must never trigger a second placement POST');
+  });
+});
+
+describe('coinbase getOrder response validation', () => {
+  it('reports a missing or non-object order as a network error with endpoint metadata', async () => {
+    for (const body of [null, {}, { order: null }, { order: [] }]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      installFetchMock(() => body);
+      await assert.rejects(
+        () => adapter.getOrder('order-123'),
+        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/orders/historical/order-123' && /malformed/.test(error.message),
+      );
+    }
   });
 });

@@ -26,7 +26,7 @@ const { resolveFundDataDir } = require('./fund-paths');
 const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = require('./persisted-payload-validation');
 const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
-const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, floorToIncrement } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
 const { buildPartialFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('./orphan-sell-rectifier');
@@ -118,11 +118,12 @@ const createStartupRecovery = ({
         const orderStatus = bodyStatusByOrderId.get(body.tpOrderId);
 
         // A cancel-for-replace whose booking failed before the restart (#670)
-        // persisted the execution it knew about. Book from it rather than
-        // from a CANCELLED status that may omit (or understate) the filled
-        // size — otherwise the branches below would book too little, or clear
-        // the TP and re-place against the unreduced body, losing the sale.
-        const knownExecution = isCancelledStatus(orderStatus) ? knownTpCancelExecution(body, orderStatus) : null;
+        // persisted the execution it knew about. Retry from that evidence when
+        // the order lookup failed or the CANCELLED status omits or understates
+        // the filled size.
+        const knownExecution = orderStatus === null || isCancelledStatus(orderStatus)
+          ? knownTpCancelExecution(body, orderStatus)
+          : null;
         if (knownExecution) {
           getOrderExecutor().markSettled(body.tpOrderId);
           // bookTpCancelExecution contains its own failure (keeps the marker
@@ -159,10 +160,9 @@ const createStartupRecovery = ({
           continue;
         }
 
-        // Cancelled-without-partials: clear the stale tpOrderId so the engine
-        // places a fresh TP on first tick. Without this, body.tpOrderId points
-        // at a dead order and placeBodyTp would skip (it gates on !tpOrderId).
+        // A truncated listing cannot corroborate an empty cancellation.
         if (isCancelledStatus(orderStatus)) {
+          if (openOrders.incomplete) continue;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
             { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
@@ -688,7 +688,7 @@ const createStartupRecovery = ({
   };
 
   /** Restore saved legacy TP ownership without replacing uncertain exchange orders. */
-  const restoreStartupLegacyTakeProfit = async () => {
+  const restoreStartupLegacyTakeProfit = async (getOpenOrders) => {
     // Restore TP order tracking if we have an active TP order ID - but validate it exists first.
     // EXPIRED is a terminal cancellation per order-manager.js:49 — without
     // excluding it here, an EXPIRED order would be restored as an open TP
@@ -701,13 +701,13 @@ const createStartupRecovery = ({
       try {
         tpOrderStatus = await getAdapter().getOrder(positionState.activeTpOrderId);
       } catch (err) {
-        // Same rule as the body-TP restore below: only definitive not-found
-        // clears tracking; transient failures must not orphan a live order.
+        // Ordinary lookup failures leave tracking in place.
         tpLookupFailed = !isOrderNotFoundError(err);
       }
       const tpOrderExists = tpLookupFailed || (tpOrderStatus && !isCancelledStatus(tpOrderStatus));
+      const confirmedAbsent = !tpOrderExists && isOrderConfirmedAbsent(await getOpenOrders(), positionState.activeTpOrderId);
 
-      if (tpOrderExists) {
+      if (!confirmedAbsent) {
         // Check if a celestial body owns this TP — restore as body_tp if so
         const bodyOwner = (positionState.celestialBodies || []).find(b => b.tpOrderId === positionState.activeTpOrderId);
         if (bodyOwner) {
@@ -772,12 +772,12 @@ const createStartupRecovery = ({
     // was stopped (issue #726 — extendPersistedBody grew the body's
     // assetQty but had no adapter/executor to safely cancel the live TP
     // itself, so it left a marker for this pass to pick up instead).
-    // Every body that still carries a tpOrderId here had its executor
-    // tracking restored just above, so cancel through the executor —
-    // cancelBodyTpForReplace books any tranche sold during the cancel
-    // instead of re-listing it (issue #670).
+    // Cancel through the executor so cancelBodyTpForReplace can book any
+    // tranche sold during the cancel before re-listing (issue #670).
     for (const body of [...savedBodies]) {
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
+      // Defer repricing until reconciliation books the pending execution.
+      if (knownTpCancelExecution(body, null)) continue;
       // A body a gated orphan may be selling keeps its TP: the cancel side
       // is refused up front, since the gate forbids the re-place.
       if (orphanGate.blocks(body.id)) continue;
@@ -823,12 +823,13 @@ const createStartupRecovery = ({
   };
 
   /** Restore body TP tracking and repair saved body metadata before repricing. */
-  const restoreStartupBodyTakeProfits = async () => {
+  const restoreStartupBodyTakeProfits = async (getOpenOrders) => {
     // Restore celestial body TP order tracking from saved state
     const savedBodies = positionState.celestialBodies || [];
     if (savedBodies.length > 0) {
       let restoredBodies = 0;
       let expiredBodies = 0;
+      const uncertainBodyIds = new Set();
 
       // Backfill buyOrders for bodies that predate the tracking field
       for (const body of savedBodies) {
@@ -862,10 +863,7 @@ const createStartupRecovery = ({
         try {
           bodyStatus = await getAdapter().getOrder(body.tpOrderId);
         } catch (err) {
-          // Only a definitive not-found means the order is gone. Network/
-          // API failures keep the saved tpOrderId and restore tracking from
-          // saved state below; the interval reconciler re-checks once
-          // connectivity returns (see isOrderNotFoundError).
+          // Ordinary lookup failures leave tracking in place.
           bodyLookupFailed = !isOrderNotFoundError(err);
         }
         // Mirror the core-TP exists check: EXPIRED is terminal cancellation.
@@ -876,7 +874,9 @@ const createStartupRecovery = ({
           continue;
         }
 
-        if (bodyExists) {
+        const confirmedAbsent = !bodyExists && isOrderConfirmedAbsent(await getOpenOrders(), body.tpOrderId);
+        if (!confirmedAbsent) {
+          if (!bodyExists) uncertainBodyIds.add(body.id);
           const bodyPlacedAt = bodyStatus?.createdTime ? new Date(bodyStatus.createdTime).getTime() : Date.now();
           getOrderExecutor().restoreBodyTpOrder(
             body.id,
@@ -887,6 +887,10 @@ const createStartupRecovery = ({
           );
           restoredBodies++;
         } else {
+          // A failed booking still needs this TP identity and reprice flag
+          // so reconcile can retry the sale before replacing the order.
+          if (knownTpCancelExecution(body, null)) continue;
+
           // Body TP no longer on exchange — re-place TP.
           // Same KNOWN LIMITATION as the core-TP branch above: cancelled-
           // with-fills recovery is incomplete. Both the partial case
@@ -915,7 +919,7 @@ const createStartupRecovery = ({
       if (restoredBodies > 0) logger.info(`🌌 [${exchange}] Restored ${restoredBodies} celestial body TP orders`);
       if (expiredBodies > 0) logger.warn(`⚠️ [${exchange}] ${expiredBodies} body TP orders need re-placement`);
 
-      await repriceStartupBodyTakeProfits(savedBodies);
+      await repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
     }
   };
 
@@ -1113,16 +1117,19 @@ const createStartupRecovery = ({
       );
       return;
     }
-    const executed = Math.max(Number(result.filledSize) || 0, Number(order.filledSize) || 0, orphanGate.get(order.orderId)?.maxExecuted || 0);
-    if (executed > 0 || outcome === 'filled') {
-      const candidates = new Set([...(orphanGate.get(order.orderId)?.matchedBodyIds || []), ...matchedBodyIds]);
+    const known = orphanGate.get(order.orderId);
+    const measured = Math.max(Number(result.filledSize) || 0, Number(order.filledSize) || 0, known?.maxExecuted || 0);
+    const executed = measured || (outcome === 'filled' ? placedSizeOf(order) : 0);
+    if (executed > 0 || outcome === 'filled' || known?.filledWithoutSize) {
+      const execution = executed > 0 ? `${executed} ${baseCurrency}` : 'an unknown quantity';
+      const candidates = new Set([...(known?.matchedBodyIds || []), ...matchedBodyIds]);
       if (candidates.size > 0) {
         orphanGate.add(order.orderId, { matchedBodyIds, executed, reason: priceMismatch ? 'executed at a price that is not its body\'s planned TP' : 'executed while no body owned it' });
       } else {
-        orphanGate.remove(order.orderId, `cancel confirmed; its ${executed} ${baseCurrency} sale was sized for no body`);
+        orphanGate.remove(order.orderId, `cancel confirmed; its ${execution} sale was sized for no body`);
       }
       logger.warn(
-        `⚠️ [${exchange}] Orphaned engine order ${id8} on ${productId} ${outcome === 'filled' ? 'filled before its cancel took' : `${partial ? 'remainder ' : ''}cancelled`} — ${executed} ${baseCurrency} executed while no body owned it (not booked); manual review required`,
+        `⚠️ [${exchange}] Orphaned engine order ${id8} on ${productId} ${outcome === 'filled' ? 'filled before its cancel took' : `${partial ? 'remainder ' : ''}cancelled`} — ${execution} executed while no body owned it (not booked); manual review required`,
         { ...context, outcome, executedSize: executed, matchedBodyIds }
       );
       return;
@@ -1210,7 +1217,9 @@ const createStartupRecovery = ({
    */
   const rectifyUntrackedExchangeSells = async (exchangeOpenOrders) => {
     rectifyRetry = null;
+    const gateBefore = JSON.stringify(orphanGate.entries());
     if (!(await runRectificationPass(exchangeOpenOrders))) scheduleRetry(0);
+    if (JSON.stringify(orphanGate.entries()) !== gateBefore) saveLiveState();
   };
 
   /**
@@ -1283,7 +1292,9 @@ const createStartupRecovery = ({
     // order that intent names, and a body another gated order may be selling
     // is not free either: nothing is adopted onto them.
     const reservedBodyIds = new Set(intents.map(i => i.bodyId).filter(Boolean));
-    const isAdoptionBlocked = (body, order) => reservedBodyIds.has(body.id) || orphanGate.isCandidate(body.id, order.orderId);
+    const isAdoptionBlocked = (body, order) => reservedBodyIds.has(body.id)
+      || orphanGate.get(order.orderId)?.filledWithoutSize
+      || orphanGate.isCandidate(body.id, order.orderId);
 
     // Gated orders that are no longer open: re-check them now (an order still
     // open is re-planned below like any other orphan).
@@ -1333,30 +1344,37 @@ const createStartupRecovery = ({
       await containOrphanAction(entry.order, entry.matchedBodies, () => cancelOrphanEngineOrder(entry));
     }
     let adopted = 0;
-    for (const { body, order } of plan.adopt) {
-      // A reconcile-tick re-run awaits the exchange between planning and
-      // here: re-check that the plan still holds, or fail the pass (it is
-      // re-run) rather than adopt onto a body that changed.
-      if (isRectificationUnsafe() || !(positionState.celestialBodies || []).includes(body) || body.tpOrderId
-        || !sameQuantity(adoptableTpSellQtyAt(body, order.price) ?? NaN, placedSizeOf(order))) {
-        throw new Error(`body ${body.id.slice(-8)} changed before orphan ${order.orderId.slice(0, 8)} could be adopted`);
+    try {
+      for (const { body, order } of plan.adopt) {
+        // A reconcile-tick re-run awaits the exchange between planning and
+        // here: re-check that the plan still holds, or fail the pass (it is
+        // re-run) rather than adopt onto a body that changed.
+        if (isRectificationUnsafe() || !(positionState.celestialBodies || []).includes(body) || body.tpOrderId
+          || !sameQuantity(adoptableTpSellQtyAt(body, order.price) ?? NaN, placedSizeOf(order))) {
+          throw new Error(`body ${body.id.slice(-8)} changed before orphan ${order.orderId.slice(0, 8)} could be adopted`);
+        }
+        if (isAdoptionBlocked(body, order)) {
+          // Left live and unowned: it is gated too.
+          orphanGate.add(order.orderId, { matchedBodyIds: [body.id], executed: order.filledSize, reason: 'adoption blocked by another gated orphan' });
+          logger.warn(
+            `⚠️ [${exchange}] Not adopting orphaned engine TP ${order.orderId.slice(0, 8)} for body ${body.id.slice(-8)}: another orphan sized for that body may still be live — leaving the order for the next startup`,
+            { orderId: order.orderId, clientOrderId: order.clientOrderId, bodyId: body.id }
+          );
+          continue;
+        }
+        await containOrphanAction(order, [body], () => {
+          try {
+            adoptOrphanBodyTp(body, order);
+          } finally {
+            // Ownership is assigned before restoring tracking and buy links.
+            if (body.tpOrderId === order.orderId) adopted++;
+          }
+          orphanGate.remove(order.orderId, `adopted by body ${body.id.slice(-8)}`);
+        });
       }
-      if (isAdoptionBlocked(body, order)) {
-        // Left live and unowned: it is gated too.
-        orphanGate.add(order.orderId, { matchedBodyIds: [body.id], executed: order.filledSize, reason: 'adoption blocked by another gated orphan' });
-        logger.warn(
-          `⚠️ [${exchange}] Not adopting orphaned engine TP ${order.orderId.slice(0, 8)} for body ${body.id.slice(-8)}: another orphan sized for that body may still be live — leaving the order for the next startup`,
-          { orderId: order.orderId, clientOrderId: order.clientOrderId, bodyId: body.id }
-        );
-        continue;
-      }
-      await containOrphanAction(order, [body], () => {
-        adoptOrphanBodyTp(body, order);
-        orphanGate.remove(order.orderId, `adopted by body ${body.id.slice(-8)}`);
-        adopted++;
-      });
+    } finally {
+      if (adopted > 0) saveLiveState();
     }
-    if (adopted > 0) saveLiveState();
   };
 
   const placeMissingBodyTakeProfits = async () => {
@@ -1520,14 +1538,19 @@ const createStartupRecovery = ({
       logger.info(`📝 [${exchange}] Position exists but no TP order, will place after metrics update`);
     }
 
-    await restoreStartupLegacyTakeProfit();
+    // Share the open book across the restore pass when a saved TP looks terminal.
+    let startupTpOpenOrders;
+    const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
+      'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
+    );
+    await restoreStartupLegacyTakeProfit(getStartupTpOpenOrders);
 
     // Cancel stale orders flagged for cleanup (e.g. partially-filled TPs from prior crashes)
     if (positionState._cancelOnStartup?.length > 0) {
       await cancelStaleStartupOrders();
     }
 
-    await restoreStartupBodyTakeProfits();
+    await restoreStartupBodyTakeProfits(getStartupTpOpenOrders);
 
     // Rectify sell orders on the exchange that we lost track of: adopt or
     // cancel this fund's own, leave everyone else's alone.
@@ -1537,7 +1560,7 @@ const createStartupRecovery = ({
     // Repair historical fill annotations (orphan recovery, size fuzzy-match, -recovered- cycle rewrites)
     repairHistoricalFillAnnotations({
       fillLedger, positionState, config, logger, baseCurrency, priceIncrement: getPriceIncrement(), exchange,
-      celestialHierarchy, calculateDynamicTpPercent, roundPrice, roundAsset, fmtPrice,
+      celestialHierarchy, calculateDynamicTpPercent, roundPrice, roundAsset, fmtPrice, orphanGate,
       mergeSnapshotTpOrderIds: [
         ...pendingMergeTpOrders.keys(),
         ...[...completedMergeTpOrders].map(([orderId]) => orderId),

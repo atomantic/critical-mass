@@ -52,6 +52,26 @@ it('describes how regime risk, execution, health and take-profit settings are ap
   }
 })
 
+it('describes candle-based sizing, flash cooldowns and both TP evaluation paths', async () => {
+  await act(async () => { setup({ tpAutoManaged: true }, REGIME_DEFAULTS) })
+  for (const title of ['Regime Detection', 'Safety & Tail Events', 'Order Execution']) {
+    const heading = screen.getByText(title)
+    if (!heading.closest('details').open) fireEvent.click(heading)
+  }
+  const hints = [
+    ['TP Multiplier', /swing range of the last three 5-minute candles/],
+    ['Momentum Mult', /Candle momentum threshold.*amplified by trade imbalance/],
+    ['Flash Move Mult', /sharp price moves in either direction/],
+    ['Flash Cooldown', /pauses additional buys in an active cycle.*first buy of a new cycle can still proceed/],
+    ['Entry Offset (bps)', /below the current best bid/],
+  ]
+  for (const [name, description] of hints) {
+    expect(screen.getByRole('textbox', { name, description })).toBeTruthy()
+  }
+  expect(screen.getByText(/After at least .* completed cycles, evaluates the TP range every .* cycles or on the next completed cycle/)).toBeTruthy()
+  expect(screen.getByText(/Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate/)).toBeTruthy()
+})
+
 it.each([
   { sellMarkupPercent: 10, holdbackPercent: 15, expected: '-6.50%', color: 'text-red-400' },
   { sellMarkupPercent: 10, holdbackPercent: 5, expected: '+4.50%', color: 'text-green-400' },

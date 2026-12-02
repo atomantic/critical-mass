@@ -105,6 +105,33 @@ it('refreshes only the affected fund on pushed close and reopen, without waiting
   ])
 })
 
+it('loads statuses for added funds, removes departed funds, and ignores changes in list order', async () => {
+  const [coinbase, gemini] = exchangeList
+  fetch.mockImplementation(async url => ({
+    ok: true,
+    json: async () => ({ status: status(url.includes('/coinbase/') ? 100 : 900, 0) }),
+  }))
+  const { rerender } = render(<Overview funds={[coinbase]} fundsLoaded />)
+  const capital = screen.getByText('Capital').parentElement
+  await within(capital).findByText('$100.00')
+
+  rerender(<Overview funds={[coinbase, gemini]} fundsLoaded />)
+  await within(capital).findByText('$1,000.00')
+
+  rerender(<Overview funds={[gemini, coinbase]} fundsLoaded />)
+  expect(fetch).toHaveBeenCalledTimes(3)
+
+  rerender(<Overview funds={[gemini]} fundsLoaded />)
+  await within(capital).findByText('$900.00')
+  expect(screen.queryByRole('link', { name: /coinbase/i })).toBeNull()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/coinbase/regime/status?pair=BTC-USDC',
+    '/api/coinbase/regime/status?pair=BTC-USDC',
+    '/api/gemini/regime/status?pair=ETH-USDC',
+    '/api/gemini/regime/status?pair=ETH-USDC',
+  ])
+})
+
 describe('Overview realtime engine availability', () => {
   const funds = [
     { name: 'coinbase', pair: 'BTC-USDC' },

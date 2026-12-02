@@ -1,0 +1,2 @@
+- Explain empty Regime ladder previews, prevent rebuilds from those previews, and show the available exchange balance in the budget tooltip.
+- Show recovery guidance for unreadable placement records and in-flight dispatches, and clarify Regime configuration hints for take profit, momentum, flash moves, and order entry.

@@ -17,6 +17,7 @@ import { createFundStatusOwner, nextRegimeStatusSeq } from '../utils/regimeStatu
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
+const membershipKey = (funds) => JSON.stringify(funds.map(fundKey).sort())
 const STATUS_REFRESH_INTERVAL_MS = 1000
 
 // Three.js loads only when a fund card with celestial bodies renders.
@@ -47,7 +48,8 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [exchangesError, setExchangesError] = useState(null)
   const [loading, setLoading] = useState(true)
   const loadOwnerRef = useRef(0)
-  const lastStatusLoadRef = useRef(-Infinity)
+  const lastStatusLoadRef = useRef(null)
+  const pendingFundRefresh = useRef(null)
   const abortControllerRef = useRef(null)
 
   const { snapshots: wsSnapshots, statuses: wsStatuses } = useMultiRegimeStatuses()
@@ -84,7 +86,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   // Render each fund as soon as its status settles. A slow engine only leaves
   // its own card pending and cannot hold up the other cards or their totals.
   const loadStatuses = useCallback((exchangeList, { fresh = false } = {}) => {
-    lastStatusLoadRef.current = Date.now()
+    lastStatusLoadRef.current = { at: Date.now(), membership: membershipKey(exchangeList) }
     const loadId = ++loadOwnerRef.current
     abortControllerRef.current?.abort()
     const controller = new AbortController()
@@ -126,7 +128,16 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   }, [getOrCreateOwner])
 
   const load = useCallback(async () => {
-    if (refreshFunds) return refreshFunds()
+    if (refreshFunds) {
+      const refresh = {}
+      pendingFundRefresh.current = refresh
+      const refreshed = await refreshFunds()
+      if (pendingFundRefresh.current === refresh) {
+        pendingFundRefresh.current = null
+        if (refreshed) loadStatuses(refreshed, { fresh: true })
+      }
+      return
+    }
     const loadId = ++loadOwnerRef.current
     abortControllerRef.current?.abort()
     const controller = new AbortController()
@@ -147,9 +158,15 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     }
   }, [loadStatuses, refreshFunds])
 
+  const fundsMembership = fundsLoaded ? membershipKey(exchanges) : null
+  const loadManagedStatuses = useEffectEvent(() => {
+    // Retry may already have started a fresh read for this membership.
+    if (lastStatusLoadRef.current?.membership !== fundsMembership) loadStatuses(exchanges)
+  })
+
   useEffect(() => {
-    if (fundsLoaded) loadStatuses(funds)
-  }, [funds, fundsLoaded, loadStatuses])
+    if (fundsMembership !== null) loadManagedStatuses()
+  }, [fundsMembership])
 
   const loadStandaloneOnMount = useEffectEvent(() => {
     if (!funds) load()
@@ -160,6 +177,8 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     const owners = ownersRef.current
     const fallbackStatuses = fallbackStatusesRef.current
     return () => {
+      pendingFundRefresh.current = null
+      lastStatusLoadRef.current = null
       loadOwnerRef.current += 1
       abortControllerRef.current?.abort()
       for (const owner of owners.values()) {
@@ -214,7 +233,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   })
   // A recent successful or pending load already covers the first connection.
   const initialLoadCoversConnect = useEffectEvent(() =>
-    Date.now() - lastStatusLoadRef.current < STATUS_REFRESH_INTERVAL_MS &&
+    Date.now() - (lastStatusLoadRef.current?.at ?? -Infinity) < STATUS_REFRESH_INTERVAL_MS &&
     !Object.values(snapshotMap).some(snapshot => snapshot.state === 'error')
   )
 
@@ -251,7 +270,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
       if (document.visibilityState !== 'visible') return
-      const wait = lastStatusLoadRef.current + STATUS_REFRESH_INTERVAL_MS - Date.now()
+      const wait = (lastStatusLoadRef.current?.at ?? -Infinity) + STATUS_REFRESH_INTERVAL_MS - Date.now()
       if (wait > 0) visibilityTimer = setTimeout(refresh, wait)
       else refresh()
     }

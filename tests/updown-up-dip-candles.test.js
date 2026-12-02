@@ -90,6 +90,41 @@ describe('seeding', () => {
     for (const tf of ['5m', '15m', '1h', '1d']) assert.equal(candles.getCandles(tf).length, 12, tf);
   });
 
+  it('logs HTTP failures and seeds the full daily window on retry', async (t) => {
+    const warnings = [];
+    const pageSizes = [];
+    let failDaily = true;
+    t.mock.method(Date, 'now', () => clock);
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const params = new URL(url).searchParams;
+      const tf = params.get('timeframe').toLowerCase();
+      const count = Number(params.get('count'));
+      if (tf === '1d') {
+        pageSizes.push(count);
+        if (failDaily) return { ok: false, status: 503 };
+      }
+      const span = TF_MS[tf];
+      const newest = Math.floor(Number(params.get('end_ts')) / span) * span;
+      const data = Array.from({ length: count }, (_, i) => ({ t: newest - i * span, o: '1', h: '2', l: '0.5', c: '1.5', v: '3' }));
+      return { ok: true, json: async () => ({ result: { data } }) };
+    });
+    make({ fetchCandles: undefined, logger: { info() {}, warn: (...args) => warnings.push(args) } });
+    candles.start({ timer: false });
+    await candles.poll();
+    assert.equal(candles.isReady(), false);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0][0], /BTC_USD 1d candles: HTTP 503/);
+    assert.equal(warnings[0][1].action, 'up-dip-fetch');
+
+    failDaily = false;
+    await at(clock + 30_000);
+    assert.equal(candles.isReady(), true);
+    assert.deepEqual(pageSizes, [300, 300, 65]);
+    const daily = candles.getCandles('1d');
+    assert.equal(daily.length, 364, 'the in-progress candle is excluded');
+    assert.ok(daily.every((bar, i) => i === 0 || bar.timestamp - daily[i - 1].timestamp === TF_MS['1d']));
+  });
+
   it('stays consistent when minutes and buckets end while it is fetching', async () => {
     clock = M10 + 4 * MIN + 50_000; // 12:14:50: the 5m bucket ends in 10 seconds
     const bars = (tf, upTo) => Array.from({ length: 12 }, (_, i) => ({ timestamp: upTo - (11 - i) * TF_MS[tf], open: 100, high: 110, low: 90, close: 100, volume: 1 }));
@@ -120,13 +155,17 @@ describe('seeding', () => {
     assert.equal(b.substitute, true);
   });
 
-  it('survives a thrown fetch and a thrown history read', async () => {
-    let calls = 0;
-    make({ fetchCandles: async () => { calls++; throw new Error('network'); }, readIndexMinutes: () => { throw new Error('disk'); } });
+  it('uses substitute candles when the async history read fails', async () => {
+    const warnings = [];
+    make({
+      readIndexMinutes: async () => { throw new Error('disk'); },
+      logger: { info() {}, warn: (msg) => warnings.push(msg) },
+    });
     candles.start({ timer: false });
     await candles.poll();
-    assert.equal(candles.isReady(), false);
-    assert.ok(calls > 0);
+    assert.equal(candles.isReady(), true);
+    assert.equal(last().substitute, true);
+    assert.match(warnings[0], /Recorded index minutes could not be read: disk/);
   });
 });
 
@@ -136,6 +175,19 @@ describe('live minutes', () => {
     minute(M10, 60);
     await at(M10 + MIN + 1_999);
     assert.equal(last().timestamp, M10 - MIN, 'late values are still allowed for');
+    await at(M10 + MIN + 2_000);
+    assert.deepEqual(last(), { timestamp: M10, open: 100, high: 105, low: 95, close: 102, volume: 0, coinbase: null });
+    assert.deepEqual(fetches, []);
+  });
+
+  it('ignores non-finite index values and timestamps', async () => {
+    await ready();
+    push({ value: Number.NaN, timestamp: M10 });
+    minute(M10, 30);
+    push({ value: Infinity, timestamp: M10 + 59_000 });
+    push({ value: -Infinity, timestamp: M10 + 59_001 });
+    push({ value: 999, timestamp: Number.NaN });
+    push({ value: 999, timestamp: Infinity });
     await at(M10 + MIN + 2_000);
     assert.deepEqual(last(), { timestamp: M10, open: 100, high: 105, low: 95, close: 102, volume: 0, coinbase: null });
     assert.deepEqual(fetches, []);
@@ -321,6 +373,7 @@ describe('long outages', () => {
     await at(M10 + 360 * MIN + 10_000);
     assert.equal(candles.getStatus().gaps, 60);
     assert.equal(last().timestamp, M10 + 359 * MIN);
+    assert.equal(fetches[0][1], 300, 'live catch-up only asks for one page');
   });
 
   it('a minute the exchange omitted inside a normal request is still waited for', async () => {
@@ -419,6 +472,43 @@ describe('lifecycle', () => {
     assert.deepEqual(candles.getCandles('1m'), []);
   });
 
+  it('keeps the restarted poll isolated from a pending history read', async () => {
+    const firstReadStarted = Promise.withResolvers();
+    const secondReadStarted = Promise.withResolvers();
+    const firstHistory = Promise.withResolvers();
+    const secondHistory = Promise.withResolvers();
+    let reads = 0;
+    make({
+      fetchCandles: async (tf) => seedFor(tf),
+      readIndexMinutes: () => {
+        if (++reads === 1) {
+          firstReadStarted.resolve();
+          return firstHistory.promise;
+        }
+        secondReadStarted.resolve();
+        return secondHistory.promise;
+      },
+    });
+    candles.start({ timer: false });
+    const oldPoll = candles.poll();
+    await firstReadStarted.promise;
+    candles.stop();
+    candles.start({ timer: false });
+    const newPoll = candles.poll();
+    assert.notEqual(newPoll, oldPoll);
+    await secondReadStarted.promise;
+
+    firstHistory.resolve([{ t: M10 - MIN, open: 5, high: 5, low: 5, close: 5, samples: 60 }]);
+    await oldPoll;
+    assert.equal(candles.isReady(), false, 'stale history cannot seed the restarted service');
+    assert.equal(candles.poll(), newPoll, 'stale completion cannot clear the pending poll');
+
+    secondHistory.resolve([{ t: M10 - MIN, open: 7, high: 7, low: 7, close: 7, samples: 60 }]);
+    await newPoll;
+    assert.equal(candles.isReady(), true);
+    assert.equal(last().close, 7);
+  });
+
   it('start twice subscribes once', async () => {
     let subs = 0;
     make({ subscribeIndex: () => { subs++; return () => {}; } });
@@ -437,15 +527,21 @@ describe('lifecycle', () => {
 });
 
 describe('recorded index files', () => {
-  it('are read from data/btc-feed, skipping torn lines', async (t) => {
+  it('are read from data/btc-feed, skipping torn, thin, and non-finite rows', async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'up-dip-candles-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.mkdirSync(path.join(root, 'btc-feed'));
-    const line = (t0, close) => JSON.stringify({ t: t0, open: close, high: close, low: close, close, samples: 60 });
-    fs.writeFileSync(path.join(root, 'btc-feed', 'index-2026-11-23.jsonl'), `${line(M10 - 2 * MIN, 11)}\n{"t":17\n${line(M10 - MIN, 12)}\n`);
+    const line = (t0, close, samples = 60) => JSON.stringify({ t: t0, open: close, high: close, low: close, close, samples });
+    fs.writeFileSync(path.join(root, 'btc-feed', 'index-2026-11-23.jsonl'), [
+      line(M10 - MIN, 12),
+      '{"t":17',
+      line(M10 - 2 * MIN, 11),
+      line(M10 - 3 * MIN, 8, 29),
+      line(M10 - 4 * MIN, Infinity),
+    ].join('\n'));
     make({ DATA_DIR: root, readIndexMinutes: undefined });
     candles.start({ timer: false });
     await candles.poll();
-    assert.deepEqual(candles.getCandles('1m').slice(-2).map((c) => c.close), [11, 12]);
+    assert.deepEqual(candles.getCandles('1m').slice(-4).map((c) => c.close), [100, 100, 11, 12]);
   });
 });

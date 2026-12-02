@@ -156,6 +156,35 @@ describe('planBodyConsumption', () => {
   });
 });
 
+describe('actionable position ledger coverage', () => {
+  for (const { label, balance, skipped, net, hasLedgerGap } of [
+    { label: 'positive gap with a matching exchange balance', balance: 1, net: 1.0002, hasLedgerGap: true },
+    { label: 'negative gap without a balance API', skipped: 'adapter has no account balance', net: 0.9998, hasLedgerGap: true },
+    { label: 'gap at the exact minimum', skipped: 'account balance unavailable', net: 1.0001, hasLedgerGap: false },
+    { label: 'sub-minimum dust', balance: 2, net: 0.99995, hasLedgerGap: false },
+  ]) {
+    it(`reports ${label}`, async () => {
+      const eng = makeEngine({
+        getAccountBalance: skipped === 'adapter has no account balance' ? undefined : async () => ({ total: balance }),
+      });
+      const pos = eng._getPositionState();
+      pos.engineStartTime = Date.now() - 86_400_000;
+      pos.celestialBodies = [makeBody('body-coverage', 'coverage-buy', 1, 2500, 'tp-coverage')];
+      eng.getFillLedger().ingestFill(rawFill('buy', 'coverage-buy', 'coverage-fill', net, 2500));
+
+      await eng._test.sweepLedgerDrift();
+
+      const coverage = eng.getState().positionCoverage;
+      assert.equal(coverage.skipped, skipped);
+      assert.equal(coverage.onExchange, balance);
+      assert.equal(coverage.ledger.net, net);
+      assert.equal(coverage.tolerance, Number(PRODUCT_DETAILS.baseMinSize));
+      assert.equal(coverage.hasLedgerGap, hasLedgerGap);
+      assert.equal(coverage.hasLedgerGap, Math.abs(coverage.ledger.unmodelled) > coverage.tolerance);
+    });
+  }
+});
+
 describe('a TP that sold less than its buy order bought (issue #607)', () => {
   it('keeps the unsold remainder held open, and the coverage identity holds from the ledger alone', async () => {
     const eng = makeEngine({

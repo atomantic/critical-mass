@@ -365,6 +365,28 @@ describe('RegimeDashboard expanded operational forms', () => {
       return ui
     }
 
+    it('explains empty previews and prevents stale Place handlers from rebuilding', async () => {
+      const ui = await openPanel()
+      const stalePlace = ui.place().props.onClick
+      const empty = deferred()
+      ui.net.previewQ.push(empty)
+      ui.control('Size Mode').props.onChange({ target: { value: 'linear' } })
+      await tick()
+      empty.resolve(reply({
+        success: true,
+        preview: { levels: [], levelCount: 0, maxUsdcDeployed: 100, allocatedCapital: 25, exchangeBalance: 0, totalBudget: 0 },
+      }))
+      await tick()
+
+      const elements = ui.dashboard.elements(ui.dashboard.render())
+      assert.ok(elements.some(node => node.props.role === 'status' && String(node.props.children).includes('No ladder levels available')))
+      assert.ok(elements.some(node => node.props.title === 'Max: $100 − Allocated: $25 · Exchange available: $0'))
+      assert.ok(!elements.some(node => node.type === 'table' || (node.type === 'span' && node.props.children?.includes?.(' — '))))
+      assert.equal(ui.place(), undefined)
+      await stalePlace()
+      assert.equal(ui.net.rebuilds.length, 0)
+    })
+
     it('revokes the preview on edit, blocks Place during save/preview, and restores it once applied', async () => {
       const ui = await openPanel()
       assert.equal(ui.place().props.disabled, false)

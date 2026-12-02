@@ -47,7 +47,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const dirty = useRef(false) // numeric field edited but not yet saved (blur)
   const failed = useRef(false) // false or the save error kind; all failures block Place
   const placing = useRef(false)
-  const previewGen = useRef(-1) // generation the displayed preview belongs to
+  const previewGen = useRef(-1) // generation with a preview that has orders to place
   const confirmed = useRef(null) // last settings known to be applied live
 
   const canPlaceNow = () =>
@@ -62,7 +62,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       const data = result.data ?? {}
       if (myGen !== gen.current) return // superseded by a newer edit/open/close
       if (result.ok && data.success) {
-        previewGen.current = myGen
+        previewGen.current = (data.preview?.levels?.length ?? 0) > 0 ? myGen : -1
         setLadderPreview(data.preview)
         setPanelState('ready')
       } else {
@@ -245,6 +245,8 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   // the panel would silently reappear with stale preview data later.
   const showToggle = status?.config?.entryMode === 'ladder' && status?.isRunning
 
+  const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
+
   return (
     <>
       {showToggle && (
@@ -348,41 +350,50 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
             <div className="space-y-2">
               <div className="flex items-center gap-4 text-xs text-gray-300">
                 <span>{plural(ladderPreview.levelCount, "level")}</span>
-                <span>{formatPriceByMagnitude(ladderPreview.levels[0]?.price)} — {formatPriceByMagnitude(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>
-                <span title={`Max: ${formatCurrency(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatCurrency(ladderPreview.allocatedCapital)}`}>Budget: {formatCurrency(ladderPreview.totalBudget)}</span>
+                {hasLadderLevels && <span>{formatPriceByMagnitude(ladderPreview.levels[0]?.price)} — {formatPriceByMagnitude(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
+                <span title={`Max: ${formatCurrency(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatCurrency(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatCurrency(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatCurrency(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
-              <div className="max-h-40 overflow-y-auto overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-gray-400 border-b border-gray-700">
-                      <th className="text-left py-1 pr-2">#</th>
-                      <th className="text-right py-1 pr-2">Price</th>
-                      <th className="text-right py-1 pr-2">Size ({quoteCurrency})</th>
-                      <th className="text-right py-1 pr-2">Qty</th>
-                      <th className="text-right py-1">Distance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ladderPreview.levels.map((level, i) => (
-                      <tr key={i} className="border-b border-gray-700/30 text-gray-300">
-                        <td className="py-1 pr-2 text-gray-400">{i + 1}</td>
-                        <td className="text-right py-1 pr-2 font-mono">{formatPriceByMagnitude(level.price)}</td>
-                        <td className="text-right py-1 pr-2 font-mono">${level.sizeUsdc?.toFixed(2)}</td>
-                        <td className="text-right py-1 pr-2 font-mono">{level.assetQty?.toFixed(8)}</td>
-                        <td className="text-right py-1 font-mono text-gray-400">{level.distancePct?.toFixed(2)}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <Button
-                onClick={handlePlaceLadder}
-                disabled={placingLadder || panelState !== 'ready'}
-                variant="primary" size="compact-xs"
-              >
-                {placingLadder ? 'Placing...' : `Place ${plural(ladderPreview.levelCount, 'Order')}`}
-              </Button>
+              {hasLadderLevels ? (
+                <>
+                  <div className="max-h-40 overflow-y-auto overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-gray-400 border-b border-gray-700">
+                          <th className="text-left py-1 pr-2">#</th>
+                          <th className="text-right py-1 pr-2">Price</th>
+                          <th className="text-right py-1 pr-2">Size ({quoteCurrency})</th>
+                          <th className="text-right py-1 pr-2">Qty</th>
+                          <th className="text-right py-1">Distance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ladderPreview.levels.map((level, i) => (
+                          <tr key={i} className="border-b border-gray-700/30 text-gray-300">
+                            <td className="py-1 pr-2 text-gray-400">{i + 1}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatPriceByMagnitude(level.price)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">${level.sizeUsdc?.toFixed(2)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{level.assetQty?.toFixed(8)}</td>
+                            <td className="text-right py-1 font-mono text-gray-400">{level.distancePct?.toFixed(2)}%</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Button
+                    onClick={handlePlaceLadder}
+                    disabled={placingLadder || panelState !== 'ready'}
+                    variant="primary" size="compact-xs"
+                  >
+                    {placingLadder ? 'Placing...' : `Place ${plural(ladderPreview.levelCount, 'Order')}`}
+                  </Button>
+                </>
+              ) : (
+                <p role="status" className="text-xs text-gray-400">
+                  No ladder levels available. The current price may be at or below the configured ATH floor,
+                  or the remaining budget may be below the minimum order size.
+                </p>
+              )}
             </div>
           ) : (
             <div className="text-xs text-gray-400" role="status" aria-busy={panelState === 'loading' || panelState === 'saving'}>

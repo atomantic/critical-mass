@@ -76,6 +76,16 @@ const appendScorecardRecord = async (directory, file, record, options) => {
   await withScorecardLock(directory, () => fs.promises.appendFile(file, lines, { mode: 0o600 }), options)
 }
 
+/** Parse journal rows, skipping blanks and lines left incomplete by an interrupted append. */
+const parseJsonlRecords = (/** @type {string} */ content) => {
+  const records = []
+  for (const line of content.split('\n')) {
+    if (!line.trim()) continue
+    try { records.push(JSON.parse(line)) } catch { /* skip a torn line */ }
+  }
+  return records
+}
+
 const validateJsonl = (content) => {
   for (const line of content.split('\n')) {
     if (!line.trim()) continue
@@ -91,4 +101,4 @@ const atomicPublish = (file, content, validate = (/** @type {string} */ _content
   atomicWriteSync(file, content)
 }
 
-module.exports = { acquireScorecardLock, withScorecardLock, appendScorecardRecord, validateJsonl, atomicPublish, lockPath }
+module.exports = { acquireScorecardLock, withScorecardLock, appendScorecardRecord, parseJsonlRecords, validateJsonl, atomicPublish, lockPath }

@@ -43,7 +43,7 @@ export default function FundLifecycleDialogs({
               type="text"
               value={closeFundReason}
               onChange={(e) => setCloseFundReason(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && submitCloseFund()}
+              onKeyDown={(e) => e.key === 'Enter' && !closing && submitCloseFund()}
               placeholder="e.g. winding down for tax season"
               className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-2 text-white text-sm focus:border-yellow-500 focus:outline-hidden"
               disabled={closing}

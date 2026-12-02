@@ -32,6 +32,8 @@ const REJECTIONS = [
   'post only order rejected',
   'Post Only mode: would immediately match',
   'price is too aggressive',
+  'MakerOrCancelWouldTake',
+  'Order was cancelled (maker-or-cancel rejected)',
 ];
 
 describe('isPostOnlyRejection', () => {
@@ -234,6 +236,28 @@ describe('post-only rejection call paths', () => {
       }
     });
 
+    it('retains an acknowledged fill when the first status reports a zero-fill cancellation', async (t) => {
+      const clock = useVirtualClock(t);
+      let buyCalls = 0;
+      const adapter = {
+        placeLimitBuy: async () => {
+          buyCalls++;
+          return { success: true, orderId: 'partial-entry', filledSize: 0.002 };
+        },
+        getBidAsk: async () => assert.fail('an executed order must not be retried'),
+        getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
+      };
+      const exec = createOrderExecutor('gemini', entryConfig(), adapter, 'BTC-USDC');
+      try {
+        const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
+        assert.equal(result.success, true);
+        assert.equal(buyCalls, 1);
+        assert.equal(exec.getPendingOrdersList()[0].filledSize, 0.002);
+      } finally {
+        exec.clearTimers();
+      }
+    });
+
     it('does not retry a non-post-only failure', async () => {
       let buyCalls = 0;
       let bidAskCalls = 0;
@@ -250,7 +274,7 @@ describe('post-only rejection call paths', () => {
     });
   });
 
-  it('sell retry bumps priceMultiplier on a Coinbase POST_ONLY_REJ message', async (t) => {
+  it('sell retry bumps priceMultiplier on a Gemini maker-or-cancel rejection', async (t) => {
     const clock = useVirtualClock(t);
     const prices = [];
     const adapter = {
@@ -258,7 +282,7 @@ describe('post-only rejection call paths', () => {
       placeLimitSell: async (_p, _q, price) => {
         prices.push(price);
         return prices.length === 1
-          ? { success: false, errorMessage: 'POST_ONLY_REJ' }
+          ? { success: false, errorMessage: 'MakerOrCancelWouldTake' }
           : { success: true, orderId: 'sell-2' };
       },
     };

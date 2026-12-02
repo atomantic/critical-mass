@@ -22,6 +22,7 @@ import FilledOrdersSection from './regime/FilledOrdersSection'
 import PositionCard from './regime/PositionCard'
 import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
+import PositionCoverageBanner from './regime/PositionCoverageBanner'
 import VolatilityMetrics from './regime/VolatilityMetrics'
 import TpOptimizerPanel from './regime/TpOptimizerPanel'
 import SizeOptimizerPanel from './regime/SizeOptimizerPanel'
@@ -83,7 +84,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
     )
   }
 
-  const asset = getBaseCurrency(config?.productId)
+  const asset = getBaseCurrency(config?.productId || pair)
   const quoteCurrency = getQuoteCurrency(config?.productId || pair)
   const priceDecimals = getPriceDecimals(market.lastPrice)
 
@@ -109,6 +110,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
 
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
       <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} setResetCycleConfirm={setResetCycleConfirm} resettingCycle={resettingCycle} />
+
+      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} />
 
       {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
         <EmptyRegimeState isDryRun={isDryRun} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />

@@ -184,6 +184,28 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
     assert.equal(requests.at(-1).startNs, msToNs(startMs), 'the lower bound never moves');
   });
 
+  it('backs off on HTTP 200 rate-limit envelopes without moving the cursor', async () => {
+    const codes = [42901, 10006];
+    const startMs = NOW - 3 * DAY_MS;
+    const requests = installTrades((w, index) => {
+      if (index === 1 || index === 2) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ code: codes[index - 1], message: 'TOO_MANY_REQUESTS' }),
+        };
+      }
+      return [trade(`t-${w.startNs}`, Number(w.startNs / 1_000_000n))];
+    });
+
+    const fills = await createAdapter().getReconciliationFills('CRO-USDT', startMs);
+    assert.equal(requests.length, 5);
+    assert.deepEqual(requests[2], { ...requests[1], at: requests[1].at + 750 });
+    assert.deepEqual(requests[3], { ...requests[1], at: requests[2].at + 1500 });
+    assertContiguous([requests[0], requests[3], requests[4]], msToNs(startMs), msToNs(NOW));
+    assert.equal(fills.length, 3);
+  });
+
   it('retries truncated JSON and malformed trade data without counting them as progress', async () => {
     const requests = installTrades((w, index) => {
       if (index === 1) return undefined;

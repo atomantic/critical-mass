@@ -1,0 +1,1 @@
+- Prevent unnecessary take-profit order replacements after a cancel-time fill or a confirmed external cancellation.

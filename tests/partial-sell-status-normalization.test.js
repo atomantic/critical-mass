@@ -57,9 +57,9 @@ afterEach(() => {
 
 /**
  * Build a Coinbase adapter whose transport returns the given raw payloads.
- * @param {{order: Object, openOrders?: Object[], cancelThrows?: boolean}} fixture
+ * @param {{order: Object, openOrders?: Object[], hasNext?: boolean, cancelThrows?: boolean}} fixture
  */
-const coinbaseFixture = ({ order, openOrders = [], cancelThrows = false }) => {
+const coinbaseFixture = ({ order, openOrders = [], hasNext = false, cancelThrows = false }) => {
   global.fetch = async (url, opts = {}) => {
     const { pathname } = new URL(url);
     if (pathname === '/api/v3/brokerage/orders/batch_cancel') {
@@ -67,7 +67,7 @@ const coinbaseFixture = ({ order, openOrders = [], cancelThrows = false }) => {
       return json({ results: [{ success: true, order_id: ORDER_ID }] });
     }
     if (pathname.startsWith('/api/v3/brokerage/orders/historical/batch')) {
-      return json({ orders: openOrders });
+      return json({ orders: openOrders, has_next: hasNext });
     }
     if (pathname.startsWith('/api/v3/brokerage/orders/historical/')) {
       return json({ order });
@@ -205,6 +205,14 @@ describe('#316 partial-sell freeze — Coinbase status normalization', () => {
     }));
     assert.equal(result.cancelled, true);
     assert.equal(result.error, undefined);
+  });
+
+  it('retains tracking when the open-order snapshot is missing its continuation cursor', async () => {
+    const result = await freeze(coinbaseFixture({
+      order: coinbaseOrder({ status: 'CANCELLED' }),
+      hasNext: true,
+    }));
+    assert.equal(result.cancelled, false);
   });
 
   it('retains tracking and surfaces the error when the cancel fails and the order is still open', async () => {

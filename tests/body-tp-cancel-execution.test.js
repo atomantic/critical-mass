@@ -383,6 +383,40 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assert.equal(body.pendingTpCancelExecution, undefined, 'marker cleared once booked');
   });
 
+  it('reconcile keeps a known execution when the exchange can no longer find the TP', async () => {
+    let orderMissing = true;
+    const settled = [];
+    const pair = '__test2326reconcile__';
+    const { eng, placed } = makeEngine({
+      pair,
+      cancelResult: EXECUTION,
+      adapter: {
+        getOrder: async () => {
+          if (orderMissing) throw Object.assign(new Error('historical order unavailable'), { orderNotFound: true });
+          return { status: 'CANCELLED' };
+        },
+      },
+      executor: { markSettled: orderId => settled.push(orderId) },
+    });
+    seedBuy(eng);
+
+    const first = await eng.setBodyTpPercent('b1', 2);
+    assert.match(first.message, /deferred to reconciliation/);
+    await Promise.all(eng._test.reconcileBodyTps());
+
+    const body = eng._getPositionState().celestialBodies[0];
+    assert.deepEqual(settled, ['tp-old'], 'the missing order was routed to execution booking');
+    assert.equal(placed.length, 0, 'unconfirmed booking cannot place another TP');
+    assert.equal(body.tpOrderId, 'tp-old');
+    assert.equal(body.pendingTpCancelExecution?.filledSize, EXECUTION.filledSize);
+
+    orderMissing = false;
+    await Promise.all(eng._test.reconcileBodyTps());
+
+    assertBookedAndResized(eng, placed, 'tp-old', pair);
+    assert.equal(body.pendingTpCancelExecution, undefined);
+  });
+
   it('classifies a full execution on a legacy body with no assetOnOrder as a completed TP', async () => {
     const { eng, placed } = makeEngine({
       cancelResult: { cancelled: true, filled: false, filledSize: 0.0099, filledValue: 499.95, averageFilledPrice: 50500, totalFees: 0.05 },
@@ -399,15 +433,22 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assert.equal(eng._getPositionState().celestialBodies.length, 0, 'the completed TP closed its body');
     assert.equal(placed.length, 0);
   });
-  for (const [label, status] of [
-    ['omits filledSize', { status: 'CANCELLED' }],
-    ['understates filledSize', { status: 'CANCELLED', filledSize: 0.002, filledValue: 101, averageFilledPrice: 50500 }],
+  for (const { slug, label, status, remainsMissingAtStartup = false } of [
+    { slug: 'omits', label: 'omits filledSize', status: { status: 'CANCELLED' } },
+    {
+      slug: 'understates',
+      label: 'understates filledSize',
+      status: { status: 'CANCELLED', filledSize: 0.002, filledValue: 101, averageFilledPrice: 50500 },
+    },
+    { slug: 'temporarily-missing', label: 'temporarily loses the order', status: null },
+    { slug: 'persistently-missing', label: 'persistently loses the order', status: null, remainsMissingAtStartup: true },
   ]) {
-    it(`startup recovery books a persisted cancel execution when the CANCELLED status ${label}`, async () => {
+    it(`startup recovery handles a persisted cancel execution when the exchange ${label}`, async () => {
       // A cancel-for-replace booking failed before a restart: the body still
       // points at the cancelled TP and carries the known 0.004 sale.
-      const pair = `__test670restart_${label.split(' ')[0]}__`;
-      const { eng, placed } = makeEngine({
+      const pair = `__test670restart_${slug}__`;
+      let orderMissing = status === null;
+      const { eng, placed, cancels } = makeEngine({
         pair,
         cancelResult: { cancelled: true, filled: false, filledSize: 0 },
         adapter: {
@@ -416,7 +457,13 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
           getAccountBalance: async () => ({ available: 0, hold: 0 }),
           loadCredentials: () => ({ apiKey: 'test', apiSecret: 'test' }),
           getOpenOrders: async () => [],
-          getOrder: async () => status,
+          getOrder: async (orderId) => {
+            if (orderId === 'tp-old' && orderMissing) {
+              orderMissing = remainsMissingAtStartup;
+              throw Object.assign(new Error('historical order unavailable'), { orderNotFound: true });
+            }
+            return status ?? { status: orderId === 'tp-old' ? 'CANCELLED' : 'OPEN' };
+          },
         },
         executor: {
           setPriceIncrement: () => {},
@@ -440,11 +487,26 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
       });
       const body = eng._getPositionState().celestialBodies[0];
       body.pendingTpCancelExecution = { orderId: 'tp-old', filledSize: 0.004, filledValue: 202, averageFilledPrice: 50500, totalFees: 0.02 };
+      if (remainsMissingAtStartup) body.needsTpReprice = true;
       seedBuy(eng);
 
       started.add(eng);
       const result = await eng.start();
       assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+
+      if (remainsMissingAtStartup) {
+        assert.equal(placed.length, 0, 'startup must not replace an unbooked sale');
+        assert.equal(cancels.length, 0, 'startup repricing must leave the pending booking alone');
+        const persisted = JSON.parse(fs.readFileSync(path.join(isolatedData.fundDir('coinbase', pair), 'regime-state.json'), 'utf8'));
+        const savedBody = persisted.position.celestialBodies.find(b => b.id === 'b1');
+        assert.ok(savedBody, 'startup persisted the body');
+        assert.equal(savedBody.tpOrderId, 'tp-old');
+        assert.equal(savedBody.needsTpReprice, true);
+        assert.equal(savedBody.pendingTpCancelExecution?.filledSize, EXECUTION.filledSize);
+
+        orderMissing = false;
+        await Promise.all(eng._test.reconcileBodyTps());
+      }
 
       assertBookedAndResized(eng, placed, 'tp-old', pair);
       const live = eng._getPositionState().celestialBodies.find(b => b.id === 'b1');
