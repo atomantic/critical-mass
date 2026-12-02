@@ -922,8 +922,8 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/retry (#1034)', () =>
 describe('placement intent discard respects engine ownership', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = (ipc) => {
-    const discard = mock.method(placementIntents, 'resolvePlacementIntent', () => true);
+  const setup = (ipc, removed = true) => {
+    const discard = mock.method(placementIntents, 'resolvePlacementIntent', () => removed);
     const register = requireFreshRoutes();
     setupFsMocks(BASE_CONFIG);
     const app = createFakeApp();
@@ -934,16 +934,47 @@ describe('placement intent discard respects engine ownership', () => {
   const endpoint = 'POST /api/:exchange/regime/reconcile-placement-intent';
   const channel = IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT;
 
-  it('rejects a blank intent ID before contacting IPC', async () => {
-    const { app, discard } = setup({
-      isConnected: () => true,
-      request: () => assert.fail('a blank intent ID must not reach IPC'),
-    });
+  for (const [name, body, error] of [
+    ['missing intent ID', { action: 'discard' }, 'intentId is required'],
+    ['non-string intent ID', { intentId: 123, action: 'discard' }, 'intentId is required'],
+    ['blank intent ID', { intentId: '  \t', action: 'discard' }, 'intentId is required'],
+    ['invalid action', { intentId: 'intent-1', action: 'remove' }, "action must be 'adopt' or 'discard'"],
+  ]) {
+    it(`rejects a request with ${name} before IPC or disk reconciliation`, async () => {
+      const request = mock.fn(async () => ({ success: true }));
+      const { app, discard } = setup({ isConnected: () => true, request });
+      const res = await invoke(app, endpoint, reqFor(body));
 
-    const res = await invoke(app, endpoint, reqFor({ intentId: '  \t', action: 'discard' }));
-    assert.equal(res.statusCode, 400);
-    assert.deepEqual(res.body, { success: false, error: 'intentId is required' });
-    assert.equal(discard.mock.callCount(), 0);
+      assert.equal(res.statusCode, 400);
+      assert.deepEqual(res.body, { success: false, error });
+      assert.equal(request.mock.callCount(), 0);
+      assert.equal(discard.mock.callCount(), 0);
+    });
+  }
+
+  for (const action of ['adopt', 'discard']) {
+    it(`forwards connected ${action} and returns the engine reply`, async () => {
+      const reply = { success: true, exchange: 'cryptocom', pair: 'CRO_USD', status: { isRunning: true } };
+      const request = mock.fn(async () => reply);
+      const { app, discard } = setup({ isConnected: () => true, request });
+
+      const res = await invoke(app, endpoint, reqFor({ intentId: ' intent-1 ', action }));
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.body, reply);
+      assert.deepEqual(request.mock.calls.map(call => call.arguments), [
+        [channel, { intentId: 'intent-1', action }, 'cryptocom', 'CRO_USD', 60_000],
+      ]);
+      assert.equal(discard.mock.callCount(), 0);
+    });
+  }
+
+  it('returns 404 when offline discard finds no saved intent', async () => {
+    const { app, discard } = setup(null, false);
+    const res = await invoke(app, endpoint, reqFor({ intentId: ' intent-1 ', action: 'discard' }));
+
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual(res.body, { success: false, error: 'No pending placement intent intent-1 on this fund' });
+    assert.deepEqual(discard.mock.calls.map(call => call.arguments), [['cryptocom', 'CRO_USD', 'intent-1']]);
   });
 
   it('discards through the connected engine and preserves stopped-fund errors', async () => {
@@ -1013,6 +1044,20 @@ describe('placement intent discard respects engine ownership', () => {
   }
 
   for (const missing of [false, true]) {
+    it(`refuses offline adoption with ${missing ? 'missing' : 'disconnected'} IPC before touching disk`, async () => {
+      const { app, discard } = setup(missing ? null : {
+        isConnected: () => false,
+        request: () => Promise.reject(new Error('IPC disconnected')),
+      });
+      const res = await invoke(app, endpoint, reqFor({ intentId: 'intent-1', action: 'adopt' }));
+
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.body.success, false);
+      assert.match(res.body.error, /^Engine unavailable:/);
+      assert.equal(discard.mock.callCount(), 0);
+    });
+
+
     it(`allows explicit offline discard with ${missing ? 'missing' : 'disconnected'} IPC`, async () => {
       const { app, discard } = setup(missing ? null : {
         isConnected: () => false,
@@ -1101,6 +1146,17 @@ describe('GET /regime/fills paging', () => {
 describe('Manual Trades unaccounted-fills scan routes (issue #966)', () => {
   afterEach(() => mock.restoreAll());
 
+  it('requires a start date before contacting IPC', async () => {
+    const request = mock.fn(async () => ({ success: true }));
+    const app = setupApp(request);
+    for (const body of [{}, { startDate: '' }]) {
+      const res = await invoke(app, 'POST /api/:exchange/regime/unaccounted-fills', reqFor(body));
+      assert.equal(res.statusCode, 400);
+      assert.deepEqual(res.body, { success: false, error: 'startDate is required' });
+    }
+    assert.equal(request.mock.callCount(), 0);
+  });
+
   it('starts a scan only by POST with the startDate and passes a pending job status through', async () => {
     const calls = [];
     const app = setupApp((channel, payload, exchange, pair) => {
@@ -1148,9 +1204,24 @@ describe('Manual Trades unaccounted-fills scan routes (issue #966)', () => {
   });
 });
 
-describe('long-running engine commands carry an IPC deadline the operation fits in', () => {
+describe('GET /regime/preview-ladder', () => {
   afterEach(() => { mock.restoreAll(); configUtils._resetConfigCacheForTests(); delete require.cache[ROUTES_PATH]; });
-  const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../src/engine-locks');
+  it('forwards ladder preview to the selected engine and returns its reply', async () => {
+    const reply = { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] } };
+    const request = mock.fn(async () => reply);
+    const app = setupApp(request);
+
+    const res = await invoke(app, 'GET /api/:exchange/regime/preview-ladder', reqFor({}));
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, reply);
+    assert.deepEqual(request.mock.calls.map(call => call.arguments), [
+      [IPC_CHANNELS.REGIME_PREVIEW_LADDER, {}, 'cryptocom', 'CRO_USD'],
+    ]);
+  });
+});
+
+describe('long-running engine commands carry an IPC deadline the operation fits in', () => {
+  afterEach(() => { mock.restoreAll(); configUtils._resetConfigCacheForTests(); delete require.cache[ROUTES_PATH]; });  const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../src/engine-locks');
   const { DEFAULT_TIMEOUT } = require('../src/ipc/ipc-protocol');
 
   // A deadline the engine outlives makes the gateway report "Engine
