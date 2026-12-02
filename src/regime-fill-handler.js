@@ -1,7 +1,7 @@
 // @ts-check
 
 const { classifyBodyTpCancellation } = require('./cancellation-result');
-const { fmtCurrency: fmtPrice, isFilledStatus, isTerminalStatus, isOrderStillOpen, sleep } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isTerminalStatus, isOrderConfirmedAbsent, sleep } = require('./shared-utils');
 const { buildPartialFillData, isFullTpExecution } = require('./regime-pure-helpers');
 const { planTerminalFillGap, buildSyntheticGapFill } = require('./regime-sell-booking');
 const { FILL_RETRY_DELAY_MS } = require('./timing-constants');
@@ -24,7 +24,7 @@ const cancelPartialFillOrder = async (deps, orderId) => {
     const order = await adapter.getOrder(orderId);
     if (isTerminalStatus(order)) {
       const openOrders = await adapter.getOpenOrders(pair);
-      if (Array.isArray(openOrders) && !isOrderStillOpen(openOrders, orderId)) {
+      if (isOrderConfirmedAbsent(openOrders, orderId)) {
         return { cancelled: true, order };
       }
     }

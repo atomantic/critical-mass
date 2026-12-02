@@ -58,12 +58,17 @@ describe('cancelPartialFillOrder', () => {
       });
     }
   }
-  for (const openOrders of [[{ orderId: 'tp' }], null]) {
-    it('rejects stale terminal status or unavailable open-order evidence', async () => {
+  for (const [label, getOpenOrders] of Object.entries({
+    'order still open': async () => [{ orderId: 'tp' }],
+    'unavailable listing': async () => null,
+    'truncated listing': async () => Object.defineProperty([], 'incomplete', { value: true }),
+    'failed listing': async () => { throw new Error('network unavailable'); },
+  })) {
+    it(`retains tracking after terminal status with ${label}`, async () => {
       const result = await cancelPartialFillOrder({ exchange: 'coinbase', log: () => {}, adapter: {
         cancelOrder: async () => ({ success: false }),
         getOrder: async () => ({ status: 'CANCELLED' }),
-        getOpenOrders: async () => openOrders,
+        getOpenOrders,
       } }, 'tp');
       assert.equal(result.cancelled, false);
     });

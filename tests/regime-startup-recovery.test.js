@@ -154,6 +154,70 @@ describe('createStartupRecovery (issue #1601)', () => {
     assert.deepEqual(calls.filter(c => c === 'handleOrderFill'), ['handleOrderFill']);
   });
 
+  it('retains a zero-fill TP omitted by a truncated listing and still recovers confirmed fills', async () => {
+    const { api, calls, positionState } = make({}, {
+      adapter: {
+        getOpenOrders: async () => Object.defineProperty([], 'incomplete', { value: true }),
+        getOrder: async (orderId) => orderId === 'tp-filled'
+          ? { status: 'FILLED', filledSize: 0.01, filledValue: 1.02, averageFilledPrice: 102 }
+          : { status: 'CANCELLED', filledSize: 0 },
+      },
+    });
+    const uncertain = {
+      id: 'body-uncertain', tier: 'ASTEROID', assetQty: 0.01, tpOrderId: 'tp-uncertain',
+      tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true,
+    };
+    const before = { ...uncertain };
+    positionState.celestialBodies = [
+      uncertain,
+      { id: 'body-filled', tier: 'ASTEROID', assetQty: 0.01, tpOrderId: 'tp-filled' },
+    ];
+    await api.checkOfflineOrderFills();
+    assert.deepEqual(uncertain, before);
+    assert.ok(!calls.includes('removeBodyTracking'));
+    assert.deepEqual(calls.filter(c => c === 'handleOrderFill'), ['handleOrderFill']);
+  });
+
+  for (const [label, openOrders] of [
+    ['truncated listing', Object.defineProperty([], 'incomplete', { value: true })],
+    ['orders still open', [{ orderId: 'legacy-tp', side: 'SELL' }, { orderId: 'body-tp', side: 'SELL' }]],
+  ]) {
+    it(`retains saved TPs throughout startup with ${label}`, async () => {
+      const restored = [];
+      const { api, calls, positionState } = make({
+        loadLiveState: () => {
+          positionState.activeTpOrderId = 'legacy-tp';
+          positionState.celestialBodies = [{
+            id: 'body-1', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100,
+            tpOrderId: 'body-tp', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [],
+          }];
+          return true;
+        },
+      }, {
+        adapter: {
+          getOpenOrders: async () => openOrders,
+          getOrder: async (orderId) => {
+            if (orderId === 'legacy-tp') throw new Error('order legacy-tp not found');
+            return { status: 'CANCELLED', filledSize: 0 };
+          },
+        },
+        executor: {
+          restorePendingOrder: (id) => { restored.push(id); },
+          restoreBodyTpOrder: (_bodyId, id) => { restored.push(id); },
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      assert.equal(positionState.activeTpOrderId, 'legacy-tp');
+      assert.equal(positionState.celestialBodies[0].tpOrderId, 'body-tp');
+      assert.equal(positionState.celestialBodies[0].needsTpReprice, true);
+      assert.deepEqual(restored, ['legacy-tp', 'body-tp']);
+      assert.ok(!calls.includes('placeTakeProfitOrder'));
+      assert.ok(!calls.includes('placeBodyTp'));
+      assert.ok(!calls.includes('cancelBodyTpForReplace'));
+    });
+  }
+
   it('a body left without a TP gets one placed during restoreAll', async () => {
     const { api, calls, positionState } = make({
       loadLiveState: () => {
