@@ -16,7 +16,7 @@ const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-conversion-transaction');
 const { validateUnaccountedFillsStartDate } = require('../unaccounted-fills-start-date');
-const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills } = require('../manual-trade-input');
+const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 
 /** Upper bound on joining the standalone consumer before an import; matches the start handover fence. */
 const CONVERSION_FENCE_TIMEOUT_MS = 30_000;
@@ -398,7 +398,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
    * Wire an IPC manual-trade request to one importer method.
    * @param {string} channel - IPC request channel
    * @param {'importSell'|'importBuy'|'importPair'|'checkPendingBuy'|'retryRecovery'|'resumeBodyImport'} method
-   * @param {typeof parseSellImport|typeof parseBuyImport|typeof parsePairImport} [parse]
+   * @param {typeof parseSellImport|typeof parseBuyImport|typeof parsePairImport|typeof parseTradeIdPayload|typeof parseRetryRecovery} [parse]
    */
   const wireManualTradeImport = (channel, method, parse) => {
     ipcServer.onRequest(channel, async (payload, exchange, pair) => {
@@ -469,8 +469,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   // The importer owns trade accounting and order placement.
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE, 'importSell', parseSellImport);
-  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, 'checkPendingBuy');
-  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, 'retryRecovery');
+  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, 'checkPendingBuy', parseTradeIdPayload);
+  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, 'retryRecovery', parseRetryRecovery);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, 'resumeBodyImport');
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, 'importBuy', parseBuyImport);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_PAIR, 'importPair', parsePairImport);

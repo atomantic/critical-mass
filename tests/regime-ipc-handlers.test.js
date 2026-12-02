@@ -311,6 +311,25 @@ describe('regime manual-trade IPC', () => {
     assert.deepEqual(argsOf(getAll), [[]]);
   });
 
+  it('rejects invalid checks and retries before constructing the importer or sweeping intents', async () => {
+    const getAdapter = mock.fn(() => assert.fail('invalid recovery request reached the exchange'));
+    const createManualTradeImporter = mock.fn(() => assert.fail('invalid recovery request reached the importer'));
+    const call = register({ getAdapter, createManualTradeImporter });
+
+    for (const [channel, payload, error] of [
+      [IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { tradeId: '   ' }, /tradeId/],
+      [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, { tradeId: 'trade-1', recoveryBuyPrice: true }, /recoveryBuyPrice/],
+      [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, { tradeId: 'trade-1', existingBuyOrderId: '' }, /existingBuyOrderId/],
+    ]) {
+      const result = await call(channel, payload);
+      assert.equal(result.success, false);
+      assert.equal(result.statusCode, 400);
+      assert.match(result.error, error);
+    }
+    assert.equal(getAdapter.mock.callCount(), 0);
+    assert.equal(createManualTradeImporter.mock.callCount(), 0);
+  });
+
   for (const [channel, method, payload, sweeps] of cases) {
     it(`${channel} delegates with ${sweeps.length ? 'both recovery sweeps completed first' : 'no recovery sweeps'}`, async () => {
       const steps = [];
