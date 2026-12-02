@@ -302,8 +302,9 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/reconcile-placement-intent', async (req, res) => {
     const { exchange } = req.params;
     const pair = getFundPair(req);
-    const { intentId, action } = req.body || {};
-    if (!intentId || typeof intentId !== 'string') {
+    const { intentId: rawIntentId, action } = req.body || {};
+    const intentId = typeof rawIntentId === 'string' ? rawIntentId.trim() : '';
+    if (!intentId) {
       return res.status(400).json({ success: false, error: 'intentId is required' });
     }
     if (action !== 'adopt' && action !== 'discard') {
