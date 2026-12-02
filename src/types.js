@@ -200,6 +200,8 @@
 
 /**
  * @typedef {Object} LimitSellResult
+ * @property {number} [filledSize] - Base-currency amount executed at placement
+ * @property {number} [filledPrice] - Average execution price at placement
  * @property {string} orderId - Order ID from exchange
  * @property {string} clientOrderId - Client-generated order ID
  * @property {boolean} success - Whether order was placed successfully
@@ -757,6 +759,8 @@
 
 /**
  * @typedef {Object} LimitBuyResult
+ * @property {number} [filledSize] - Base-currency amount executed at placement
+ * @property {number} [filledPrice] - Average execution price at placement
  * @property {string} orderId - Order ID from exchange
  * @property {string} clientOrderId - Client-generated order ID
  * @property {boolean} success - Whether order was placed successfully

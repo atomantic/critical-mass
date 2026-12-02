@@ -8,7 +8,7 @@ const {
 } = require('../base-adapter');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
-const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
+const { incrementToDecimals, floorToIncrement, finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 
@@ -490,15 +490,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     const result = await makeRestRequest('/v1/order/new', orderPayload, { retryRateLimit: false });
 
-    const success = !result.is_cancelled && result.order_id;
+    // A cancelled remainder can still leave an execution for the caller to book.
+    const filledSize = Math.max(0, parseFiniteNumber(result.executed_amount) || 0);
+    const filledPrice = Math.max(0, parseFiniteNumber(result.avg_execution_price) || 0);
+    const success = isUsableOrderId(result.order_id) && (!result.is_cancelled || filledSize > 0);
+    const cancellationMessage = postOnly ? 'Order was cancelled (maker-or-cancel rejected)' : 'Order was cancelled';
 
     return {
       orderId: result.order_id,
       clientOrderId,
       success,
-      errorMessage: result.reason || (result.is_cancelled ? 'Order was cancelled (maker-or-cancel rejected)' : null),
+      errorMessage: success ? null : result.reason || (result.is_cancelled ? cancellationMessage : null),
       baseSize: roundedAmount,
       limitPrice: roundedPrice,
+      filledSize,
+      filledPrice,
     };
   };
 
