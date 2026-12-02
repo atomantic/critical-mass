@@ -666,6 +666,8 @@ describe('PUT config-save boundary parity (#806)', () => {
   for (const updates of [
     { dryRun: 'false' },
     { productId: 'ETH-USD' },
+    { productId: '' },
+    { productId: '   ' },
     { dryRun: false, maxDrawdownPercent: 999, obsoleteThreshold: 999 },
   ]) {
     it(`rejects equivalent unsafe updates without writes or IPC: ${JSON.stringify(updates)}`, async () => {
@@ -676,6 +678,7 @@ describe('PUT config-save boundary parity (#806)', () => {
         assert.equal(result.written, null);
         assert.deepEqual(result.calls, []);
         assert.equal(result.saved.dryRun, true);
+        assert.equal(result.saved.productId, 'BTC-USDC');
       }
       assert.deepEqual(full.saved, regime.saved);
     });

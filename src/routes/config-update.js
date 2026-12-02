@@ -37,7 +37,11 @@ const prepareConfigUpdate = ({
   }
 
   const validateProduct = () => {
-    if (!pair || !fundUpdates.productId) return [];
+    if (!Object.hasOwn(fundUpdates, 'productId')) return [];
+    if (typeof fundUpdates.productId !== 'string' || !fundUpdates.productId.trim()) {
+      return ['productId must be a non-empty string'];
+    }
+    if (!pair) return [];
     const mismatch = productIdMatchesPair(pair, fundUpdates.productId);
     if (mismatch.ok) return [];
     onProductMismatch({ ...mismatch, productId: fundUpdates.productId });
@@ -65,9 +69,6 @@ const prepareConfigUpdate = ({
   if (!fullConfig) {
     if ('dryRun' in fundUpdates && typeof fundUpdates.dryRun !== 'boolean') {
       return { valid: false, errors: ['dryRun must be a boolean'] };
-    }
-    if ('productId' in fundUpdates && (typeof fundUpdates.productId !== 'string' || !fundUpdates.productId.trim())) {
-      return { valid: false, errors: ['productId must be a non-empty string'] };
     }
     const errors = validateProduct();
     if (errors.length) return { valid: false, errors };
