@@ -13,7 +13,7 @@ vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', get
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const defaults = { staleDataMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
+const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
 const stub = (putStatus = 200, putBody = {}) => vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => (
   options.method ? { ok: putStatus < 300, status: putStatus, json: async () => putBody } : { ok: true, status: 200, json: async () => ({ presets: {} }) })))
 const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={defaults} strategy="regime" />)
@@ -77,9 +77,24 @@ describe('disclosure cards', () => {
 
   it('removes no field: collapsed cards keep every input in the DOM', () => {
     mount()
-    for (const label of ['Stale Data', 'Safe Recovery', 'Reconcile Interval', 'Spread Pause', 'Max Spread (bps)', 'Momentum Mult', 'Entry Offset (bps)']) {
+    for (const label of ['Stale Data', 'Safe Recovery', 'Reconcile Interval', 'Fill Drift Sweep', 'WebSocket Connect Grace', 'Divergence Scale %', 'Spread Pause', 'Max Spread (bps)', 'Momentum Mult', 'Entry Offset (bps)']) {
       expect(screen.getByLabelText(label)).toBeTruthy()
     }
+  })
+
+  it('saves divergence sizing and timer controls using their runtime keys', async () => {
+    stub()
+    mount()
+    fireEvent.change(screen.getByLabelText('Divergence Scale %'), { target: { value: '8' } })
+    fireEvent.change(screen.getByLabelText('Fill Drift Sweep'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('WebSocket Connect Grace'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
+
+    await screen.findByText('Configuration saved!')
+    const request = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
+    expect(JSON.parse(request[1].body)).toMatchObject({
+      regime: { divergenceScalePct: 8, fillDriftSweepMs: 600000, wsConnectGraceMs: 45000 },
+    })
   })
 
   it('opening a card leaves the untouched form clean', async () => {
