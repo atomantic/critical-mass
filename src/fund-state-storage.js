@@ -6,13 +6,28 @@ const path = require('path');
 const { resolveFundDataDir } = require('./fund-paths');
 const { createContextLogger } = require('./logger');
 const { atomicWriteSync } = require('./durable-write');
+const { quarantineFile } = require('./state-file-quarantine');
 
 /** @typedef {import('./types').BotState} BotState */
 /** @typedef {import('./types').RegimePositionState} RegimePositionState */
 /** @typedef {import('./types').RegimeState} RegimeState */
 
-/** @type {Map<string, number>} Single in-memory save version owner per file. */
-const saveVersions = new Map();
+/** Read an existing state file without silently resetting damaged accounting.
+ * @param {string} file
+ * @param {string} kind
+ */
+const readStateObject = (file, kind) => {
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`${kind} file at ${file} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`, { cause: err });
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`${kind} file at ${file} did not parse to an object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}). Repair or move the file aside before starting.`);
+  }
+  return data;
+};
 
 /**
  * Get state file path for a fund (exchange + pair).
@@ -54,26 +69,7 @@ const loadState = (config, exchange, pair, { createInitialState, migrateState })
     return createInitialState(config);
   }
 
-  const data = fs.readFileSync(stateFile, 'utf8');
-  let state;
-  try {
-    state = JSON.parse(data);
-  } catch (err) {
-    // A corrupt state file must not surface as a raw SyntaxError (opaque at
-    // boot, a bare 500 from the gateway). Throw a descriptive error naming the
-    // file so the operator can repair/move it. We do NOT silently fall back to
-    // initial state — that would zero a live fund's accounting on next save
-    // (issue #108).
-    throw new Error(`state file at ${stateFile} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`);
-  }
-  if (!state || typeof state !== 'object' || Array.isArray(state)) {
-    throw new Error(`state file at ${stateFile} did not parse to an object (got ${state === null ? 'null' : Array.isArray(state) ? 'array' : typeof state}). Repair or move the file aside before starting.`);
-  }
-
-  // Migrate old state format if needed
-  state = migrateState(state);
-
-  return state;
+  return migrateState(readStateObject(stateFile, 'state'));
 };
 
 /**
@@ -91,21 +87,21 @@ const saveState = (state, exchange = 'coinbase', pair) => {
 };
 
 /**
- * Load a regime bundle, preserving migration and version-observation order.
- * Callbacks own domain rules; this module alone owns the per-file versions.
+ * Load a regime bundle using the supplied defaults and migrations.
  * @param {string} exchange
  * @param {string|undefined} pair
  * @param {{createInitialRegimePositionState: Function, createInitialRegimeState: Function, migrateLegacyPositionFields: Function, migrateRegimePosition: Function}} domain
+ * @param {boolean} [fileExists] - Existence already checked by the cached reader.
  * @returns {Object}
  */
 const loadRegimeState = (exchange, pair, {
   createInitialRegimePositionState, createInitialRegimeState,
   migrateLegacyPositionFields, migrateRegimePosition,
-}) => {
+}, fileExists) => {
   const stateFile = getRegimeStateFile(exchange, pair);
   const logger = createContextLogger({ exchange, pair });
 
-  if (!fs.existsSync(stateFile)) {
+  if (!(fileExists ?? fs.existsSync(stateFile))) {
     return {
       position: createInitialRegimePositionState(),
       regime: createInitialRegimeState(),
@@ -114,27 +110,10 @@ const loadRegimeState = (exchange, pair, {
     };
   }
 
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  } catch (err) {
-    // Corrupt regime-state.json holds live financial position — a raw
-    // SyntaxError here crashes the engine boot / gateway status path opaquely.
-    // Throw a descriptive error so the operator repairs or moves the file
-    // aside rather than booting with zeroed position (issue #108).
-    throw new Error(`regime-state file at ${stateFile} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`);
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new Error(`regime-state file at ${stateFile} did not parse to an object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}). Repair or move the file aside before starting.`);
-  }
-
+  const data = readStateObject(stateFile, 'regime-state');
   migrateLegacyPositionFields(data);
 
   const position = { ...createInitialRegimePositionState(), ...data.position };
-
-  // Sync in-memory save version from disk
-  const diskVersion = (data.position && data.position._saveVersion) || 0;
-  saveVersions.set(stateFile, diskVersion);
 
   migrateRegimePosition(position, { exchange, pair, stateFile, logger });
 
@@ -145,12 +124,6 @@ const loadRegimeState = (exchange, pair, {
     sizeOptimizer: data.sizeOptimizer || null,
   };
 };
-
-/**
- * Protected fields that should be preserved from external edits
- * when an optimistic version conflict is detected.
- */
-const PROTECTED_FIELDS = ['celestialBodies', 'celestialState', 'realizedPnL', 'realizedAssetPnL', 'appliedBuyCorrections', 'appliedSellCorrections'];
 
 /**
  * Save regime state to file
@@ -169,61 +142,22 @@ const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = 
 
   fs.mkdirSync(dir, { recursive: true });
 
-  // Optimistic version locking: detect external edits. Preserve unreadable
-  // bytes before replacing them; saveLiveStateGuarded handles a failed save
-  // at the background boundary and records it as a persistence health fault.
-  const myVersion = saveVersions.get(stateFile) || 0;
   let diskVersion = 0;
   if (fs.existsSync(stateFile)) {
-    let diskData = null;
     try {
-      diskData = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      diskVersion = readStateObject(stateFile, 'regime-state').position?._saveVersion || 0;
     } catch (err) {
-      // Quarantine the unreadable file before overwriting so the operator can
-      // recover protected fields. renameSync can itself throw (file vanished,
-      // permissions). If that fails, refuse the save rather than destroy the
-      // only recovery copy. The next save retries after the fault is repaired.
-      const quarantinePath = `${stateFile}.corrupt-${Date.now()}`;
-      try {
-        fs.renameSync(stateFile, quarantinePath);
-        logger.warn(`⚠️ Regime state unreadable (${err.message}) — quarantined to ${path.basename(quarantinePath)} before overwrite`, {
-          stateFile,
-          quarantinePath,
-          error: err.message,
-        });
-      } catch (renameErr) {
-        logger.error(`⚠️ Regime state unreadable (${err.message}) and quarantine failed (${renameErr.message}) — save refused; original retained`, {
-          stateFile,
-          quarantinePath,
-          error: err.message,
-          quarantineError: renameErr.message,
-        });
-        throw new Error(`Cannot save regime state: unreadable file could not be quarantined (${renameErr.message}). Repair the file or quarantine permissions, then retry.`, { cause: renameErr });
+      const quarantinePath = quarantineFile(stateFile, logger);
+      if (!quarantinePath) {
+        throw new Error(`Cannot save regime state: unreadable file at ${stateFile} could not be quarantined. Repair the file or quarantine permissions, then retry.`, { cause: err });
       }
-    }
-    diskVersion = (diskData?.position && diskData.position._saveVersion) || 0;
-    if (diskData && diskVersion > myVersion) {
-      // External edit detected — merge protected fields from disk
-      logger.info(`🔀 Merge: disk version ${diskVersion} > memory ${myVersion}, preserving external edits on [${PROTECTED_FIELDS.join(', ')}]`, {
-        stateFile,
-        diskVersion,
-        memoryVersion: myVersion,
-        protectedFields: PROTECTED_FIELDS,
+      logger.warn(`⚠️ Regime state unreadable — quarantined to ${path.basename(quarantinePath)} before overwrite`, {
+        stateFile, quarantinePath, error: err.message,
       });
-      for (const field of PROTECTED_FIELDS) {
-        if (diskData.position[field] !== undefined) {
-          position[field] = diskData.position[field];
-        }
-      }
     }
   }
 
-  // Stamp a version STRICTLY greater than both our in-memory version and the
-  // version we observed on disk. Using `myVersion + 1` alone could regress
-  // below diskVersion after a merge (disk ahead of memory) — a lower stamp
-  // would make the next save think ITS state is the newer one and silently
-  // clobber these just-merged protected fields (issue #108).
-  const nextVersion = Math.max(myVersion, diskVersion) + 1;
+  const nextVersion = Math.max(position._saveVersion || 0, diskVersion) + 1;
   const stateData = { position: { ...position, _saveVersion: nextVersion }, regime };
   if (tpOptimizer) {
     stateData.tpOptimizer = tpOptimizer;
@@ -233,10 +167,7 @@ const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = 
   }
 
   atomicWriteSync(stateFile, JSON.stringify(stateData, null, 2));
-  // Only acknowledge a committed save. Advancing before a failed write makes
-  // a later external edit at nextVersion look stale and lose protected fields.
   position._saveVersion = nextVersion;
-  saveVersions.set(stateFile, nextVersion);
 };
 
 // ---------------------------------------------------------------------------
@@ -257,8 +188,7 @@ const READ_ONLY_REGIME_ABANDONED_MS = 6 * READ_ONLY_REGIME_MAX_AGE_MS;
 
 /**
  * One entry per fund file (keyed by absolute path), so the map is bounded by
- * fund count. Entries are never written to by saveRegimeState and never touch
- * `saveVersions`: this cache takes no part in optimistic locking.
+ * fund count.
  * @type {Map<string, {signature: string, loadedAt: number, state: Object}>}
  */
 const readOnlyRegimeCache = new Map();
@@ -275,21 +205,14 @@ const statSignature = (file) => {
 
 /**
  * Read-only counterpart of loadRegimeState for status builders. Returns a deep
- * clone of the cached parse so a caller can never mutate the cache entry, and
- * NEVER records a save version (so it can neither set nor disturb the
- * optimistic-locking state saveRegimeState relies on). A missing file is
- * never cached (a bogus fund name must not grow the map); a corrupt file
- * throws like loadRegimeState and is not cached.
+ * clone of the cached parse. Missing and corrupt files are never cached.
  * @param {string} exchange
  * @param {string|undefined} pair
  * @param {{createInitialRegimePositionState: Function, createInitialRegimeState: Function, migrateLegacyPositionFields: Function, migrateRegimePosition: Function}} domain
  * @param {{now?: number}} [options]
  * @returns {Object}
  */
-const loadRegimeStateReadOnly = (exchange, pair, {
-  createInitialRegimePositionState, createInitialRegimeState,
-  migrateLegacyPositionFields, migrateRegimePosition,
-}, { now = Date.now() } = {}) => {
+const loadRegimeStateReadOnly = (exchange, pair, domain, { now = Date.now() } = {}) => {
   const stateFile = getRegimeStateFile(exchange, pair);
 
   // Stat BEFORE reading: a write landing between the two leaves the cached
@@ -298,12 +221,7 @@ const loadRegimeStateReadOnly = (exchange, pair, {
   const signature = statSignature(stateFile);
   if (signature === null) {
     readOnlyRegimeCache.delete(stateFile);
-    return {
-      position: createInitialRegimePositionState(),
-      regime: createInitialRegimeState(),
-      tpOptimizer: null,
-      sizeOptimizer: null,
-    };
+    return loadRegimeState(exchange, pair, domain, false);
   }
 
   const cached = readOnlyRegimeCache.get(stateFile);
@@ -311,28 +229,8 @@ const loadRegimeStateReadOnly = (exchange, pair, {
     return structuredClone(cached.state);
   }
 
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  } catch (err) {
-    readOnlyRegimeCache.delete(stateFile);
-    throw new Error(`regime-state file at ${stateFile} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`);
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    readOnlyRegimeCache.delete(stateFile);
-    throw new Error(`regime-state file at ${stateFile} did not parse to an object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}). Repair or move the file aside before starting.`);
-  }
-
-  migrateLegacyPositionFields(data);
-  const position = { ...createInitialRegimePositionState(), ...data.position };
-  migrateRegimePosition(position, { exchange, pair, stateFile, logger: createContextLogger({ exchange, pair }) });
-
-  const state = {
-    position,
-    regime: { ...createInitialRegimeState(), ...data.regime },
-    tpOptimizer: data.tpOptimizer || null,
-    sizeOptimizer: data.sizeOptimizer || null,
-  };
+  readOnlyRegimeCache.delete(stateFile);
+  const state = loadRegimeState(exchange, pair, domain, true);
   // A removed/unpolled fund never looks itself up again, so nothing could drop
   // its entry lazily (and a fund removed through config keeps its state dir).
   // Every live stopped fund re-reads at least once per max age, so anything
