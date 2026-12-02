@@ -5,9 +5,8 @@
  */
 
 const { validateConfigUpdate } = require('./config-validation');
-const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('./regime-preset-contract');
-const { BASE_SIZE_USDC_BOUNDS, MAX_USDC_DEPLOYED_MIN } = require('./regime-sizing-contract');
-const { REGIME_DEFAULTS } = require('./config-schema');
+const { PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('./regime-preset-contract');
+const { REGIME_DEFAULTS, REGIME_FIELD_RULES } = require('../shared/regime-fields.mjs');
 const { NOTIFICATION_DEFAULTS } = require('./config-settings/notification');
 const { BACKUP_INTERVAL_BOUNDS } = require('./config-settings/backup');
 const { SENTINEL_POLL_INTERVAL_BOUNDS, SENTINEL_MAX_ALERTS_BOUNDS } = require('./config-settings/sentinel');
@@ -16,107 +15,6 @@ const { UPDOWN_PRICE_SOURCES } = require('./config-settings/updown');
 /** @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig */
 
 const REGIME_ALLOWED_KEYS = new Set(Object.keys(REGIME_DEFAULTS));
-// Node schedules out-of-range timer delays at 1 ms.
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const POSITIVE_TIMER_RULE = { type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true };
-
-/** Primitive contract for every supported regime setting; preset bounds stay shared. */
-const REGIME_FIELD_RULES = {
-  enabled: { type: 'boolean' },
-  aggressiveness: { type: 'string', enum: Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS) },
-  atrPeriod: { type: 'number', min: 5, max: 30 },
-  momentumMult: { type: 'number', min: 1, max: 2.5 },
-  volExpansionMult: { type: 'number', min: 1.2, max: 2 },
-  volContractionMult: { type: 'number', min: 0.5, max: 3 },
-  vwapPeriodHours: { type: 'number', min: 1, max: 168 },
-  trendConfirmationPeriods: { type: 'number', min: 1, max: 100, integer: true },
-  minOrderSizeUsdc: { type: 'number', min: 1, max: 100 },
-  baseSizeUsdc: { type: 'number', ...BASE_SIZE_USDC_BOUNDS },
-  harvestScale: { type: 'number', min: 0, max: 10 },
-  cycleResetHours: { type: 'number', min: 0, max: 720 },
-  liquidityFactorCap: { type: 'number', min: 1, max: 10 },
-  divergenceScalePct: { type: 'number', min: 0.5, max: 20 },
-  tpMult: { type: 'number', min: 0.1, max: 10 },
-  tpMinPercent: { type: 'number', min: 0.01, max: 10 },
-  tpMaxPercent: { type: 'number', min: 0.1, max: 50 },
-  tpUpdateThresholdPct: { type: 'number', min: 0.01, max: 50 },
-  holdbackRatio: { type: 'number', min: 0, max: 1 },
-  celestialEnabled: { type: 'boolean' },
-  maxCelestialBodies: { type: 'number', min: 1, max: 1000, integer: true },
-  tpAutoManaged: { type: 'boolean' },
-  tpEvaluationCycles: { type: 'number', min: 1, max: 100 },
-  tpEvaluationMaxHours: { type: 'number', min: 1, max: 168 },
-  tpMinSampleSize: { type: 'number', min: 3, max: 100 },
-  tpAbsoluteMin: { type: 'number', min: 0.01, max: 1 },
-  tpAbsoluteMax: { type: 'number', min: 1, max: 10 },
-  tpMaxChangePercent: { type: 'number', min: 5, max: 50 },
-  sizeAutoManaged: { type: 'boolean' },
-  sizeEvaluationCycles: { type: 'number', min: 1, max: 100 },
-  sizeEvaluationMaxHours: { type: 'number', min: 1, max: 168 },
-  sizeMinSampleSize: { type: 'number', min: 1, max: 50 },
-  sizeAbsoluteMinBase: { type: 'number', min: 1, max: 100 },
-  sizeAbsoluteMaxBase: { type: 'number', min: 50, max: 2000 },
-  sizeTargetUtilization: { type: 'number', min: 0.5, max: 0.99 },
-  sizeMaxChangePercent: { type: 'number', min: 5, max: 50 },
-  sizeAutoCycleBuys: { type: 'boolean' },
-  sizeMinCycleBuys: { type: 'number', min: 5, max: 50 },
-  sizeMaxCycleBuys: { type: 'number', min: 20, max: 200 },
-  maxAssetExposure: { type: 'number', min: 0.01, max: 10, allowZero: true },
-  depositedCapital: { type: 'number', min: 100, max: Number.MAX_VALUE, allowZero: true },
-  maxUsdcDeployed: { type: 'number', min: MAX_USDC_DEPLOYED_MIN, max: Number.MAX_VALUE },
-  maxDrawdownPercent: { type: 'number', min: 0, max: 100, exclusiveMin: true },
-  drawdownResetHours: { type: 'number', min: 0, max: 720 },
-  entryMaxRetries: { type: 'number', min: 0, max: 20, integer: true },
-  staleDataMs: POSITIVE_TIMER_RULE,
-  staleOrdersMs: POSITIVE_TIMER_RULE,
-  maxRestErrors: { type: 'number', min: 1, max: 100, integer: true },
-  maxRateLimits: { type: 'number', min: 1, max: 100, integer: true },
-  maxLatencyMs: POSITIVE_TIMER_RULE,
-  safeRecoveryMs: POSITIVE_TIMER_RULE,
-  wsConnectGraceMs: POSITIVE_TIMER_RULE,
-  maxOpenOrders: { type: 'number', min: 1, max: 1000, integer: true },
-  reconcileIntervalMs: { type: 'number', min: 5_000, max: MAX_TIMER_DELAY_MS, integer: true },
-  fillDriftSweepMs: { type: 'number', min: 60_000, max: MAX_TIMER_DELAY_MS, integer: true, allowZero: true },
-  maxSpreadBps: { type: 'number', min: 1, max: 10_000 },
-  spreadPauseMs: POSITIVE_TIMER_RULE,
-  minDepthUsdc: { type: 'number', min: 0, max: 10_000_000 },
-  depthPauseMs: POSITIVE_TIMER_RULE,
-  flashMoveMult: { type: 'number', min: 1, max: 20 },
-  flashCooldownMs: POSITIVE_TIMER_RULE,
-  cancelEntriesOnFlash: { type: 'boolean' },
-  macroEnabled: { type: 'boolean' },
-  macroUpdateIntervalMs: { type: 'number', min: 60_000, max: 600_000 },
-  macroHysteresis: { type: 'number', min: 0, max: 20 },
-  macroAccumulationThreshold: { type: 'number', min: -100, max: 100 },
-  macroDeclineThreshold: { type: 'number', min: -100, max: 100 },
-  macroMarkupThreshold: { type: 'number', min: -100, max: 100 },
-  macroAccumulationSizeMult: { type: 'number', min: 0.1, max: 3, allowZero: true },
-  macroAccumulationTpMult: { type: 'number', min: 0.1, max: 3 },
-  macroAccumulationOffsetMult: { type: 'number', min: 0.1, max: 3 },
-  macroMarkupSizeMult: { type: 'number', min: 0.1, max: 3, allowZero: true },
-  macroMarkupTpMult: { type: 'number', min: 0.1, max: 3 },
-  macroMarkupOffsetMult: { type: 'number', min: 0.1, max: 3 },
-  macroDeclineSizeMult: { type: 'number', min: 0.1, max: 3, allowZero: true },
-  macroDeclineTpMult: { type: 'number', min: 0.1, max: 3 },
-  macroDeclineOffsetMult: { type: 'number', min: 0.1, max: 3 },
-  longTermBiasEnabled: { type: 'boolean' },
-  longTermLookbackDays: { type: 'number', min: 30, max: 1825, integer: true },
-  longTermUpdateIntervalMs: { type: 'number', min: 60_000, max: MAX_TIMER_DELAY_MS, integer: true },
-  autoAggressivenessEnabled: { type: 'boolean' },
-  autoAggressivenessMinMult: { type: 'number', min: 0.1, max: 3 },
-  autoAggressivenessMaxMult: { type: 'number', min: 0.1, max: 3 },
-  autoAggressivenessGovernorStart: { type: 'number', min: 0, max: 1 },
-  autoAggressivenessGovernorEnd: { type: 'number', min: 0, max: 1 },
-  aggressivenessSuggestionHours: { type: 'number', min: 0.01, max: 720 },
-  entryMode: { type: 'string', enum: ['reactive', 'ladder'] },
-  ladderMaxAthDropPct: { type: 'number', min: 10, max: 95 },
-  ladderSpacingMode: { type: 'string', enum: ['linear', 'sqrt', 'exponential'] },
-  ladderSizeMode: { type: 'string', enum: ['flat', 'linear', 'sqrt', 'fibonacci'] },
-  ladderAutoSwitch: { type: 'boolean' },
-  ladderAutoSwitchVolMult: { type: 'number', min: 1, max: 10 },
-  ladderMinSpacingPct: { type: 'number', min: 0.01, max: 5 },
-  ...PRESET_FIELD_RULES,
-};
 
 // Each pair defines both its ordering constraint and which current value
 // must accompany a one-sided update.

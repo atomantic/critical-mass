@@ -13,8 +13,7 @@
  *   zero cap simply blocks positive-cost entries downstream.
  */
 
-const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 1, max: 2000 });
-const MAX_USDC_DEPLOYED_MIN = 0;
+const { BASE_SIZE_USDC_BOUNDS, MAX_USDC_DEPLOYED_MIN } = require('../shared/regime-fields.mjs');
 
 const { isFiniteNumber } = require('./value-guards');
 

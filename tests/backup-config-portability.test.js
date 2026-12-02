@@ -942,8 +942,6 @@ describe('backup config portability — newer-build archives (#567)', () => {
   const overrideText = (install) => fs.readFileSync(path.join(install.dataDir, 'config.json'), 'utf8');
 
   it('emits both markers and keeps the field revision in step with the allowlists', async () => {
-    // The literal constant must track the lists it describes, so adding a key
-    // to REGIME_DEFAULTS without bumping the revision fails CI right here.
     assert.equal(
       CONFIG_SNAPSHOT_FIELD_REVISION,
       SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length,
