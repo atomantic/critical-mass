@@ -6,7 +6,13 @@ import findFund from '../utils/findFund'
 // Get engine status for an exchange
 const getEngineStatus = (exchange) => {
   if (exchange?.engineDown) {
-    return { label: 'Unreachable', color: 'bg-orange-700', textColor: 'text-orange-200' }
+    return {
+      label: 'Unreachable',
+      color: 'bg-orange-700',
+      textColor: 'text-orange-200',
+      dropdownColor: 'bg-orange-700/50',
+      dropdownTextColor: 'text-orange-200',
+    }
   }
   // Lifecycle takes precedence over running/ready state.
   if (exchange?.lifecycle === 'draining') {
@@ -14,6 +20,8 @@ const getEngineStatus = (exchange) => {
       label: 'Draining',
       color: 'bg-yellow-600',
       textColor: 'text-yellow-100',
+      dropdownColor: 'bg-yellow-700/50',
+      dropdownTextColor: 'text-yellow-200',
       pulse: true,
     }
   }
@@ -22,6 +30,8 @@ const getEngineStatus = (exchange) => {
       label: 'Closed',
       color: 'bg-red-700',
       textColor: 'text-red-100',
+      dropdownColor: 'bg-red-700/50',
+      dropdownTextColor: 'text-red-200',
     }
   }
 
@@ -33,13 +43,27 @@ const getEngineStatus = (exchange) => {
       label: isDry ? 'Dry-Run' : 'Running',
       color: isDry ? 'bg-purple-600' : 'bg-green-600',
       textColor: isDry ? 'text-purple-100' : 'text-green-100',
+      dropdownColor: isDry ? 'bg-purple-600/50' : 'bg-green-700/50',
+      dropdownTextColor: isDry ? 'text-purple-200' : 'text-green-200',
       pulse: true,
     }
   }
   if (exchange?.regimeEnabled) {
-    return { label: 'Ready', color: 'bg-blue-600', textColor: 'text-blue-100' }
+    return {
+      label: 'Ready',
+      color: 'bg-blue-600',
+      textColor: 'text-blue-100',
+      dropdownColor: 'bg-blue-600/50',
+      dropdownTextColor: 'text-blue-200',
+    }
   }
-  return { label: 'Off', color: 'bg-gray-600', textColor: 'text-gray-300' }
+  return {
+    label: 'Off',
+    color: 'bg-gray-600',
+    textColor: 'text-gray-300',
+    dropdownColor: 'bg-gray-600/50',
+    dropdownTextColor: 'text-gray-300',
+  }
 }
 
 function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, onRefresh, onAddFund }) {
@@ -183,7 +207,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
                     <div className="text-sm font-medium capitalize">{exchange.name}</div>
                     <div className="text-xs text-gray-400">{pairValue || 'Not configured'}</div>
                   </div>
-                  <span className={`text-xs px-2 py-0.5 rounded-sm ${status.color}/50 ${status.textColor.replace('100', '200')} ${status.pulse ? 'animate-pulse' : ''}`}>
+                  <span className={`text-xs px-2 py-0.5 rounded-sm ${status.dropdownColor} ${status.dropdownTextColor} ${status.pulse ? 'animate-pulse' : ''}`}>
                     {status.label}
                   </span>
                 </button>
