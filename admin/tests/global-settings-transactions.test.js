@@ -7,6 +7,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { describeActionFailure } from '../src/utils/actionFailure.mjs'
 
 const adminRequire = createRequire(import.meta.url)
 import React from 'react'
@@ -64,7 +65,6 @@ function createView(name) {
       if (name === '../utils/plural.mjs') return { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` }
       if (name === '../utils/pnlFormat.mjs') return { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') }
       if (name === '../utils/format.mjs') return { formatBytes: n => String(n) }
-      if (name === '../utils/actionFailure.mjs') return { describeActionFailure: (status, body) => body?.error || body?.message || `HTTP ${status}` }
       if (name === '../utils/apiClient' || name === '../utils/apiClient.js') {
         const parseBody = res => res.json().catch(() => null)
         const apiRequest = async (method, url, { body, signal, allowEmpty = false } = {}) => {
@@ -83,7 +83,6 @@ function createView(name) {
           const data = await parseBody(res)
           const ok = res.ok && data?.success !== false && (allowEmpty || data !== null)
           if (ok) return { ok, status: res.status, data, error: null }
-          const describeActionFailure = (status, b) => b?.error || b?.message || `HTTP ${status}`
           return { ok, status: res.status, data, error: describeActionFailure(res.ok && data === null ? 0 : res.status, data) }
         }
         return {
@@ -174,12 +173,12 @@ for (const [name, url, fieldId, saveLabel] of [
     const write = deferred()
     view.queue(url, 'PUT', write.promise)
     const pending = button(view.render(), saveLabel).props.onClick()
-    if (failure === 'http') write.resolve(response({}, 503))
+    if (failure === 'http') write.resolve(response({ errors: ['First validation issue', 'Second validation issue'] }, 400))
     else write.reject(new Error('Synthetic transport failure'))
     await pending
     assert.equal(locked(view.render()), false)
     assert.equal(field(view.render(), fieldId).props.value, name === 'NotificationsConfig' ? 6000 : 9)
-    assert.ok(view.shown().includes(failure === 'http' ? 'Failed to save settings' : 'Synthetic transport failure'))
+    assert.ok(view.shown().includes(failure === 'http' ? 'First validation issue; Second validation issue' : 'Synthetic transport failure'))
     if (name === 'NotificationsConfig') assert.equal(field(view.render(), 'bot-token').props.value, 'synthetic-new-token')
   })
 })

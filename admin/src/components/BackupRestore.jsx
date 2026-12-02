@@ -169,8 +169,7 @@ function BackupRestore() {
     try {
       const result = await apiPut('/api/backups/config', config)
       if (!result.ok) {
-        const { data, status } = result
-        notify('error', data?.errors?.join('; ') || (status ? data?.error || `Failed to save settings (HTTP ${status})` : describeMutationFailure(result, 'Failed to save settings')))
+        notify('error', describeMutationFailure(result, 'Failed to save settings'))
       } else if (!result.data.config) {
         notify('error', 'Saved settings could not be confirmed')
       } else {

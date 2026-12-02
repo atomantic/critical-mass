@@ -123,7 +123,7 @@ module.exports = (app, deps) => {
     const quoteCurrency = getQuoteCurrency(productId);
 
     if (!adapter.hasValidKeys || !adapter.hasValidKeys()) {
-      return res.json({ success: false, exchange, error: 'API keys not configured or invalid. Please save valid API keys first.' });
+      return res.status(400).json({ success: false, exchange, error: 'API keys not configured or invalid. Please save valid API keys first.' });
     }
 
     const balance = await adapter.getAccountBalance(quoteCurrency).catch(err => {
@@ -131,7 +131,7 @@ module.exports = (app, deps) => {
     });
 
     if (balance._error) {
-      return res.json({ success: false, exchange, error: balance._error });
+      return res.status(400).json({ success: false, exchange, error: balance._error });
     }
 
     res.json({ success: true, exchange, balance, quoteCurrency, productId });

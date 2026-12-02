@@ -61,12 +61,12 @@ export default function UpDownDashboard() {
   const [statusOwner] = useState(createRequestOwner)
 
   const fetchStatus = useCallback(async () => {
-    const { owned, data } = await statusOwner.read('/api/updown/status')
+    const { owned, data, error } = await statusOwner.read('/api/updown/status')
     // A superseded read commits nothing — not even the loading reset, so it can
     // never clear state belonging to a newer request.
     if (!owned) return
     if (!data) {
-      setStatusError('Could not load UpDown status.')
+      setStatusError(error || 'Could not load UpDown status.')
     } else {
       setStatusError(null)
       setStatus(data)

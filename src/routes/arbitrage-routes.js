@@ -7,7 +7,7 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { asyncRoute, parsePaging, pagedEnvelope } = require('./route-utils');
+const { asyncRoute, parsePaging, pagedEnvelope, sendValidationErrors } = require('./route-utils');
 const { validateArbitrageConfigUpdate } = require('../config-settings/arbitrage');
 
 const routeLogger = (route) => createContextLogger({ module: 'arbitrage-routes', route });
@@ -56,7 +56,7 @@ module.exports = (app, deps) => {
 
   app.put('/api/arbitrage/config', asyncRoute(async (req, res) => {
     const { value, errors } = validateArbitrageConfigUpdate(req.body);
-    if (errors.length) return res.status(400).json({ success: false, errors });
+    if (errors.length) return sendValidationErrors(res, errors);
     if (Object.keys(value).length === 0) return res.status(400).json({ success: false, error: 'No settings to update' });
     updateArbitrageConfig(value);
     try {

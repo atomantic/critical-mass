@@ -15,7 +15,8 @@ const { randomUUID } = require('crypto');
 const { scrubSecretText } = require('../ai-security');
 const { atomicWriteSync } = require('../durable-write');
 const { jsonReadError } = require('../json-diagnostics');
-const { httpError, DEFAULT_TIMEOUT_MS } = require('./provider-store');
+const { DEFAULT_TIMEOUT_MS } = require('./provider-store');
+const { httpError } = require('../routes/route-utils');
 
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_OUTPUT_CHARS = 2_000_000;

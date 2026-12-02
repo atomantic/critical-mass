@@ -22,7 +22,7 @@ const { createGatewayWriters } = require('../gateway-writers');
 const { drainPendingWrites } = require('../pending-writes');
 const { validateConfigUpdate, AGGRESSIVENESS_SCHEMA, BACKUP_CONFIG_SCHEMA, validateNotificationConfigUpdate } = require('../config-validator');
 const { PresetValidationError } = require('../config-settings/aggressiveness');
-const { asyncRoute } = require('./route-utils');
+const { asyncRoute, sendValidationErrors } = require('./route-utils');
 
 /**
  * Context logger for the settings routes. These endpoints are global (presets,
@@ -60,7 +60,7 @@ module.exports = (app, deps) => {
   app.put('/api/presets/aggressiveness', (req, res) => {
     const updates = req.body;
     if (typeof updates !== 'object' || updates === null || Array.isArray(updates)) {
-      return res.status(400).json({ success: false, errors: ['Request body must be an object'] });
+      return sendValidationErrors(res, ['Request body must be an object']);
     }
 
     const validLevels = Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS);
@@ -76,14 +76,14 @@ module.exports = (app, deps) => {
     }
 
     if (errors.length > 0) {
-      return res.status(400).json({ success: false, errors });
+      return sendValidationErrors(res, errors);
     }
 
     try {
       updateAggressivenessPresets(sanitized);
     } catch (err) {
       if (!(err instanceof PresetValidationError)) throw err;
-      return res.status(400).json({ success: false, errors: err.errors });
+      return sendValidationErrors(res, err.errors);
     }
     settingsLogger('/api/presets/aggressiveness').info('ℹ️ 🔧 Aggressiveness presets updated', {
       action: 'update-presets',
@@ -123,7 +123,7 @@ module.exports = (app, deps) => {
 
     const { errors } = validateNotificationConfigUpdate(updates);
     if (errors.length > 0) {
-      return res.status(400).json({ success: false, errors });
+      return sendValidationErrors(res, errors);
     }
 
     updateNotificationConfig(updates);
@@ -152,7 +152,7 @@ module.exports = (app, deps) => {
 
   app.put('/api/backups/config', (req, res) => {
     const { value: updates, errors } = validateConfigUpdate(BACKUP_CONFIG_SCHEMA, req.body);
-    if (errors.length > 0) return res.status(400).json({ success: false, errors });
+    if (errors.length > 0) return sendValidationErrors(res, errors);
 
     updateBackupConfig(updates);
     rescheduleBackupTimer();

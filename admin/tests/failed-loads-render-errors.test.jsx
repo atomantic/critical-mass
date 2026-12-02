@@ -46,10 +46,10 @@ it('AI Providers reports a failed sample read instead of "no samples available"'
 it('trade history shows a failed read as an error, not "No trades recorded yet", and recovers on Retry', async () => {
   let down = true
   vi.stubGlobal('fetch', vi.fn(async () => down
-    ? { ok: false, status: 500, json: async () => ({}) }
+    ? { ok: false, status: 500, json: async () => ({ error: 'Trade ledger unavailable' }) }
     : ok({ success: true, items: [{ id: 1, date: '2026-09-09', cost: 500, returnAmount: 600, pnl: 100 }], summary: null })))
   render(<TradeHistory />)
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not load trade history.')
+  expect((await screen.findByRole('alert')).textContent).toContain('Trade ledger unavailable')
   expect(screen.queryByText('No trades recorded yet')).toBeNull()
   down = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -74,9 +74,11 @@ it('scorecard analysis keeps the newest range when an older range response lands
 })
 
 it('scorecard analysis shows a failed read as an error with Retry, not "No scorecard data"', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => unavailable))
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: false, status: 503, json: async () => ({ error: 'Scorecard data is rebuilding' }),
+  })))
   render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not load scorecard analysis.')
+  expect((await screen.findByRole('alert')).textContent).toContain('Scorecard data is rebuilding')
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
   expect(screen.queryByText('No scorecard data found for this date range.')).toBeNull()
 })

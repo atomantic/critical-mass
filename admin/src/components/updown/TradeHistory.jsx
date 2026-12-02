@@ -102,7 +102,7 @@ export default function TradeHistory() {
   // A failed read keeps the last good list and reports the failure, so an
   // outage is never shown as "No trades recorded yet".
   const fetchTrades = useCallback(async () => {
-    const { token, signal, data } = await tradesOwner.read('/api/updown/trades')
+    const { token, signal, data, error } = await tradesOwner.read('/api/updown/trades')
     if (!tradesOwner.owns(token)) return
     if (data?.success && Array.isArray(data.items)) {
       let items
@@ -118,7 +118,7 @@ export default function TradeHistory() {
       setLoaded(true)
       setLoadError(null)
     } else {
-      setLoadError(data?.error || 'Could not load trade history.')
+      setLoadError(error || data?.error || 'Could not load trade history.')
     }
   }, [tradesOwner])
 

@@ -13,6 +13,20 @@ const { scrubSecretText } = require('../ai-security');
 const routeUtilsLogger = createContextLogger({ module: 'route-utils' });
 
 /**
+ * @param {number} status
+ * @param {string} message
+ * @param {Record<string, string>} [headers]
+ */
+const httpError = (status, message, headers) => Object.assign(new Error(message), { status }, headers && { headers });
+
+/**
+ * @param {import('express').Response} res
+ * @param {string[]} errors
+ */
+const sendValidationErrors = (res, errors) =>
+  res.status(400).json({ success: false, error: errors.join('; '), errors });
+
+/**
  * Resolve the trading pair from a request's query string, falling back to the
  * configured exchange default. Callers must handle the returned error before
  * using the pair. Named to be distinct from `req.fundPair` accessors used
@@ -152,7 +166,11 @@ const ipcFailureResponse = (result) => {
  */
 const sendIpcFailure = (res, result) => {
   const { status, body } = ipcFailureResponse(result);
-  return res.status(status).json(body);
+  if (body?.success === false && typeof body.error === 'string') return res.status(status).json(body);
+  const error = typeof body?.error === 'string' ? body.error
+    : typeof body?.message === 'string' ? body.message
+      : 'Engine rejected the request';
+  return res.status(status).json({ ...body, success: false, error });
 };
 
 /**
@@ -253,4 +271,4 @@ const pagedEnvelope = (all, paging) => {
   return { success: true, items, total: all.length, limit: paging.limit, offset: paging.offset };
 };
 
-module.exports = { parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, resolvePairParam, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, withConfiguredPair, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };
+module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, resolvePairParam, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, withConfiguredPair, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };

@@ -268,23 +268,79 @@ describe('route error handling (issue #530)', () => {
   });
 });
 
-describe('malformed request bodies and query params return 400 (issue #570)', () => {
-  // Mount one real route module on a throwaway express app behind the JSON error
-  // middleware, so an unguarded `req.body` surfaces the way it does in production
-  // (Express 5 leaves `req.body` undefined when no JSON body is sent).
-  const withRoutes = async (moduleName, deps, run) => {
-    const app = express();
-    app.use(express.json());
-    require(`../src/routes/${moduleName}`)(app, deps);
-    app.use((err, req, res, next) => errorMiddleware(err, req, res, next));
-    const { server, baseUrl } = await listen(app);
-    try {
-      await run(baseUrl);
-    } finally {
-      await close(server);
-    }
-  };
+// Mount one real route module on a throwaway express app behind the JSON error
+// middleware, so an unguarded `req.body` surfaces the way it does in production
+// (Express 5 leaves `req.body` undefined when no JSON body is sent).
+const withApplication = async (registerRoutes, run) => {
+  const app = express();
+  app.use(express.json());
+  registerRoutes(app);
+  app.use((err, req, res, next) => errorMiddleware(err, req, res, next));
+  const { server, baseUrl } = await listen(app);
+  try {
+    await run(baseUrl);
+  } finally {
+    await close(server);
+  }
+};
 
+const withRoutes = (moduleName, deps, run) =>
+  withApplication(app => require(`../src/routes/${moduleName}`)(app, deps), run);
+
+describe('API error response contract', () => {
+  const deps = { DATA_DIR: process.env.CRITICAL_MASS_DATA_DIR, readJSON, writeJSON };
+  const pair = '?pair=BTC-USDC';
+  const invalidRegime = { enabled: 'yes', kFactor: 'fast' };
+
+  for (const [moduleName, method, route, expectedStatus, requestBody] of [
+    ['ai-routes', 'POST', '/api/providers', 400, {}],
+    ['arbitrage-routes', 'PUT', '/api/arbitrage/config', 400, { enabled: 'yes', quoteCurrencies: [] }],
+    ['backtest-routes', 'GET', '/api/coinbase/backtest/prices?intervals=bad', 400],
+    ['btc-feed-routes', 'GET', '/api/btc-feed/seconds?seconds=0', 400],
+    ['candle-routes', 'GET', '/api/candles/unsupported', 400],
+    ['exchange-routes', 'PUT', `/api/coinbase/config${pair}`, 400, { regime: invalidRegime }],
+    ['keys-routes', 'PUT', '/api/coinbase/keys', 400, {}],
+    ['regime-routes', 'PUT', `/api/coinbase/regime/config${pair}`, 400, invalidRegime],
+    ['sentinel-routes', 'PUT', '/api/sentinel/config', 400, { enabled: 'yes', feeds: 'invalid' }],
+    ['settings-routes', 'PUT', '/api/notifications/config', 400, { enabled: 'yes', rateLimitMs: 'fast' }],
+    ['settings-routes', 'PUT', '/api/backups/config', 400, { enabled: 'yes', maxBackups: -1 }],
+    ['updown-routes', 'PUT', '/api/updown/position', 400, {}],
+  ]) {
+    it(`${moduleName} returns an error envelope for ${method} ${route}`, async () => {
+      await withRoutes(moduleName, deps, async (baseUrl) => {
+        const res = await fetch(baseUrl + route, {
+          method,
+          ...(requestBody === undefined ? {} : {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          }),
+        });
+        assert.equal(res.status, expectedStatus);
+        assert.match(res.headers.get('content-type') || '', /application\/json/);
+        const body = await res.json();
+        assert.equal(body.success, false);
+        assert.equal(typeof body.error, 'string');
+        assert.ok(body.error.trim());
+        if (requestBody && Object.keys(requestBody).length &&
+            ['arbitrage-routes', 'exchange-routes', 'regime-routes', 'sentinel-routes', 'settings-routes'].includes(moduleName)) {
+          assert.ok(body.errors?.length > 1);
+          assert.equal(body.error, body.errors.join('; '));
+        }
+      });
+    });
+  }
+
+  it('operator-auth returns an error envelope on a rejected session', async () => {
+    const auth = createOperatorAuth({ authFile: tmpAuthFile(), readJSON, writeJSON });
+    await withApplication(auth.registerSessionRoutes, async (baseUrl) => {
+      const res = await fetch(baseUrl + '/api/auth/session', { method: 'POST' });
+      assert.equal(res.status, 401);
+      assert.deepEqual(await res.json(), { success: false, error: 'Operator setup is required' });
+    });
+  });
+});
+
+describe('malformed request bodies and query params return 400 (issue #570)', () => {
   const exchangeDeps = { readJSON: () => ({}) };
   const updownDeps = {
     updownService: { setPosition: () => {}, setContract: () => {}, getState: () => ({}) },

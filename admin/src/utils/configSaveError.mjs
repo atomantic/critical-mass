@@ -1,4 +1,5 @@
 import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
+import { readActionFailureReason } from './actionFailure.mjs'
 
 // UI labels only: server validation messages remain stable for API clients.
 export const CONFIG_FIELD_LABELS = {
@@ -33,14 +34,13 @@ export function humanizeConfigError(message) {
 
 export function describeConfigSaveError(status, body) {
   const data = body && typeof body === 'object' ? body : {}
-  const errors = Array.isArray(data.errors) ? data.errors.filter(error => typeof error === 'string' && error.trim()) : []
+  const hasValidationErrors = Array.isArray(data.errors) && data.errors.some(error => typeof error === 'string' && error.trim())
   // The regime endpoint identifies editable validation failures with errors[].
   // An HTTP status or error string alone does not establish that changing the
   // draft can fix it. Full-config callers also use error strings, but consume
   // only message; keep the response-shape contract independent of HTTP status.
-  const kind = data.persisted === true ? 'notApplied' : errors.length ? 'rejected' : 'failed'
-  const reason = errors.join('; ') || (typeof data.error === 'string' && data.error) ||
-    (typeof data.message === 'string' && data.message) ||
+  const kind = data.persisted === true ? 'notApplied' : hasValidationErrors ? 'rejected' : 'failed'
+  const reason = readActionFailureReason(data) ||
     (kind === 'notApplied' ? 'Settings were saved but not applied to the live engine. Restart the engine to apply them.' :
       status ? `Could not save settings (HTTP ${status})` : 'Could not save settings. Check your connection and retry.')
   return { kind, message: humanizeConfigError(reason) }

@@ -187,10 +187,10 @@ export default function SentinelDashboard() {
 
   const fetchStatus = useCallback(async () => {
     const revision = configRevision.current
-    const { owned, data } = await statusOwner.read('/api/sentinel/status')
+    const { owned, data, error } = await statusOwner.read('/api/sentinel/status')
     if (!owned || revision !== configRevision.current) return false
     if (data?.success === false || !Array.isArray(data?.config?.feeds)) {
-      setStatusError('Could not load Sentinel status.')
+      setStatusError(error || 'Could not load Sentinel status.')
       return false
     }
     setStatusError(null)
@@ -205,10 +205,10 @@ export default function SentinelDashboard() {
 
   const fetchAlerts = useCallback(async () => {
     const url = filter !== 'all' ? `/api/sentinel/alerts?severity=${filter}` : '/api/sentinel/alerts'
-    const { token, signal, data } = await alertsOwner.read(url)
+    const { token, signal, data, error } = await alertsOwner.read(url)
     if (!alertsOwner.owns(token)) return
     if (!Array.isArray(data?.items)) {
-      setAlertsError('Could not load alerts.')
+      setAlertsError(error || 'Could not load alerts.')
       return
     }
     let items
@@ -227,11 +227,7 @@ export default function SentinelDashboard() {
   const request = async (label, send, { throwOnError = false } = {}) => {
     const result = await send()
     if (result.ok) return result.data || true
-    // Validation replies carry an `errors` list rather than a single `error`.
-    const errors = result.data?.errors
-    const detail = result.data?.error ? result.error
-      : (Array.isArray(errors) ? errors.join(', ') : errors) || result.error
-    const message = `${label}: ${typeof detail === 'object' ? JSON.stringify(detail) : detail}`
+    const message = `${label}: ${result.error}`
     if (throwOnError) throw new Error(message)
     notify('error', message)
     return false

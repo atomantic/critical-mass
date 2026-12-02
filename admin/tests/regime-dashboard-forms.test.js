@@ -25,7 +25,7 @@ beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   const bundle = await rolldown({
     input: path.join(import.meta.dirname, '..', 'src', 'components', 'RegimeDashboard.jsx'),
-    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
+    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|actionFailure|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
     transform: { jsx: 'react' },
   })
   try {
@@ -148,8 +148,6 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
     './regime/regimeTooltips': { CONFIG_TOOLTIPS: {}, REGIME_TOOLTIPS: {} },
     './useToast': { useToast: () => ({ addToast: toast => toasts.push(toast) }) },
     '../utils/productId.mjs': { getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' },
-    '../utils/actionFailure.mjs': { describeActionFailure: (status, body) => body?.error || body?.message || `HTTP ${status}` },
-    '../../utils/actionFailure.mjs': { describeActionFailure: (status, body) => body?.error || body?.message || `HTTP ${status}` },
     '../utils/apiClient': apiClientStub(fetch),
     '../utils/plural.mjs': { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` },
     '../utils/pnlFormat.mjs': { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') },

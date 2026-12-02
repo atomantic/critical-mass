@@ -1,0 +1,2 @@
+- Return consistent API error messages and show all validation details when settings saves fail.
+- Show the server’s reason when a dashboard read fails.

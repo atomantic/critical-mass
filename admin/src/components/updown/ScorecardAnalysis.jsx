@@ -66,13 +66,13 @@ export default function ScorecardAnalysis() {
       from: from.toISOString().slice(0, 10),
       to: to.toISOString().slice(0, 10),
     })
-    const { owned, data: json } = await owner.read(`/api/updown/scorecard-analysis?${params}`)
+    const { owned, data: json, error } = await owner.read(`/api/updown/scorecard-analysis?${params}`)
     if (!owned) return
     if (json) {
       setSnapshot({ range, data: json })
       setError(null)
     } else {
-      setError('Could not load scorecard analysis.')
+      setError(error || 'Could not load scorecard analysis.')
     }
     setLoading(false)
   }, [range, owner])
