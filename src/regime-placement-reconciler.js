@@ -44,7 +44,7 @@ const PLACEMENT_EVIDENCE_INTERVAL_MS = 5 * 60_000;
  * @param {Object} deps.fillLedger
  * @param {Object} deps.logger
  * @param {() => void} deps.saveLiveState
- * @returns {{reconcilePlacementIntent: Function, recoverPlacementIntent: Function, reconcilePendingPlacements: Function, blockingPlacementIntents: Function}}
+ * @returns {{reconcilePlacementIntent: Function, recoverPlacementIntent: Function, reconcilePendingPlacements: Function, blockingPlacementIntents: () => ReturnType<typeof getBlockingPlacementIntents>}}
  */
 const createPlacementReconciler = ({
   exchange, pair, productId, isDryRun,
@@ -65,7 +65,7 @@ const createPlacementReconciler = ({
   /**
    * Unresolved placement intents for this fund, with rate-limited logging so a
    * blocked engine says why once a minute instead of once a tick.
-   * @returns {Array<Object>} Blocking intents (empty when placements may proceed)
+   * @returns {ReturnType<typeof getBlockingPlacementIntents>} Blocking intents (empty when placements may proceed)
    */
   const blockingPlacementIntents = () => {
     if (isDryRun) return [];

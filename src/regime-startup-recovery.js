@@ -45,30 +45,62 @@ const { createOrphanGate } = require('./orphan-gate');
 const RECTIFY_RETRY_BASE_TICKS = 5;
 const RECTIFY_RETRY_MAX_TICKS = 60;
 
+/** @typedef {import('./types').OrderDetails & {__err?: never} | {status?: never, __err: Error}} OfflineOrderLookup */
+
 /**
- * @param {Object} deps
+ * @typedef {object} StartupRecoveryDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
+ * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
+ * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
+ * @property {() => ReturnType<typeof import('./recovery').createRecoveryModule>} getRecoveryModule
+ * @property {() => import('./types').ProductDetails} getProductDetails
+ * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
+ * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['handleOrderFill']} handleOrderFill
+ * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['knownTpCancelExecution']} knownTpCancelExecution
+ * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['bookTpCancelExecution']} bookTpCancelExecution
+ * @property {ReturnType<typeof import('./regime-reconcile').createReconcileLoop>['catchUpTerminalEntry']} catchUpTerminalEntry
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['linkBodyBuysToTp']} linkBodyBuysToTp
+ * @property {() => boolean} [isRectificationUnsafe]
+ * @property {ReturnType<typeof import('./regime-entry-tranche-recovery').createEntryTrancheRecovery>['recoverUnbookedOwnedEntryTranches']} recoverUnbookedOwnedEntryTranches
+ * @property {ReturnType<typeof import('./regime-entry-tranche-recovery').createEntryTrancheRecovery>['sealLegacyClosure']} sealLegacyClosure
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['loadLiveState']} loadLiveState
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['refreshRealizedFromCyclePairs']} refreshRealizedFromCyclePairs
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['syncActiveCycleIdAfterRecalc']} syncActiveCycleIdAfterRecalc
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['resyncLiveCycleCountersAfterRecalc']} resyncLiveCycleCountersAfterRecalc
+ */
+
+/**
+ * @param {StartupRecoveryDeps} deps
  * @returns {{restoreAll: Function, checkOfflineOrderFills: Function, retryOrphanRectification: () => Promise<void>}}
  */
 const createStartupRecovery = ({
-  exchange, pair, productId, baseCurrency, fundLabel, config, logger,
-  positionState, replacePositionState, createInitialPositionState,
-  fillLedger, closedTrades, pendingMergeTpOrders, completedMergeTpOrders,
-  getAdapter, getOrderExecutor, getRecoveryModule, getPriceIncrement, getProductDetails,
-  lookupOrNull, restoredEntryStaleMs, calculateDynamicTpPercent,
+  core: {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
+    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    cancelBodyTpForReplace, placeBodyTp,
+    orphanGate = createOrphanGate({ positionState, logger, exchange, productId, baseCurrency }),
+    saveLiveState,
+  },
+  replacePositionState, createInitialPositionState,
+  closedTrades, completedMergeTpOrders,
+  getRecoveryModule, getProductDetails,
+  restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-  cancelBodyTpForReplace, placeBodyTp, placeTakeProfitOrder,
+  placeTakeProfitOrder,
   planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
-  // The orphan gate (src/orphan-gate.js). The engine passes the instance it
-  // shares with TP placement, the fill pipeline, the operator actions and the
-  // reconcile loop.
-  orphanGate = createOrphanGate({ positionState, logger, exchange, productId, baseCurrency }),
   // True while a fill or a TP placement is in flight: a reconcile-tick re-run
   // of the rectification pass waits (startup has nothing in flight).
   isRectificationUnsafe = () => false,
   recoverUnbookedOwnedEntryTranches, sealLegacyClosure,
   // State persistence (regime-state-persistence)
-  loadLiveState, saveLiveState, refreshRealizedFromCyclePairs,
+  loadLiveState, refreshRealizedFromCyclePairs,
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
   /**
@@ -525,6 +557,7 @@ const createStartupRecovery = ({
     const terminalSavedEntries = savedPendingEntries.filter(e => !allOpenIds.has(e.orderId));
     // Prefetch statuses in parallel; handleOrderFill is still sequential
     // since it mutates positionState.
+    /** @type {OfflineOrderLookup[]} */
     const entryStatuses = await Promise.all(
       terminalSavedEntries.map(e => getAdapter().getOrder(e.orderId).catch(err => ({ __err: err })))
     );
@@ -610,6 +643,7 @@ const createStartupRecovery = ({
     const terminalSavedLadder = savedLadderSnapshot.filter(o => !allOpenIds.has(o.orderId));
     const failedLadderCatchUpIds = new Set();
     if (terminalSavedLadder.length > 0) {
+      /** @type {OfflineOrderLookup[]} */
       const ladderStatuses = await Promise.all(
         terminalSavedLadder.map(o => getAdapter().getOrder(o.orderId).catch(err => ({ __err: err })))
       );

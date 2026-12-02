@@ -251,6 +251,7 @@
 /**
  * @typedef {Object} CancelResult
  * @property {boolean} success - Whether cancellation was successful
+ * @property {string} [errorMessage]
  */
 
 // ============================================================================
@@ -481,7 +482,7 @@
  * @property {boolean} scalingDisabled - Whether scaling is temporarily disabled
  * @property {string|null} scalingDisabledReason - Reason scaling is disabled
  * @property {MacroRegimeState|null} [macroRegime] - Macro regime state for persistence
- * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
+ * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number, staleMs?: number, knownFilledSize?: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
  * @property {CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
  * @property {CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
  * @property {CelestialState} [celestialState] - Aggregate celestial tracking
@@ -499,7 +500,7 @@
  * @property {string|null} [lifecycleReason]
  * @property {number|null} [lifecycleClosedCycle]
  * @property {number} [ladderLowerBound] - Current ladder lower bound price
- * @property {Array<{orderId: string, price: number, sizeUsdc: number, ladderIndex: number}>} [pendingLadderOrders] - Pending ladder orders
+ * @property {Array<{orderId: string, price: number, sizeUsdc: number, ladderIndex: number, assetQty?: number, placedAt?: number, knownFilledSize?: number}>} [pendingLadderOrders] - Pending ladder orders
  */
 
 /**
@@ -613,6 +614,10 @@
  * @property {number} lastMergedAt - Last merge/promotion timestamp
  * @property {string[]} sourceOrderIds - All constituent buy order IDs
  * @property {number} mergeCount - Number of merges undergone
+ * @property {import('./celestial-hierarchy').CelestialBody['buyOrders']} [buyOrders]
+ * @property {number} [manualTpPct]
+ * @property {number} [_overrideTpPct]
+ * @property {boolean} [needsTpReprice]
  */
 
 /**
@@ -628,7 +633,7 @@
  */
 
 /**
- * @typedef {import('../shared/regime-fields.mjs').RegimeStrategyConfig} RegimeStrategyConfig
+ * @typedef {import('../shared/regime-fields.mjs').RegimeStrategyConfig & {feeRate?: number, insufficientFundsCooldownMs?: number}} RegimeStrategyConfig
  */
 
 /**
@@ -756,7 +761,7 @@
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
  * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} [findOrderByClientOrderId] - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
- * @property {(productId: string) => Promise<OpenOrder[]>} getOpenOrders - Get open orders
+ * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {{fillReconciliation: boolean}} capabilities - Optional exchange feature metadata
@@ -768,8 +773,9 @@
 /**
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} capabilities - Executor feature metadata
- * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null) => Promise<{success: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
+ * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
  * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, price?: number, updated?: boolean, errorMessage?: string}>} placeTakeProfitOrder
+ * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
  * @property {() => Promise<{cancelled: boolean, filled: boolean, filledDuringCancel?: boolean, filledSize?: number}>} cancelTpOrder
  * @property {() => Promise<{cancelled: number, filled?: number, failed?: number}>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill
@@ -784,8 +790,8 @@
  * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize?: number}>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
- * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>) => Promise<{orders: Array<any>, failedCount: number}>} placeLadderOrders
- * @property {() => Promise<{cancelled: number, remainingTracked: number, partialFills?: number, partialFillOrderIds?: string[], partialFillsCost?: number, unbookedFills?: Array<{orderId: string, filledSize: number, unitCost: number, cost: number}>}>} cancelAllLadderOrders
+ * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean}>} placeLadderOrders
+ * @property {() => Promise<{cancelled: number, remainingTracked: number, partialFills?: number, partialFillOrderIds?: string[], partialFillsCost?: number, partialFillReservations?: Array<{orderId: string, filledSize: number, unitCost: number}>, unbookedFills?: Array<{orderId: string, filledSize: number, unitCost: number, cost: number}>}>} cancelAllLadderOrders
  * @property {() => Array<{orderId: string, price: number, size: number, sizeUsdc: number, ladderIndex: number, placedAt: number}>} getPendingLadderOrders
  * @property {(orderId: string) => boolean} isLadderOrder
  * @property {(increment: number) => void} setPriceIncrement
