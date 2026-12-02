@@ -1,10 +1,8 @@
 import Button from './ui/Button'
-import ConfirmDialog from './ui/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import { Link } from '../lib/router'
-import { pauseRealtimeClient } from '../lib/realtime'
 import { KeyRound, ScrollText } from './icons'
-import { apiDelete, apiGet, apiPut, apiRequest } from '../utils/apiClient'
+import { apiDelete, apiGet, apiPut } from '../utils/apiClient'
 import { useNotify } from './useToast'
 
 export default function GatewayAccess() {
@@ -14,9 +12,6 @@ export default function GatewayAccess() {
   const [confirm, setConfirm] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [saving, setSaving] = useState(false)
-  const [resetOpen, setResetOpen] = useState(false)
-  const [resetting, setResetting] = useState(false)
-  const [resetError, setResetError] = useState('')
   // Form validation stays inline next to the form; request results are toasts.
   const [validationError, setValidationError] = useState(null)
   const notify = useNotify()
@@ -52,24 +47,6 @@ export default function GatewayAccess() {
       }
     } finally {
       setSaving(false)
-    }
-  }
-
-  const handleReset = async () => {
-    setResetting(true)
-    setResetError('')
-    // apiDelete carries no body, so send the current password with apiRequest.
-    const result = await apiRequest('DELETE', '/api/auth/password', {
-      body: { password: currentPassword },
-      notifyUnauthorized: false,
-    })
-    if (result.ok) {
-      pauseRealtimeClient()
-      notify('success', 'Password reset. Create a new operator password when the page reloads.')
-      setTimeout(() => window.location.reload(), 1500)
-    } else {
-      setResetError(result.error || 'Could not reset password')
-      setResetting(false)
     }
   }
 
@@ -169,14 +146,6 @@ export default function GatewayAccess() {
             </Button>
             <Button
               type="button"
-              onClick={() => { setResetError(''); setResetOpen(true) }}
-              disabled={saving || !currentPassword}
-              variant="secondary" size="compact"
-            >
-              Reset password
-            </Button>
-            <Button
-              type="button"
               onClick={handleSignOut}
               variant="secondary" size="compact" className="ml-auto"
             >
@@ -187,19 +156,6 @@ export default function GatewayAccess() {
         </>
         )}
       </div>
-
-      {resetOpen && (
-        <ConfirmDialog
-          title="Reset operator password?"
-          description="This clears the current password and signs out all browsers. Create a new password from the gateway host before using the gateway again. A gateway with remote listeners shuts down and needs to restart for setup."
-          confirmLabel="Reset password"
-          busy={resetting}
-          busyLabel="Resetting…"
-          error={resetError}
-          onConfirm={handleReset}
-          onClose={() => setResetOpen(false)}
-        />
-      )}
 
       <Link
         to="/gateway/logs"

@@ -275,7 +275,7 @@ describe('operator authentication bootstrap', () => {
       bootstrapSecret: BOOTSTRAP_SECRET,
       bootstrapSecretFile,
       isTrustedBootstrapRequest: () => false,
-    }, async ({ baseUrl }) => {
+    }, async ({ auth, baseUrl }) => {
       const enrolled = await fetch(`${baseUrl}/api/auth/password`, {
         method: 'PUT',
         headers: {
@@ -288,12 +288,13 @@ describe('operator authentication bootstrap', () => {
       assert.doesNotMatch(await enrolled.text(), new RegExp(BOOTSTRAP_SECRET));
       assert.equal(fs.existsSync(bootstrapSecretFile), false);
 
-      const cleared = await fetch(`${baseUrl}/api/auth/password`, {
+      assert.equal(auth.hasRemoteBootstrap(), false);
+      const enrolledRecord = readJSON(authFile, null);
+      const removed = await fetch(`${baseUrl}/api/auth/password`, {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: PASSWORD }),
+        headers: { Authorization: `Bearer ${PASSWORD}` },
       });
-      assert.equal(cleared.status, 200);
+      assert.equal(removed.status, 404);
 
       const reused = await fetch(`${baseUrl}/api/auth/password`, {
         method: 'PUT',
@@ -303,8 +304,9 @@ describe('operator authentication bootstrap', () => {
         },
         body: JSON.stringify({ password: NEW_PASSWORD }),
       });
-      assert.equal(reused.status, 403);
-      assert.match(readJSON(authFile, null).bootstrapConsumedHash, /^[a-f0-9]{64}$/);
+      assert.equal(reused.status, 401);
+      assert.equal(Object.hasOwn(enrolledRecord, 'bootstrapConsumedHash'), false);
+      assert.deepEqual(readJSON(authFile, null), enrolledRecord);
     });
   });
 
@@ -410,71 +412,51 @@ describe('operator password set from the admin panel', () => {
     });
   });
 
-  it('removes the password but returns the gateway to fail-closed local bootstrap', async () => {
-    const authFile = tmpAuthFile();
-    let removalNotified = false;
-    await withServer({
-      authFile,
-      readJSON,
-      writeJSON,
-      onPasswordRemoved: () => { removalNotified = true; },
-    }, async ({ baseUrl }) => {
-      await fetch(`${baseUrl}/api/auth/password`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: PASSWORD }),
+  for (const container of [false, true]) {
+    it(`enrolls a legacy reset marker using a fresh ${container ? 'container' : 'local'} credential`, async () => {
+      const authFile = tmpAuthFile();
+      const secretFile = tmpAuthFile();
+      writeJSON(authFile, {
+        state: 'bootstrap',
+        bootstrapConsumedHash: crypto.createHash('sha256').update(BOOTSTRAP_SECRET).digest('hex'),
+        updatedAt: new Date().toISOString(),
       });
-      const cleared = await fetch(`${baseUrl}/api/auth/password`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: PASSWORD }),
-      });
-      assert.equal(cleared.status, 200);
-      assert.deepEqual(await cleared.json(), {
-        authenticated: false,
-        required: true,
-        bootstrapRequired: true,
-      });
-      assert.equal(readJSON(authFile, null).state, 'bootstrap');
-      assert.equal((await fetch(`${baseUrl}/api/providers`)).status, 401);
-      assert.equal(removalNotified, true);
-    });
-  });
+      const oldFileSecret = 'a'.repeat(64);
+      fs.writeFileSync(secretFile, oldFileSecret, { mode: 0o600 });
+      const options = {
+        authFile,
+        readJSON,
+        writeJSON,
+        bootstrapSecret: BOOTSTRAP_SECRET,
+        ...(container ? { bootstrapSecretFile: secretFile } : { localBootstrapSecretFile: secretFile }),
+      };
+      // A restart before enrollment must never reactivate either old credential.
+      createOperatorAuth(options);
+      const previousSecret = fs.readFileSync(secretFile, 'utf8').trim();
+      await withServer(options, async ({ auth, baseUrl }) => {
+        assert.equal(auth.hasRemoteBootstrap(), container);
+        const session = await fetch(baseUrl + '/api/auth/session');
+        assert.deepEqual(await session.json(), {
+          authenticated: false, required: true, bootstrapRequired: true, bootstrapSecretRequired: true,
+        });
 
-  it('requires a fresh owner-only secret after a reset on the same listener', async () => {
-    const authFile = tmpAuthFile();
-    const localBootstrapSecretFile = tmpAuthFile();
-    await withServer({
-      authFile,
-      readJSON,
-      writeJSON,
-      localBootstrapSecretFile,
-      isTrustedBootstrapRequest: () => false,
-    }, async ({ baseUrl }) => {
-      const sendPassword = (method, secret) => fetch(baseUrl + '/api/auth/password', {
-        method,
-        headers: { 'Content-Type': 'application/json', ...(secret && { [BOOTSTRAP_HEADER]: secret }) },
-        body: JSON.stringify({ password: PASSWORD }),
+        const freshSecret = fs.readFileSync(secretFile, 'utf8').trim();
+        assert.notEqual(freshSecret, previousSecret);
+        if (process.platform !== 'win32') assert.equal(fs.statSync(secretFile).mode & 0o777, 0o600);
+        const enroll = (secret) => fetch(baseUrl + '/api/auth/password', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...(secret && { [BOOTSTRAP_HEADER]: secret }) },
+          body: JSON.stringify({ password: PASSWORD }),
+        });
+        for (const secret of ['', BOOTSTRAP_SECRET, oldFileSecret, previousSecret]) {
+          assert.equal((await enroll(secret)).status, 403);
+        }
+        assert.equal((await enroll(freshSecret)).status, 200);
+        assert.equal(fs.existsSync(secretFile), false);
+        assert.ok(readJSON(authFile, null).hash);
       });
-      const firstSecret = fs.readFileSync(localBootstrapSecretFile, 'utf8').trim();
-      const enrolled = await sendPassword('PUT', firstSecret);
-      assert.equal(enrolled.status, 200);
-      const cookie = enrolled.headers.get('set-cookie').split(';')[0];
-      assert.equal(fs.existsSync(localBootstrapSecretFile), false);
-
-      assert.equal((await sendPassword('DELETE')).status, 200);
-      const session = await fetch(baseUrl + '/api/auth/session', { headers: { Cookie: cookie } });
-      assert.deepEqual(await session.json(), {
-        authenticated: false, required: true, bootstrapRequired: true, bootstrapSecretRequired: true,
-      });
-      const nextSecret = fs.readFileSync(localBootstrapSecretFile, 'utf8').trim();
-      assert.notEqual(nextSecret, firstSecret);
-      if (process.platform !== 'win32') assert.equal(fs.statSync(localBootstrapSecretFile).mode & 0o777, 0o600);
-      assert.equal((await sendPassword('PUT', firstSecret)).status, 403);
-      assert.equal((await sendPassword('PUT', nextSecret)).status, 200);
-      assert.equal(fs.existsSync(localBootstrapSecretFile), false);
     });
-  });
+  }
 });
 
 describe('operator authentication boundary', () => {
@@ -825,7 +807,7 @@ describe('operator password change CSRF and reauthentication', () => {
     });
   });
 
-  it('rejects a cross-origin session-cookie password removal and sign-out', async () => {
+  it('rejects a cross-origin session-cookie sign-out', async () => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
     await withServer({ authFile, readJSON, writeJSON }, async ({ baseUrl }) => {
@@ -835,13 +817,6 @@ describe('operator password change CSRF and reauthentication', () => {
         body: JSON.stringify({ password: PASSWORD }),
       });
       const cookie = login.headers.get('set-cookie').split(';')[0];
-
-      const removed = await fetch(`${baseUrl}/api/auth/password`, {
-        method: 'DELETE',
-        headers: { Cookie: cookie, Origin: 'https://attacker.invalid', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: PASSWORD }),
-      });
-      assert.equal(removed.status, 403);
 
       const signedOut = await fetch(`${baseUrl}/api/auth/session`, {
         method: 'DELETE',
@@ -881,7 +856,6 @@ describe('operator authentication resource bounds', () => {
         ['/api/auth/session', 'POST', { token: oversized }],
         ['/api/auth/password', 'PUT', { password: oversized, currentPassword: PASSWORD }],
         ['/api/auth/password', 'PUT', { password: NEW_PASSWORD, currentPassword: oversized }],
-        ['/api/auth/password', 'DELETE', { password: oversized }],
       ]) {
         assert.equal((await send(baseUrl, route, method, body)).status, 400);
       }

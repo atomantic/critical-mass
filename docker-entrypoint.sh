@@ -39,20 +39,16 @@ check_storage_directory logs /app/logs
 # so create an out-of-band one-time bootstrap credential on first launch. It is
 # written only to the persistent data volume (never stdout/stderr) and deleted
 # by the gateway after successful enrollment.
-BOOTSTRAP_STATE=false
-if [ -f /app/data/operator-auth.json ] && node -e "const fs=require('fs');try{const r=JSON.parse(fs.readFileSync('/app/data/operator-auth.json','utf8'));process.exit(r.state==='bootstrap'?0:1)}catch{process.exit(1)}"; then
-  BOOTSTRAP_STATE=true
-  rm -f /app/data/operator-bootstrap-secret
-fi
-if { [ ! -f /app/data/operator-auth.json ] || [ "$BOOTSTRAP_STATE" = true ]; } && [ -z "${OPERATOR_BOOTSTRAP_SECRET:-}" ]; then
-  BOOTSTRAP_SECRET_FILE=/app/data/operator-bootstrap-secret
+# The gateway also uses this path for enrollment after upgrading a legacy reset.
+BOOTSTRAP_SECRET_FILE=/app/data/operator-bootstrap-secret
+export OPERATOR_BOOTSTRAP_SECRET_FILE="$BOOTSTRAP_SECRET_FILE"
+if [ ! -e /app/data/operator-auth.json ] && [ -z "${OPERATOR_BOOTSTRAP_SECRET:-}" ]; then
   if [ ! -f "$BOOTSTRAP_SECRET_FILE" ]; then
     umask 077
     node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" > "$BOOTSTRAP_SECRET_FILE"
   fi
   OPERATOR_BOOTSTRAP_SECRET="$(sed -n '1p' "$BOOTSTRAP_SECRET_FILE")"
-  OPERATOR_BOOTSTRAP_SECRET_FILE="$BOOTSTRAP_SECRET_FILE"
-  export OPERATOR_BOOTSTRAP_SECRET OPERATOR_BOOTSTRAP_SECRET_FILE
+  export OPERATOR_BOOTSTRAP_SECRET
 fi
 
 # Start all processes with PM2 in Docker-foreground mode.
