@@ -25,7 +25,7 @@ async function prepareScreenshot(file) {
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95))
     if (blob?.size && blob.size <= MAX_SCREENSHOT_BYTES) return blob
   } catch {
-    // The route validates and strips metadata when browser encoding fails.
+    // The route attempts to strip metadata from the original file.
   } finally {
     bitmap?.close()
   }
