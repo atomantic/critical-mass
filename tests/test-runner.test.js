@@ -364,6 +364,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.ok(args.filter((a) => a.endsWith('.test.js')).every((a) => a.startsWith('tests' + path.sep)));
     assert.equal(args[7], '--test-timeout=120000');
     assert.equal(args[8], '--test-name-pattern=foo', 'Node options must precede test file paths');
+    assert.ok(args.some((arg) => arg === `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`));
+    assert.ok(!defaultChildArgs(['--test-reporter=spec']).some((arg) => arg.includes('quiet-reporter')));
     const onDisk = fs.readdirSync(path.join(REPO_ROOT, 'tests')).filter((n) => n.endsWith('.test.js'));
     assert.equal(args.filter((a) => a.endsWith('.test.js')).length, onDisk.length);
     assert.equal(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts.test, 'node scripts/test.js');
@@ -375,13 +377,16 @@ describe('scripts/test.js runner lifecycle', () => {
       '--require', './tests/quiet-console.js',
       '--require', './tests/isolated-data-root.js',
       '--require', './tests/skip-fsync.js',
-      '--test', '--test-timeout=120000', '--test-name-pattern=foo', path.join('tests', 'runtime-env.test.js'),
+      '--test', '--test-timeout=120000', '--test-name-pattern=foo',
+      `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`,
+      path.join('tests', 'runtime-env.test.js'),
     ]);
     const abs = defaultChildArgs([path.join(REPO_ROOT, 'tests', 'runtime-env.test.js')]);
     assert.equal(abs.at(-1), path.join('tests', 'runtime-env.test.js'));
     const dir = parseSelection([path.join(REPO_ROOT, 'tests')]);
     assert.ok(dir.files.includes(path.join('tests', 'runtime-env.test.js')));
     assert.ok(dir.files.every((f) => f.endsWith('.test.js')));
+    assert.equal(abs[abs.length - 2], `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`);
   });
 
   it('forwards an explicit per-test timeout and lets Node fail a pending test', { timeout: 10000 }, async () => {
@@ -396,7 +401,9 @@ describe('scripts/test.js runner lifecycle', () => {
     const fixtureArgs = ['--test-timeout', '50', '--test-reporter=tap', fixture];
     const childArgs = defaultChildArgs(fixtureArgs);
     assert.deepEqual(childArgs.slice(7), fixtureArgs);
-    assert.deepEqual(defaultChildArgs(['--test-timeout=50', fixture]).slice(7), ['--test-timeout=50', fixture]);
+    assert.deepEqual(defaultChildArgs(['--test-timeout=50', fixture]).slice(7), [
+      '--test-timeout=50', `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`, fixture,
+    ]);
     const run = startRunner([path.join(REPO_ROOT, 'scripts/test.js'), ...fixtureArgs]);
     assert.deepEqual(await run.exit, { code: 1, signal: null });
     assert.match(run.stdout(), /test timed out after 50ms/);
@@ -534,7 +541,7 @@ describe('scripts/test.js runner lifecycle', () => {
     const env = { ...process.env, TMPDIR: parent, TMP: parent, TEMP: parent };
     // This fixture represents a shell invocation, not a nested test worker.
     delete env.NODE_TEST_CONTEXT;
-    const proc = spawn(process.execPath, [path.join(repo, 'scripts/test.js'), '--test-name-pattern=chosen', '--test-reporter=tap'], {
+    const proc = spawn(process.execPath, [path.join(repo, 'scripts/test.js'), '--test-name-pattern=chosen', '--test-reporter=spec'], {
       cwd: repo,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -544,10 +551,33 @@ describe('scripts/test.js runner lifecycle', () => {
     for (const stream of [proc.stdout, proc.stderr]) stream.on('data', chunk => { output += chunk; });
     const [code] = await require('events').once(proc, 'close');
     assert.equal(code, 0, output);
-    assert.match(output, /ok 1 - chosen/);
+    assert.match(output, /✔ chosen/);
     assert.doesNotMatch(output, /not ok|filter was ignored/);
-    assert.match(output, /^# pass 1$/m);
-    assert.match(output, /^# fail 0$/m);
+    assert.match(output, /ℹ pass 1/);
+    assert.match(output, /ℹ fail 0/);
     assert.deepEqual(ownedRoots(), []);
+  });
+
+  it('prints compact failure details and keeps load-time crashes visible', { timeout: 30000 }, async () => {
+    const fixture = path.join(control, 'failure.test.js');
+    fs.writeFileSync(fixture, `
+      const { test } = require('node:test');
+      test('named assertion failure', () => { throw new Error('fixture assertion message'); });
+    `);
+    const run = startRunner([path.join(REPO_ROOT, 'scripts/test.js'), fixture]);
+    assert.deepEqual(await run.exit, { code: 1, signal: null });
+    assert.match(run.stdout(), /failure\.test\.js:\d+:\d+ — named assertion failure/);
+    assert.match(run.stdout(), /fixture assertion message/);
+    assert.match(run.stdout(), /at TestContext/);
+    assert.match(run.stdout(), /Tests: 1, pass: 0, fail: 1/);
+    assert.equal(run.stderr(), '');
+
+    const crash = path.join(control, 'crash.test.js');
+    fs.writeFileSync(crash, "throw new Error('fixture load crash');\n");
+    const crashed = startRunner([path.join(REPO_ROOT, 'scripts/test.js'), crash]);
+    assert.deepEqual(await crashed.exit, { code: 1, signal: null });
+    assert.match(crashed.stdout(), /crash\.test\.js/);
+    assert.match(crashed.stdout(), /fixture load crash/);
+    assert.match(crashed.stdout(), /Tests: 1, pass: 0, fail: 1/);
   });
 });

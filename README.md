@@ -342,6 +342,7 @@ For upgrades and whole-stack restarts, do not use `pm2 restart all`. Follow the 
 
 ```bash
 npm test                                   # whole backend suite
+npm test -- --test-reporter=spec           # full Node test output (default shows failures and a summary)
 npm test -- tests/fill-ledger.test.js      # one file (or a directory) instead of the suite
 npm test -- tests/fill-ledger.test.js --test-name-pattern="holdback"
 npm run test:watch                         # re-run on change (combine with a file path)

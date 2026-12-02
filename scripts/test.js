@@ -142,6 +142,9 @@ function defaultChildArgs(extraArgs) {
   const { options, files, error } = parseSelection(extraArgs);
   if (error) throw new Error(error);
   if (!hasNodeOption(options, '--test-timeout')) options.unshift(`--test-timeout=${DEFAULT_TEST_TIMEOUT_MS}`);
+  if (!hasNodeOption(options, '--test-reporter')) {
+    options.push(`--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`);
+  }
   return [...PRELOADS, '--test', ...options, ...(files.length ? files : allTestFiles())];
 }
 
