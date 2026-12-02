@@ -73,6 +73,7 @@ const parseTrade = (raw, seenTrades) => {
   const tradeId = seenTrades ? takeReconciliationTradeId(raw.tid, seenTrades) : raw.tid?.toString();
   if (seenTrades && !tradeId) return null;
 
+  const timestamp = getTimestampMs(raw);
   return {
     tradeId,
     orderId: seenTrades ? String(raw.order_id || '') : raw.order_id?.toString(),
@@ -81,8 +82,8 @@ const parseTrade = (raw, seenTrades) => {
     price: parseFloat(raw.price || 0),
     size: parseFloat(raw.amount || 0),
     commission: parseFloat(raw.fee_amount || 0),
-    tradeTime: seenTrades ? undefined : toIsoTimestamp(raw),
-    timestamp: seenTrades ? Number(raw.timestampms || Number(raw.timestamp || 0) * 1000) : undefined,
+    tradeTime: seenTrades ? undefined : new Date(timestamp ?? Date.now()).toISOString(),
+    timestamp: timestamp ?? 0,
     feeCurrency: seenTrades ? raw.fee_currency || 'USD' : undefined,
     liquidityIndicator: raw.is_maker ? 'MAKER' : 'TAKER',
   };

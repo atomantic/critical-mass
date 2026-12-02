@@ -91,6 +91,8 @@ const parseTrade = (raw, reconciliation) => {
   if (reconciliation && !tradeId) return null;
 
   const time = raw.create_time || raw.trade_time;
+  const numericTime = Number(time || 0);
+  const tradeDate = new Date(Number.isFinite(numericTime) ? numericTime : time);
   const liquidityIndicator = raw.liquidity_indicator || 'TAKER';
   // 'fees' is a cash flow (charges negative). Legacy 'fee' uses cost sign.
   // An explicit zero in 'fees' takes precedence over the legacy field.
@@ -103,8 +105,8 @@ const parseTrade = (raw, reconciliation) => {
     price: parseFloat(raw.traded_price || raw.price || 0),
     size: parseFloat(raw.traded_quantity || raw.quantity || 0),
     commission,
-    tradeTime: reconciliation ? undefined : (time ? new Date(time) : new Date()).toISOString(),
-    timestamp: reconciliation ? Number(time || 0) : undefined,
+    tradeTime: reconciliation ? undefined : (time ? tradeDate : new Date()).toISOString(),
+    timestamp: tradeDate.getTime(),
     feeCurrency: reconciliation ? raw.fee_instrument_name || raw.fee_currency || reconciliation.feeCurrency : undefined,
     liquidityIndicator: reconciliation ? raw.taker_side || liquidityIndicator : liquidityIndicator,
   };

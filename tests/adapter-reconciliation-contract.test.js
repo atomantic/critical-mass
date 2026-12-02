@@ -130,6 +130,35 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     });
   }
 
+  it('shares timestamp parsing between order fills and reconciliation fills', async (t) => {
+    const now = Date.parse('2026-08-23T00:00:00Z');
+    const clock = useVirtualClock(t, { now });
+    const timestamp = now - 1000;
+    const [, geminiCase, cryptocomCase] = cases;
+
+    const geminiTrade = { ...geminiCase.response[0], timestampms: 'invalid', timestamp: String(timestamp / 1000) };
+    global.fetch = async (url) => jsonResponse(String(url).endsWith('/v1/order/status')
+      ? { order_id: geminiTrade.order_id, symbol: 'ETHUSD', executed_amount: '0.2', timestampms: now - 2000 }
+      : [geminiTrade]);
+
+    const gemini = createGeminiAdapter(writeKeys('gemini'));
+    const [geminiFill] = await clock.run(gemini.getOrderFills(geminiTrade.order_id));
+    const [geminiReconciled] = await clock.run(gemini.getReconciliationFills(geminiCase.pair, now - 3000));
+    assert.equal(Date.parse(geminiFill.tradeTime), timestamp);
+    assert.equal(geminiReconciled.timestamp, timestamp);
+
+    const cryptocomTrade = { ...cryptocomCase.response.result.data[0], instrument_name: 'CRO_USDT', create_time: String(timestamp) };
+    global.fetch = async (_url, options) => jsonResponse({ code: 0, result: JSON.parse(options.body).method === 'private/get-order-detail'
+      ? { order_info: { order_id: cryptocomTrade.order_id, instrument_name: 'CRO_USDT', cumulative_quantity: '5000', create_time: now - 2000 } }
+      : { data: [cryptocomTrade] } });
+
+    const cryptocom = createCryptocomAdapter(writeKeys('cryptocom'));
+    const [cryptocomFill] = await clock.run(cryptocom.getOrderFills(cryptocomTrade.order_id));
+    const [cryptocomReconciled] = await clock.run(cryptocom.getReconciliationFills(cryptocomCase.pair, now - 3000));
+    assert.equal(Date.parse(cryptocomFill.tradeTime), timestamp);
+    assert.equal(cryptocomReconciled.timestamp, timestamp);
+  });
+
   it('coinbase stops reconciliation between pages when aborted', async () => {
     const controller = new AbortController();
     let calls = 0;
