@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import ExchangeSelector from '../src/components/ExchangeSelector'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -28,6 +28,31 @@ it('bounds the entire popup including footer actions at a short viewport', () =>
   fireEvent.keyDown(document.activeElement, { key: 'Escape' })
   expect(document.getElementById('exchange-selector-options')).toBeNull()
   expect(document.activeElement).toBe(trigger)
+})
+
+it('uses complete static badge classes for every engine status in the dropdown', () => {
+  const cases = [
+    [{ engineDown: true }, 'Unreachable', 'bg-orange-700/50', 'text-orange-200'],
+    [{ lifecycle: 'draining' }, 'Draining', 'bg-yellow-600/50', 'text-yellow-200'],
+    [{ lifecycle: 'closed' }, 'Closed', 'bg-red-700/50', 'text-red-200'],
+    [{ regimeRunning: true, dryRun: true }, 'Dry-Run', 'bg-purple-600/50', 'text-purple-200'],
+    [{ regimeRunning: true }, 'Running', 'bg-green-600/50', 'text-green-200'],
+    [{ regimeEnabled: true }, 'Ready', 'bg-blue-600/50', 'text-blue-200'],
+    [{}, 'Off', 'bg-gray-600/50', 'text-gray-300'],
+  ]
+  render(<ExchangeSelector
+    currentExchange="coinbase" currentPair="ASSET0-USD"
+    exchanges={cases.map(([state], index) => ({ name: 'coinbase', pair: `ASSET${index}-USD`, ...state }))}
+    onChange={vi.fn()}
+  />)
+  fireEvent.click(screen.getAllByRole('button')[0])
+  const popup = document.getElementById('exchange-selector-options')
+
+  for (const [, label, background, text] of cases) {
+    const badge = within(within(popup).getByRole('button', { name: new RegExp(label) })).getByText(label)
+    expect(badge.className).toContain(background)
+    expect(badge.className).toContain(text)
+  }
 })
 
 it('recalculates desktop bounds on resize, ancestor scroll, and reopening', () => {
