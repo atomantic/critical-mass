@@ -11,7 +11,9 @@ const UI = 'critical-mass-ui';
 const PRODUCTION_NAMES = [GATEWAY, ...ENGINES];
 const NAMES = [...PRODUCTION_NAMES, UI];
 
-/** @param {(command: string, args: string[], options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => {error?: Error, status: number | null, stdout: string}} run */
+/** @typedef {(command: string, args: string[], options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => {error?: Error, status: number | null, stdout: string}} CommandRunner */
+
+/** @param {CommandRunner} run */
 function createStack(run) {
   function pm2(args, capture = false) {
     const result = run('pm2', ['--silent', ...args], {
@@ -47,9 +49,11 @@ function createStack(run) {
     const targets = processes().filter(app => names.includes(app.name));
     if (!targets.length) return [];
     const ids = targets.map(app => String(app.pm_id));
-    pm2(['stop', ...ids]);
-    if (processes().some(app => ids.includes(String(app.pm_id)) &&
-        (app.pm2_env?.status !== 'stopped' || app.pid !== 0))) {
+    const isRunning = app => app.pm2_env?.status !== 'stopped' || app.pid !== 0;
+    const toStop = targets.filter(isRunning).map(app => String(app.pm_id));
+    if (!toStop.length) return ids;
+    pm2(['stop', ...toStop]);
+    if (processes().some(app => ids.includes(String(app.pm_id)) && isRunning(app))) {
       throw new Error('PM2 did not confirm Critical Mass stopped; dependent processes were left untouched.');
     }
     return ids;
@@ -74,10 +78,15 @@ function checkPort(port) {
   });
 }
 
-async function main(action = 'start', { run = spawnSync, ports = require('../ecosystem.config.cjs').PORTS, probe = checkPort } = {}) {
+/** @param {string} action
+ * @param {{run?: CommandRunner, ports?: Record<string, number>, probe?: (port: number) => Promise<unknown>}} [options]
+ */
+async function main(action = 'start', { run = spawnSync, ports, probe = checkPort } = {}) {
   if (!['start', 'stop'].includes(action)) throw new Error('Usage: node scripts/pm2-stack.js [start|stop]');
   const { pm2, stopGroup, confirmOnline } = createStack(run);
-  const { UI: devPort, ...productionPorts } = ports;
+  // A stop needs the same environment as startup, but does not need the port configuration.
+  if (action === 'stop' && ports === undefined) require('../src/runtime-env').loadRuntimeEnv();
+  const { UI: devPort, ...productionPorts } = ports ?? (action === 'start' ? require('../ecosystem.config.cjs').PORTS : {});
   const requiredPorts = Object.values(productionPorts);
   if (action === 'start' && requiredPorts.some(port => !Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error('Invalid Critical Mass production port; no processes were stopped.');

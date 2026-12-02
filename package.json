@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node scripts/pm2-stack.js start",
+    "upgrade": "node scripts/upgrade.js",
     "dev": "node scripts/dev.js",
     "dev:server": "node scripts/dev.js server",
     "dev:ui": "node scripts/dev.js ui",

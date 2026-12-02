@@ -1,6 +1,32 @@
 # Upgrade Notes
 
-Step-by-step instructions for breaking changes that require operator action.
+## Routine upgrade
+
+Review the version-specific notes below for any operator actions before upgrading.
+
+**Native (PM2)**
+
+```bash
+npm run upgrade
+```
+
+Run from the repository on a branch that tracks an upstream and can fast-forward.
+The command checks tracked changes before stopping the stack, pulls updates,
+installs both locked dependency sets, and builds the admin UI before restarting.
+If installation or build fails, fix the reported step before retrying the upgrade.
+Run `npm start` if you need to restart using the code currently checked out.
+
+**Docker Compose**
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+The native command drains and confirms the gateway is stopped before stopping
+the exchange engines. That keeps the engines available for commands the gateway
+already admitted. It starts the engines before the gateway so IPC is available
+when the gateway starts. Check expected fund status on the dashboard after the
+upgrade. See [PM2 architecture](docs/pm2-architecture.md) for shutdown timing.
 
 ## Node.js minimum (26)
 
@@ -266,25 +292,7 @@ resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
 
 ## Multi-Pair Funds (v2.19.3)
 
-**Affects everyone.** This release reorganizes on-disk state into per-fund subdirectories so a single exchange can host multiple trading funds (e.g. BTC-USDC and ETH-USDC on Coinbase). The migration runs automatically the first time an engine starts after the upgrade. Stop the Critical Mass processes in the order below before pulling the new version.
-
-### TL;DR
-
-```bash
-pm2 stop critical-mass                                   # 1. drain the gateway first
-pm2 describe critical-mass                               #    wait until status is "stopped"
-pm2 stop critical-mass-coinbase critical-mass-gemini critical-mass-cryptocom critical-mass-ui   # 2. then stop engines (and dev UI, if running)
-git pull                                                 # 3. pull this version
-npm ci && npm --prefix admin ci && npm run build         # 4. install both locked dependency sets, rebuild the admin UI
-pm2 start ecosystem.config.cjs --only critical-mass-coinbase,critical-mass-gemini,critical-mass-cryptocom   # 5. engines first
-pm2 logs critical-mass-coinbase --lines 50 --nostream    # 6. inspect startup/migration errors (repeat for each engine you run)
-pm2 start ecosystem.config.cjs --only critical-mass      # 7. then the gateway
-CRITICAL_MASS_DEV_UI=1 pm2 start ecosystem.config.cjs --only critical-mass-ui   # optional development UI
-```
-
-For every native upgrade, refresh both projects from their committed lockfiles, even when only the root version changes. The production UI build needs the admin project's build dependencies.
-
-Order matters. The gateway drains its admitted commands before it disconnects from the engines (up to 30 seconds; its PM2 `kill_timeout` is 35 seconds), so it must be fully stopped **before** any engine stops. Stopping the whole ecosystem at once, or `pm2 restart all`, cannot provide that ordering: PM2 applies multi-process actions concurrently, so an engine can go away while the gateway still has a command waiting on it, and that command returns HTTP 503 (`IPC connection closed`). `pm2 restart all` also touches unrelated applications sharing your PM2 daemon. Always name the Critical Mass processes as above. Keep any supervisor stop grace longer than the gateway's 35 seconds; see [docs/pm2-architecture.md](docs/pm2-architecture.md) for the drain and deadline details.
+**Affects everyone.** This release reorganizes on-disk state into per-fund subdirectories so a single exchange can host multiple trading funds (e.g. BTC-USDC and ETH-USDC on Coinbase). The migration runs automatically the first time an engine starts after the upgrade. Use the ordered stop and start in [Routine upgrade](#routine-upgrade).
 
 Starting engines first does not prove fund readiness. PM2's `online` status can
 precede migration, and `Pair migration complete` is logged only when files were
@@ -296,8 +304,6 @@ expected running fund in the dashboard or authenticated `GET /api/health`:
 starts, including the error and next retry time. Resolve those states before
 issuing fund mutations. Intentionally stopped or disabled funds need not become
 running. See [Gateway health](docs/pm2-architecture.md#gateway-health-get-apihealth).
-
-If you only run some exchanges, list only those engine names. The process names and `--only` selectors come from `ecosystem.config.cjs`.
 
 ### Why
 

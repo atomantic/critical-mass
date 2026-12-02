@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { createServer } = require('node:net');
 const { once } = require('node:events');
 const { main, checkPort } = require('../scripts/pm2-stack');
+const { upgrade } = require('../scripts/upgrade');
 
 const repo = path.resolve(__dirname, '..');
 const commands = require('../package.json').scripts;
@@ -246,4 +247,89 @@ test('the Node port probe detects a live listener and releases an available port
     await new Promise(resolve => listener.close(resolve));
   }
   await checkPort(0);
+});
+
+
+function upgradeFixture({ dirty = false, failingCommand, scenario = '' } = {}) {
+  const pm2 = fakeTools(scenario, names);
+  const calls = [];
+  const logs = [];
+  const run = (program, args) => {
+    const call = [program, ...args.filter(arg => arg !== '--silent')];
+    calls.push(call);
+    if (program === 'pm2') return pm2.run(program, args);
+    if (call.join(' ') === failingCommand) return { status: 1, stdout: '' };
+    return { status: 0, stdout: dirty && args[0] === 'status' ? ' M package.json\n' : '' };
+  };
+  return {
+    calls,
+    logs,
+    run: () => upgrade({ run, probe: async () => {}, log: message => logs.push(message) }),
+    get state() { return pm2.state; },
+  };
+}
+
+test('npm upgrade checks the branch, drains and rebuilds the stack, then reports the running version', async () => {
+  assert.equal(commands.upgrade, 'node scripts/upgrade.js');
+  const fixture = upgradeFixture();
+  await fixture.run();
+  assert.deepEqual(fixture.calls.filter(call => call[1] !== 'jlist'), [
+    ['git', 'status', '--porcelain', '--untracked-files=no'],
+    ['git', 'fetch', '--prune'],
+    ['git', 'merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
+    ['pm2', 'stop', '0'],
+    ['pm2', 'stop', '1', '2', '3', '4'],
+    ['git', 'pull', '--ff-only'],
+    ['npm', 'ci'],
+    ['npm', 'ci', '--prefix', 'admin'],
+    ['npm', 'run', 'build'],
+    ['pm2', 'delete', '0', '1', '2', '3', '4'],
+    ['pm2', 'start', 'ecosystem.config.cjs', '--only', names.slice(1, 4).join(',')],
+    ['pm2', 'start', 'ecosystem.config.cjs', '--only', names[0]],
+    ['pm2', 'save'],
+  ]);
+  assert.deepEqual(fixture.logs, [
+    `Critical Mass v${require('../package.json').version} is running.`,
+    'Check fund status on the dashboard.',
+  ]);
+});
+
+test('npm upgrade refuses dirty tracked files and a non-fast-forward branch before touching PM2', async () => {
+  for (const [options, reason] of [
+    [{ dirty: true }, /tracked changes/],
+    [{ failingCommand: 'git merge-base --is-ancestor HEAD @{upstream}' }, /can fast-forward/],
+  ]) {
+    const fixture = upgradeFixture(options);
+    await assert.rejects(fixture.run(), reason);
+    assert.equal(fixture.calls.some(([program]) => program === 'pm2'), false);
+    assert.deepEqual(fixture.logs, []);
+  }
+});
+
+test('npm upgrade leaves the stack stopped and reports the failed step and recovery command', async () => {
+  for (const [failingCommand, reason] of [
+    ['git pull --ff-only', /git pull --ff-only failed/],
+    ['npm ci', /root dependencies/],
+    ['npm ci --prefix admin', /admin dependencies/],
+    ['npm run build', /Building the admin UI/],
+  ]) {
+    const fixture = upgradeFixture({ failingCommand });
+    await assert.rejects(fixture.run(), error => {
+      assert.match(error.message, reason);
+      assert.match(error.message, /stack is stopped.*npm start/);
+      return true;
+    });
+    assert.equal(fixture.calls.some(call => call[1] === 'start' || call[1] === 'save'), false);
+    assert.ok(fixture.state.filter(app => names.includes(app.name)).every(app => app.pid === 0));
+    assert.deepEqual(fixture.logs, []);
+  }
+});
+
+test('npm upgrade stops partially started processes after online verification fails', async () => {
+  const fixture = upgradeFixture({ scenario: 'errored-start' });
+  await assert.rejects(fixture.run(), /Could not finish starting.*stack is stopped.*npm start/);
+  assert.equal(fixture.calls.filter(call => call[1] === 'start').length, 1);
+  assert.equal(fixture.calls.some(call => call[1] === 'save'), false);
+  assert.ok(fixture.state.filter(app => names.includes(app.name)).every(app => app.pid === 0));
+  assert.deepEqual(fixture.logs, []);
 });

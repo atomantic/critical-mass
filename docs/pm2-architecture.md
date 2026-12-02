@@ -183,8 +183,9 @@ Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
 Start/restart recreates the stack to refresh environment settings, submits engine
 starts before the gateway, and saves only when all four report online. This
-PM2 status check is not a fund-readiness or migration check; upgrades still use
-the explicit procedure in [UPGRADE.md](../UPGRADE.md). Stop failures abort the
+PM2 status check confirms process startup. Check funds and migrations on the
+dashboard after running `npm run upgrade` for native installs. See
+[Routine upgrade](../UPGRADE.md#routine-upgrade). Stop failures abort the
 sequence, and unrelated PM2 processes are left untouched. In Docker,
 `pm2-runtime` runs as a child of `docker-entrypoint.sh`; see
 [Docker ordered stop](#docker-ordered-stop).
