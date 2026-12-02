@@ -1,0 +1,656 @@
+// @ts-check
+/** Canonical regime settings, grouped in fund-editor display order. */
+
+// Node schedules larger delays at 1 ms.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+export const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 1, max: 2000 });
+export const MERGE_PROXIMITY_BOUNDS = { min: 0.25, max: 3, default: 1 };
+export const MAX_USDC_DEPLOYED_MIN = 0;
+export const AGGRESSIVENESS_LEVELS = /** @type {const} */ (['conservative', 'moderate', 'aggressive', 'maximum']);
+
+/**
+ * @typedef {{
+ *   key: string, card: string, editable: boolean, label: string, hint?: string, errorLabel?: string,
+ *   optional?: true, preset?: {order: number} & Record<typeof AGGRESSIVENESS_LEVELS[number], number>
+ * } & (
+ *   {type: 'boolean', default: boolean, input: 'toggle'} |
+ *   {type: 'string', default: string, input: 'select', enum: readonly string[]} |
+ *   {type: 'number', default: number, input: 'number'|'duration', min: number, max: number,
+ *    integer?: true, allowZero?: true, exclusiveMin?: true}
+ * )} RegimeFieldDefinition
+ */
+
+// Currency placeholders in editor copy are resolved against the current fund.
+/** @satisfies {readonly RegimeFieldDefinition[]} */
+export const REGIME_FIELDS = /** @type {const} */ ([
+  // Activation
+  {
+    key: 'enabled', default: false, type: 'boolean',
+    card: 'activation', input: 'toggle', editable: true, label: 'Enabled',
+    hint: 'Shows the fund as Ready in the fund list. Does not start or stop trading; use Start / Stop in the fund header.',
+  },
+
+  // Aggressiveness
+  {
+    key: 'aggressiveness', default: 'moderate', type: 'string', enum: AGGRESSIVENESS_LEVELS,
+    card: 'aggressiveness', input: 'select', editable: true, label: 'Aggressiveness Level',
+    optional: true,
+  },
+
+  // Volatility clock
+  {
+    key: 'baseSizeUsdc', default: 50, type: 'number', ...BASE_SIZE_USDC_BOUNDS,
+    card: 'volatilityClock', input: 'number', editable: true, label: 'Base Size ({quoteCurrency})',
+    hint: 'Quote-currency amount per entry order',
+    errorLabel: 'Base Size',
+  },
+  {
+    key: 'kFactor', default: 0.65, type: 'number', min: 0.2, max: 0.8,
+    card: 'volatilityClock', input: 'number', editable: true, label: 'k Factor (ATR mult)',
+    hint: 'Higher = longer waits between entries',
+    errorLabel: 'k Factor',
+    preset: { order: 1, conservative: 0.8, moderate: 0.65, aggressive: 0.5, maximum: 0.3 },
+  },
+  {
+    key: 'atrPeriod', default: 14, type: 'number', min: 5, max: 30,
+    card: 'volatilityClock', input: 'number', editable: true, label: 'ATR Period',
+    hint: '# of candles for ATR calculation',
+  },
+  {
+    key: 'minIntervalMs', default: 120000, type: 'number', min: 30000, max: 3600000,
+    card: 'volatilityClock', input: 'duration', editable: true, label: 'Min Interval',
+    hint: 'Fastest allowed entry interval',
+    preset: { order: 2, conservative: 180000, moderate: 120000, aggressive: 90000, maximum: 60000 },
+  },
+  {
+    key: 'maxIntervalMs', default: 3600000, type: 'number', min: 1000, max: 14400000,
+    card: 'volatilityClock', input: 'duration', editable: true, label: 'Max Interval',
+    hint: 'Slowest entry interval (low-vol cap)',
+    preset: { order: 3, conservative: 7200000, moderate: 3600000, aggressive: 2400000, maximum: 1200000 },
+  },
+
+  // Regime scaling
+  {
+    key: 'harvestScale', default: 1, type: 'number', min: 0, max: 10,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Harvest Scale',
+    hint: 'Size multiplier in calm, mean-reverting markets',
+  },
+  {
+    key: 'cautionScale', default: 0.5, type: 'number', min: 0, max: 10,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Caution Scale',
+    hint: 'Size multiplier during elevated volatility',
+    preset: { order: 8, conservative: 0.15, moderate: 0.35, aggressive: 0.6, maximum: 1 },
+  },
+  {
+    key: 'trendScale', default: 0, type: 'number', min: 0, max: 10,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Trend Scale',
+    hint: 'Size multiplier in strong trends (0 = no entries)',
+    preset: { order: 9, conservative: 0, moderate: 0.1, aggressive: 0.25, maximum: 0.5 },
+  },
+  {
+    key: 'maxCycleBuys', default: 15, type: 'number', min: 3, max: 1000,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Max Cycle Buys',
+    hint: 'Max buys per cycle before pausing entries',
+    preset: { order: 10, conservative: 10, moderate: 15, aggressive: 25, maximum: 50 },
+  },
+  {
+    key: 'minOrderSizeUsdc', default: 5, type: 'number', min: 1, max: 100,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Min Order Size ($)',
+    hint: 'Floor for order size after all multipliers',
+    errorLabel: 'Min Order Size',
+  },
+
+  // Entry mode and ladder
+  {
+    key: 'entryMode', default: 'reactive', type: 'string', enum: ['reactive', 'ladder'],
+    card: 'entryModeLadder', input: 'select', editable: true, label: 'Entry Mode',
+    hint: 'Reactive: one order per trigger. Ladder: multiple orders spread across price levels',
+    optional: true,
+  },
+  {
+    key: 'ladderAutoSwitch', default: false, type: 'boolean',
+    card: 'entryModeLadder', input: 'toggle', editable: true, label: 'Auto-Switch on Vol',
+    hint: 'Switch from reactive to ladder when vol spikes',
+    optional: true,
+  },
+  {
+    key: 'ladderAutoSwitchVolMult', default: 2, type: 'number', min: 1, max: 10,
+    card: 'entryModeLadder', input: 'number', editable: true, label: 'Auto-Switch Vol Mult',
+    hint: 'Switch to ladder when realized volatility reaches this multiple of its baseline (1.5 = 50% above)',
+    optional: true,
+  },
+  {
+    key: 'ladderMaxAthDropPct', default: 80, type: 'number', min: 10, max: 95,
+    card: 'entryModeLadder', input: 'number', editable: true, label: 'Max ATH Drop %',
+    hint: 'Floor = ATH × (1 - this/100). 80 means lowest bid at 20% of ATH',
+    optional: true,
+  },
+  {
+    key: 'ladderMinSpacingPct', default: 0.5, type: 'number', min: 0.01, max: 5,
+    card: 'entryModeLadder', input: 'number', editable: true, label: 'Min Spacing %',
+    hint: 'Minimum gap between adjacent rungs',
+    optional: true,
+  },
+  {
+    key: 'ladderSpacingMode', default: 'sqrt', type: 'string', enum: ['linear', 'sqrt', 'exponential'],
+    card: 'entryModeLadder', input: 'select', editable: true, label: 'Spacing Mode',
+    hint: 'How orders are distributed across the price range',
+    optional: true,
+  },
+  {
+    key: 'ladderSizeMode', default: 'fibonacci', type: 'string', enum: ['flat', 'linear', 'sqrt', 'fibonacci'],
+    card: 'entryModeLadder', input: 'select', editable: true, label: 'Size Mode',
+    hint: 'How order sizes scale across the ladder',
+    optional: true,
+  },
+
+  // Take-profit
+  {
+    key: 'tpMult', default: 1, type: 'number', min: 0.1, max: 10,
+    card: 'takeProfit', input: 'number', editable: true, label: 'TP Multiplier',
+    hint: 'Scales the swing range of the last three 5-minute candles',
+  },
+  {
+    key: 'tpMinPercent', default: 2, type: 'number', min: 0.01, max: 10,
+    card: 'takeProfit', input: 'number', editable: true, label: 'TP Min %',
+    hint: 'Floor for take-profit percentage',
+  },
+  {
+    key: 'tpMaxPercent', default: 15, type: 'number', min: 0.1, max: 50,
+    card: 'takeProfit', input: 'number', editable: true, label: 'TP Max %',
+    hint: 'Ceiling for take-profit percentage',
+  },
+  {
+    key: 'holdbackRatio', default: 0.5, type: 'number', min: 0, max: 1,
+    card: 'takeProfit', input: 'number', editable: true, label: 'Holdback Ratio',
+    hint: 'Base share of gross TP profit allocated to retained asset (0-1)',
+  },
+
+  // Regime detection
+  {
+    key: 'momentumMult', default: 1.5, type: 'number', min: 1, max: 2.5,
+    card: 'regimeDetection', input: 'number', editable: true, label: 'Momentum Mult',
+    hint: 'Candle momentum threshold (×10 bps), amplified by trade imbalance when available',
+  },
+  {
+    key: 'volExpansionMult', default: 1.5, type: 'number', min: 1.2, max: 2,
+    card: 'regimeDetection', input: 'number', editable: true, label: 'Vol Expansion',
+    hint: 'realizedVol/baseline ratio to enter CAUTION',
+  },
+  {
+    key: 'volContractionMult', default: 1.2, type: 'number', min: 0.5, max: 3,
+    card: 'regimeDetection', input: 'number', editable: true, label: 'Vol Contraction',
+    hint: 'realizedVol/baseline ratio to return to HARVEST',
+  },
+  {
+    key: 'vwapPeriodHours', default: 4, type: 'number', min: 1, max: 168,
+    card: 'regimeDetection', input: 'number', editable: true, label: 'VWAP Hours',
+    hint: 'Rolling window for VWAP calculation',
+  },
+  {
+    key: 'trendConfirmationPeriods', default: 5, type: 'number', min: 1, max: 100, integer: true,
+    card: 'regimeDetection', input: 'number', editable: true, label: 'Trend Confirm Periods',
+    hint: 'Consecutive momentum periods to confirm TREND',
+  },
+
+  // Celestial hierarchy
+  {
+    key: 'celestialEnabled', default: true, type: 'boolean',
+    card: 'celestialHierarchy', input: 'toggle', editable: true, label: 'Enable Celestial Bodies',
+    errorLabel: 'Celestial Hierarchy',
+  },
+  {
+    key: 'maxCelestialBodies', default: 10, type: 'number', min: 1, max: 1000, integer: true,
+    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Max Celestial Bodies',
+    hint: 'Max concurrent body TP orders (1-1000)',
+  },
+  {
+    key: 'mergeProximityScale', type: 'number', ...MERGE_PROXIMITY_BOUNDS,
+    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Merge Proximity Scale',
+    hint: 'How aggressively bodies merge (0.25=conservative, 1.0=default, 3.0=aggressive)',
+    optional: true,
+    preset: { order: 11, conservative: 0.5, moderate: 1, aggressive: 1.5, maximum: 2.5 },
+  },
+
+  // Macro
+  {
+    key: 'macroEnabled', default: false, type: 'boolean',
+    card: 'macro', input: 'toggle', editable: true, label: 'Enable Macro Regime',
+    errorLabel: 'Macro Regime',
+  },
+  {
+    key: 'macroUpdateIntervalMs', default: 300000, type: 'number', min: 60000, max: 600000,
+    card: 'macro', input: 'duration', editable: true, label: 'Update Interval',
+    hint: 'How often to re-score macro (1-10 min)',
+    errorLabel: 'Update Interval (ms)',
+  },
+  {
+    key: 'aggressivenessSuggestionHours', default: 6, type: 'number', min: 0.01, max: 720,
+    card: 'macro', input: 'number', editable: true, label: 'Suggestion Delay (hours)',
+    hint: 'Stable long-term bias divergence before an advisory (0.01–720). Advisories never switch presets automatically.',
+  },
+  {
+    key: 'macroHysteresis', default: 5, type: 'number', min: 0, max: 20,
+    card: 'macro', input: 'number', editable: true, label: 'Hysteresis',
+    hint: 'Score buffer to prevent mode chatter (0–20)',
+  },
+  {
+    key: 'macroAccumulationThreshold', default: -15, type: 'number', min: -100, max: 100,
+    card: 'macro', input: 'number', editable: true, label: 'Accumulation Threshold',
+    hint: 'Score below this = ACCUMULATION',
+  },
+  {
+    key: 'macroDeclineThreshold', default: -50, type: 'number', min: -100, max: 100,
+    card: 'macro', input: 'number', editable: true, label: 'Decline Threshold',
+    hint: 'Score below this = DECLINE',
+  },
+  {
+    key: 'macroMarkupThreshold', default: 35, type: 'number', min: -100, max: 100,
+    card: 'macro', input: 'number', editable: true, label: 'Markup Threshold',
+    hint: 'Score above this = MARKUP',
+  },
+  {
+    key: 'macroAccumulationSizeMult', default: 1.3, type: 'number', min: 0.1, max: 3, allowZero: true,
+    card: 'macro', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    errorLabel: 'Accumulation Size',
+  },
+  {
+    key: 'macroAccumulationTpMult', default: 0.85, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'TP',
+    hint: 'Tighter',
+    errorLabel: 'Accumulation TP',
+  },
+  {
+    key: 'macroAccumulationOffsetMult', default: 0.8, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    hint: 'Tighter',
+    errorLabel: 'Accumulation Offset',
+  },
+  {
+    key: 'macroMarkupSizeMult', default: 0.7, type: 'number', min: 0.1, max: 3, allowZero: true,
+    card: 'macro', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    errorLabel: 'Markup Size',
+  },
+  {
+    key: 'macroMarkupTpMult', default: 1.3, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'TP',
+    hint: 'Wider',
+    errorLabel: 'Markup TP',
+  },
+  {
+    key: 'macroMarkupOffsetMult', default: 1.2, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    hint: 'Wider',
+    errorLabel: 'Markup Offset',
+  },
+  {
+    key: 'macroDeclineSizeMult', default: 0.4, type: 'number', min: 0.1, max: 3, allowZero: true,
+    card: 'macro', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    errorLabel: 'Decline Size',
+  },
+  {
+    key: 'macroDeclineTpMult', default: 0.7, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'TP',
+    hint: 'Tighter',
+    errorLabel: 'Decline TP',
+  },
+  {
+    key: 'macroDeclineOffsetMult', default: 1.5, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    hint: 'Wider',
+    errorLabel: 'Decline Offset',
+  },
+  {
+    key: 'longTermBiasEnabled', default: true, type: 'boolean',
+    card: 'macro', input: 'toggle', editable: true, label: 'Long-Term Bias',
+    hint: 'Score the current price against daily candle history.',
+  },
+  {
+    key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
+    card: 'macro', input: 'toggle', editable: true, label: 'Auto Aggressiveness',
+    hint: 'Scale new reactive entries and ladder orders using fresh Long-Term Bias data.',
+  },
+  {
+    key: 'longTermLookbackDays', default: 365, type: 'number', min: 30, max: 1825, integer: true,
+    card: 'macro', input: 'number', editable: true, label: 'Long-Term Lookback Days',
+    hint: 'Daily candle window (minimum effective lookback of 60 days).',
+  },
+  {
+    key: 'longTermUpdateIntervalMs', default: 3600000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'macro', input: 'duration', editable: true, label: 'Long-Term Update Interval',
+    hint: 'How often to refresh daily candle history.',
+  },
+  {
+    key: 'autoAggressivenessMinMult', default: 0.5, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Min Multiplier',
+    hint: 'Entry size factor at a depression score of 0 (0.1–3).',
+  },
+  {
+    key: 'autoAggressivenessMaxMult', default: 1.5, type: 'number', min: 0.1, max: 3,
+    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Max Multiplier',
+    hint: 'Entry size factor at a depression score of 100 before damping (0.1–3).',
+  },
+  {
+    key: 'autoAggressivenessGovernorStart', default: 0.4, type: 'number', min: 0, max: 1,
+    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Governor Start',
+    hint: 'Fraction of the deployed capital limit where the boost starts fading (0–1).',
+  },
+  {
+    key: 'autoAggressivenessGovernorEnd', default: 0.9, type: 'number', min: 0, max: 1,
+    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Governor End',
+    hint: 'Fraction where the boost is fully removed (0–1, above the start).',
+  },
+
+  // TP auto-management
+  {
+    key: 'tpAutoManaged', default: false, type: 'boolean',
+    card: 'tpAutoManagement', input: 'toggle', editable: true, label: 'Enable Auto-Management',
+    errorLabel: 'TP Auto-Management',
+  },
+  {
+    key: 'tpEvaluationCycles', default: 5, type: 'number', min: 1, max: 100,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'Evaluation Cycles',
+    hint: 'Re-evaluate TP after this many completed cycles',
+  },
+  {
+    key: 'tpEvaluationMaxHours', default: 24, type: 'number', min: 1, max: 168,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'Eval Max Hours',
+    hint: 'Elapsed hours that trigger TP re-evaluation on the next completed cycle',
+  },
+  {
+    key: 'tpMinSampleSize', default: 10, type: 'number', min: 3, max: 100,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'Min Sample Size',
+    hint: 'Minimum completed cycles before cycle-based auto-adjust',
+  },
+  {
+    key: 'tpMaxChangePercent', default: 25, type: 'number', min: 5, max: 50,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'Max Change %',
+    hint: 'Max single adjustment to TP values',
+  },
+  {
+    key: 'tpAbsoluteMin', default: 0.05, type: 'number', min: 0.01, max: 1,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'TP Absolute Min %',
+    hint: 'Hard floor: TP can never go below this',
+  },
+  {
+    key: 'tpAbsoluteMax', default: 5, type: 'number', min: 1, max: 10,
+    card: 'tpAutoManagement', input: 'number', editable: true, label: 'TP Absolute Max %',
+    hint: 'Hard ceiling: TP can never go above this',
+  },
+
+  // Size auto-management
+  {
+    key: 'sizeAutoManaged', default: false, type: 'boolean',
+    card: 'sizeAutoManagement', input: 'toggle', editable: true, label: 'Enable Size Auto-Management',
+    hint: 'Adjust base order size and the deployment cap using completed cycles and fund equity',
+    errorLabel: 'Size Auto-Management',
+  },
+  {
+    key: 'sizeEvaluationCycles', default: 5, type: 'number', min: 1, max: 100,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Evaluation Cycles',
+    hint: 'Re-evaluate sizing after this many completed cycles',
+    errorLabel: 'Size Evaluation Cycles',
+  },
+  {
+    key: 'sizeEvaluationMaxHours', default: 24, type: 'number', min: 1, max: 168,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Eval Max Hours',
+    hint: 'Elapsed hours that trigger re-evaluation on the next completed cycle',
+    errorLabel: 'Size Eval Max Hours',
+  },
+  {
+    key: 'sizeMinSampleSize', default: 5, type: 'number', min: 1, max: 50,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Min Sample Size',
+    hint: 'Minimum completed cycles before adjusting size',
+    errorLabel: 'Size Min Sample Size',
+  },
+  {
+    key: 'sizeTargetUtilization', default: 0.9, type: 'number', min: 0.5, max: 0.99,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Target Utilization',
+    hint: 'Fraction of fund equity to deploy (0.90 = 90%)',
+    errorLabel: 'Size Target Utilization',
+  },
+  {
+    key: 'sizeMaxChangePercent', default: 25, type: 'number', min: 5, max: 50,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Max Change %',
+    hint: 'Maximum percentage change to base size and deployment cap per adjustment',
+    errorLabel: 'Size Max Change %',
+  },
+  {
+    key: 'sizeAbsoluteMinBase', default: 10, type: 'number', min: 1, max: 100,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Min Base Size ({quoteCurrency})',
+    hint: 'Lower bound for the target base order size',
+    errorLabel: 'Min Base Size',
+  },
+  {
+    key: 'sizeAbsoluteMaxBase', default: 500, type: 'number', min: 50, max: 2000,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Max Base Size ({quoteCurrency})',
+    hint: 'Upper bound for the target base order size',
+    errorLabel: 'Max Base Size',
+  },
+  {
+    key: 'sizeAutoCycleBuys', default: false, type: 'boolean',
+    card: 'sizeAutoManagement', input: 'toggle', editable: true, label: 'Auto-Adjust Max Cycle Buys',
+    hint: 'Adjust the per-cycle buy limit using past cycle activity',
+  },
+  {
+    key: 'sizeMinCycleBuys', default: 10, type: 'number', min: 5, max: 50,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Min Auto Cycle Buys',
+    hint: 'Lowest allowed setting for the per-cycle buy limit',
+  },
+  {
+    key: 'sizeMaxCycleBuys', default: 100, type: 'number', min: 20, max: 200,
+    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Max Auto Cycle Buys',
+    hint: 'Highest allowed setting for the per-cycle buy limit',
+  },
+
+  // Risk caps
+  {
+    key: 'depositedCapital', default: 0, type: 'number', min: 100, max: Number.MAX_VALUE, allowZero: true,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Deposited Capital',
+    hint: 'Your actual cash deposits (0 = auto-derive)',
+  },
+  {
+    key: 'maxAssetExposure', default: 0, type: 'number', min: 0.01, max: 10, allowZero: true,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Max {baseCurrency} Exposure',
+    hint: 'Max {baseCurrency} the engine can hold (0 = uncapped)',
+    errorLabel: 'Max Asset Exposure',
+  },
+  {
+    key: 'maxUsdcDeployed', default: 10000, type: 'number', min: MAX_USDC_DEPLOYED_MIN, max: Number.MAX_VALUE,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Max Deployed ({quoteCurrency})',
+    hint: 'Max {quoteCurrency} deployed across open positions and pending buys',
+    errorLabel: 'Max Deployed',
+  },
+  {
+    key: 'maxDrawdownPercent', default: 20, type: 'number', min: 0, max: 100, exclusiveMin: true,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Max Drawdown %',
+    hint: 'Pause new buys when fund equity (capital + realized + held coins at market) falls this % below its peak',
+  },
+  {
+    key: 'liquidityFactorCap', default: 2, type: 'number', min: 1, max: 10,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Liquidity Factor Cap',
+    hint: 'Max reactive size multiplier as price drops below average cost basis (orderbook depth is unavailable in this build)',
+  },
+  {
+    key: 'divergenceScalePct', default: 5, type: 'number', min: 0.5, max: 20,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Divergence Scale %',
+    hint: 'Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap (0.5–20)',
+  },
+  {
+    key: 'drawdownResetHours', default: 72, type: 'number', min: 0, max: 720,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Drawdown Reset (hrs)',
+    hint: 'Hours at drawdown cap before auto-resuming (0 = off)',
+  },
+  {
+    key: 'cycleResetHours', default: 72, type: 'number', min: 0, max: 720,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Cycle Reset (hrs)',
+    hint: 'Hours at cycle buys limit before auto-resetting (0 = off)',
+  },
+
+  // Order execution
+  {
+    key: 'entryOffsetBps', default: 10, type: 'number', min: 0, max: 1000,
+    card: 'orderExecution', input: 'number', editable: true, label: 'Entry Offset (bps)',
+    hint: 'Place limit buys this many bps below the current best bid',
+    preset: { order: 4, conservative: 25, moderate: 18, aggressive: 12, maximum: 5 },
+  },
+  {
+    key: 'entryOffsetUpBps', default: 5, type: 'number', min: 0, max: 1000,
+    card: 'orderExecution', input: 'number', editable: true, label: 'Entry Offset Up (bps)',
+    hint: 'Offset when momentum is UP (tighter to fill before rise)',
+    preset: { order: 5, conservative: 13, moderate: 9, aggressive: 6, maximum: 3 },
+  },
+  {
+    key: 'entryOffsetDownBps', default: 15, type: 'number', min: 0, max: 1000,
+    card: 'orderExecution', input: 'number', editable: true, label: 'Entry Offset Down (bps)',
+    hint: 'Offset when momentum is DOWN (deeper to catch the dip)',
+    preset: { order: 6, conservative: 38, moderate: 27, aggressive: 18, maximum: 8 },
+  },
+  {
+    key: 'entryMaxRetries', default: 3, type: 'number', min: 0, max: 20, integer: true,
+    card: 'orderExecution', input: 'number', editable: true, label: 'Entry Max Retries',
+    hint: 'Max entry retries after post-only rejections and immediate post-only cancellations',
+  },
+  {
+    key: 'orderStaleMs', default: 30000, type: 'number', min: 5000, max: 3600000,
+    card: 'orderExecution', input: 'duration', editable: true, label: 'Order Stale Floor',
+    hint: 'Min entry timeout; actual scales with offset²/ATR², capped at Max Interval',
+    errorLabel: 'Order Stale Floor (ms)',
+    preset: { order: 7, conservative: 300000, moderate: 180000, aggressive: 120000, maximum: 60000 },
+  },
+  {
+    key: 'maxOpenOrders', default: 100, type: 'number', min: 1, max: 1000, integer: true,
+    card: 'orderExecution', input: 'number', editable: true, label: 'Max Open Orders',
+    hint: 'Max total open orders (entries, ladder rungs, and take-profit sells)',
+  },
+  {
+    key: 'tpUpdateThresholdPct', default: 0.5, type: 'number', min: 0.01, max: 50,
+    card: 'orderExecution', input: 'number', editable: true, label: 'TP Update Threshold %',
+    hint: 'Min price change before updating TP order',
+  },
+  {
+    key: 'reconcileIntervalMs', default: 60000, type: 'number', min: 5000, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'orderExecution', input: 'duration', editable: true, label: 'Reconcile Interval',
+    hint: 'How often to sync local state with exchange',
+    errorLabel: 'Reconcile Interval (ms)',
+  },
+  {
+    key: 'fillDriftSweepMs', default: 1800000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS, integer: true, allowZero: true,
+    card: 'orderExecution', input: 'duration', editable: true, label: 'Fill Drift Sweep',
+    hint: 'How often to check exchange history for fills missing from the local ledger (0 = disabled; minimum 60s when enabled)',
+  },
+
+  // Safety and tail events
+  {
+    key: 'maxSpreadBps', default: 50, type: 'number', min: 1, max: 10000,
+    card: 'safetyTail', input: 'number', editable: true, label: 'Max Spread (bps)',
+    hint: 'Pause entries when bid-ask spread exceeds this',
+  },
+  {
+    key: 'spreadPauseMs', default: 300000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'safetyTail', input: 'duration', editable: true, label: 'Spread Pause',
+    hint: 'How long to pause after spread breach',
+    errorLabel: 'Spread Pause (ms)',
+  },
+  {
+    key: 'flashMoveMult', default: 3, type: 'number', min: 1, max: 20,
+    card: 'safetyTail', input: 'number', editable: true, label: 'Flash Move Mult',
+    hint: 'ATR multiplier for detecting sharp price moves in either direction',
+  },
+  {
+    key: 'flashCooldownMs', default: 600000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'safetyTail', input: 'duration', editable: true, label: 'Flash Cooldown',
+    hint: 'How long a flash move pauses additional buys in an active cycle. The first buy of a new cycle can still proceed.',
+    errorLabel: 'Flash Cooldown (ms)',
+  },
+  {
+    key: 'cancelEntriesOnFlash', default: true, type: 'boolean',
+    card: 'safetyTail', input: 'toggle', editable: true, label: 'Cancel Entries on Flash',
+    hint: 'Pull all pending entries during flash events',
+  },
+
+  // System health
+  {
+    key: 'staleDataMs', default: 30000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'systemHealth', input: 'duration', editable: true, label: 'Stale Data',
+    hint: 'Enter SAFE mode if no ticker data for this long',
+    errorLabel: 'Stale Data (ms)',
+  },
+  {
+    key: 'staleOrdersMs', default: 60000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'systemHealth', input: 'duration', editable: true, label: 'Stale Orders',
+    hint: 'Enter SAFE mode if no order updates arrive for this long while orders are open',
+    errorLabel: 'Stale Orders (ms)',
+  },
+  {
+    key: 'wsConnectGraceMs', default: 30000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'systemHealth', input: 'duration', editable: true, label: 'WebSocket Connect Grace',
+    hint: 'Initial connection window after startup before a missing WebSocket trips SAFE mode',
+  },
+  {
+    key: 'maxLatencyMs', default: 5000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'systemHealth', input: 'duration', editable: true, label: 'Max Latency',
+    hint: 'Enter SAFE mode if API latency exceeds this',
+    errorLabel: 'Max Latency (ms)',
+  },
+  {
+    key: 'safeRecoveryMs', default: 60000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'systemHealth', input: 'duration', editable: true, label: 'Safe Recovery',
+    hint: 'Time healthy before exiting SAFE mode',
+    errorLabel: 'Safe Recovery (ms)',
+  },
+  {
+    key: 'maxRestErrors', default: 5, type: 'number', min: 1, max: 100, integer: true,
+    card: 'systemHealth', input: 'number', editable: true, label: 'Max REST Errors',
+    hint: 'Enter SAFE mode when API errors exceed this count in a rolling 5-minute window',
+  },
+  {
+    key: 'maxRateLimits', default: 3, type: 'number', min: 1, max: 100, integer: true,
+    card: 'systemHealth', input: 'number', editable: true, label: 'Max Rate Limits',
+    hint: 'Enter SAFE mode when rate-limit responses exceed this count in a rolling 5-minute window',
+  },
+
+  // Historical depth settings remain valid on disk. Funds have no depth feed to act on them.
+  {
+    key: 'minDepthUsdc', default: 10000, type: 'number', min: 0, max: 10000000,
+    card: 'safetyTail', input: 'number', editable: false, label: 'Min Depth',
+  },
+  {
+    key: 'depthPauseMs', default: 300000, type: 'number', min: 1, max: MAX_TIMER_DELAY_MS, integer: true,
+    card: 'safetyTail', input: 'duration', editable: false, label: 'Depth Pause',
+  },
+]);
+
+/** @typedef {typeof REGIME_FIELDS[number]} RegimeField */
+/**
+ * @template F
+ * @typedef {F extends {enum: readonly (infer V)[]} ? V : F extends {type: 'number'} ? number : boolean} FieldValue
+ */
+/**
+ * @typedef {{ [F in RegimeField as F['key']]: FieldValue<F> }} RegimeDefaults
+ * @typedef {Extract<RegimeField, {optional: true}>['key']} OptionalKey
+ * @typedef {Omit<RegimeDefaults, OptionalKey> & Partial<Pick<RegimeDefaults, OptionalKey>>} RegimeStrategyConfig
+ */
+
+// Keep the public rule objects limited to the primitive validator's contract.
+const ruleKeys = ['type', 'min', 'max', 'integer', 'allowZero', 'exclusiveMin', 'enum'];
+
+/** @param {readonly RegimeFieldDefinition[]} fields */
+export function deriveRegimeSchema(fields) {
+  const defaults = Object.fromEntries(fields.map(field => [field.key, field.default]));
+  const rules = Object.fromEntries(fields.map(field => [
+    field.key,
+    Object.fromEntries(ruleKeys.filter(key => Object.hasOwn(field, key)).map(key => [key, field[key]])),
+  ]));
+  return { defaults, rules };
+}
+
+const schema = deriveRegimeSchema(REGIME_FIELDS);
+export const REGIME_DEFAULTS = /** @type {RegimeDefaults} */ (schema.defaults);
+export const REGIME_FIELD_RULES = schema.rules;
+
+export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
+  .sort((a, b) => a.preset.order - b.preset.order);

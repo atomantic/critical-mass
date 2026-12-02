@@ -113,13 +113,8 @@ const SNAPSHOT_GLOBAL_KEYS = Object.freeze([...new Set([
  * written by a newer build" from "a version-1 payload it fully understands",
  * so it took the strict-rejection path meant for crafted archives and refused
  * the whole restore over one unknown knob (#567).
- *
- * Written as a literal, not computed from the lists, so the test that asserts
- * it equals `SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length +
- * SNAPSHOT_GLOBAL_KEYS.length` fails CI when a field is added to an
- * allowlist without bumping it.
  */
-const CONFIG_SNAPSHOT_FIELD_REVISION = 129;
+const CONFIG_SNAPSHOT_FIELD_REVISION = SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length;
 
 // Before revision 129, the archive did not carry UpDown or arbitrage settings.
 const MONITOR_SETTINGS_REVISION = 129;

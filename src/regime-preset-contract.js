@@ -4,7 +4,7 @@
  * config-utils re-exports the existing public constants for compatibility.
  */
 
-const { MERGE_PROXIMITY_BOUNDS } = require('./config-schema');
+const { AGGRESSIVENESS_LEVELS, MERGE_PROXIMITY_BOUNDS, PRESET_FIELDS, REGIME_FIELD_RULES } = require('../shared/regime-fields.mjs');
 
 /**
  * Default aggressiveness preset definitions
@@ -20,79 +20,11 @@ const { MERGE_PROXIMITY_BOUNDS } = require('./config-schema');
  * far longer for price to plausibly reach it than a 5bps bid (empirically
  * ~1% vs ~40% fill within 2min at median BTC vol).
  */
-const DEFAULT_AGGRESSIVENESS_PRESETS = {
-  conservative: {
-    kFactor: 0.8,
-    minIntervalMs: 180000,
-    maxIntervalMs: 7200000,
-    entryOffsetBps: 25,
-    entryOffsetUpBps: 13,
-    entryOffsetDownBps: 38,
-    orderStaleMs: 300000,
-    cautionScale: 0.15,
-    trendScale: 0,
-    maxCycleBuys: 10,
-    mergeProximityScale: 0.5,
-  },
-  moderate: {
-    kFactor: 0.65,
-    minIntervalMs: 120000,
-    maxIntervalMs: 3600000,
-    entryOffsetBps: 18,
-    entryOffsetUpBps: 9,
-    entryOffsetDownBps: 27,
-    orderStaleMs: 180000,
-    cautionScale: 0.35,
-    trendScale: 0.1,
-    maxCycleBuys: 15,
-    mergeProximityScale: 1.0,
-  },
-  aggressive: {
-    kFactor: 0.5,
-    minIntervalMs: 90000,
-    maxIntervalMs: 2400000,
-    entryOffsetBps: 12,
-    entryOffsetUpBps: 6,
-    entryOffsetDownBps: 18,
-    orderStaleMs: 120000,
-    cautionScale: 0.6,
-    trendScale: 0.25,
-    maxCycleBuys: 25,
-    mergeProximityScale: 1.5,
-  },
-  maximum: {
-    kFactor: 0.3,
-    minIntervalMs: 60000,
-    maxIntervalMs: 1200000,
-    entryOffsetBps: 5,
-    entryOffsetUpBps: 3,
-    entryOffsetDownBps: 8,
-    orderStaleMs: 60000,
-    cautionScale: 1.0,
-    trendScale: 0.5,
-    maxCycleBuys: 50,
-    mergeProximityScale: 2.5,
-  },
-};
-
-// Canonical keys come from every declaration, never from the validation schema.
-const PRESET_KEYS = [...new Set(Object.values(DEFAULT_AGGRESSIVENESS_PRESETS).flatMap(Object.keys))];
-
-// Shared by preset saves and fund application. Use the stricter existing bounds
-// wherever the two paths previously disagreed.
-const PRESET_FIELD_RULES = {
-  kFactor: { type: 'number', min: 0.2, max: 0.8 },
-  minIntervalMs: { type: 'number', min: 30000, max: 3600000 },
-  maxIntervalMs: { type: 'number', min: 1000, max: 14400000 },
-  entryOffsetBps: { type: 'number', min: 0, max: 1000 },
-  entryOffsetUpBps: { type: 'number', min: 0, max: 1000 },
-  entryOffsetDownBps: { type: 'number', min: 0, max: 1000 },
-  orderStaleMs: { type: 'number', min: 5000, max: 3600000 },
-  cautionScale: { type: 'number', min: 0, max: 10 },
-  trendScale: { type: 'number', min: 0, max: 10 },
-  maxCycleBuys: { type: 'number', min: 3, max: 1000 },
-  mergeProximityScale: { type: 'number', min: MERGE_PROXIMITY_BOUNDS.min, max: MERGE_PROXIMITY_BOUNDS.max },
-};
+const DEFAULT_AGGRESSIVENESS_PRESETS = Object.fromEntries(AGGRESSIVENESS_LEVELS.map(level => [
+  level, Object.fromEntries(PRESET_FIELDS.map(field => [field.key, field.preset[level]])),
+]));
+const PRESET_KEYS = PRESET_FIELDS.map(field => field.key);
+const PRESET_FIELD_RULES = Object.fromEntries(PRESET_KEYS.map(key => [key, REGIME_FIELD_RULES[key]]));
 
 // Historical schema-only fields remain accepted for stored override compatibility;
 // they do not define canonical preset coverage or add new fund fields.

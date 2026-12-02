@@ -4,11 +4,10 @@
 /**
  * @typedef {import('./types').ExchangeConfig} ExchangeConfig
  * @typedef {import('./types').MultiExchangeConfig} MultiExchangeConfig
- * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
  */
 
-const DEFAULT_MAX_USDC_DEPLOYED = 10000;
-const MERGE_PROXIMITY_BOUNDS = { min: 0.25, max: 3.0, default: 1.0 };
+const { REGIME_DEFAULTS, MERGE_PROXIMITY_BOUNDS } = require('../shared/regime-fields.mjs');
+const DEFAULT_MAX_USDC_DEPLOYED = REGIME_DEFAULTS.maxUsdcDeployed;
 
 // Fund identifiers use uppercase on creation; lookups also accept lowercase.
 const STRICT_PAIR_RE = /^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/;
@@ -79,160 +78,6 @@ const DEFAULTS = {
   dryRun: true,
   dcaStrategy: 'fixed',
   fibBaseAmount: 10,
-};
-
-/**
- * Default regime strategy configuration
- * @type {RegimeStrategyConfig}
- */
-const REGIME_DEFAULTS = {
-  // Mode flags
-  enabled: false,
-  // Note: dryRun is read from exchange-level config, not regime config
-
-  // Aggressiveness preset (conservative, moderate, aggressive, maximum)
-  aggressiveness: 'moderate',
-
-  // Volatility Clock
-  atrPeriod: 14,
-  kFactor: 0.65,
-  minIntervalMs: 120000,
-  maxIntervalMs: 3600000,
-
-  // Regime Detection
-  momentumMult: 1.5,
-  volExpansionMult: 1.5,
-  volContractionMult: 1.2,
-  vwapPeriodHours: 4,
-  trendConfirmationPeriods: 5,
-
-  // Position Sizing
-  minOrderSizeUsdc: 5,  // Minimum order size in USDC (floor after all multipliers)
-  baseSizeUsdc: 50,
-  harvestScale: 1.0,
-  cautionScale: 0.5,
-  trendScale: 0.0,
-  maxCycleBuys: 15,
-  cycleResetHours: 72, // Auto-reset cycle buys counter after 72 hours (3 days) at max, 0 to disable
-  liquidityFactorCap: 2.0,
-  divergenceScalePct: 5,
-
-  // Take-Profit
-  tpMult: 1.0,
-  tpMinPercent: 2.0,
-  tpMaxPercent: 15.0,
-  tpUpdateThresholdPct: 0.5,
-  holdbackRatio: 0.5,
-
-  // Legacy satellite aliases (removed — use celestialEnabled / maxCelestialBodies)
-
-  // Celestial Hierarchy
-  celestialEnabled: true,             // Enable multi-tier position management
-  maxCelestialBodies: 10,             // Maximum concurrent celestial bodies (1-1000)
-  mergeProximityScale: MERGE_PROXIMITY_BOUNDS.default,  // Scale factor for merge proximity (range: see MERGE_PROXIMITY_BOUNDS)
-
-  // TP Auto-Management
-  tpAutoManaged: false,         // Opt-in flag for dynamic TP adjustment
-  tpEvaluationCycles: 5,        // Evaluate every N cycles
-  tpEvaluationMaxHours: 24,     // Or at least once per day
-  tpMinSampleSize: 10,          // Minimum cycles before adjusting
-  tpAbsoluteMin: 0.05,          // Floor for tpMinPercent
-  tpAbsoluteMax: 5.0,           // Ceiling for tpMaxPercent
-  tpMaxChangePercent: 25,       // Max % change per adjustment
-
-  // Size Auto-Management
-  sizeAutoManaged: false,       // Opt-in flag for dynamic position sizing
-  sizeEvaluationCycles: 5,      // Evaluate every N cycles
-  sizeEvaluationMaxHours: 24,   // Or at least once per day
-  sizeMinSampleSize: 5,         // Minimum cycles before adjusting
-  sizeAbsoluteMinBase: 10,      // Floor for baseSizeUsdc
-  sizeAbsoluteMaxBase: 500,     // Ceiling for baseSizeUsdc
-  sizeTargetUtilization: 0.90,  // Target 90% capital utilization
-  sizeMaxChangePercent: 25,     // Max % change per adjustment
-  sizeAutoCycleBuys: false,   // Also auto-adjust maxCycleBuys
-  sizeMinCycleBuys: 10,       // Min cycle buys if auto-adjusting
-  sizeMaxCycleBuys: 100,      // Max cycle buys if auto-adjusting
-
-  // Risk Caps
-  maxAssetExposure: 0,  // 0 = uncapped
-  depositedCapital: 0,  // Total user deposits (0 = auto-derive from maxUsdcDeployed - realizedPnL)
-  maxUsdcDeployed: DEFAULT_MAX_USDC_DEPLOYED,
-  maxDrawdownPercent: 20,
-  drawdownResetHours: 72, // Auto-reset peak after 72 hours (3 days) of drawdown pause
-
-  // Order Execution
-  entryOffsetBps: 10,
-  entryOffsetUpBps: 5, // Smaller offset when momentum is UP (get fills before price rises)
-  entryOffsetDownBps: 15, // Larger offset when momentum is DOWN (catch falling price)
-  entryMaxRetries: 3, // Max retries for post-only rejections in fast markets
-  orderStaleMs: 30000,
-
-  // System Health
-  staleDataMs: 30000,
-  staleOrdersMs: 60000,
-  maxRestErrors: 5,
-  maxRateLimits: 3,
-  maxLatencyMs: 5000,
-  safeRecoveryMs: 60000,
-  wsConnectGraceMs: 30000, // initial WS connect window before ws_disconnected trips SAFE
-
-  // Invariants
-  maxOpenOrders: 100,
-  reconcileIntervalMs: 60000,
-  // How often the engine re-checks the exchange for fills the local ledger
-  // never recorded. Detect-only (logs + surfaces on state; never auto-ingests).
-  // 0 disables the sweep.
-  fillDriftSweepMs: 1800000,
-
-  // Tail Events
-  maxSpreadBps: 50,
-  spreadPauseMs: 300000,
-  minDepthUsdc: 10000,
-  depthPauseMs: 300000,
-  flashMoveMult: 3.0,
-  flashCooldownMs: 600000,
-  cancelEntriesOnFlash: true,
-
-  // Macro Regime
-  macroEnabled: false,                 // Enable multi-timeframe macro regime overlay
-  macroUpdateIntervalMs: 300000,       // How often to fetch candles and re-score (5 min)
-  macroHysteresis: 5,                  // Score buffer to prevent mode chatter at boundaries
-  macroAccumulationThreshold: -15,     // Score below this → ACCUMULATION
-  macroDeclineThreshold: -50,          // Score below this → DECLINE
-  macroMarkupThreshold: 35,            // Score above this → MARKUP
-  macroAccumulationSizeMult: 1.3,      // Size multiplier in ACCUMULATION
-  macroAccumulationTpMult: 0.85,       // TP multiplier in ACCUMULATION (tighter)
-  macroAccumulationOffsetMult: 0.8,    // Offset multiplier in ACCUMULATION (tighter entries)
-  macroMarkupSizeMult: 0.7,           // Size multiplier in MARKUP
-  macroMarkupTpMult: 1.3,             // TP multiplier in MARKUP (wider)
-  macroMarkupOffsetMult: 1.2,         // Offset multiplier in MARKUP (wider entries)
-  macroDeclineSizeMult: 0.4,          // Size multiplier in DECLINE
-  macroDeclineTpMult: 0.7,            // TP multiplier in DECLINE (tighter)
-  macroDeclineOffsetMult: 1.5,        // Offset multiplier in DECLINE (wider entries)
-
-  // Long-Term Bias / Auto-Aggressiveness (Phase 1: observe-only)
-  // See docs/auto-aggressiveness.md. Phase 1 is purely advisory —
-  // the depression score is computed and displayed but does not affect sizing.
-  longTermBiasEnabled: true,           // Compute and expose depression score on macro state
-  longTermLookbackDays: 365,           // History depth for percentile/drawdown/z-score
-  longTermUpdateIntervalMs: 3600000,   // Refresh cadence for long-term candle store (1h)
-  aggressivenessSuggestionHours: 6,   // Stable divergence before an advisory (hours)
-  autoAggressivenessEnabled: false,    // Phase 3: modulate reactive entries and ladder rungs from the score
-  autoAggressivenessMinMult: 0.5,      // Size multiplier at depression score 0 (initial narrow range)
-  autoAggressivenessMaxMult: 1.5,      // Size multiplier at depression score 1, before the capital governor
-  autoAggressivenessGovernorStart: 0.4, // Deployed fraction of maxUsdcDeployed where the boost starts fading
-  autoAggressivenessGovernorEnd: 0.9,  // Deployed fraction at which the boost is fully removed
-
-  // Entry Mode
-  entryMode: 'reactive',              // 'reactive' | 'ladder'
-
-  // Ladder Parameters (only when entryMode: 'ladder')
-  ladderMaxAthDropPct: 80,            // Bottom of ladder = ATH × (1 - this/100). 80 = lowest bid at 20% of ATH
-  ladderSpacingMode: 'sqrt',          // 'linear' | 'sqrt' | 'exponential'
-  ladderSizeMode: 'fibonacci',        // 'flat' | 'linear' | 'sqrt' | 'fibonacci'
-  ladderAutoSwitch: false,            // Auto-switch based on volatility
-  ladderAutoSwitchVolMult: 2.0,       // Vol expansion threshold
-  ladderMinSpacingPct: 0.5,           // Min % between rungs
 };
 
 /** Global default configuration. */

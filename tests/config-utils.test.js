@@ -334,6 +334,29 @@ describe('validateRegimeConfig', () => {
     assert.equal(REGIME_DEFAULTS.maxUsdcDeployed, DEFAULT_MAX_USDC_DEPLOYED);
   });
 
+  it('preserves every declared field through a fund config update without silently shadowing a duplicate', () => {
+    const { REGIME_FIELDS } = require('../shared/regime-fields.mjs');
+    const { validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+    assert.equal(REGIME_FIELDS.length, Object.keys(REGIME_DEFAULTS).length);
+    assert.deepStrictEqual(validateAndSanitizeRegimeConfig(REGIME_DEFAULTS), {
+      valid: true, value: REGIME_DEFAULTS, errors: [], droppedKeys: [],
+    });
+  });
+
+  it('derives the default and validation bounds for a newly declared setting', () => {
+    const { REGIME_FIELDS, deriveRegimeSchema } = require('../shared/regime-fields.mjs');
+    const field = {
+      key: 'testSpreadLimit', default: 5, type: 'number', min: 1, max: 10,
+      editable: true, card: 'safetyTail', label: 'Spread limit', input: 'number',
+    };
+    const { defaults, rules } = deriveRegimeSchema([...REGIME_FIELDS, field]);
+    assert.equal(defaults.testSpreadLimit, 5);
+    assert.deepStrictEqual(validateConfigUpdate(rules, { testSpreadLimit: 10 }), {
+      value: { testSpreadLimit: 10 }, errors: [],
+    });
+    assert.deepStrictEqual(validateConfigUpdate(rules, { testSpreadLimit: 11 }).errors, ['testSpreadLimit: must be <= 10']);
+  });
+
   it('re-exports the preset contract and accepts all complete defaults', () => {
     const contract = require('../src/regime-preset-contract');
     assert.equal(DEFAULT_AGGRESSIVENESS_PRESETS, contract.DEFAULT_AGGRESSIVENESS_PRESETS);
