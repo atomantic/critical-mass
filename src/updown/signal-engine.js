@@ -21,7 +21,7 @@ const { calculateATR, calculateVWAP, calculateEMA, calculateMomentumAcceleration
 const { detectDivergence, detectMACDDivergence } = require('./divergence');
 const { calculatePivotPoints, computePivotDampening } = require('./pivot-points');
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
-const { createStabilityState, stabilizeSignal } = require('./signal-stability');
+const { createStabilityState, stabilizeSignal, dynamicThresholdsFor } = require('./signal-stability');
 const { resolveActionLabel, isBuyType } = require('./signal-actions');
 const { createFlushSetupTracker } = require('./flush-setup');
 
@@ -145,19 +145,15 @@ const scoreMACD = (macd, previousHistogram, trendBias = 'neutral') => {
 const scoreBollinger = (percentB, trendBias = 'neutral') => {
   if (percentB == null) return 0;
   if (trendBias === 'bullish') {
-    // Band-walking above upper band is normal in uptrends
-    if (percentB > 1) return 0;
-    if (percentB > 0.8) return 0;
     if (percentB < 0) return 80;
     if (percentB < 0.2) return 50;
+    // Band-walking near or above the upper band is normal in uptrends.
     return 0;
   }
   if (trendBias === 'bearish') {
-    // Band-walking below lower band is normal in downtrends
-    if (percentB < 0) return 0;
-    if (percentB < 0.2) return 0;
     if (percentB > 1) return -80;
     if (percentB > 0.8) return -50;
+    // Band-walking near or below the lower band is normal in downtrends.
     return 0;
   }
   // neutral: original mean-reversion logic
@@ -196,21 +192,7 @@ const scoreVWAP = (price, vwap, atr, trendBias = 'neutral') => {
   return Math.round(-35 * distance);
 };
 
-/**
- * Score momentum (-100 to +100) — legacy, kept for reference
- * @param {{magnitude: number, direction: string}} momentum
- * @param {number|null} rsi - RSI value for context (oversold condition); null when insufficient data
- * @returns {number}
- */
-const scoreMomentum = (momentum, rsi) => {
-  if (!momentum || momentum.magnitude === 0) return 0;
-  if (momentum.direction === 'up' && rsi != null && rsi < 35) return 60;
-  if (momentum.direction === 'up') return 30;
-  if (momentum.direction === 'down') return -60;
-  return 0;
-};
-
-// --- Feature 4: Momentum Acceleration scoring (replaces scoreMomentum) ---
+// --- Feature 4: Momentum Acceleration scoring ---
 
 /**
  * Score momentum acceleration (-100 to +100)
@@ -294,13 +276,13 @@ const scoreWilliamsR = (wr, trendBias = 'neutral') => {
   if (trendBias === 'bullish') {
     if (wr < -80) return 80;   // oversold in uptrend = buy opportunity
     if (wr < -70) return 40;
-    if (wr > -20) return 0;    // overbought in uptrend = normal
+    // Overbought readings are normal in uptrends.
     return 0;
   }
   if (trendBias === 'bearish') {
     if (wr > -20) return -80;  // overbought in downtrend = sell
     if (wr > -30) return -40;
-    if (wr < -80) return 0;    // oversold in downtrend = normal
+    // Oversold readings are normal in downtrends.
     return 0;
   }
   // neutral: standard mean-reversion
@@ -323,13 +305,13 @@ const scoreCCI = (cci, trendBias = 'neutral') => {
   if (trendBias === 'bullish') {
     if (cci < -200) return 80;  // extreme oversold in uptrend = buy
     if (cci < -100) return 50;
-    if (cci > 200) return 0;    // extreme overbought in uptrend = normal
+    // Extreme overbought readings are normal in uptrends.
     return 0;
   }
   if (trendBias === 'bearish') {
     if (cci > 200) return -80;  // extreme overbought in downtrend = sell
     if (cci > 100) return -50;
-    if (cci < -200) return 0;   // extreme oversold in downtrend = normal
+    // Extreme oversold readings are normal in downtrends.
     return 0;
   }
   // neutral: standard mean-reversion with gentle mid-range gradient
@@ -436,12 +418,7 @@ const computeDailySMAContext = (candles1d) => {
 
   /** @type {DailySMAContext['trend']} */
   let trend = 'neutral';
-  if (has200) {
-    if (price > sma200 && sma50 > sma100) trend = 'bullish';
-    else if (price < sma200 && sma50 < sma100) trend = 'bearish';
-    else if (sma50 > sma100) trend = 'bullish';
-    else if (sma50 < sma100) trend = 'bearish';
-  } else if (has100) {
+  if (has200 || has100) {
     if (sma50 > sma100) trend = 'bullish';
     else if (sma50 < sma100) trend = 'bearish';
   }
@@ -513,20 +490,7 @@ const computeVolatilityContext = (candles5m) => {
  * @returns {'STRONG_BUY' | 'BUY' | 'NEUTRAL' | 'SELL' | 'STRONG_SELL'}
  */
 const scoreToSignalDynamic = (score, atrRatio) => {
-  let neutralThreshold = 15;
-  let strongThreshold = 30;
-
-  if (atrRatio < 0.7) {
-    // Low vol: widen zones via linear interpolation
-    const t = Math.max(0, (0.7 - atrRatio) / 0.7);
-    neutralThreshold = 15 + t * 7; // up to 22
-    strongThreshold = 30 + t * 8;  // up to 38
-  } else if (atrRatio > 1.5) {
-    // High vol: tighten zones via linear interpolation
-    const t = Math.min(1, (atrRatio - 1.5) / 1.5);
-    neutralThreshold = 15 - t * 3; // down to 12
-    strongThreshold = 30 - t * 5;  // down to 25
-  }
+  const { neutralThreshold, strongThreshold } = dynamicThresholdsFor(atrRatio);
 
   if (score > strongThreshold) return 'STRONG_BUY';
   if (score > neutralThreshold) return 'BUY';
@@ -1042,7 +1006,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     let todMultiplier = 1.0;
     const hourData = scorecardMetrics?.byHour?.[utcHour];
     if (hourData?.accuracy != null && hourData.total >= 10) {
-      // Multiplier = 1.0 + (accuracy - 50) / 100, clamped to [0.80, 1.20]
+      // Multiplier = 1.0 + (accuracy - 50) / 100, clamped to [0.90, 1.10]
       todMultiplier = Math.max(0.90, Math.min(1.10, 1.0 + (hourData.accuracy - 50) / 100));
     }
     compositeScore *= todMultiplier;
@@ -1057,7 +1021,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     const rawPublished = resolveNoTradeZoneType(gatedType, noTradeZone, heldPosition);
     const roundedScore = Math.round(compositeScore * 100) / 100;
     const stabilized = stabilizeSignal(
-      { rawType: rawPublished, score: roundedScore, now, heldPosition },
+      { rawType: rawPublished, score: roundedScore, now },
       stabilityState,
     );
     stabilityState = stabilized.state;
