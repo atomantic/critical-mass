@@ -15,7 +15,7 @@
 
 ## Verification & Development Commands
 Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapper (never bare `node --test`, which lacks data-dir isolation and preloads):
-- `npm test` — full backend suite (disposable temp `CRITICAL_MASS_DATA_DIR`, quiet-console & skip-fsync preloads)
+- `npm test` — full backend suite (disposable temp `CRITICAL_MASS_DATA_DIR`, quiet-console & skip-fsync preloads); prints failures and a count summary only. Use `npm test -- --test-reporter=spec` for full output.
 - `npm test -- tests/<file>.test.js` — run one test file (supports `--test-name-pattern="..."`)
 - `npm run test:changed` — run tests related to branch changes
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`)
