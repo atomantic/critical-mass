@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { apps, PORTS } = require('../ecosystem.config.cjs');
+const exchanges = require('../src/exchanges');
 const { SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
 const { FILL_DRAIN_MS } = require('../src/engine-locks');
 const {
@@ -36,7 +37,7 @@ describe('PM2 kill_timeout ordering', () => {
   const longRunning = apps.filter((a) => a.name !== 'critical-mass-ui');
 
   it('covers the gateway and every engine', () => {
-    assert.ok(longRunning.length >= 4);
+    assert.deepEqual(longRunning.map(app => app.name), ['critical-mass', ...exchanges.map(({ pm2Name }) => pm2Name)]);
   });
 
   it('docker stop_grace_period covers the ordered gateway-then-engine stop', () => {
@@ -47,7 +48,7 @@ describe('PM2 kill_timeout ordering', () => {
 
   it('entrypoint runs pm2-runtime as a child and stops the stack in order on SIGTERM', () => {
     const entrypoint = read('docker-entrypoint.sh');
-    assert.doesNotMatch(entrypoint, /^exec pm2-runtime/m);
+    assert.doesNotMatch(entrypoint, /^.*\bexec pm2-runtime/m);
     assert.match(entrypoint, /trap stop_stack TERM INT/);
     assert.match(entrypoint, /node \/app\/scripts\/pm2-stack\.js stop/);
     assert.ok(entrypoint.indexOf('pm2-stack.js stop') < entrypoint.indexOf('kill -TERM "$PM2_PID"'));

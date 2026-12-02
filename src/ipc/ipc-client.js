@@ -32,7 +32,7 @@ const ipcClientLogger = (name) => createContextLogger({ module: 'ipc-client', pe
 
 /**
  * Create an IPC client for the gateway
- * @param {string} url - WebSocket URL (e.g. 'ws://127.0.0.1:5573')
+ * @param {string} url - WebSocket URL for the exchange engine
  * @param {string} name - Human-readable name for logs (e.g. 'coinbase')
  * @param {Object} [options]
  * @param {((msg: Object) => void)} [options.onEvent] - Callback for incoming events

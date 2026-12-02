@@ -18,7 +18,7 @@ const fixtureEnv = [
 function fixture(t, contents = fixtureEnv) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-env-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['src/runtime-env.js', 'ecosystem.config.cjs', 'server.js', 'index.js', 'scripts/dev.js', 'scripts/lib/process-group.js']) {
+  for (const file of ['src/runtime-env.js', 'src/exchanges.js', 'ecosystem.config.cjs', 'server.js', 'index.js', 'scripts/dev.js', 'scripts/lib/process-group.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
@@ -92,6 +92,35 @@ test('the PM2 ecosystem registers the Vite server only when explicitly enabled',
   const productionNames = JSON.parse(production.stdout);
   assert.equal(productionNames.length, 4);
   assert.deepEqual(JSON.parse(development.stdout), [...productionNames, 'critical-mass-ui']);
+});
+
+test('PM2 app declarations match the pre-registry snapshot with the shared engine entry point', t => {
+  const root = fixture(t, null);
+  const snapshot = require('./fixtures/pm2-apps-before-topology.json');
+  for (const app of snapshot) {
+    app.cwd = app.cwd.replace('<repo>', root);
+    app.script = app.script.replace('<repo>', root);
+  }
+  for (const [name, portEnv] of [['gemini', 'GEMINI_IPC_PORT'], ['cryptocom', 'CRYPTOCOM_IPC_PORT']]) {
+    const app = snapshot.find(app => app.name === `critical-mass-${name}`);
+    app.script = 'engines/exchange-engine.js';
+    for (const env of [app.env, app.env_production]) {
+      env.EXCHANGE_NAME = name;
+      env.EXCHANGE_IPC_PORT = env[portEnv];
+      delete env[portEnv];
+    }
+  }
+
+  const result = run(root, `
+    const assert = require('node:assert/strict');
+    const { apps } = require(process.env.FIXTURE_ROOT + '/ecosystem.config.cjs');
+    assert.deepEqual(apps, ${JSON.stringify(snapshot)});
+  `, {
+    CRITICAL_MASS_DEV_UI: '1',
+    OPERATOR_BOOTSTRAP_SECRET: 'fixture-secret',
+    OPERATOR_BOOTSTRAP_SECRET_FILE: 'fixture-secret-file',
+  });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('development children inherit root settings before their environments are built', t => {

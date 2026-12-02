@@ -9,13 +9,15 @@
  * - IPC WebSocket server for communication with the gateway
  *
  * Set EXCHANGE_NAME env var to select which exchange this process manages.
- * Thin wrappers (gemini-engine.js, cryptocom-engine.js) set env and require this file.
+ * PM2 sets EXCHANGE_NAME and EXCHANGE_IPC_PORT for each engine process.
  * The `regime:*` IPC request handlers live in src/ipc/regime-ipc-handlers.js.
  *
  * The gateway (server.js) connects as an IPC client and forwards:
  * - Realtime bus events from the engine (regime:status, trade:event, etc.)
  * - Regime control commands from the admin UI (start/stop/pause/resume/etc.)
  */
+
+require('../src/runtime-env').loadRuntimeEnv();
 
 const path = require('path');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
@@ -83,12 +85,7 @@ const engineLogger = (exchange, pair) => createContextLogger({
 // ============ Configuration ============
 
 const EXCHANGE_NAME = process.env.EXCHANGE_NAME || 'coinbase';
-// EXCHANGE_IPC_PORT is set by the thin per-exchange wrappers (gemini-engine.js,
-// cryptocom-engine.js) before they require this file; falling back to
-// resolveIpcPort(EXCHANGE_NAME) covers running this file directly (e.g. `node
-// engines/exchange-engine.js` with no wrapper), using the ecosystem.config.cjs
-// PORTS default for whichever exchange is configured instead of a literal that
-// could collide with the gateway (5570) or the Vite dev server (5571) — issue #690.
+// Standalone runs may set the exchange-specific port or use the registered default.
 const IPC_PORT = parseInt(process.env.EXCHANGE_IPC_PORT, 10) || resolveIpcPort(EXCHANGE_NAME);
 const ENGINE_NAME = `cm-${EXCHANGE_NAME}`;
 

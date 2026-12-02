@@ -3,10 +3,11 @@
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { createServer } = require('node:net');
+const exchanges = require('../src/exchanges');
 
 const ROOT = path.resolve(__dirname, '..');
 const GATEWAY = 'critical-mass';
-const ENGINES = ['critical-mass-coinbase', 'critical-mass-gemini', 'critical-mass-cryptocom'];
+const ENGINES = exchanges.map(({ pm2Name }) => pm2Name);
 const UI = 'critical-mass-ui';
 const PRODUCTION_NAMES = [GATEWAY, ...ENGINES];
 const NAMES = [...PRODUCTION_NAMES, UI];

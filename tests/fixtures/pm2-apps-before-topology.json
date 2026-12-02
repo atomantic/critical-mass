@@ -1,0 +1,143 @@
+[
+  {
+    "name": "critical-mass",
+    "script": "server.js",
+    "cwd": "<repo>",
+    "interpreter": "node",
+    "env": {
+      "NODE_ENV": "production",
+      "PORT": 5570,
+      "COINBASE_IPC_PORT": 5572,
+      "GEMINI_IPC_PORT": 5573,
+      "CRYPTOCOM_IPC_PORT": 5574,
+      "OPERATOR_BOOTSTRAP_SECRET": "fixture-secret",
+      "OPERATOR_BOOTSTRAP_SECRET_FILE": "fixture-secret-file",
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    },
+    "watch": false,
+    "autorestart": true,
+    "max_restarts": 10,
+    "min_uptime": "10s",
+    "restart_delay": 5000,
+    "kill_timeout": 35000,
+    "max_memory_restart": "4G",
+    "out_file": "./logs/critical-mass-out.log",
+    "error_file": "./logs/critical-mass-error.log",
+    "log_date_format": "YYYY-MM-DD HH:mm:ss",
+    "merge_logs": true,
+    "env_production": {
+      "NODE_ENV": "production",
+      "PORT": 5570,
+      "COINBASE_IPC_PORT": 5572,
+      "GEMINI_IPC_PORT": 5573,
+      "CRYPTOCOM_IPC_PORT": 5574,
+      "OPERATOR_BOOTSTRAP_SECRET": "fixture-secret",
+      "OPERATOR_BOOTSTRAP_SECRET_FILE": "fixture-secret-file",
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    }
+  },
+  {
+    "name": "critical-mass-coinbase",
+    "script": "engines/exchange-engine.js",
+    "cwd": "<repo>",
+    "interpreter": "node",
+    "env": {
+      "NODE_ENV": "production",
+      "EXCHANGE_NAME": "coinbase",
+      "EXCHANGE_IPC_PORT": 5572,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    },
+    "watch": false,
+    "autorestart": true,
+    "max_restarts": 10,
+    "min_uptime": "10s",
+    "restart_delay": 5000,
+    "kill_timeout": 25000,
+    "max_memory_restart": "4G",
+    "out_file": "./logs/critical-mass-coinbase-out.log",
+    "error_file": "./logs/critical-mass-coinbase-error.log",
+    "log_date_format": "YYYY-MM-DD HH:mm:ss",
+    "merge_logs": true,
+    "env_production": {
+      "NODE_ENV": "production",
+      "EXCHANGE_NAME": "coinbase",
+      "EXCHANGE_IPC_PORT": 5572,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    }
+  },
+  {
+    "name": "critical-mass-gemini",
+    "script": "engines/gemini-engine.js",
+    "cwd": "<repo>",
+    "interpreter": "node",
+    "env": {
+      "NODE_ENV": "production",
+      "GEMINI_IPC_PORT": 5573,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    },
+    "watch": false,
+    "autorestart": true,
+    "max_restarts": 10,
+    "min_uptime": "10s",
+    "restart_delay": 5000,
+    "kill_timeout": 25000,
+    "max_memory_restart": "4G",
+    "out_file": "./logs/critical-mass-gemini-out.log",
+    "error_file": "./logs/critical-mass-gemini-error.log",
+    "log_date_format": "YYYY-MM-DD HH:mm:ss",
+    "merge_logs": true,
+    "env_production": {
+      "NODE_ENV": "production",
+      "GEMINI_IPC_PORT": 5573,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    }
+  },
+  {
+    "name": "critical-mass-cryptocom",
+    "script": "engines/cryptocom-engine.js",
+    "cwd": "<repo>",
+    "interpreter": "node",
+    "env": {
+      "NODE_ENV": "production",
+      "CRYPTOCOM_IPC_PORT": 5574,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    },
+    "watch": false,
+    "autorestart": true,
+    "max_restarts": 10,
+    "min_uptime": "10s",
+    "restart_delay": 5000,
+    "kill_timeout": 25000,
+    "max_memory_restart": "4G",
+    "out_file": "./logs/critical-mass-cryptocom-out.log",
+    "error_file": "./logs/critical-mass-cryptocom-error.log",
+    "log_date_format": "YYYY-MM-DD HH:mm:ss",
+    "merge_logs": true,
+    "env_production": {
+      "NODE_ENV": "production",
+      "CRYPTOCOM_IPC_PORT": 5574,
+      "NODE_OPTIONS": "--dns-result-order=ipv4first"
+    }
+  },
+  {
+    "name": "critical-mass-ui",
+    "script": "<repo>/admin/node_modules/vite/bin/vite.js",
+    "cwd": "<repo>/admin",
+    "interpreter": "node",
+    "args": [
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "5571"
+    ],
+    "env": {
+      "NODE_ENV": "development",
+      "VITE_PORT": 5571,
+      "VITE_API_PORT": 5570
+    },
+    "watch": false,
+    "autorestart": true,
+    "max_restarts": 5,
+    "min_uptime": "10s"
+  }
+]

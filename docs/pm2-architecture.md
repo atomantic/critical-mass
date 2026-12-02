@@ -125,11 +125,15 @@ the new source. Nothing in the feed reaches an engine or an order.
 
 ## Engine Processes (`engines/`)
 
-| Engine | File | Env | IPC Port | Notes |
-|---|---|---|---|---|
-| Coinbase | `exchange-engine.js` | `EXCHANGE_NAME=coinbase` (default) | 5572 | Regime engine, market data, chart buffer |
-| Gemini | `gemini-engine.js` | `EXCHANGE_NAME=gemini` | 5573 | Thin wrapper around exchange-engine |
-| Crypto.com | `cryptocom-engine.js` | `EXCHANGE_NAME=cryptocom` | 5574 | Thin wrapper around exchange-engine |
+All three PM2 processes run `engines/exchange-engine.js` with
+`EXCHANGE_NAME` and `EXCHANGE_IPC_PORT` set from `src/exchanges.js`.
+Each runs the regime engine, market data service, and chart buffer.
+
+| Exchange | PM2 process | Exchange setting | IPC port |
+|---|---|---|---|
+| Coinbase | `critical-mass-coinbase` | `coinbase` (standalone default) | 5572 |
+| Gemini | `critical-mass-gemini` | `gemini` | 5573 |
+| Crypto.com | `critical-mass-cryptocom` | `cryptocom` | 5574 |
 
 ## Restore recovery at startup
 
@@ -177,12 +181,12 @@ Fund health and the selected exchange summary retain `startup` (`state`, `error`
 
 ## PM2 Config
 
-Production selects `critical-mass` (gateway), `critical-mass-coinbase`, `critical-mass-gemini` and `critical-mass-cryptocom` from `ecosystem.config.cjs`. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
+Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/exchanges.js`. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
 
 Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
 Start/restart recreates the stack to refresh environment settings, submits engine
-starts before the gateway, and saves only when all four report online. This
+starts before the gateway, and saves only when the gateway and every engine report online. This
 PM2 status check confirms process startup. Check funds and migrations on the
 dashboard after running `npm run upgrade` for native installs. See
 [Routine upgrade](../UPGRADE.md#routine-upgrade). Stop failures abort the

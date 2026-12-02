@@ -34,6 +34,10 @@ chmod 777 "$TMP_ROOT/data" "$TMP_ROOT/logs"
 # Stub pm2-runtime: stays alive until SIGTERM, then logs and exits 0.
 cat > "$TMP_ROOT/bin/pm2-runtime" <<'STUB'
 #!/bin/sh
+if [ "$*" != 'start ecosystem.config.cjs --env production' ] || [ "${CRITICAL_MASS_DEV_UI:-}" = 1 ]; then
+  echo "pm2-runtime expected the production ecosystem without a process filter" >&2
+  exit 1
+fi
 trap 'echo "pm2-runtime received SIGTERM"; exit 0' TERM INT
 echo "pm2-runtime started"
 while :; do sleep 1 & wait $!; done
@@ -57,6 +61,7 @@ docker run -d --name "$CONTAINER" --network none --user 1000:1000 \
   --mount "type=bind,source=$TMP_ROOT/scripts,target=/app/scripts,readonly" \
   --mount "type=bind,source=$TMP_ROOT/data,target=/app/data" \
   --mount "type=bind,source=$TMP_ROOT/logs,target=/app/logs" \
+  -e CRITICAL_MASS_DEV_UI=1 \
   -e PATH=/tmp/critical-mass-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   --entrypoint /bin/sh "$NODE_IMAGE" /docker-entrypoint.sh >/dev/null
 

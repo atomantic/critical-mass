@@ -74,7 +74,7 @@ async function run(action = 'start', scenario = '', initial = names) {
 async function runReal(t, command = 'start', scenario = '', initial = names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm2-stack-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js']) {
+  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
@@ -119,8 +119,10 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
     try {
       await Promise.all(fixtures.map(server => once(server, 'listening')));
       const replacements = Object.fromEntries(Object.values(PORTS).map((port, i) => [port, fixtures[i].address().port]));
-      const ecosystem = path.join(root, 'ecosystem.config.cjs');
-      fs.writeFileSync(ecosystem, fs.readFileSync(ecosystem, 'utf8').replace(/\b557[0-4]\b/g, port => replacements[port]));
+      for (const file of ['ecosystem.config.cjs', 'src/exchanges.js']) {
+        const fixture = path.join(root, file);
+        fs.writeFileSync(fixture, fs.readFileSync(fixture, 'utf8').replace(/\b557[0-4]\b/g, port => replacements[port]));
+      }
     } finally {
       await Promise.all(fixtures.map(server => new Promise(resolve => server.close(resolve))));
     }
