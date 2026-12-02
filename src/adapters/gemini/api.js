@@ -7,7 +7,10 @@ const {
   createBaseAdapter, createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime,
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
 } = require('../base-adapter');
-const { prepareLimitOrder, toOrderFill, toReconciliationFill, takeReconciliationTradeId } = require('../normalize');
+const {
+  parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
+  takeReconciliationTradeId,
+} = require('../normalize');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
@@ -556,9 +559,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
   adapter.placeLimitBuy = (productId, baseAmount, price, options = {}) =>
     placeLimitOrder('buy', productId, baseAmount, price, options);
 
-  /** @param {any} result @returns {OrderDetails} */
-  const normalizeOrderDetail = (result) => {
-    const executedAmount = parseFloat(result.executed_amount || 0);
+  /** @param {any} result @param {number} [executedAmount] @returns {OrderDetails} */
+  const normalizeOrderDetail = (result, executedAmount = parseFloat(result.executed_amount || 0)) => {
     const originalAmount = parseFloat(result.original_amount || 0);
     const avgPrice = parseFloat(result.avg_execution_price || 0);
 
@@ -643,11 +645,13 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       throw new Error(`Gemini order lookup for client_order_id ${clientOrderId} returned no order id — outcome still unresolved`);
     }
 
-    if (result.executed_amount == null || String(result.executed_amount).trim() === ''
-      || !Number.isFinite(Number(result.executed_amount)) || Number(result.executed_amount) < 0) {
+    let executedAmount;
+    try {
+      executedAmount = parseStrictNonNegativeDecimal(result.executed_amount);
+    } catch {
       throw new Error('Gemini client order lookup returned no valid fill amount — outcome still unresolved');
     }
-    return normalizeOrderDetail(result);
+    return normalizeOrderDetail(result, executedAmount);
   };
 
   /**
