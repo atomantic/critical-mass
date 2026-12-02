@@ -1,0 +1,1 @@
+- All three exchanges now report a common order status. Recovery retains orders with unknown statuses, recognizes rejected and expired orders, and keeps tracking executed quantities when a cancellation leaves a partial fill to book.

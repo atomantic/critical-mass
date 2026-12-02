@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { ORDER_STATUS, normalizeOrderStatus, isOpenStatus, isTerminalStatus } = require('../src/order-status');
 const { useVirtualClock } = require('./virtual-clock');
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
@@ -274,4 +275,79 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     assert.ok(fills.length > 1);
     assert.ok(fills.every(fill => fill.fee === 0.25));
   });
+});
+
+describe('adapter order status contract', () => {
+  it('normalizes only known order states and keeps unknown states nonterminal', () => {
+    for (const status of Object.values(ORDER_STATUS)) {
+      assert.equal(normalizeOrderStatus(status.toLowerCase()), status);
+    }
+    assert.equal(normalizeOrderStatus('canceled'), ORDER_STATUS.CANCELLED);
+    for (const raw of [undefined, null, 'FUTURE_STATUS', {}, 1]) {
+      const status = normalizeOrderStatus(raw);
+      assert.equal(status, ORDER_STATUS.UNKNOWN);
+      assert.equal(isOpenStatus({ status }), false);
+      assert.equal(isTerminalStatus({ status, completionPercentage: 100 }), false);
+    }
+  });
+
+  const fixtures = {
+    coinbase: {
+      order: { order_id: 'matched', client_order_id: 'client-id', filled_size: '0.25', status: 'canceled' },
+      detail: row => ({ order: row }), lookup: row => ({ orders: [row], has_next: false }),
+      listing: row => ({ orders: [row], has_next: false }),
+      placement: { success: true, success_response: { order_id: 'matched' } }, placedStatus: 'UNKNOWN',
+    },
+    gemini: {
+      order: { order_id: 'matched', client_order_id: 'client-id', symbol: 'ethusd', executed_amount: '0.25',
+        original_amount: '1', is_live: false, is_cancelled: true },
+      detail: row => row, lookup: row => [row], listing: row => [row],
+      placement: { order_id: 'matched', is_cancelled: true, executed_amount: '0.25' }, placedStatus: 'CANCELLED',
+    },
+    cryptocom: {
+      order: { order_id: 'matched', client_oid: 'client-id', cumulative_quantity: '0.25', status: 'CANCELED' },
+      detail: row => ({ code: 0, result: { order_info: row } }), lookup: row => ({ code: 0, result: { order_info: row } }),
+      listing: row => ({ code: 0, result: { data: [row] } }),
+      placement: { code: 0, result: { order_id: 'matched' } }, placedStatus: 'UNKNOWN',
+    },
+  };
+
+  for (const { name, pair, create } of cases) {
+    it(`${name} returns canonical statuses for detail, lookup, listing and every placement`, async (t) => {
+      const clock = useVirtualClock(t);
+      const fixture = fixtures[name];
+      let payload;
+      global.fetch = async () => jsonResponse(payload);
+      const adapter = create(writeKeys(name));
+      adapter.getProductDetails = async () => ({
+        baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001', price: 100,
+      });
+      payload = fixture.detail(fixture.order);
+      const detail = await clock.run(adapter.getOrder('matched'));
+      payload = fixture.lookup(fixture.order);
+      const lookup = await clock.run(adapter.findOrderByClientOrderId('client-id', pair));
+      payload = fixture.listing(fixture.order);
+      const [listed] = await clock.run(adapter.getOpenOrders(pair));
+      for (const row of [detail, lookup, listed]) {
+        assert.equal(row.status, ORDER_STATUS.CANCELLED);
+        assert.equal(row.filledSize, 0.25);
+      }
+      payload = fixture.placement;
+      const placements = [
+        () => adapter.placeMarketBuy(pair, 100),
+        () => adapter.placeLimitBuy(pair, 1, 100),
+        () => adapter.placeLimitSell(pair, 1, 100),
+      ];
+      if (name === 'coinbase') placements.push(
+        () => adapter.placeStopLimitSell(pair, 1, 100, 99),
+        () => adapter.placeMarketSell(pair, 1),
+      );
+      for (const place of placements) {
+        const placed = await clock.run(place());
+        assert.equal(placed.success, true);
+        assert.ok(Object.values(ORDER_STATUS).includes(placed.status));
+        assert.equal(placed.status, fixture.placedStatus);
+      }
+    });
+  }
 });

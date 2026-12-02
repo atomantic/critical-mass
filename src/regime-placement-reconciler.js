@@ -20,6 +20,7 @@ const {
   isBlockingPlacementIntent,
   resolvePlacementIntent,
 } = require('./placement-intent-storage');
+const { isCancelledStatus, isFilledStatus, isOpenStatus, hasOrderExecution } = require('./order-status');
 const { findPlacementOnExchange } = require('./placement-evidence');
 const celestialHierarchy = require('./celestial-hierarchy');
 
@@ -98,10 +99,10 @@ const createPlacementReconciler = ({
   // Null lookups may reflect bounded history rather than an absent order.
   const classifyAutomaticLookup = (found) => {
     if (!found) return 'absent';
-    if (found.orderId && ['CANCELLED', 'EXPIRED', 'FAILED', 'REJECTED'].includes(found.status)
-      && found.filledSize === 0) return 'clear-unfilled-terminal';
-    if (!['OPEN', 'PARTIALLY_FILLED', 'FILLED', 'CANCELLED', 'EXPIRED', 'FAILED', 'REJECTED'].includes(found.status)) return 'status-unknown';
-    return 'adoptable';
+    if (isCancelledStatus(found)) {
+      return found.orderId && found.filledSize === 0 && !hasOrderExecution(found) ? 'clear-unfilled-terminal' : 'adoptable';
+    }
+    return isOpenStatus(found) || isFilledStatus(found) ? 'adoptable' : 'status-unknown';
   };
 
   const adoptEntryPlacement = (intent, found) => {

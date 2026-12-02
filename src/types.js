@@ -188,8 +188,11 @@
 // Order Types
 // ============================================================================
 
+/** @typedef {import('./order-status').ExchangeOrderStatus} ExchangeOrderStatus */
+
 /**
  * @typedef {Object} MarketBuyResult
+ * @property {ExchangeOrderStatus} status - Status reported at placement
  * @property {string} orderId - Order ID from exchange
  * @property {string} clientOrderId - Client-generated order ID
  * @property {boolean} success - Whether order was placed successfully
@@ -200,6 +203,7 @@
 
 /**
  * @typedef {Object} LimitSellResult
+ * @property {ExchangeOrderStatus} status - Status reported at placement
  * @property {number} [filledSize] - Base-currency amount executed at placement
  * @property {number} [filledPrice] - Average execution price at placement
  * @property {string} orderId - Order ID from exchange
@@ -215,7 +219,7 @@
  * @property {string} orderId - Order ID
  * @property {string} productId - Product ID
  * @property {string} side - Order side (BUY or SELL)
- * @property {string} status - Order status (OPEN, FILLED, CANCELLED, etc.)
+ * @property {ExchangeOrderStatus} status - Exchange order status
  * @property {number} filledSize - Amount filled
  * @property {number} filledValue - Value of filled amount
  * @property {number} averageFilledPrice - Average fill price
@@ -231,7 +235,7 @@
  * @property {string} orderId - Order ID
  * @property {string} productId - Product ID
  * @property {string} side - Order side
- * @property {string} status - Order status
+ * @property {ExchangeOrderStatus} status - Exchange order status
  * @property {number} size - Remaining unfilled base quantity (exchange-reported when
  *   available, otherwise originalSize - filledSize). NOT the size the order was
  *   originally placed for — see originalSize.
@@ -761,6 +765,7 @@
 
 /**
  * @typedef {Object} LimitBuyResult
+ * @property {ExchangeOrderStatus} status - Status reported at placement
  * @property {number} [filledSize] - Base-currency amount executed at placement
  * @property {number} [filledPrice] - Average execution price at placement
  * @property {string} orderId - Order ID from exchange

@@ -1,5 +1,6 @@
 // @ts-check
 const path = require('path');
+const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
 const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, buildFill, createPriceUnavailableError, awaitAndAccountQueuedTime } = require('../base-adapter');
@@ -106,6 +107,7 @@ const getPlacementRejection = (result) => [
 const mapOrderResponse = (result, clientOrderId, extra = {}) => ({
   orderId: result.order_id || result.success_response?.order_id,
   clientOrderId,
+  status: result.success === false ? ORDER_STATUS.REJECTED : normalizeOrderStatus(result.success_response?.status ?? result.status),
   success: result.success !== false && isUsableOrderId(result.order_id || result.success_response?.order_id),
   errorMessage: getPlacementRejection(result),
   ...extra,
@@ -556,7 +558,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       orderId: order.order_id,
       productId: order.product_id,
       side: order.side,
-      status: order.status,
+      status: normalizeOrderStatus(order.status),
       filledSize: parseFloat(order.filled_size || 0),
       filledValue: parseFloat(order.filled_value || 0),
       averageFilledPrice: parseFloat(order.average_filled_price || 0),
@@ -640,7 +642,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       orderId: match.order_id,
       productId: match.product_id,
       side: match.side,
-      status: match.status,
+      status: normalizeOrderStatus(match.status),
       filledSize,
       filledValue: parseFloat(match.filled_value || 0),
       averageFilledPrice: parseFloat(match.average_filled_price || 0),
@@ -721,7 +723,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         orderId: order.order_id,
         productId: order.product_id,
         side: order.side,
-        status: order.status,
+        status: normalizeOrderStatus(order.status),
         size,
         originalSize,
         price,

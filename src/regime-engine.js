@@ -64,7 +64,7 @@ const { createTpPlacement } = require('./regime-tp-placement');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
-const { fmtCurrency: fmtPrice, isCancelledStatus, isTerminalStatus, sleep } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('./shared-utils');
 const { createContextLogger } = require('./logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
 const { createEngineLocks, FILL_DRAIN_MS } = require('./engine-locks');
@@ -1441,9 +1441,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   const handleOrderUpdate = async (data) => {
     healthMonitor.recordOrderUpdate();
 
-    if (data.status === 'FILLED') {
-      await handleOrderFill(data);
-    } else if (isCancelledStatus(data)) {
+    if (isCancelledStatus(data)) {
       // A cancelled order with a fill still bought/sold that filled portion.
       // Route it through handleOrderFill BEFORE dropping tracking so the fill
       // isn't lost — otherwise the asset sits untracked (the polling path's
@@ -1455,7 +1453,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         // completes instead of being relisted as a residual body. Only treat it
         // as partial when it's genuinely under-filled. Mirrors the polling path,
         // which checks completionPercentage >= 100 before CANCELLED (issue #107).
-        const fullyFilled = (data.completionPercentage || 0) >= 100;
+        const fullyFilled = isFilledStatus(data);
         logger.warn(`⚠️ [${exchange}] WS ${data.status} ${data.orderId} with ${data.filledSize} ${fullyFilled ? 'full' : 'partial'} fill — routing through handleOrderFill before dropping tracking`);
         orderExecutor.markSettled(data.orderId);
         await handleOrderFill(fullyFilled
@@ -1464,6 +1462,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       }
       orderExecutor.handleOrderCancel(data.orderId);
       retireTrackedEntry(data.orderId);
+    } else if (isFilledStatus(data)) {
+      await handleOrderFill({ ...data, status: 'FILLED' });
     }
   };
 

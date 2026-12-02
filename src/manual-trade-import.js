@@ -27,6 +27,7 @@ const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfal
 const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
+const { hasOrderExecution } = require('./order-status');
 const { isFilledStatus, isCancelledStatus, sleep } = require('./shared-utils');
 const { parseSellImport, parseBuyImport, parsePairImport, parseTradeIdPayload, parseRetryRecovery } = require('./manual-trade-input');
 const { getQuoteCurrency, getRegimeConfig } = require('./config-utils');
@@ -137,8 +138,7 @@ const RECOVERY_LOOKUP_RETRY_DELAYS_MS = [500, 1000];
  * open, filled, or terminal with partial executions — is a real attempt.
  * @param {{status?: string, filledSize?: number}} order
  */
-const isNeverExecuted = (order) => (isCancelledStatus(order) || String(order.status || '').toUpperCase() === 'REJECTED')
-  && !(Number(order.filledSize) > 0);
+const isNeverExecuted = (order) => isCancelledStatus(order) && !hasOrderExecution(order);
 
 /**
  * Key for the store's per-sell lock. Every operation that can place, link or

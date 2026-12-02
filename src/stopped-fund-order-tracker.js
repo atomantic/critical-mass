@@ -23,6 +23,7 @@
  * injectors); `getActiveAdapter` is the service's health-instrumented getter.
  */
 
+const { isFilledStatus, isCancelledStatus, isTerminalStatus, normalizeOrderStatus } = require('./order-status');
 const { getBaseCurrency } = require('./config-utils');
 const { FillValidationError } = require('./fill-ledger');
 const { createContextLogger } = require('./logger');
@@ -236,16 +237,6 @@ const CANCEL_RETRY_MAX_MS = 300000; // 5 min cap on backoff
 // in retry indefinitely; an operator can manually reconcile if needed.
 const CANCEL_RETRY_TIME_BUDGET_MS = 6 * 60 * 60 * 1000; // 6 hours
 
-// Stored trackedOrder.status values for orders a terminal event already
-// finalized. CANCEL_FAMILY_STATUSES is what settleCancelledOrder writes
-// (status.toLowerCase() of CANCELLED/FAILED/EXPIRED, matching
-// classifyTerminal); SETTLED adds 'filled'. Every "already settled" guard,
-// including both retry guards, uses the same set: the terminal handler owns
-// catch-up, so an EXPIRED event stops a FILLED retry chain just as CANCELLED does.
-const CANCEL_FAMILY_STATUSES = new Set(['cancelled', 'failed', 'expired']);
-const SETTLED_ORDER_STATUSES = new Set(['filled', ...CANCEL_FAMILY_STATUSES]);
-const isSettledStatus = (status) => SETTLED_ORDER_STATUSES.has(status);
-
 /**
  * Settle a tracked order on a CANCELLED/FAILED WS event, catching up any
  * unrecorded partial fills before marking it settled.
@@ -331,7 +322,7 @@ const settleCancelledOrder = async (deps, orderId, trackedOrder, status, filledS
     // Flip status before the retry window so the offline pendingOrders
     // synthesizer (which relies on getOrderStatus to drop non-open orders)
     // doesn't keep emitting this order as a phantom open row.
-    trackedOrder.status = status.toLowerCase();
+    trackedOrder.status = normalizeOrderStatus(status).toLowerCase();
     // Record the chain's start time so retries can enforce a time budget.
     trackedOrder._cancelRetryStartedAt = now();
   }
@@ -666,7 +657,7 @@ const createStoppedFundOrderTracker = ({
     if (timerTracker.isStopped()) return;
     // Skip if a terminal event finalized the order — the FILLED/CANCELLED
     // path will own catch-up.
-    if (isSettledStatus(trackedOrder.status)) {
+    if (isTerminalStatus({ status: trackedOrder.status })) {
       return;
     }
     if (filledSize <= (trackedOrder.lastIngestedFilledSize || 0)) return; // already covered
@@ -773,7 +764,7 @@ const createStoppedFundOrderTracker = ({
   const retryFilledIngest = async (orderId, trackedOrder, target, attempt) => {
     if (!trackedOrders.has(orderId)) return; // already removed by another path
     if (timerTracker.isStopped()) return;
-    if (isSettledStatus(trackedOrder.status)) {
+    if (isTerminalStatus({ status: trackedOrder.status })) {
       return;
     }
     if (attempt === 1 && !trackedOrder._filledRetryStartedAt) {
@@ -974,44 +965,12 @@ const createStoppedFundOrderTracker = ({
     );
   };
 
-  // Terminal status detection. websocket-feed normalizes most order events
-  // to one of: FILLED, OPEN, CANCELLED, FAILED, EXPIRED. We treat:
-  //   - 'filled'    : status==='FILLED', OR completionPercentage>=100
-  //                   AND averageFilledPrice>0. Coinbase can flip the
-  //                   percentage to 100 a tick before status flips to
-  //                   FILLED; without the percentage path, that brief
-  //                   window keeps the order in the partial branch and
-  //                   it never reaches the FILLED retry/finalize path.
-  //                   averageFilledPrice>0 alone is sufficient — the
-  //                   rest of the codebase (order-manager.js:29,
-  //                   order-executor.js:101/119) treats completion>=100
-  //                   as terminal without gating on fees, and Coinbase
-  //                   legitimately reports zero/negative net fees for
-  //                   rebated maker fills, so a totalFees>0 gate would
-  //                   leave such orders stuck in the partial branch.
-  //                   Authoritative fee data is fetched via REST in
-  //                   ingestNewFillsForOrder anyway; the WS event's
-  //                   totalFees is informational.
-  //   - 'cancelled' : status in {CANCELLED, FAILED, EXPIRED}. EXPIRED is
-  //                   the exchange's "this order timed out / aged out"
-  //                   terminal state — order-manager.js:49 already treats
-  //                   it as a cancellation; without this, EXPIRED falls
-  //                   into the partial branch and stays tracked forever.
-  //   - null        : non-terminal (still OPEN with partial fills, or
-  //                   completion=100 without populated aggregates).
-  // Fill detection MUST win over cancel detection: a CANCELLED status that
-  // arrives with completionPercentage>=100 AND populated aggregates is a
-  // cancel-after-fill race — the order had already filled when the cancel
-  // was issued. Routing it to the cancel branch would skip
-  // finalizeFilledOrder and miss a real fill. Mirrors the same ordering
-  // in order-manager.js:29 (checks FILLED/completionPercentage>=100
-  // BEFORE CANCELLED/EXPIRED) and order-executor.js:101,119.
-  const classifyTerminal = (data) => {
-    const { status, completionPercentage, averageFilledPrice } = data;
-    if (status === 'FILLED') return 'filled';
-    if (typeof completionPercentage === 'number' && completionPercentage >= 100 && averageFilledPrice > 0) return 'filled';
-    if (status === 'CANCELLED' || status === 'FAILED' || status === 'EXPIRED') return 'cancelled';
-    return null;
+  // WS percentage updates can precede their aggregates. Accept the percentage
+  // only with a populated price, and let confirmed fills win cancel races.
+  const classifyTerminal = ({ status, completionPercentage, averageFilledPrice }) => {
+    const completion = averageFilledPrice > 0 && typeof completionPercentage === 'number' ? completionPercentage : 0;
+    if (isFilledStatus({ status, completionPercentage: completion })) return 'filled';
+    return isCancelledStatus({ status }) ? 'cancelled' : null;
   };
 
   /**
@@ -1096,7 +1055,7 @@ const createStoppedFundOrderTracker = ({
         // see inRetryChain=true (line 1295) and bypass the settled-status
         // guard, re-running finalizeFilledOrder for the same execution.
         const tracked = trackedOrders.get(orderId);
-        const alreadySettled = tracked && isSettledStatus(tracked.status);
+        const alreadySettled = tracked && isTerminalStatus({ status: tracked.status });
         if (!alreadySettled) {
           target = { filledSize, averageFilledPrice, totalFees, timerScheduled: false };
           pendingTerminalRetries.set(orderId, target);
@@ -1159,7 +1118,7 @@ const createStoppedFundOrderTracker = ({
     // settle short of the real cancelled quantity. Same for FILLED via
     // the partial-retry pendingPartialRetries.
     const inRetryChain = pendingTerminalRetries.has(orderId) || pendingPartialRetries.has(orderId);
-    if (!inRetryChain && isSettledStatus(trackedOrder.status)) {
+    if (!inRetryChain && isTerminalStatus({ status: trackedOrder.status })) {
       return;
     }
 
@@ -1218,7 +1177,7 @@ const createStoppedFundOrderTracker = ({
       // leaving the FILLED retry chain stuck and the order never
       // finalizing. The status field is the engine-facing display state
       // and finalizeFilledOrder will set it to 'filled' on success.
-      if (CANCEL_FAMILY_STATUSES.has(trackedOrder.status)) {
+      if (isCancelledStatus(trackedOrder)) {
         trackedOrder.status = 'open';
       }
 

@@ -1757,45 +1757,26 @@ describe('handleOrderUpdate integration: replayed CANCELLED reaches target updat
     svc.stop();
   });
 
-  it('EXPIRED status is treated as terminal cancellation (not partial)', async () => {
-    // order-manager.js:49 already treats EXPIRED as a cancellation; the
-    // market-data-service must too, otherwise an EXPIRED order falls into
-    // the partial branch and stays tracked indefinitely.
-    let getOrderFillsCalls = 0;
-    const fakeAdapter = {
-      getOrderFills: async () => {
-        getOrderFillsCalls += 1;
-        return [{ tradeId: 't1', orderId: 'order-Exp', side: 'sell', price: 70000, size: 0.3, totalCommission: 0.05 }];
-      },
-    };
-    const svc = createMarketDataService('coinbase');
-    svc._test.injectAdapter(fakeAdapter);
-    const ingested = new Set();
-    svc._test.injectFillLedger({
-      ingestFill: (fill) => {
-        if (ingested.has(fill.tradeId)) return { ingested: false, fill: null };
-        ingested.add(fill.tradeId);
-        return { ingested: true, fill };
-      },
-      getFillsForOrder: () => Array.from(ingested).map(() => ({ size: 0.3 })),
-      getRecordedSizeForOrder: () => ingested.size * 0.3,
-      persist: () => {},
+  for (const status of ['EXPIRED', 'failed', 'REJECTED', 'canceled']) {
+    it(`books the executed quantity and settles a stopped fund's ${status} order`, async (t) => {
+      const svc = createMarketDataService('coinbase');
+      t.after(() => svc.stop());
+      const ledger = makeLedger();
+      svc._test.injectFillLedger(ledger);
+      svc._test.injectAdapter(makeAdapter([[{ tradeId: 't1', orderId: 'stopped-tp', side: 'sell', price: 70000, size: 0.3 }]]));
+      svc._test.injectProductId('BTC-USDC');
+      svc.trackOrder('stopped-tp', { type: 'take_profit', price: 70000, size: 1, placedAt: Date.now() });
+      const event = { orderId: 'stopped-tp', filledSize: 0.3, averageFilledPrice: 70000, totalFees: 0 };
+
+      await svc._test.handleOrderUpdate({ ...event, status: 'FUTURE_STATUS', completionPercentage: 100 });
+      assert.equal(svc._test.pendingTerminalRetries.has('stopped-tp'), false);
+      assert.equal(svc._test.trackedOrders.get('stopped-tp').filledAt, undefined);
+
+      await svc._test.handleOrderUpdate({ ...event, status });
+      assert.equal(ledger.getFillsForOrder('stopped-tp').reduce((sum, fill) => sum + fill.size, 0), 0.3);
+      assert.ok(svc._test.pendingTerminalRetries.get('stopped-tp')?.settled);
     });
-    svc._test.injectProductId('BTC-USDC');
-    svc.trackOrder('order-Exp', { type: 'take_profit', price: 70000, size: 0.3, placedAt: Date.now() });
-
-    await svc._test.handleOrderUpdate({
-      orderId: 'order-Exp', status: 'EXPIRED',
-      filledSize: 0.3, averageFilledPrice: 70000, totalFees: 0,
-    });
-
-    assert.equal(getOrderFillsCalls, 1, 'EXPIRED must trigger the cancel catch-up fetch (terminal path)');
-    assert.equal(ingested.size, 1, 'partials from EXPIRED order must be ingested');
-    const target = svc._test.pendingTerminalRetries.get('order-Exp');
-    assert.ok(target?.settled, 'EXPIRED chain must settle and flip target.settled=true');
-
-    svc.stop();
-  });
+  }
 
   it('completionPercentage >= 100 is treated as FILLED even when status is OPEN', async () => {
     // Coinbase can flip completionPercentage to 100 a tick before status
