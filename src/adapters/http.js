@@ -160,15 +160,16 @@ const createExchangeRequester = ({
       const { url, options } = buildRequest(req);
       const outcome = await withAbortTimeout(async (signal, controller) => {
         let response;
-        let rawText;
-        try {
-          response = await fetch(url, { ...options, signal });
-          if (parseBody) rawText = await response.text();
-        } catch (err) {
+        const transportFailure = err => {
           if (placement) throw ambiguous(err.message);
           delay = retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
           if (delay !== null) return retry;
           throw createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
+        };
+        try {
+          response = await fetch(url, { ...options, signal });
+        } catch (err) {
+          return transportFailure(err);
         }
 
         const retryAfter = response.headers?.get?.('retry-after');
@@ -188,6 +189,16 @@ const createExchangeRequester = ({
           if (retryHttp(response.status)) return retry;
         }
 
+        let rawText;
+        if (parseBody) {
+          try {
+            rawText = await response.text();
+          } catch (err) {
+            if (response.ok || placement) return transportFailure(err);
+            // A known HTTP rejection is still actionable without its error body.
+            rawText = '';
+          }
+        }
         let body;
         try {
           body = parseBody ? parseBody(rawText, response.ok) : await response.json();

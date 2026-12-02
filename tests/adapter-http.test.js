@@ -121,7 +121,10 @@ for (const exchange of balanceCases) {
     };
 
     for (const [scenario, first, delay] of [
-      ['HTTP 429 with Retry-After', () => Response.json({}, { status: 429, headers: { 'Retry-After': '3' } }), 3000],
+      ['HTTP 429 with Retry-After even if the body stream fails', () => {
+        const unreadable = new ReadableStream({ start(controller) { controller.error(new Error('socket reset')); } });
+        return new Response(unreadable, { status: 429, headers: { 'Retry-After': '3' } });
+      }, 3000],
       ['a transient network failure', () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }); }, 1000],
     ]) {
       it(`retries ${scenario} and reads the successful response`, async t => {
