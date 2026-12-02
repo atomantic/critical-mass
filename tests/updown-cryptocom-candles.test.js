@@ -288,9 +288,10 @@ describe('seeding', () => {
     }
   });
 
-  const record = (minutes) => {
+  const record = (minutes, day = DAY) => {
     fs.mkdirSync(path.join(dataDir, 'btc-feed'), { recursive: true });
-    fs.writeFileSync(path.join(dataDir, 'btc-feed', 'index-2026-11-29.jsonl'), minutes.map((m) => `${JSON.stringify(m)}\n`).join('') + '{"torn');
+    const date = new Date(day).toISOString().slice(0, 10);
+    fs.writeFileSync(path.join(dataDir, 'btc-feed', `index-${date}.jsonl`), minutes.map((m) => `${JSON.stringify(m)}\n`).join('') + '{"torn');
   };
   /** 12:00-12:04 recorded in full; 12:05 thin; 12:06-12:09 recorded. */
   const recordMorning = () => {
@@ -321,6 +322,51 @@ describe('seeding', () => {
     const hour = candles.getCandles('1h').find((c) => c.timestamp === t(-60));
     assert.deepEqual(hour, { timestamp: t(-60), open: 100, high: 110, low: 90, close: 100, volume: 7 }, 'nothing recorded that hour');
     assert.equal(candles.getCandles('1m').find((c) => c.timestamp === t(6)).open, 506, 'its fully recorded minutes are still replaced');
+  });
+
+  it('folds multiple UTC days into complete seed buckets and logs all valid recorded minutes', async () => {
+    const daySpan = TF_MS['1d'];
+    const yesterday = DAY - daySpan;
+    const older = yesterday - daySpan;
+    const hour = DAY + 10 * TF_MS['1h'];
+    const row = (t) => ({ t, open: 200, high: 220, low: 190, close: 205, samples: 30 });
+    const rows = (first, count) => Array.from({ length: count }, (_, i) => row(first + i * MIN)).reverse();
+    const revised = { ...row(hour + 2 * MIN), open: 250, high: 275, low: 175, close: 255 };
+    record([row(older)], older);
+    record([
+      ...rows(yesterday, 1440),
+      { ...row(yesterday), open: 210 },
+      { ...row(DAY - MIN), close: 215 },
+    ], yesterday);
+    record([
+      ...rows(hour, 64),
+      { ...row(hour), open: 211 },
+      revised,
+      { ...revised, samples: 29, high: 999, low: 1 },
+      { ...revised, high: null, low: 1 },
+      { ...row(hour + 4 * MIN), close: 212 },
+      { ...row(hour + 14 * MIN), close: 213 },
+      { ...row(hour + 59 * MIN), close: 214 },
+    ]);
+    record([row(DAY + daySpan)], DAY + daySpan);
+    record([row(DAY - 365 * daySpan)], DAY - 365 * daySpan);
+
+    const logs = [];
+    make({ logger: { info: (_msg, meta) => logs.push(meta), warn() {} } });
+    candles.start({ timer: false });
+    await candles.poll();
+
+    const bar = (tf, timestamp) => candles.getCandles(tf).find((c) => c.timestamp === timestamp);
+    assert.deepEqual(bar('1m', revised.t), { timestamp: revised.t, open: 250, high: 275, low: 175, close: 255, volume: 7 });
+    assert.deepEqual(bar('1m', M10 - MIN), { ...restBar('1m', M10 - MIN), substitute: true });
+    assert.deepEqual(bar('5m', hour), { timestamp: hour, open: 211, high: 275, low: 175, close: 212, volume: 7 });
+    assert.deepEqual(bar('15m', hour), { timestamp: hour, open: 211, high: 275, low: 175, close: 213, volume: 7 });
+    assert.deepEqual(bar('1h', hour), { timestamp: hour, open: 211, high: 275, low: 175, close: 214, volume: 7 });
+    assert.deepEqual(bar('5m', hour + TF_MS['1h']), restBar('5m', hour + TF_MS['1h']));
+    assert.deepEqual(bar('1h', hour + TF_MS['1h']), restBar('1h', hour + TF_MS['1h']));
+    assert.deepEqual(bar('1d', yesterday), { timestamp: yesterday, open: 210, high: 220, low: 190, close: 215, volume: 7 });
+    assert.deepEqual(bar('1d', older), restBar('1d', older));
+    assert.deepEqual(logs, [{ action: 'cryptocom-candles-seed', next: M10, recordedMinutes: 1506 }]);
   });
 
   it('live minutes continue from the newest seeded minute', async () => {
