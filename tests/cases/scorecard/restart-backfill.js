@@ -354,3 +354,58 @@ describe('restart recovery of a window due during the downtime', () => {
     assert.equal(written.some((r) => r.type === 'expired' && r.predictionId === 'late' && r.window === '1m'), false);
   });
 });
+
+// Restart recovery is returned from hydration and persisted only after its
+// maintenance lock is released. The default writer accepts the whole batch so
+// this path needs exactly one lock-protected append regardless of record count.
+describe('batched restart recovery writes', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { createScorecard } = require('../../../src/updown/scorecard');
+
+  it('appends multiple backfilled and expired windows in one real writer cycle', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-recovery-batch-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const now = Date.now();
+    const prediction = (id, offsetMs) => ({
+      type: 'prediction', id, ts: new Date(now + offsetMs).toISOString(), price: 100,
+      compositeScore: 20, compositeDirection: 'up', trainIndicators: true,
+      timeframes: {}, contract: null,
+    });
+    // The second prediction is the timely mark for the first prediction's 1m
+    // window. The remaining old windows have no timely mark and expire.
+    const records = [prediction('backfilled', -12 * 60_000), prediction('mark', -11 * 60_000), prediction('expired', -30 * 60_000)];
+    const journalFile = path.join(directory, `${new Date(now).toISOString().slice(0, 10)}.jsonl`);
+    fs.writeFileSync(journalFile, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+
+    const originalAppendFile = fs.promises.appendFile;
+    let appendCalls = 0;
+    const originalSize = fs.statSync(journalFile).size;
+    fs.promises.appendFile = async (...args) => {
+      appendCalls++;
+      return originalAppendFile(...args);
+    };
+    t.after(() => { fs.promises.appendFile = originalAppendFile; });
+
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit: () => {} }) },
+      lastPriceFn: () => 105,
+      scorecardDir: directory,
+      retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    t.after(() => scorecard.stop());
+    await scorecard.start(() => null);
+
+    for (let attempt = 0; attempt < 50 && fs.statSync(journalFile).size === originalSize; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+
+    const written = fs.readFileSync(journalFile, 'utf8').trim().split('\n').map(line => JSON.parse(line)).slice(records.length);
+    assert.ok(written.some(record => record.type === 'outcome' && record.predictionId === 'backfilled' && record.window === '1m'));
+    assert.ok(written.some(record => record.type === 'expired' && record.predictionId === 'expired'));
+    assert.ok(written.length > 1, 'several recovery records are batched');
+    assert.equal(appendCalls, 1, 'the default writer performs one append under one lock');
+    assert.equal(scorecard.getMetrics().journal.healthy, true, 'the write completes without lock contention');
+  });
+});
