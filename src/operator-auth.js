@@ -40,13 +40,18 @@ const timingSafeEqual = (left, right) => {
   return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 };
 
-const requestOriginMatches = (req) => {
+const requestOriginMatches = (req, { websocket = false } = {}) => {
   const getHeader = (name) => (typeof req?.get === 'function' ? req.get(name) : req?.headers?.[name]) || '';
   const origin = getHeader('origin');
   if (!origin) return true;
   const hostHeader = getHeader('x-forwarded-host') || getHeader('host');
   const expectedHost = hostHeader.split(',')[0].trim();
-  const forwardedProto = getHeader('x-forwarded-proto').split(',')[0].trim().toLowerCase();
+  let forwardedProto = getHeader('x-forwarded-proto').split(',')[0].trim().toLowerCase();
+  if (websocket) {
+    // Proxies may forward the WebSocket scheme, while browsers send the page's HTTP(S) origin.
+    if (forwardedProto === 'ws') forwardedProto = 'http';
+    if (forwardedProto === 'wss') forwardedProto = 'https';
+  }
   const expectedProtocol = forwardedProto || req?.protocol || (req?.socket?.encrypted ? 'https' : 'http');
   if (!URL.canParse(origin)) return false;
   const parsed = new URL(origin);
@@ -394,7 +399,7 @@ const createOperatorAuth = ({
   // session-authenticated API request, so another page cannot ride the
   // operator's cookie.
   const authorizeUpgrade = async (req) => {
-    if (!requestOriginMatches(req)) return false;
+    if (!requestOriginMatches(req, { websocket: true })) return false;
     return Boolean(await authenticate(req.headers, peerOf(req)));
   };
 
