@@ -457,6 +457,12 @@ const createReconcileLoop = ({
         .catch(async (err) => {
           // Order not found or invalid — likely cancelled externally or ID no longer valid
           if (isOrderNotFoundError(err)) {
+            const knownExecution = knownTpCancelExecution(body, null);
+            if (knownExecution) {
+              getOrderExecutor().markSettled(body.tpOrderId);
+              await bookTpCancelExecution(body, body.tpOrderId, knownExecution, 'Reconcile retry (not found)');
+              return;
+            }
             logger.warn(
               `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
               { bodyId: body.id, orderId: body.tpOrderId, orderType: 'body_tp', error: err.message }
