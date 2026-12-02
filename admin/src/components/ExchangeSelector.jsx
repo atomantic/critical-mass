@@ -6,7 +6,13 @@ import findFund from '../utils/findFund'
 // Get engine status for an exchange
 const getEngineStatus = (exchange) => {
   if (exchange?.engineDown) {
-    return { label: 'Unreachable', color: 'bg-orange-700', textColor: 'text-orange-200', dropdownColor: 'bg-orange-700/50', dropdownTextColor: 'text-orange-200' }
+    return {
+      label: 'Unreachable',
+      color: 'bg-orange-700',
+      textColor: 'text-orange-200',
+      dropdownColor: 'bg-orange-700/50',
+      dropdownTextColor: 'text-orange-200',
+    }
   }
   // Lifecycle takes precedence over running/ready state.
   if (exchange?.lifecycle === 'draining') {
@@ -43,9 +49,21 @@ const getEngineStatus = (exchange) => {
     }
   }
   if (exchange?.regimeEnabled) {
-    return { label: 'Ready', color: 'bg-blue-600', textColor: 'text-blue-100', dropdownColor: 'bg-blue-600/50', dropdownTextColor: 'text-blue-200' }
+    return {
+      label: 'Ready',
+      color: 'bg-blue-600',
+      textColor: 'text-blue-100',
+      dropdownColor: 'bg-blue-600/50',
+      dropdownTextColor: 'text-blue-200',
+    }
   }
-  return { label: 'Off', color: 'bg-gray-600', textColor: 'text-gray-300', dropdownColor: 'bg-gray-600/50', dropdownTextColor: 'text-gray-300' }
+  return {
+    label: 'Off',
+    color: 'bg-gray-600',
+    textColor: 'text-gray-300',
+    dropdownColor: 'bg-gray-600/50',
+    dropdownTextColor: 'text-gray-300',
+  }
 }
 
 function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, onRefresh, onAddFund }) {
