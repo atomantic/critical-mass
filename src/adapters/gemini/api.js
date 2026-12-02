@@ -4,14 +4,14 @@ const { ORDER_STATUS } = require('../../order-status');
 const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
 const {
-  createBaseAdapter, createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime,
+  createBaseAdapter, defaultSleep,
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
+const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -50,6 +50,7 @@ const RATE_LIMIT_BACKOFF_MS = 500;  // linear: 500ms, 1000ms
 // error that a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_ENDPOINT = '/v1/order/new';
 const ORDER_STATUS_ENDPOINT = '/v1/order/status';
+const PRIVATE_READS = new Set(['/v1/balances', '/v1/orders', '/v1/mytrades', ORDER_STATUS_ENDPOINT]);
 
 /** @param {unknown} value @param {number} multiplier */
 const parseTimestampMs = (value, multiplier) => {
@@ -100,30 +101,8 @@ const geminiOrderStatus = (order, executed, original) => {
 };
 
 /**
- * Build a self-spacing gate that serializes callers to at most one request per
- * `minIntervalMs`. Each caller atomically reserves the next slot (no await
- * between reading and bumping `nextSlot`, so concurrent callers can't collide).
- * Returns the wait promise ONLY when a delay is needed, else `null` — so a
- * caller with an open slot proceeds synchronously (no microtask deferral of the
- * subsequent request). Pure aside from the injected clock/sleep.
- * @param {{minIntervalMs:number, now?:()=>number, sleep?:(ms:number)=>Promise<void>}} opts
- * @returns {()=>(Promise<void>|null)} acquire — await its result before each rate-limited request
- */
-const createRestThrottle = ({ minIntervalMs, now = Date.now, sleep = defaultSleep } = {}) => {
-  let nextSlot = 0;
-  return () => {
-    const current = now();
-    const wait = Math.max(0, nextSlot - current);
-    nextSlot = Math.max(current, nextSlot) + minIntervalMs;
-    return wait > 0 ? sleep(wait) : null;
-  };
-};
-
-/**
  * Whether an HTTP error should be retried. Only a 429 (rate limit) qualifies,
- * and only while attempts remain. Callers that place orders disable retry via
- * `retryRateLimit: false` (see makeRestRequest) — this predicate just decides
- * the 429-and-attempt-budget part.
+ * and only while attempts remain. The shared requester excludes placement before consulting the retry policy.
  * @param {number} status
  * @param {number} attempt - zero-based attempt index already performed
  * @param {number} maxRetries
@@ -135,10 +114,10 @@ const isRetryableRateLimit = (status, attempt, maxRetries) =>
 /**
  * Create a Gemini adapter instance
  * @param {string|null} [keysPath] - Path to keys file (defaults to data/gemini-keys.json)
- * @param {{sleep?: (ms: number) => Promise<void>}} [options] - Adapter options; `sleep` overrides the 429 retry backoff delay and defaults to the production sleep.
+ * @param {{sleep?: (ms: number) => Promise<void>, random?: () => number}} [options] - Adapter options; `sleep` overrides the 429 retry backoff delay and defaults to the production sleep.
  * @returns {ExchangeAdapter} Gemini adapter with all required methods
  */
-const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => {
+const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = Math.random } = {}) => {
   // Resolve keys path
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'gemini-keys.json');
 
@@ -183,93 +162,17 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
   };
 
-  /**
-   * Make authenticated REST request to Gemini API
-   * Preserves large order IDs (exceeding JavaScript's MAX_SAFE_INTEGER) as strings
-   * @param {string} endpoint - API endpoint (e.g., '/v1/balances')
-   * @param {Object} [payload] - Request payload
-   * @returns {Promise<any>} API response
-   */
-  const makeRestRequest = async (endpoint, payload = {}, opts = {}) => {
-    const requestEndpoint = `POST ${endpoint}`;
-    // retryRateLimit defaults true. Order placement (/v1/order/new) opts OUT:
-    // blind-retrying it on a 429 could double-place if the 429 originated from
-    // an intermediary AFTER the order reached the matching engine (Gemini does
-    // not dedupe by client_order_id). A missed placement is cheap — the engine
-    // re-places on the next cycle — so order/new fails fast instead.
-    const retryRateLimit = opts.retryRateLimit !== false;
-    // attempt is zero-based; we may retry on 429 up to RATE_LIMIT_MAX_RETRIES.
-    // Credentials/headers are regenerated per attempt so the nonce strictly
-    // increases (Gemini rejects a reused/stale nonce).
-    for (let attempt = 0; ; attempt++) {
-      const slotWait = acquireRestSlot();
-      // Preserve the original "no wait needed → no await at all" fast path:
-      // an unconditional `await awaitAndAccountQueuedTime(slotWait)` would
-      // add a microtask tick even when slotWait is null, which desyncs
-      // callers (e.g. the heartbeat refcount tests) that assert immediately
-      // after a call that expects to land synchronously when no throttle
-      // wait is needed.
-      if (slotWait) await awaitAndAccountQueuedTime(slotWait);
+  const request = createExchangeRequester({
+    label: 'Gemini',
+    buildRequest: ({ path, payload }) => {
       const { apiKey, apiSecret } = adapter.loadCredentials();
-      const headers = getRestAuthHeaders(apiKey, apiSecret, endpoint, payload);
-
-      let response;
-      let rawText;
-      try {
-        ({ response, rawText } = await withAbortTimeout(async (signal) => {
-          const res = await fetch(`${REST_BASE_URL}${endpoint}`, {
-            method: 'POST',
-            headers,
-            signal,
-          });
-          // Preserve big integers as strings using regex before JSON parse
-          return { response: res, rawText: await res.text() };
-        }));
-      } catch (err) {
-        // Network errors are NOT retried: the request may have reached the
-        // matching engine, so a blind retry could double-place an order.
-        // Placement specifically must not degrade to a plain network error —
-        // its outcome is unknown and must stay reconcilable by client_order_id.
-        if (endpoint === ORDER_PLACEMENT_ENDPOINT) {
-          throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, err.message);
-        }
-        throw createNetworkError(`Gemini API network: ${describeTransportError(err)}`, requestEndpoint, err);
-      }
-
-      if (!response.ok) {
-        // A 5xx may originate after the order reached the matching engine.
-        // Keep the sent id reconcilable; never retry the POST blindly.
-        if (endpoint === ORDER_PLACEMENT_ENDPOINT && response.status >= 500) {
-          throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, `HTTP ${response.status}`);
-        }
-        if (retryRateLimit && isRetryableRateLimit(response.status, attempt, RATE_LIMIT_MAX_RETRIES)) {
-          await awaitAndAccountQueuedTime(sleep(RATE_LIMIT_BACKOFF_MS * (attempt + 1)));
-          continue;
-        }
-        let errData;
-        try { errData = JSON.parse(rawText); } catch { errData = {}; }
-        throw createApiError(response, requestEndpoint, errData);
-      }
-
-      const preserved = rawText.replace(/"(order_id|tid)":\s*(\d{15,})/g, '"$1":"$2"');
-      let acknowledgement;
-      try {
-        acknowledgement = JSON.parse(preserved);
-      } catch (err) {
-        // An unreadable placement acknowledgement leaves the order outcome unknown.
-        if (endpoint === ORDER_PLACEMENT_ENDPOINT) {
-          throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, `undecodable response: ${err.message}`);
-        }
-        throw createNetworkError(`Gemini API undecodable response on ${requestEndpoint}: ${err.message}`, requestEndpoint, err);
-      }
-      if (endpoint !== ORDER_PLACEMENT_ENDPOINT) {
-        if (acknowledgement === null || typeof acknowledgement !== 'object') {
-          throw createNetworkError(`Gemini API expected a JSON object or array on ${requestEndpoint}`, requestEndpoint);
-        }
-        if (acknowledgement.result === 'error') throw createApiError(response, requestEndpoint, acknowledgement);
-        return acknowledgement;
-      }
-
+      const headers = getRestAuthHeaders(apiKey, apiSecret, path, payload);
+      return { url: REST_BASE_URL + path, options: { method: 'POST', headers } };
+    },
+    parseBody: (raw, ok) => JSON.parse(ok ? raw.replace(/"(order_id|tid)":\s*(\d{15,})/g, '"$1":"$2"') : raw),
+    isPlacement: ({ path }) => path === ORDER_PLACEMENT_ENDPOINT,
+    clientOrderIdOf: ({ payload }) => payload?.client_order_id,
+    classifyAck: acknowledgement => {
       const rejected = acknowledgement?.result === 'error' &&
         typeof acknowledgement.reason === 'string' && acknowledgement.reason.trim().length > 0;
       const cancelled = acknowledgement?.is_cancelled;
@@ -280,12 +183,26 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
           Number.isFinite(Number(executed)) && Number(executed) >= 0);
       // An identified IOC cancellation still needs a known fill amount: a
       // missing/invalid amount cannot establish that no money moved.
-      if (!rejected && (!isUsableOrderId(acknowledgement?.order_id) || !validCancellationFlag || !confirmedCancellation)) {
-        throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, 'malformed order acknowledgement');
+      return rejected || (isUsableOrderId(acknowledgement?.order_id) && validCancellationFlag && confirmedCancellation);
+    },
+    toApiError: (response, data, { endpoint }, placement) => {
+      if (!response.ok) return createApiError(response, endpoint, data);
+      if (placement) return null;
+      if (data === null || typeof data !== 'object') {
+        return createNetworkError(`Gemini API expected a JSON object or array on ${endpoint}`, endpoint);
       }
-      return acknowledgement;
-    }
-  };
+      return data.result === 'error' ? createApiError(response, endpoint, data) : null;
+    },
+    throttle: acquireRestSlot,
+    retryPolicy: ({ path }, ctx) => {
+      if (PRIVATE_READS.has(path)) return readRetryDelay(ctx, random);
+      // Cancellation and heartbeat keep their existing HTTP 429-only policy.
+      return isRetryableRateLimit(ctx.status, ctx.attempt, RATE_LIMIT_MAX_RETRIES)
+        ? RATE_LIMIT_BACKOFF_MS * (ctx.attempt + 1) : null;
+    },
+    sleep,
+  });
+  const makeRestRequest = (path, payload = {}) => request({ method: 'POST', path, endpoint: `POST ${path}`, payload });
 
   /**
    * Make public REST request (no auth)
@@ -451,7 +368,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       options: ['immediate-or-cancel'], // IOC to simulate market order
     };
 
-    const result = await makeRestRequest('/v1/order/new', orderPayload, { retryRateLimit: false });
+    const result = await makeRestRequest('/v1/order/new', orderPayload);
 
     // An IOC that fills partially before the remainder is cancelled comes back
     // is_cancelled:true WITH executed_amount > 0. Treat any real execution as a
@@ -517,7 +434,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       options: postOnly ? ['maker-or-cancel'] : [],
     };
 
-    const result = await makeRestRequest('/v1/order/new', orderPayload, { retryRateLimit: false });
+    const result = await makeRestRequest('/v1/order/new', orderPayload);
 
     // A cancelled remainder can still leave an execution for the caller to book.
     const filledSize = Math.max(0, parseFiniteNumber(result.executed_amount) || 0);

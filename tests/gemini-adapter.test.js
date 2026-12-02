@@ -482,7 +482,7 @@ describe('isRetryableRateLimit', () => {
 describe('makeRestRequest 429 handling (issue #193)', () => {
   it('retries a 429 then succeeds, regenerating the payload (fresh nonce) each attempt', async () => {
     const waits = [];
-    const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); } });
+    const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); }, random: () => 0 });
     const nonces = [];
     const { calls } = installFetchMock((endpoint, payload, allCalls) => {
       nonces.push(payload.nonce);
@@ -498,17 +498,17 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
     // Two attempts → two distinct, increasing nonces (no reuse).
     assert.equal(nonces.length, 2);
     assert.notEqual(nonces[0], nonces[1]);
-    assert.deepEqual(waits, [500]);
+    assert.deepEqual(waits, [1000]);
   });
 
   it('gives up after RATE_LIMIT_MAX_RETRIES and throws the 429', async () => {
     const waits = [];
-    const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); } });
+    const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); }, random: () => 0 });
     const { calls } = installFetchMock(() => ({ __error: true, status: 429 }));
     await assert.rejects(() => adapter.getAccountBalance('USD'), (err) => err.status === 429 && /429/.test(err.message));
     // 1 initial + 2 retries = 3 attempts total.
     assert.equal(calls.filter(c => c.endpoint === '/v1/balances').length, 3);
-    assert.deepEqual(waits, [500, 1000]);
+    assert.deepEqual(waits, [1000, 2000]);
   });
 
   it('does NOT retry a 429 on order placement — fails fast to avoid a double-place', async () => {
@@ -526,7 +526,7 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
       () => adapter.placeLimitSell('ETH-USD', 0.5, 2500),
       (err) => err.status === 429
     );
-    // Exactly one attempt: order/new opts out of 429 retry (retryRateLimit:false).
+    // Exactly one attempt: the requester excludes order/new from retry.
     assert.equal(calls.filter(c => c.endpoint === '/v1/order/new').length, 1);
   });
 });

@@ -1,11 +1,5 @@
 // @ts-check
-/**
- * Shared HTTP plumbing for the exchange adapters: the request deadline and the
- * `status === 'network'` error shape that callers (reconciliation, health
- * monitor, order owners) inspect. Exchange-specific signing, error-body
- * parsing and the ambiguous-placement branches stay in each adapter.
- */
-
+const { createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime } = require('./base-adapter');
 const { REST_TIMEOUT_MS } = require('../timing-constants');
 
 /** Per-request deadline; the shared REST timeout from timing-constants. */
@@ -79,7 +73,165 @@ const createPublicNetworkError = (exchangeLabel, endpoint, err) =>
     err,
   );
 
+/** @typedef {{method: string, path: string, endpoint: string, payload?: any, credentials?: import('../types').ApiCredentials, signal?: AbortSignal}} ExchangeRequest */
+/** @typedef {{status?: number, retryAfter?: string, error?: any, attempt: number, httpRetries: number}} RetryContext */
+
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const RETRYABLE_NETWORK_CODES = new Set([
+  'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+]);
+const RETRYABLE_NETWORK_MESSAGE = /ETIMEDOUT|ECONNRESET|socket disconnected|TLS connection|network socket|timeout|aborted/;
+
+/** @param {string|null|undefined} value */
+const parseRetryAfterMs = (value) => {
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now());
+};
+
+/** Coinbase read policy: at most three retries overall, at most two HTTP retries.
+ * @param {RetryContext} context
+ * @param {() => number} random
+ * @param {number|null} [otherDelay] Optional pacing for scan-specific recoverable failures.
+ */
+const readRetryDelay = ({ status, retryAfter, error, attempt, httpRetries }, random, otherDelay = null) => {
+  if (status !== undefined) {
+    if (!RETRYABLE_HTTP_STATUSES.has(status)) return otherDelay;
+    if (attempt >= 3 || httpRetries >= 2) return null;
+    const backoff = 1000 * 2 ** httpRetries * (1 + 0.25 * random());
+    return Math.min(10000, Math.max(backoff, parseRetryAfterMs(retryAfter)));
+  }
+  const transient = [error, error?.cause].some(e =>
+    RETRYABLE_NETWORK_CODES.has(e?.code) || RETRYABLE_NETWORK_MESSAGE.test(e?.message ?? ''));
+  if (!transient) return otherDelay;
+  return attempt < 3 ? 1000 * 2 ** attempt : null;
+};
+
+/** Atomically reserve a dispatch time. An open slot returns null so the first
+ * request (in particular a Gemini heartbeat) starts in the caller's turn.
+ * @param {{minIntervalMs:number, now?:()=>number, sleep?:(ms:number)=>Promise<void>}} opts
+ */
+const createRestThrottle = ({ minIntervalMs, now = Date.now, sleep = defaultSleep }) => {
+  let nextSlot = 0;
+  return () => {
+    const current = now();
+    const wait = Math.max(0, nextSlot - current);
+    nextSlot = Math.max(current, nextSlot) + minIntervalMs;
+    return wait > 0 ? sleep(wait) : null;
+  };
+};
+
+/**
+ * One private request per attempt, with fresh signing after throttling. An
+ * unidentified placement outcome is only safe to reconcile by its sent id.
+ * @param {object} config
+ * @param {string} config.label
+ * @param {(req:ExchangeRequest) => {url:string, options:RequestInit}} config.buildRequest
+ * @param {(raw:string, ok:boolean) => any} [config.parseBody] Text decoder for exchanges with oversized JSON integers. Omit for native response.json().
+ * @param {(req:ExchangeRequest) => boolean} config.isPlacement
+ * @param {(req:ExchangeRequest) => string} config.clientOrderIdOf
+ * @param {(body:any) => boolean} config.classifyAck True for identified orders and definitive rejections.
+ * @param {(response:Response, body:any, req:ExchangeRequest, placement:boolean) => (Error|null)} config.toApiError
+ * @param {(req:ExchangeRequest, ctx:RetryContext) => (number|null)} [config.retryPolicy] Delay in ms or null to propagate.
+ * @param {(req:ExchangeRequest) => (Promise<void>|null)} [config.throttle]
+ * @param {(ms:number) => Promise<void>} [config.sleep]
+ */
+const createExchangeRequester = ({
+  label, buildRequest, parseBody, isPlacement, clientOrderIdOf, classifyAck, toApiError,
+  retryPolicy, throttle, sleep = defaultSleep,
+}) => {
+  /** @param {ExchangeRequest} req */
+  return async (req, retryDelay = retryPolicy) => {
+    const placement = isPlacement(req);
+    const ambiguous = reason => createAmbiguousPlacementError(label, req.endpoint.split('?')[0], clientOrderIdOf(req), reason);
+    let httpRetries = 0;
+    let delay = null;
+    const retry = Symbol('retry');
+
+    for (let attempt = 0; ; attempt++) {
+      if (delay !== null) await awaitAndAccountQueuedTime(sleep(delay));
+      const wait = throttle?.(req);
+      if (wait) await awaitAndAccountQueuedTime(wait);
+      req.signal?.throwIfAborted();
+      // Credential/signing failures happen before dispatch and stay definitive.
+      const { url, options } = buildRequest(req);
+      const outcome = await withAbortTimeout(async (signal, controller) => {
+        let response;
+        const transportFailure = err => {
+          if (placement) throw ambiguous(err.message);
+          delay = retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
+          if (delay !== null) return retry;
+          throw createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
+        };
+        try {
+          response = await fetch(url, { ...options, signal });
+        } catch (err) {
+          return transportFailure(err);
+        }
+
+        const retryAfter = response.headers?.get?.('retry-after');
+        const retryHttp = status => {
+          if (placement) return false;
+          delay = retryDelay?.(req, { attempt, httpRetries, status, retryAfter }) ?? null;
+          if (delay === null) return false;
+          httpRetries++;
+          controller.abort();
+          return true;
+        };
+        if (!response.ok) {
+          if (placement && response.status >= 500) {
+            controller.abort();
+            throw ambiguous(`HTTP ${response.status}`);
+          }
+          if (retryHttp(response.status)) return retry;
+        }
+
+        let rawText;
+        if (parseBody) {
+          try {
+            rawText = await response.text();
+          } catch (err) {
+            if (response.ok || placement) return transportFailure(err);
+            // A known HTTP rejection is still actionable without its error body.
+            rawText = '';
+          }
+        }
+        let body;
+        try {
+          body = parseBody ? parseBody(rawText, response.ok) : await response.json();
+        } catch (err) {
+          if (response.ok) {
+            if (placement) throw ambiguous(`undecodable response: ${err.message}`);
+            // Native response.json() also reads the socket. Custom parsers here operate on complete text.
+            delay = parseBody ? null : retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
+            if (delay !== null) return retry;
+            const detail = parseBody ? `undecodable response on ${req.endpoint}: ${err.message}` : `network error: ${describeTransportError(err)}`;
+            throw createNetworkError(`${label} API ${detail}`, req.endpoint, err);
+          }
+          body = {}; // HTTP status still establishes a rejection when the error body is unreadable.
+        }
+        if (response.ok && placement && !classifyAck(body)) throw ambiguous('malformed order acknowledgement');
+        const error = toApiError(response, body, req, placement);
+        if (error) {
+          // Some exchanges carry a rate-limit code inside an HTTP 200 envelope.
+          if (response.ok && 'status' in error && typeof error.status === 'number' && retryHttp(error.status)) return retry;
+          if (retryAfter) Object.assign(error, { retryAfter });
+          throw error;
+        }
+        return body;
+      });
+      if (outcome !== retry) return outcome;
+    }
+  };
+};
+
 module.exports = {
+  createExchangeRequester,
+  createRestThrottle,
+  readRetryDelay,
   DEFAULT_REQUEST_TIMEOUT_MS,
   withAbortTimeout,
   createNetworkError,

@@ -94,3 +94,75 @@ describe('createPublicNetworkError', () => {
     );
   });
 });
+
+const { generateKeyPairSync } = require('node:crypto');
+const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+const { createGeminiAdapter } = require('../src/adapters/gemini/api');
+const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
+
+// Synthetic in-memory signing material; exercise each adapter's real private
+// request path, including the response parser and balance mapping.
+const { privateKey } = generateKeyPairSync('ec', {
+  namedCurve: 'prime256v1',
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+const balanceCases = [
+  { name: 'Coinbase', create: createCoinbaseAdapter, apiSecret: privateKey, empty: { accounts: [] }, malformed: {} },
+  { name: 'Gemini', create: createGeminiAdapter, apiSecret: 'test', empty: [], malformed: {} },
+  { name: 'Crypto.com', create: createCryptocomAdapter, apiSecret: 'test', empty: { code: 0, result: { data: [] } }, malformed: { code: 0, result: {} } },
+];
+for (const exchange of balanceCases) {
+  describe(`${exchange.name} private read contract`, () => {
+    const makeAdapter = (options = {}) => {
+      const adapter = exchange.create(null, options);
+      adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: exchange.apiSecret });
+      return adapter;
+    };
+
+    for (const [scenario, first, delay] of [
+      ['HTTP 429 with Retry-After even if the body stream fails', () => {
+        const unreadable = new ReadableStream({ start(controller) { controller.error(new Error('socket reset')); } });
+        return new Response(unreadable, { status: 429, headers: { 'Retry-After': '3' } });
+      }, 3000],
+      ['a transient network failure', () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }); }, 1000],
+    ]) {
+      it(`retries ${scenario} and reads the successful response`, async t => {
+        const waits = [];
+        const adapter = makeAdapter({ sleep: async ms => { waits.push(ms); }, random: () => 0 });
+        const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.empty));
+        fetch.mock.mockImplementationOnce(first);
+        assert.deepEqual(await adapter.getAccountBalance('BTC'), { available: 0, hold: 0, total: 0 });
+        assert.deepEqual(waits, [delay]);
+        assert.equal(fetch.mock.callCount(), 2);
+      });
+    }
+
+    it('rejects a malformed balance and accepts an empty account', async t => {
+      const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.malformed));
+      await assert.rejects(makeAdapter().getAccountBalance('BTC'), { status: 'network' });
+      fetch.mock.mockImplementation(async () => Response.json(exchange.empty));
+      assert.deepEqual(await makeAdapter().getAccountBalance('BTC'), { available: 0, hold: 0, total: 0 });
+      assert.equal(fetch.mock.callCount(), 2);
+    });
+  });
+}
+
+describe('Coinbase private read envelopes', () => {
+  it('rejects malformed roots and explicit API errors before mapping candle rows', async t => {
+    const adapter = createCoinbaseAdapter();
+    adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: privateKey });
+    const fetch = t.mock.method(global, 'fetch');
+    const read = () => adapter.getCandles('BTC-USD', 1, 2, 'ONE_DAY');
+    for (const body of [null, 'unexpected', [], {}]) {
+      fetch.mock.mockImplementation(async () => Response.json(body));
+      await assert.rejects(read, { status: 'network', code: 'MALFORMED_RESPONSE' });
+    }
+    const error = { error: 'UNAVAILABLE', message: 'maintenance', candles: [] };
+    fetch.mock.mockImplementation(async () => Response.json(error));
+    await assert.rejects(read, { status: 200, responseData: error, message: /maintenance/ });
+    fetch.mock.mockImplementation(async () => Response.json({ candles: [] }));
+    assert.deepEqual(await read(), []);
+    assert.equal(fetch.mock.callCount(), 6);
+  });
+});
