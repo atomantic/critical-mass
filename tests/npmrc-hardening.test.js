@@ -60,3 +60,10 @@ test('Dockerfile disables lifecycle scripts before npm runs in each stage', () =
     }
   }
 });
+
+test('Dockerfile does not install npm globally and strips it from the runtime image', () => {
+  const dockerfile = readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  assert.doesNotMatch(dockerfile, /npm install --global/);
+  assert.match(dockerfile, /rm -rf \/usr\/local\/lib\/node_modules\/npm/);
+  assert.match(dockerfile, /rm -f \/usr\/local\/bin\/npm \/usr\/local\/bin\/npx/);
+});

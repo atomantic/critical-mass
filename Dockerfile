@@ -1,4 +1,4 @@
-# ─── Stage 1: Build admin UI ───────────────────────────────────
+# ─── Stage 1: Build admin UI ──────────────────────────────────────
 FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS builder
 
 WORKDIR /app
@@ -15,7 +15,7 @@ COPY admin/ ./admin/
 COPY shared/ ./shared/
 RUN cd admin && npm run build
 
-# ─── Stage 2: Production runtime ──────────────────────────────
+# ─── Stage 2: Production runtime ──────────────────────────
 FROM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216
 
 WORKDIR /app
@@ -24,9 +24,7 @@ ENV npm_config_ignore_scripts=true
 
 # Install the container process manager from its dedicated dependency lock
 COPY docker/pm2/package.json docker/pm2/package-lock.json /opt/pm2/
-# Node's pinned base bundles npm 11.20.0 with vulnerable brace-expansion and undici.
-RUN npm install --global npm@12.2.2 \
-    && npm ci --omit=dev --prefix /opt/pm2
+RUN npm ci --omit=dev --prefix /opt/pm2
 ENV PATH="/opt/pm2/node_modules/.bin:${PATH}"
 # PM2 otherwise calls version.pm2.io daily with TLS verification disabled
 ENV PM2_DISABLE_VERSION_CHECK=1
