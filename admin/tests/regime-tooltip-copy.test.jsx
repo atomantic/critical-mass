@@ -45,6 +45,12 @@ it('describes the inputs to the base size and take-profit optimizers', () => {
   expect(CONFIG_TOOLTIPS.tpRange).toContain('completed cycles and streaming volatility samples')
 })
 
+it('describes the best-bid offset and configurable Harvest Scale', () => {
+  expect(CONFIG_TOOLTIPS.entryOffset).toContain('below the current best bid')
+  const { container } = render(REGIME_TOOLTIPS.micro)
+  expect(container.textContent).toMatch(/HARVEST.*uses Harvest Scale \(default 1\.0x\)/)
+})
+
 it('advises a manual preset switch even while Auto Aggressiveness is enabled', () => {
   const addToast = vi.fn()
   const config = { aggressiveness: 'moderate', autoAggressivenessEnabled: true }
