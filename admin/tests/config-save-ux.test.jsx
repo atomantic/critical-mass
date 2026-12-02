@@ -251,6 +251,41 @@ describe('config save response handling', () => {
     await waitFor(() => expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type, message })))
     expect(props.onConfigUpdate).toHaveBeenCalledTimes(refresh ? 1 : 0)
   })
+
+  it('previews all 11 aggressiveness parameters and highlights every changed value', () => {
+    const preset = {
+      kFactor: 0.8, minIntervalMs: 180000, maxIntervalMs: 7200000,
+      entryOffsetBps: 25, entryOffsetUpBps: 13, entryOffsetDownBps: 38,
+      orderStaleMs: 300000, cautionScale: 0.15, trendScale: 0,
+      maxCycleBuys: 10, mergeProximityScale: 0.5,
+    }
+    const changed = { entryOffsetUpBps: 10, entryOffsetDownBps: 40, orderStaleMs: 450000, mergeProximityScale: 0.75 }
+    render(<AggressivenessControl
+      config={{ ...preset, ...changed, aggressiveness: 'custom' }}
+      exchange="coinbase" pairQuery="" onConfigUpdate={vi.fn()}
+      presets={{ conservative: preset, moderate: preset, aggressive: preset, maximum: preset }}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
+
+    const expected = [
+      ['kFactor', 'k Factor', '0.8'],
+      ['minIntervalMs', 'Min Interval', '3min'],
+      ['maxIntervalMs', 'Max Interval', '2hr'],
+      ['entryOffsetBps', 'Entry Offset (bps)', '25bps'],
+      ['entryOffsetUpBps', 'Entry Offset Up (bps)', '13bps'],
+      ['entryOffsetDownBps', 'Entry Offset Down (bps)', '38bps'],
+      ['orderStaleMs', 'Order Stale Floor (ms)', '5min'],
+      ['cautionScale', 'Caution Scale', '0.15'],
+      ['trendScale', 'Trend Scale', '0'],
+      ['maxCycleBuys', 'Max Cycle Buys', '10'],
+      ['mergeProximityScale', 'Merge Proximity Scale', '0.5'],
+    ]
+    for (const [key, label, value] of expected) {
+      const valueElement = screen.getByText(label).nextElementSibling
+      expect(valueElement.textContent).toBe(value)
+      expect(valueElement.className).toContain(changed[key] === undefined ? 'text-gray-300' : 'text-yellow-400')
+    }
+  })
 })
 
 describe('dry-run restart', () => {
