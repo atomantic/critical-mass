@@ -536,6 +536,15 @@ const isOrderStillOpen = (openOrders, orderId) =>
   Array.isArray(openOrders) && openOrders.some(o => o && o.orderId === orderId);
 
 /**
+ * Only a complete open-orders listing can establish that an order is absent.
+ * @param {(Array<{orderId?: string}> & {incomplete?: boolean})|null|undefined} openOrders
+ * @param {string} orderId
+ * @returns {boolean}
+ */
+const isOrderConfirmedAbsent = (openOrders, orderId) =>
+  Array.isArray(openOrders) && !openOrders.incomplete && !isOrderStillOpen(openOrders, orderId);
+
+/**
  * Read a request/payload flag that must be a literal boolean when present,
  * rejecting everything else (issue #454) — strings like "false", numbers,
  * arrays, objects and null are NOT coerced. Used at both the gateway route
@@ -616,6 +625,7 @@ module.exports = {
   isOrderNotFoundError,
   isPostOnlyRejection,
   isOrderStillOpen,
+  isOrderConfirmedAbsent,
   readJSON,
   writeJSON,
   parseTSV,
