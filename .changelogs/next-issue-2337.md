@@ -1,0 +1,2 @@
+- Docker now reports the container as unhealthy when the dashboard gateway stops responding, even if the exchange engines are still running.
+- CI, Docker build and release jobs now have explicit time limits so stalled jobs fail sooner.
