@@ -20,7 +20,7 @@ const getEngineStatus = (exchange) => {
       label: 'Draining',
       color: 'bg-yellow-600',
       textColor: 'text-yellow-100',
-      dropdownColor: 'bg-yellow-600/50',
+      dropdownColor: 'bg-yellow-700/50',
       dropdownTextColor: 'text-yellow-200',
       pulse: true,
     }
@@ -43,7 +43,7 @@ const getEngineStatus = (exchange) => {
       label: isDry ? 'Dry-Run' : 'Running',
       color: isDry ? 'bg-purple-600' : 'bg-green-600',
       textColor: isDry ? 'text-purple-100' : 'text-green-100',
-      dropdownColor: isDry ? 'bg-purple-600/50' : 'bg-green-600/50',
+      dropdownColor: isDry ? 'bg-purple-600/50' : 'bg-green-700/50',
       dropdownTextColor: isDry ? 'text-purple-200' : 'text-green-200',
       pulse: true,
     }
