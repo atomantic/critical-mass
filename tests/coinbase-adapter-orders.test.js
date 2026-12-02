@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe('coinbase getOrder response validation', () => {
   it('reports a missing or non-object order as a network error with endpoint metadata', async () => {
-    for (const body of [{}, { order: null }, { order: [] }]) {
+    for (const body of [null, {}, { order: null }, { order: [] }]) {
       const adapter = createCoinbaseAdapter(keysPath);
       installFetchMock(() => body);
       await assert.rejects(
