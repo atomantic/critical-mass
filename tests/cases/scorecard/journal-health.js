@@ -5,8 +5,31 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createScorecard } = require('../../../src/updown/scorecard');
+const { drainPendingWrites } = require('../../../src/pending-writes');
 
 describe('scorecard journal health', () => {
+  it('writes the daily journal to the instance directory with the default writer', async (t) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-journal-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const scorecardDir = path.join(dir, 'custom-scorecard');
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit: () => {} }) },
+      lastPriceFn: () => 100,
+      scorecardDir,
+    });
+    t.after(() => scorecard.stop());
+
+    scorecard.recordPerpFill({ action: 'OPEN', price: 100 });
+    assert.equal((await drainPendingWrites()).drained, true);
+    const files = await fs.readdir(scorecardDir);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^\d{4}-\d{2}-\d{2}\.jsonl$/);
+    const content = await fs.readFile(path.join(scorecardDir, files[0]), 'utf8');
+    const { ts, ...record } = JSON.parse(content);
+    assert.ok(Number.isFinite(Date.parse(ts)));
+    assert.deepEqual(record, { type: 'perp_fill', action: 'OPEN', price: 100, priceSource: 'coinbase' });
+  });
+
   it('keeps getMetrics as a pure read with no journal writes', async () => {
     const writes = [];
     const scorecard = createScorecard({

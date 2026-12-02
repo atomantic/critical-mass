@@ -34,7 +34,10 @@ const loadRoute = (dir, updownService = {}) => {
   const routeModule = { exports: {} }
   vm.runInNewContext(fs.readFileSync(routePath, 'utf8'), {
     module: routeModule,
-    require: id => id === '../paths' ? { UPDOWN_DATA_DIR: dir } : id === 'fs' ? fsSpy : routeRequire(id),
+    require: id => {
+      if (id === '../updown/scorecard') return { ...routeRequire(id), SCORECARD_DIR: path.join(dir, 'scorecard') }
+      return id === 'fs' ? fsSpy : routeRequire(id)
+    },
   }, { filename: routePath })
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
