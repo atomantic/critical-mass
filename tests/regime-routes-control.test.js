@@ -909,6 +909,71 @@ describe('placement intent discard respects engine ownership', () => {
     return { app, discard };
   };
 
+  const endpoint = 'POST /api/:exchange/regime/reconcile-placement-intent';
+  const channel = IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT;
+
+  it('rejects a blank intent ID before contacting IPC', async () => {
+    const { app, discard } = setup({
+      isConnected: () => true,
+      request: () => assert.fail('a blank intent ID must not reach IPC'),
+    });
+
+    const res = await invoke(app, endpoint, reqFor({ intentId: '  \t', action: 'discard' }));
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body, { success: false, error: 'intentId is required' });
+    assert.equal(discard.mock.callCount(), 0);
+  });
+
+  it('discards through the connected engine and preserves stopped-fund errors', async () => {
+    const handlers = new Map();
+    const intent = { id: 'intent-1' };
+    let intents = [intent];
+    let starting = false;
+    registerRegimeIpcHandlers({ onRequest: (name, handler) => handlers.set(name, handler) }, {
+      resolvePair: (_exchange, pair) => pair,
+      fundKey: (exchange, pair) => `${exchange}/${pair}`,
+      regimeEngines: new Map(),
+      isStartInFlight: () => starting,
+      describePlacementIntents: () => intents,
+      isBlockingPlacementIntent: () => true,
+      resolvePlacementIntent: (exchange, pair, intentId) => {
+        assert.deepEqual([exchange, pair, intentId], ['cryptocom', 'CRO_USD', intent.id]);
+        intents = [];
+        return intent;
+      },
+      logger: () => ({ warn: () => {} }),
+    });
+    const request = mock.fn((name, payload, exchange, pair) => handlers.get(name)(payload, exchange, pair));
+    const { app, discard } = setup({ isConnected: () => true, request });
+    const discardBody = { intentId: ' intent-1 ', action: 'discard' };
+
+    starting = true;
+    const conflict = await invoke(app, endpoint, reqFor(discardBody));
+    assert.equal(conflict.statusCode, 409);
+    assert.equal(conflict.body.success, false);
+    assert.deepEqual(intents, [intent]);
+
+    starting = false;
+    const discarded = await invoke(app, endpoint, reqFor(discardBody));
+    assert.equal(discarded.statusCode, 200);
+    assert.deepEqual(discarded.body, {
+      success: true, exchange: 'cryptocom', pair: 'CRO_USD',
+      message: 'Discarded the placement intent; placements resume when the engine starts',
+    });
+    assert.deepEqual(request.mock.calls[1].arguments, [channel, { intentId: 'intent-1', action: 'discard' }, 'cryptocom', 'CRO_USD']);
+    assert.deepEqual(intents, []);
+
+    const missing = await invoke(app, endpoint, reqFor(discardBody));
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.body.success, false);
+
+    const adopt = await invoke(app, endpoint, reqFor({ ...discardBody, action: 'adopt' }));
+    assert.equal(adopt.statusCode, 400);
+    assert.deepEqual(adopt.body, { success: false, error: 'Regime engine not running' });
+
+    assert.equal(discard.mock.callCount(), 0);
+  });
+
   for (const kind of ['refusal', 'timeout']) {
     it(`does not discard on disk after a connected engine ${kind}`, async () => {
       const { app, discard } = setup({
@@ -931,7 +996,7 @@ describe('placement intent discard respects engine ownership', () => {
         isConnected: () => false,
         request: () => Promise.reject(new Error('IPC disconnected')),
       });
-      const res = await invoke(app, 'POST /api/:exchange/regime/reconcile-placement-intent', reqFor({ intentId: 'intent-1', action: 'discard' }));
+      const res = await invoke(app, 'POST /api/:exchange/regime/reconcile-placement-intent', reqFor({ intentId: ' intent-1 ', action: 'discard' }));
       assert.equal(res.statusCode, 200);
       assert.equal(res.body.success, true);
       assert.equal(res.body.engineDown, true);

@@ -15,6 +15,7 @@
 const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-conversion-transaction');
+const placementIntentStorage = require('../placement-intent-storage');
 const { validateUnaccountedFillsStartDate } = require('../unaccounted-fills-start-date');
 const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 
@@ -38,6 +39,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     lookupStoppedFundTpOrder, createManualTradeImporter,
     fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks,
     isStartInFlight, convertingFunds, isDcaImportPending = hasPendingDcaImport,
+    describePlacementIntents = placementIntentStorage.describePlacementIntents,
+    isBlockingPlacementIntent = placementIntentStorage.isBlockingPlacementIntent,
+    resolvePlacementIntent = placementIntentStorage.resolvePlacementIntent,
   } = deps;
 
   // The only write in the regime:status path: the engine process owns
@@ -210,10 +214,39 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, async (payload, exchange, pair) => {
+    const intentId = typeof payload?.intentId === 'string' ? payload.intentId.trim() : '';
+    const action = payload?.action;
+    if (!intentId) return { success: false, statusCode: 400, error: 'intentId is required' };
+    if (action !== 'adopt' && action !== 'discard') {
+      return { success: false, statusCode: 400, error: "action must be 'adopt' or 'discard'" };
+    }
+
     const resolvedPair = resolvePair(exchange, pair);
+    // The engine is registered before startup reconciliation finishes.
+    if (action === 'discard' && isStartInFlight(exchange, resolvedPair)) {
+      return { success: false, statusCode: 409, error: 'Regime engine is starting — wait for startup to complete before discarding placement intents' };
+    }
+
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.reconcilePlacementIntent(payload.intentId, payload.action);
+    if (!engine) {
+      if (action !== 'discard') return { success: false, error: 'Regime engine not running' };
+
+      // Keep the check and disk removal synchronous so a start in this process
+      // cannot begin recovery between them.
+      const hasBlockingIntent = describePlacementIntents(exchange, resolvedPair)
+        .some(intent => intent.id === intentId && isBlockingPlacementIntent(intent));
+      if (!hasBlockingIntent || !resolvePlacementIntent(exchange, resolvedPair, intentId)) {
+        return { success: false, statusCode: 404, error: `No unresolved placement intent ${intentId} on this fund` };
+      }
+
+      logger(exchange, resolvedPair).warn(
+        `🧹 [${exchange}/${resolvedPair}] Operator discarded placement intent ${intentId} while the fund was stopped`,
+        { action: 'discard-placement-intent', intentId },
+      );
+      return { success: true, exchange, pair: resolvedPair, message: 'Discarded the placement intent; placements resume when the engine starts' };
+    }
+
+    const result = await engine.reconcilePlacementIntent(intentId, action);
     return { ...result, exchange, pair: resolvedPair, status: engine.getStatus() };
   });
 

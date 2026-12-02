@@ -1,6 +1,9 @@
 const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
+const {
+  loadPlacementIntents, markPlacementIntentUnresolved, recordPlacementIntent,
+} = require('../src/placement-intent-storage');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 
 const EXCHANGE = 'cryptocom';
@@ -29,6 +32,83 @@ const register = (deps = {}, engine) => {
 };
 
 const argsOf = (fn) => fn.mock.calls.map((call) => call.arguments);
+
+describe('placement intent reconciliation IPC', () => {
+  const channel = IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT;
+  const discard = { intentId: 'intent-1', action: 'discard' };
+  const isStartInFlight = () => false;
+
+  it('validates direct IPC payloads before resolving the fund', async () => {
+    const call = register({ resolvePair: () => assert.fail('invalid payload must not resolve a fund') });
+    for (const intentId of [undefined, 123, '  \t']) {
+      assert.deepEqual(await call(channel, { ...discard, intentId }), {
+        success: false, statusCode: 400, error: 'intentId is required',
+      });
+    }
+    assert.deepEqual(await call(channel, { ...discard, action: 'remove' }), {
+      success: false, statusCode: 400, error: "action must be 'adopt' or 'discard'",
+    });
+  });
+
+  it('discards just the selected blocking intent from a stopped fund on disk', async () => {
+    const unresolved = recordPlacementIntent(fund);
+    markPlacementIntentUnresolved(EXCHANGE, PAIR, unresolved.id);
+    const dispatching = recordPlacementIntent(fund);
+    const warn = mock.fn();
+    const logger = mock.fn(() => ({ warn }));
+    const call = register({ isStartInFlight, logger });
+
+    // The stopped engine may still have a dispatch in flight. Leave it intact.
+    const pending = await call(channel, { ...discard, intentId: dispatching.id });
+    assert.equal(pending.statusCode, 404);
+    assert.deepEqual(loadPlacementIntents(EXCHANGE, PAIR).map(intent => intent.id), [unresolved.id, dispatching.id]);
+
+    assert.deepEqual(await call(channel, { ...discard, intentId: ` ${unresolved.id} ` }), {
+      success: true, ...fund, message: 'Discarded the placement intent; placements resume when the engine starts',
+    });
+    assert.deepEqual(loadPlacementIntents(EXCHANGE, PAIR).map(intent => intent.id), [dispatching.id]);
+    assert.deepEqual(argsOf(logger), [[EXCHANGE, PAIR]]);
+    assert.equal(warn.mock.callCount(), 1);
+
+    const missing = await call(channel, { ...discard, intentId: unresolved.id });
+    assert.equal(missing.success, false);
+    assert.equal(missing.statusCode, 404);
+  });
+
+  it('keeps adoption exclusive to the running engine', async () => {
+    const call = register({
+      describePlacementIntents: () => assert.fail('stopped adoption must not read placement intents'),
+    });
+    assert.deepEqual(await call(channel, { ...discard, action: 'adopt' }), notRunning);
+  });
+
+  it('blocks discard throughout startup, including after engine registration', async () => {
+    const engine = { reconcilePlacementIntent: () => assert.fail('startup owns placement reconciliation') };
+    for (const startingEngine of [undefined, engine]) {
+      const startup = mock.fn(() => true);
+      const call = register({
+        isStartInFlight: startup,
+        describePlacementIntents: () => assert.fail('discard must not read placement intents during startup'),
+        resolvePlacementIntent: () => assert.fail('discard must not remove placement intents during startup'),
+      }, startingEngine);
+
+      const result = await call(channel, discard);
+      assert.equal(result.success, false);
+      assert.equal(result.statusCode, 409);
+      assert.match(result.error, /starting/);
+      assert.deepEqual(argsOf(startup), [[EXCHANGE, PAIR]]);
+    }
+  });
+
+  it('delegates reconciliation to a running engine with the normalized ID', async () => {
+    const reconcilePlacementIntent = mock.fn(async () => ({ success: true }));
+    const status = { running: true };
+    const call = register({ isStartInFlight }, { reconcilePlacementIntent, getStatus: () => status });
+
+    assert.deepEqual(await call(channel, { ...discard, intentId: ' intent-1 ' }), { success: true, ...fund, status });
+    assert.deepEqual(argsOf(reconcilePlacementIntent), [['intent-1', 'discard']]);
+  });
+});
 
 describe('regime open-orders IPC', () => {
   const channel = IPC_CHANNELS.REGIME_OPEN_ORDERS;
