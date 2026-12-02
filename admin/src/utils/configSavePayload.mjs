@@ -1,3 +1,8 @@
+import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
+
+// Retired cancel throttling is still present in older fund drafts.
+const inactiveKeys = new Set(['cancelRateLimitMs', ...REGIME_FIELDS.filter(field => !field.editable).map(field => field.key)])
+
 // Fields whose value differs from the baseline. Values are plain JSON, so a
 // serialized comparison covers nested arrays/objects.
 const changedFields = (draft = {}, baseline = {}) => Object.fromEntries(
@@ -12,9 +17,8 @@ export const buildSavePayload = (draft, baseline) => {
   const { regime, ...fund } = draft
   const payload = changedFields(fund, baseline)
   if (regime) {
-    // Keep legacy values in readback and omit them from active edits. Depth
-    // protection lacks production market data, and cancel throttling was removed.
-    const { minDepthUsdc, depthPauseMs, cancelRateLimitMs, ...editableRegime } = changedFields(regime, baseline?.regime)
+    const editableRegime = changedFields(regime, baseline?.regime)
+    for (const key of inactiveKeys) delete editableRegime[key]
     if (Object.keys(editableRegime).length) payload.regime = editableRegime
   }
   return payload

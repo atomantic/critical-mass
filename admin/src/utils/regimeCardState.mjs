@@ -1,17 +1,13 @@
+import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
+
 // Disclosure state for the collapsible advanced cards on the fund Config page.
 // Pure helpers (no React) so the badge / auto-open rules are unit-testable.
 
 // Regime keys each collapsible card owns, by card id.
-export const DISCLOSURE_CARD_FIELDS = {
-  orderExecution: ['entryOffsetBps', 'entryOffsetUpBps', 'entryOffsetDownBps', 'entryMaxRetries', 'orderStaleMs', 'maxOpenOrders', 'tpUpdateThresholdPct', 'reconcileIntervalMs', 'fillDriftSweepMs'],
-  systemHealth: ['staleDataMs', 'staleOrdersMs', 'wsConnectGraceMs', 'maxLatencyMs', 'safeRecoveryMs', 'maxRestErrors', 'maxRateLimits'],
-  safetyTail: ['maxSpreadBps', 'spreadPauseMs', 'flashMoveMult', 'flashCooldownMs', 'cancelEntriesOnFlash'],
-  regimeDetection: ['momentumMult', 'volExpansionMult', 'volContractionMult', 'vwapPeriodHours', 'trendConfirmationPeriods'],
-  macro: ['macroEnabled', 'macroUpdateIntervalMs', 'aggressivenessSuggestionHours', 'macroHysteresis', 'macroAccumulationThreshold', 'macroDeclineThreshold', 'macroMarkupThreshold',
-    'macroAccumulationSizeMult', 'macroAccumulationTpMult', 'macroAccumulationOffsetMult', 'macroMarkupSizeMult', 'macroMarkupTpMult', 'macroMarkupOffsetMult',
-    'macroDeclineSizeMult', 'macroDeclineTpMult', 'macroDeclineOffsetMult', 'longTermBiasEnabled', 'longTermLookbackDays', 'longTermUpdateIntervalMs',
-    'autoAggressivenessEnabled', 'autoAggressivenessMinMult', 'autoAggressivenessMaxMult', 'autoAggressivenessGovernorStart', 'autoAggressivenessGovernorEnd'],
-}
+const disclosureCards = ['orderExecution', 'systemHealth', 'safetyTail', 'regimeDetection', 'macro']
+export const DISCLOSURE_CARD_FIELDS = Object.fromEntries(disclosureCards.map(card => [
+  card, REGIME_FIELDS.filter(field => field.editable && field.card === card).map(field => field.key),
+]))
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 

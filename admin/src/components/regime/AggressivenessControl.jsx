@@ -72,7 +72,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
   return (
     <div className="mb-4">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs text-gray-400">Aggressiveness Level</span>
+        <span className="text-xs text-gray-400">{CONFIG_FIELD_LABELS.aggressiveness}</span>
         {currentLevel === 'custom' && (
           <span className="px-1.5 py-0.5 bg-purple-900/50 text-purple-400 text-2xs rounded-sm">
             Custom
@@ -98,6 +98,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
           return (
             <button
               key={level.id}
+              name="aggressiveness"
               type="button"
               onClick={() => setPreviewLevel(level.id)}
               aria-pressed={previewLevel === level.id}

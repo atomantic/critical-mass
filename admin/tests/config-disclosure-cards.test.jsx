@@ -1,8 +1,8 @@
 import React from 'react'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
+import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
+import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { DurationInput } from '../src/components/config/ConfigFormControls'
@@ -116,16 +116,19 @@ describe('disclosure cards', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('card field lists match the fields each card renders', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../src/components/config/RegimeConfigCards.jsx'), 'utf8')
-    const ids = { orderExecution: 'OrderExecutionCard', systemHealth: 'SystemHealthCard', safetyTail: 'SafetyTailEventsCard', regimeDetection: 'RegimeDetectionCard', macro: 'MacroRegimeCard' }
-    for (const [id, fn] of Object.entries(ids)) {
-      const start = src.indexOf(`export function ${fn}`)
-      const end = src.indexOf('\nexport function', start + 1)
-      const body = src.slice(start, end < 0 ? undefined : end)
-      const used = new Set([...body.matchAll(/fv\('(\w+)'\)/g)].map(m => m[1]))
-      if (/regimeConfig\.macroEnabled/.test(body)) used.add('macroEnabled')
-      expect([...used].sort()).toEqual([...DISCLOSURE_CARD_FIELDS[id]].sort())
+  it('renders every editable field and assigns each disclosure its rendered fields', () => {
+    stub()
+    // Auto-switch exposes the ladder settings while reactive mode still shows tail events.
+    const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true, celestialEnabled: true,
+      autoAggressivenessEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true }
+    mount(regime)
+    render(<AggressivenessControl config={regime} presets={{}} />)
+    const controlNames = root => [...root.querySelectorAll('input[name], select[name], button[name]')].map(el => el.name)
+    expect([...new Set(controlNames(document))].sort()).toEqual(REGIME_FIELDS.filter(f => f.editable).map(f => f.key).sort())
+    const titles = { orderExecution: 'Order Execution', systemHealth: 'System Health', safetyTail: 'Safety & Tail Events',
+      regimeDetection: 'Regime Detection', macro: 'Macro Regime (Multi-Timeframe)' }
+    for (const [id, title] of Object.entries(titles)) {
+      expect(controlNames(card(title))).toEqual(DISCLOSURE_CARD_FIELDS[id])
     }
   })
 })

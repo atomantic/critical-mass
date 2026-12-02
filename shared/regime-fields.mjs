@@ -10,17 +10,17 @@ export const AGGRESSIVENESS_LEVELS = /** @type {const} */ (['conservative', 'mod
 
 /**
  * @typedef {{
- *   key: string, card: string, editable: boolean, label: string, hint?: string, errorLabel?: string,
+ *   key: string, card: string, group?: string, editable: boolean, label: string, labelDetail?: string, hint?: string, errorLabel?: string,
  *   optional?: true, preset?: {order: number} & Record<typeof AGGRESSIVENESS_LEVELS[number], number>
  * } & (
- *   {type: 'boolean', default: boolean, input: 'toggle'} |
- *   {type: 'string', default: string, input: 'select', enum: readonly string[]} |
+ *   {type: 'boolean', default: boolean, input: 'toggle', checkbox?: true} |
+ *   {type: 'string', default: string, input: 'select', enum: readonly string[], optionLabels?: Record<string, string>} |
  *   {type: 'number', default: number, input: 'number'|'duration', min: number, max: number,
- *    integer?: true, allowZero?: true, exclusiveMin?: true}
+ *    integer?: true, allowZero?: true, exclusiveMin?: true, editDecimals?: number, clampOnEdit?: true}
  * )} RegimeFieldDefinition
  */
 
-// Currency placeholders in editor copy are resolved against the current fund.
+// Editor copy can interpolate the fund currencies and the declared bounds.
 /** @satisfies {readonly RegimeFieldDefinition[]} */
 export const REGIME_FIELDS = /** @type {const} */ ([
   // Activation
@@ -46,9 +46,8 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   },
   {
     key: 'kFactor', default: 0.65, type: 'number', min: 0.2, max: 0.8,
-    card: 'volatilityClock', input: 'number', editable: true, label: 'k Factor (ATR mult)',
+    card: 'volatilityClock', input: 'number', editable: true, label: 'k Factor', labelDetail: 'ATR mult',
     hint: 'Higher = longer waits between entries',
-    errorLabel: 'k Factor',
     preset: { order: 1, conservative: 0.8, moderate: 0.65, aggressive: 0.5, maximum: 0.3 },
   },
   {
@@ -104,42 +103,57 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'entryMode', default: 'reactive', type: 'string', enum: ['reactive', 'ladder'],
     card: 'entryModeLadder', input: 'select', editable: true, label: 'Entry Mode',
+    optionLabels: {
+      reactive: 'Reactive (single order)',
+      ladder: 'Ladder (pre-positioned)',
+    },
     hint: 'Reactive: one order per trigger. Ladder: multiple orders spread across price levels',
     optional: true,
   },
   {
     key: 'ladderAutoSwitch', default: false, type: 'boolean',
-    card: 'entryModeLadder', input: 'toggle', editable: true, label: 'Auto-Switch on Vol',
+    card: 'entryModeLadder', group: 'autoSwitch', input: 'toggle', checkbox: true, editable: true, label: 'Auto-Switch on Vol',
     hint: 'Switch from reactive to ladder when vol spikes',
     optional: true,
   },
   {
     key: 'ladderAutoSwitchVolMult', default: 2, type: 'number', min: 1, max: 10,
-    card: 'entryModeLadder', input: 'number', editable: true, label: 'Auto-Switch Vol Mult',
+    card: 'entryModeLadder', group: 'volatility', input: 'number', editable: true, label: 'Auto-Switch Vol Mult',
     hint: 'Switch to ladder when realized volatility reaches this multiple of its baseline (1.5 = 50% above)',
     optional: true,
   },
   {
     key: 'ladderMaxAthDropPct', default: 80, type: 'number', min: 10, max: 95,
-    card: 'entryModeLadder', input: 'number', editable: true, label: 'Max ATH Drop %',
+    card: 'entryModeLadder', group: 'ladder', input: 'number', editable: true, label: 'Max ATH Drop %',
     hint: 'Floor = ATH × (1 - this/100). 80 means lowest bid at 20% of ATH',
     optional: true,
   },
   {
     key: 'ladderMinSpacingPct', default: 0.5, type: 'number', min: 0.01, max: 5,
-    card: 'entryModeLadder', input: 'number', editable: true, label: 'Min Spacing %',
+    card: 'entryModeLadder', group: 'ladder', input: 'number', editable: true, label: 'Min Spacing %',
     hint: 'Minimum gap between adjacent rungs',
     optional: true,
   },
   {
     key: 'ladderSpacingMode', default: 'sqrt', type: 'string', enum: ['linear', 'sqrt', 'exponential'],
-    card: 'entryModeLadder', input: 'select', editable: true, label: 'Spacing Mode',
+    card: 'entryModeLadder', group: 'ladder', input: 'select', editable: true, label: 'Spacing Mode',
+    optionLabels: {
+      linear: 'Linear (even spacing)',
+      sqrt: 'Sqrt (denser near bottom)',
+      exponential: 'Exponential (denser near top)',
+    },
     hint: 'How orders are distributed across the price range',
     optional: true,
   },
   {
     key: 'ladderSizeMode', default: 'fibonacci', type: 'string', enum: ['flat', 'linear', 'sqrt', 'fibonacci'],
-    card: 'entryModeLadder', input: 'select', editable: true, label: 'Size Mode',
+    card: 'entryModeLadder', group: 'ladder', input: 'select', editable: true, label: 'Size Mode',
+    optionLabels: {
+      fibonacci: 'Fibonacci (escalating at bottom)',
+      flat: 'Flat (equal sizes)',
+      linear: 'Linear (larger at bottom)',
+      sqrt: 'Sqrt (moderate scaling)',
+    },
     hint: 'How order sizes scale across the ladder',
     optional: true,
   },
@@ -163,7 +177,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'holdbackRatio', default: 0.5, type: 'number', min: 0, max: 1,
     card: 'takeProfit', input: 'number', editable: true, label: 'Holdback Ratio',
-    hint: 'Base share of gross TP profit allocated to retained asset (0-1)',
+    hint: 'Base share of gross TP profit allocated to retained asset ({min}-{max})',
   },
 
   // Regime detection
@@ -196,18 +210,18 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   // Celestial hierarchy
   {
     key: 'celestialEnabled', default: true, type: 'boolean',
-    card: 'celestialHierarchy', input: 'toggle', editable: true, label: 'Enable Celestial Bodies',
+    card: 'celestialHierarchy', group: 'switch', input: 'toggle', editable: true, label: 'Enable Celestial Bodies',
     errorLabel: 'Celestial Hierarchy',
   },
   {
     key: 'maxCelestialBodies', default: 10, type: 'number', min: 1, max: 1000, integer: true,
-    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Max Celestial Bodies',
-    hint: 'Max concurrent body TP orders (1-1000)',
+    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Max Celestial Bodies', editDecimals: 0,
+    hint: 'Max concurrent body TP orders ({min}-{max})',
   },
   {
     key: 'mergeProximityScale', type: 'number', ...MERGE_PROXIMITY_BOUNDS,
-    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Merge Proximity Scale',
-    hint: 'How aggressively bodies merge (0.25=conservative, 1.0=default, 3.0=aggressive)',
+    card: 'celestialHierarchy', input: 'number', editable: true, label: 'Merge Proximity Scale', editDecimals: 2, clampOnEdit: true,
+    hint: 'How aggressively bodies merge ({min}=conservative, {default}=default, {max}=aggressive)',
     optional: true,
     preset: { order: 11, conservative: 0.5, moderate: 1, aggressive: 1.5, maximum: 2.5 },
   },
@@ -215,24 +229,24 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   // Macro
   {
     key: 'macroEnabled', default: false, type: 'boolean',
-    card: 'macro', input: 'toggle', editable: true, label: 'Enable Macro Regime',
+    card: 'macro', group: 'switch', input: 'toggle', editable: true, label: 'Enable Macro Regime',
     errorLabel: 'Macro Regime',
   },
   {
     key: 'macroUpdateIntervalMs', default: 300000, type: 'number', min: 60000, max: 600000,
     card: 'macro', input: 'duration', editable: true, label: 'Update Interval',
-    hint: 'How often to re-score macro (1-10 min)',
+    hint: 'How often to re-score macro ({minMinutes}-{maxMinutes} min)',
     errorLabel: 'Update Interval (ms)',
   },
   {
     key: 'aggressivenessSuggestionHours', default: 6, type: 'number', min: 0.01, max: 720,
     card: 'macro', input: 'number', editable: true, label: 'Suggestion Delay (hours)',
-    hint: 'Stable long-term bias divergence before an advisory (0.01–720). Advisories never switch presets automatically.',
+    hint: 'Stable long-term bias divergence before an advisory ({min}–{max}). Advisories never switch presets automatically.',
   },
   {
     key: 'macroHysteresis', default: 5, type: 'number', min: 0, max: 20,
     card: 'macro', input: 'number', editable: true, label: 'Hysteresis',
-    hint: 'Score buffer to prevent mode chatter (0–20)',
+    hint: 'Score buffer to prevent mode chatter ({min}–{max})',
   },
   {
     key: 'macroAccumulationThreshold', default: -15, type: 'number', min: -100, max: 100,
@@ -251,103 +265,103 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   },
   {
     key: 'macroAccumulationSizeMult', default: 1.3, type: 'number', min: 0.1, max: 3, allowZero: true,
-    card: 'macro', input: 'number', editable: true, label: 'Size',
-    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    card: 'macro', group: 'accumulation', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use {min}–{max}.',
     errorLabel: 'Accumulation Size',
   },
   {
     key: 'macroAccumulationTpMult', default: 0.85, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'TP',
+    card: 'macro', group: 'accumulation', input: 'number', editable: true, label: 'TP',
     hint: 'Tighter',
     errorLabel: 'Accumulation TP',
   },
   {
     key: 'macroAccumulationOffsetMult', default: 0.8, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    card: 'macro', group: 'accumulation', input: 'number', editable: true, label: 'Offset',
     hint: 'Tighter',
     errorLabel: 'Accumulation Offset',
   },
   {
     key: 'macroMarkupSizeMult', default: 0.7, type: 'number', min: 0.1, max: 3, allowZero: true,
-    card: 'macro', input: 'number', editable: true, label: 'Size',
-    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    card: 'macro', group: 'markup', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use {min}–{max}.',
     errorLabel: 'Markup Size',
   },
   {
     key: 'macroMarkupTpMult', default: 1.3, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'TP',
+    card: 'macro', group: 'markup', input: 'number', editable: true, label: 'TP',
     hint: 'Wider',
     errorLabel: 'Markup TP',
   },
   {
     key: 'macroMarkupOffsetMult', default: 1.2, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    card: 'macro', group: 'markup', input: 'number', editable: true, label: 'Offset',
     hint: 'Wider',
     errorLabel: 'Markup Offset',
   },
   {
     key: 'macroDeclineSizeMult', default: 0.4, type: 'number', min: 0.1, max: 3, allowZero: true,
-    card: 'macro', input: 'number', editable: true, label: 'Size',
-    hint: '0 pauses new automatic entries. Otherwise use 0.1–3.0.',
+    card: 'macro', group: 'decline', input: 'number', editable: true, label: 'Size',
+    hint: '0 pauses new automatic entries. Otherwise use {min}–{max}.',
     errorLabel: 'Decline Size',
   },
   {
     key: 'macroDeclineTpMult', default: 0.7, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'TP',
+    card: 'macro', group: 'decline', input: 'number', editable: true, label: 'TP',
     hint: 'Tighter',
     errorLabel: 'Decline TP',
   },
   {
     key: 'macroDeclineOffsetMult', default: 1.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'Offset',
+    card: 'macro', group: 'decline', input: 'number', editable: true, label: 'Offset',
     hint: 'Wider',
     errorLabel: 'Decline Offset',
   },
   {
     key: 'longTermBiasEnabled', default: true, type: 'boolean',
-    card: 'macro', input: 'toggle', editable: true, label: 'Long-Term Bias',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Long-Term Bias',
     hint: 'Score the current price against daily candle history.',
   },
   {
     key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
-    card: 'macro', input: 'toggle', editable: true, label: 'Auto Aggressiveness',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Auto Aggressiveness',
     hint: 'Scale new reactive entries and ladder orders using fresh Long-Term Bias data.',
   },
   {
     key: 'longTermLookbackDays', default: 365, type: 'number', min: 30, max: 1825, integer: true,
-    card: 'macro', input: 'number', editable: true, label: 'Long-Term Lookback Days',
+    card: 'macro', group: 'bias', input: 'number', editable: true, label: 'Long-Term Lookback Days',
     hint: 'Daily candle window (minimum effective lookback of 60 days).',
   },
   {
     key: 'longTermUpdateIntervalMs', default: 3600000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS, integer: true,
-    card: 'macro', input: 'duration', editable: true, label: 'Long-Term Update Interval',
+    card: 'macro', group: 'bias', input: 'duration', editable: true, label: 'Long-Term Update Interval',
     hint: 'How often to refresh daily candle history.',
   },
   {
     key: 'autoAggressivenessMinMult', default: 0.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Min Multiplier',
-    hint: 'Entry size factor at a depression score of 0 (0.1–3).',
+    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Min Multiplier',
+    hint: 'Entry size factor at a depression score of 0 ({min}–{max}).',
   },
   {
     key: 'autoAggressivenessMaxMult', default: 1.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Max Multiplier',
-    hint: 'Entry size factor at a depression score of 100 before damping (0.1–3).',
+    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Max Multiplier',
+    hint: 'Entry size factor at a depression score of 100 before damping ({min}–{max}).',
   },
   {
     key: 'autoAggressivenessGovernorStart', default: 0.4, type: 'number', min: 0, max: 1,
-    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Governor Start',
-    hint: 'Fraction of the deployed capital limit where the boost starts fading (0–1).',
+    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor Start',
+    hint: 'Fraction of the deployed capital limit where the boost starts fading ({min}–{max}).',
   },
   {
     key: 'autoAggressivenessGovernorEnd', default: 0.9, type: 'number', min: 0, max: 1,
-    card: 'macro', input: 'number', editable: true, label: 'Auto Aggressiveness Governor End',
-    hint: 'Fraction where the boost is fully removed (0–1, above the start).',
+    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor End',
+    hint: 'Fraction where the boost is fully removed ({min}–{max}, above the start).',
   },
 
   // TP auto-management
   {
     key: 'tpAutoManaged', default: false, type: 'boolean',
-    card: 'tpAutoManagement', input: 'toggle', editable: true, label: 'Enable Auto-Management',
+    card: 'tpAutoManagement', group: 'switch', input: 'toggle', editable: true, label: 'Enable Auto-Management',
     errorLabel: 'TP Auto-Management',
   },
   {
@@ -384,7 +398,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   // Size auto-management
   {
     key: 'sizeAutoManaged', default: false, type: 'boolean',
-    card: 'sizeAutoManagement', input: 'toggle', editable: true, label: 'Enable Size Auto-Management',
+    card: 'sizeAutoManagement', group: 'switch', input: 'toggle', editable: true, label: 'Enable Size Auto-Management',
     hint: 'Adjust base order size and the deployment cap using completed cycles and fund equity',
     errorLabel: 'Size Auto-Management',
   },
@@ -432,17 +446,17 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   },
   {
     key: 'sizeAutoCycleBuys', default: false, type: 'boolean',
-    card: 'sizeAutoManagement', input: 'toggle', editable: true, label: 'Auto-Adjust Max Cycle Buys',
+    card: 'sizeAutoManagement', group: 'cycleSwitch', input: 'toggle', editable: true, label: 'Auto-Adjust Max Cycle Buys',
     hint: 'Adjust the per-cycle buy limit using past cycle activity',
   },
   {
     key: 'sizeMinCycleBuys', default: 10, type: 'number', min: 5, max: 50,
-    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Min Auto Cycle Buys',
+    card: 'sizeAutoManagement', group: 'cycleLimits', input: 'number', editable: true, label: 'Min Auto Cycle Buys',
     hint: 'Lowest allowed setting for the per-cycle buy limit',
   },
   {
     key: 'sizeMaxCycleBuys', default: 100, type: 'number', min: 20, max: 200,
-    card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Max Auto Cycle Buys',
+    card: 'sizeAutoManagement', group: 'cycleLimits', input: 'number', editable: true, label: 'Max Auto Cycle Buys',
     hint: 'Highest allowed setting for the per-cycle buy limit',
   },
 
@@ -477,7 +491,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'divergenceScalePct', default: 5, type: 'number', min: 0.5, max: 20,
     card: 'riskCaps', input: 'number', editable: true, label: 'Divergence Scale %',
-    hint: 'Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap (0.5–20)',
+    hint: 'Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap ({min}–{max})',
   },
   {
     key: 'drawdownResetHours', default: 72, type: 'number', min: 0, max: 720,
@@ -540,7 +554,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'fillDriftSweepMs', default: 1800000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS, integer: true, allowZero: true,
     card: 'orderExecution', input: 'duration', editable: true, label: 'Fill Drift Sweep',
-    hint: 'How often to check exchange history for fills missing from the local ledger (0 = disabled; minimum 60s when enabled)',
+    hint: 'How often to check exchange history for fills missing from the local ledger (0 = disabled; minimum {minSeconds}s when enabled)',
   },
 
   // Safety and tail events
@@ -568,7 +582,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   },
   {
     key: 'cancelEntriesOnFlash', default: true, type: 'boolean',
-    card: 'safetyTail', input: 'toggle', editable: true, label: 'Cancel Entries on Flash',
+    card: 'safetyTail', group: 'flashSwitch', input: 'toggle', checkbox: true, editable: true, label: 'Cancel Entries on Flash',
     hint: 'Pull all pending entries during flash events',
   },
 
