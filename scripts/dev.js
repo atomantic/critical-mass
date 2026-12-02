@@ -125,7 +125,13 @@ function launch(children, { signals = process, stdout = process.stdout, stderr =
 }
 
 if (require.main === module) {
-  Promise.resolve().then(() => launch(developmentChildren(undefined, undefined, process.argv[2]))).then(code => {
+  Promise.resolve().then(() => {
+    const { checkInstall } = require('./check-install');
+    const root = path.resolve(__dirname, '..');
+    const target = process.argv[2];
+    if (!checkInstall(root) || (target !== 'server' && !checkInstall(path.join(root, 'admin')))) return 1;
+    return launch(developmentChildren(root, process.env, target));
+  }).then(code => {
     process.exitCode = code;
   }).catch(error => {
     console.error('[dev] ' + error.message);

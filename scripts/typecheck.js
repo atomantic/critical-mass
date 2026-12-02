@@ -124,6 +124,8 @@ function optionValue(argv, name) {
 
 /** @param {string[]} argv */
 function main(argv) {
+  if (!require('./check-install').checkInstall(REPO_ROOT)) return 1;
+
   const update = argv.includes('--update');
   const force = argv.includes('--force');
   const project = path.resolve(optionValue(argv, '--project') || path.join(REPO_ROOT, 'jsconfig.json'));
