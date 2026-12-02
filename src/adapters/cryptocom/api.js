@@ -1,5 +1,6 @@
 // @ts-check
 const path = require('path');
+const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { createAuthenticatedRequest } = require('./auth');
 const {
@@ -458,6 +459,7 @@ const createCryptocomAdapter = (keysPath = null) => {
 
     return {
       orderId: result.order_id?.toString() || '',
+      status: exchangeOrderStatus(result, Number(result.cumulative_quantity ?? result.filled_quantity)),
       clientOrderId,
       success,
       errorMessage: success ? undefined : 'Order placement failed',
@@ -503,6 +505,7 @@ const createCryptocomAdapter = (keysPath = null) => {
       });
       return {
         orderId: '',
+        status: ORDER_STATUS.REJECTED,
         clientOrderId: '',
         success: false,
         errorMessage: `Order quantity ${baseAmount} rounds to ${roundedAmount}, below minimum ${minQty}`,
@@ -538,6 +541,7 @@ const createCryptocomAdapter = (keysPath = null) => {
 
     return {
       orderId: result.order_id?.toString() || '',
+      status: exchangeOrderStatus(result, Number(result.cumulative_quantity ?? result.filled_quantity)),
       clientOrderId,
       success,
       errorMessage: success ? undefined : 'Order placement failed',
@@ -651,6 +655,20 @@ const createCryptocomAdapter = (keysPath = null) => {
     return order && typeof order === 'object' ? order : null;
   };
 
+  /** Crypto.com uses ACTIVE/NEW/PENDING and COMPLETED alongside the canonical statuses. */
+  const exchangeOrderStatus = (order, filledQuantity) => {
+    const raw = typeof order.status === 'string' ? order.status.toUpperCase() : '';
+    if (raw === 'COMPLETED') return ORDER_STATUS.FILLED;
+    if (['ACTIVE', 'NEW', 'PENDING', 'OPEN'].includes(raw)) {
+      return filledQuantity > 0 ? ORDER_STATUS.PARTIALLY_FILLED : ORDER_STATUS.OPEN;
+    }
+    const status = normalizeOrderStatus(raw);
+    if (raw && status === ORDER_STATUS.UNKNOWN) {
+      logger.warn(`Crypto.com order status not recognized, reporting UNKNOWN: ${raw}`, { orderId: order.order_id });
+    }
+    return status;
+  };
+
   /**
    * Normalize a get-order-detail payload into the shared OrderDetails shape.
    * Shared by getOrder and findOrderByClientOrderId so a reconcile lookup never
@@ -665,40 +683,11 @@ const createCryptocomAdapter = (keysPath = null) => {
     const avgPrice = parseFloat(order.avg_price || order.filled_price || 0);
     const filledValue = parseFloat(order.cumulative_value || 0) || filledQuantity * avgPrice;
 
-    // Map status.
-    //
-    // Every order that is off the book MUST normalize to a terminal status
-    // (mirrors the Gemini adapter's guard, issue #316): EXPIRED is a
-    // documented Crypto.com Exchange v1 order status, and letting it fall
-    // through to UNKNOWN means isTerminalStatus()/isCancelledStatus() never
-    // fire, cancelPartialFillOrder never confirms terminal, and
-    // NON_ADOPTABLE_STATUSES (order-manager.js) doesn't recognize it either,
-    // so an expired order gets adopted as if it were still live (issue #682).
-    let status = 'UNKNOWN';
-    const orderStatus = (order.status || '').toUpperCase();
-    if (orderStatus === 'FILLED' || orderStatus === 'COMPLETED') {
-      status = 'FILLED';
-    } else if (orderStatus === 'CANCELED' || orderStatus === 'CANCELLED' || orderStatus === 'REJECTED') {
-      status = 'CANCELLED';
-    } else if (orderStatus === 'EXPIRED') {
-      status = 'EXPIRED';
-    } else if (orderStatus === 'ACTIVE' || orderStatus === 'NEW' || orderStatus === 'PENDING') {
-      status = filledQuantity > 0 ? 'PARTIALLY_FILLED' : 'OPEN';
-    } else if (orderStatus === 'PARTIALLY_FILLED') {
-      status = 'PARTIALLY_FILLED';
-    } else if (orderStatus) {
-      // Genuinely unrecognised — leave UNKNOWN, but log once so a new
-      // exchange status doesn't silently orphan orders the way EXPIRED did.
-      logger.warn(`Crypto.com order status not recognized, reporting UNKNOWN: ${orderStatus}`, {
-        orderId: order.order_id || fallbackId,
-      });
-    }
-
     return {
       orderId: (order.order_id || fallbackId).toString(),
       productId: order.instrument_name || '',
       side: (order.side || '').toUpperCase(),
-      status,
+      status: exchangeOrderStatus(order, filledQuantity),
       filledSize: filledQuantity,
       filledValue,
       averageFilledPrice: avgPrice,
@@ -739,7 +728,9 @@ const createCryptocomAdapter = (keysPath = null) => {
         orderId: order.order_id?.toString(),
         productId: order.instrument_name,
         side: (order.side || '').toUpperCase(),
-        status: filledQty > 0 ? 'PARTIALLY_FILLED' : 'OPEN',
+        status: order.status == null
+          ? (filledQty > 0 ? ORDER_STATUS.PARTIALLY_FILLED : ORDER_STATUS.OPEN)
+          : exchangeOrderStatus(order, filledQty),
         size: Math.max(0, quantity - filledQty), // Remaining unfilled size, clamped at 0 (issue #684 follow-up)
         originalSize: quantity,
         filledSize: filledQty,

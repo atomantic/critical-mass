@@ -418,58 +418,7 @@ const fmtCurrency = (p) => {
 
 // ============ Order Status Helpers ============
 
-/**
- * Canonical "is this order fully filled?" predicate.
- *
- * An order counts as filled when its status is FILLED **or** its
- * completionPercentage has reached 100. Both signals are checked because
- * Coinbase can flip completionPercentage to 100 a tick before status flips to
- * FILLED (issue #107) — relying on status alone misses that window, which the
- * reconcile/offline backstops depend on (issue #155). The status comparison is
- * case-insensitive (some call sites already upper-case before comparing), and a
- * null/undefined order is never filled.
- *
- * @param {{status?: string, completionPercentage?: number}|null|undefined} order
- * @returns {boolean}
- */
-const isFilledStatus = (order) =>
-  !!order &&
-  (String(order.status || '').toUpperCase() === 'FILLED' || order.completionPercentage >= 100);
-
-/**
- * Statuses that mean an order left the book WITHOUT completing — the exchange
- * either cancelled it, expired it, or failed it. EXPIRED belongs here: it is a
- * terminal cancellation, not a fill (see order-manager.js:68 and
- * classifyTerminal in stopped-fund-order-tracker.js, which already classify
- * it that way). Gemini
- * normalizes any off-book, not-explicitly-cancelled order to EXPIRED, so every
- * consumer that acts on CANCELLED/FAILED must accept it too or the order is
- * never reconciled (issue #316).
- *
- * CANCELED (single L) is accepted alongside CANCELLED because exchange payloads
- * disagree on the spelling.
- */
-const CANCELLED_ORDER_STATUSES = new Set(['CANCELLED', 'CANCELED', 'EXPIRED', 'FAILED']);
-
-/**
- * True when an order is terminally off the book without having filled.
- * Case-insensitive; a null/undefined order is never cancelled.
- *
- * @param {{status?: string}|null|undefined} order
- * @returns {boolean}
- */
-const isCancelledStatus = (order) =>
-  !!order && CANCELLED_ORDER_STATUSES.has(String(order.status || '').toUpperCase());
-
-/**
- * True when an order has reached ANY terminal state — filled or cancelled.
- * This is the evidence `cancelPartialFillOrder` requires before it is willing to
- * stop tracking a partially-filled sell (issue #316).
- *
- * @param {{status?: string, completionPercentage?: number}|null|undefined} order
- * @returns {boolean}
- */
-const isTerminalStatus = (order) => isFilledStatus(order) || isCancelledStatus(order);
+const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus } = require('./order-status');
 
 /**
  * True only when a getOrder failure definitively means the order does not
@@ -619,6 +568,7 @@ module.exports = {
   UUID_RE,
   BASIS_POINTS_DIVISOR,
   ENTRY_NOT_ADMITTED,
+  isOpenStatus,
   isFilledStatus,
   isCancelledStatus,
   isTerminalStatus,

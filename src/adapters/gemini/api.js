@@ -1,5 +1,6 @@
 // @ts-check
 const path = require('path');
+const { ORDER_STATUS } = require('../../order-status');
 const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
 const {
@@ -58,6 +59,16 @@ const getTimestampMs = (item) => parseTimestampMs(item.timestampms, 1) ?? parseT
 
 /** @param {{timestampms?: number|string, timestamp?: number|string}} item */
 const toIsoTimestamp = (item) => new Date(getTimestampMs(item) ?? Date.now()).toISOString();
+
+/** Gemini reports lifecycle flags instead of a status string. A full fill
+ * requires a positive original amount; absent flags leave the order unresolved. */
+const geminiOrderStatus = (order, executed, original) => {
+  if (order.result === 'error') return ORDER_STATUS.REJECTED;
+  if (order.is_cancelled === true) return ORDER_STATUS.CANCELLED;
+  if (order.is_live === true) return executed > 0 ? ORDER_STATUS.PARTIALLY_FILLED : ORDER_STATUS.OPEN;
+  if (order.is_live === false) return original > 0 && executed >= original ? ORDER_STATUS.FILLED : ORDER_STATUS.EXPIRED;
+  return ORDER_STATUS.UNKNOWN;
+};
 
 /**
  * Build a self-spacing gate that serializes callers to at most one request per
@@ -399,6 +410,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     if (roundedAmount < baseMinSize) {
       return {
         orderId: '',
+        status: ORDER_STATUS.REJECTED,
         clientOrderId,
         success: false,
         errorMessage: `Order quantity ${quoteAmount / slippagePrice} rounds to ${roundedAmount}, below minimum ${baseMinSize}`,
@@ -430,6 +442,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     return {
       orderId: result.order_id,
+      status: geminiOrderStatus(result, filledSize, Number(result.original_amount)),
       clientOrderId,
       success,
       filledSize,
@@ -470,6 +483,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     if (roundedAmount < baseMinSize) {
       return {
         orderId: '',
+        status: ORDER_STATUS.REJECTED,
         clientOrderId,
         success: false,
         errorMessage: `Order quantity ${baseAmount} rounds to ${roundedAmount}, below minimum ${baseMinSize}`,
@@ -498,6 +512,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     return {
       orderId: result.order_id,
+      status: geminiOrderStatus(result, filledSize, Number(result.original_amount)),
       clientOrderId,
       success,
       errorMessage: success ? null : result.reason || (result.is_cancelled ? cancellationMessage : null),
@@ -530,54 +545,17 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
   adapter.placeLimitBuy = (productId, baseAmount, price, options = {}) =>
     placeLimitOrder('buy', productId, baseAmount, price, options);
 
-  /**
-   * Normalize a /v1/order/status response into the shared OrderDetails shape.
-   * Shared by getOrder and findOrderByClientOrderId so both lookups classify
-   * status identically — a reconcile must not see a different verdict than the
-   * ordinary poll for the same order.
-   * @param {any} result - Raw order/status payload
-   * @returns {OrderDetails}
-   */
-  const normalizeOrderStatus = (result) => {
+  /** @param {any} result @returns {OrderDetails} */
+  const normalizeOrderDetail = (result) => {
     const executedAmount = parseFloat(result.executed_amount || 0);
     const originalAmount = parseFloat(result.original_amount || 0);
     const avgPrice = parseFloat(result.avg_execution_price || 0);
-
-    // Map Gemini status to standard format.
-    //
-    // Every order that is off the book MUST normalize to a terminal status.
-    // `cancelPartialFillOrder` (regime-engine) only removes a partial sell's
-    // tracking once getOrder reports FILLED/CANCELLED/EXPIRED/FAILED, so a
-    // closed order that fell through to 'UNKNOWN' could never be reconciled:
-    // handleOrderFill would throw on every reconcile tick forever, the partial
-    // fill would never be ingested, and the body would never be reprotected
-    // (issue #316).
-    //
-    // FILLED additionally requires a positive original_amount. Without that
-    // guard a response missing the field reads `0 >= 0` and reports a FILLED
-    // order with filledSize 0 — a false terminal fill that the reconcile loop's
-    // isFilledStatus() branch would act on.
-    let status;
-    if (result.is_cancelled) {
-      status = 'CANCELLED';
-    } else if (result.is_live) {
-      status = executedAmount > 0 ? 'PARTIALLY_FILLED' : 'OPEN';
-    } else if (result.is_live === false) {
-      // Positively off the book and not flagged cancelled. A fill needs a real
-      // original_amount to compare against; anything short of it is terminal
-      // but NOT a fill.
-      status = originalAmount > 0 && executedAmount >= originalAmount ? 'FILLED' : 'EXPIRED';
-    } else {
-      // is_live absent/unparseable: we have no evidence either way, so do not
-      // fabricate a terminal verdict. Callers retain tracking and retry.
-      status = 'UNKNOWN';
-    }
 
     return {
       orderId: result.order_id?.toString(),
       productId: result.symbol,
       side: result.side?.toUpperCase(),
-      status,
+      status: geminiOrderStatus(result, executedAmount, originalAmount),
       filledSize: executedAmount,
       filledValue: executedAmount * avgPrice,
       averageFilledPrice: avgPrice,
@@ -603,7 +581,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
    * @returns {Promise<OrderDetails>} Order details
    */
   adapter.getOrder = async (orderId) => {
-    return normalizeOrderStatus(await fetchOrderStatus(orderId));
+    return normalizeOrderDetail(await fetchOrderStatus(orderId));
   };
 
   /**
@@ -658,7 +636,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       || !Number.isFinite(Number(result.executed_amount)) || Number(result.executed_amount) < 0) {
       throw new Error('Gemini client order lookup returned no valid fill amount — outcome still unresolved');
     }
-    return normalizeOrderStatus(result);
+    return normalizeOrderDetail(result);
   };
 
   /**
@@ -702,7 +680,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
           orderId: order.order_id?.toString(),
           productId: order.symbol,
           side: order.side?.toUpperCase(),
-          status: order.is_live ? 'OPEN' : 'CLOSED',
+          status: geminiOrderStatus(order, filledSize, originalSize),
           size,
           originalSize,
           price: finiteFloat(order.price),

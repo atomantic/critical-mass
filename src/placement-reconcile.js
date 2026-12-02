@@ -1,5 +1,6 @@
 // @ts-check
 const { createContextLogger } = require('./logger');
+const { isCancelledStatus, hasOrderExecution } = require('./order-status');
 const { sleep } = require('./shared-utils');
 const {
   getBlockingPlacementIntents,
@@ -32,19 +33,13 @@ const orderLogger = (adapter, productId) => createContextLogger({
 });
 
 /**
- * Terminal exchange statuses that cannot be adopted without execution. A
- * cancelled IOC can still have filled partially; that execution must be booked.
- */
-const NON_ADOPTABLE_STATUSES = new Set(['CANCELLED', 'EXPIRED', 'FAILED', 'REJECTED']);
-
-/**
  * Whether a client-order-id lookup result is an order that reached the
  * exchange and still matters: live, filled, or terminal after a partial fill.
  * Anything else (absent, or terminal with nothing executed) is safe to re-place.
- * @param {{status?: string, filledSize?: number}|null} found - Lookup result
+ * @param {{status?: string, filledSize?: number, completionPercentage?: number}|null} found - Lookup result
  * @returns {boolean} True when the order must be adopted rather than re-placed
  */
-const isAdoptableOrder = (found) => !!found && (!NON_ADOPTABLE_STATUSES.has(found.status) || found.filledSize > 0);
+const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || hasOrderExecution(found));
 
 /**
  * Place an order and, if the adapter reports an ambiguous 'unknown' outcome

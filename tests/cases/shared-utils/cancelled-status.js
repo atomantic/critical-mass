@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { isCancelledStatus, isTerminalStatus } = require('../../../src/shared-utils');
 
 describe('isCancelledStatus', () => {
-  for (const status of ['CANCELLED', 'CANCELED', 'EXPIRED', 'FAILED']) {
+  for (const status of ['CANCELLED', 'CANCELED', 'EXPIRED', 'FAILED', 'REJECTED']) {
     it(`treats ${status} as a terminal cancellation`, () => {
       assert.equal(isCancelledStatus({ status }), true);
     });

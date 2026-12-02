@@ -26,7 +26,8 @@ const { resolveFundDataDir } = require('./fund-paths');
 const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = require('./persisted-payload-validation');
 const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
-const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
+const { hasOrderExecution } = require('./order-status');
+const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
 const { buildPartialFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('./orphan-sell-rectifier');
@@ -161,7 +162,7 @@ const createStartupRecovery = ({
         }
 
         // A truncated listing cannot corroborate an empty cancellation.
-        if (isCancelledStatus(orderStatus)) {
+        if (isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
           if (openOrders.incomplete) continue;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
@@ -492,7 +493,7 @@ const createStartupRecovery = ({
             logger.info(`✅ [${exchange}] Cancelled orphan entry ${order.orderId.slice(0, 8)}`);
           } else {
             const orphanStatus = await lookupOrNull('getOrder', order.orderId, getAdapter().getOrder(order.orderId));
-            if (orphanStatus?.status === 'FILLED') {
+            if (isFilledStatus(orphanStatus)) {
               logger.info(`📋 [${exchange}] Orphan entry ${order.orderId.slice(0, 8)} already filled — recovery will process`);
             } else {
               logger.warn(
@@ -687,6 +688,12 @@ const createStartupRecovery = ({
     }
   };
 
+  // A cancelled remainder can have executed before leaving the book. Keep its
+  // identity until booking has consumed the sale, including a cancel-after-fill.
+  const needsTpTracking = (order) => order && (
+    !isCancelledStatus(order) || hasOrderExecution(order)
+  );
+
   /** Restore saved legacy TP ownership without replacing uncertain exchange orders. */
   const restoreStartupLegacyTakeProfit = async (getOpenOrders) => {
     // Restore TP order tracking if we have an active TP order ID - but validate it exists first.
@@ -704,7 +711,7 @@ const createStartupRecovery = ({
         // Ordinary lookup failures leave tracking in place.
         tpLookupFailed = !isOrderNotFoundError(err);
       }
-      const tpOrderExists = tpLookupFailed || (tpOrderStatus && !isCancelledStatus(tpOrderStatus));
+      const tpOrderExists = tpLookupFailed || needsTpTracking(tpOrderStatus);
       const confirmedAbsent = !tpOrderExists && isOrderConfirmedAbsent(await getOpenOrders(), positionState.activeTpOrderId);
 
       if (!confirmedAbsent) {
@@ -729,33 +736,7 @@ const createStartupRecovery = ({
           logger.info(`📋 [${exchange}] Restored TP order tracking: ${positionState.activeTpOrderId} @ ${fmtPrice(positionState.lastTpPrice)}`);
         }
       } else {
-        // TP order no longer exists on exchange - clear tracking so a new one gets placed.
-        //
-        // KNOWN LIMITATION: cancelled-with-fills recovery is incomplete here.
-        // The exchange may report status=CANCELLED with completionPercentage
-        // anywhere in (0, 100] — both the partial case (cancel won the race
-        // before all the asset filled) AND the full case (completion=100,
-        // cancel-after-fill: the order completed in full before the cancel
-        // was processed) land in this branch. checkOfflineOrderFills (which
-        // ran earlier in startup) is the canonical fill-ingest path; if it
-        // succeeded, positionState.totalAsset already reflects the sale and
-        // clearing activeTpOrderId here is correct (no replacement TP gets
-        // placed because totalAsset is 0). If it MISSED fills (REST call
-        // failed, recent-trade window aged out, etc.), this branch will
-        // clear the tracking and a subsequent regime tick can place a
-        // replacement TP for an already-(partially-)sold position — even
-        // ingesting fills here is insufficient on its own, because a
-        // correct fix must also reduce positionState.totalAsset, recompute
-        // avgCostBasis, and account for realized P&L from the sell.
-        //
-        // The same gap applies if the API process restarted while a market-
-        // data-service cancel-retry was still pending — those retries live
-        // in-memory only, so a restart loses them.
-        //
-        // The market-data-service catch-up retry covers the common case
-        // while the engine is stopped. Engine-side recovery on startup +
-        // disk-persisted retry markers are deferred; do not extend this
-        // branch to ingest fills until that bookkeeping is in place.
+        // A complete listing corroborates the absence of an unexecuted TP.
         logger.warn(`⚠️ [${exchange}] Saved TP order ${positionState.activeTpOrderId} not found on exchange, clearing`);
         positionState.activeTpOrderId = null;
         positionState.lastTpPrice = 0;
@@ -866,17 +847,17 @@ const createStartupRecovery = ({
           // Ordinary lookup failures leave tracking in place.
           bodyLookupFailed = !isOrderNotFoundError(err);
         }
-        // Mirror the core-TP exists check: EXPIRED is terminal cancellation.
-        const bodyExists = bodyLookupFailed || (bodyStatus && !isCancelledStatus(bodyStatus));
+        const bodyExists = bodyLookupFailed || needsTpTracking(bodyStatus);
 
         if (bodyExists && isFilledStatus(bodyStatus)) {
-          // Body filled while offline — handled in checkOfflineOrderFills above
+          uncertainBodyIds.add(body.id);
+          // Keep the TP identity for the next reconciliation if offline booking missed it.
           continue;
         }
 
         const confirmedAbsent = !bodyExists && isOrderConfirmedAbsent(await getOpenOrders(), body.tpOrderId);
         if (!confirmedAbsent) {
-          if (!bodyExists) uncertainBodyIds.add(body.id);
+          if (!isOpenStatus(bodyStatus)) uncertainBodyIds.add(body.id);
           const bodyPlacedAt = bodyStatus?.createdTime ? new Date(bodyStatus.createdTime).getTime() : Date.now();
           getOrderExecutor().restoreBodyTpOrder(
             body.id,
@@ -891,18 +872,7 @@ const createStartupRecovery = ({
           // so reconcile can retry the sale before replacing the order.
           if (knownTpCancelExecution(body, null)) continue;
 
-          // Body TP no longer on exchange — re-place TP.
-          // Same KNOWN LIMITATION as the core-TP branch above: cancelled-
-          // with-fills recovery is incomplete. Both the partial case
-          // (completion in (0,100)) and the full case (completion=100,
-          // cancel-after-fill where the order finished before the cancel
-          // was processed) land here — bodyExists filters out CANCELLED/
-          // FAILED/EXPIRED before the FILLED-or-completion=100 short-
-          // circuit at the top of this if. A body TP that filled before
-          // cancellation needs body.assetQty / body.costBasis proration
-          // and realized-P&L accounting; without it the replacement TP
-          // would be sized incorrectly. checkOfflineOrderFills handles the
-          // happy path; engine-side recovery is deferred.
+          // Only an absent TP without reported execution can be replaced here.
           body.tpOrderId = null;
           expiredBodies++;
           // The old TP is already gone — whatever fresh TP gets placed
@@ -992,7 +962,13 @@ const createStartupRecovery = ({
         logger.info(`🗑️ [${exchange}] Cancelled stale order from _cancelOnStartup: ${staleOrderId}`);
       } else {
         const status = await lookupOrNull('getOrder', staleOrderId, getAdapter().getOrder(staleOrderId));
-        if (status && (status.status === 'FILLED' || status.status === 'CANCELLED')) {
+        if (isTerminalStatus(status)) {
+          // Recovery already ingested the recent exchange fills. Keep this
+          // identity for another pass if they don't cover the terminal size yet.
+          if (status.filledSize > fillLedger.getRecordedSizeForOrder(staleOrderId)) {
+            logger.warn(`⚠️ [${exchange}] Stale order ${staleOrderId} still has unrecorded execution`);
+            continue;
+          }
           logger.info(`ℹ️ [${exchange}] Stale order ${staleOrderId} already ${status.status}`);
         } else {
           logger.warn(`⚠️ [${exchange}] Failed to cancel stale order ${staleOrderId}`);

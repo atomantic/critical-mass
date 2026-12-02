@@ -161,6 +161,28 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
     assert.deepEqual(placed, [], 'uncertainty must not produce a duplicate sell');
   });
 
+  for (const status of ['FUTURE_STATUS', 'REJECTED']) {
+    it(`retains TP ownership and defers reprice while ${status} execution is unresolved`, async () => {
+      const { eng, cancels, placed } = makeEngine(`__startup_tp_${status.toLowerCase()}__`, {
+        getOrder: async () => ({ status, filledSize: 0.001, averageFilledPrice: 92000 }),
+        getOrderFills: async () => { throw new Error('fills unavailable'); },
+      });
+      const pos = eng._getPositionState();
+      pos.activeTpOrderId = 'legacy-tp';
+      pos.lastTpPrice = 95000;
+      pos.assetOnOrder = 0.002;
+      pos.celestialBodies = [makeBody()];
+
+      assert.equal((await eng.start()).success, true);
+      const restored = eng._getPositionState();
+      assert.equal(restored.activeTpOrderId, 'legacy-tp');
+      assert.equal(restored.celestialBodies[0].tpOrderId, TP_ORDER_ID);
+      assert.equal(restored.celestialBodies[0].needsTpReprice, true);
+      assert.deepEqual(cancels, []);
+      assert.deepEqual(placed, []);
+    });
+  }
+
   it('migrates a body-owned legacy TP and restores all bodies before repricing', async () => {
     const calls = [];
     const { eng } = makeEngine('__startup_tp_owned__', {}, {

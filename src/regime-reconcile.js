@@ -28,7 +28,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
-const { isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
+const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { buildPartialFillData } = require('./regime-pure-helpers');
 
 /**
@@ -405,7 +405,7 @@ const createReconcileLoop = ({
               saveLiveState();
               await placeBodyTp(body);
             }
-          } else if (bodyStatus.status === 'OPEN' || bodyStatus.status === 'PENDING' || bodyStatus.status === 'PARTIALLY_FILLED') {
+          } else if (isOpenStatus(bodyStatus)) {
             // A body a gated orphan may be selling keeps its working TP as it
             // is: a freeze or a re-size cancels it, and the gate forbids the
             // re-place. Its fill books once the order is terminal.

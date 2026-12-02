@@ -13,6 +13,7 @@ const { roundAsset, roundPrice } = require('./volatility-utils');
 const { createMutex } = require('./async-mutex');
 const { getBaseCurrency } = require('./config-utils');
 const { fmtCurrency: fmtPrice, BASIS_POINTS_DIVISOR, ENTRY_NOT_ADMITTED, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('./shared-utils');
+const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-status');
 const { placeWithUnknownReconcile } = require('./placement-reconcile');
 const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
@@ -821,8 +822,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     await adapter.getOrder(orderId)
       .then(status => {
         if (pendingOrders.get(orderId) !== order) return;
-        // Normalize status to uppercase for comparison
-        const normalizedStatus = (status.status || '').toUpperCase();
+        const normalizedStatus = normalizeOrderStatus(status.status);
 
         if (isFilledStatus(status)) {
           // Order filled but WebSocket missed it - notify regime engine
@@ -835,7 +835,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           return settleFilledOrder(orderId, order, status, 'Stale check');
         } else if (isCancelledStatus(status)) {
           return settleCancelled(orderId, order, status, 'Stale check');
-        } else if (normalizedStatus === 'OPEN' || normalizedStatus === 'PARTIALLY_FILLED') {
+        } else if (isOpenStatus(status)) {
           // Still resting past its stale window — cancel, including a bid that
           // has partially filled (Coinbase reports that as OPEN with
           // completionPercentage > 0): the timer is one-shot, so leaving it
@@ -902,7 +902,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       polled++; // a non-null status proves the order-status REST path is alive
       if (pendingOrders.get(orderId) !== order) continue;
 
-      const normalizedStatus = (status.status || '').toUpperCase();
+      const normalizedStatus = normalizeOrderStatus(status.status);
 
       if (isFilledStatus(status)) {
         logger.info(`✅ [${exchange}] Fill check detected filled ${order.type} order ${orderId}`, {
@@ -913,7 +913,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         });
         await settleFilledOrder(orderId, order, status, 'Fill check');
         filled++;
-      } else if (normalizedStatus === 'PARTIALLY_FILLED' && status.filledSize > 0) {
+      } else if (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED && status.filledSize > 0) {
         // Partial fill detected — notify handler with partial flag so body state can be updated
         // Keep order in pendingOrders since it's still open on the exchange
         const lastPartialSize = partialFillTracker.get(orderId) || 0;

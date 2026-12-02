@@ -5,7 +5,8 @@ const { createContextLogger } = require('./logger');
 const { getFibonacciSellPrice, getFibonacciSellQuantity } = require('./fibonacci-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
 const { getBaseCurrency } = require('./config-utils');
-const { isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('./shared-utils');
+const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('./order-status');
+const { isOpenStatus, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('./shared-utils');
 const { getBlockingPlacementIntents } = require('./placement-intent-storage');
 const { placeWithUnknownReconcile } = require('./placement-reconcile');
 
@@ -168,9 +169,6 @@ const sellFillDetails = async (adapter, orderId, orderStatus, { cancelled = fals
 const BUY_FILL_POLL = { maxAttempts: 10, delayMs: 1000 };
 const PENDING_BUY_RESUME_POLL = { maxAttempts: 3, delayMs: 1000 };
 
-/** Statuses meaning a buy left the book without completing. */
-const TERMINAL_UNFILLED_BUY_STATUSES = new Set(['CANCELLED', 'CANCELED', 'EXPIRED', 'FAILED', 'REJECTED']);
-
 /**
  * Build the BuyResult for an order whose executed quantity is known.
  * @param {string} orderId - Buy order id
@@ -268,7 +266,7 @@ const awaitBuyOutcome = async (orderId, adapter, { maxAttempts = BUY_FILL_POLL.m
       return { outcome: 'filled', fill: toBuyResult(orderId, order, fillSummary, 'FILLED') };
     }
 
-    if (TERMINAL_UNFILLED_BUY_STATUSES.has(String(order?.status || '').toUpperCase())) {
+    if (isCancelledStatus(order)) {
       // A cancelled/expired order can still carry a real partial fill — e.g.
       // Gemini's IOC market buy reports CANCELLED once the unfilled remainder
       // is cancelled, but order.filledSize/filledValue reflect what actually
@@ -543,10 +541,10 @@ const checkFilledOrders = async (pendingOrders, adapter = null) => {
     let executed = null;
     let fillSummary = null;
     try {
-      if (isCancelledStatus(orderStatus)) {
-        executed = await sellFillDetails(adapter, pendingOrder.orderId, orderStatus, { cancelled: true });
-      } else if (orderStatus.status === 'FILLED') {
+      if (isFilledStatus(orderStatus)) {
         fillSummary = await safeGetOrderFillSummary(adapter, pendingOrder.orderId, { orderStatus });
+      } else if (isCancelledStatus(orderStatus)) {
+        executed = await sellFillDetails(adapter, pendingOrder.orderId, orderStatus, { cancelled: true });
       }
     } catch (err) {
       if (!isFeeDetailUnavailable(err)) throw err;
@@ -703,25 +701,6 @@ const caughtMessage = (err) => err?.message ?? String(err);
  */
 const CONSOLIDATE_CANCEL_POLL = { maxAttempts: 10, delayMs: 500 };
 
-/** Statuses of a resting sell that consolidation may cancel and re-sell. */
-const CONSOLIDATABLE_STATUSES = new Set(['OPEN', 'PENDING']);
-
-/**
- * Whether any quantity of an order has executed. Both measures are checked:
- * completionPercentage is 0 or absent when the original quantity is unknown.
- * @param {{status?: string, completionPercentage?: number, filledSize?: number}} order - Normalized getOrder result
- * @returns {boolean} True for a full or partial execution
- */
-const hasExecution = (order) =>
-  isFilledStatus(order) || order.completionPercentage > 0 || Number(order.filledSize) > 0;
-
-/**
- * Whether an order is confirmed off the book without completing.
- * @param {{status?: string}|null|undefined} order - Normalized getOrder result
- * @returns {boolean} True for a terminal cancelled/expired/failed/rejected status
- */
-const isDeadOrder = (order) => isCancelledStatus(order) || order?.status === 'REJECTED';
-
 /**
  * Re-read an order after an acknowledged cancel until its outcome is known or
  * the budget is spent. Cancellation can be asynchronous (Crypto.com) and status
@@ -734,7 +713,7 @@ const isDeadOrder = (order) => isCancelledStatus(order) || order?.status === 'RE
  */
 const readCancelOutcome = async (adapter, orderId, { maxAttempts, delayMs }) => {
   let status = await adapter.getOrder(orderId);
-  for (let attempt = 0; attempt < maxAttempts && status && !hasExecution(status) && !isDeadOrder(status); attempt++) {
+  for (let attempt = 0; attempt < maxAttempts && status && !hasOrderExecution(status) && !isCancelledStatus(status); attempt++) {
     await sleep(delayMs);
     status = await adapter.getOrder(orderId);
   }
@@ -794,7 +773,7 @@ const cancelOrdersForConsolidation = async (eligibleOrders, skippedOrderIds, ada
       logger.error(`❌ Status read for order ${order.orderId} failed after cancel — outcome unknown: ${message}`, { orderId: order.orderId, error: message });
       return { cancelledOrders, cancelledOrderIds, filledDuringCancelOrderIds, abortError: `Failed to confirm cancellation of order ${order.orderId}: ${message}` };
     }
-    if (!postCancel || hasExecution(postCancel)) {
+    if (!postCancel || hasOrderExecution(postCancel)) {
       // Filled (fully or partially) during the cancel window, or indeterminate —
       // any filled quantity is already sold on the exchange. Exclude the WHOLE
       // order from the consolidated total and from cancelledOrderIds so the caller
@@ -816,7 +795,7 @@ const cancelOrdersForConsolidation = async (eligibleOrders, skippedOrderIds, ada
 
     // Still live or unknown: re-selling its asset could double-sell, and
     // restoring it could rest a duplicate.
-    if (!isDeadOrder(postCancel)) {
+    if (!isCancelledStatus(postCancel)) {
       return { cancelledOrders, cancelledOrderIds, filledDuringCancelOrderIds, abortError: `Failed to confirm cancellation of order ${order.orderId}: status is still ${postCancel.status ?? 'missing'}` };
     }
 
@@ -964,7 +943,7 @@ const consolidatePendingOrders = async (config, pendingOrders, adapter, scope = 
 
     // Only a confirmed-live sell with nothing executed can be cancelled and
     // re-sold at its full size (issue #2097).
-    if (!orderDetails || hasExecution(orderDetails) || !CONSOLIDATABLE_STATUSES.has(orderDetails.status)) {
+    if (!orderDetails || hasOrderExecution(orderDetails) || normalizeOrderStatus(orderDetails.status) !== ORDER_STATUS.OPEN) {
       logger.warn(`⚠️ Order ${order.orderId} is not an unfilled live sell (status ${orderDetails?.status ?? 'unknown'}, ${orderDetails?.completionPercentage ?? 'unknown'}% filled), skipping`, {
         orderId: order.orderId,
         status: orderDetails?.status ?? null,
@@ -1199,12 +1178,12 @@ const consolidatePendingOrders = async (config, pendingOrders, adapter, scope = 
 const confirmFibSellAfterCancel = async (adapter, orderId, logger) => {
   const finalStatus = await adapter.getOrder(orderId);
 
-  if (finalStatus.status === 'FILLED') {
+  if (isFilledStatus(finalStatus)) {
     logger.warn(`⚠️ Fibonacci sell ${orderId} completed while its cancel was in flight - treating as fully filled`, { orderId });
     return { filled: true, prevFill: null };
   }
 
-  if (!isDeadOrder(finalStatus)) {
+  if (!isCancelledStatus(finalStatus)) {
     throw new Error(`Cancelled Fibonacci sell ${orderId} is not confirmed terminal (status ${finalStatus.status}); keeping it as the cycle's sell until the cancellation resolves`);
   }
 
@@ -1246,19 +1225,17 @@ const placeFibonacciSellOrder = async (config, cumulativeAsset, avgCostBasis, pr
     // on Gemini, PARTIALLY_FILLED. Only a live order should be cancelled; a
     // terminal status (CANCELLED/EXPIRED/FAILED/REJECTED) falls through to
     // place-new without a cancel, handing any executed portion to the caller.
-    const isLive = prevOrderStatus.status === 'OPEN'
-      || prevOrderStatus.status === 'PENDING'
-      || prevOrderStatus.status === 'PARTIALLY_FILLED';
-    const isTerminal = isDeadOrder(prevOrderStatus);
-
-    if (prevOrderStatus.status !== 'FILLED' && !isLive && !isTerminal) {
+    const isLive = isOpenStatus(prevOrderStatus);
+    const filled = isFilledStatus(prevOrderStatus);
+    const cancelled = isCancelledStatus(prevOrderStatus);
+    if (!filled && !isLive && !cancelled) {
       // UNKNOWN (or unrecognized): the order may still rest or be executing.
       // Replacing it now could sell the same asset twice and lose its fills,
       // so keep it as the cycle's sell until its status is confirmed (#1887).
       throw new Error(`Previous Fibonacci sell ${prevOrderId} has unconfirmed status ${prevOrderStatus.status}; not replacing it until it resolves`);
     }
 
-    if (prevOrderStatus.status === 'FILLED') {
+    if (filled) {
       // Fully filled - this should trigger cycle reset upstream
       logger.info(`ℹ️ Previous Fibonacci sell order ${prevOrderId} already filled`, {
         orderId: prevOrderId,
@@ -1296,7 +1273,7 @@ const placeFibonacciSellOrder = async (config, cumulativeAsset, avgCostBasis, pr
       const confirmed = await confirmFibSellAfterCancel(adapter, prevOrderId, logger);
       if (confirmed.filled) return { sellOrder: null, sellQuantity: 0, holdbackAsset: 0, alreadyFilled: true };
       prevFill = confirmed.prevFill;
-    } else if (isTerminal && filledSize > 0) {
+    } else if (cancelled && filledSize > 0) {
       // Already off the book after executing part of its size: nothing to
       // cancel, but the executed portion is sold. Credit it and shrink the
       // replacement exactly as for a live partial; the cycle and its holdback
@@ -1418,8 +1395,9 @@ const placeFibonacciSellOrder = async (config, cumulativeAsset, avgCostBasis, pr
 const checkFibonacciSellFill = async (orderId, adapter) => {
   const orderStatus = await adapter.getOrder(orderId);
 
-  const cancelled = orderStatus.status !== 'FILLED' && isCancelledStatus(orderStatus);
-  if (orderStatus.status !== 'FILLED' && !cancelled) return null;
+  const filled = isFilledStatus(orderStatus);
+  const cancelled = !filled && isCancelledStatus(orderStatus);
+  if (!filled && !cancelled) return null;
   try {
     return await sellFillDetails(adapter, orderId, orderStatus, { cancelled });
   } catch (err) {
