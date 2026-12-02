@@ -1,0 +1,1 @@
+- Add regression coverage for regime controls, live manual trade imports, and the guard that prevents placement intent adoption while the engine is offline.

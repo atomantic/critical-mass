@@ -4,6 +4,7 @@ const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const {
   loadPlacementIntents, markPlacementIntentUnresolved, recordPlacementIntent,
 } = require('../src/placement-intent-storage');
+const { parseFillsQuery } = require('../src/transactions-regime-query');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 
 const EXCHANGE = 'cryptocom';
@@ -267,6 +268,45 @@ describe('regime operator IPC', () => {
       args: [], reply: { success: true, resumed: true, status },
     },
     {
+      channel: IPC_CHANNELS.REGIME_CLOSE, method: 'close', payload: { reason: 'Drain fund' },
+      args: ['Drain fund'], result: { success: true, lifecycle: 'draining' },
+      reply: { success: true, lifecycle: 'draining', status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_FORCE_REGIME, method: 'forceRegime',
+      payload: { regime: 'HARVEST', reason: 'Operator review' },
+      args: ['HARVEST', 'Operator review'], reply: { success: true, regime: 'HARVEST', status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_FORCE_REGIME, method: 'forceRegime', payload: { regime: 'HARVEST' },
+      args: ['HARVEST', 'Forced via API'], reply: { success: true, regime: 'HARVEST', status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_PREVIEW_LADDER, method: 'previewLadder', payload: {},
+      args: [], result: { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] } },
+      reply: { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] }, status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_REBUILD_LADDER, method: 'rebuildLadder', payload: {},
+      args: [], result: { success: true, message: 'Ladder rebuilt' },
+      reply: { success: true, message: 'Ladder rebuilt', status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_CANCEL_LADDER, method: 'cancelLadder', payload: {},
+      args: [], result: { success: true, message: 'Ladder cancelled' },
+      reply: { success: true, message: 'Ladder cancelled', status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_RESET_CYCLE, method: 'resetCycleBuys', payload: {},
+      args: [], result: { success: true, message: 'Cycle reset', status: replacementStatus },
+      reply: { success: true, message: 'Cycle reset', status: replacementStatus },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_RESET_CYCLE, method: 'resetCycleBuys', payload: {},
+      args: [], result: { success: false, message: 'Cycle has no buys' },
+      reply: { success: false, message: 'Cycle has no buys', status },
+    },
+    {
       channel: IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, method: 'forceResumeDrawdown', payload: {},
       args: [], result: { success: false, message: 'Drawdown still active' },
       reply: { success: false, message: 'Drawdown still active', status },
@@ -293,19 +333,83 @@ describe('regime operator IPC', () => {
   ];
 
   for (const { channel, method, payload, args, result, reply } of cases) {
-    it(`${channel} delegates to ${method} with ${args.join(', ') || 'no arguments'}`, async () => {
+    it(`${channel} delegates to ${method} with ${args.join(', ') || result?.message || 'no arguments'}`, async () => {
       const action = mock.fn(
-        ['pause', 'resume', 'forceResumeDrawdown'].includes(method) ? () => result : async () => result,
+        ['pause', 'resume', 'close', 'forceRegime', 'forceResumeDrawdown'].includes(method) ? () => result : async () => result,
       );
-      const call = register({}, { [method]: action, getStatus: () => status });
+      const getStatus = mock.fn(() => status);
+      const call = register({}, { [method]: action, getStatus });
       assert.deepEqual(await call(channel, payload), { ...fund, ...reply });
       assert.deepEqual(argsOf(action), [args]);
+      assert.deepEqual(argsOf(getStatus), result?.status ? [] : [[]]);
     });
   }
 
   for (const channel of new Set(cases.map((entry) => entry.channel))) {
     it(`${channel} refuses a stopped fund`, async () => {
       assert.deepEqual(await register()(channel), notRunning);
+    });
+  }
+});
+
+describe('regime query IPC', () => {
+  it('combines regime settings with fund-level dryRun and productId', async () => {
+    const getRegimeConfig = mock.fn(() => ({ baseSizeUsdc: 10, dryRun: true, productId: 'legacy' }));
+    const getFundConfig = mock.fn(() => ({ dryRun: false, productId: PAIR, enabled: true }));
+    const call = register({ getRegimeConfig, getFundConfig });
+
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_CONFIG), { baseSizeUsdc: 10, dryRun: false, productId: PAIR });
+    assert.deepEqual(argsOf(getRegimeConfig), [[EXCHANGE, PAIR]]);
+    assert.deepEqual(argsOf(getFundConfig), [[EXCHANGE, PAIR]]);
+  });
+
+  const chartData = {
+    priceHistory: [{ time: 1, value: 0.1 }],
+    atrHistory: [{ time: 1, value: 0.01 }],
+    regimeHistory: [{ time: 1, regime: 'HARVEST' }],
+    ...fund, timestamp: 1,
+  };
+
+  for (const cached of [chartData, null]) {
+    it(`returns ${cached ? 'cached chart data' : 'empty chart histories on a cache miss'}`, async () => {
+      const getChartData = mock.fn(() => cached);
+      const before = Date.now();
+      const result = await register({ getChartData })(IPC_CHANNELS.REGIME_CHART_DATA);
+
+      assert.deepEqual(result, cached ?? {
+        priceHistory: [], atrHistory: [], regimeHistory: [], ...fund, timestamp: result.timestamp,
+      });
+      if (!cached) {
+        assert.ok(Number.isInteger(result.timestamp));
+        assert.ok(result.timestamp >= before && result.timestamp <= Date.now());
+      }
+      assert.deepEqual(argsOf(getChartData), [[EXCHANGE, PAIR]]);
+    });
+  }
+
+  it('requires a job ID before forwarding an unaccounted-fills status lookup', async () => {
+    const job = { success: true, pending: true, jobId: 'job-1' };
+    const status = mock.fn(() => job);
+    const call = register({ unaccountedFillsJobs: { status } });
+    const channel = IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS_STATUS;
+
+    assert.deepEqual(await call(channel), { success: false, error: 'jobId is required' });
+    assert.deepEqual(argsOf(status), []);
+    assert.deepEqual(await call(channel, { jobId: job.jobId }), { ...fund, ...job });
+    assert.deepEqual(argsOf(status), [[job.jobId]]);
+  });
+
+  const error = 'Saved fill ledger is corrupt';
+  for (const [channel, loader, payload, reply] of [
+    [IPC_CHANNELS.REGIME_FILLS, 'getStandaloneLedger', { paged: true }, { running: false, success: false, error }],
+    [IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS, 'getActiveLedger', { startDate: '2026-01-01' }, { success: false, error }],
+  ]) {
+    it(`${channel} returns a structured error if the stopped fund ledger cannot load`, async () => {
+      const loadLedger = mock.fn(() => { throw new Error(error); });
+      const call = register({ parseFillsQuery, [loader]: loadLedger });
+
+      assert.deepEqual(await call(channel, payload), reply);
+      assert.deepEqual(argsOf(loadLedger), [[EXCHANGE, PAIR]]);
     });
   }
 });
@@ -380,6 +484,63 @@ describe('regime manual-trade IPC', () => {
     [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, 'retryRecovery',
       { tradeId: 'trade-1', existingBuyOrderId: 'replacement-buy' }, ['body', 'recovery']],
   ];
+
+  for (const [channel, method, payload, normalized] of [
+    [IPC_CHANNELS.REGIME_MANUAL_TRADE, 'importSell',
+      { sellOrderId: ' sell-1 ', recoveryBuyPrice: ' 0.10 ' }, { sellOrderId: 'sell-1', recoveryBuyPrice: 0.1 }],
+    [IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, 'importBuy',
+      { buyOrderId: ' buy-1 ' }, { buyOrderId: 'buy-1', createBody: true }],
+    [IPC_CHANNELS.REGIME_MANUAL_TRADE_PAIR, 'importPair',
+      { buyOrderId: ' buy-1 ', sellOrderId: ' sell-1 ' }, { buyOrderId: 'buy-1', sellOrderId: 'sell-1' }],
+  ]) {
+    it(`${channel} wires live body callbacks and completes both sweeps before importing`, async () => {
+      const steps = [];
+      const body = { id: 'body-1' };
+      const totals = { totalSize: 2 };
+      const injected = { success: true, bodyId: body.id };
+      const extended = { success: true };
+      const reply = { success: true, tradeId: 'trade-1' };
+      const engine = {
+        injectBody: mock.fn(async function () {
+          assert.equal(this, engine);
+          return injected;
+        }),
+        extendBody: mock.fn(async function () {
+          assert.equal(this, engine);
+          return extended;
+        }),
+      };
+      const importTrade = mock.fn(async () => {
+        steps.push(method);
+        return reply;
+      });
+      const createManualTradeImporter = mock.fn(({ injectBody, extendBody }) => ({
+        recoverPendingBodyIntents: async () => {
+          assert.equal(await injectBody(body), injected);
+          steps.push('body recovered');
+        },
+        recoverPendingRecoveryIntents: async () => {
+          assert.equal(await extendBody(body.id, totals, 'buy-1'), extended);
+          steps.push('recovery reconciled');
+        },
+        [method]: importTrade,
+      }));
+      const call = register({
+        createManualTradeImporter,
+        getAdapter: () => ({}),
+        getActiveLedger: () => ({}),
+        getManualTradeStore: () => ({}),
+        getFundConfig: () => ({}),
+        logger: () => ({}),
+      }, engine);
+
+      assert.deepEqual(await call(channel, { ...payload, unexpected: 'ignored' }), reply);
+      assert.deepEqual(steps, ['body recovered', 'recovery reconciled', method]);
+      assert.deepEqual(argsOf(importTrade), [[normalized]]);
+      assert.deepEqual(argsOf(engine.injectBody), [[body]]);
+      assert.deepEqual(argsOf(engine.extendBody), [[body.id, totals, 'buy-1']]);
+    });
+  }
 
   it('reads trades from the selected fund store', async () => {
     const getAll = mock.fn(() => trades);
