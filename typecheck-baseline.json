@@ -63,7 +63,7 @@
   "src/tp-optimizer.js": 14,
   "src/transactions-regime-query.js": 23,
   "src/updown/scorecard.js": 1,
-  "src/updown/signal-engine.js": 9,
+  "src/updown/signal-engine.js": 8,
   "src/updown/updown-service.js": 4,
   "src/websocket-connection.js": 1
 }

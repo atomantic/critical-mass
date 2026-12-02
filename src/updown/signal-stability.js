@@ -19,9 +19,10 @@ const isBuy = (t) => BUY_SIDE.has(t)
 const isSell = (t) => SELL_SIDE.has(t)
 const isStrong = (t) => t === 'STRONG_BUY' || t === 'STRONG_SELL'
 
-/**
- * @returns {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}}
- */
+/** @typedef {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}} StabilityState */
+/** @typedef {{type: string, state: StabilityState}} StabilityResult */
+
+/** @returns {StabilityState} */
 const createStabilityState = () => ({
   publishedType: 'NEUTRAL',
   publishedAt: 0,
@@ -30,22 +31,23 @@ const createStabilityState = () => ({
 })
 
 /**
- * Neutral-band edge used by scoreToSignalDynamic (atr-scaled).
- * BUY is strictly greater than this value.
+ * ATR-scaled signal thresholds for classification and score clamping.
  * @param {number} atrRatio
- * @returns {number}
  */
-const neutralThresholdFor = (atrRatio) => {
-  let n = 15
+const dynamicThresholdsFor = (atrRatio) => {
   if (atrRatio < 0.7) {
     const t = Math.max(0, (0.7 - atrRatio) / 0.7)
-    n = 15 + t * 7
-  } else if (atrRatio > 1.5) {
-    const t = Math.min(1, (atrRatio - 1.5) / 1.5)
-    n = 15 - t * 3
+    return { neutralThreshold: 15 + t * 7, strongThreshold: 30 + t * 8 }
   }
-  return n
+  if (atrRatio > 1.5) {
+    const t = Math.min(1, (atrRatio - 1.5) / 1.5)
+    return { neutralThreshold: 15 - t * 3, strongThreshold: 30 - t * 5 }
+  }
+  return { neutralThreshold: 15, strongThreshold: 30 }
 }
+
+/** @param {number} atrRatio */
+const neutralThresholdFor = (atrRatio) => dynamicThresholdsFor(atrRatio).neutralThreshold
 
 /**
  * Tick-momentum may amplify a published directional type, but must not
@@ -95,73 +97,69 @@ const preventTickCreatedSignal = (typeBefore, typeAfter) => {
 }
 
 /**
+ * @param {string} target
+ * @param {number} minMs
+ * @param {StabilityState} state
+ * @param {number} now
+ * @param {(type: string) => StabilityResult} publish
+ * @param {string} [publishedType]
+ * @returns {StabilityResult}
+ */
+const confirmPending = (target, minMs, state, now, publish, publishedType = state.publishedType) => {
+  const pendingSince = state.pendingType === target ? state.pendingSince : now
+  if (now - pendingSince >= minMs) return publish(target)
+  return {
+    type: publishedType,
+    state: { publishedType, publishedAt: state.publishedAt, pendingType: target, pendingSince },
+  }
+}
+
+/**
  * Transition handler for when the published signal is BUY (or STRONG_BUY).
- * Manages exit to SELL/NEUTRAL and possible upgrade to STRONG_BUY.
+ * Manages exit to SELL/NEUTRAL and continuation as BUY.
  * @param {string} rawType
  * @param {number} score
  * @param {number} now
- * @param {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}} state
- * @param {Function} publish
- * @returns {{type: string, state: {publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}}}
+ * @param {StabilityState} state
+ * @param {(type: string) => StabilityResult} publish
+ * @returns {StabilityResult}
  */
 const transitionFromBuyState = (rawType, score, now, state, publish) => {
   // A raw SELL is an EXIT path — do not dump to HOLD just because score is red.
   if (isSell(rawType)) {
-    const pendingSince = state.pendingType === 'SELL' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_EXIT_MS) return publish('SELL')
-    return {
-      type: state.publishedType,
-      state: { publishedType: state.publishedType, publishedAt: state.publishedAt, pendingType: 'SELL', pendingSince },
-    }
+    return confirmPending('SELL', MIN_EXIT_MS, state, now, publish)
   }
   if (score < EXIT_BUY_SCORE && !isBuy(rawType)) return publish('NEUTRAL')
   if (!isBuy(rawType)) {
-    const pendingSince = state.pendingType === 'NEUTRAL' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_ENTER_MS) return publish('NEUTRAL')
-    return {
-      type: state.publishedType,
-      state: { publishedType: state.publishedType, publishedAt: state.publishedAt, pendingType: 'NEUTRAL', pendingSince },
-    }
+    return confirmPending('NEUTRAL', MIN_ENTER_MS, state, now, publish)
   }
-  const next = rawType === 'STRONG_BUY' ? 'STRONG_BUY' : 'BUY'
   return {
-    type: next,
-    state: { publishedType: next, publishedAt: state.publishedAt, pendingType: null, pendingSince: 0 },
+    type: 'BUY',
+    state: { publishedType: 'BUY', publishedAt: state.publishedAt, pendingType: null, pendingSince: 0 },
   }
 }
 
 /**
  * Transition handler for when the published signal is SELL (or STRONG_SELL).
- * Manages exit to BUY/NEUTRAL and possible upgrade to STRONG_SELL.
+ * Manages exit to BUY/NEUTRAL and continuation as SELL.
  * @param {string} rawType
  * @param {number} score
  * @param {number} now
- * @param {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}} state
- * @param {Function} publish
- * @returns {{type: string, state: {publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}}}
+ * @param {StabilityState} state
+ * @param {(type: string) => StabilityResult} publish
+ * @returns {StabilityResult}
  */
 const transitionFromSellState = (rawType, score, now, state, publish) => {
   if (isBuy(rawType)) {
-    const pendingSince = state.pendingType === 'BUY' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_ENTER_MS) return publish('BUY')
-    return {
-      type: state.publishedType,
-      state: { publishedType: state.publishedType, publishedAt: state.publishedAt, pendingType: 'BUY', pendingSince },
-    }
+    return confirmPending('BUY', MIN_ENTER_MS, state, now, publish)
   }
   if (!isSell(rawType)) {
     if (score > EXIT_SELL_SCORE) return publish('NEUTRAL')
-    const pendingSince = state.pendingType === 'NEUTRAL' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_EXIT_MS) return publish('NEUTRAL')
-    return {
-      type: state.publishedType,
-      state: { publishedType: state.publishedType, publishedAt: state.publishedAt, pendingType: 'NEUTRAL', pendingSince },
-    }
+    return confirmPending('NEUTRAL', MIN_EXIT_MS, state, now, publish)
   }
-  const next = rawType === 'STRONG_SELL' ? 'STRONG_SELL' : 'SELL'
   return {
-    type: next,
-    state: { publishedType: next, publishedAt: state.publishedAt, pendingType: null, pendingSince: 0 },
+    type: 'SELL',
+    state: { publishedType: 'SELL', publishedAt: state.publishedAt, pendingType: null, pendingSince: 0 },
   }
 }
 
@@ -170,26 +168,16 @@ const transitionFromSellState = (rawType, score, now, state, publish) => {
  * Manages pending entry into BUY or SELL states.
  * @param {string} rawType
  * @param {number} now
- * @param {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}} state
- * @param {Function} publish
- * @returns {{type: string, state: {publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}}}
+ * @param {StabilityState} state
+ * @param {(type: string) => StabilityResult} publish
+ * @returns {StabilityResult}
  */
 const transitionFromNeutralState = (rawType, now, state, publish) => {
   if (isBuy(rawType)) {
-    const pendingSince = state.pendingType === 'BUY' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_ENTER_MS) return publish('BUY')
-    return {
-      type: 'NEUTRAL',
-      state: { publishedType: 'NEUTRAL', publishedAt: state.publishedAt, pendingType: 'BUY', pendingSince },
-    }
+    return confirmPending('BUY', MIN_ENTER_MS, state, now, publish, 'NEUTRAL')
   }
   if (isSell(rawType)) {
-    const pendingSince = state.pendingType === 'SELL' ? state.pendingSince : now
-    if (now - pendingSince >= MIN_EXIT_MS) return publish('SELL')
-    return {
-      type: 'NEUTRAL',
-      state: { publishedType: 'NEUTRAL', publishedAt: state.publishedAt, pendingType: 'SELL', pendingSince },
-    }
+    return confirmPending('SELL', MIN_EXIT_MS, state, now, publish, 'NEUTRAL')
   }
 
   return {
@@ -200,8 +188,8 @@ const transitionFromNeutralState = (rawType, now, state, publish) => {
 
 /**
  * @param {{rawType: string, score: number, now: number}} input
- * @param {{publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}} [prev]
- * @returns {{type: string, state: {publishedType: string, publishedAt: number, pendingType: string|null, pendingSince: number}}}
+ * @param {StabilityState} [prev]
+ * @returns {StabilityResult}
  */
 const stabilizeSignal = (input, prev) => {
   const rawType = input?.rawType || 'NEUTRAL'
@@ -230,6 +218,7 @@ module.exports = {
   alignJournalType,
   clampScoreToExistingType,
   neutralThresholdFor,
+  dynamicThresholdsFor,
   MIN_ENTER_MS,
   MIN_EXIT_MS,
   EXIT_BUY_SCORE,
