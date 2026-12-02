@@ -8,7 +8,7 @@ const {
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
 } = require('../base-adapter');
 const { prepareLimitOrder, toOrderFill, toReconciliationFill, takeReconciliationTradeId } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle } = require('../http');
+const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -47,6 +47,7 @@ const RATE_LIMIT_BACKOFF_MS = 500;  // linear: 500ms, 1000ms
 // error that a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_ENDPOINT = '/v1/order/new';
 const ORDER_STATUS_ENDPOINT = '/v1/order/status';
+const PRIVATE_READS = new Set(['/v1/balances', '/v1/orders', '/v1/mytrades', ORDER_STATUS_ENDPOINT]);
 
 /** @param {unknown} value @param {number} multiplier */
 const parseTimestampMs = (value, multiplier) => {
@@ -109,10 +110,10 @@ const isRetryableRateLimit = (status, attempt, maxRetries) =>
 /**
  * Create a Gemini adapter instance
  * @param {string|null} [keysPath] - Path to keys file (defaults to data/gemini-keys.json)
- * @param {{sleep?: (ms: number) => Promise<void>}} [options] - Adapter options; `sleep` overrides the 429 retry backoff delay and defaults to the production sleep.
+ * @param {{sleep?: (ms: number) => Promise<void>, random?: () => number}} [options] - Adapter options; `sleep` overrides the 429 retry backoff delay and defaults to the production sleep.
  * @returns {ExchangeAdapter} Gemini adapter with all required methods
  */
-const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => {
+const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = Math.random } = {}) => {
   // Resolve keys path
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'gemini-keys.json');
 
@@ -189,8 +190,12 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       return data.result === 'error' ? createApiError(response, endpoint, data) : null;
     },
     throttle: acquireRestSlot,
-    retryPolicy: (_req, { status, attempt }) => isRetryableRateLimit(status, attempt, RATE_LIMIT_MAX_RETRIES)
-      ? RATE_LIMIT_BACKOFF_MS * (attempt + 1) : null,
+    retryPolicy: ({ path }, ctx) => {
+      if (PRIVATE_READS.has(path)) return readRetryDelay(ctx, random);
+      // Cancellation and heartbeat keep their existing HTTP 429-only policy.
+      return isRetryableRateLimit(ctx.status, ctx.attempt, RATE_LIMIT_MAX_RETRIES)
+        ? RATE_LIMIT_BACKOFF_MS * (ctx.attempt + 1) : null;
+    },
     sleep,
   });
   const makeRestRequest = (path, payload = {}) => request({ method: 'POST', path, endpoint: `POST ${path}`, payload });

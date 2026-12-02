@@ -11,7 +11,7 @@ const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle } = require('../http');
+const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -39,6 +39,7 @@ const CRYPTOCOM_RATE_LIMIT_CODES = new Set([42901, 10006]);
 // surfaces as an unknown outcome carrying the client_oid instead of a plain
 // network error a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_METHOD = 'private/create-order';
+const PRIVATE_READS = new Set(['private/user-balance', 'private/get-order-detail', 'private/get-open-orders', 'private/get-trades']);
 const TRADE_SCAN_INTERVAL_MS = 200;
 const TRADE_SCAN_MAX_PAGES = 64;
 const FILL_SCAN_RETRY_DELAY_MS = 750; // paces reconciliation-scan page retries (fill-scan retries use base-adapter's default)
@@ -113,9 +114,10 @@ const parseTrade = (raw, reconciliation) => {
 /**
  * Create a Crypto.com adapter instance
  * @param {string|null} [keysPath] - Path to keys file (defaults to data/cryptocom-keys.json)
+ * @param {{sleep?: (ms: number) => Promise<void>, random?: () => number}} [options]
  * @returns {ExchangeAdapter} Crypto.com adapter with all required methods
  */
-const createCryptocomAdapter = (keysPath = null) => {
+const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random = Math.random } = {}) => {
   // Resolve keys path
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'cryptocom-keys.json');
 
@@ -175,10 +177,12 @@ const createCryptocomAdapter = (keysPath = null) => {
       const error = createResponseError(data, endpoint);
       return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
     },
+    retryPolicy: ({ path }, ctx) => PRIVATE_READS.has(path) ? readRetryDelay(ctx, random) : null,
+    sleep,
     throttle: ({ path }) => path === 'private/get-trades' ? acquireTradeSlot() : null,
   });
-  const makePrivateRequest = async (path, payload = {}, signal = undefined) =>
-    (await request({ method: 'POST', path, endpoint: path, payload, signal })).result;
+  const makePrivateRequest = async (path, payload = {}, signal = undefined, retryDelay = undefined) =>
+    (await request({ method: 'POST', path, endpoint: path, payload, signal }, retryDelay)).result;
 
   /**
    * Make public REST request (no auth)
@@ -740,12 +744,21 @@ const createCryptocomAdapter = (keysPath = null) => {
    * @param {import('../../types').CryptocomTradeScan} scan
    * @param {{remaining: number}} budget - page budget for this step; decremented per request
    * @param {Object} [options]
+   * @param {boolean} [options.resumable] - the reconciliation loop retries the current page itself
    * @param {AbortSignal} [options.signal] - aborts between requests
    * @param {(scan: import('../../types').CryptocomTradeScan) => void} [options.onPage] - called after each accepted or split page
    * @returns {Promise<boolean>} true when the whole range has been walked; false when the step budget ran out first
    */
-  const advanceTradeScan = async (scan, budget, { signal, onPage } = {}) => {
+  const advanceTradeScan = async (scan, budget, { signal, onPage, resumable = false } = {}) => {
     const endpoint = 'private/get-trades';
+    // The resumable scan owns retries so it can also recover malformed pages.
+    // For a one-shot scan every physical attempt consumes its shared fill budget.
+    const pageRetryDelay = (_req, ctx) => {
+      if (resumable || budget.remaining <= 0 || signal?.aborted) return null;
+      const delay = readRetryDelay(ctx, random);
+      if (delay !== null) budget.remaining--;
+      return delay;
+    };
     const baseParams = scan.instrument ? { instrument_name: scan.instrument } : {};
     while (scan.cursor > scan.startNs) {
       if (budget.remaining <= 0) return false;
@@ -759,7 +772,7 @@ const createCryptocomAdapter = (keysPath = null) => {
         start_time: String(ws),
         end_time: String(scan.cursor),
         limit: 100,
-      }, signal);
+      }, signal, pageRetryDelay);
       const trades = result?.data;
       if (!Array.isArray(trades)) {
         throw createNetworkError('Crypto.com trades response is malformed: expected result.data to be an array', endpoint);
@@ -966,18 +979,28 @@ const createCryptocomAdapter = (keysPath = null) => {
     const pagesPerStep = Math.max(1, Math.trunc(stepPages) || TRADE_SCAN_MAX_PAGES);
     let failures = 0;
     let pagesAtLastFailure = -1;
+    let httpRetries = 0;
     while (!scan.done) {
       try {
-        await advanceTradeScan(scan, { remaining: pagesPerStep }, { signal, onPage: report });
+        await advanceTradeScan(scan, { remaining: pagesPerStep }, { signal, onPage: report, resumable: true });
       } catch (err) {
         // Only failures with no accepted page in between count as consecutive.
-        if (scan.pages > pagesAtLastFailure) failures = 0;
+        if (scan.pages > pagesAtLastFailure) {
+          failures = 0;
+          httpRetries = 0;
+        }
         pagesAtLastFailure = scan.pages;
         if (!isRetryableScanError(err) || signal?.aborted || ++failures > maxConsecutiveFailures) throw err;
+        const status = typeof err.status === 'number' ? err.status : undefined;
+        const delay = readRetryDelay({
+          attempt: failures - 1, httpRetries, status, error: err.cause, retryAfter: err.retryAfter,
+        }, random, FILL_SCAN_RETRY_DELAY_MS * failures);
+        if (delay === null) throw err;
+        if (status !== undefined) httpRetries++;
         logger.warn(`Crypto.com reconciliation scan page failed; retrying from the same cursor (${failures}/${maxConsecutiveFailures}): ${err.message}`, {
           instrument, pages: scan.pages, error: err.message,
         });
-        await awaitAndAccountQueuedTime(defaultSleep(FILL_SCAN_RETRY_DELAY_MS * failures));
+        await awaitAndAccountQueuedTime(sleep(delay));
       }
     }
     report();

@@ -56,7 +56,7 @@ afterEach(() => {
 const createAdapter = () => {
   const keysPath = path.join(tempDir, 'cryptocom.json');
   fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key', apiSecret: 'test-api-secret' }));
-  return createCryptocomAdapter(keysPath);
+  return createCryptocomAdapter(keysPath, { random: () => 0 });
 };
 
 const ok = (data) => ({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ code: 0, result: { data } }) });
@@ -192,6 +192,7 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
         return {
           ok: true,
           status: 200,
+          headers: new Headers({ 'Retry-After': '3' }),
           text: async () => JSON.stringify({ code: codes[index - 1], message: 'TOO_MANY_REQUESTS' }),
         };
       }
@@ -200,8 +201,8 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
 
     const fills = await createAdapter().getReconciliationFills('CRO-USDT', startMs);
     assert.equal(requests.length, 5);
-    assert.deepEqual(requests[2], { ...requests[1], at: requests[1].at + 750 });
-    assert.deepEqual(requests[3], { ...requests[1], at: requests[2].at + 1500 });
+    assert.deepEqual(requests[2], { ...requests[1], at: requests[1].at + 3000 });
+    assert.deepEqual(requests[3], { ...requests[1], at: requests[2].at + 3000 });
     assertContiguous([requests[0], requests[3], requests[4]], msToNs(startMs), msToNs(NOW));
     assert.equal(fills.length, 3);
   });

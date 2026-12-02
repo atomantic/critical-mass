@@ -120,6 +120,21 @@ for (const exchange of balanceCases) {
       return adapter;
     };
 
+    for (const [scenario, first, delay] of [
+      ['HTTP 429 with Retry-After', () => Response.json({}, { status: 429, headers: { 'Retry-After': '3' } }), 3000],
+      ['a transient network failure', () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }); }, 1000],
+    ]) {
+      it(`retries ${scenario} and reads the successful response`, async t => {
+        const waits = [];
+        const adapter = makeAdapter({ sleep: async ms => { waits.push(ms); }, random: () => 0 });
+        const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.empty));
+        fetch.mock.mockImplementationOnce(first);
+        assert.deepEqual(await adapter.getAccountBalance('BTC'), { available: 0, hold: 0, total: 0 });
+        assert.deepEqual(waits, [delay]);
+        assert.equal(fetch.mock.callCount(), 2);
+      });
+    }
+
     it('rejects a malformed balance and accepts an empty account', async t => {
       const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.malformed));
       await assert.rejects(makeAdapter().getAccountBalance('BTC'), { status: 'network' });

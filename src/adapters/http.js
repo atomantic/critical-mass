@@ -74,7 +74,7 @@ const createPublicNetworkError = (exchangeLabel, endpoint, err) =>
   );
 
 /** @typedef {{method: string, path: string, endpoint: string, payload?: any, credentials?: import('../types').ApiCredentials, signal?: AbortSignal}} ExchangeRequest */
-/** @typedef {{status?: number, response?: Response, error?: any, attempt: number, httpRetries: number}} RetryContext */
+/** @typedef {{status?: number, retryAfter?: string, error?: any, attempt: number, httpRetries: number}} RetryContext */
 
 const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const RETRYABLE_NETWORK_CODES = new Set([
@@ -95,18 +95,19 @@ const parseRetryAfterMs = (value) => {
 /** Coinbase read policy: at most three retries overall, at most two HTTP retries.
  * @param {RetryContext} context
  * @param {() => number} random
+ * @param {number|null} [otherDelay] Optional pacing for scan-specific recoverable failures.
  */
-const readRetryDelay = ({ status, response, error, attempt, httpRetries }, random) => {
-  if (attempt >= 3) return null;
+const readRetryDelay = ({ status, retryAfter, error, attempt, httpRetries }, random, otherDelay = null) => {
   if (status !== undefined) {
-    if (!RETRYABLE_HTTP_STATUSES.has(status) || httpRetries >= 2) return null;
+    if (!RETRYABLE_HTTP_STATUSES.has(status)) return otherDelay;
+    if (attempt >= 3 || httpRetries >= 2) return null;
     const backoff = 1000 * 2 ** httpRetries * (1 + 0.25 * random());
-    const retryAfter = parseRetryAfterMs(response?.headers?.get?.('retry-after'));
-    return Math.min(10000, Math.max(backoff, retryAfter));
+    return Math.min(10000, Math.max(backoff, parseRetryAfterMs(retryAfter)));
   }
   const transient = [error, error?.cause].some(e =>
     RETRYABLE_NETWORK_CODES.has(e?.code) || RETRYABLE_NETWORK_MESSAGE.test(e?.message ?? ''));
-  return transient ? 1000 * 2 ** attempt : null;
+  if (!transient) return otherDelay;
+  return attempt < 3 ? 1000 * 2 ** attempt : null;
 };
 
 /** Atomically reserve a dispatch time. An open slot returns null so the first
@@ -143,7 +144,7 @@ const createExchangeRequester = ({
   retryPolicy, throttle, sleep = defaultSleep,
 }) => {
   /** @param {ExchangeRequest} req */
-  return async (req) => {
+  return async (req, retryDelay = retryPolicy) => {
     const placement = isPlacement(req);
     const ambiguous = reason => createAmbiguousPlacementError(label, req.endpoint.split('?')[0], clientOrderIdOf(req), reason);
     let httpRetries = 0;
@@ -165,14 +166,15 @@ const createExchangeRequester = ({
           if (parseBody) rawText = await response.text();
         } catch (err) {
           if (placement) throw ambiguous(err.message);
-          delay = retryPolicy?.(req, { attempt, httpRetries, error: err }) ?? null;
+          delay = retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
           if (delay !== null) return retry;
           throw createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
         }
 
+        const retryAfter = response.headers?.get?.('retry-after');
         const retryHttp = status => {
           if (placement) return false;
-          delay = retryPolicy?.(req, { attempt, httpRetries, status, response }) ?? null;
+          delay = retryDelay?.(req, { attempt, httpRetries, status, retryAfter }) ?? null;
           if (delay === null) return false;
           httpRetries++;
           controller.abort();
@@ -192,7 +194,8 @@ const createExchangeRequester = ({
         } catch (err) {
           if (response.ok) {
             if (placement) throw ambiguous(`undecodable response: ${err.message}`);
-            delay = retryPolicy?.(req, { attempt, httpRetries, error: err }) ?? null;
+            // Native response.json() also reads the socket. Custom parsers here operate on complete text.
+            delay = parseBody ? null : retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
             if (delay !== null) return retry;
             const detail = parseBody ? `undecodable response on ${req.endpoint}: ${err.message}` : `network error: ${describeTransportError(err)}`;
             throw createNetworkError(`${label} API ${detail}`, req.endpoint, err);
@@ -204,6 +207,7 @@ const createExchangeRequester = ({
         if (error) {
           // Some exchanges carry a rate-limit code inside an HTTP 200 envelope.
           if (response.ok && 'status' in error && typeof error.status === 'number' && retryHttp(error.status)) return retry;
+          if (retryAfter) Object.assign(error, { retryAfter });
           throw error;
         }
         return body;
