@@ -148,11 +148,13 @@ const writeRunningFlag = (exchange, pair) => {
   realFs.writeFileSync(path.join(dir, 'regime-engine-running.json'), JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
 };
 
-const setup = (ipcRequest = () => Promise.resolve({ success: true })) => {
+const setup = (ipcRequest = () => Promise.resolve({ success: true }), ipcConnected = true) => {
   const fsMocks = setupFsMocks(BASE_CONFIG);
   const app = createFakeApp();
+  const ipc = { request: ipcRequest };
+  if (ipcConnected !== null) ipc.isConnected = () => ipcConnected;
   registerExchangeRoutes(app, {
-    exchangeIPCMap: { coinbase: { request: ipcRequest } },
+    exchangeIPCMap: { coinbase: ipc },
     parseTSV: () => [],
     calculateCostBasis: () => ({}),
     getNextTradeInfo: () => ({}),
@@ -179,6 +181,29 @@ describe('fund lifecycle routes', () => {
   after(() => {
     pathsModule.DATA_DIR = originalDataDir;
     fs.rmSync(configDataDir, { recursive: true, force: true });
+  });
+
+  describe('exchange engine connectivity in fund lists', () => {
+    for (const [name, connected, expectedDown, expectedRunning] of [
+      ['connected engine with auto-resume enabled', true, false, true],
+      ['disconnected engine with auto-resume enabled', false, true, false],
+      ['IPC client without connectivity reporting', null, false, true],
+    ]) {
+      it(`reports both exchange and fund-list status for a ${name}`, async () => {
+        const { app } = setup(undefined, connected);
+        writeRunningFlag('coinbase', 'BTC-USDC');
+
+        const exchanges = await invoke(app, 'GET /api/exchanges');
+        const exchangeFund = exchanges.body.exchanges.find((fund) => fund.pair === 'BTC-USDC');
+        assert.equal(exchangeFund.engineDown, expectedDown);
+        assert.equal(exchangeFund.regimeRunning, expectedRunning);
+
+        const funds = await invoke(app, 'GET /api/:exchange/funds', { params: { exchange: 'coinbase' } });
+        const listedFund = funds.body.funds.find((fund) => fund.pair === 'BTC-USDC');
+        assert.equal(listedFund.engineDown, expectedDown);
+        assert.equal(listedFund.regimeRunning, expectedRunning);
+      });
+    }
   });
 
   describe('POST /api/:exchange/funds', () => {
