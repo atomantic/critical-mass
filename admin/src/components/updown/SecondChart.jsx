@@ -58,7 +58,7 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
   }), [slots])
   // ReferenceLine itself draws nothing for a level outside the axis.
   const referenceLines = useMemo(() => floor == null ? [] : [
-    { y: floor, stroke: colors.red, strokeDasharray: '3 3', label: { value: 'Floor', fontSize: 10 } },
+    { y: floor, stroke: colors.red, strokeDasharray: '3 3', label: { value: 'Floor', fontSize: 10, fill: '#f87171' } },
     { y: ceiling, stroke: colors.green, strokeDasharray: '3 3', label: { value: 'Ceiling', fontSize: 10 } },
   ], [floor, ceiling])
 

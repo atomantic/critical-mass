@@ -25,7 +25,7 @@ it('Button supports the secondary variant and extra classes', () => {
 
 it('Button maps dialog variants to their colours', () => {
   render(<><Button variant="cancel">C</Button><Button variant="warning">W</Button><Button variant="destructive">D</Button></>)
-  expect(screen.getByRole('button', { name: 'C' }).className).toContain('text-gray-400')
+  expect(screen.getByRole('button', { name: 'C' }).className).toContain('text-gray-200')
   expect(screen.getByRole('button', { name: 'W' }).className).toContain('bg-yellow-800')
   expect(screen.getByRole('button', { name: 'D' }).className).toContain('bg-red-700')
 })
