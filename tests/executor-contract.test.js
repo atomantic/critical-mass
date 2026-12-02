@@ -15,6 +15,7 @@ configUtils.updateRegimeConfig = () => {};
 
 const logger = require('../src/logger');
 const { REQUIRED_EXECUTOR_METHODS, validateExecutor } = require('../src/executor-contract');
+const { REQUIRED_METHODS } = require('../src/adapters/base-adapter');
 const { createOrderExecutor } = require('../src/order-executor');
 const { createDryRunExecutor } = require('../src/dry-run-executor');
 const { createRegimeEngine } = require('../src/regime-engine');
@@ -72,42 +73,61 @@ const makeMockAdapter = (overrides = {}) => ({
   ...overrides,
 });
 
+// These Object typedefs declare one @property per line, with brackets for
+// optional members. Read the declarations themselves so a new required member
+// cannot silently drift from the runtime validation list.
+const getRequiredTypedefKeys = (name) => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/types.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = `@typedef {Object} ${name}\n`;
+  assert.ok(source.includes(start), `Missing ${name} typedef`);
+  const block = source.slice(source.indexOf(start) + start.length).split('*/', 1)[0];
+  return block.split('\n').filter(line => line.includes('@property')).flatMap(line => {
+    const match = line.match(/@property \{.+\}\s+(\[?\w+\]?)(?:\s|$)/);
+    assert.ok(match, `Could not parse ${name} property: ${line}`);
+    return match[1].startsWith('[') ? [] : [match[1]];
+  }).sort();
+};
+
 describe('Order Executor Contract - Interface Parity', () => {
-  it('declares all required methods in REQUIRED_EXECUTOR_METHODS', () => {
-    assert.ok(Array.isArray(REQUIRED_EXECUTOR_METHODS));
-    assert.ok(REQUIRED_EXECUTOR_METHODS.length >= 21);
-
-    const expectedMethods = [
-      'placeEntryBid',
-      'placeTakeProfitOrder',
-      'cancelTpOrder',
-      'cancelAllEntries',
-      'handleOrderFill',
-      'handleOrderCancel',
-      'getPendingCounts',
-      'getPendingEntries',
-      'restorePendingOrder',
-      'markSettled',
-      'getOrderPlacedAt',
-      'placeBodyTpOrder',
-      'cancelBodyTpOrder',
-      'restoreBodyTpOrder',
-      'removeBodyTracking',
-      'placeLadderOrders',
-      'cancelAllLadderOrders',
-      'getPendingLadderOrders',
-      'isLadderOrder',
-      'setPriceIncrement',
-      'clearTimers',
-    ];
-
-    for (const method of expectedMethods) {
-      assert.ok(
-        REQUIRED_EXECUTOR_METHODS.includes(method),
-        `REQUIRED_EXECUTOR_METHODS should include ${method}`
-      );
-    }
+  it('matches the required OrderExecutor typedef keys exactly', () => {
+    assert.deepEqual([...REQUIRED_EXECUTOR_METHODS].sort(), getRequiredTypedefKeys('OrderExecutor'));
   });
+
+  it('matches the required ExchangeAdapter typedef keys exactly', () => {
+    assert.deepEqual([...REQUIRED_METHODS].sort(), getRequiredTypedefKeys('ExchangeAdapter'));
+  });
+
+  const entryFixtures = [
+    { bid: 50_000, ask: 50_010, offsetBps: 0, expected: 50_000 },
+    { bid: 100_000, ask: 100_010, offsetBps: 10, expected: 99_900 },
+    { bid: 99_000, ask: 99_010, offsetBps: 10, effectiveOffsetBps: 0, expected: 99_000 },
+    { bid: 50_000, ask: 50_000, offsetBps: 0, expected: 49_950 },
+    { bid: 50_001, ask: 50_010, offsetBps: 0, increment: 5, expected: 50_000 },
+  ];
+
+  for (const { bid, ask, offsetBps, effectiveOffsetBps, increment = 0.01, expected } of entryFixtures) {
+    it(`places matching entry bids for ${bid}/${ask} at ${effectiveOffsetBps ?? offsetBps} bps with a ${increment} tick`, async (t) => {
+      const clock = useVirtualClock(t);
+      const placeLimitBuy = mock.fn(async () => ({ success: true, orderId: 'live-entry-1' }));
+      const adapter = makeMockAdapter({ placeLimitBuy });
+      const config = baseConfig({ entryOffsetBps: offsetBps });
+      const live = createOrderExecutor('coinbase', config, adapter, TEST_PAIR);
+      const dry = createDryRunExecutor('coinbase', config, { lastPrice: bid, regime: 'NEUTRAL' }, {}, TEST_PAIR);
+      t.after(() => live.clearTimers());
+      live.setPriceIncrement(increment);
+      dry.setPriceIncrement(increment);
+
+      const liveResult = await clock.run(live.placeEntryBid(100, bid, ask, 0, effectiveOffsetBps));
+      const dryResult = await dry.placeEntryBid(100, bid, ask, 0, effectiveOffsetBps);
+
+      assert.equal(liveResult.success, true);
+      assert.equal(dryResult.success, true);
+      assert.equal(liveResult.price, expected);
+      assert.equal(dryResult.price, liveResult.price);
+      assert.equal(dryResult.assetQty, liveResult.assetQty);
+      assert.equal(placeLimitBuy.mock.calls[0].arguments[2], expected);
+    });
+  }
 
   it('test-only accessors live under _test, not on the executor contract (issue #1611)', () => {
     const adapter = makeMockAdapter();

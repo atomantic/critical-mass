@@ -12,11 +12,12 @@
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { createMutex } = require('./async-mutex');
 const { getBaseCurrency } = require('./config-utils');
-const { fmtCurrency: fmtPrice, BASIS_POINTS_DIVISOR, ENTRY_NOT_ADMITTED, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('./shared-utils');
 const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-status');
 const { placeWithUnknownReconcile } = require('./placement-reconcile');
 const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
+const { computeEntryBid, isTpUpdateBelowThreshold } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 
 /**
@@ -37,7 +38,7 @@ const { createEngineClientOrderId } = require('./engine-client-order-id');
  * @param {Function} [callbacks.onEntryCancelled] - Called when an entry order is cancelled (stale timeout, refresh, etc.): (orderId, {filledSize})
  * @param {(run: () => Promise<void>) => Promise<void>} [callbacks.withStaleCheckFence] - Runs each fired stale-order check, so the consumer can hold it behind a backup fence (#1959); defaults to running it directly
  * @param {string} [pair] - Fund pair name (the `data/<exchange>/<pair>/` directory), used to scope durable placement intents; defaults to productId
- * @returns {Object} Order executor instance
+ * @returns {import('./types').OrderExecutor}
  */
 const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {}, pair = productId) => {
   const logger = createContextLogger({ exchange, pair: productId });
@@ -302,7 +303,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {number} [staleMs] - Optional per-order stale timeout (ATR/offset-adaptive, computed by the engine); defaults to the regime-adjusted global timeout
    * @param {Object} [options]
    * @param {() => boolean} [options.isAdmitted] - Entry admission (#1009), checked before the first dispatch and every post-only retry
-   * @returns {Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>}
+   * @returns {Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>}
    */
   const placeEntryBid = async (sizeUsdc, currentBid, currentAsk, retryCount = 0, effectiveOffsetBps = null, staleMs = null, options = {}) => {
     // The engine stopped or the fund started draining while this entry was
@@ -311,23 +312,13 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       return { success: false, notAdmitted: true, errorMessage: ENTRY_NOT_ADMITTED };
     }
 
-    // A zero/missing/crossed book would make sizeUsdc / bidPrice Infinity.
-    // Reject before any placement intent is recorded (#1336).
-    if (!(currentBid > 0 && currentAsk > 0) || currentBid > currentAsk) {
-      return { success: false, errorMessage: 'invalid bid/ask' };
-    }
-
-    // Calculate bid price with offset below current bid (use dynamic offset if provided)
     const offsetBps = effectiveOffsetBps ?? config.entryOffsetBps;
-    const offsetMultiplier = 1 - (offsetBps / BASIS_POINTS_DIVISOR);
-    let bidPrice = currentBid * offsetMultiplier;
-
-    // Ensure post-only by checking against ask
-    if (bidPrice >= currentAsk) {
-      bidPrice = currentAsk * 0.999; // Back off to ensure maker
+    const entry = computeEntryBid({ bestBid: currentBid, bestAsk: currentAsk, offsetBps, priceIncrement });
+    if ('rejected' in entry) {
+      return { success: false, errorMessage: entry.rejected };
     }
 
-    bidPrice = roundPrice(bidPrice, priceIncrement);
+    const bidPrice = entry.price;
     const assetQty = roundAsset(sizeUsdc / bidPrice);
     const staleSeconds = Math.round((staleMs ?? getEffectiveStaleMs()) / 1000);
 
@@ -480,18 +471,17 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       // create a second live TP sell (issue #209 B).
       const entryTpId = coreTp.activeTpOrderId;
 
-      // Anti-churn: check if price OR size change is significant (skip if forceUpdate)
-      if (!options.forceUpdate && entryTpId && coreTp.lastTpPrice > 0 && coreTp.lastTpSize > 0) {
-        const priceChange = Math.abs(tpPrice - coreTp.lastTpPrice) / coreTp.lastTpPrice * 100;
-        const sizeChange = Math.abs(assetQty - coreTp.lastTpSize) / coreTp.lastTpSize * 100;
-        // Update if neither price nor size changed significantly
-        if (priceChange < config.tpUpdateThresholdPct && sizeChange < 1) {
-          return {
-            success: true,
-            orderId: entryTpId,
-            updated: false, // No update needed
-          };
-        }
+      // Skip a small TP update unless it was forced.
+      if (!options.forceUpdate && entryTpId && isTpUpdateBelowThreshold(coreTp.lastTpPrice, tpPrice, {
+        currentSize: coreTp.lastTpSize,
+        nextSize: assetQty,
+        tpUpdateThresholdPct: config.tpUpdateThresholdPct,
+      })) {
+        return {
+          success: true,
+          orderId: entryTpId,
+          updated: false,
+        };
       }
 
       // Cancel existing TP order if present
@@ -889,7 +879,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * Check all pending orders for fills (backup fill detection)
    * Call this periodically to catch fills that WebSocket missed
    * Checks entries, take_profit, and body_tp orders
-   * @returns {Promise<{filled: number, cancelled: number}>}
+   * @returns {Promise<{filled: number, cancelled: number, polled: number}>}
    */
   const checkPendingOrderFills = async () => {
     let filled = 0;
@@ -1335,7 +1325,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {Array<{index: number, price: number, sizeUsdc: number, assetQty: number}>} levels - Ladder levels
    * @param {Object} [options]
    * @param {() => boolean} [options.isAdmitted] - Entry admission (#1009), checked before every rung; once it closes, no further rung is dispatched and rungs already placed stay tracked
-   * @returns {Promise<{orders: Array<{orderId: string, index: number, price: number, sizeUsdc: number, assetQty: number}>, failedCount: number, notAdmitted?: boolean}>}
+   * @returns {Promise<{orders: Array<{orderId: string, index: number, price: number, sizeUsdc: number, assetQty: number}>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>}
    */
   const placeLadderOrders = async (levels, options = {}) => {
     const results = [];
@@ -1518,8 +1508,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       .filter(([, order]) => order.type === 'ladder_entry');
 
     for (const [orderId, order] of ladderOrders) {
-      const result = await safeCancelOrder(orderId).catch(() => ({ cancelled: false, filled: false }));
-      if (result.cancelled) {
+      const result = await safeCancelOrder(orderId).catch(() => null);
+      if (result?.cancelled) {
         if (result.filledSize > 0) {
           const cost = newFillCost(orderId, order, result);
           const filledSize = Number(result.filledSize) || 0;
@@ -1553,7 +1543,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           partialFillTracker.delete(orderId);
         }
         cancelled++;
-      } else if (result.filled) {
+      } else if (result?.filled) {
         const filledSize = Number(result.filledSize) || 0;
         // Upper-bound quote per unit: a buy limit never fills above
         // order.price, plus the order's average fee per unit.

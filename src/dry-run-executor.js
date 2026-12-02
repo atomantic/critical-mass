@@ -14,10 +14,11 @@
 
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { getBaseCurrency } = require('./config-utils');
-const { fmtCurrency: fmtPrice, BASIS_POINTS_DIVISOR, ENTRY_NOT_ADMITTED } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
+const { computeEntryBid, isTpUpdateBelowThreshold } = require('./executor-order-math');
 
 /**
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -84,15 +85,14 @@ const getOrderIdCounter = () => orderIdCounter;
  * @param {string} exchange - Exchange name
  * @param {RegimeStrategyConfig} config - Configuration
  * @param {Object} marketStateRef - Reference to market state (for simulating fills)
- * @param {Object} [callbacks] - Event callbacks
- * @param {Function} [callbacks.onBuyFill] - Called when buy order fills: (orderId, assetQty, price, costBasis)
- * @param {Function} [callbacks.onSellFill] - Called when sell order fills: (orderId, assetQty, price, proceeds, pnl)
+ * @param {{onBuyFill?: (orderId: string, assetQty: number, price: number, costBasis: number) => void, onSellFill?: (orderId: string, assetQty: number, price: number, proceeds: number, pnl: number) => void}|undefined} callbacks - Buy/sell fill callbacks
  * @param {string} productId - Trading pair
  * @param {Object} [deps] - Optional dependencies
  * @param {Object} [deps.logger] - Context logger override
- * @returns {Object} Dry-run order executor instance
+ * @returns {import('./types').OrderExecutor}
  */
-const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, productId, deps = {}) => {
+const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, productId, deps = {}) => {
+  if (callbacks === undefined) callbacks = {};
   const orderState = createExecutorOrderState({
     mode: 'dry-run',
   });
@@ -177,17 +177,14 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, 
     if (options.isAdmitted && !options.isAdmitted()) {
       return { success: false, notAdmitted: true, errorMessage: ENTRY_NOT_ADMITTED };
     }
-    // Calculate bid price with offset below current bid (use dynamic offset if provided)
     const offsetBps = effectiveOffsetBps ?? config.entryOffsetBps;
-    const offsetMultiplier = 1 - (offsetBps / BASIS_POINTS_DIVISOR);
-    let bidPrice = currentBid * offsetMultiplier;
-
-    // Ensure post-only by checking against ask
-    if (bidPrice >= currentAsk) {
-      bidPrice = currentAsk * 0.999;
+    const entry = computeEntryBid({ bestBid: currentBid, bestAsk: currentAsk, offsetBps, priceIncrement });
+    if ('rejected' in entry) {
+      logDecision('entry_blocked', 'N/A', currentBid, { reason: entry.rejected });
+      return { success: false, errorMessage: entry.rejected };
     }
 
-    bidPrice = roundPrice(bidPrice, priceIncrement);
+    const bidPrice = entry.price;
     const assetQty = roundAsset(sizeUsdc / bidPrice);
 
     const orderId = generateOrderId();
@@ -245,18 +242,17 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, 
     // string here and ignored forceUpdate, so anti-churn could skip resizes the
     // live path forces — order-flow divergence between dry-run and live (#109).
     const forceUpdate = options && options.forceUpdate;
-    // Anti-churn: check if price OR size change is significant (skip if forceUpdate)
-    if (!forceUpdate && coreTp.activeTpOrderId && coreTp.lastTpPrice > 0 && coreTp.lastTpSize > 0) {
-      const priceChange = Math.abs(tpPrice - coreTp.lastTpPrice) / coreTp.lastTpPrice * 100;
-      const sizeChange = Math.abs(assetQty - coreTp.lastTpSize) / coreTp.lastTpSize * 100;
-      // Update if neither price nor size changed significantly
-      if (priceChange < config.tpUpdateThresholdPct && sizeChange < 1) {
-        return {
-          success: true,
-          orderId: coreTp.activeTpOrderId,
-          updated: false,
-        };
-      }
+    // Skip a small TP update unless it was forced.
+    if (!forceUpdate && coreTp.activeTpOrderId && isTpUpdateBelowThreshold(coreTp.lastTpPrice, tpPrice, {
+      currentSize: coreTp.lastTpSize,
+      nextSize: assetQty,
+      tpUpdateThresholdPct: config.tpUpdateThresholdPct,
+    })) {
+      return {
+        success: true,
+        orderId: coreTp.activeTpOrderId,
+        updated: false,
+      };
     }
 
     // Cancel existing TP order if present
@@ -723,7 +719,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, 
   /**
    * Cancel a specific body TP order (simulated)
    * @param {string} bodyId - Celestial body ID
-   * @returns {Promise<{cancelled: boolean, filled?: boolean}>}
+   * @returns {Promise<{cancelled: boolean, filled: boolean}>}
    */
   const cancelBodyTpOrder = async (bodyId) => {
     const body = bodyTpOrders.get(bodyId);
@@ -935,7 +931,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, 
 
   /**
    * Get optimal TP analytics
-   * @returns {Object}
    */
   const getOptimalTpAnalytics = () => {
     const completedCycles = cycleAnalytics;
@@ -1035,7 +1030,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks = {}, 
 
   /**
    * Export executor state for persistence
-   * @returns {Object}
    */
   const exportState = () => ({
     pendingOrders: Array.from(pendingOrders.values()),

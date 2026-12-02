@@ -757,34 +757,35 @@
 
 /**
  * @typedef {Object} ExchangeAdapter
- * @property {string} name - Exchange name
- * @property {() => boolean} hasValidKeys - Check if keys are valid
+ * @property {string} [name] - Exchange name
+ * @property {() => boolean} [hasValidKeys] - Check if keys are valid
  * @property {() => ApiCredentials} loadCredentials - Load API credentials
  * @property {(currency: string) => Promise<AccountBalance>} getAccountBalance - Get account balance
  * @property {(productId: string) => Promise<number>} getCurrentPrice - Get current price
- * @property {(productId: string) => Promise<{bid: number, ask: number}>} getBidAsk - Get current bid/ask
+ * @property {(productId: string) => Promise<{bid: number, ask: number}>} [getBidAsk] - Get current bid/ask
  * @property {(productId: string) => Promise<ProductDetails>} getProductDetails - Get product details
  * @property {(productId: string, quoteAmount: number, options?: {clientOrderId?: string}) => Promise<MarketBuyResult>} placeMarketBuy - Place market buy
+ * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} [placeLimitBuy] - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
  * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} [findOrderByClientOrderId] - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
- * @property {{fillReconciliation: boolean}} capabilities - Optional exchange feature metadata
+ * @property {{fillReconciliation: boolean}} [capabilities] - Optional exchange feature metadata
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[]>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
- * @property {(orderId: string) => Promise<FillSummary>} getOrderFillSummary - Get fill summary
+ * @property {(orderId: string) => Promise<FillSummary>} [getOrderFillSummary] - Get fill summary
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
  */
 
 /**
  * @typedef {Object} OrderExecutor
- * @property {{liveReconciliation: boolean}} capabilities - Executor feature metadata
- * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
+ * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
+ * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
  * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, price?: number, updated?: boolean, filledDuringCancel?: boolean, filledOrderId?: string, filledSize?: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number, errorMessage?: string}>} placeTakeProfitOrder
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
- * @property {() => Promise<{cancelled: boolean, filled: boolean, filledDuringCancel?: boolean, filledSize?: number}>} cancelTpOrder
- * @property {() => Promise<{cancelled: number, filled?: number, failed?: number}>} cancelAllEntries
+ * @property {() => Promise<boolean | ({cancelled: boolean, filled: boolean, filledOrderId?: string} & import('./regime-engine-context').TpCancelExecution)>} cancelTpOrder
+ * @property {() => Promise<number>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill
  * @property {(orderId: string) => void} handleOrderCancel
  * @property {() => {entries: number, ladderEntries: number, takeProfits: number, bodies: number, total: number}} getPendingCounts
@@ -797,7 +798,7 @@
  * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
- * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean}>} placeLadderOrders
+ * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders
  * @property {() => Promise<{cancelled: number, remainingTracked: number, partialFills?: number, partialFillOrderIds?: string[], partialFillsCost?: number, partialFillReservations?: Array<{orderId: string, filledSize: number, unitCost: number}>, unbookedFills?: Array<{orderId: string, filledSize: number, unitCost: number, cost: number}>}>} cancelAllLadderOrders
  * @property {() => Array<{orderId: string, price: number, size: number, sizeUsdc: number, ladderIndex: number, placedAt: number}>} getPendingLadderOrders
  * @property {(orderId: string) => boolean} isLadderOrder
@@ -808,6 +809,21 @@
  * @property {() => Array<any>} [getPendingOrdersList]
  * @property {() => number} [getEffectiveStaleMs]
  * @property {(found: {orderId: string, price?: number, size?: number}, intent: {action?: string, price?: number, size?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}) => {tracked: boolean, message: string}} [adoptPlacement]
+ * @property {true} [isDryRun] - Dry-run executor only
+ * @property {(currentPrice: number) => void} [checkTpFills] - Dry-run executor only
+ * @property {(currentPrice: number) => void} [checkEntryFills] - Dry-run executor only
+ * @property {(reason: string, regime: string, price: number, details: Object) => void} [logEntryBlocked] - Dry-run executor only
+ * @property {(limit?: number) => import('./dry-run-executor').DecisionLogEntry[]} [getDecisionLog] - Dry-run executor only
+ * @property {() => import('./dry-run-executor').SimulatedOrder[]} [getFilledOrders] - Dry-run executor only
+ * @property {() => Object} [getSimulatedPnL] - Dry-run executor only
+ * @property {() => number} [getBtcOnOrder] - Dry-run executor only
+ * @property {() => Object} [getDryRunState] - Dry-run executor only
+ * @property {() => void} [resetDryRunState] - Dry-run executor only
+ * @property {OrderExecutor['placeBodyTpOrder']} [placeSatelliteTpOrder] - Legacy dry-run alias
+ * @property {OrderExecutor['cancelBodyTpOrder']} [cancelSatelliteTpOrder] - Legacy dry-run alias
+ * @property {OrderExecutor['isBodyTpOrder']} [isSatelliteTpOrder] - Legacy dry-run alias
+ * @property {OrderExecutor['restoreBodyTpOrder']} [restoreSatelliteTpOrder] - Legacy dry-run alias
+ * @property {OrderExecutor['removeBodyTracking']} [removeSatelliteTracking] - Legacy dry-run alias
  * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
  * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
  * @property {() => {cycles: {optimalTpPct: number}[]}} [getOptimalTpAnalytics] - Dry-run executor only
