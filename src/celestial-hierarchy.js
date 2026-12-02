@@ -576,16 +576,15 @@ const buildCoreTpOrder = (position) => ({
 });
 
 /**
- * Build the dashboard `celestial` payload from a position + config. Single
+ * Build the dashboard `celestial` payload from a position. Single
  * source of truth for the shape returned by getState (running engine), the
  * stopped-engine IPC handler, the offline route fallback, and the market-
  * data-service socket emit. The original bug this PR fixes came from those
  * payloads drifting apart — keep them sharing this helper.
  */
-const buildCelestialPayload = (position, config) => {
+const buildCelestialPayload = (position) => {
   const bodies = position?.celestialBodies || [];
   return {
-    enabled: config?.celestialEnabled !== false,
     bodies: bodies.map(b => {
       const tierCfg = getTierConfig(b.tier);
       return {

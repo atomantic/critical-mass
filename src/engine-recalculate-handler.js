@@ -118,7 +118,7 @@ const registerEngineRecalculateHandler = (registry, deps) => {
           // reload changed its current cycle. Preview can plan against it directly.
           activeCycleId: beforePosition?.activeCycleId,
           activeCycleStartedAt: beforePosition?.activeCycleStartedAt,
-          includeBodyOwnedBuys: liveState?.config?.celestialEnabled !== false,
+          includeBodyOwnedBuys: true,
         });
         const cycleFills = fillLedger.getCurrentCycleFills();
         result = {

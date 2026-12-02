@@ -651,7 +651,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         )}
       </div>
 
-      {card.celestial?.enabled && card.celestial.bodies?.length > 0 && (
+      {card.celestial?.bodies?.length > 0 && (
         // The card is a link; only the motion toggle inside takes pointer events.
         <div className="pointer-events-none mb-3">
           <Suspense fallback={<div className="bg-gray-900 rounded-sm p-2 text-xs text-gray-400">Loading...</div>}>

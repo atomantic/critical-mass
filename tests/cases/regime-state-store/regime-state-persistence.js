@@ -16,7 +16,7 @@ const make = (overrides = {}) => {
   const flags = { mutating: false, ladderBusy: false };
   const deps = {
     exchange: 'coinbase', pair: '__test1604__', baseCurrency: 'BTC', fundLabel: 'coinbase/__test1604__',
-    isDryRun: false, config: {}, logger: noopLogger,
+    isDryRun: false, logger: noopLogger,
     positionState, replacePositionState: () => {}, createInitialPositionState: () => ({}),
     fillLedger: { getDerivedRealizedPnL: () => derived, isDirty: () => false },
     tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, getMacroRegime: () => null,

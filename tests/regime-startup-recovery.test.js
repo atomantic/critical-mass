@@ -54,7 +54,7 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
   };
   const deps = {
     exchange: 'coinbase', pair: TEST_PAIR, productId: TEST_PAIR, baseCurrency: 'BTC',
-    fundLabel: `coinbase/${TEST_PAIR}`, config: { celestialEnabled: true, tpMaxPercent: 5, tpMinPercent: 0.5 },
+    fundLabel: `coinbase/${TEST_PAIR}`, config: { tpMaxPercent: 5, tpMinPercent: 0.5 },
     logger: noopLogger,
     positionState, replacePositionState, createInitialPositionState: createInitialRegimePositionState,
     fillLedger,

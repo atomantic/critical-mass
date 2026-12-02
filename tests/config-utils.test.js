@@ -707,6 +707,23 @@ describe('saveConfig', () => {
     assert.equal(written.global, undefined);
   });
 
+  it('drops the retired celestial setting on the next save in flat and nested configs', () => {
+    const user = { exchanges: {
+      coinbase: { productId: 'BTC-USDC', regime: { celestialEnabled: false, maxCelestialBodies: 6 } },
+      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { celestialEnabled: true, maxCelestialBodies: 8 } } } },
+    } };
+    const mocks = setupFsMocks({ user });
+
+    assert.equal(getRegimeConfig('coinbase', 'BTC-USDC').celestialEnabled, undefined);
+    assert.equal(getRegimeConfig('gemini', 'BTCUSD').celestialEnabled, undefined);
+    saveConfig(loadConfig());
+
+    assert.deepEqual(mocks.written(), { exchanges: {
+      coinbase: { productId: 'BTC-USDC', regime: { maxCelestialBodies: 6 } },
+      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { maxCelestialBodies: 8 } } } },
+    } });
+  });
+
   it('preserves the existing config file permission mode on the atomic write', (t) => {
     // A non-default seeded mode catches replacement with the 0600 fallback.
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } }, user: { global: { schedulerInterval: 2 } }, mode: 0o640 });

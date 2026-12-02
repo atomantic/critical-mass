@@ -209,11 +209,6 @@ export const REGIME_FIELDS = /** @type {const} */ ([
 
   // Celestial hierarchy
   {
-    key: 'celestialEnabled', default: true, type: 'boolean',
-    card: 'celestialHierarchy', group: 'switch', input: 'toggle', editable: true, label: 'Enable Celestial Bodies',
-    errorLabel: 'Celestial Hierarchy',
-  },
-  {
     key: 'maxCelestialBodies', default: 10, type: 'number', min: 1, max: 1000, integer: true,
     card: 'celestialHierarchy', input: 'number', editable: true, label: 'Max Celestial Bodies', editDecimals: 0,
     hint: 'Max concurrent body TP orders ({min}-{max})',

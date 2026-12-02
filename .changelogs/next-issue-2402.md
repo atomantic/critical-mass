@@ -1,0 +1,1 @@
+- Removed the Enable Celestial Bodies toggle. Regime dashboards always show celestial bodies, and cycle entry limits count all buys, including buys held by those bodies.

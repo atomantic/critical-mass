@@ -467,9 +467,8 @@ const createOperatorActions = ({
     }
     // resetCycle() unconditionally nulls positionState.activeTpOrderId/assetOnOrder
     // without cancelling the exchange order first — safe when it's called after
-    // that TP already filled (its only other call sites), but in legacy core
-    // mode (celestialEnabled: false) hitting the cycle-buy cap does NOT imply
-    // the TP filled — it's typically still resting live, covering the whole
+    // that TP already filled (its only other call sites). A legacy core TP
+    // can still be live after reaching the cycle-buy cap, covering the whole
     // accumulated position. Wiping tracking here would orphan a real order: a
     // later fill would arrive with no positionState.activeTpOrderId to match,
     // and a restart before it fills would lose the ability to restore it

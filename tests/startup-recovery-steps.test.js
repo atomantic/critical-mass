@@ -55,8 +55,8 @@ const makeAdapter = (over = {}) => ({
   ...over,
 });
 
-const makeEngine = (pair, adapter, executor = {}, config = {}) => {
-  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+const makeEngine = (pair, adapter, executor = {}, config = {}, storedRegime = {}) => {
+  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair, regime: storedRegime }, {});
   Object.assign(eng._getConfig(), config);
   eng._test.setAdapter(makeAdapter(adapter));
   eng._test.setOrderExecutor({
@@ -298,18 +298,29 @@ describe('startup recovery step boundaries (#1006)', () => {
 // dependency boundary and must leave the durable saved position untouched.
 describe('startup recovered position reconciliation', () => {
   const { saveRegimeState } = require('../src/regime-state-store');
+
+  it('starts successfully and warns once when stored settings disabled celestial bodies', async (t) => {
+    const warnings = t.mock.method(console, 'warn', () => {});
+    const eng = makeEngine('__startup_retired_celestial__', {}, {}, {}, { celestialEnabled: false });
+
+    assert.equal((await eng.start()).success, true);
+    assert.equal(warnings.mock.calls.filter(({ arguments: [message] }) =>
+      message.includes('Enable Celestial Bodies setting was removed')).length, 1);
+    await eng.stop();
+  });
+
   for (const scenario of [
-    { name: 'completed cycle keeps reserves outside the active position', buys: false, owned: false, celestial: true, active: false },
-    { name: 'legacy current-cycle buys override a stale completed snapshot', buys: true, owned: false, celestial: false, active: true },
-    { name: 'celestial body-owned buys restore the per-cycle entry limit', buys: true, owned: true, celestial: true, active: true },
-    { name: 'legacy mode excludes body-owned buys from its active cycle', buys: true, owned: true, celestial: false, active: false },
+    { name: 'completed cycle keeps reserves outside the active position', buys: false, owned: false, active: false },
+    { name: 'legacy current-cycle buys override a stale completed snapshot', buys: true, owned: false, active: true },
+    { name: 'body-owned buys restore the cycle limit despite the retired setting', buys: true, owned: true, active: true,
+      storedRegime: { celestialEnabled: false } },
   ]) {
     it(scenario.name, async () => {
-      const pair = `__startup_position_${scenario.owned}_${scenario.celestial}_${scenario.buys}__`;
+      const pair = `__startup_position_${scenario.owned}_${scenario.buys}__`;
       const priceFailure = new Error('price read unavailable after recovery');
       const eng = makeEngine(pair, {
         getCurrentPrice: async () => { throw priceFailure; },
-      }, {}, { celestialEnabled: scenario.celestial });
+      }, {}, {}, scenario.storedRegime);
       const ledger = eng.getFillLedger();
       ledger.startNewCycle();
       if (scenario.buys) {

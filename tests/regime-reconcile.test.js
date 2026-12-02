@@ -35,7 +35,7 @@ const make = (overrides = {}) => {
     recoveryModule: { reconcile: async () => { calls.push('recovery.reconcile'); return { updated: false }; } },
   };
   const deps = {
-    exchange: 'coinbase', productId: 'BTC-USD', isDryRun: false, config: {}, logger: noopLogger,
+    exchange: 'coinbase', productId: 'BTC-USD', isDryRun: false, logger: noopLogger,
     positionState,
     fillLedger: {
       resumeBuyCorrections: () => { calls.push('resumeBuyCorrections'); },

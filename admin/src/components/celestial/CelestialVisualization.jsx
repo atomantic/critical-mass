@@ -164,9 +164,4 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
   )
 }
 
-// The enabled guard lives in a wrapper so CelestialCard's canvas container
-// (observed by useCanvasActive on mount) is always mounted together with the
-// hook; a hook that ran while disabled would never attach its observer.
-const CelestialVisualization = (props) => (props.celestial?.enabled ? <CelestialCard {...props} /> : null)
-
-export default memo(CelestialVisualization)
+export default memo(CelestialCard)

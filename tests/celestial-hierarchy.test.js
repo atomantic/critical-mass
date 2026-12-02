@@ -1075,8 +1075,7 @@ describe('buildCelestialPayload', () => {
       celestialBodies: [baseBody],
       celestialState: { bodiesCompleted: 7, bodiesRealizedPnL: 123.45, bodiesRealizedAssetPnL: 0.01 },
     };
-    const payload = buildCelestialPayload(position, { celestialEnabled: true });
-    assert.equal(payload.enabled, true);
+    const payload = buildCelestialPayload(position);
     assert.equal(payload.bodiesActive, 1);
     assert.equal(payload.bodiesCompleted, 7);
     assert.equal(payload.bodiesRealizedPnL, 123.45);
@@ -1086,7 +1085,7 @@ describe('buildCelestialPayload', () => {
   });
 
   it('serializes each body with the dashboard-required fields', () => {
-    const payload = buildCelestialPayload({ celestialBodies: [baseBody] }, {});
+    const payload = buildCelestialPayload({ celestialBodies: [baseBody] });
     const b = payload.bodies[0];
     assert.equal(b.id, 'body-001');
     assert.equal(b.tier, 'satellite');
@@ -1104,7 +1103,7 @@ describe('buildCelestialPayload', () => {
   });
 
   it('whitelists buyOrders fields (does not leak internal annotations)', () => {
-    const payload = buildCelestialPayload({ celestialBodies: [baseBody] }, {});
+    const payload = buildCelestialPayload({ celestialBodies: [baseBody] });
     const buyOrders = payload.bodies[0].buyOrders;
     assert.equal(buyOrders.length, 2);
     for (const bo of buyOrders) {
@@ -1112,16 +1111,8 @@ describe('buildCelestialPayload', () => {
     }
   });
 
-  it('treats config.celestialEnabled !== false as enabled (matches engine semantics)', () => {
-    assert.equal(buildCelestialPayload({}, { celestialEnabled: true }).enabled, true);
-    assert.equal(buildCelestialPayload({}, { celestialEnabled: undefined }).enabled, true);
-    assert.equal(buildCelestialPayload({}, {}).enabled, true);
-    assert.equal(buildCelestialPayload({}, undefined).enabled, true);
-    assert.equal(buildCelestialPayload({}, { celestialEnabled: false }).enabled, false);
-  });
-
   it('returns sane defaults for null/empty position', () => {
-    const empty = buildCelestialPayload(null, {});
+    const empty = buildCelestialPayload(null);
     assert.equal(empty.bodiesActive, 0);
     assert.equal(empty.bodiesCompleted, 0);
     assert.equal(empty.bodiesRealizedPnL, 0);
@@ -1130,9 +1121,9 @@ describe('buildCelestialPayload', () => {
   });
 
   it('null tpPercent when avgPrice or tpPrice is zero', () => {
-    const noTp = buildCelestialPayload({ celestialBodies: [{ ...baseBody, tpPrice: 0 }] }, {});
+    const noTp = buildCelestialPayload({ celestialBodies: [{ ...baseBody, tpPrice: 0 }] });
     assert.equal(noTp.bodies[0].tpPercent, null);
-    const noAvg = buildCelestialPayload({ celestialBodies: [{ ...baseBody, avgPrice: 0 }] }, {});
+    const noAvg = buildCelestialPayload({ celestialBodies: [{ ...baseBody, avgPrice: 0 }] });
     assert.equal(noAvg.bodies[0].tpPercent, null);
   });
 });

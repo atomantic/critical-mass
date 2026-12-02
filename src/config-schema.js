@@ -8,6 +8,8 @@
 
 const { REGIME_DEFAULTS, MERGE_PROXIMITY_BOUNDS } = require('../shared/regime-fields.mjs');
 const DEFAULT_MAX_USDC_DEPLOYED = REGIME_DEFAULTS.maxUsdcDeployed;
+// Legacy input remains readable for the engine's startup warning.
+const LEGACY_CELESTIAL_FLAG = 'celestialEnabled';
 
 // Fund identifiers use uppercase on creation; lookups also accept lowercase.
 const STRICT_PAIR_RE = /^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/;
@@ -293,7 +295,15 @@ const mergeConfig = (base, override) => {
  * @returns {Object}
  */
 const computeConfigOverride = (base, config, selected = {}) => {
-  const override = computeDiff(base, config, selected);
+  const persistedConfig = structuredClone(config);
+  for (const block of Object.values(persistedConfig.exchanges || { coinbase: persistedConfig })) {
+    // Saved configs can contain either flat exchange funds or nested pairs.
+    delete block?.regime?.[LEGACY_CELESTIAL_FLAG];
+    for (const fund of Object.values(block?.pairs || {})) {
+      delete fund?.regime?.[LEGACY_CELESTIAL_FLAG];
+    }
+  }
+  const override = computeDiff(base, persistedConfig, selected);
   const sections = getReplacedGlobalSections(selected);
   if (sections.length) {
     override[REPLACED_GLOBAL_SECTIONS] = sections;
@@ -354,6 +364,7 @@ const resolveFundConfig = (globalConfig, fundBlock) => ({
  */
 const resolveRegimeConfig = (fundBlock) => {
   const merged = { ...REGIME_DEFAULTS, ...(fundBlock?.regime || {}) };
+  delete merged[LEGACY_CELESTIAL_FLAG];
   // Migrate old config key from disk
   const _oldKey = 'max' + 'BtcExposure'; // constructed to avoid refactoring scripts
   if (_oldKey in merged) {
@@ -432,6 +443,7 @@ const normalizeExchangeBlock = (exchangeBlock) => {
 };
 
 module.exports = {
+  LEGACY_CELESTIAL_FLAG,
   DEFAULTS,
   REGIME_DEFAULTS,
   GLOBAL_DEFAULTS,

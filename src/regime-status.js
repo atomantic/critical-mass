@@ -132,7 +132,7 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   const lastPrice = market?.lastPrice || (ledger ? lastPriceFromLedger(ledger) : 0);
   const apy = position ? calculateApyMetrics(position, config, { lastPrice }) : {};
   const pendingOrders = celestialHierarchy.buildPersistedPendingOrders(position, getOrderStatus);
-  const celestial = celestialHierarchy.buildCelestialPayload(position, config);
+  const celestial = celestialHierarchy.buildCelestialPayload(position);
 
   const status = {
     isRunning: false,
