@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react'
 import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../../utils/duration.mjs'
 
 // Input component defined OUTSIDE ConfigEditor to prevent re-creation on every render
-export function FormInput({ label, hint, value, onChange, type = 'text', className = '', readOnly = false }) {
+export function FormInput({ name, label, hint, value, onChange, type = 'text', className = '', readOnly = false }) {
   const inputId = useId()
   const hintId = `${inputId}-hint`
   if (type !== 'number') {
@@ -12,6 +12,7 @@ export function FormInput({ label, hint, value, onChange, type = 'text', classNa
         <label htmlFor={inputId} className="block text-xs text-gray-400 mb-1">{label}</label>
         <input
           id={inputId}
+          name={name}
           type={type}
           aria-describedby={hint ? hintId : undefined}
           value={value ?? ''}
@@ -28,6 +29,7 @@ export function FormInput({ label, hint, value, onChange, type = 'text', classNa
       <label htmlFor={inputId} className="block text-xs text-gray-400 mb-1">{label}</label>
       <NumberInput
         id={inputId}
+        name={name}
         type="text"
         inputMode="decimal"
         aria-describedby={hint ? hintId : undefined}
@@ -40,7 +42,7 @@ export function FormInput({ label, hint, value, onChange, type = 'text', classNa
   )
 }
 
-export function FormSelect({ label, hint, value, onChange, options, className = '' }) {
+export function FormSelect({ name, label, hint, value, onChange, options, className = '' }) {
   const selectId = useId()
   const hintId = `${selectId}-hint`
   return (
@@ -48,6 +50,7 @@ export function FormSelect({ label, hint, value, onChange, options, className = 
       <label htmlFor={selectId} className="block text-xs text-gray-400 mb-1">{label}</label>
       <select
         id={selectId}
+        name={name}
         aria-describedby={hint ? hintId : undefined}
         value={value ?? options[0]?.value}
         onChange={(e) => onChange(e.target.value)}
@@ -77,7 +80,7 @@ export function SectionCard({ title, children, className = '' }) {
 // always milliseconds, so the saved payload is unchanged. Like FormInput's
 // number mode it keeps the raw text while editing and commits only parsed
 // finite values.
-export function DurationInput({ label, hint, value, onChange, className = '' }) {
+export function DurationInput({ name, label, hint, value, onChange, className = '' }) {
   const inputId = useId()
   const hintId = `${inputId}-hint`
   const [unit, setUnit] = useState(() => pickDurationUnit(value))
@@ -110,6 +113,7 @@ export function DurationInput({ label, hint, value, onChange, className = '' }) 
       <div className="flex gap-1">
         <input
           id={inputId}
+          name={name}
           type="text"
           inputMode="decimal"
           aria-describedby={hint ? hintId : undefined}

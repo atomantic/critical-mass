@@ -1,5 +1,7 @@
 import NumberInput from './ui/NumberInput'
-import { DurationInput, FormInput, FormSelect, SectionCard } from './config/ConfigFormControls'
+import { FormInput, FormSelect, SectionCard } from './config/ConfigFormControls'
+import RegimeField from './config/RegimeField'
+import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
 import { describeConfigSaveError, humanizeConfigError } from '../utils/configSaveError.mjs'
 import { apiGet, apiPost, apiPut, apiPatch } from '../utils/apiClient'
@@ -12,6 +14,8 @@ import ToggleSwitch from './ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
+
+const activationField = REGIME_FIELDS.find(field => field.key === 'enabled')
 
 function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, engineDryRun = null, onRestart, loadError, onRetry }) {
   const [config, setConfig] = useState(initialConfig)
@@ -470,12 +474,13 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
           <div className="flex flex-wrap items-start gap-3 w-full min-w-0 md:max-w-lg">
             <div className="min-w-0 flex-1 basis-48">
               <ToggleSwitch
-                label="Enabled"
+                label={activationField.label}
+                name={isRegime ? activationField.key : undefined}
                 checked={Boolean(isRegime ? regimeConfig.enabled : config.enabled)}
                 onChange={handleToggleEnabled}
                 disabled={locked}
                 colorOn="bg-green-500"
-                hint={isRegime ? 'Shows the fund as Ready in the fund list. Does not start or stop trading; use Start / Stop in the fund header.' : undefined}
+                hint={isRegime ? activationField.hint : undefined}
               />
             </div>
             <ToggleSwitch
@@ -748,17 +753,10 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
                         {isExpanded && (
                           <div className="px-3 pb-3">
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                              <FormInput label="k Factor" value={params.kFactor} onChange={(v) => handlePresetParamChange(id, 'kFactor', v)} type="number" />
-                              <DurationInput label="Min Interval" value={params.minIntervalMs} onChange={(v) => handlePresetParamChange(id, 'minIntervalMs', v)} />
-                              <DurationInput label="Max Interval" value={params.maxIntervalMs} onChange={(v) => handlePresetParamChange(id, 'maxIntervalMs', v)} />
-                              <FormInput label="Entry Offset (bps)" value={params.entryOffsetBps} onChange={(v) => handlePresetParamChange(id, 'entryOffsetBps', v)} type="number" />
-                              <FormInput label="Entry Offset Up (bps)" value={params.entryOffsetUpBps} onChange={(v) => handlePresetParamChange(id, 'entryOffsetUpBps', v)} type="number" />
-                              <FormInput label="Entry Offset Down (bps)" value={params.entryOffsetDownBps} onChange={(v) => handlePresetParamChange(id, 'entryOffsetDownBps', v)} type="number" />
-                              <DurationInput label="Order Stale Floor" value={params.orderStaleMs} onChange={(v) => handlePresetParamChange(id, 'orderStaleMs', v)} />
-                              <FormInput label="Caution Scale" value={params.cautionScale} onChange={(v) => handlePresetParamChange(id, 'cautionScale', v)} type="number" />
-                              <FormInput label="Trend Scale" value={params.trendScale} onChange={(v) => handlePresetParamChange(id, 'trendScale', v)} type="number" />
-                              <FormInput label="Max Cycle Buys" value={params.maxCycleBuys} onChange={(v) => handlePresetParamChange(id, 'maxCycleBuys', v)} type="number" />
-                              <FormInput label="Merge Proximity Scale" hint="0.25–3.0; higher values merge nearby bodies more readily" value={params.mergeProximityScale} onChange={(v) => handlePresetParamChange(id, 'mergeProximityScale', v)} type="number" />
+                              {PRESET_FIELDS.map(field => (
+                                <RegimeField key={field.key} field={field} preset value={params[field.key]}
+                                  onChange={value => handlePresetParamChange(id, field.key, value)} />
+                              ))}
                             </div>
                           </div>
                         )}

@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
 // Accessible on/off switch (44px tap target). `onChange` receives the next value.
-export default function ToggleSwitch({ label, checked, onChange, disabled = false, colorOn = 'bg-cyan-500', hint }) {
+export default function ToggleSwitch({ name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-500', hint }) {
   const labelId = useId()
   const hintId = `${labelId}-hint`
   return (
@@ -11,6 +11,7 @@ export default function ToggleSwitch({ label, checked, onChange, disabled = fals
         <button
           type="button"
           role="switch"
+          name={name}
           aria-checked={checked}
           aria-labelledby={labelId}
           aria-describedby={hint ? hintId : undefined}
