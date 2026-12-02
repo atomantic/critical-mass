@@ -210,6 +210,30 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     assert.equal(calls, 1);
   });
 
+  it('coalesces equivalent Coinbase fills and rejects conflicts in both readers', async () => {
+    const [coinbaseCase] = cases;
+    const [trade] = coinbaseCase.response.fills;
+    let copy = { ...trade, size: '0.2', size_in_quote: false };
+    global.fetch = async (url) => jsonResponse(new URL(String(url)).searchParams.has('cursor')
+      ? { fills: [copy], has_next: false }
+      : { fills: [trade], cursor: 'next', has_next: true });
+
+    const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
+    const readers = [
+      () => adapter.getOrderFills(trade.order_id),
+      () => adapter.getReconciliationFills(coinbaseCase.pair, Date.now() - 1000),
+    ];
+    for (const read of readers) {
+      const fills = await read();
+      assert.equal(fills.length, 1);
+      assert.equal(fills[0].size, 0.2);
+    }
+    copy = { ...copy, commission: '2.50' };
+    for (const read of readers) {
+      await assert.rejects(read(), /Conflicting Coinbase fill data for trade cb-trade/);
+    }
+  });
+
   it('gemini stops reconciliation between pages when aborted', async (t) => {
     const clock = useVirtualClock(t);
     const controller = new AbortController();
