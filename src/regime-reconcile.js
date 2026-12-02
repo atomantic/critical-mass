@@ -401,6 +401,7 @@ const createReconcileLoop = ({
               body.tpOrderId = null;
               body.tpPrice = 0;
               body.assetOnOrder = 0;
+              if (body.needsTpReprice) body.needsTpReprice = false;
               saveLiveState();
               await placeBodyTp(body);
             }
@@ -432,10 +433,14 @@ const createReconcileLoop = ({
               );
               if (body.needsTpReprice || Math.abs(sellQty - body.assetOnOrder) > 0.00000001) {
                 logger.warn(`⚠️ [${exchange}] Reconcile: body ${body.id.slice(-8)} TP stale (onOrder=${body.assetOnOrder}, expected=${sellQty}) — cancelling for re-place`);
-                if (await cancelBodyTpForReplace(body, 'Reconcile stale-size') === 'cancelled') {
+                const outcome = await cancelBodyTpForReplace(body, 'Reconcile stale-size');
+                if (outcome === 'cancelled') {
                   body.needsTpReprice = false;
                   saveLiveState();
                   await placeBodyTp(body);
+                } else if (outcome === 'booked' && body.needsTpReprice) {
+                  body.needsTpReprice = false;
+                  saveLiveState();
                 }
               }
             }
@@ -457,6 +462,7 @@ const createReconcileLoop = ({
           body.tpOrderId = null;
           body.tpPrice = 0;
           body.assetOnOrder = 0;
+          if (body.needsTpReprice) body.needsTpReprice = false;
           saveLiveState();
           await placeBodyTp(body);
         })
