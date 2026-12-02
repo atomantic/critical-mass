@@ -137,22 +137,22 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             onClick={handleSave}
             disabled={saving}
-            variant="primary" size="md" className="flex-1 font-medium gap-2"
+            variant="primary" size="md" className="flex-auto whitespace-nowrap font-medium gap-2"
           >
-            <Save size={14} />
+            <Save size={14} className="shrink-0" />
             {saving ? 'Saving...' : 'Save'}
           </Button>
           {hasPosition && (
             <Button
               onClick={handleClear}
               disabled={clearing}
-              variant="soft-danger" size="md" className="gap-1"
+              variant="soft-danger" size="md" className="gap-1 whitespace-nowrap"
             >
-              <Trash2 size={14} />
+              <Trash2 size={14} className="shrink-0" />
               {clearing ? '...' : 'Clear tracker'}
             </Button>
           )}

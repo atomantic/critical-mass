@@ -808,7 +808,7 @@ export default function ContractSetup({ initialContract }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <div>
             <label htmlFor={rangeId} className="text-xs text-gray-400 block mb-1">Range</label>
             <select

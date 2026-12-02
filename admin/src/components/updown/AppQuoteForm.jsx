@@ -135,7 +135,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
         <label className="text-2xs text-gray-400">Up<input type="number" {...field('up')} /></label>
         <label className="text-2xs text-gray-400">Down<input type="number" {...field('down')} /></label>
         <label className="text-2xs text-gray-400">Stop (floor, with Up selected)<input type="number" {...field('floor')} /></label>
-        <label className="text-2xs text-gray-400">Expiry (blank: this Saturday)<input type="date" {...field('expiry')} /></label>
+        <label className="text-2xs text-gray-400 col-span-2">Expiry (blank: this Saturday)<input type="date" {...field('expiry')} className={`${FIELD} min-w-0`} /></label>
         <label className="text-2xs text-gray-400 col-span-2">Captured (blank: now)<input type="datetime-local" step="1" {...field('captured')} /></label>
         {error && <div role="alert" className="text-red-400 col-span-2">{error}</div>}
         <div role="status" className={done ? 'text-gray-200 col-span-2' : 'sr-only'}>
