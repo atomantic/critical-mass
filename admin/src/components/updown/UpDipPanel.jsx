@@ -88,19 +88,19 @@ function CyclesTable({ cycles }) {
       <table className="w-full text-2xs">
         <thead>
           <tr className="text-gray-400 border-b border-gray-700">
-            <th scope="col" className="text-left py-0.5">Closed</th>
-            <th scope="col" className="text-right">BTC in→out</th>
-            <th scope="col" className="text-right">How</th>
-            <th scope="col" className="text-right">P&L</th>
+            <th scope="col" className="text-left py-0.5 pr-2">Closed</th>
+            <th scope="col" className="px-1.5 text-right">BTC in→out</th>
+            <th scope="col" className="px-1.5 text-right">How</th>
+            <th scope="col" className="pl-1.5 text-right">P&L</th>
           </tr>
         </thead>
         <tbody>
           {cycles.map((c) => (
             <tr key={`${c.openedAt}-${c.closedAt}`} className="border-b border-gray-700/50">
-              <td className="py-0.5 whitespace-nowrap">{when(c.closedAt)}</td>
-              <td className="text-right font-mono">{c.entryBtc?.toLocaleString()}→{c.exitBtc?.toLocaleString()}</td>
-              <td className="text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}`}</td>
-              <td className={`text-right font-mono ${pnlColor(c.pnl)}`}>{signedUsd(c.pnl)}</td>
+              <td className="py-0.5 pr-2 whitespace-nowrap">{when(c.closedAt)}</td>
+              <td className="px-1.5 text-right font-mono whitespace-nowrap">{c.entryBtc?.toLocaleString()}→{c.exitBtc?.toLocaleString()}</td>
+              <td className="px-1.5 text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}`}</td>
+              <td className={`pl-1.5 text-right font-mono whitespace-nowrap ${pnlColor(c.pnl)}`}>{signedUsd(c.pnl)}</td>
             </tr>
           ))}
         </tbody>
