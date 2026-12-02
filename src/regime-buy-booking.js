@@ -542,11 +542,21 @@ const createBuyBooking = ({
 
     if (mergeTarget) {
       // Race 3: snapshot merge target before cancel in case TP fills in-flight
-      if (mergeTarget.tpOrderId) {
-        pendingMergeTpOrders.set(mergeTarget.tpOrderId, snapshotBody(mergeTarget));
+      const pendingSnapTp = mergeTarget.tpOrderId;
+      const pendingSnap = pendingSnapTp ? snapshotBody(mergeTarget) : null;
+      if (pendingSnapTp) pendingMergeTpOrders.set(pendingSnapTp, pendingSnap);
+
+      let cancelResult;
+      let cancellation;
+      try {
+        cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, pendingSnapTp);
+        cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
+      } catch (err) {
+        if (pendingSnapTp && pendingMergeTpOrders.get(pendingSnapTp) === pendingSnap) {
+          pendingMergeTpOrders.delete(pendingSnapTp);
+        }
+        throw err;
       }
-      const cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, mergeTarget.tpOrderId);
-      const cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
       if (cancellation.execution) {
         const { snapshot, followUp } = cancellation.execution;
         if (followUp === 'book-execution') {
