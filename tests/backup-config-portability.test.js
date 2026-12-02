@@ -21,6 +21,7 @@ const { createUpDownSettings } = require('../src/config-settings/updown');
 const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
 const {
   buildConfigSnapshot,
+  validateConfigSnapshot,
   CONFIG_SNAPSHOT_VERSION,
   CONFIG_SNAPSHOT_FIELD_REVISION,
   SNAPSHOT_FUND_KEYS,
@@ -897,6 +898,18 @@ describe('backup config portability — disclosing and gating removed funds (#53
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
+  });
+});
+
+describe('backup configuration snapshot fund identity', () => {
+  it('uses the fund pair when an older stored config has a blank product ID', () => {
+    for (const productId of ['', '   ']) {
+      const snapshot = buildConfigSnapshot({
+        exchanges: { coinbase: { pairs: { 'ETH-USDC': { productId } } } },
+      });
+      assert.equal(snapshot.exchanges.coinbase.pairs['ETH-USDC'].productId, 'ETH-USDC');
+      assert.equal(validateConfigSnapshot(snapshot).valid, true);
+    }
   });
 });
 

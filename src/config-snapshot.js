@@ -162,8 +162,9 @@ const buildConfigSnapshot = (config) => {
       for (const key of Object.keys(CONSOLIDATION_OFF)) {
         if (key in fund && isConsolidationOff(key, fund[key])) delete fund[key];
       }
-      // The pair key IS the fund identity; never let it drift from productId.
-      fund.productId = fundBlock?.productId ?? pair;
+      // Older configs may have saved a blank productId. Use the fund's pair for the backup.
+      const productId = fundBlock?.productId;
+      fund.productId = typeof productId === 'string' && productId.trim() ? productId : pair;
       fund.regime = pickAllowed(resolveRegimeConfig(fundBlock), SNAPSHOT_REGIME_KEYS);
       pairs[pair] = fund;
     }

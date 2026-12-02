@@ -405,11 +405,12 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
  * @returns {MultiExchangeConfig} Updated full configuration
  */
 const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, pair, (block, isNew) => {
-  // Defence in depth (#685): a save to an EXISTING fund can never change its
-  // traded asset. A brand-new exchange entry has no asset to protect yet
-  // (updateExchangeConfig seeds it under the default pair name), so it is exempt;
-  // addFund and the config routes validate new funds themselves.
-  if (!isNew && updates.productId) {
+  const hasProductId = Object.hasOwn(updates, 'productId') && updates.productId !== undefined;
+  if (hasProductId && (typeof updates.productId !== 'string' || !updates.productId.trim())) {
+    throw new Error('productId must be a non-empty string');
+  }
+  // Only existing funds have a traded asset to protect (#685).
+  if (!isNew && hasProductId) {
     const { ok, pairBase, incomingBase } = productIdMatchesPair(pair, updates.productId);
     if (!ok) {
       throw new Error(`productId "${updates.productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}) — a config save cannot change a fund's traded asset`);

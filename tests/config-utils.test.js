@@ -1871,6 +1871,19 @@ describe('fund deletion tombstones', () => {
     assert.equal(configUtils.getRegimeConfig('coinbase', 'ETH-USDC').kFactor, 2);
   });
 
+  it('rejects blank product IDs without writing or changing the stored fund', (t) => {
+    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    const before = JSON.stringify(mocks.user());
+    for (const productId of ['', '   ']) {
+      assert.throws(
+        () => configUtils.updateFundConfig('coinbase', 'ETH-USDC', { productId }),
+        /productId must be a non-empty string/,
+      );
+      assert.equal(JSON.stringify(mocks.user()), before);
+      assert.equal(configUtils.getFundConfig('coinbase', 'ETH-USDC').productId, 'ETH-USDC');
+    }
+  });
+
   it('refuses to change an existing fund\'s traded asset (#685 defence in depth)', (t) => {
     const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
     const before = JSON.stringify(mocks.user());

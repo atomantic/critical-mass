@@ -229,7 +229,7 @@ const validateAndSanitizeRegimeConfig = (rawUpdate, currentConfig = {}) => {
 const EXCHANGE_CONFIG_SCHEMA = {
   enabled: { type: 'boolean' },
   dryRun: { type: 'boolean' },
-  productId: { type: 'string' },
+  productId: { type: 'string', nonEmpty: true },
   dcaStrategy: { type: 'string', enum: ['fixed', 'fibonacci'] },
   intervalType: { type: 'string' },
   amount: { type: 'number', min: 0 },
