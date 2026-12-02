@@ -1,0 +1,1 @@
+- Buy merges and roll-ups now retain a take-profit sale reported during cancellation until it is booked. Reconciliation can retry after an exchange delay or restart and place a new order for the remaining asset.
