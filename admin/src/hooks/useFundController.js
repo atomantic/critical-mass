@@ -39,7 +39,10 @@ const VALID_EXCHANGES = ['coinbase', 'gemini', 'cryptocom']
 function applyFundState(funds, exchange, pair, patch) {
   if (!exchange || !pair) return funds
   const fund = findFund(funds, exchange, pair)
-  if (!fund || Object.entries(patch).every(([key, value]) => fund[key] === value)) return funds
+  if (!fund || Object.entries(patch).every(([key, value]) => {
+    const current = key === 'engineDown' ? Boolean(fund[key]) : fund[key]
+    return current === value
+  })) return funds
   return funds.map(entry => entry === fund ? { ...entry, ...patch } : entry)
 }
 
