@@ -87,9 +87,9 @@ const fixtures = [
 describe('stripImageMetadata', () => {
   for (const { type, source, expected } of fixtures) {
     it(`strips ${type} metadata and preserves its compressed pixels`, () => {
-      assert.deepEqual(stripImageMetadata(source, type), { ok: true, imageBuffer: expected, mediaType: type });
-      assert.equal(stripImageMetadata(source.subarray(0, -1), type).ok, false, 'truncated container');
-      assert.equal(stripImageMetadata(Buffer.concat([source, metadata]), type).ok, false, 'trailing data');
+      assert.deepEqual(stripImageMetadata(source, type), expected);
+      assert.equal(stripImageMetadata(source.subarray(0, -1), type), null, 'truncated container');
+      assert.equal(stripImageMetadata(Buffer.concat([source, metadata]), type), null, 'trailing data');
     });
   }
 
@@ -97,7 +97,7 @@ describe('stripImageMetadata', () => {
     const jfif = jpeg.subarray(6, 20);
     const thumbnail = jpegSegment(0xe0, Buffer.concat([jfif.subarray(0, -2), Buffer.from([1, 1, 255, 0, 0])]));
     const result = stripImageMetadata(Buffer.concat([jpeg.subarray(0, 2), thumbnail, jpeg.subarray(20)]), 'image/jpeg');
-    assert.deepEqual(result.imageBuffer, jpeg);
+    assert.deepEqual(result, jpeg);
   });
 
   it('removes frame-level WebP metadata and updates the animation sizes', () => {
@@ -107,7 +107,7 @@ describe('stripImageMetadata', () => {
     const header = [riffChunk('VP8X', animationFlags), riffChunk('ANIM', Buffer.alloc(6))];
     const dirtyFrame = riffChunk('ANMF', Buffer.concat([frameHeader, webpPixels, riffChunk('PRIV', metadata)]));
     const cleanFrame = riffChunk('ANMF', Buffer.concat([frameHeader, webpPixels]));
-    assert.deepEqual(stripImageMetadata(webp(...header, dirtyFrame), 'image/webp').imageBuffer, webp(...header, cleanFrame));
+    assert.deepEqual(stripImageMetadata(webp(...header, dirtyFrame), 'image/webp'), webp(...header, cleanFrame));
   });
 });
 
@@ -137,7 +137,7 @@ async function analyze(image, type) {
   return { res, outbound };
 }
 
-describe('UpDown screenshot image validation', () => {
+describe('UpDown screenshot image forwarding', () => {
   for (const { type, source, expected } of fixtures) {
     it(`sends the sanitized ${type} to the provider`, async () => {
       const header = type === 'image/jpeg' ? 'Image/JPG; fixture=yes' : type;
@@ -147,16 +147,48 @@ describe('UpDown screenshot image validation', () => {
     });
   }
 
-  it('rejects non-images, MIME mismatches, unsupported types and invalid chunk checksums before fetch', async () => {
-    const brokenPng = Buffer.from(screenshotPng);
-    brokenPng[41] ^= 0xff;
-    for (const [image, type] of /** @type {[Buffer, string][]} */ ([
-      [metadata, 'image/png'], [screenshotPng, 'image/jpeg'],
-      [screenshotPng, 'text/png'], [brokenPng, 'image/png'],
+  const pngWithUnrecognizedLayout = Buffer.concat([
+    screenshotPng.subarray(0, 33),
+    pngChunk('priv', metadata), // Unknown ancillary chunk with a lowercase reserved bit.
+    screenshotPng.subarray(33),
+  ]);
+
+  for (const [label, image, type] of /** @type {[string, Buffer, string][]} */ ([
+    ['PNG with an unrecognized ancillary chunk layout', pngWithUnrecognizedLayout, 'image/png'],
+    ['JPEG missing its end marker', jpeg.subarray(0, -2), 'image/jpeg'],
+    ['image type without a stripper', metadata, 'image/heic'],
+    ['image bytes that disagree with the MIME type', screenshotPng, 'image/jpeg'],
+  ])) {
+    it(`forwards the original ${label} and logs one warning`, async (t) => {
+      const warn = t.mock.method(console, 'warn', () => {});
+      const { res, outbound } = await analyze(image, type);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(outbound, [`data:${type};base64,${image.toString('base64')}`]);
+      assert.equal(warn.mock.callCount(), 1);
+      const [message] = warn.mock.calls[0].arguments;
+      assert.match(message, /could not strip screenshot metadata/);
+      assert.ok(message.includes(`"contentType":"${type}"`));
+      assert.ok(message.includes(`"sizeBytes":${image.length}`));
+    });
+  }
+
+  it('strips metadata even when an ancillary chunk has an invalid checksum', async () => {
+    const chunk = pngChunk('tEXt', metadata);
+    chunk[chunk.length - 1] ^= 0xff;
+    const image = Buffer.concat([screenshotPng.subarray(0, 33), chunk, screenshotPng.subarray(33)]);
+    const { res, outbound } = await analyze(image, 'image/png');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(outbound, [`data:image/png;base64,${screenshotPng.toString('base64')}`]);
+  });
+
+  it('rejects non-image content types and empty bodies before fetch', async () => {
+    for (const [image, type, error] of /** @type {[Buffer, string, string][]} */ ([
+      [screenshotPng, 'text/png', 'Unsupported image type. Use PNG, JPEG, WebP, or GIF.'],
+      [Buffer.alloc(0), 'image/png', 'Empty image body'],
     ])) {
       const { res, outbound } = await analyze(image, type);
       assert.equal(res.statusCode, 400);
-      assert.equal(res.body.success, false);
+      assert.deepEqual(res.body, { success: false, error });
       assert.deepEqual(outbound, []);
     }
   });

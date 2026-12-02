@@ -92,7 +92,7 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
     const res = createRes();
     await app.handlers['POST /api/updown/screenshot'](req, res);
     assert.equal(res.statusCode, 413);
-    assert.equal(res.body.success, false);
+    assert.deepEqual(res.body, { success: false, error: 'Image body too large' });
   });
 
   it('passes a small valid PNG to the provider', async () => {

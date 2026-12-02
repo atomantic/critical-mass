@@ -1,5 +1,4 @@
 // @ts-check
-const { crc32 } = require('node:zlib');
 
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const PNG_RENDER_CHUNKS = new Set([
@@ -26,9 +25,7 @@ function stripPng(image) {
     const end = data + size + 4;
     if (end > image.length) return null;
     const type = image.toString('latin1', offset + 4, data);
-    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type) || crc32(image.subarray(offset + 4, end - 4)) !== image.readUInt32BE(end - 4)) {
-      return null;
-    }
+    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)) return null;
 
     const first = offset === PNG_SIGNATURE.length;
     if (first !== (type === 'IHDR')) return null;
@@ -301,16 +298,10 @@ const STRIPPERS = new Map([
  * Validate the image's container and keep only the portions needed to render it.
  * Compressed pixel data stays intact.
  * @param {Buffer} image
- * @param {string} contentType
+ * @param {string} mediaType Normalized image MIME type.
  */
-function stripImageMetadata(image, contentType) {
-  const type = contentType.split(';', 1)[0].trim().toLowerCase();
-  const mediaType = type === 'image/jpg' ? 'image/jpeg' : type;
-  const strip = STRIPPERS.get(mediaType);
-  if (!strip) return { ok: false, error: 'Unsupported image type. Use PNG, JPEG, WebP, or GIF.' };
-  const imageBuffer = strip(image);
-  if (!imageBuffer) return { ok: false, error: 'Image is malformed or does not match its content type.' };
-  return { ok: true, imageBuffer, mediaType };
+function stripImageMetadata(image, mediaType) {
+  return STRIPPERS.get(mediaType)?.(image) ?? null;
 }
 
 module.exports = { stripImageMetadata };
