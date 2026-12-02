@@ -46,6 +46,7 @@ const {
   omitExcludedGlobals,
   deepMerge,
   computeDiff,
+  computeConfigOverride,
   isMultiExchangeConfig,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
@@ -117,7 +118,7 @@ const writeConfigLocked = (config) => {
   const selected = fs.existsSync(userFile) ? readConfigObject(userFile) : {};
   // Explicit selections (including upgrade pins) survive a later base that
   // happens to equal them. Only deleting the override opts back into defaults.
-  writeUserConfigFile(computeDiff(base, config, selected));
+  writeUserConfigFile(computeConfigOverride(base, config, selected));
   // Bust the cache so the next read picks up our write immediately, even
   // before the OS updates mtime.
   invalidateConfigCache();

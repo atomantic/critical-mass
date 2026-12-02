@@ -21,16 +21,21 @@ const {
   DEFAULTS,
   GLOBAL_DEFAULTS,
   GLOBAL_PORTABLE_SECTION_KEYS,
+  GLOBAL_SECRET_KEYS,
+  REPLACED_GLOBAL_SECTIONS,
   REGIME_DEFAULTS,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
   resolveFundConfig,
   resolveRegimeConfig,
-  computeDiff,
+  computeConfigOverride,
   deepMerge,
+  mergeConfig,
   DELETED_PAIRS_KEY,
   PAIR_RE,
 } = require('./config-schema');
+const { UPDOWN_DEFAULTS } = require('./config-settings/updown');
+const { ARBITRAGE_DEFAULTS } = require('./config-settings/arbitrage');
 
 /**
  * Snapshot SHAPE version. Bump only for a breaking shape change — a field
@@ -115,6 +120,14 @@ const SNAPSHOT_GLOBAL_KEYS = Object.freeze([...new Set([
  * allowlist without bumping it.
  */
 const CONFIG_SNAPSHOT_FIELD_REVISION = 129;
+
+// Before revision 129, the archive did not carry UpDown or arbitrage settings.
+const MONITOR_SETTINGS_REVISION = 129;
+const PORTABLE_GLOBAL_DEFAULTS = {
+  ...GLOBAL_DEFAULTS,
+  updown: UPDOWN_DEFAULTS,
+  arbitrage: ARBITRAGE_DEFAULTS,
+};
 
 /**
  * Copy only the allowlisted, defined keys of `source`, in allowlist order (so
@@ -371,12 +384,33 @@ const reconstructConfigOverride = ({ snapshot: archivedSnapshot, baseConfig, des
     target.exchanges[exchange] = block;
   }
 
-  // Non-secret globals come from the archive; everything else (notifications,
-  // sentinel) stays on the destination's own effective values.
-  target.global = deepMerge(
-    isPlainObject(destinationGlobal) ? destinationGlobal : (base.global || {}),
-    snapshot.global || {},
-  );
+  const payloadRevision = Number.isInteger(archivedSnapshot.fieldRevision) ? archivedSnapshot.fieldRevision : 0;
+  const rawSnapshotGlobal = validation.snapshot.global ?? {};
+  const baseGlobal = base.global ?? {};
+  const destination = isPlainObject(destinationGlobal) ? destinationGlobal : baseGlobal;
+  const expectedGlobal = structuredClone(snapshot.global);
+  for (const key of SNAPSHOT_GLOBAL_KEYS) {
+    if (Object.hasOwn(expectedGlobal, key)) continue;
+    const legacyMonitor = payloadRevision < MONITOR_SETTINGS_REVISION
+      && (key === 'updown' || key === 'arbitrage') && !Object.hasOwn(rawSnapshotGlobal, key);
+    if (legacyMonitor) {
+      if (destination[key] !== undefined) expectedGlobal[key] = structuredClone(destination[key]);
+    } else if (Object.hasOwn(baseGlobal, key) && Object.hasOwn(PORTABLE_GLOBAL_DEFAULTS, key)) {
+      // An omitted setting uses its built-in default. Pin it only when the
+      // destination base would otherwise supply a value.
+      expectedGlobal[key] = structuredClone(PORTABLE_GLOBAL_DEFAULTS[key]);
+    }
+  }
+  target.global = { ...pickAllowed(destination, GLOBAL_SECRET_KEYS), ...expectedGlobal };
+
+  // Recursive diffs cannot remove arbitrary nested fields inherited from the
+  // destination base. Mark only sections whose raw values would otherwise drift.
+  const mergedGlobal = deepMerge(baseGlobal, target.global);
+  const selected = {
+    [REPLACED_GLOBAL_SECTIONS]: GLOBAL_PORTABLE_SECTION_KEYS.filter(
+      key => !isDeepStrictEqual(mergedGlobal[key], target.global[key]),
+    ),
+  };
 
   // An archived fund without a consolidation key had it off (the snapshot omits
   // off values, and pre-#1420 archives never carried it). The merge would
@@ -396,22 +430,26 @@ const reconstructConfigOverride = ({ snapshot: archivedSnapshot, baseConfig, des
   // Prove the round trip before the caller writes anything: replay each
   // candidate override through the exact merge+normalize path loadConfig uses
   // and re-derive a snapshot from it. Any drift (a base pair that survived, a
-  // value the diff failed to carry) is caught here instead of silently trading
-  // the wrong fund. The minimized candidate is preferred so the override file
-  // stays a diff; the fully-materialized one is the fallback that always works.
-  const reproduces = (candidate) =>
-    isDeepStrictEqual(buildConfigSnapshot(deepMerge(base, candidate)).exchanges, snapshot.exchanges);
+  // value the diff failed to carry) is caught before a restore can proceed.
+  // Prefer the minimized candidate, then try the fully materialized target.
+  const reproduces = (reproduced) =>
+    isDeepStrictEqual(reproduced.exchanges, snapshot.exchanges)
+    && isDeepStrictEqual(reproduced.global, expectedGlobal);
 
+  let reconstructed;
   for (const candidate of [minimizeReconstructedTarget(target, base), target]) {
-    const override = computeDiff(base, candidate);
-    if (reproduces(override)) return { ok: true, override, droppedFields };
+    const override = computeConfigOverride(base, candidate, selected);
+    reconstructed = buildConfigSnapshot(mergeConfig(base, override));
+    if (reproduces(reconstructed)) return { ok: true, override, droppedFields };
   }
 
   const describe = (entry) => Object.keys(entry || {}).sort().join(', ') || 'none';
-  const reproduced = buildConfigSnapshot(deepMerge(base, computeDiff(base, target)));
+  const globalDrift = SNAPSHOT_GLOBAL_KEYS.filter(key => !isDeepStrictEqual(reconstructed.global[key], expectedGlobal[key]));
   return {
     ok: false,
-    error: `restored configuration would not reproduce the archived funds (archived: ${describe(snapshot.exchanges)}; reconstructed: ${describe(reproduced.exchanges)}) — destination config left unchanged`,
+    error: globalDrift.length
+      ? `restored configuration would not reproduce portable global settings (${globalDrift.join(', ')}) — destination config left unchanged`
+      : `restored configuration would not reproduce the archived funds (archived: ${describe(snapshot.exchanges)}; reconstructed: ${describe(reconstructed.exchanges)}) — destination config left unchanged`,
   };
 };
 

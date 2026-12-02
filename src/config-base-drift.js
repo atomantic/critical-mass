@@ -7,6 +7,7 @@ const { isDeepStrictEqual } = require('util');
 const { jsonReadError } = require('./json-diagnostics');
 const { atomicWriteSync } = require('./durable-write');
 const { withUnreclaimedLock } = require('./file-lock');
+const { getReplacedGlobalSections } = require('./config-schema');
 
 const BASE_SNAPSHOT_FILENAME = 'config-base.snapshot.json';
 const CONFIG_LOCK_DIR = '.config-write.lock';
@@ -44,15 +45,17 @@ const writeDurableConfig = (file, value, privateFile = false) => {
 // Arrays/null/scalars are indivisible leaves. An explicit scalar/null override
 // also masks an entire base subtree. Removed defaults are pinned; new defaults
 // have no old value and are adopted. Empty objects are leaves too.
-const pinChangedDefaults = (previous, current, override, prefix = []) => {
+const pinChangedDefaults = (previous, current, override, replacedGlobals, prefix = []) => {
   const result = { ...override };
   const pins = [];
   for (const [key, oldValue] of Object.entries(previous)) {
+    // A restored replacement owns the entire section, including missing keys.
+    if (prefix.length === 1 && prefix[0] === 'global' && replacedGlobals.includes(key)) continue;
     const newValue = Object.hasOwn(current, key) ? current[key] : undefined;
     const selected = Object.hasOwn(override, key);
     const location = [...prefix, key];
     if (isObject(oldValue) && Object.keys(oldValue).length && (!selected || isObject(override[key]))) {
-      const nested = pinChangedDefaults(oldValue, isObject(newValue) ? newValue : {}, selected ? override[key] : {}, location);
+      const nested = pinChangedDefaults(oldValue, isObject(newValue) ? newValue : {}, selected ? override[key] : {}, replacedGlobals, location);
       if (nested.pins.length) Object.defineProperty(result, key, { value: nested.override, enumerable: true, writable: true, configurable: true });
       pins.push(...nested.pins);
     } else if (!selected && !isDeepStrictEqual(oldValue, newValue)) {
@@ -81,7 +84,9 @@ const reconcileBaseConfig = ({ dataDir, baseConfigFile, logger }) => withConfigW
     if (mode & 0o177) fs.chmodSync(snapshotFile, mode & 0o600);
   }
   if (previous && isDeepStrictEqual(previous, base)) return { pins: [] };
-  const result = previous ? pinChangedDefaults(previous, base, override) : { override, pins: [] };
+  const result = previous
+    ? pinChangedDefaults(previous, base, override, getReplacedGlobalSections(override))
+    : { override, pins: [] };
   if (result.pins.length) writeDurableConfig(userFile, result.override);
   writeDurableConfig(snapshotFile, base, true);
   for (const pin of result.pins) {

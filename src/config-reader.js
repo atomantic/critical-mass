@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const pathsModule = require('./paths');
 const { jsonReadError } = require('./json-diagnostics');
-const { deepMerge, normalizeToMultiExchange, getDeletedPairs } = require('./config-schema');
+const { mergeConfig, normalizeToMultiExchange, getDeletedPairs } = require('./config-schema');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const EXAMPLE_CONFIG_FILE = path.join(__dirname, '..', 'config.example.json');
@@ -118,7 +118,7 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
     throw diagnostic;
   }
   _configReloadFailedLogged = false; // clean load — re-arm the failure warning
-  _configCache = Object.keys(user).length ? deepMerge(base, user) : base;
+  _configCache = Object.keys(user).length ? mergeConfig(base, user) : base;
   _configCacheKey = cacheKey;
   return _configCache;
 };
