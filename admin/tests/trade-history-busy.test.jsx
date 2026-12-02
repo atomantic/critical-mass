@@ -40,9 +40,14 @@ it('saves app-imported trade metadata without sending the read-only amounts', as
   render(<TradeHistory />)
 
   fireEvent.click(await screen.findByRole('button', { name: /Edit trade/ }))
-  expect(screen.getByLabelText('Cost (Open)')).toMatchObject({ value: '500', readOnly: true })
-  expect(screen.getByLabelText('Return (Close)')).toMatchObject({ value: '650', readOnly: true })
-  expect(screen.getByText('Amounts come from app fills. Re-import to change them.')).toBeTruthy()
+  const description = screen.getByText('Amounts come from app fills. Re-import to change them.')
+  for (const [label, value] of [['Cost (Open)', '500'], ['Return (Close)', '650']]) {
+    const input = screen.getByRole('textbox', { name: label, description: description.textContent })
+    expect(input).toMatchObject({ value, readOnly: true })
+    expect(input.classList.contains('cursor-not-allowed')).toBe(true)
+    input.focus()
+    expect(document.activeElement).toBe(input)
+  }
 
   fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-09-08' } })
   fireEvent.change(screen.getByLabelText(/Bought at/), { target: { value: '12:30' } })
