@@ -79,6 +79,10 @@ const exchangeLogger = (exchange, pair, route) => createContextLogger({
 module.exports = (app, deps) => {
   const { exchangeIPCMap, parseTSV, calculateCostBasis, getNextTradeInfo } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
+  const getEngineDown = (exchange) => {
+    const ipc = exchangeIPCMap?.[exchange];
+    return typeof ipc?.isConnected === 'function' ? !ipc.isConnected() : false;
+  };
 
   // Get list of all exchanges (with each fund flattened into the array).
   // Returns one entry per (exchange, pair) — the legacy `name` field is the
@@ -93,6 +97,7 @@ module.exports = (app, deps) => {
       const strategy = config.dcaStrategy || 'fixed';
       const regimeConfig = config.regime || {};
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
+      const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render
       // Draining/Closed badges without an extra round-trip.
       const regimeState = regimeStateStore.loadFundRegimeState(exchange, pair);
@@ -106,7 +111,8 @@ module.exports = (app, deps) => {
         productId: config.productId,
         strategy,
         regimeEnabled: regimeConfig.enabled || false,
-        regimeRunning: shouldAutoResumeRegime(exchange, pair),
+        regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
+        engineDown,
         hasRegimeConfig,
         lifecycle,
         lifecycleChangedAt: regimeState?.position?.lifecycleChangedAt || null,
@@ -124,6 +130,7 @@ module.exports = (app, deps) => {
   app.get('/api/:exchange/funds', (req, res) => {
     const { exchange } = req.params;
     const funds = getFundsForExchange(exchange);
+    const engineDown = getEngineDown(exchange);
     res.json({
       exchange,
       defaultPair: getDefaultPair(exchange),
@@ -136,7 +143,8 @@ module.exports = (app, deps) => {
           enabled: config.enabled,
           dryRun: config.dryRun,
           strategy: config.dcaStrategy || 'fixed',
-          regimeRunning: shouldAutoResumeRegime(exchange, pair),
+          regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
+          engineDown,
           lifecycle: regimeState?.position?.lifecycle || 'active',
         };
       }),
