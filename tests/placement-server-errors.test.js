@@ -280,18 +280,19 @@ for (const [method, submit] of placementMethods) {
     assert.deepEqual(placementIntents.loadPlacementIntents(c.name, product), []);
   });
 }
-it('Gemini cancelled partial market execution is owned before its intent clears', async () => {
-  const c = cases.find(c => c.name === 'gemini');
-  const adapter = adapterFor(c);
-  global.fetch = async () => decodedResponse({ order_id: 'partial-order', is_cancelled: true,
-    executed_amount: '0.02', avg_execution_price: '100' });
-  const owned = [];
-  const result = await placeWithUnknownReconcile(adapter, product, () => adapter.placeMarketBuy(product, 10), scopeFor(c, accepted => {
-    assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
-    owned.push(accepted.orderId);
-  }));
-  assert.equal(result.success, true);
-  assert.equal(result.filledSize, 0.02);
-  assert.deepEqual(owned, ['partial-order']);
-  assert.deepEqual(placementIntents.loadPlacementIntents(c.name, product), []);
-});
+for (const [method, submit] of placementMethods) {
+  it(`Gemini partial ${method} execution is owned before its intent clears`, async () => {
+    const c = cases.find(c => c.name === 'gemini');
+    const adapter = adapterFor(c);
+    global.fetch = async () => decodedResponse({ order_id: 'partial-order', is_cancelled: true,
+      executed_amount: '0.005', avg_execution_price: '101.25' });
+    const owned = [];
+    const result = await placeWithUnknownReconcile(adapter, product, () => submit(adapter), scopeFor(c, accepted => {
+      assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
+      owned.push([accepted.orderId, accepted.filledSize, accepted.filledPrice]);
+    }));
+    assert.equal(result.success, true);
+    assert.deepEqual(owned, [['partial-order', 0.005, 101.25]]);
+    assert.deepEqual(placementIntents.loadPlacementIntents(c.name, product), []);
+  });
+}

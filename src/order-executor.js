@@ -115,9 +115,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
   // A post-only placement can leave the book with a real execution. Remember
   // that quantity until polling books it, even if the next status omits it.
-  const isEmptyPlacementCancel = (orderId, status) => {
+  const isEmptyPlacementCancel = (orderId, status, placementFilledSize = 0) => {
     if (!isCancelledStatus(status) || isFilledStatus(status)) return false;
-    const knownFilledSize = Math.max(partialFillTracker.get(orderId) || 0, Number(status.filledSize) || 0);
+    const knownFilledSize = Math.max(
+      partialFillTracker.get(orderId) || 0, Number(status.filledSize) || 0, placementFilledSize,
+    );
     if (knownFilledSize > 0) partialFillTracker.set(orderId, knownFilledSize);
     return knownFilledSize === 0 && status.filledSize === 0;
   };
@@ -390,7 +392,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       await sleep(750);
       const orderStatus = await lookupOrderOrNull(result.orderId, 'entry bid verify');
 
-      if (isEmptyPlacementCancel(result.orderId, orderStatus)) {
+      if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
         logger.warn(`⚠️ [${exchange}] Order ${result.orderId} was immediately cancelled by exchange`, { orderId: result.orderId });
         pendingOrders.delete(result.orderId);
         const timer = staleTimerByOrder.get(result.orderId);
@@ -1376,7 +1378,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
         // Only treat as immediately cancelled when we positively know it's cancelled.
         // If we failed to fetch status (null), track the order and let later refresh reconcile.
-        if (isEmptyPlacementCancel(result.orderId, orderStatus)) {
+        if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
           logger.warn(`⚠️ [${exchange}] Ladder order at $${level.price} was immediately cancelled`, { orderId: result.orderId, price: level.price });
           failedCount++;
           continue;

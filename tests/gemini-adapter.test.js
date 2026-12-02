@@ -547,7 +547,9 @@ describe('Gemini shared limit-order placement', () => {
     });
 
     const buy = await adapter.placeLimitBuy('BTC-USD', 0.0199, 100.019, { clientOrderId: 'caller-id-1058' });
-    await adapter.placeLimitSell('BTC-USD', 0.0199, 100.019, { postOnly: false });
+    const sell = await adapter.placeLimitSell('BTC-USD', 0.0199, 100.019, { postOnly: false });
+    assert.equal(buy.success, true);
+    assert.equal(sell.success, true);
 
     const orders = calls.filter(call => call.endpoint === '/v1/order/new').map(call => call.payload);
     assert.deepEqual(orders.map(order => order.side), ['buy', 'sell']);
@@ -559,6 +561,28 @@ describe('Gemini shared limit-order placement', () => {
     assert.equal(orders[0].client_order_id, 'caller-id-1058');
     assert.equal(buy.clientOrderId, 'caller-id-1058');
     assert.match(orders[1].client_order_id, /^[0-9a-f]{32}$/);
+  });
+
+  it('keeps zero-fill cancellations rejected and labels the fallback by order mode', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    adapter.getProductDetails = async () => ({
+      baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.01', quoteMinSize: '1', price: 100,
+    });
+    let reason = 'MakerOrCancelWouldTake';
+    installFetchMock(() => ({ order_id: '123', is_cancelled: true, executed_amount: '0', reason }));
+
+    const crossing = await clock.run(adapter.placeLimitBuy('BTC-USD', 0.02, 100));
+    assert.equal(crossing.success, false);
+    assert.equal(crossing.errorMessage, reason);
+
+    reason = undefined;
+    const maker = await clock.run(adapter.placeLimitBuy('BTC-USD', 0.02, 100));
+    assert.equal(maker.success, false);
+    assert.match(maker.errorMessage, /maker-or-cancel/);
+    const taker = await clock.run(adapter.placeLimitSell('BTC-USD', 0.02, 100, { postOnly: false }));
+    assert.equal(taker.success, false);
+    assert.equal(taker.errorMessage, 'Order was cancelled');
   });
 });
 
