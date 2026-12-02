@@ -592,17 +592,35 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       throw new Error(`Coinbase client order lookup inconclusive: exceeded ${CLIENT_ORDER_LOOKUP_MAX_PAGES}-page history budget`);
     }
 
+    if (!isUsableOrderId(match.order_id)) {
+      throw new Error('Coinbase client order lookup inconclusive: matched order missing usable order_id');
+    }
+    if (productId && Object.hasOwn(match, 'product_id') && match.product_id !== productId) {
+      throw new Error('Coinbase client order lookup inconclusive: matched order has a different product_id');
+    }
+
+    const rawFilledSize = match.filled_size;
+    const fillText = typeof rawFilledSize === 'string' ? rawFilledSize.trim() : '';
+    const decimal = /^(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(fillText);
+    const filledSize = typeof rawFilledSize === 'number' ? rawFilledSize : (decimal ? Number(fillText) : NaN);
+    // A positive decimal that underflows is not evidence of a zero fill.
+    if (!Number.isFinite(filledSize) || filledSize < 0
+      || (filledSize === 0 && decimal && /[1-9]/.test(decimal[1]))) {
+      throw new Error('Coinbase client order lookup inconclusive: invalid filled_size');
+    }
+
     return {
       orderId: match.order_id,
       productId: match.product_id,
       side: match.side,
       status: match.status,
-      filledSize: parseFloat(match.filled_size || 0),
+      filledSize,
       filledValue: parseFloat(match.filled_value || 0),
       averageFilledPrice: parseFloat(match.average_filled_price || 0),
       completionPercentage: parseFloat(match.completion_percentage || 0),
       totalFees: parseFloat(match.total_fees || 0),
       createdTime: match.created_time,
+      clientOrderId: match.client_order_id || null,
     };
   };
 
