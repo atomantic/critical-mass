@@ -426,7 +426,8 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
 
     const res = await invoke(app, 'GET /api/updown/trades');
     assert.equal(res.statusCode, 200, 'GET should succeed for missing file');
-    assert.deepEqual(res.body.trades, [], 'Should return empty trades array');
+    assert.deepEqual(res.body.items, [], 'Should return empty trades page');
+    assert.equal(Object.hasOwn(res.body, 'trades'), false);
     assert.equal(res.body.summary.count, 0, 'Trade count should be 0');
 
     fs.rmSync(tmpDir, { recursive: true, force: true });

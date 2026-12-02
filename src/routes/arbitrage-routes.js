@@ -32,7 +32,7 @@ module.exports = (app, deps) => {
     const filter = {};
     if (req.query.status === 'open' || req.query.status === 'closed') filter.status = req.query.status;
     if (req.query.type === 'opportunity' || req.query.type === 'dislocation') filter.type = req.query.type;
-    res.json(pagedEnvelope(arbitrageService.getAlerts(filter), parsePaging(req.query), 'alerts'));
+    res.json(pagedEnvelope(arbitrageService.getAlerts(filter), parsePaging(req.query)));
   });
 
   app.post('/api/arbitrage/poll', asyncRoute(async (req, res) => {

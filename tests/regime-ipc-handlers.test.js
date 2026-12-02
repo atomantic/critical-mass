@@ -273,15 +273,6 @@ describe('regime operator IPC', () => {
       reply: { success: true, lifecycle: 'draining', status },
     },
     {
-      channel: IPC_CHANNELS.REGIME_FORCE_REGIME, method: 'forceRegime',
-      payload: { regime: 'HARVEST', reason: 'Operator review' },
-      args: ['HARVEST', 'Operator review'], reply: { success: true, regime: 'HARVEST', status },
-    },
-    {
-      channel: IPC_CHANNELS.REGIME_FORCE_REGIME, method: 'forceRegime', payload: { regime: 'HARVEST' },
-      args: ['HARVEST', 'Forced via API'], reply: { success: true, regime: 'HARVEST', status },
-    },
-    {
       channel: IPC_CHANNELS.REGIME_PREVIEW_LADDER, method: 'previewLadder', payload: {},
       args: [], result: { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] } },
       reply: { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] }, status },
@@ -353,16 +344,6 @@ describe('regime operator IPC', () => {
 });
 
 describe('regime query IPC', () => {
-  it('combines regime settings with fund-level dryRun and productId', async () => {
-    const getRegimeConfig = mock.fn(() => ({ baseSizeUsdc: 10, dryRun: true, productId: 'legacy' }));
-    const getFundConfig = mock.fn(() => ({ dryRun: false, productId: PAIR, enabled: true }));
-    const call = register({ getRegimeConfig, getFundConfig });
-
-    assert.deepEqual(await call(IPC_CHANNELS.REGIME_CONFIG), { baseSizeUsdc: 10, dryRun: false, productId: PAIR });
-    assert.deepEqual(argsOf(getRegimeConfig), [[EXCHANGE, PAIR]]);
-    assert.deepEqual(argsOf(getFundConfig), [[EXCHANGE, PAIR]]);
-  });
-
   const chartData = {
     priceHistory: [{ time: 1, value: 0.1 }],
     atrHistory: [{ time: 1, value: 0.01 }],
@@ -414,65 +395,28 @@ describe('regime query IPC', () => {
   }
 });
 
-describe('regime dry-run IPC', () => {
-  const position = { cyclesCompleted: 3, realizedPnL: 8, unrealizedPnL: 5 };
-  const state = { isDryRun: true, position, dryRun: { trades: [] }, regime: 'HARVEST', market: { lastPrice: 120 } };
-  const log = [{ event: 'simulated fill' }];
-  const pnl = { realized: 8, unrealized: 5 };
-  const status = { cyclesCompleted: 0 };
-  const cases = [
-    [IPC_CHANNELS.REGIME_DRY_RUN_LOG, { limit: 12 }, { success: true, isDryRun: true, log }],
-    [IPC_CHANNELS.REGIME_DRY_RUN_PNL, {}, {
-      success: true, isDryRun: true, pnl, position, cyclesCompleted: 3, realizedPnL: 8, unrealizedPnL: 5,
-    }],
-    [IPC_CHANNELS.REGIME_DRY_RUN_RESET, {}, { success: true, status }],
-    [IPC_CHANNELS.REGIME_DRY_RUN_STATE, {}, {
-      success: true, isDryRun: true, dryRunState: state.dryRun, position, regime: 'HARVEST', market: state.market,
-    }],
-  ];
+describe('regime dry-run reset IPC', () => {
+  const channel = IPC_CHANNELS.REGIME_DRY_RUN_RESET;
 
-  for (const [channel, payload, expected] of cases) {
-    it(`${channel} refuses a stopped fund`, async () => {
-      assert.deepEqual(await register()(channel, payload), notRunning);
+  it('refuses a stopped fund', async () => {
+    assert.deepEqual(await register()(channel), notRunning);
+  });
+
+  it('refuses a live fund without resetting it', async () => {
+    const call = register({}, {
+      isDryRun: false,
+      resetDryRun: () => assert.fail('must not reset a live fund'),
     });
+    assert.deepEqual(await call(channel), notDryRun);
+  });
 
-    it(`${channel} refuses a live fund without touching simulation data`, async () => {
-      const call = register({}, {
-        isDryRun: false,
-        getState: () => ({ isDryRun: false }),
-        getDryRunLog: () => assert.fail('must not read a dry-run log on a live fund'),
-        getDryRunPnL: () => assert.fail('must not read dry-run P&L on a live fund'),
-        resetDryRun: () => assert.fail('must not reset a live fund'),
-      });
-      assert.deepEqual(await call(channel, payload), notDryRun);
-    });
+  it('returns the reset result and engine status', async () => {
+    const status = { cyclesCompleted: 0 };
+    const resetDryRun = mock.fn(() => true);
+    const call = register({}, { isDryRun: true, getStatus: () => status, resetDryRun });
 
-    it(`${channel} returns the simulation result`, async () => {
-      const getDryRunLog = mock.fn(() => log);
-      const getDryRunPnL = mock.fn(() => pnl);
-      const resetDryRun = mock.fn(() => true);
-      const call = register({}, {
-        isDryRun: true,
-        getState: () => state,
-        getStatus: () => status,
-        getDryRunLog,
-        getDryRunPnL,
-        resetDryRun,
-      });
-
-      assert.deepEqual(await call(channel, payload), expected);
-      assert.deepEqual(argsOf(getDryRunLog), channel === IPC_CHANNELS.REGIME_DRY_RUN_LOG ? [[12]] : []);
-      assert.deepEqual(argsOf(getDryRunPnL), channel === IPC_CHANNELS.REGIME_DRY_RUN_PNL ? [[]] : []);
-      assert.deepEqual(argsOf(resetDryRun), channel === IPC_CHANNELS.REGIME_DRY_RUN_RESET ? [[]] : []);
-    });
-  }
-
-  it('defaults the log limit when no IPC limit is supplied', async () => {
-    const getDryRunLog = mock.fn(() => log);
-    const call = register({}, { isDryRun: true, getDryRunLog });
-
-    assert.deepEqual(await call(IPC_CHANNELS.REGIME_DRY_RUN_LOG), { success: true, isDryRun: true, log });
-    assert.deepEqual(argsOf(getDryRunLog), [[100]]);
+    assert.deepEqual(await call(channel), { success: true, status });
+    assert.deepEqual(argsOf(resetDryRun), [[]]);
   });
 });
 

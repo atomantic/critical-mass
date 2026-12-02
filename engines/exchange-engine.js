@@ -24,7 +24,6 @@ const {
   initializeConfigBase,
   getFundConfig,
   getRegimeConfig,
-  getConfiguredExchanges,
   getFundsForExchange,
   resolveConfiguredPair,
 } = require('../src/config-utils');
@@ -271,32 +270,6 @@ ipcServer.onRequest(IPC_CHANNELS.REGIME_STOP_ALL, createEngineStopAllHandler({
   logger: engineLogger, label: fundLabel, setRunningFlag: saveRegimeRunningFlag,
 }));
 
-// Exchange/fund info queries
-ipcServer.onRequest('exchanges:list', async () => {
-  const configured = getConfiguredExchanges();
-  return configured.map((name) => {
-    const funds = getFundsForExchange(name);
-    const anyRunning = funds.some((p) => regimeEngines.has(fundKey(name, p)));
-    return {
-      name,
-      pairs: funds,
-      regimeRunning: anyRunning,
-    };
-  });
-});
-
-// List funds (exchange + pair) configured on a specific exchange
-ipcServer.onRequest('funds:list', async (payload, exchange) => {
-  const funds = getFundsForExchange(exchange);
-  return {
-    exchange,
-    funds: funds.map((pair) => ({
-      pair,
-      regimeRunning: regimeEngines.has(fundKey(exchange, pair)),
-    })),
-  };
-});
-
 // regime:recalculate — extracted to src/engine-recalculate-handler.js
 // (issue #505) so the preview-vs-apply / live-vs-stopped selection it
 // enforces can be tested directly against these production callbacks.
@@ -339,7 +312,7 @@ registerRegimeIpcHandlers(ipcServer, {
   regimeEngines, resolvePair, fundKey, fundLabel, logger: engineLogger, ioProxy,
   getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore, invalidateStandaloneLedger,
   unaccountedFillsJobs,
-  getFundConfig, getRegimeConfig, getMarketDataService, getChartData, getAdapter,
+  getFundConfig, getMarketDataService, getChartData, getAdapter,
   loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
   LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
   lookupStoppedFundTpOrder, createManualTradeImporter,

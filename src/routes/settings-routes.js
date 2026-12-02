@@ -150,11 +150,6 @@ module.exports = (app, deps) => {
     res.json({ success: true, backups, fundStateBackups, config, schedulerStatus: getBackupSchedulerStatus?.() ?? null });
   }));
 
-  app.get('/api/backups/config', (req, res) => {
-    const config = getBackupConfig();
-    res.json({ success: true, config });
-  });
-
   app.put('/api/backups/config', (req, res) => {
     const { value: updates, errors } = validateConfigUpdate(BACKUP_CONFIG_SCHEMA, req.body);
     if (errors.length > 0) return res.status(400).json({ success: false, errors });

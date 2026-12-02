@@ -42,7 +42,6 @@ const { DATA_DIR } = require('./src/paths');
 const {
   readJSON,
   writeJSON,
-  parseTSV,
   calculateCostBasis,
   getNextTradeInfo,
   fundKey,
@@ -486,7 +485,7 @@ const arbitrageService = createArbitrageService(io, { readJSON, writeJSON, DATA_
 // ============ Route Modules ============
 
 const gatewayServices = { updownService, sentinelService, arbitrageService, upDipPaper, upDipShadow, btcFeedService };
-const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, parseTSV, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
+const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
 require('./src/routes/sentinel-routes')(routes, { ...sharedDeps, sentinelService, getSentinelConfig, updateSentinelConfig });
 require('./src/routes/arbitrage-routes')(routes, { arbitrageService, getArbitrageConfig, updateArbitrageConfig });
