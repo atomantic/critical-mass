@@ -4,14 +4,14 @@ const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { createAuthenticatedRequest } = require('./auth');
 const {
-  createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
+  createBaseAdapter, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
   collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
+const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -122,14 +122,7 @@ const createCryptocomAdapter = (keysPath = null) => {
   // Start with base adapter
   const adapter = createBaseAdapter('cryptocom');
   const logger = createContextLogger({ exchange: 'cryptocom' });
-  let nextTradeRequestAt = 0;
-
-  const waitForTradeRequest = async () => {
-    const now = Date.now();
-    const waitMs = Math.max(0, nextTradeRequestAt - now);
-    nextTradeRequestAt = Math.max(now, nextTradeRequestAt) + TRADE_SCAN_INTERVAL_MS;
-    if (waitMs > 0) await awaitAndAccountQueuedTime(defaultSleep(waitMs));
-  };
+  const acquireTradeSlot = createRestThrottle({ minIntervalMs: TRADE_SCAN_INTERVAL_MS });
 
   const keyLoader = createKeyFileLoader({
     keysPath: resolvedKeysPath,
@@ -155,90 +148,37 @@ const createCryptocomAdapter = (keysPath = null) => {
     || Number(err?.code) === 316
     || /order\s*not\s*found|no\s*order\s*found/i.test(err?.message ?? '');
 
-  /**
-   * Make authenticated REST request to Crypto.com API
-   * @param {string} method - API method (e.g., 'private/user-balance')
-   * @param {Object} [params] - Request parameters
-   * @returns {Promise<any>} API response result
-   */
-  const makePrivateRequest = async (method, params = {}) => {
-    const { apiKey, apiSecret } = adapter.loadCredentials();
-    const body = createAuthenticatedRequest(method, params, apiKey, apiSecret);
-
-    let response;
-    let rawText;
-    try {
-      ({ response, rawText } = await withAbortTimeout(async (signal) => {
-        const res = await fetch(`${REST_BASE_URL}/${method}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal,
+  const request = createExchangeRequester({
+    label: 'Crypto.com',
+    buildRequest: ({ path, payload }) => {
+      const { apiKey, apiSecret } = adapter.loadCredentials();
+      const body = createAuthenticatedRequest(path, payload, apiKey, apiSecret);
+      return {
+        url: `${REST_BASE_URL}/${path}`,
+        options: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      };
+    },
+    parseBody: safeParseBigInt,
+    isPlacement: ({ path }) => path === ORDER_PLACEMENT_METHOD,
+    clientOrderIdOf: ({ payload }) => payload?.client_oid,
+    classifyAck: data => Number.isInteger(data?.code) && (data.code !== 0 || isUsableOrderId(data.result?.order_id)),
+    toApiError: (response, data, { endpoint }) => {
+      if (!response.ok) {
+        const detail = data?.message || data?.description || '';
+        const error = Object.assign(new Error(`Crypto.com API ${response.status}: ${response.statusText}${detail ? ` (${detail})` : ''}`), {
+          status: response.status, endpoint, responseData: data, code: data?.code,
         });
-        return { response: res, rawText: await res.text() };
-      }));
-    } catch (err) {
-      // Placement must not degrade to a plain network error: the request may
-      // have reached the matching engine, so the outcome is unknown and must
-      // stay reconcilable by client_oid rather than look like a clean failure.
-      if (method === ORDER_PLACEMENT_METHOD) {
-        throw createAmbiguousPlacementError('Crypto.com', method, params?.client_oid, err.message);
+        return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
       }
-      throw createNetworkError(`Crypto.com API network: ${describeTransportError(err)}`, method, err);
-    }
-
-    if (!response.ok) {
-      // A 5xx may originate after the order reached the matching engine.
-      // Preserve the client id so the owner reconciles before placing again.
-      if (method === ORDER_PLACEMENT_METHOD && response.status >= 500) {
-        throw createAmbiguousPlacementError('Crypto.com', method, params?.client_oid, `HTTP ${response.status}`);
-      }
-      let errData;
-      try { errData = safeParseBigInt(rawText); } catch { errData = {}; }
-      const detail = errData?.message || errData?.description || '';
-      const cleanError = new Error(`Crypto.com API ${response.status}: ${response.statusText}${detail ? ` (${detail})` : ''}`);
-      cleanError.status = response.status;
-      cleanError.endpoint = method;
-      cleanError.responseData = errData;
-      cleanError.code = errData?.code;
-      cleanError.orderNotFound = isOrderNotFound(cleanError);
-      throw cleanError;
-    }
-
-    // A 2xx whose body we cannot decode is the same ambiguity as a lost
-    // response: Crypto.com accepted something we can't read. A try/catch is
-    // required here — JSON.parse signals only by throwing.
-    let data;
-    try {
-      data = safeParseBigInt(rawText);
-    } catch (err) {
-      if (method === ORDER_PLACEMENT_METHOD) {
-        throw createAmbiguousPlacementError('Crypto.com', method, params?.client_oid, `undecodable response: ${err.message}`);
-      }
-      throw createNetworkError(`Crypto.com API undecodable response on ${method}: ${err.message}`, method, err);
-    }
-
-    if (method === ORDER_PLACEMENT_METHOD) {
-      const rejected = typeof data?.code === 'number' && Number.isInteger(data.code) && data.code !== 0;
-      // Missing/invalid codes and success envelopes without an identified order
-      // are inconclusive, unlike an explicit non-zero exchange rejection.
-      if (!rejected && (data?.code !== 0 || !isUsableOrderId(data?.result?.order_id))) {
-        throw createAmbiguousPlacementError('Crypto.com', method, params?.client_oid, 'malformed order acknowledgement');
-      }
-    } else if (!isResponseObject(data)) {
-      throw createNetworkError(`Crypto.com API malformed response envelope on ${method}`, method);
-    }
-
-    // A non-zero code is a DEFINITIVE exchange rejection (the order was read and
-    // refused), so it stays an ordinary error — only transport/decode ambiguity
-    // becomes an unknown outcome.
-    if (data.code !== 0) {
-      const error = createResponseError(data, method);
-      throw Object.assign(error, { orderNotFound: isOrderNotFound(error) });
-    }
-
-    return data.result;
-  };
+      if (!isResponseObject(data)) return createNetworkError(`Crypto.com API malformed response envelope on ${endpoint}`, endpoint);
+      if (data.code === 0) return null;
+      const error = createResponseError(data, endpoint);
+      return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
+    },
+    throttle: ({ path }) => path === 'private/get-trades' ? acquireTradeSlot() : null,
+  });
+  const makePrivateRequest = async (path, payload = {}, signal = undefined) =>
+    (await request({ method: 'POST', path, endpoint: path, payload, signal })).result;
 
   /**
    * Make public REST request (no auth)
@@ -808,8 +748,6 @@ const createCryptocomAdapter = (keysPath = null) => {
       if (budget.remaining <= 0) return false;
       signal?.throwIfAborted();
       budget.remaining--;
-      await waitForTradeRequest();
-      signal?.throwIfAborted();
       const remainingNs = scan.cursor - scan.startNs;
       const span = scan.span ?? (remainingNs < DAY_NS ? remainingNs : DAY_NS);
       const ws = scan.cursor - span;
@@ -818,7 +756,7 @@ const createCryptocomAdapter = (keysPath = null) => {
         start_time: String(ws),
         end_time: String(scan.cursor),
         limit: 100,
-      });
+      }, signal);
       const trades = result?.data;
       if (!Array.isArray(trades)) {
         throw createNetworkError('Crypto.com trades response is malformed: expected result.data to be an array', endpoint);

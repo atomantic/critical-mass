@@ -3,12 +3,12 @@ const path = require('path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
-const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, createPriceUnavailableError, awaitAndAccountQueuedTime } = require('../base-adapter');
+const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, describeTransportError } = require('../http');
+const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
 const { finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
@@ -31,19 +31,6 @@ const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation
 
 const BASE_URL = 'https://api.coinbase.com';
 
-// GET-only HTTP retry (#1621): 429 and gateway-class 5xx are transient. 3 total
-// attempts (2 retries), each delay capped at 10s. POSTs are never retried.
-const HTTP_RETRY_MAX = 2;
-const HTTP_RETRY_BASE_MS = 1000;
-const HTTP_RETRY_CEILING_MS = 10000;
-const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
-const RETRYABLE_NETWORK_CODES = new Set([
-  'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH',
-  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
-]);
-const RETRYABLE_NETWORK_MESSAGE = /ETIMEDOUT|ECONNRESET|socket disconnected|TLS connection|network socket|timeout|aborted/;
-// Returned from the deadline-scoped request body to ask the attempt loop to retry.
-const HTTP_RETRY = Symbol('coinbase-http-retry');
 const CLIENT_ORDER_LOOKUP_MAX_PAGES = 64;
 // Created-time window searched around a known dispatch time. An unbounded scan
 // of a busy product's history never completes, so without it an absent order
@@ -114,34 +101,6 @@ const incompleteFillsError = (message) =>
   Object.assign(new Error(message), { incompleteFills: true });
 
 /**
- * Parse a Retry-After header (delta-seconds or HTTP date) to milliseconds.
- * @param {string|null|undefined} value
- * @param {number} [now]
- * @returns {number|null}
- */
-const parseRetryAfterMs = (value, now = Date.now()) => {
-  if (value === null || value === undefined || value === '') return null;
-  const secs = Number(value);
-  if (Number.isFinite(secs)) return secs >= 0 ? secs * 1000 : null;
-  const date = Date.parse(String(value));
-  return Number.isNaN(date) ? null : Math.max(0, date - now);
-};
-
-/**
- * Backoff before the next GET retry: exponential with up to 25% jitter,
- * raised to Retry-After when the server sent one, capped at the ceiling.
- * @param {number} retryIndex - zero-based retry number
- * @param {number|null} retryAfterMs
- * @param {() => number} random
- * @returns {number}
- */
-const computeHttpRetryDelayMs = (retryIndex, retryAfterMs, random) => {
-  const backoff = HTTP_RETRY_BASE_MS * Math.pow(2, retryIndex);
-  const withJitter = backoff + backoff * 0.25 * random();
-  return Math.min(Math.max(withJitter, retryAfterMs ?? 0), HTTP_RETRY_CEILING_MS);
-};
-
-/**
  * @param {any} result - Raw create-order response
  * @returns {string|undefined} First available rejection text or code
  */
@@ -196,12 +155,6 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   adapter.hasValidKeys = keyLoader.hasValidKeys;
   adapter.loadCredentials = keyLoader.loadCredentials;
 
-  // Native fetch wraps socket and DNS failures in a TypeError whose cause
-  // carries the transport code. Also accept unwrapped errors and deadlines.
-  const isTransientNetworkError = (err) =>
-    [err, err?.cause].some((error) => RETRYABLE_NETWORK_CODES.has(error?.code)
-      || RETRYABLE_NETWORK_MESSAGE.test(error?.message ?? ''));
-
   /**
    * Whether this endpoint places a new order. A network error on one of these
    * POSTs is the ambiguous case: the request may have reached the matching
@@ -228,164 +181,52 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     return params.get('product_id') || params.get('product_ids') || undefined;
   };
 
-  /**
-   * Make authenticated request to Coinbase API with retry logic
-   * @param {string} method - HTTP method
-   * @param {string} apiPath - API path
-   * @param {Object|null} [data] - Request body (for POST)
-   * @param {number} [retries=3] - Number of retries for transient errors
-   * @returns {Promise<any>} API response data
-   */
-  const makeRequest = async (method, apiPath, data = null, retries = 3) => {
-    const { apiKey, apiSecret } = adapter.loadCredentials();
-    const body = data ? JSON.stringify(data) : undefined;
-
-    let lastError;
-    let httpRetries = 0;
-    let pendingDelayMs = 0;
-    for (let attempt = 0; attempt <= retries; attempt++) {
-      if (pendingDelayMs > 0) {
-        await awaitAndAccountQueuedTime(sleep(pendingDelayMs));
-        pendingDelayMs = 0;
-      }
-      // Sign per attempt: the JWT expires after 120s, so a late retry must not
-      // reuse the first attempt's token (#1621).
-      const authHeaders = getAuthHeaders(apiKey, apiSecret, method, apiPath);
-      const fetchOptions = {
-        method,
-        headers: data ? { ...authHeaders, 'Content-Type': 'application/json' } : authHeaders,
-        ...(body !== undefined ? { body } : {}),
-      };
-      // The abort deadline must stay armed through the awaited body read, not
-      // just the header phase: a reset or stalled body has no application
-      // deadline once the timer is cleared early, so it can hang forever
-      // instead of surfacing as a retryable/reconcilable failure. Cleared in
-      // `finally` only after the whole request (headers + body) settles —
-      // mirrors the Gemini/Crypto.com adapters, which keep body reads inside
-      // the same try/signal scope. (#428)
-      try {
-        const outcome = await withAbortTimeout(async (signal, controller) => {
-          const response = await fetch(`${BASE_URL}${apiPath}`, {
-            ...fetchOptions,
-            signal,
-          });
-
-          if (!response.ok) {
-            // A server/gateway failure is not proof that the matching engine
-            // rejected the order. Reconcile the sent id instead of releasing
-            // its intent and allowing the next cycle to submit another order.
-            if (method === 'POST' && isOrderPlacementEndpoint(apiPath) && response.status >= 500) {
-              // We do not need the error body; abort it before finally clears
-              // the deadline so a stalled body cannot retain the connection.
-              controller.abort();
-              throw createAmbiguousPlacementError('Coinbase', `${method} ${apiPath.split('?')[0]}`, data?.client_order_id, `HTTP ${response.status}`);
-            }
-            if (method === 'GET' && RETRYABLE_HTTP_STATUSES.has(response.status) && httpRetries < HTTP_RETRY_MAX && attempt < retries) {
-              const delay = computeHttpRetryDelayMs(httpRetries, parseRetryAfterMs(response.headers?.get?.('retry-after')), random);
-              const endpoint = apiPath.split('?')[0];
-              logger.warn(`⚠️ [coinbase] HTTP ${response.status} on ${method} ${endpoint}, retrying in ${delay}ms (retry ${httpRetries + 1}/${HTTP_RETRY_MAX})`, {
-                pair: getPairFromApiPath(apiPath),
-                method,
-                endpoint,
-                status: response.status,
-                delayMs: delay,
-              });
-              httpRetries++;
-              pendingDelayMs = delay;
-              controller.abort();
-              return HTTP_RETRY; // withAbortTimeout's finally clears the deadline timer
-            }
-            const errData = await response.json().catch(() => ({}));
-            const message = errData.message || errData.error_details || response.statusText;
-            const errorData = errData.error || '';
-            const cleanError = new Error(`Coinbase API ${response.status}: ${message}${errorData ? ` (${errorData})` : ''}`);
-            cleanError.status = response.status;
-            cleanError.endpoint = `${method} ${apiPath}`;
-            throw cleanError;
-          }
-
-          // A 2xx whose body we cannot decode (undecodable JSON, or the body
-          // stalls/resets and the deadline above aborts it) is the same
-          // ambiguity as a lost response on a placement POST: Coinbase accepted
-          // something we can't read, so the outcome is unknown, not a clean
-          // failure. (#427/#428)
-          if (method === 'POST' && isOrderPlacementEndpoint(apiPath)) {
-            let acknowledgement;
-            try {
-              acknowledgement = await response.json();
-            } catch (err) {
-              throw createAmbiguousPlacementError('Coinbase', `${method} ${apiPath.split('?')[0]}`, data?.client_order_id, `undecodable response: ${err.message}`);
-            }
-            const orderId = acknowledgement?.order_id || acknowledgement?.success_response?.order_id;
-            const rejected = acknowledgement?.success === false && getPlacementRejection(acknowledgement);
-            // An empty success envelope is not proof that the submitted order
-            // was refused. Keep the dispatched id on the reconciliation path.
-            if (!rejected && (!isUsableOrderId(orderId) || acknowledgement?.success === false)) {
-              throw createAmbiguousPlacementError('Coinbase', `${method} ${apiPath.split('?')[0]}`, data?.client_order_id, 'malformed order acknowledgement');
-            }
-            return acknowledgement;
-          }
-          return await response.json();
-        });
-        if (outcome === HTTP_RETRY) continue;
-        return outcome;
-      } catch (err) {
-        lastError = err;
-        // Already-classified outcomes must propagate untouched: a definitive
-        // HTTP client rejection (numeric status) and an ambiguous placement
-        // outcome (unknownOutcome —
-        // thrown above for exactly this attempt, never retried) both bypass
-        // the network-error classification below.
-        if (typeof lastError.status === 'number' || lastError.unknownOutcome) {
-          throw lastError;
-        }
-      }
-
-      // Only reachable for an unclassified transport/decode failure: either
-      // fetch() itself failed before headers arrived, or (new in #428) a
-      // non-placement success-body read stalled/reset/failed to parse after a
-      // 2xx. Both look identical here — neither carries a `.status`.
-
-      // Order-placement POST whose fetch() failed before headers arrived: the
-      // outcome is UNKNOWN — the order may have executed on the exchange.
-      // Surface a distinct status so the caller can reconcile against the
-      // exchange by the deterministic client_order_id the request carried,
-      // instead of blind-retrying or assuming a clean failure and re-buying.
-      // See issues #199/#226. (The 2xx-body-read case is handled above, before
-      // this classification, so this is a single attempt either way.)
-      if (method === 'POST' && isOrderPlacementEndpoint(apiPath)) {
-        throw createAmbiguousPlacementError('Coinbase', `${method} ${apiPath.split('?')[0]}`, data?.client_order_id, lastError.message);
-      }
-
-      // Only retry idempotent GETs on a network error — including a body read
-      // that failed/stalled after 2xx headers, per the existing retry ceiling.
-      // A POST that network-errors may have already reached the matching
-      // engine, so a blind retry re-sends the same client_order_id and risks a
-      // double-place — the same reasoning the Gemini adapter documents
-      // (gemini/api.js: "Network errors are NOT retried"). Non-GET methods
-      // fall through to a terminal throw below. (429/other HTTP errors are
-      // handled by the !response.ok branch above and are never
-      // network-retried here.)
-      if (attempt < retries && method === 'GET' && isTransientNetworkError(lastError)) {
-        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
-        const endpoint = apiPath.split('?')[0];
-        logger.warn(`⚠️ [coinbase] Network error on ${method} ${endpoint}, retrying in ${delay}ms (attempt ${attempt + 1}/${retries})`, {
-          pair: getPairFromApiPath(apiPath),
+  const request = createExchangeRequester({
+    label: 'Coinbase',
+    buildRequest: ({ method, path, payload, credentials }) => {
+      const headers = getAuthHeaders(credentials.apiKey, credentials.apiSecret, method, path);
+      return {
+        url: BASE_URL + path,
+        options: {
           method,
-          endpoint,
-          delayMs: delay,
-          attempt: attempt + 1,
-          retries,
-          error: describeTransportError(lastError),
-        });
-        pendingDelayMs = delay;
-        continue;
+          headers: payload ? { ...headers, 'Content-Type': 'application/json' } : headers,
+          ...(payload ? { body: JSON.stringify(payload) } : {}),
+        },
+      };
+    },
+    isPlacement: ({ method, path }) => method === 'POST' && isOrderPlacementEndpoint(path),
+    clientOrderIdOf: ({ payload }) => payload?.client_order_id,
+    classifyAck: data => data?.success === false
+      ? Boolean(getPlacementRejection(data))
+      : isUsableOrderId(data?.order_id || data?.success_response?.order_id),
+    toApiError: (response, data, { endpoint }) => {
+      if (response.ok) return null;
+      const message = data?.message || data?.error_details || response.statusText;
+      return Object.assign(new Error(`Coinbase API ${response.status}: ${message}${data?.error ? ` (${data.error})` : ''}`), {
+        status: response.status, endpoint,
+      });
+    },
+    retryPolicy: ({ method, path }, ctx) => {
+      if (method !== 'GET') return null;
+      const delayMs = readRetryDelay(ctx, random);
+      if (delayMs === null) return null;
+      const endpoint = path.split('?')[0];
+      const context = { pair: getPairFromApiPath(path), method, endpoint, delayMs };
+      if (ctx.status !== undefined) {
+        logger.warn(`⚠️ [coinbase] HTTP ${ctx.status} on ${method} ${endpoint}, retrying in ${delayMs}ms (retry ${ctx.httpRetries + 1}/2)`,
+          { ...context, status: ctx.status });
+      } else {
+        logger.warn(`⚠️ [coinbase] Network error on ${method} ${endpoint}, retrying in ${delayMs}ms (attempt ${ctx.attempt + 1}/3)`,
+          { ...context, attempt: ctx.attempt + 1, retries: 3, error: describeTransportError(ctx.error) });
       }
+      return delayMs;
+    },
+    sleep,
+  });
 
-      // Non-retryable error or out of retries
-      throw createNetworkError(`Coinbase API network error: ${describeTransportError(lastError)}`, `${method} ${apiPath}`, lastError);
-    }
-  };
+  const makeRequest = async (method, path, payload = null) => request({
+    method, path, endpoint: `${method} ${path}`, payload, credentials: adapter.loadCredentials(),
+  });
 
   /**
    * Get account balance for a specific currency (handles pagination)
