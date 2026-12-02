@@ -33,10 +33,10 @@ it('bounds the entire popup including footer actions at a short viewport', () =>
 it('uses complete static badge classes for every engine status in the dropdown', () => {
   const cases = [
     [{ engineDown: true }, 'Unreachable', 'bg-orange-700/50', 'text-orange-200'],
-    [{ lifecycle: 'draining' }, 'Draining', 'bg-yellow-600/50', 'text-yellow-200'],
+    [{ lifecycle: 'draining' }, 'Draining', 'bg-yellow-700/50', 'text-yellow-200'],
     [{ lifecycle: 'closed' }, 'Closed', 'bg-red-700/50', 'text-red-200'],
     [{ regimeRunning: true, dryRun: true }, 'Dry-Run', 'bg-purple-600/50', 'text-purple-200'],
-    [{ regimeRunning: true }, 'Running', 'bg-green-600/50', 'text-green-200'],
+    [{ regimeRunning: true }, 'Running', 'bg-green-700/50', 'text-green-200'],
     [{ regimeEnabled: true }, 'Ready', 'bg-blue-600/50', 'text-blue-200'],
     [{}, 'Off', 'bg-gray-600/50', 'text-gray-300'],
   ]
