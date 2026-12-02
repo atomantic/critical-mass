@@ -1096,6 +1096,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
    * Loads from the most recent files (up to 3 days) to hydrate metrics on restart
    */
   const loadHistory = async (generation) => {
+    /** @type {Array<Object>} */
+    const recoveryRecords = []
     if (!existsSync(scorecardDir)) {
       if (running && generation === lifecycleGeneration) {
         outcomeBuffer.length = 0
@@ -1104,7 +1106,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         totalSkipped = 0
         adaptiveWeights = { ...BASE_WEIGHTS }
       }
-      return
+      return recoveryRecords
     }
 
     const files = await readdir(scorecardDir)
@@ -1121,7 +1123,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       for (const record of parseJsonlRecords(content)) allRecords.push(record)
     }
 
-    if (!running || generation !== lifecycleGeneration) return
+    if (!running || generation !== lifecycleGeneration) return recoveryRecords
     // One scorecard never mixes venues: records priced on another source (an
     // unstamped record is Coinbase) are skipped for the tally and the recovery.
     const source = currentSource()
@@ -1145,14 +1147,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     for (const [key, touch] of contractRecovery.knockouts) {
       if (touch.contract.expiry > now) {
         knockedOutContracts.set(key, touch.contract.expiry)
-        if (!touch.recorded) persistRecord(knockoutRecord(touch.contract, touch.ts, touch.price))
+        if (!touch.recorded) recoveryRecords.push(knockoutRecord(touch.contract, touch.ts, touch.price))
       }
     }
 
     let backfilled = 0
     const commitBackfilledOutcome = (outcome) => {
       outcome.backfilled = true
-      persistRecord(outcome)
+      recoveryRecords.push(outcome)
       outcomeBuffer.push(outcome)
       backfilled++
     }
@@ -1161,7 +1163,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     // lag allowance: live evaluation settles it against a fresh price or expires it.
     const lateWindows = []
     for (const { prediction, windowMs, targetTs, settlementTs, exitPrice, expired } of elapsed) {
-      if (expired) persistRecord(buildExpiredRecord(prediction, WINDOW_LABELS[windowMs]))
+      if (expired) recoveryRecords.push(buildExpiredRecord(prediction, WINDOW_LABELS[windowMs]))
       if (exitPrice == null && !expired) {
         lateWindows.push({ prediction, targetTs, evaluate: () => evaluateOutcome(prediction, windowMs), label: WINDOW_LABELS[windowMs] })
         continue
@@ -1184,7 +1186,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }
 
     for (const { prediction, settlementTs, exitPrice, expired, knockout } of contractRecovery.elapsed) {
-      if (expired) persistRecord(buildExpiredRecord(prediction, 'contract'))
+      if (expired) recoveryRecords.push(buildExpiredRecord(prediction, 'contract'))
       if (exitPrice == null && !expired) {
         registerContract(prediction)
         continue
@@ -1241,6 +1243,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       skipped,
       files: recentFiles.length,
     })
+    return recoveryRecords
   }
 
   /**
@@ -1305,11 +1308,12 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
           return loadHistory(generation)
         })
       : loadHistory(generation)
-    await hydrate.catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
+    const recoveryRecords = await hydrate.catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
       action: 'load-history',
       error: err.message,
-    }))
+    })) || []
     if (!running || generation !== lifecycleGeneration) return
+    if (recoveryRecords.length > 0) persistBatch(recoveryRecords)
     if (outcomeBuffer.length > 0) {
       io.to('updown').emit('updown:scorecard', getMetrics())
     }
