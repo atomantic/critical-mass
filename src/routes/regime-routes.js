@@ -314,7 +314,7 @@ module.exports = (app, deps) => {
     const ipc = getIPC(exchange);
     let transportFailed = false;
     const result = await ipc
-      .request(IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, { intentId, action }, exchange, pair)
+      .request(IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, { intentId, action }, exchange, pair, BODY_TP_REPLACE_TIMEOUT_MS)
       .catch((err) => { transportFailed = true; return engineError(err); });
     const disconnected = transportFailed && (
       !Object.prototype.hasOwnProperty.call(exchangeIPCMap, exchange)
@@ -464,7 +464,7 @@ module.exports = (app, deps) => {
 
   app.get('/api/:exchange/regime/manual-trades', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADES));
 
-  app.post('/api/:exchange/regime/manual-trade', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE, { payload: validatedPayload(parseSellImport) }));
+  app.post('/api/:exchange/regime/manual-trade', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE, { payload: validatedPayload(parseSellImport), timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS }));
 
   app.post('/api/:exchange/regime/manual-trade/:tradeId/check', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, {
     payload: validatedPayload(parseTradeIdPayload, (req) => ({ tradeId: req.params.tradeId })),
@@ -483,12 +483,14 @@ module.exports = (app, deps) => {
   // Continue a sell-first recovery whose buy is confirmed terminal (issue
   // #1034): place a buy for the uncovered remainder, or link a replacement.
   app.post('/api/:exchange/regime/manual-trade/:tradeId/retry', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, {
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
     payload: validatedPayload(parseRetryRecovery, (req) => (
       isRequestObject(req.body) ? { ...req.body, tradeId: req.params.tradeId } : req.body
     )),
   }));
 
   app.post('/api/:exchange/regime/manual-trade-buy', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, {
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
     payload: validatedPayload(parseBuyImport),
   }));
 

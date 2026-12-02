@@ -693,6 +693,28 @@ describe('POST /api/:exchange/regime/manual-trade-buy', () => {
   });
 });
 
+describe('long-running manual trade IPC deadlines (#2294)', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('uses the 60-second deadline for all manual trade and placement adoption routes', async () => {
+    const calls = [];
+    const app = setupApp((...args) => {
+      calls.push(args);
+      return Promise.resolve({ success: true });
+    });
+
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade', reqFor({ sellOrderId: 'sell-1' }));
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/retry', {
+      ...reqFor({ recoveryBuyPrice: 100 }), params: { exchange: 'cryptocom', tradeId: 'trade-1' },
+    });
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade-buy', reqFor({ buyOrderId: 'buy-1' }));
+    await invoke(app, 'POST /api/:exchange/regime/reconcile-placement-intent', reqFor({ intentId: 'intent-1', action: 'discard' }));
+
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls.map((args) => args[4]), [60_000, 60_000, 60_000, 60_000]);
+  });
+});
+
 describe('manual-trade write payloads', () => {
   afterEach(() => mock.restoreAll());
 
@@ -960,7 +982,7 @@ describe('placement intent discard respects engine ownership', () => {
       success: true, exchange: 'cryptocom', pair: 'CRO_USD',
       message: 'Discarded the placement intent; placements resume when the engine starts',
     });
-    assert.deepEqual(request.mock.calls[1].arguments, [channel, { intentId: 'intent-1', action: 'discard' }, 'cryptocom', 'CRO_USD']);
+    assert.deepEqual(request.mock.calls[1].arguments, [channel, { intentId: 'intent-1', action: 'discard' }, 'cryptocom', 'CRO_USD', 60_000]);
     assert.deepEqual(intents, []);
 
     const missing = await invoke(app, endpoint, reqFor(discardBody));
