@@ -118,11 +118,12 @@ const createStartupRecovery = ({
         const orderStatus = bodyStatusByOrderId.get(body.tpOrderId);
 
         // A cancel-for-replace whose booking failed before the restart (#670)
-        // persisted the execution it knew about. Book from it rather than
-        // from a CANCELLED status that may omit (or understate) the filled
-        // size — otherwise the branches below would book too little, or clear
-        // the TP and re-place against the unreduced body, losing the sale.
-        const knownExecution = isCancelledStatus(orderStatus) ? knownTpCancelExecution(body, orderStatus) : null;
+        // persisted the execution it knew about. Retry from that evidence when
+        // the order lookup failed or the CANCELLED status omits or understates
+        // the filled size.
+        const knownExecution = orderStatus === null || isCancelledStatus(orderStatus)
+          ? knownTpCancelExecution(body, orderStatus)
+          : null;
         if (knownExecution) {
           getOrderExecutor().markSettled(body.tpOrderId);
           // bookTpCancelExecution contains its own failure (keeps the marker
@@ -772,12 +773,12 @@ const createStartupRecovery = ({
     // was stopped (issue #726 — extendPersistedBody grew the body's
     // assetQty but had no adapter/executor to safely cancel the live TP
     // itself, so it left a marker for this pass to pick up instead).
-    // Every body that still carries a tpOrderId here had its executor
-    // tracking restored just above, so cancel through the executor —
-    // cancelBodyTpForReplace books any tranche sold during the cancel
-    // instead of re-listing it (issue #670).
+    // Cancel through the executor so cancelBodyTpForReplace can book any
+    // tranche sold during the cancel before re-listing (issue #670).
     for (const body of [...savedBodies]) {
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
+      // Defer repricing until reconciliation books the pending execution.
+      if (knownTpCancelExecution(body, null)) continue;
       // A body a gated orphan may be selling keeps its TP: the cancel side
       // is refused up front, since the gate forbids the re-place.
       if (orphanGate.blocks(body.id)) continue;
@@ -887,6 +888,10 @@ const createStartupRecovery = ({
           );
           restoredBodies++;
         } else {
+          // A failed booking still needs this TP identity and reprice flag
+          // so reconcile can retry the sale before replacing the order.
+          if (knownTpCancelExecution(body, null)) continue;
+
           // Body TP no longer on exchange — re-place TP.
           // Same KNOWN LIMITATION as the core-TP branch above: cancelled-
           // with-fills recovery is incomplete. Both the partial case
