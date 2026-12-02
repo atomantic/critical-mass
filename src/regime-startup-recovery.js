@@ -1560,7 +1560,7 @@ const createStartupRecovery = ({
     // Repair historical fill annotations (orphan recovery, size fuzzy-match, -recovered- cycle rewrites)
     repairHistoricalFillAnnotations({
       fillLedger, positionState, config, logger, baseCurrency, priceIncrement: getPriceIncrement(), exchange,
-      celestialHierarchy, calculateDynamicTpPercent, roundPrice, roundAsset, fmtPrice,
+      celestialHierarchy, calculateDynamicTpPercent, roundPrice, roundAsset, fmtPrice, orphanGate,
       mergeSnapshotTpOrderIds: [
         ...pendingMergeTpOrders.keys(),
         ...[...completedMergeTpOrders].map(([orderId]) => orderId),
