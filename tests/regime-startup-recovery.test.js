@@ -428,6 +428,55 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
     assert.ok(cancels.includes('orphan-throw-1'), 'the real orphan is still handled');
   });
 
+  it('persists the placed size for a fully filled cancel before a later startup error', async () => {
+    const body = bodyE();
+    const orphan = ownOrphan({ size: body.assetQty, originalSize: body.assetQty, filledSize: undefined });
+    const saves = [];
+    const { api, positionState } = make({
+      loadLiveState: () => {
+        positionState.celestialBodies = [body];
+        positionState.orphanGate = { orders: {
+          [orphan.orderId]: { matchedBodyIds: [body.id], maxExecuted: 0, filledWithoutSize: true, reason: 'prior fill', since: 1 },
+        } };
+        return true;
+      },
+      saveLiveState: () => saves.push(structuredClone(positionState.orphanGate)),
+      closedTrades: { load: () => { throw new Error('later startup error'); } },
+    }, {
+      adapter: { getOpenOrders: async () => [orphan] },
+      executor: { safeCancelOrder: async () => ({ cancelled: false, filled: true, filledSize: 0 }) },
+    });
+    await assert.rejects(api.restoreAll(), /later startup error/);
+    assert.equal(body.tpOrderId, null);
+    assert.equal(saves.at(-1).orders[orphan.orderId].maxExecuted, body.assetQty);
+  });
+
+  it('persists the first adoption when the second becomes invalid and the sentinel is unchanged', async () => {
+    const first = bodyE();
+    const second = { ...bodyE(), id: 'body-ffffffff', assetQty: 0.02, costBasis: 2 };
+    const sentinel = { orders: {
+      'unknown:1': { matchedBodyIds: [first.id, second.id], maxExecuted: 0, reason: 'earlier failure', since: 1 },
+    } };
+    const saves = [];
+    const orders = [first, second].map((body, index) => ownOrphan({
+      orderId: `adopt-${index}`, size: body.assetQty, originalSize: body.assetQty,
+    }));
+    const { api, positionState } = make({
+      loadLiveState: () => {
+        positionState.celestialBodies = [first, second];
+        positionState.orphanGate = structuredClone(sentinel);
+        return true;
+      },
+      linkBodyBuysToTp: () => { second.assetQty = 0.03; },
+      saveLiveState: () => saves.push(first.tpOrderId),
+      closedTrades: { load: () => { throw new Error('later startup error'); } },
+    }, { adapter: { getOpenOrders: async () => orders } });
+    await assert.rejects(api.restoreAll(), /later startup error/);
+    assert.equal(second.tpOrderId, null);
+    assert.deepEqual(positionState.orphanGate, sentinel);
+    assert.equal(saves.at(-1), orders[0].orderId);
+  });
+
   it('round 6 (M4): a re-run that changes only the gate saves live state', async () => {
     // Startup sees an incomplete listing showing an own orphan: the sentinel
     // is added and a re-run is owed. The re-run's listing no longer shows a

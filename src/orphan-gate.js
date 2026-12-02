@@ -11,9 +11,10 @@
  * blocks nothing; it exists so the orphan's cancel is retried and logged.
  *
  * State, persisted with live state:
- *   positionState.orphanGate = { orders: { [orderId]: {matchedBodyIds, maxExecuted, reason, since} } }
+ *   positionState.orphanGate = { orders: { [orderId]: {matchedBodyIds, maxExecuted, filledWithoutSize?, reason, since} } }
  * Each order keeps its own entry; `maxExecuted` is a high-water mark that
- * never decreases.
+ * never decreases. A filledWithoutSize flag preserves evidence of a fill
+ * when the exchange omits the executed quantity.
  *
  * Release (`recheck`, every reconcile tick). An entry leaves only once its
  * order is terminal AND a complete open-orders listing confirms it is not
@@ -32,14 +33,14 @@
  * that pass began, and is removed when a later pass succeeds.
  */
 
-const { isTerminalStatus, isOrderNotFoundError } = require('./shared-utils');
+const { isTerminalStatus, isFilledStatus, isOrderNotFoundError } = require('./shared-utils');
 
 const ESCALATION_INTERVAL_MS = 60 * 60 * 1000;
 const CANCEL_RETRY_EVERY_RECHECKS = 5;
 const UNKNOWN_PREFIX = 'unknown:';
 
 /**
- * @typedef {{matchedBodyIds: string[], maxExecuted: number, reason: string, since: number}} GateEntry
+ * @typedef {{matchedBodyIds: string[], maxExecuted: number, filledWithoutSize?: boolean, reason: string, since: number}} GateEntry
  */
 
 /**
@@ -86,13 +87,14 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
    * Gate an order, or widen its entry: candidate bodies are unioned and the
    * executed quantity only ever rises.
    * @param {string} orderId
-   * @param {{matchedBodyIds?: string[], executed?: number, reason: string}} details
+   * @param {{matchedBodyIds?: string[], executed?: number, filledWithoutSize?: boolean, reason: string}} details
    */
-  const add = (orderId, { matchedBodyIds = [], executed = 0, reason }) => {
+  const add = (orderId, { matchedBodyIds = [], executed = 0, filledWithoutSize = false, reason }) => {
     const prior = get(orderId);
     const entry = {
       matchedBodyIds: [...new Set([...(prior?.matchedBodyIds || []), ...matchedBodyIds])],
       maxExecuted: Math.max(prior?.maxExecuted || 0, Number(executed) || 0),
+      ...(filledWithoutSize || prior?.filledWithoutSize ? { filledWithoutSize: true } : {}),
       reason: prior?.reason ?? reason,
       since: prior?.since ?? now(),
     };
@@ -193,7 +195,11 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
       try {
         const result = await cancel(orderId);
         const executed = Number(result?.filledSize) || 0;
-        if (executed > (get(orderId)?.maxExecuted || 0)) add(orderId, { executed, reason: 'cancel retry found execution' });
+        const prior = get(orderId);
+        const filledWithoutSize = !!result?.filled && !(executed > 0) && !(prior?.maxExecuted > 0) && !prior?.filledWithoutSize;
+        if (executed > (prior?.maxExecuted || 0) || filledWithoutSize) {
+          add(orderId, { executed, filledWithoutSize, reason: 'cancel retry found execution' });
+        }
         logger.info(
           `🔁 [${exchange}] Retried the cancel of gated orphan ${orderId.slice(0, 8)} on ${productId}: ${result?.cancelled ? 'confirmed' : result?.filled ? 'it filled' : 'not confirmed — retrying later'}${executed > 0 ? ` (${executed} ${baseCurrency} executed)` : ''}`,
           { orderId, cancelled: !!result?.cancelled, filled: !!result?.filled, filledSize: executed }
@@ -209,7 +215,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
       // An order the fund now tracks is that TP's own: never cancel it. With
       // nothing executed before it was tracked, its fills book normally.
       if (isTracked(orderId)) {
-        if (!(entry.maxExecuted > 0)) remove(orderId, 'the fund now tracks it as a TP');
+        if (!(entry.maxExecuted > 0) && !entry.filledWithoutSize) remove(orderId, 'the fund now tracks it as a TP');
         continue;
       }
       let status = null;
@@ -223,14 +229,17 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         absentStreak.set(orderId, streak);
         if (streak >= 2) {
           escalate(orderId,
-            `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is not found on the exchange and not listed open (${streak} consecutive checks) — kept; manual review required (candidate bodies: ${shortIds(entry.matchedBodyIds)})${entry.matchedBodyIds.length > 0 && !(entry.maxExecuted > 0) ? `. Nothing is recorded as executed, so no body correction is needed: once the exchange confirms the order never sold, remove orders["${orderId}"] from position.orphanGate in regime-state.json with the engine stopped (UPGRADE.md, "Orphan Gate: Releasing an Entry by Hand", step 4).` : ''}`,
+            `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is not found on the exchange and not listed open (${streak} consecutive checks) — kept; manual review required (candidate bodies: ${shortIds(entry.matchedBodyIds)})${entry.matchedBodyIds.length > 0 && !(entry.maxExecuted > 0) && !entry.filledWithoutSize ? `. Nothing is recorded as executed, so no body correction is needed: once the exchange confirms the order never sold, remove orders["${orderId}"] from position.orphanGate in regime-state.json with the engine stopped (UPGRADE.md, "Orphan Gate: Releasing an Entry by Hand", step 4).` : ''}`,
             { orderId, absentChecks: streak, matchedBodyIds: entry.matchedBodyIds });
         }
         continue;
       }
       absentStreak.delete(orderId);
       const filledNow = Number(status?.filledSize) || 0;
-      if (filledNow > entry.maxExecuted) add(orderId, { executed: filledNow, reason: entry.reason });
+      const filledWithoutSize = isFilledStatus(status) && !(filledNow > 0) && !(entry.maxExecuted > 0) && !entry.filledWithoutSize;
+      if (filledNow > entry.maxExecuted || filledWithoutSize) {
+        add(orderId, { executed: filledNow, filledWithoutSize, reason: entry.reason });
+      }
       let terminal = !!status && isTerminalStatus(status);
       let open = null;
       if (terminal) {
@@ -238,21 +247,24 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         if (open === true) terminal = false; // a false terminal read: still live
       }
       if (!terminal) await retryCancel(orderId);
-      const maxExecuted = get(orderId)?.maxExecuted || 0;
-      if (entry.matchedBodyIds.length > 0 && maxExecuted > 0) {
+      const current = get(orderId) ?? entry;
+      const { maxExecuted } = current;
+      const executed = maxExecuted > 0 || current.filledWithoutSize || isFilledStatus(status);
+      const execution = maxExecuted > 0 ? `${maxExecuted} ${baseCurrency} executed` : 'a confirmed fill with quantity unavailable';
+      if (current.matchedBodyIds.length > 0 && executed) {
         escalate(orderId,
-          `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} has ${maxExecuted} ${baseCurrency} executed (${status?.status ?? 'unknown'}) that no body booked. It blocks only bodies ${shortIds(entry.matchedBodyIds)} (no TP, TP replacement or merge for them); the rest of the fund trades normally. ${remedy(orderId)}`,
-          { orderId, maxExecuted, status: status?.status, matchedBodyIds: entry.matchedBodyIds });
+          `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} has ${execution} (${status?.status ?? 'unknown'}) that no body booked. It blocks only bodies ${shortIds(current.matchedBodyIds)} (no TP, TP replacement or merge for them); the rest of the fund trades normally. ${remedy(orderId)}`,
+          { orderId, maxExecuted, status: status?.status, matchedBodyIds: current.matchedBodyIds });
         continue;
       }
       if (!terminal || open !== false) continue; // live, or not confirmed absent
-      if (entry.matchedBodyIds.length === 0 && maxExecuted > 0) {
+      if (current.matchedBodyIds.length === 0 && executed) {
         logger.warn(
-          `⚠️ [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is ${status.status} with ${maxExecuted} ${baseCurrency} executed while no body owned it — not booked and attributed to no body; manual review of that sale required`,
+          `⚠️ [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is ${status.status} with ${execution} while no body owned it — not booked and attributed to no body; manual review of that sale required`,
           { orderId, maxExecuted, status: status.status }
         );
       }
-      remove(orderId, `${status.status}${maxExecuted > 0 ? '; sized for no body' : ' with nothing executed'}`);
+      remove(orderId, `${status.status}${executed ? '; sized for no body' : ' with nothing executed'}`);
     }
   };
 
@@ -262,7 +274,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
    * @param {Array<GateEntry & {orderId: string}>} list
    */
   const describeEntries = (list) => list
-    .map(e => `${isUnknown(e.orderId) ? 'unclassified orphans' : e.orderId.slice(0, 8)} (${e.reason}${e.maxExecuted > 0 ? `, ${e.maxExecuted} ${baseCurrency} executed` : ''}${e.matchedBodyIds.length ? `, bodies ${e.matchedBodyIds.map(id => id.slice(-8)).join('/')}` : ', no body'})`)
+    .map(e => `${isUnknown(e.orderId) ? 'unclassified orphans' : e.orderId.slice(0, 8)} (${e.reason}${e.maxExecuted > 0 ? `, ${e.maxExecuted} ${baseCurrency} executed` : e.filledWithoutSize ? ', fill quantity unavailable' : ''}${e.matchedBodyIds.length ? `, bodies ${e.matchedBodyIds.map(id => id.slice(-8)).join('/')}` : ', no body'})`)
     .join('; ');
   const describe = () => describeEntries(entries());
   /** @param {string} bodyId */

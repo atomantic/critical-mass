@@ -336,7 +336,9 @@ describe('a body detached while its TP placement was in flight (review round 1)'
 
       assert.equal(await api.placeBodyTp(b), false);
       assert.equal(b.tpOrderId, null, 'a detached body never owns the order');
-      assert.ok(!calls.some(c => c[0] === 'saveLiveStateGuarded' || c[0] === 'annotateFillsByOrderIds'));
+      assert.ok(!calls.some(c => c[0] === 'annotateFillsByOrderIds'));
+      assert.deepEqual(calls.filter(c => c[0] === 'saveLiveStateGuarded'),
+        outcome.cancelled ? [] : [['saveLiveStateGuarded', 'detached-body-tp-gated']]);
       assert.deepEqual(cancels, [[b.id, 'tp-late']]);
       assert.ok(logs.some(([l, m]) => l === level && m.includes('tp-late'.slice(0, 8))), JSON.stringify(logs));
     });
@@ -345,7 +347,14 @@ describe('a body detached while its TP placement was in flight (review round 1)'
   it('round 5: an unresolved cancel adds a zero-candidate gate entry, so the cancel is retried and the order released automatically', async () => {
     const { createOrphanGate } = require('../src/orphan-gate');
     const gate = {};
-    const { api, positionState, live } = make({ orphanGate: gate });
+    const saves = [];
+    const { api, positionState, live } = make({
+      orphanGate: gate,
+      saveLiveStateGuarded: (reason) => {
+        saves.push([reason, gate.get('tp-late')]);
+        return true;
+      },
+    });
     Object.assign(gate, createOrphanGate({ positionState, logger: noopLogger, exchange: 'coinbase', productId: 'BTC-USDC', baseCurrency: 'BTC' }));
     const b = body('buy-1', 0.4, 100);
     const other = body('buy-2', 0.4, 100);
@@ -356,10 +365,12 @@ describe('a body detached while its TP placement was in flight (review round 1)'
         if (opts.onAccepted) await opts.onAccepted({ orderId: 'tp-late' });
         return { success: true, orderId: 'tp-late' };
       },
-      cancelBodyTpOrder: async () => ({ cancelled: false, filled: false, filledSize: 0 }),
+      cancelBodyTpOrder: async () => ({ cancelled: false, filled: false, filledSize: 0.1 }),
     };
     assert.equal(await api.placeBodyTp(b), false);
     assert.deepEqual(positionState.orphanGate.orders['tp-late'].matchedBodyIds, [], 'sized for no live body');
+    assert.deepEqual(saves, [['detached-body-tp-gated', gate.get('tp-late')]]);
+    assert.equal(saves[0][1].maxExecuted, 0.1);
     assert.equal(gate.blocks(other.id), false, 'it blocks nothing');
   });
 
