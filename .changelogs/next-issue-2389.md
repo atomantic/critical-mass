@@ -1,0 +1,1 @@
+- Removed the gateway password reset control and documented how to recover a forgotten operator password from the gateway host.

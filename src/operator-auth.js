@@ -143,7 +143,7 @@ const makeRecord = async (password) => {
 /**
  * Operator auth starts in a fail-closed bootstrap state. The first password may
  * be enrolled from loopback, or remotely with an out-of-band bootstrap secret.
- * Once enrollment succeeds, that bootstrap secret cannot be reused.
+ * Bootstrap credentials are only accepted while no password is enrolled.
  *
  * @param {Object} [opts]
  * @param {string} [opts.authFile]
@@ -156,7 +156,6 @@ const makeRecord = async (password) => {
  *   present (X-Operator-Bootstrap). It never enables a remote listener.
  * @param {Function} [opts.onPasswordChanged] Called after successful credential persistence
  * @param {Function} [opts.onSessionsRevoked] Called after sign-out bumps the session epoch
- * @param {Function} [opts.onPasswordRemoved]
  * @param {() => number} [opts.now] Clock for the peer attempt window
  * @param {(req: import('express').Request) => boolean} [opts.isTrustedBootstrapRequest]
  */
@@ -168,7 +167,7 @@ const authFileUnreadableError = () => ({
  * @param {string} file
  * @returns {string|null} Why the file is unreadable, or null when it is
  *   missing or holds a recognized record (a password, or the cleared
- *   `state: 'bootstrap'` marker). Anything else present is not "unset".
+ *   marker from earlier releases). Anything else present is invalid.
  */
 const unreadableAuthFileReason = (file) => {
   let content;
@@ -214,7 +213,6 @@ const createOperatorAuth = ({
   localBootstrapSecretFile = '',
   onPasswordChanged = null,
   onSessionsRevoked = null,
-  onPasswordRemoved = null,
   isTrustedBootstrapRequest = isLoopbackRequest,
   now = Date.now,
   trustProxy = process.env.OPERATOR_TRUST_PROXY === 'true',
@@ -274,6 +272,7 @@ const createOperatorAuth = ({
     next();
   };
   let record = null;
+  let legacyMarker = false;
   // A present-but-unreadable auth file must NOT look like "no password set":
   // that would reopen bootstrap enrollment. Fail closed until the operator
   // moves the file aside.
@@ -285,7 +284,8 @@ const createOperatorAuth = ({
       log('ERROR', `🔐 ${authFile} is present but unreadable (${reason}). Operator sign-in and enrollment are refused. Move that file aside (do not delete it if it holds a password you need) and restart to re-enroll.`);
     } else {
       const saved = readJSON(authFile, null);
-      if ((saved?.salt && saved?.hash) || saved?.state === 'bootstrap') record = saved;
+      if (saved?.salt && saved?.hash) record = saved;
+      else legacyMarker = saved?.state === 'bootstrap';
     }
   }
 
@@ -296,22 +296,28 @@ const createOperatorAuth = ({
   const hasPassword = () => Boolean(record?.salt && record?.hash);
   const isBootstrapping = () => !hasPassword() && !authFileUnreadable;
   const isRequired = () => true;
-  const bootstrapSecretHash = bootstrapSecret
-    ? crypto.createHash('sha256').update(bootstrapSecret).digest('hex')
+  // Earlier versions could leave a marker after password removal. A configured
+  // secret or an existing file may already have been disclosed during enrollment.
+  // Leave the marker in place until enrollment replaces it, including across restarts.
+  const legacySecretFile = legacyMarker
+    ? bootstrapSecretFile || localBootstrapSecretFile || path.join(path.dirname(authFile), 'operator-bootstrap-secret')
     : '';
-  const hasRemoteBootstrap = () => Boolean(
-    !authFileUnreadable && bootstrapSecretHash && bootstrapSecretHash !== record?.bootstrapConsumedHash
-  );
-  if (isBootstrapping() && !hasRemoteBootstrap() && !localBootstrapSecretFile) {
+  const remoteSecret = legacyMarker
+    ? (bootstrapSecretFile ? createLocalSecret(legacySecretFile) : '')
+    : bootstrapSecret;
+  const hasRemoteBootstrap = () => Boolean(isBootstrapping() && remoteSecret);
+  const allowsTrustedBootstrap = (req) => !legacyMarker && isTrustedBootstrapRequest(req);
+  if (isBootstrapping() && !hasRemoteBootstrap() && !localBootstrapSecretFile && !legacySecretFile) {
     log('WARN', '🔐 Operator bootstrap is open to loopback requests. A local reverse proxy must send X-Forwarded-For with the real client address; otherwise set OPERATOR_BOOTSTRAP_SECRET.');
   }
 
   // Locality cannot be proven from headers (a bare reverse proxy adds none), so
   // the generated file is the only proof a host operator can give.
+  const localSecretFile = legacySecretFile || localBootstrapSecretFile;
   let localBootstrapSecret = '';
-  if (localBootstrapSecretFile && !hasRemoteBootstrap() && isBootstrapping()) {
-    localBootstrapSecret = loadOrCreateLocalSecret(localBootstrapSecretFile);
-    log('WARN', `🔐 Operator enrollment requires the bootstrap secret in ${localBootstrapSecretFile} (owner-only; enter it in the setup screen).`);
+  if (localSecretFile && !hasRemoteBootstrap() && isBootstrapping()) {
+    localBootstrapSecret = legacyMarker ? createLocalSecret(localSecretFile) : loadOrCreateLocalSecret(localSecretFile);
+    log('WARN', `🔐 Operator enrollment requires the bootstrap secret in ${localSecretFile} (owner-only; enter it in the setup screen).`);
   }
 
   // Sessions are signed with a random per-install key that is independent of the
@@ -351,12 +357,12 @@ const createOperatorAuth = ({
   };
 
   const bootstrapSecretMatches = (req) => {
-    const expected = hasRemoteBootstrap() ? bootstrapSecret : localBootstrapSecret;
+    const expected = hasRemoteBootstrap() ? remoteSecret : localBootstrapSecret;
     return Boolean(expected) && timingSafeEqual(req.get(BOOTSTRAP_HEADER), expected);
   };
 
   const canBootstrap = (req) => (
-    (isTrustedBootstrapRequest(req) && requestOriginMatches(req)) || bootstrapSecretMatches(req)
+    (allowsTrustedBootstrap(req) && requestOriginMatches(req)) || bootstrapSecretMatches(req)
   );
 
   const persist = (next) => {
@@ -426,7 +432,7 @@ const createOperatorAuth = ({
         authenticated: Boolean(auth),
         required: true,
         bootstrapRequired: isBootstrapping(),
-        bootstrapSecretRequired: isBootstrapping() && !isTrustedBootstrapRequest(req),
+        bootstrapSecretRequired: isBootstrapping() && !allowsTrustedBootstrap(req),
         ...(authFileUnreadable && { authFileUnreadable: true }),
       });
     });
@@ -476,47 +482,16 @@ const createOperatorAuth = ({
       persist({
         ...nextRecord,
         sessionEpoch: sessionEpoch() + 1,
-        bootstrapConsumedHash: bootstrapSecretHash || record?.bootstrapConsumedHash || null,
       });
       onPasswordChanged?.();
       localBootstrapSecret = '';
-      for (const file of [bootstrapSecretFile, localBootstrapSecretFile]) {
+      for (const file of new Set([bootstrapSecretFile, localSecretFile])) {
         if (!file) continue;
-        try { fs.unlinkSync(file); } catch { /* already consumed in the auth record */ }
+        try { fs.unlinkSync(file); } catch { /* a password is already enrolled */ }
       }
       setSessionCookie(req, res);
       log('INFO', '🔐 Operator password set — gateway sign-in is now required');
       res.json({ authenticated: true, required: true, bootstrapRequired: false });
-    });
-
-    app.delete('/api/auth/password', validatePasswords, limitAttempts, async (req, res) => {
-      if (authFileUnreadable) return res.status(503).json(authFileUnreadableError());
-      if (!hasPassword()) {
-        return res.json({ authenticated: false, required: true, bootstrapRequired: true });
-      }
-      const previousRecord = record;
-      if ((await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved))?.source === 'session' && !requestOriginMatches(req)) {
-        return res.status(403).json({ error: 'Request origin is not authorized' });
-      }
-      const currentPassword = submittedSecret(req.body);
-      if (!await passwordMatches(currentPassword)) {
-        return res.status(401).json({ error: 'Current password is required to reset it' });
-      }
-      refundAttempt(req);
-      if (record !== previousRecord) throw authError(409, 'Operator password changed; retry with current credentials');
-      const nextLocalSecret = localBootstrapSecretFile && !hasRemoteBootstrap()
-        ? createLocalSecret(localBootstrapSecretFile)
-        : '';
-      persist({
-        state: 'bootstrap',
-        bootstrapConsumedHash: record.bootstrapConsumedHash || null,
-        updatedAt: new Date().toISOString(),
-      });
-      localBootstrapSecret = nextLocalSecret;
-      onPasswordRemoved?.();
-      res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: 'strict', path: '/' });
-      log('INFO', '🔐 Operator password cleared — local bootstrap is required');
-      res.json({ authenticated: false, required: true, bootstrapRequired: true });
     });
 
     app.delete('/api/auth/session', async (req, res) => {
