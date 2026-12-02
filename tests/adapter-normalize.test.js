@@ -2,11 +2,12 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 
 it('rejects below-minimum limit orders locally and returns the caller client order ID', async (t) => {
   t.mock.method(global, 'fetch', async () => assert.fail('a local rejection must not send an exchange request'));
-  const adapters = [createCoinbaseAdapter(), createGeminiAdapter()];
+  const adapters = [createCoinbaseAdapter(), createGeminiAdapter(), createCryptocomAdapter()];
 
   for (const adapter of adapters) {
     await t.test(adapter.name, async () => {

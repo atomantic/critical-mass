@@ -515,7 +515,7 @@ const createCryptocomAdapter = (keysPath = null) => {
       return {
         orderId: '',
         status: ORDER_STATUS.REJECTED,
-        clientOrderId: '',
+        clientOrderId,
         success: false,
         errorMessage: prepared.rejected,
         baseSize: roundedAmount,
