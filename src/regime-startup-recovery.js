@@ -1117,16 +1117,19 @@ const createStartupRecovery = ({
       );
       return;
     }
-    const executed = Math.max(Number(result.filledSize) || 0, Number(order.filledSize) || 0, orphanGate.get(order.orderId)?.maxExecuted || 0);
-    if (executed > 0 || outcome === 'filled') {
-      const candidates = new Set([...(orphanGate.get(order.orderId)?.matchedBodyIds || []), ...matchedBodyIds]);
+    const known = orphanGate.get(order.orderId);
+    const measured = Math.max(Number(result.filledSize) || 0, Number(order.filledSize) || 0, known?.maxExecuted || 0);
+    const executed = measured || (outcome === 'filled' ? placedSizeOf(order) : 0);
+    if (executed > 0 || outcome === 'filled' || known?.filledWithoutSize) {
+      const execution = executed > 0 ? `${executed} ${baseCurrency}` : 'an unknown quantity';
+      const candidates = new Set([...(known?.matchedBodyIds || []), ...matchedBodyIds]);
       if (candidates.size > 0) {
         orphanGate.add(order.orderId, { matchedBodyIds, executed, reason: priceMismatch ? 'executed at a price that is not its body\'s planned TP' : 'executed while no body owned it' });
       } else {
-        orphanGate.remove(order.orderId, `cancel confirmed; its ${executed} ${baseCurrency} sale was sized for no body`);
+        orphanGate.remove(order.orderId, `cancel confirmed; its ${execution} sale was sized for no body`);
       }
       logger.warn(
-        `⚠️ [${exchange}] Orphaned engine order ${id8} on ${productId} ${outcome === 'filled' ? 'filled before its cancel took' : `${partial ? 'remainder ' : ''}cancelled`} — ${executed} ${baseCurrency} executed while no body owned it (not booked); manual review required`,
+        `⚠️ [${exchange}] Orphaned engine order ${id8} on ${productId} ${outcome === 'filled' ? 'filled before its cancel took' : `${partial ? 'remainder ' : ''}cancelled`} — ${execution} executed while no body owned it (not booked); manual review required`,
         { ...context, outcome, executedSize: executed, matchedBodyIds }
       );
       return;
@@ -1214,7 +1217,9 @@ const createStartupRecovery = ({
    */
   const rectifyUntrackedExchangeSells = async (exchangeOpenOrders) => {
     rectifyRetry = null;
+    const gateBefore = JSON.stringify(orphanGate.entries());
     if (!(await runRectificationPass(exchangeOpenOrders))) scheduleRetry(0);
+    if (JSON.stringify(orphanGate.entries()) !== gateBefore) saveLiveState();
   };
 
   /**
@@ -1287,7 +1292,9 @@ const createStartupRecovery = ({
     // order that intent names, and a body another gated order may be selling
     // is not free either: nothing is adopted onto them.
     const reservedBodyIds = new Set(intents.map(i => i.bodyId).filter(Boolean));
-    const isAdoptionBlocked = (body, order) => reservedBodyIds.has(body.id) || orphanGate.isCandidate(body.id, order.orderId);
+    const isAdoptionBlocked = (body, order) => reservedBodyIds.has(body.id)
+      || orphanGate.get(order.orderId)?.filledWithoutSize
+      || orphanGate.isCandidate(body.id, order.orderId);
 
     // Gated orders that are no longer open: re-check them now (an order still
     // open is re-planned below like any other orphan).
@@ -1337,30 +1344,37 @@ const createStartupRecovery = ({
       await containOrphanAction(entry.order, entry.matchedBodies, () => cancelOrphanEngineOrder(entry));
     }
     let adopted = 0;
-    for (const { body, order } of plan.adopt) {
-      // A reconcile-tick re-run awaits the exchange between planning and
-      // here: re-check that the plan still holds, or fail the pass (it is
-      // re-run) rather than adopt onto a body that changed.
-      if (isRectificationUnsafe() || !(positionState.celestialBodies || []).includes(body) || body.tpOrderId
-        || !sameQuantity(adoptableTpSellQtyAt(body, order.price) ?? NaN, placedSizeOf(order))) {
-        throw new Error(`body ${body.id.slice(-8)} changed before orphan ${order.orderId.slice(0, 8)} could be adopted`);
+    try {
+      for (const { body, order } of plan.adopt) {
+        // A reconcile-tick re-run awaits the exchange between planning and
+        // here: re-check that the plan still holds, or fail the pass (it is
+        // re-run) rather than adopt onto a body that changed.
+        if (isRectificationUnsafe() || !(positionState.celestialBodies || []).includes(body) || body.tpOrderId
+          || !sameQuantity(adoptableTpSellQtyAt(body, order.price) ?? NaN, placedSizeOf(order))) {
+          throw new Error(`body ${body.id.slice(-8)} changed before orphan ${order.orderId.slice(0, 8)} could be adopted`);
+        }
+        if (isAdoptionBlocked(body, order)) {
+          // Left live and unowned: it is gated too.
+          orphanGate.add(order.orderId, { matchedBodyIds: [body.id], executed: order.filledSize, reason: 'adoption blocked by another gated orphan' });
+          logger.warn(
+            `⚠️ [${exchange}] Not adopting orphaned engine TP ${order.orderId.slice(0, 8)} for body ${body.id.slice(-8)}: another orphan sized for that body may still be live — leaving the order for the next startup`,
+            { orderId: order.orderId, clientOrderId: order.clientOrderId, bodyId: body.id }
+          );
+          continue;
+        }
+        await containOrphanAction(order, [body], () => {
+          try {
+            adoptOrphanBodyTp(body, order);
+          } finally {
+            // Ownership is assigned before restoring tracking and buy links.
+            if (body.tpOrderId === order.orderId) adopted++;
+          }
+          orphanGate.remove(order.orderId, `adopted by body ${body.id.slice(-8)}`);
+        });
       }
-      if (isAdoptionBlocked(body, order)) {
-        // Left live and unowned: it is gated too.
-        orphanGate.add(order.orderId, { matchedBodyIds: [body.id], executed: order.filledSize, reason: 'adoption blocked by another gated orphan' });
-        logger.warn(
-          `⚠️ [${exchange}] Not adopting orphaned engine TP ${order.orderId.slice(0, 8)} for body ${body.id.slice(-8)}: another orphan sized for that body may still be live — leaving the order for the next startup`,
-          { orderId: order.orderId, clientOrderId: order.clientOrderId, bodyId: body.id }
-        );
-        continue;
-      }
-      await containOrphanAction(order, [body], () => {
-        adoptOrphanBodyTp(body, order);
-        orphanGate.remove(order.orderId, `adopted by body ${body.id.slice(-8)}`);
-        adopted++;
-      });
+    } finally {
+      if (adopted > 0) saveLiveState();
     }
-    if (adopted > 0) saveLiveState();
   };
 
   const placeMissingBodyTakeProfits = async () => {
