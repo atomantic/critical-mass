@@ -7,6 +7,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+const fundPaths = require('../src/fund-paths');
+const { loadPlacementIntents } = require('../src/placement-intent-storage');
+const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
 
 // ---------------------------------------------------------------------------
 // #226 — reconcile an ambiguous 'unknown' order-POST outcome by client_order_id
@@ -98,6 +101,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
     assert.equal(found.filledSize, 0.01);
     assert.equal(found.filledValue, 500);
     assert.equal(found.averageFilledPrice, 50000);
+    assert.equal(found.clientOrderId, 'coid-123');
     assert.equal(calls.length, 1);
   });
 
@@ -131,6 +135,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
       orderId: 'older-open', productId: 'BTC-USDC', side: 'BUY', status: 'OPEN',
       filledSize: 0.001, filledValue: 50, averageFilledPrice: 50000,
       completionPercentage: 10, totalFees: 0.25, createdTime: '2026-10-20T00:00:00Z',
+      clientOrderId: 'target',
     });
     assert.equal(calls.length, 2, 'a match stops scanning immediately');
   });
@@ -201,6 +206,74 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
     assert.equal(found, null);
     assert.equal(called, false);
   });
+});
+
+describe('Coinbase client order lookup evidence (issue #2317)', () => {
+  const exchange = 'coinbase';
+  const pair = 'BTC-USDC';
+  const terminalOrder = { order_id: 'placed-order', product_id: pair, side: 'BUY', status: 'CANCELLED' };
+
+  const setUpPlacement = (t, order) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'coinbase-lookup-intent-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    t.mock.method(fundPaths, 'getExchangeDataDir', () => path.join(root, exchange));
+    const adapter = createCoinbaseAdapter(keysPath, { sleep: async () => {} });
+    let clientOrderId;
+    const { calls } = installFetchMock((url, options) => {
+      if (options.method === 'POST') {
+        assert.equal(url.pathname, '/api/v3/brokerage/orders');
+        clientOrderId = JSON.parse(options.body).client_order_id;
+        throw networkError();
+      }
+      assert.equal(url.pathname, '/api/v3/brokerage/orders/historical/batch');
+      return { has_next: false, orders: [{ ...order, client_order_id: clientOrderId }] };
+    });
+    const place = () => placeWithUnknownReconcile(adapter, pair, () => adapter.placeMarketBuy(pair, 100), {
+      retryDelaysMs: [],
+      intent: { exchange, pair, action: 'entry_bid', side: 'buy', price: 100, size: 1 },
+    });
+    return { place, calls };
+  };
+
+  for (const [label, fields, diagnostic] of [
+    ['missing order ID', { order_id: undefined, status: 'OPEN', filled_size: '0' }, 'order_id'],
+    ['blank order ID', { order_id: ' ', status: 'OPEN', filled_size: '0' }, 'order_id'],
+    ['missing fill size', {}, 'filled_size'],
+    ['null fill size', { filled_size: null }, 'filled_size'],
+    ['empty fill size', { filled_size: '' }, 'filled_size'],
+    ['boolean fill size', { filled_size: false }, 'filled_size'],
+    ['non-finite fill number', { filled_size: Infinity }, 'filled_size'],
+    ['non-finite fill string', { filled_size: '1e309' }, 'filled_size'],
+    ['negative fill number', { filled_size: -0.01 }, 'filled_size'],
+    ['negative fill string', { filled_size: '-0.01' }, 'filled_size'],
+    ['partially numeric fill size', { filled_size: '0.01oops' }, 'filled_size'],
+    ['underflowing positive fill size', { filled_size: '1e-324' }, 'filled_size'],
+    ['mismatched product', { product_id: 'ETH-USDC', filled_size: '0' }, 'product_id'],
+  ]) {
+    it(`keeps a placement pending after a match with ${label}`, async (t) => {
+      const { place, calls } = setUpPlacement(t, { ...terminalOrder, ...fields });
+      const result = await place();
+      assert.equal(result.success, false);
+      assert.equal(result.pending, true);
+      assert.match(result.errorMessage, new RegExp(`lookup inconclusive:.*${diagnostic}`));
+      const [intent] = loadPlacementIntents(exchange, pair);
+      assert.equal(intent.status, 'unresolved');
+      assert.ok(intent.clientOrderId);
+      assert.equal((await place()).pending, true);
+      assert.equal(calls.length, 2, 'the retained intent blocks a second dispatch');
+    });
+  }
+
+  for (const filledSize of [0, '0', '0e-8']) {
+    it(`resolves a cancelled placement with explicit fill size ${JSON.stringify(filledSize)}`, async (t) => {
+      const { place, calls } = setUpPlacement(t, { ...terminalOrder, filled_size: filledSize });
+      const result = await place();
+      assert.equal(result.success, false);
+      assert.equal(result.pending, undefined);
+      assert.deepEqual(loadPlacementIntents(exchange, pair), []);
+      assert.equal(calls.length, 2);
+    });
+  }
 });
 
 describe('coinbase fill-drift reconciliation (issue #609)', () => {
