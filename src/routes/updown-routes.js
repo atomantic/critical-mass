@@ -11,12 +11,12 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { createContextLogger } = require('../logger');
-const { UPDOWN_DATA_DIR } = require('../paths');
 const { parseAllowedOrigins } = require('../ai-security');
 const { parsePaging, pagedEnvelope } = require('./route-utils');
 const { createTradeLog } = require('../updown/trade-log');
 const { readLastArchive } = require('../updown/source-switch');
-const { recordSource } = require('../updown/scorecard');
+const { recordSource, SCORECARD_DIR } = require('../updown/scorecard');
+const { parseJsonlRecords } = require('../updown/scorecard-maintenance');
 const { validateConfigUpdate } = require('../config-validation');
 const { UPDOWN_CONFIG_SCHEMA } = require('../config-validator');
 const { stripImageMetadata } = require('../updown/image-metadata');
@@ -264,7 +264,6 @@ module.exports = (app, deps) => {
   });
 
   // --- Scorecard Analysis (historical) ---
-  const SCORECARD_DIR = path.join(UPDOWN_DATA_DIR, 'scorecard');
 
   // The admin page re-polls this endpoint every minute and a day's journal is
   // ~3MB, so reads are async and the newest days are cached by (size, mtime):
@@ -278,28 +277,13 @@ module.exports = (app, deps) => {
   const dayRecordCache = new Map(); // file (YYYY-MM-DD.jsonl) -> { sig, records }
   let lastAnalysis = null; // { key: file signature, result } for the most recent request
 
-  const parseJSONL = (content) => {
-    const records = [];
-    for (const line of content.split('\n')) {
-      if (!line.trim()) continue;
-      // The journal is written via fire-and-forget appendFile, so a crash
-      // mid-append can leave a torn line. Skip unparseable lines (mirrors
-      // scorecard.js loadHistory) instead of 500-ing the whole endpoint
-      // permanently (issue #108).
-      let rec;
-      try { rec = JSON.parse(line); } catch { continue; }
-      records.push(rec);
-    }
-    return records;
-  };
-
   const readDayRecords = async (file) => {
     const filePath = path.join(SCORECARD_DIR, file);
     const { size, mtimeMs } = await fs.promises.stat(filePath);
     const sig = `${size}:${mtimeMs}`;
     const cached = dayRecordCache.get(file);
     if (cached && cached.sig === sig) return { sig, records: cached.records };
-    const records = parseJSONL(await fs.promises.readFile(filePath, 'utf-8'));
+    const records = parseJsonlRecords(await fs.promises.readFile(filePath, 'utf-8'));
     dayRecordCache.set(file, { sig, records });
     // Evict the oldest journal date (file names sort chronologically) rather than
     // the least recently used: a 30-day request reads oldest-first, so LRU would
