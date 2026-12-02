@@ -91,6 +91,14 @@ describe('live minutes', () => {
     assert.deepEqual(candles.getLastPrice(), { value: 202, at: due(M10) }, 'latest index value and its arrival time');
   });
 
+  it('only finite samples update the latest price, even for a settled minute', async () => {
+    await ready();
+    pushIndex({ value: 500, timestamp: M10 });
+    pushIndex({ value: Number.NaN, timestamp: M11 });
+    pushIndex({ value: 600, timestamp: Infinity });
+    assert.deepEqual(candles.getLastPrice(), { value: 500, at: due(M10) });
+  });
+
   it('a quiet minute is held until the stall watchdog has run, then covered uses trade volume', async () => {
     await ready();
     minute(M11, 40);
