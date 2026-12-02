@@ -296,5 +296,9 @@ function runOwned(options = {}) {
 module.exports = { runOwned, defaultChildArgs, parseSelection, ROOT_PREFIX };
 
 if (require.main === module) {
-  runOwned({ extraArgs: process.argv.slice(2) }).then((code) => process.exit(code));
+  if (require('./check-install').checkInstall(REPO_ROOT)) {
+    runOwned({ extraArgs: process.argv.slice(2) }).then((code) => process.exit(code));
+  } else {
+    process.exitCode = 1;
+  }
 }
