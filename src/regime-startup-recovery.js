@@ -26,7 +26,7 @@ const { resolveFundDataDir } = require('./fund-paths');
 const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = require('./persisted-payload-validation');
 const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
-const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, floorToIncrement } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
 const { buildPartialFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('./orphan-sell-rectifier');
@@ -118,11 +118,12 @@ const createStartupRecovery = ({
         const orderStatus = bodyStatusByOrderId.get(body.tpOrderId);
 
         // A cancel-for-replace whose booking failed before the restart (#670)
-        // persisted the execution it knew about. Book from it rather than
-        // from a CANCELLED status that may omit (or understate) the filled
-        // size — otherwise the branches below would book too little, or clear
-        // the TP and re-place against the unreduced body, losing the sale.
-        const knownExecution = isCancelledStatus(orderStatus) ? knownTpCancelExecution(body, orderStatus) : null;
+        // persisted the execution it knew about. Retry from that evidence when
+        // the order lookup failed or the CANCELLED status omits or understates
+        // the filled size.
+        const knownExecution = orderStatus === null || isCancelledStatus(orderStatus)
+          ? knownTpCancelExecution(body, orderStatus)
+          : null;
         if (knownExecution) {
           getOrderExecutor().markSettled(body.tpOrderId);
           // bookTpCancelExecution contains its own failure (keeps the marker
@@ -159,10 +160,9 @@ const createStartupRecovery = ({
           continue;
         }
 
-        // Cancelled-without-partials: clear the stale tpOrderId so the engine
-        // places a fresh TP on first tick. Without this, body.tpOrderId points
-        // at a dead order and placeBodyTp would skip (it gates on !tpOrderId).
+        // A truncated listing cannot corroborate an empty cancellation.
         if (isCancelledStatus(orderStatus)) {
+          if (openOrders.incomplete) continue;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
             { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
@@ -688,7 +688,7 @@ const createStartupRecovery = ({
   };
 
   /** Restore saved legacy TP ownership without replacing uncertain exchange orders. */
-  const restoreStartupLegacyTakeProfit = async () => {
+  const restoreStartupLegacyTakeProfit = async (getOpenOrders) => {
     // Restore TP order tracking if we have an active TP order ID - but validate it exists first.
     // EXPIRED is a terminal cancellation per order-manager.js:49 — without
     // excluding it here, an EXPIRED order would be restored as an open TP
@@ -701,13 +701,13 @@ const createStartupRecovery = ({
       try {
         tpOrderStatus = await getAdapter().getOrder(positionState.activeTpOrderId);
       } catch (err) {
-        // Same rule as the body-TP restore below: only definitive not-found
-        // clears tracking; transient failures must not orphan a live order.
+        // Ordinary lookup failures leave tracking in place.
         tpLookupFailed = !isOrderNotFoundError(err);
       }
       const tpOrderExists = tpLookupFailed || (tpOrderStatus && !isCancelledStatus(tpOrderStatus));
+      const confirmedAbsent = !tpOrderExists && isOrderConfirmedAbsent(await getOpenOrders(), positionState.activeTpOrderId);
 
-      if (tpOrderExists) {
+      if (!confirmedAbsent) {
         // Check if a celestial body owns this TP — restore as body_tp if so
         const bodyOwner = (positionState.celestialBodies || []).find(b => b.tpOrderId === positionState.activeTpOrderId);
         if (bodyOwner) {
@@ -772,12 +772,12 @@ const createStartupRecovery = ({
     // was stopped (issue #726 — extendPersistedBody grew the body's
     // assetQty but had no adapter/executor to safely cancel the live TP
     // itself, so it left a marker for this pass to pick up instead).
-    // Every body that still carries a tpOrderId here had its executor
-    // tracking restored just above, so cancel through the executor —
-    // cancelBodyTpForReplace books any tranche sold during the cancel
-    // instead of re-listing it (issue #670).
+    // Cancel through the executor so cancelBodyTpForReplace can book any
+    // tranche sold during the cancel before re-listing (issue #670).
     for (const body of [...savedBodies]) {
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
+      // Defer repricing until reconciliation books the pending execution.
+      if (knownTpCancelExecution(body, null)) continue;
       // A body a gated orphan may be selling keeps its TP: the cancel side
       // is refused up front, since the gate forbids the re-place.
       if (orphanGate.blocks(body.id)) continue;
@@ -823,12 +823,13 @@ const createStartupRecovery = ({
   };
 
   /** Restore body TP tracking and repair saved body metadata before repricing. */
-  const restoreStartupBodyTakeProfits = async () => {
+  const restoreStartupBodyTakeProfits = async (getOpenOrders) => {
     // Restore celestial body TP order tracking from saved state
     const savedBodies = positionState.celestialBodies || [];
     if (savedBodies.length > 0) {
       let restoredBodies = 0;
       let expiredBodies = 0;
+      const uncertainBodyIds = new Set();
 
       // Backfill buyOrders for bodies that predate the tracking field
       for (const body of savedBodies) {
@@ -862,10 +863,7 @@ const createStartupRecovery = ({
         try {
           bodyStatus = await getAdapter().getOrder(body.tpOrderId);
         } catch (err) {
-          // Only a definitive not-found means the order is gone. Network/
-          // API failures keep the saved tpOrderId and restore tracking from
-          // saved state below; the interval reconciler re-checks once
-          // connectivity returns (see isOrderNotFoundError).
+          // Ordinary lookup failures leave tracking in place.
           bodyLookupFailed = !isOrderNotFoundError(err);
         }
         // Mirror the core-TP exists check: EXPIRED is terminal cancellation.
@@ -876,7 +874,9 @@ const createStartupRecovery = ({
           continue;
         }
 
-        if (bodyExists) {
+        const confirmedAbsent = !bodyExists && isOrderConfirmedAbsent(await getOpenOrders(), body.tpOrderId);
+        if (!confirmedAbsent) {
+          if (!bodyExists) uncertainBodyIds.add(body.id);
           const bodyPlacedAt = bodyStatus?.createdTime ? new Date(bodyStatus.createdTime).getTime() : Date.now();
           getOrderExecutor().restoreBodyTpOrder(
             body.id,
@@ -887,6 +887,10 @@ const createStartupRecovery = ({
           );
           restoredBodies++;
         } else {
+          // A failed booking still needs this TP identity and reprice flag
+          // so reconcile can retry the sale before replacing the order.
+          if (knownTpCancelExecution(body, null)) continue;
+
           // Body TP no longer on exchange — re-place TP.
           // Same KNOWN LIMITATION as the core-TP branch above: cancelled-
           // with-fills recovery is incomplete. Both the partial case
@@ -915,7 +919,7 @@ const createStartupRecovery = ({
       if (restoredBodies > 0) logger.info(`🌌 [${exchange}] Restored ${restoredBodies} celestial body TP orders`);
       if (expiredBodies > 0) logger.warn(`⚠️ [${exchange}] ${expiredBodies} body TP orders need re-placement`);
 
-      await repriceStartupBodyTakeProfits(savedBodies);
+      await repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
     }
   };
 
@@ -1520,14 +1524,19 @@ const createStartupRecovery = ({
       logger.info(`📝 [${exchange}] Position exists but no TP order, will place after metrics update`);
     }
 
-    await restoreStartupLegacyTakeProfit();
+    // Share the open book across the restore pass when a saved TP looks terminal.
+    let startupTpOpenOrders;
+    const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
+      'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
+    );
+    await restoreStartupLegacyTakeProfit(getStartupTpOpenOrders);
 
     // Cancel stale orders flagged for cleanup (e.g. partially-filled TPs from prior crashes)
     if (positionState._cancelOnStartup?.length > 0) {
       await cancelStaleStartupOrders();
     }
 
-    await restoreStartupBodyTakeProfits();
+    await restoreStartupBodyTakeProfits(getStartupTpOpenOrders);
 
     // Rectify sell orders on the exchange that we lost track of: adopt or
     // cancel this fund's own, leave everyone else's alone.

@@ -32,6 +32,7 @@ permissions:
 jobs:
   docker-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       IMAGE: critical-mass-pr-check:ci
     steps:

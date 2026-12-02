@@ -498,7 +498,7 @@ const isOrderNotFoundError = (err) =>
  * True when an exchange rejection text means a post-only order was refused
  * because it would have crossed the book (price moved). Case-insensitive and
  * adapter-agnostic: Coinbase `POST_ONLY_REJ`/`INVALID_LIMIT_PRICE_POST_ONLY`,
- * Gemini "would cross"/"post only", Crypto.com "price is too aggressive".
+ * Gemini `MakerOrCancelWouldTake`, Crypto.com "price is too aggressive".
  * Single matcher for the TP taker retry, the entry/buy retry and the DCA sell
  * retry so the call sites cannot drift apart.
  *
@@ -510,6 +510,8 @@ const isPostOnlyRejection = (errorOrMessage) => {
   const msg = String(raw || '').toLowerCase();
   return msg.includes('post_only') ||
          msg.includes('post only') ||
+         msg.includes('maker-or-cancel') ||
+         msg.includes('makerorcancel') ||
          msg.includes('would cross') ||
          msg.includes('would immediately match') ||
          msg.includes('price is too aggressive');
@@ -532,6 +534,15 @@ const isPostOnlyRejection = (errorOrMessage) => {
  */
 const isOrderStillOpen = (openOrders, orderId) =>
   Array.isArray(openOrders) && openOrders.some(o => o && o.orderId === orderId);
+
+/**
+ * Only a complete open-orders listing can establish that an order is absent.
+ * @param {(Array<{orderId?: string}> & {incomplete?: boolean})|null|undefined} openOrders
+ * @param {string} orderId
+ * @returns {boolean}
+ */
+const isOrderConfirmedAbsent = (openOrders, orderId) =>
+  Array.isArray(openOrders) && !openOrders.incomplete && !isOrderStillOpen(openOrders, orderId);
 
 /**
  * Read a request/payload flag that must be a literal boolean when present,
@@ -614,6 +625,7 @@ module.exports = {
   isOrderNotFoundError,
   isPostOnlyRejection,
   isOrderStillOpen,
+  isOrderConfirmedAbsent,
   readJSON,
   writeJSON,
   parseTSV,

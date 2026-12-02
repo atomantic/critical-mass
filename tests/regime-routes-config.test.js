@@ -112,6 +112,24 @@ describe('PUT/GET /api/:exchange/regime/config dryRun round-trip', () => {
     assert.equal(getRes.body.config.dryRun, false, 'GET must reflect the toggled dryRun after a refresh');
   });
 
+  it('rejects non-object updates before writing config or contacting IPC', async () => {
+    setupFsMocks(BASE_CONFIG);
+    const write = mock.method(fs, 'writeFileSync', () => assert.fail('invalid update wrote config'));
+    const rename = mock.method(fs, 'renameSync', () => assert.fail('invalid update replaced config'));
+    const request = mock.fn(async () => ({ success: true }));
+    const app = createFakeApp();
+    registerRegimeRoutes(app, { exchangeIPCMap: { cryptocom: { request } } });
+
+    for (const body of [null, [], 'bad', 123]) {
+      const res = await invoke(app, 'PUT /api/:exchange/regime/config', reqFor(body));
+      assert.equal(res.statusCode, 400);
+      assert.deepEqual(res.body, { success: false, errors: ['config update must be an object'] });
+    }
+    assert.equal(write.mock.callCount(), 0);
+    assert.equal(rename.mock.callCount(), 0);
+    assert.equal(request.mock.callCount(), 0);
+  });
+
   it('rejects a non-boolean dryRun so it can never flip the fund to live trading', async () => {
     const app = setup();
 

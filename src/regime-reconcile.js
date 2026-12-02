@@ -28,7 +28,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
-const { isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderStillOpen } = require('./shared-utils');
+const { isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { buildPartialFillData } = require('./regime-pure-helpers');
 
 /**
@@ -285,52 +285,57 @@ const createReconcileLoop = ({
     });
   };
 
+  // Historical order reads can briefly report a live TP as cancelled or missing.
+  const confirmTpAbsent = async (orderId, status) => {
+    const openOrders = await lookupOrNull('getOpenOrders', productId, getAdapter().getOpenOrders(productId));
+    if (isOrderConfirmedAbsent(openOrders, orderId)) return true;
+    logger.warn(
+      `⚠️ [${exchange}] TP ${orderId} reported ${status}, but the open-order listing did not confirm absence — retaining tracking`,
+      { orderId, status }
+    );
+    return false;
+  };
+
   /**
    * Reconcile step: detect a fill/not-found on the legacy single TP order the
    * WebSocket may have missed. Returns the dispatched chain, or null.
    */
   const reconcileLegacyTp = () => {
-    // Check for TP order fill that WebSocket might have missed
-    if (isDryRun || !positionState.activeTpOrderId) return null;
-    return getAdapter().getOrder(positionState.activeTpOrderId)
+    const orderId = positionState.activeTpOrderId;
+    if (isDryRun || !orderId) return null;
+    return getAdapter().getOrder(orderId)
       .then(async (orderStatus) => {
-        // Coinbase can flip completionPercentage to 100 a tick before status
-        // flips to FILLED — match the rest of the codebase's fill detection so
-        // the reconcile backstop acts during that window (issue #155).
-        if (isFilledStatus(orderStatus)) {
-          logger.info(
-            `✅ [${exchange}] Reconcile detected TP order ${positionState.activeTpOrderId} filled (WebSocket missed)`,
-            { orderId: positionState.activeTpOrderId, orderType: 'take_profit', status: orderStatus.status }
-          );
-          // Build fill data in the format handleOrderFill expects
-          const fillData = {
-            orderId: positionState.activeTpOrderId,
-            side: 'sell',
-            status: 'FILLED',
-            filledSize: parseFloat(orderStatus.filledSize || 0),
-            filledValue: parseFloat(orderStatus.filledValue || 0),
-            averageFilledPrice: parseFloat(orderStatus.averageFilledPrice || 0),
-          };
-          getOrderExecutor().markSettled(positionState.activeTpOrderId);
-          await handleOrderFill(fillData);
-        }
+        // Coinbase can report completion=100 before status flips to FILLED (#155).
+        if (positionState.activeTpOrderId !== orderId || !isFilledStatus(orderStatus)) return;
+        logger.info(
+          `✅ [${exchange}] Reconcile detected TP order ${orderId} filled (WebSocket missed)`,
+          { orderId, orderType: 'take_profit', status: orderStatus.status }
+        );
+        getOrderExecutor().markSettled(orderId);
+        await handleOrderFill({
+          orderId,
+          side: 'sell',
+          status: 'FILLED',
+          filledSize: parseFloat(orderStatus.filledSize || 0),
+          filledValue: parseFloat(orderStatus.filledValue || 0),
+          averageFilledPrice: parseFloat(orderStatus.averageFilledPrice || 0),
+        });
+      }, async (err) => {
+        if (!isOrderNotFoundError(err)) throw err;
+        if (positionState.activeTpOrderId !== orderId) return;
+        if (!await confirmTpAbsent(orderId, 'not found') || positionState.activeTpOrderId !== orderId) return;
+        logger.warn(
+          `⚠️ [${exchange}] TP order ${orderId} is absent from the open-order listing — clearing`,
+          { orderId, orderType: 'take_profit', error: err.message }
+        );
+        positionState.activeTpOrderId = null;
+        getOrderExecutor().handleOrderCancel(orderId);
       })
       .catch(err => {
-        // Order not found might mean it was cancelled or doesn't exist
-        if (isOrderNotFoundError(err)) {
-          logger.warn(
-            `⚠️ [${exchange}] TP order ${positionState.activeTpOrderId} not found on exchange, clearing`,
-            { orderId: positionState.activeTpOrderId, orderType: 'take_profit', error: err.message }
-          );
-          const cancelledTpId = positionState.activeTpOrderId;
-          positionState.activeTpOrderId = null;
-          getOrderExecutor().handleOrderCancel(cancelledTpId);
-        } else {
-          logger.error(
-            `❌ [${exchange}] TP order check failed: ${err.message}`,
-            { orderId: positionState.activeTpOrderId, orderType: 'take_profit', error: err.message }
-          );
-        }
+        logger.error(
+          `❌ [${exchange}] TP order check failed: ${err.message}`,
+          { orderId, orderType: 'take_profit', error: err.message }
+        );
       });
   };
 
@@ -342,9 +347,11 @@ const createReconcileLoop = ({
     // Check celestial body TP orders for fills/cancellations that WebSocket might have missed
     const chains = [];
     for (const body of [...(positionState.celestialBodies || [])]) {
-      if (!body.tpOrderId) continue;
-      chains.push(getAdapter().getOrder(body.tpOrderId)
+      const orderId = body.tpOrderId;
+      if (!orderId) continue;
+      chains.push(getAdapter().getOrder(orderId)
         .then(async (bodyStatus) => {
+          if (body.tpOrderId !== orderId) return;
           if (isFilledStatus(bodyStatus)) {
             const tierCfg = celestialHierarchy.getTierConfig(body.tier);
             logger.info(
@@ -385,38 +392,18 @@ const createReconcileLoop = ({
               );
               getOrderExecutor().markSettled(body.tpOrderId);
               await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', bodyStatus));
-            } else {
-              // A freshly-placed TP can transiently read CANCELLED/FAILED from
-              // Coinbase's eventually-consistent historical-order endpoint
-              // (getOrder), even while the order is genuinely live on the book.
-              // Trusting that single read here clears tracking AND re-places —
-              // orphaning the live order and leaving a duplicate sell (the
-              // 0824cc36 incident: getOrder said CANCELLED 6s after placement,
-              // order stayed open for days). The startup path is immune because
-              // it cross-checks getOpenOrders (openOrderIds) first; mirror that
-              // here before acting on a terminal status.
-              const openOrders = await lookupOrNull('getOpenOrders', productId, getAdapter().getOpenOrders(productId));
-              // openOrders === null → getOpenOrders failed; treat as
-              // inconclusive and keep the order (never orphan on a failed check).
-              const stillOpen = openOrders === null || isOrderStillOpen(openOrders, body.tpOrderId);
-              if (stillOpen) {
-                logger.warn(
-                  `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} read ${bodyStatus.status} but still OPEN on exchange — ignoring false terminal status`,
-                  { bodyId: body.id, orderId: body.tpOrderId, status: bodyStatus.status, stillOpen: true }
-                );
-              } else {
-                logger.warn(
-                  `⚠️ [${exchange}] Reconcile detected body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${bodyStatus.status} — clearing for re-placement`,
-                  { bodyId: body.id, orderId: body.tpOrderId, status: bodyStatus.status }
-                );
-                getOrderExecutor().removeBodyTracking(body.tpOrderId);
-                body.tpOrderId = null;
-                body.tpPrice = 0;
-                body.assetOnOrder = 0;
-                if (body.needsTpReprice) body.needsTpReprice = false;
-                saveLiveState();
-                await placeBodyTp(body);
-              }
+            } else if (await confirmTpAbsent(orderId, bodyStatus.status) && body.tpOrderId === orderId) {
+              logger.warn(
+                `⚠️ [${exchange}] Reconcile detected body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} ${bodyStatus.status} — clearing for re-placement`,
+                { bodyId: body.id, orderId, status: bodyStatus.status }
+              );
+              getOrderExecutor().removeBodyTracking(orderId);
+              body.tpOrderId = null;
+              body.tpPrice = 0;
+              body.assetOnOrder = 0;
+              if (body.needsTpReprice) body.needsTpReprice = false;
+              saveLiveState();
+              await placeBodyTp(body);
             }
           } else if (bodyStatus.status === 'OPEN' || bodyStatus.status === 'PENDING' || bodyStatus.status === 'PARTIALLY_FILLED') {
             // A body a gated orphan may be selling keeps its working TP as it
@@ -458,25 +445,29 @@ const createReconcileLoop = ({
               }
             }
           }
-        })
-        .catch(async (err) => {
-          // Order not found or invalid — likely cancelled externally or ID no longer valid
-          if (isOrderNotFoundError(err)) {
-            logger.warn(
-              `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
-              { bodyId: body.id, orderId: body.tpOrderId, orderType: 'body_tp', error: err.message }
-            );
-            getOrderExecutor().removeBodyTracking(body.tpOrderId);
-            body.tpOrderId = null;
-            body.tpPrice = 0;
-            body.assetOnOrder = 0;
-            if (body.needsTpReprice) body.needsTpReprice = false;
-            saveLiveState();
-            await placeBodyTp(body);
+        }, async (err) => {
+          if (!isOrderNotFoundError(err) || body.tpOrderId !== orderId) return;
+          if (!await confirmTpAbsent(orderId, 'not found') || body.tpOrderId !== orderId) return;
+          const knownExecution = knownTpCancelExecution(body, null);
+          if (knownExecution) {
+            getOrderExecutor().markSettled(orderId);
+            await bookTpCancelExecution(body, orderId, knownExecution, 'Reconcile retry (not found)');
+            return;
           }
+          logger.warn(
+            `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
+            { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
+          );
+          getOrderExecutor().removeBodyTracking(orderId);
+          body.tpOrderId = null;
+          body.tpPrice = 0;
+          body.assetOnOrder = 0;
+          if (body.needsTpReprice) body.needsTpReprice = false;
+          saveLiveState();
+          await placeBodyTp(body);
         })
         // Terminal guard: this getOrder chain is fire-and-forget inside the
-        // loop, and both the .then and .catch handlers above await
+        // loop, and both status and rejection handlers above await
         // handleOrderFill / placeBodyTp, which can themselves reject. Without
         // this, such a rejection escapes as an unhandled rejection and
         // crashes the process (Node ≥15) — the reconcile loop re-checks this
@@ -484,7 +475,7 @@ const createReconcileLoop = ({
         .catch(err => {
           logger.error(
             `❌ [${exchange}] Body ${body.id.slice(-8)} TP reconcile handler error: ${err.message}`,
-            { bodyId: body.id, orderId: body.tpOrderId, orderType: 'body_tp', error: err.message }
+            { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
           );
         }));
     }

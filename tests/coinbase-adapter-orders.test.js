@@ -97,6 +97,29 @@ afterEach(() => {
   if (keysPath && fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
 });
 
+it('retains a Coinbase placement rejection code when its message is missing or blank', async (t) => {
+  const clock = useVirtualClock(t);
+  const adapter = createCoinbaseAdapter(keysPath);
+  adapter.getProductDetails = async () => ({
+    baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',
+    quoteMinSize: '1', price: 100,
+  });
+
+  const code = 'INVALID_LIMIT_PRICE_POST_ONLY';
+  for (const rejection of [
+    { error_response: { error: code } },
+    { error_response: { error: code, message: '' } },
+    { error_response: { error: code, message: ' ' } },
+    { failure_response: { error: code } },
+  ]) {
+    const { calls } = installFetchMock(() => ({ success: false, ...rejection }));
+    const result = await clock.run(adapter.placeLimitBuy('BTC-USDC', 0.01, 100));
+    assert.equal(result.success, false);
+    assert.equal(result.errorMessage, code);
+    assert.equal(calls.length, 1);
+  }
+});
+
 it('sends the supplied market-buy client order id and generates one when omitted', async () => {
   const adapter = createCoinbaseAdapter(keysPath);
   const sentIds = [];
