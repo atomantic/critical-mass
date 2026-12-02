@@ -5,11 +5,12 @@ const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
 const {
   createBaseAdapter, createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime,
-  collectOrderFillsWithRetry, isUsableOrderId, buildFill, createPriceUnavailableError,
+  collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
 } = require('../base-adapter');
+const { prepareLimitOrder, toOrderFill, toReconciliationFill, takeReconciliationTradeId } = require('../normalize');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
-const { incrementToDecimals, floorToIncrement, finiteFloat, parseFiniteNumber } = require('../../shared-utils');
+const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 
@@ -59,6 +60,30 @@ const getTimestampMs = (item) => parseTimestampMs(item.timestampms, 1) ?? parseT
 
 /** @param {{timestampms?: number|string, timestamp?: number|string}} item */
 const toIsoTimestamp = (item) => new Date(getTimestampMs(item) ?? Date.now()).toISOString();
+
+/**
+ * @param {any} raw
+ * @param {Set<string>} [seenTrades] Reconciliation's trade IDs seen so far
+ * @returns {import('../normalize').NormalizedTrade|null}
+ */
+const parseTrade = (raw, seenTrades) => {
+  const tradeId = seenTrades ? takeReconciliationTradeId(raw.tid, seenTrades) : raw.tid?.toString();
+  if (seenTrades && !tradeId) return null;
+
+  return {
+    tradeId,
+    orderId: seenTrades ? String(raw.order_id || '') : raw.order_id?.toString(),
+    productId: raw.symbol,
+    side: seenTrades ? String(raw.type || '') : raw.type?.toUpperCase(),
+    price: parseFloat(raw.price || 0),
+    size: parseFloat(raw.amount || 0),
+    commission: parseFloat(raw.fee_amount || 0),
+    tradeTime: seenTrades ? undefined : toIsoTimestamp(raw),
+    timestamp: seenTrades ? Number(raw.timestampms || Number(raw.timestamp || 0) * 1000) : undefined,
+    feeCurrency: seenTrades ? raw.fee_currency || 'USD' : undefined,
+    liquidityIndicator: raw.is_maker ? 'MAKER' : 'TAKER',
+  };
+};
 
 /** Gemini reports lifecycle flags instead of a status string. A full fill
  * requires a positive original amount; absent flags leave the order unresolved. */
@@ -396,24 +421,17 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     const product = await adapter.getProductDetails(productId);
     const currentPrice = product.price;
     if (!(currentPrice > 0)) throw createPriceUnavailableError('gemini', productId, currentPrice);
-    const baseIncrement = parseFloat(product.baseIncrement);
-    const quoteIncrement = parseFloat(product.quoteIncrement);
-    const baseDecimals = incrementToDecimals(product.baseIncrement);
-    const quoteDecimals = incrementToDecimals(product.quoteIncrement);
 
     // Aggressive IOC limit above market to simulate a market buy.
     const slippagePrice = currentPrice * 1.005; // 0.5% slippage allowance
-    const roundedPrice = floorToIncrement(slippagePrice, quoteIncrement);
-    const roundedAmount = floorToIncrement(quoteAmount / slippagePrice, baseIncrement);
-
-    const baseMinSize = parseFloat(product.baseMinSize) || baseIncrement;
-    if (roundedAmount < baseMinSize) {
+    const prepared = prepareLimitOrder(product, quoteAmount / slippagePrice, slippagePrice);
+    if (prepared.rejected) {
       return {
         orderId: '',
         status: ORDER_STATUS.REJECTED,
         clientOrderId,
         success: false,
-        errorMessage: `Order quantity ${quoteAmount / slippagePrice} rounds to ${roundedAmount}, below minimum ${baseMinSize}`,
+        errorMessage: prepared.rejected,
         filledSize: 0,
         filledPrice: 0,
       };
@@ -421,8 +439,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     const orderPayload = {
       symbol,
-      amount: roundedAmount.toFixed(baseDecimals),
-      price: roundedPrice.toFixed(quoteDecimals),
+      amount: prepared.size,
+      price: prepared.price,
       side: 'buy',
       type: 'exchange limit',
       client_order_id: clientOrderId,
@@ -471,22 +489,15 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     // Get product details for proper rounding
     const product = await adapter.getProductDetails(productId);
-    const baseIncrement = parseFloat(product.baseIncrement);
-    const quoteIncrement = parseFloat(product.quoteIncrement);
-    const baseDecimals = incrementToDecimals(product.baseIncrement);
-    const quoteDecimals = incrementToDecimals(product.quoteIncrement);
-
-    const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-    const roundedPrice = floorToIncrement(price, quoteIncrement);
-
-    const baseMinSize = parseFloat(product.baseMinSize) || baseIncrement;
-    if (roundedAmount < baseMinSize) {
+    const prepared = prepareLimitOrder(product, baseAmount, price);
+    const { roundedAmount, roundedPrice } = prepared;
+    if (prepared.rejected) {
       return {
         orderId: '',
         status: ORDER_STATUS.REJECTED,
         clientOrderId,
         success: false,
-        errorMessage: `Order quantity ${baseAmount} rounds to ${roundedAmount}, below minimum ${baseMinSize}`,
+        errorMessage: prepared.rejected,
         baseSize: roundedAmount,
         limitPrice: roundedPrice,
       };
@@ -494,8 +505,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     const orderPayload = {
       symbol,
-      amount: roundedAmount.toFixed(baseDecimals),
-      price: roundedPrice.toFixed(quoteDecimals),
+      amount: prepared.size,
+      price: prepared.price,
       side,
       type: 'exchange limit',
       client_order_id: clientOrderId,
@@ -862,24 +873,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         const trades = await fetchTradesSince(symbol, sinceMs);
         return trades
           .filter(trade => trade.order_id?.toString() === orderId.toString())
-          .map(trade => {
-            const price = parseFloat(trade.price || 0);
-            const size = parseFloat(trade.amount || 0);
-            const feeAmount = parseFloat(trade.fee_amount || 0);
-
-            // Gemini doesn't have maker rebates in the same way (rebate 0).
-            return buildFill({
-              tradeId: trade.tid?.toString(),
-              orderId: trade.order_id?.toString(),
-              productId: trade.symbol,
-              side: trade.type?.toUpperCase(),
-              price,
-              size,
-              commission: feeAmount,
-              tradeTime: toIsoTimestamp(trade),
-              liquidityIndicator: trade.is_maker ? 'MAKER' : 'TAKER',
-            });
-          });
+          .map(raw => toOrderFill(parseTrade(raw)));
       },
     });
   };
@@ -1033,23 +1027,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     const trades = await fetchTradesSince(productId ? toGeminiSymbol(productId) : 'btcusd', startTimestampMs, { signal });
     const seenTrades = new Set();
     const fills = trades.flatMap(raw => {
-      const tradeId = String(raw.tid || '');
-      if (!tradeId || seenTrades.has(tradeId)) return [];
-      seenTrades.add(tradeId);
-      const price = parseFloat(raw.price || 0);
-      const size = parseFloat(raw.amount || 0);
-      return [{
-        tradeId,
-        orderId: String(raw.order_id || ''),
-        side: String(raw.type || '').toLowerCase(),
-        price,
-        size,
-        quoteAmount: price * size,
-        fee: parseFloat(raw.fee_amount || 0),
-        feeCurrency: raw.fee_currency || 'USD',
-        timestamp: Number(raw.timestampms || Number(raw.timestamp || 0) * 1000),
-        liquidityIndicator: raw.is_maker ? 'MAKER' : 'TAKER',
-      }];
+      const trade = parseTrade(raw, seenTrades);
+      return trade ? [toReconciliationFill(trade)] : [];
     });
     if (trades.incomplete) Object.defineProperty(fills, 'incomplete', { value: true });
     return fills;
