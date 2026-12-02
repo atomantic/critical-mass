@@ -17,7 +17,8 @@ const { LOCK_FILENAME: LEGACY_MIGRATION_LOCK } = require('./legacy-namespace-mig
 const {
   isRestoreBookkeeping, JOURNAL_FILENAME, RESTORE_BOOKKEEPING_PREFIXES, RESTORE_TMP_SUFFIX,
 } = require('./restore-apply');
-const { resolveBaseConfigFile, normalizeToMultiExchange, deepMerge } = require('./config-utils');
+const { resolveBaseConfigFile } = require('./config-utils');
+const { normalizeToMultiExchange, mergeConfig } = require('./config-schema');
 
 const BACKUPS_DIR = BACKUP_DIR;
 
@@ -259,7 +260,7 @@ const readEffectiveConfig = ({ baseConfigFile, userConfigFile }) => {
   const userRead = readJsonFile(userConfigFile);
   if (userRead.ok === false) return { ok: false, error: userRead.error };
   const base = baseRead.value || {};
-  return { ok: true, base, config: normalizeToMultiExchange(deepMerge(base, userRead.value || {})) };
+  return { ok: true, base, config: normalizeToMultiExchange(mergeConfig(base, userRead.value || {})) };
 };
 
 // unzip treats a member argument as a glob, even when passed as a separate

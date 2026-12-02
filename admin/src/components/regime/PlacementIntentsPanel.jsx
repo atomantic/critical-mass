@@ -6,15 +6,20 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
+const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
+
 export default function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, addToast, fetchStatus, fetchFills }) {
   // { intent, action: 'adopt'|'discard' } — operator reconcile of an unresolved placement intent
   const [intentConfirm, setIntentConfirm] = useState(null)
   const [reconcilingIntent, setReconcilingIntent] = useState(false)
+  const canConfirm = intentConfirm && placementIntents.some(intent =>
+    intent.id === intentConfirm.intent.id && canReconcile(intent)
+  )
   // Operator: reconcile an unresolved placement intent. Until one is resolved
   // the fund refuses every new placement (and keeps refusing across restarts),
   // because an order we never got an answer for may be resting live.
   const handleReconcileIntent = async () => {
-    if (!intentConfirm) return
+    if (!canConfirm) return
     const { intent, action } = intentConfirm
     setReconcilingIntent(true)
     try {
@@ -62,27 +67,33 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
                     {intent.size ? ` ${intent.size} ${asset}` : ''}
                     {intent.price ? ` @ ${formatPriceByMagnitude(intent.price)}` : ''}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      onClick={() => setIntentConfirm({ intent, action: 'adopt' })}
-                      disabled={reconcilingIntent || !intent.clientOrderId}
-                      title={intent.clientOrderId ? 'Look the order up on the exchange and adopt it into tracking' : 'No client order id was recorded — check the exchange manually, then discard'}
-                      variant="primary" size="xs"
-                    >
-                      Adopt
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => setIntentConfirm({ intent, action: 'discard' })}
-                      disabled={reconcilingIntent}
-                      variant="caution" size="xs"
-                    >
-                      Discard
-                    </Button>
-                  </div>
+                  {canReconcile(intent) && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        onClick={() => setIntentConfirm({ intent, action: 'adopt' })}
+                        disabled={reconcilingIntent || !intent.clientOrderId}
+                        title={intent.clientOrderId ? 'Look the order up on the exchange and adopt it into tracking' : 'No client order id was recorded — check the exchange manually, then discard'}
+                        variant="primary" size="xs"
+                      >
+                        Adopt
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => setIntentConfirm({ intent, action: 'discard' })}
+                        disabled={reconcilingIntent}
+                        variant="caution" size="xs"
+                      >
+                        Discard
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                <div className="mt-2 text-gray-400">{intent.recoveryHint}</div>
+                <div className="mt-2 text-gray-400">
+                  {intent.id !== 'unreadable-intent-file' && intent.needsAttention === false
+                    ? 'Waiting for exchange response before manual reconciliation is available.'
+                    : intent.recoveryHint}
+                </div>
                 <div className="mt-1 text-gray-400 font-mono">
                   {intent.clientOrderId ? `client order ${intent.clientOrderId} · ` : ''}
                   {formatTimestamp(intent.createdAt)}
@@ -93,7 +104,7 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
           </div>
         </div>
       )}
-      {intentConfirm && (
+      {canConfirm && (
         <ConfirmDialog
           id="reconcile-intent"
           title={intentConfirm.action === 'adopt' ? 'Adopt the exchange order' : 'Discard the placement intent'}

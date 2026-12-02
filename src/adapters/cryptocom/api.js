@@ -27,6 +27,7 @@ const { DATA_DIR } = require('../../paths');
  */
 
 const REST_BASE_URL = 'https://api.crypto.com/exchange/v1';
+const CRYPTOCOM_RATE_LIMIT_CODES = new Set([42901, 10006]);
 
 // The only method that can create an order. A transport or response-decoding
 // failure here is AMBIGUOUS (Crypto.com may already hold the order), so it
@@ -51,6 +52,26 @@ const safeParseBigInt = (data) => {
   // This regex finds standalone integers (not already in quotes) that are 16+ digits
   const processed = data.replace(/:(\s*)(\d{16,})(\s*[,}\]])/g, ':$1"$2"$3');
   return JSON.parse(processed);
+};
+
+/**
+ * @param {unknown} data
+ * @returns {boolean}
+ */
+const isResponseObject = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
+
+/**
+ * @param {{code: number | string, message?: string}} data
+ * @param {string} endpoint
+ */
+const createResponseError = (data, endpoint) => {
+  const error = Object.assign(
+    new Error(`Crypto.com API error: ${data.message || 'Unknown error'} (code: ${data.code})`),
+    { code: data.code, responseData: data, endpoint },
+  );
+  return CRYPTOCOM_RATE_LIMIT_CODES.has(Number(data.code))
+    ? Object.assign(error, { status: 429 })
+    : error;
 };
 
 /**
@@ -179,18 +200,16 @@ const createCryptocomAdapter = (keysPath = null) => {
       if (!rejected && (data?.code !== 0 || !isUsableOrderId(data?.result?.order_id))) {
         throw createAmbiguousPlacementError('Crypto.com', method, params?.client_oid, 'malformed order acknowledgement');
       }
+    } else if (!isResponseObject(data)) {
+      throw createNetworkError(`Crypto.com API malformed response envelope on ${method}`, method);
     }
 
     // A non-zero code is a DEFINITIVE exchange rejection (the order was read and
     // refused), so it stays an ordinary error — only transport/decode ambiguity
     // becomes an unknown outcome.
     if (data.code !== 0) {
-      const cleanError = new Error(`Crypto.com API error: ${data.message || 'Unknown error'} (code: ${data.code})`);
-      cleanError.code = data.code;
-      cleanError.responseData = data;
-      cleanError.endpoint = method;
-      cleanError.orderNotFound = isOrderNotFound(cleanError);
-      throw cleanError;
+      const error = createResponseError(data, method);
+      throw Object.assign(error, { orderNotFound: isOrderNotFound(error) });
     }
 
     return data.result;
@@ -235,12 +254,13 @@ const createCryptocomAdapter = (keysPath = null) => {
     let data;
     try {
       data = safeParseBigInt(rawText);
+      if (!isResponseObject(data)) throw new Error('Malformed response envelope');
     } catch (err) {
       throw createPublicNetworkError('Crypto.com', method, err);
     }
 
     if (data.code !== 0) {
-      throw new Error(`Crypto.com API error: ${data.message || 'Unknown error'} (code: ${data.code})`);
+      throw createResponseError(data, method);
     }
 
     return data.result;
@@ -275,7 +295,11 @@ const createCryptocomAdapter = (keysPath = null) => {
   adapter.getAccountBalance = async (currency) => {
     const normalizedCurrency = currency.toUpperCase();
 
-    const result = await makePrivateRequest('private/user-balance', {});
+    const method = 'private/user-balance';
+    const result = await makePrivateRequest(method);
+    if (!isResponseObject(result)) {
+      throw createNetworkError(`Crypto.com API malformed balance result on ${method}`, method);
+    }
 
     // Find position balance for the currency
     const data = result.data?.[0];
@@ -292,7 +316,8 @@ const createCryptocomAdapter = (keysPath = null) => {
     }
 
     const total = parseFloat(position.quantity || 0);
-    const available = parseFloat(position.max_withdrawal_balance || position.quantity || 0);
+    const maxWithdrawal = position.max_withdrawal_balance;
+    const available = maxWithdrawal == null || maxWithdrawal === '' ? total : parseFloat(maxWithdrawal);
     const hold = total - available;
 
     return { available, hold: Math.max(0, hold), total };

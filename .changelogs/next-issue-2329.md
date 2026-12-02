@@ -1,0 +1,1 @@
+- Keep take-profit protection in place when an orphaned sell is reported filled without a quantity. Save orphan-gate changes and recovered take-profit ownership during startup and when a detached order cannot be cancelled.

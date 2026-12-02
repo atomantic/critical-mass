@@ -17,8 +17,8 @@ const { computeTrendFilter, scoreToSignalDynamic } = require('../../../src/updow
 
 const T0 = 1_000_000;
 
-const step = (rawType, score, state, now, extra = {}) =>
-  stabilizeSignal({ rawType, score, now, heldPosition: extra.heldPosition ?? null }, state);
+const step = (rawType, score, state, now) =>
+  stabilizeSignal({ rawType, score, now }, state);
 
 describe('stabilizeSignal — 5s BUY chatter does not publish', () => {
   it('stays HOLD while score kisses 15 every 5 seconds', () => {
@@ -138,6 +138,29 @@ describe('stabilizeSignal — SELL/EXIT persistence (not 5s flicker)', () => {
     assert.equal(step('NEUTRAL', EXIT_SELL_SCORE + 1, pending.state, start + 5_000).type, 'NEUTRAL');
   });
 
+  it('keeps SELL at the exit score until NEUTRAL persists for MIN_EXIT_MS', () => {
+    const state = { ...createStabilityState(), publishedType: 'STRONG_SELL', publishedAt: T0 };
+    const start = T0 + 5_000;
+    const pending = step('NEUTRAL', EXIT_SELL_SCORE, state, start);
+    assert.deepEqual(pending.state, { ...state, pendingType: 'NEUTRAL', pendingSince: start });
+    const early = step('NEUTRAL', EXIT_SELL_SCORE, pending.state, start + MIN_EXIT_MS - 1);
+    assert.deepEqual(early, pending);
+    const confirmed = step('NEUTRAL', EXIT_SELL_SCORE, early.state, start + MIN_EXIT_MS);
+    assert.deepEqual(confirmed, {
+      type: 'NEUTRAL',
+      state: { ...createStabilityState(), publishedAt: start + MIN_EXIT_MS },
+    });
+  });
+
+  it('normalizes NO_TRADE_ZONE to NEUTRAL while a directional signal is pending', () => {
+    const zoned = step('NO_TRADE_ZONE', 20, createStabilityState(), T0);
+    const pending = step('BUY', 20, zoned.state, T0 + 5_000);
+    assert.deepEqual(pending, {
+      type: 'NEUTRAL',
+      state: { publishedType: 'NEUTRAL', publishedAt: T0, pendingType: 'BUY', pendingSince: T0 + 5_000 },
+    });
+  });
+
   it('publishes STRONG_BUY and STRONG_SELL immediately', () => {
     const buy = step('STRONG_BUY', 32, createStabilityState(), T0);
     assert.equal(buy.type, 'STRONG_BUY');
@@ -199,6 +222,34 @@ describe('clampScoreToExistingType', () => {
     const stillNeutral = scoreToSignalDynamic(clamped, atrRatio);
     assert.equal(stillNeutral, 'NEUTRAL');
     assert.ok(clamped <= 15, `clamped ${clamped} must stay at or under the BUY line`);
+  });
+
+  it('shares inclusive neutral edges with classification across ATR regimes', () => {
+    const cases = [
+      [-0.7, 29, 46],
+      [0, 22, 38],
+      [0.35, 18.5, 34],
+      [0.7, 15, 30],
+      [1.5, 15, 30],
+      [2.25, 13.5, 27.5],
+      [3, 12, 25],
+      [Infinity, 12, 25],
+      [NaN, 15, 30],
+    ];
+    for (const [ratio, neutral, strong] of cases) {
+      const positive = clampScoreToExistingType('NEUTRAL', 0, 100, ratio);
+      const negative = clampScoreToExistingType('NEUTRAL', 0, -100, ratio);
+      assert.equal(positive, neutral);
+      assert.equal(negative, -neutral);
+      assert.equal(scoreToSignalDynamic(positive, ratio), 'NEUTRAL');
+      assert.equal(scoreToSignalDynamic(negative, ratio), 'NEUTRAL');
+      assert.equal(scoreToSignalDynamic(positive + 0.01, ratio), 'BUY');
+      assert.equal(scoreToSignalDynamic(negative - 0.01, ratio), 'SELL');
+      assert.equal(scoreToSignalDynamic(strong, ratio), 'BUY');
+      assert.equal(scoreToSignalDynamic(-strong, ratio), 'SELL');
+      assert.equal(scoreToSignalDynamic(strong + 0.01, ratio), 'STRONG_BUY');
+      assert.equal(scoreToSignalDynamic(-strong - 0.01, ratio), 'STRONG_SELL');
+    }
   });
 
   it('does not cap a score that was already BUY', () => {

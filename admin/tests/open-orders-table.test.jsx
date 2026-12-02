@@ -63,6 +63,25 @@ describe('OpenOrdersTable', () => {
     expect(cells[headers.findIndex(header => header.textContent === 'Age')].textContent).toBe(formatTimestamp(buy.timestamp))
   })
 
+  it('shows the size-weighted cost basis for the sell orders included in Totals', () => {
+    const bodyOrder = {
+      ...sellOrder, orderId: 'body-tp', type: 'body_tp', size: 0.03, price: 65000,
+      bodyAvgCost: 59000, bodyCostBasis: 2400, bodyBtcQty: 0.04,
+    }
+    const props = baseProps({ pendingOrdersList: [sellOrder, entryOrder, bodyOrder], openFillsTruncated: true })
+    const { rerender } = render(<OpenOrdersTable {...props} />)
+    const averageCell = () => screen.getByText('Avg. cost basis').closest('td')
+    const priceColumn = screen.getAllByRole('columnheader').find(header => header.textContent === 'Price')
+    expect(averageCell().cellIndex).toBe(priceColumn.cellIndex)
+    expect(within(averageCell()).getByText('$57,500.00')).toBeTruthy()
+
+    rerender(<OpenOrdersTable {...props} openSearchId={sellOrder.orderId} />)
+    expect(within(averageCell()).getByText('$50,000.00')).toBeTruthy()
+
+    rerender(<OpenOrdersTable {...props} avgCostBasis={0} />)
+    expect(within(averageCell()).getByText('—')).toBeTruthy()
+  })
+
   it('omits the sell table when only entry orders are open', () => {
     render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [entryOrder] })} />)
     expect(screen.queryByText(/sell order/)).toBeNull()

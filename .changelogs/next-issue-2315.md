@@ -1,0 +1,1 @@
+- Restore live admin updates when Vite or a reverse proxy forwards WebSocket upgrades with a `ws` or `wss` scheme.

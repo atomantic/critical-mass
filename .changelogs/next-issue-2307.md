@@ -1,0 +1,1 @@
+- Up dip now loads its full daily Crypto.com candle history, reports failed candle requests, and ignores malformed live index ticks. Recorded index history loads asynchronously, and candle polling can restart safely while a request is pending.

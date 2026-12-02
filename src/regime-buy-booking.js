@@ -6,7 +6,7 @@ const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { tradeEvents } = require('./trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const {
-  boundRecoveredBuyRows, buildPartialFillData, collectBuyBookingBatch, isBuyAlreadyCommitted,
+  boundRecoveredBuyRows, collectBuyBookingBatch, isBuyAlreadyCommitted,
   isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
 } = require('./regime-pure-helpers');
 
@@ -19,7 +19,7 @@ const createBuyBooking = ({
   exchange, baseCurrency, config, logger, positionState, positionSizer, fillLedger,
   recentlyProcessedBuyFills, pendingMergeTpOrders, completeMergeSnapshot,
   getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
-  handleOrderFill, cancelBodyTpForReplace, placeBodyTp, placeBodyTpWithRetry, calculateDynamicTpPercent,
+  bookMergeTpCancelExecution, cancelBodyTpForReplace, placeBodyTp, placeBodyTpWithRetry, calculateDynamicTpPercent,
   // The orphan gate (src/orphan-gate.js): a candidate body is never a merge target.
   orphanGate = { blocks: () => false },
 }) => {
@@ -69,7 +69,7 @@ const createBuyBooking = ({
       // react to it directly instead of folding the buy onto the target's
       // now-stale assetQty/costBasis (which still include the just-sold
       // tranche). Mirror the pre-check: route the buy to its own body and
-      // clear the cancelled TP. The Race-3 snapshot below carries the sold
+      // retain the cancelled TP until booked. The snapshot carries the sold
       // tranche to the merge-snapshot sell handler, which deducts it from the
       // target and re-places a correctly-sized TP.
       logger.warn(`⚠️ [${exchange}] Merge target ${mergeTarget.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — routing buy to its own body (issue #227)`);
@@ -103,15 +103,15 @@ const createBuyBooking = ({
       // executionAlreadyBooked implies soldTp (the snapshot was consumed).
       const followUp = executionAlreadyBooked ? 'rearm-target' : soldTp ? 'book-execution' : null;
       if (followUp === 'book-execution') {
-        completeMergeSnapshot(snapshotBody(mergeTarget));
+        return { mergeTarget: null, execution: { followUp, snapshot: snapshotBody(mergeTarget) } };
       }
-      // Clear the cancelled TP so no body references a dead order; the
-      // merge-snapshot handler re-places a right-sized TP after deducting.
+      // Any reported execution has already been booked by the in-flight
+      // fill. The continuation may now re-arm the remaining body.
       mergeTarget.tpOrderId = null;
       mergeTarget.tpPrice = 0;
       mergeTarget.assetOnOrder = 0;
       saveLiveState();
-      return { mergeTarget: null, execution: { soldTp, followUp } };
+      return { mergeTarget: null, execution: { followUp, snapshot: null } };
     }
 
     // Cancel succeeded — move to completed with TTL
@@ -472,7 +472,10 @@ const createBuyBooking = ({
     // orphan may be selling is never one: the merge cancels its TP and the
     // gate forbids the re-place. Gated bodies still count against the cap.
     const allBodies = positionState.celestialBodies || [];
-    const bodies = allBodies.filter(b => !orphanGate.blocks(b.id));
+    // An execution awaiting reconciliation still owns its body, even when
+    // the exchange reports the cancelled TP without a filled size.
+    const bodies = allBodies.filter(b => !orphanGate.blocks(b.id)
+      && !(b.tpOrderId && b.pendingTpCancelExecution?.orderId === b.tpOrderId));
     const mergeTarget = celestialHierarchy.findMergeTarget(
       bodies, newBuy, {
         maxUsdcDeployed: config.maxUsdcDeployed,
@@ -539,34 +542,25 @@ const createBuyBooking = ({
 
     if (mergeTarget) {
       // Race 3: snapshot merge target before cancel in case TP fills in-flight
-      if (mergeTarget.tpOrderId) {
-        pendingMergeTpOrders.set(mergeTarget.tpOrderId, snapshotBody(mergeTarget));
+      const pendingSnapTp = mergeTarget.tpOrderId;
+      const pendingSnap = pendingSnapTp ? snapshotBody(mergeTarget) : null;
+      if (pendingSnapTp) pendingMergeTpOrders.set(pendingSnapTp, pendingSnap);
+
+      let cancelResult;
+      let cancellation;
+      try {
+        cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, pendingSnapTp);
+        cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
+      } catch (err) {
+        if (pendingSnapTp && pendingMergeTpOrders.get(pendingSnapTp) === pendingSnap) {
+          pendingMergeTpOrders.delete(pendingSnapTp);
+        }
+        throw err;
       }
-      const cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, mergeTarget.tpOrderId);
-      const cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
       if (cancellation.execution) {
-        const { soldTp, followUp } = cancellation.execution;
-        // cancelBodyTpOrder has just removed this order from ALL executor
-        // tracking (pendingOrders included) — a future poll can no longer find
-        // it to discover the fill, and if this WS connection happens to also
-        // be degraded right now, nothing else will ever invoke the
-        // merge-snapshot sell handler. We already have everything the
-        // handler needs (cancelResult's fill details), so book it ourselves
-        // immediately instead of hoping a WS event arrives (issue #227
-        // follow-up). handleOrderFill's own dedup guard makes this safe even
-        // if a WS/poll event for the same fill also arrives independently.
+        const { snapshot, followUp } = cancellation.execution;
         if (followUp === 'book-execution') {
-          await handleOrderFill(buildPartialFillData(soldTp, 'sell', {
-            status: 'CANCELLED',
-            filledSize: cancelResult.filledSize,
-            filledValue: cancelResult.filledValue,
-            averageFilledPrice: cancelResult.averageFilledPrice,
-          }, { totalFees: cancelResult.totalFees || 0 })).catch((err) => {
-            logger.warn(
-              `⚠️ [${exchange}] Failed to book merge-target partial fill for ${soldTp.slice(0, 8)} immediately: ${err.message} — relying on a later WS/poll event`,
-              { orderId: soldTp, error: err.message }
-            );
-          });
+          await bookMergeTpCancelExecution(mergeTarget, snapshot, cancelResult, 'Buy merge');
         } else if (followUp === 'rearm-target' && mergeTarget.assetQty > 0
           && (positionState.celestialBodies || []).includes(mergeTarget)) {
           // The in-flight fill's snapshot handler left the cancel and the

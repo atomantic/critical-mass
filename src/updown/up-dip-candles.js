@@ -18,51 +18,36 @@
  * do not read old prices as recent; a book that already stepped past ignores them.
  */
 
-const fs = require('fs');
 const path = require('path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
+const {
+  MINUTE_MS, CRYPTOCOM_SEED_TIMEFRAMES: TIMEFRAMES, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
+  FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd: fetchIndexCandles,
+  readRecordedIndexMinutes, accumulateIndexSample,
+} = require('./cryptocom-index-io');
 
-const MINUTE_MS = 60_000;
-/** timeframe -> [bucket ms, bars kept, Crypto.com name] */
-const TIMEFRAMES = /** @type {const} */ ({
-  '1m': [MINUTE_MS, 180, '1m'],
-  '5m': [5 * MINUTE_MS, 180, '5m'],
-  '15m': [15 * MINUTE_MS, 180, '15m'],
-  '1h': [60 * MINUTE_MS, 220, '1h'],
-  '1d': [1440 * MINUTE_MS, 365, '1D'],
-});
 const TFS = /** @type {Array<keyof typeof TIMEFRAMES>} */ (Object.keys(TIMEFRAMES));
-const MIN_VALUES = 30;
-/** Values can arrive a moment after their second. */
-const FINALIZE_DELAY_MS = 2_000;
-const FETCH_INTERVAL_MS = 20_000;
-const SEED_RETRY_MS = 30_000;
-const GIVE_UP_MS = 120_000;
-const POLL_MS = 1_000;
-const MAX_FETCH = 300;
-const CANDLE_URL = 'https://api.crypto.com/exchange/v1/public/get-candlestick?instrument_name=BTC_USD';
+const COINBASE_LIMIT = 300;
 const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_MINUTE';
 
 /**
+ * @typedef {import('./cryptocom-index-io').IndexMinute} IndexMinute
+ * @typedef {import('./cryptocom-index-io').RecordedMinute} RecordedMinute
  * @typedef {{low: number, high: number, complete: boolean}} Witness what Coinbase saw; a "no" counts only if complete
  * @typedef {{timestamp: number, open: number, high: number, low: number, close: number, volume: number, substitute?: boolean, coinbase?: Witness | null}} Candle
  */
 
-/** Crypto.com BTC_USD candles, oldest first; empty on any failure. */
-const fetchBtcUsd = async (tf, count) => {
-  const res = await fetch(`${CANDLE_URL}&timeframe=${TIMEFRAMES[tf][2]}&count=${Math.min(count, MAX_FETCH)}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
-  const data = res.ok ? (await res.json())?.result?.data : null;
-  if (!Array.isArray(data)) return [];
-  return data
-    .map((c) => ({ timestamp: c.t, open: parseFloat(c.o), high: parseFloat(c.h), low: parseFloat(c.l), close: parseFloat(c.c), volume: parseFloat(c.v) }))
-    .filter((c) => [c.timestamp, c.open, c.high, c.low, c.close].every(Number.isFinite))
-    .sort((a, b) => a.timestamp - b.timestamp);
-};
+/**
+ * Crypto.com BTC_USD candles, oldest first.
+ * @param {keyof typeof TIMEFRAMES} tf
+ * @param {number} count
+ */
+const fetchBtcUsd = (tf, count) => fetchIndexCandles(tf, { count });
 
 /** Coinbase BTC-USD 1m extremes for minutes from..to inclusive; empty on any failure. */
 const fetchCoinbaseMinutes = async (from, to) => {
-  const start = Math.max(from, to - (MAX_FETCH - 1) * MINUTE_MS);
-  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${MAX_FETCH}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+  const start = Math.max(from, to - (COINBASE_LIMIT - 1) * MINUTE_MS);
+  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${COINBASE_LIMIT}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
   const data = res.ok ? (await res.json())?.candles : null;
   if (!Array.isArray(data)) return [];
   return data
@@ -70,38 +55,22 @@ const fetchCoinbaseMinutes = async (from, to) => {
     .filter((c) => [c.timestamp, c.low, c.high].every(Number.isFinite));
 };
 
-/** Recorded 1m index bars since `from` (see src/btc-feed/index-history.js). */
-const readRecorded = (dir, from, to) => {
-  const bars = [];
-  for (let day = Math.floor(from / 86_400_000) * 86_400_000; day <= to; day += 86_400_000) {
-    const file = path.join(dir, `index-${new Date(day).toISOString().slice(0, 10)}.jsonl`);
-    if (!fs.existsSync(file)) continue;
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      try {
-        const bar = JSON.parse(line);
-        if (bar.t >= from) bars.push(bar);
-      } catch { /* blank or torn line */ }
-    }
-  }
-  return bars;
-};
-
 /**
  * @param {{subscribeIndex: (fn: (s: {value: number, timestamp: number}) => void) => () => void, DATA_DIR?: string,
- *   readIndexMinutes?: (from: number) => Array<{t: number, open: number, high: number, low: number, close: number, samples: number}>,
+ *   readIndexMinutes?: (from: number) => RecordedMinute[] | Promise<RecordedMinute[]>,
  *   fetchCandles?: (tf: string, count: number) => Promise<Candle[]>,
  *   fetchCoinbase?: (from: number, to: number) => Promise<Array<{timestamp: number, low: number, high: number}>>,
  *   getCoinbaseMinute?: (timestamp: number) => Witness | null, clock?: () => number, logger: {info: Function, warn: Function}}} deps
  */
 const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetchBtcUsd, fetchCoinbase = fetchCoinbaseMinutes, getCoinbaseMinute = () => null, clock = Date.now, logger,
-  readIndexMinutes = (from) => readRecorded(path.join(DATA_DIR, 'btc-feed'), from, clock()) }) => {
+  readIndexMinutes = (from) => readRecordedIndexMinutes(path.join(DATA_DIR, 'btc-feed'), from) }) => {
   /** @type {Record<string, Candle[]>} completed bars, oldest first */
   let bars = {};
   /** @type {Record<string, Candle | null>} higher-timeframe buckets in progress */
   let open = {};
   /** @type {Record<string, {candles: Candle[], at: number}>} seeds fetched so far and when each was asked for */
   let seeds = {};
-  /** @type {Map<number, {open: number, high: number, low: number, close: number, n: number}>} */
+  /** @type {Map<number, IndexMinute>} */
   const live = new Map();
   let ready = false;
   let running = false;
@@ -125,17 +94,9 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
   /** @type {Promise<void> | null} */
   let polling = null;
 
+  /** @param {{value: number, timestamp: number}} sample */
   const onIndex = ({ value, timestamp }) => {
-    const t = Math.floor(timestamp / MINUTE_MS) * MINUTE_MS;
-    if (ready && t < next) return;
-    const m = live.get(t);
-    if (!m) live.set(t, { open: value, high: value, low: value, close: value, n: 1 });
-    else {
-      m.high = Math.max(m.high, value);
-      m.low = Math.min(m.low, value);
-      m.close = value;
-      m.n++;
-    }
+    accumulateIndexSample(live, value, timestamp, ready ? next : -Infinity);
   };
 
   const keep = (tf, bar) => {
@@ -214,16 +175,17 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
   };
 
   /** Completed 1m seeds as substitutes, with recorded index minutes in their place. */
-  const seededMinutes = (witness) => {
+  const seededMinutes = async (witness) => {
     const { candles, at } = seeds['1m'];
     const minutes = candles.filter((c) => c.timestamp + MINUTE_MS <= at).slice(-TIMEFRAMES['1m'][1]);
+    /** @type {RecordedMinute[]} */
     let recorded = [];
     try {
-      recorded = minutes.length ? readIndexMinutes(minutes[0].timestamp) : [];
+      recorded = minutes.length ? await readIndexMinutes(minutes[0].timestamp) : [];
     } catch (err) {
       logger.warn(`⚠️ 🕯️ Recorded index minutes could not be read: ${err.message}`, { action: 'up-dip-seed', error: err.message });
     }
-    const byTime = new Map(recorded.filter((m) => m.samples >= MIN_VALUES).map((m) => /** @type {[number, any]} */ ([m.t, m])));
+    const byTime = new Map(recorded.filter((m) => m.samples >= MIN_INDEX_VALUES).map((m) => [m.t, m]));
     return minutes.map((c) => {
       const m = byTime.get(c.timestamp);
       const coinbase = witness.get(c.timestamp) ?? null;
@@ -244,21 +206,21 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
 
   const witnessSeeds = () => {
     const { candles, at } = seeds['1m'];
-    return witnesses(candles[0].timestamp, Math.floor(at / MINUTE_MS) * MINUTE_MS - MINUTE_MS);
+    return witnesses(candles[0].timestamp, floorMinute(at) - MINUTE_MS);
   };
 
   /** Seed every timeframe, then switch to live minutes. */
   const seed = async (mine) => {
     if (clock() - lastSeedAt < SEED_RETRY_MS) return;
     lastSeedAt = clock();
-    if (!await fetchSeeds(mine)) return;
+    if (!await fetchSeeds(mine) || mine !== generation) return;
     firstSeedAt ??= clock();
     const witness = await witnessSeeds();
     if (mine !== generation) return;
     // A replayed bound touch needs Coinbase's word, so wait for it a while.
     if (!witness.size && clock() - firstSeedAt < GIVE_UP_MS) return;
-    const minutes = seededMinutes(witness);
-    if (!minutes.length) return;
+    const minutes = await seededMinutes(witness);
+    if (mine !== generation || !minutes.length) return;
     bars = { '1m': minutes };
     open = {};
     seedHigher();
@@ -274,11 +236,13 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
     if (clock() - lastSeedAt < SEED_RETRY_MS) return;
     lastSeedAt = clock();
     seeds = {};
-    if (!await fetchSeeds(mine)) return;
+    if (!await fetchSeeds(mine) || mine !== generation) return;
     const witness = await witnessSeeds();
     if (mine !== generation) return;
+    const minutes = await seededMinutes(witness);
+    if (mine !== generation) return;
     const have = new Map(bars['1m'].map((c) => [c.timestamp, c]));
-    for (const c of seededMinutes(witness)) {
+    for (const c of minutes) {
       if (c.timestamp < next && !have.has(c.timestamp)) have.set(c.timestamp, c);
     }
     bars['1m'] = [...have.values()].sort((x, y) => x.timestamp - y.timestamp).slice(-TIMEFRAMES['1m'][1]);
@@ -291,7 +255,7 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
   const finalizeIndexMinutes = () => {
     while (clock() >= next + MINUTE_MS + FINALIZE_DELAY_MS) {
       const m = live.get(next);
-      if (!m || m.n < MIN_VALUES) return true;
+      if (!m || m.n < MIN_INDEX_VALUES) return true;
       finalize({ timestamp: next, open: m.open, high: m.high, low: m.low, close: m.close, volume: 0, coinbase: getCoinbaseMinute(next) });
     }
     return false;
@@ -320,17 +284,18 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
     if (now - lastFetchAt >= FETCH_INTERVAL_MS) {
       lastFetchAt = now;
       const behind = Math.ceil((now - next) / MINUTE_MS);
+      const count = behind + 2;
       const [fetched, coinbase] = await Promise.all([
-        quietly(() => fetchCandles('1m', behind + 2)),
-        witnesses(next, Math.floor(now / MINUTE_MS) * MINUTE_MS - MINUTE_MS),
+        quietly(() => fetchCandles('1m', Math.min(count, MAX_PAGE))),
+        witnesses(next, floorMinute(now) - MINUTE_MS),
       ]);
       if (mine !== generation) return;
       witness = coinbase;
       // A candle fetched before its minute ended is unfinished, however long the fetch took.
       for (const c of fetched) if (c.timestamp >= next && c.timestamp + MINUTE_MS + FINALIZE_DELAY_MS <= now) standIns.set(c.timestamp, c);
-      // A longer outage than one request covers: nothing older can be had, so keep what can.
+      // Live catch-up is limited to one page, alongside the Coinbase witness request.
       const oldest = fetched[0]?.timestamp;
-      if (behind + 2 > MAX_FETCH && oldest > next && standIns.has(oldest)) skipTo(oldest);
+      if (count > MAX_PAGE && oldest > next && standIns.has(oldest)) skipTo(oldest);
     }
     // Index minutes and stand-ins interleave, so settle them together, in order.
     while (finalizeIndexMinutes()) {
@@ -360,7 +325,10 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
   /** Advance once; calls made while one is running share it. */
   const poll = () => {
     if (!running) return Promise.resolve();
-    polling ??= run().finally(() => { polling = null; });
+    if (!polling) {
+      const current = run().finally(() => { if (polling === current) polling = null; });
+      polling = current;
+    }
     return polling;
   };
 
@@ -383,6 +351,7 @@ const createUpDipCandles = ({ subscribeIndex, DATA_DIR = '', fetchCandles = fetc
     if (timer) clearInterval(timer);
     timer = null;
     unsubscribe();
+    polling = null;
     ready = false;
     live.clear();
     bars = {};

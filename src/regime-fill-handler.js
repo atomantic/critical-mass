@@ -1,7 +1,7 @@
 // @ts-check
 
 const { classifyBodyTpCancellation } = require('./cancellation-result');
-const { fmtCurrency: fmtPrice, isFilledStatus, isTerminalStatus, isOrderStillOpen, sleep } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isTerminalStatus, isOrderConfirmedAbsent, sleep } = require('./shared-utils');
 const { buildPartialFillData, isFullTpExecution } = require('./regime-pure-helpers');
 const { planTerminalFillGap, buildSyntheticGapFill } = require('./regime-sell-booking');
 const { FILL_RETRY_DELAY_MS } = require('./timing-constants');
@@ -24,7 +24,7 @@ const cancelPartialFillOrder = async (deps, orderId) => {
     const order = await adapter.getOrder(orderId);
     if (isTerminalStatus(order)) {
       const openOrders = await adapter.getOpenOrders(pair);
-      if (Array.isArray(openOrders) && !isOrderStillOpen(openOrders, orderId)) {
+      if (isOrderConfirmedAbsent(openOrders, orderId)) {
         return { cancelled: true, order };
       }
     }
@@ -47,7 +47,7 @@ const createFillHandler = ({
   exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks,
   fillLedger, FillValidationError,
   getAdapter, getOrderExecutor, isBodyTpSellOrder, fencedWrite, saveLiveState,
-  handleBuyOrderFill, handleSellOrderFill,
+  handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot, completedMergeTpOrders,
   // The orphan gate (src/orphan-gate.js): a candidate body's TP is never frozen.
   orphanGate = { blocks: () => false },
 }) => {
@@ -541,6 +541,14 @@ const createFillHandler = ({
     return (parseFloat(status?.filledSize) || 0) > known.filledSize ? null : known;
   };
 
+  const cancelExecutionMarker = (orderId, execution) => ({
+    orderId,
+    filledSize: execution.filledSize,
+    filledValue: execution.filledValue || 0,
+    averageFilledPrice: execution.averageFilledPrice || 0,
+    totalFees: execution.totalFees || 0,
+  });
+
   /**
    * Book a body TP's execution that was reported by a cancel (see
    * cancelBodyTpForReplace) through the normal body-TP sell path. The body
@@ -555,18 +563,20 @@ const createFillHandler = ({
    * @param {string} orderId - The cancelled TP
    * @param {{filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}} execution
    * @param {string} context - Log label
-   * @param {{nested?: boolean}} [opts] - `nested: true` when the caller is
+   * @param {{nested?: boolean, merge?: boolean}} [opts] - `nested: true` when the caller is
    *   itself running inside handleOrderFillImpl or a roll-up merge
    * @returns {Promise<'booked'|'booking_failed'>}
    */
-  const bookTpCancelExecution = async (body, orderId, execution, context, { nested = false } = {}) => {
+  const bookTpCancelExecution = async (body, orderId, execution, context, { nested = false, merge = false } = {}) => {
     // A TP that executed its whole planned size before the cancel landed
     // (the cancel-after-full-fill race) is a completed TP, not a partial:
     // route it as terminal so the sell handler closes the body and books its
     // designed holdback as reserves instead of re-listing that holdback. The
     // partial-fill flag would otherwise force the partial branch whenever the
     // exchange's status carries no completionPercentage.
-    const executedFullTp = isFullTpExecution(body, execution.filledSize);
+    // Merge snapshots classify their own final fills and require the
+    // exchange-confirmed fill set even for a full execution.
+    const executedFullTp = !merge && isFullTpExecution(body, execution.filledSize);
     const fillData = buildPartialFillData(orderId, 'sell', {
       status: executedFullTp ? 'FILLED' : 'CANCELLED',
       filledSize: execution.filledSize,
@@ -577,7 +587,7 @@ const createFillHandler = ({
       if (nested) {
         // Already inside a fill (fill gate held) or a roll-up (merge lock
         // held): the wrapper's fill gate would wait on that same merge hold
-        // for its full window (see bookExecutionDuringCancel), so run the
+        // for its full window, so run the
         // handler directly and release its dedup key on failure ourselves,
         // exactly as the wrapper would.
         const dedupRef = { set: null, key: null };
@@ -591,13 +601,19 @@ const createFillHandler = ({
         await handleOrderFill(fillData);
       }
     } catch (err) {
-      body.pendingTpCancelExecution = {
-        orderId,
-        filledSize: execution.filledSize,
-        filledValue: execution.filledValue || 0,
-        averageFilledPrice: execution.averageFilledPrice || 0,
-        totalFees: execution.totalFees || 0,
-      };
+      if (merge) {
+        completedMergeTpOrders.delete(orderId);
+        // A placement or notification can fail after the synchronous body
+        // deduction and ledger commit. Keep that remainder and its current TP.
+        const booking = fillLedger.getSellBooking(orderId);
+        if (booking?.hasMarker && booking.bookedSize + 1e-9 >= execution.filledSize) {
+          saveLiveState();
+          fillLedger.persist();
+          logger.warn(`⚠️ [${exchange}] ${context}: TP ${orderId} execution booked, follow-up failed: ${err.message}`);
+          return 'booked';
+        }
+      }
+      body.pendingTpCancelExecution = cancelExecutionMarker(orderId, execution);
       saveLiveState();
       logger.warn(
         `⚠️ [${exchange}] ${context}: failed to book body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} execution during cancel: ${err.message} — keeping TP identity for reconciliation`,
@@ -605,11 +621,26 @@ const createFillHandler = ({
       );
       return 'booking_failed';
     }
-    delete body.pendingTpCancelExecution;
+    // A dedup-skipped merge delivery can finish while another delivery is
+    // still booking. Only the committing sell handler releases its marker.
+    if (merge && body.pendingTpCancelExecution?.orderId === orderId) {
+      completedMergeTpOrders.delete(orderId);
+      return 'booking_failed';
+    }
+    if (body.pendingTpCancelExecution?.orderId === orderId) delete body.pendingTpCancelExecution;
     return 'booked';
   };
 
-  return { handleOrderFill, handleOrderFillImpl, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution };
+  // Preserve the executed order across all asynchronous exchange lookups and
+  // process restarts. The snapshot sell handler clears it at booking commit.
+  const bookMergeTpCancelExecution = (body, snapshot, execution, context) => {
+    completeMergeSnapshot(snapshot);
+    body.pendingTpCancelExecution = cancelExecutionMarker(snapshot.tpOrderId, execution);
+    saveLiveState();
+    return bookTpCancelExecution(body, snapshot.tpOrderId, execution, context, { nested: true, merge: true });
+  };
+
+  return { handleOrderFill, handleOrderFillImpl, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution };
 };
 
 module.exports = { createFillHandler, cancelPartialFillOrder };

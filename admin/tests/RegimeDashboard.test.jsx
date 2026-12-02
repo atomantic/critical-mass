@@ -137,6 +137,42 @@ describe('RegimeDashboard progressive paint', () => {
   })
 })
 
+describe('RegimeDashboard position ledger coverage', () => {
+  const checkedAt = Date.UTC(2026, 11, 2, 8, 30)
+  const ledger = { net: 0.75, inBodies: 0.875, reserves: 0.125, unmodelled: -0.25, untrackedSold: 0.25 }
+
+  it('shows actionable sweep details and unaccounted fills', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger }
+    fixture.status.fillDrift = { fills: 2 }
+    await renderDashboard()
+
+    const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
+    expect(warning.textContent).toContain('Ledger net 0.75 BTC · In bodies 0.875 BTC · Reserves 0.125 BTC · Untracked sells 0.25 BTC')
+    expect(warning.querySelector('time').dateTime).toBe(new Date(checkedAt).toISOString())
+    expect(warning.textContent).toContain('2 unaccounted exchange fills. Check Manual Trades and preview Recalculate from Fills.')
+  })
+
+  it('omits zero sell and fill counts while showing a ledger gap', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger: { ...ledger, untrackedSold: 0 } }
+    fixture.status.fillDrift = { fills: 0 }
+    await renderDashboard()
+
+    expect(screen.getByText(/Position ledger gap/)).toBeTruthy()
+    expect(screen.queryByText(/Untracked sells|unaccounted exchange fill/)).toBeNull()
+  })
+
+  it.each([undefined, null, { ledger }, { hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0.00001 } }])(
+    'stays quiet with unaccounted fills and coverage %j',
+    async (coverage) => {
+      fixture.status.positionCoverage = coverage
+      fixture.status.fillDrift = { fills: 2 }
+      await renderDashboard()
+
+      expect(screen.queryByText(/Position ledger gap|unaccounted exchange fill/)).toBeNull()
+    },
+  )
+})
+
 describe('RegimeDashboard behavior pin', () => {
   it('shows the resting entry timeout and falls back to the effective global timeout', async () => {
     await renderDashboard()

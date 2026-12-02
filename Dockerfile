@@ -36,7 +36,9 @@ RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
 # zip/unzip are used by src/backup-service.js for archive create/restore.
 # The OpenSSL minimums pull in the fix for CVE-2026-124709 ahead of the base image.
-RUN apk add --no-cache zip unzip 'zlib>=1.4-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2'
+# BusyBox and its installed subpackages need the fix for CVE-2026-140044.
+RUN apk add --no-cache zip unzip 'zlib>=1.4-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs
@@ -70,5 +72,9 @@ COPY --chown=1000:1000 --from=builder /app/admin/dist ./admin/dist
 COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 EXPOSE 5570
+
+# Check the gateway even when PM2 keeps the exchange engines running.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 5570) + '/api/auth/session', { signal: AbortSignal.timeout(3000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 ENTRYPOINT ["/docker-entrypoint.sh"]

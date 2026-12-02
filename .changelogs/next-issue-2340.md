@@ -1,0 +1,1 @@
+- Keep UpDown sidebar accuracy bars, position actions, contract direction controls, and the quote date picker usable at narrow desktop widths, with clearer signal and cycle history spacing.

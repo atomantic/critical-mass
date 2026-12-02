@@ -15,8 +15,8 @@
   "server.js": 10,
   "src/adapters/base-adapter.js": 14,
   "src/adapters/coinbase/api.js": 28,
-  "src/adapters/cryptocom/api.js": 32,
-  "src/adapters/gemini/api.js": 32,
+  "src/adapters/cryptocom/api.js": 28,
+  "src/adapters/gemini/api.js": 28,
   "src/backtest-engine.js": 7,
   "src/backup-restore.js": 7,
   "src/backup-service.js": 2,
@@ -62,8 +62,8 @@
   "src/stopped-fund-order-tracker.js": 15,
   "src/tp-optimizer.js": 14,
   "src/transactions-regime-query.js": 23,
-  "src/updown/scorecard.js": 2,
-  "src/updown/signal-engine.js": 9,
+  "src/updown/scorecard.js": 1,
+  "src/updown/signal-engine.js": 8,
   "src/updown/updown-service.js": 4,
   "src/websocket-connection.js": 1
 }

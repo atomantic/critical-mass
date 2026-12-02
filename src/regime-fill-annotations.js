@@ -57,7 +57,7 @@ const restorePersistedCycleId = (fillLedger, positionState, logger, exchange) =>
  */
 const recoverOrphanBuys = (deps, cycleFills) => {
   const { fillLedger, positionState, config, logger, baseCurrency, priceIncrement, exchange,
-    celestialHierarchy, calculateDynamicTpPercent, roundPrice, fmtPrice } = deps;
+    celestialHierarchy, calculateDynamicTpPercent, roundPrice, fmtPrice, orphanGate } = deps;
   const knownBuyOrderIds = new Set();
   for (const body of (positionState.celestialBodies || [])) {
     for (const oid of (body.sourceOrderIds || [])) knownBuyOrderIds.add(oid);
@@ -91,8 +91,10 @@ const recoverOrphanBuys = (deps, cycleFills) => {
     };
     const candidateTpPrice = roundPrice(summary.avgPrice * (1 + calculateDynamicTpPercent() / 100), priceIncrement);
 
-    // Restrict to bodies that existed at the orphan's fill time
-    const eligibleBodies = (positionState.celestialBodies || []).filter(b => !b.createdAt || b.createdAt <= fillTime);
+    // A gated body cannot resize its TP to cover a recovered buy.
+    const eligibleBodies = (positionState.celestialBodies || []).filter(b =>
+      (!b.createdAt || b.createdAt <= fillTime) && !orphanGate?.blocks(b.id)
+    );
     const target = pickOrphanMergeTarget(eligibleBodies, newBuy, candidateTpPrice, deps);
     if (!target) {
       logger.warn(`⚠️ [${exchange}] Orphan buy ${orderId.slice(0, 8)} (${summary.totalSize.toFixed(8)} ${baseCurrency}): no eligible body to merge into, leaving unattributed`);
@@ -256,9 +258,11 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
   // rows recovered while the engine was down (a partial of a still-resting
   // TP) are booked by the fill path, which a guessed annotation here would
   // corrupt (issue #1398).
+  // Gated orphan sells remain unbooked for orphan rectification or operator review.
   const skippedOrderIds = new Set([
     ...liveBodies.map(b => b.tpOrderId),
     ...(mergeSnapshotTpOrderIds || []),
+    ...Object.keys(positionState.orphanGate?.orders || {}),
   ].filter(Boolean));
   // A buy a live body owns is still held; one with a consumption record was
   // already closed by the sell(s) it names. Neither may be paired again.
@@ -396,6 +400,7 @@ const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleI
  * @param {Function} deps.roundPrice - Price rounding utility
  * @param {Function} deps.roundAsset - Asset qty rounding utility
  * @param {Function} deps.fmtPrice - Price formatting utility
+ * @param {Pick<ReturnType<typeof import('./orphan-gate').createOrphanGate>, 'blocks'>} [deps.orphanGate] - Checks whether a body is held
  * @param {Iterable<string>} [deps.mergeSnapshotTpOrderIds] - TP order ids of
  *   pending/completed merge snapshots; their sells are never re-derived
  */
@@ -408,13 +413,13 @@ const repairHistoricalFillAnnotations = (deps) => {
   const cycleFills = fillLedger.getCurrentCycleFills();
 
   // Orphan recovery is counted separately in its own log line, not in the annotated total.
-  recoverOrphanBuys(deps, cycleFills);
+  const orphanRecovered = recoverOrphanBuys(deps, cycleFills);
   const annotatedCount = annotateBodyBuyFills(positionState, fillLedger, cycleFills)
     + annotateBodySells(deps, cycleFills)
     + moveRecoveredCycleFills(deps, currentCycleId);
 
+  if (orphanRecovered > 0 || annotatedCount > 0) fillLedger.persist();
   if (annotatedCount > 0) {
-    fillLedger.persist();
     logger.info(`🔧 [${exchange}] Annotated ${annotatedCount} satellite fills for correct tracking`);
   }
 };

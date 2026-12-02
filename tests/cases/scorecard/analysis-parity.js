@@ -29,7 +29,9 @@ it('live hydration and the registered historical endpoint agree on mixed-version
   const routeModule = { exports: {} }
   vm.runInNewContext(fs.readFileSync(routePath, 'utf8'), {
     module: routeModule,
-    require: id => id === '../paths' ? { UPDOWN_DATA_DIR: dir } : routeRequire(id),
+    require: id => id === '../updown/scorecard'
+      ? { ...routeRequire(id), SCORECARD_DIR: journalDir }
+      : routeRequire(id),
   }, { filename: routePath })
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }

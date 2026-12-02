@@ -1,0 +1,1 @@
+- Startup fill repair leaves gated stray sells unbooked and keeps their candidate bodies out of orphan-buy merges. Recovered buy ownership is saved even when the receiving body has no take-profit order.

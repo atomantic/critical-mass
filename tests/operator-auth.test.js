@@ -542,6 +542,13 @@ describe('operator authentication boundary', () => {
         assert.equal(protectedResponse.status, 403);
         assert.deepEqual(await protectedResponse.json(), { error: 'Request origin is not authorized' });
       }
+      for (const [forwardedProto, origin] of [['ws', baseUrl], ['wss', `https://${gateway.host}`]]) {
+        const protectedResponse = await fetch(`${baseUrl}/api/providers`, {
+          headers: { Cookie: cookie, Origin: origin, 'X-Forwarded-Proto': forwardedProto },
+        });
+        assert.equal(protectedResponse.status, 403);
+        assert.deepEqual(await protectedResponse.json(), { error: 'Request origin is not authorized' });
+      }
       const sessionProbe = await fetch(`${baseUrl}/api/auth/session`, {
         headers: { Cookie: cookie, Origin: hostileOrigins[0] },
       });
@@ -1160,6 +1167,10 @@ describe('operator realtime upgrade origin boundary', () => {
         { name: 'accepts a forwarded Tailscale page origin', headers: { host, origin: `https://${tailscaleHost}`, 'x-forwarded-host': `${tailscaleHost}, internal:5570`, 'x-forwarded-proto': 'https' }, allowed: true },
         { name: 'rejects a mismatch against the forwarded host', headers: { host, origin: baseUrl, 'x-forwarded-host': devHost }, allowed: false },
         { name: 'rejects a mismatch against the forwarded scheme', headers: { host, origin: `http://${tailscaleHost}`, 'x-forwarded-host': tailscaleHost, 'x-forwarded-proto': 'https' }, allowed: false },
+        { name: 'accepts an HTTP page upgrade forwarded as ws', headers: { host, origin: baseUrl, 'x-forwarded-proto': 'ws' }, allowed: true },
+        { name: 'rejects an HTTPS page upgrade forwarded as ws', headers: { host, origin: `https://${host}`, 'x-forwarded-proto': 'ws' }, allowed: false },
+        { name: 'accepts an HTTPS page upgrade forwarded as wss', headers: { host, origin: `https://${tailscaleHost}`, 'x-forwarded-host': tailscaleHost, 'x-forwarded-proto': ' WSS , ws' }, allowed: true },
+        { name: 'rejects an HTTP page upgrade forwarded as wss', headers: { host, origin: `http://${tailscaleHost}`, 'x-forwarded-host': tailscaleHost, 'x-forwarded-proto': 'wss' }, allowed: false },
         { name: 'rejects a malformed origin', headers: { host, origin: 'null' }, allowed: false },
         { name: 'rejects a foreign origin even with bearer credentials', headers: { host, origin: 'https://attacker.invalid', authorization: `Bearer ${PASSWORD}` }, allowed: false, bearerOnly: true },
         { name: 'accepts a session without an Origin header', headers: { host }, allowed: true },

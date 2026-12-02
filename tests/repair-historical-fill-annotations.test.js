@@ -1,8 +1,7 @@
 // @ts-check
 //
 // Characterization tests for repairHistoricalFillAnnotations (issue #1230).
-// Pins steps 1-3 of the boot-time repair at the exported boundary with a real
-// fill ledger; step 0 (orphan buy recovery) is pinned in reset-cycle-buys.test.js.
+// Exercises the boot-time repair at the exported boundary with a real fill ledger.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -11,6 +10,8 @@ const isolatedData = createIsolatedDataDir('cm-repair-hist-annot-test');
 
 const { repairHistoricalFillAnnotations } = require('../src/regime-engine');
 const { createFillLedger } = require('../src/fill-ledger');
+const { createOrphanGate } = require('../src/orphan-gate');
+const celestialHierarchy = require('../src/celestial-hierarchy');
 
 // Each test gets its own pair: persist() writes the ledger to disk and a new
 // createFillLedger on the same pair would reload it.
@@ -30,7 +31,7 @@ const makeLedger = () => {
   // Counts real disk writes, including internal persist() calls the ledger makes
   // through its closure (a spy on ledger.persist would miss those).
   const baseline = ledger._test.getWriteCount();
-  return { ledger, persistCount: () => ledger._test.getWriteCount() - baseline };
+  return { ledger, reloadLedger: () => createFillLedger('coinbase', pair, pair), persistCount: () => ledger._test.getWriteCount() - baseline };
 };
 
 const run = (ledger, positionState, logs = [], extraDeps = {}) => repairHistoricalFillAnnotations({
@@ -103,6 +104,66 @@ describe('repairHistoricalFillAnnotations', () => {
     assert.equal(byTrade(ledger, 'b-buy2').sellOrderId, undefined);
     // The buy's sellOrderId link persists; nothing is left dirty for the final flush.
     assert.equal(persistCount(), 1);
+  });
+
+  it('leaves orphan-gated sell rows and their matching buy unannotated', () => {
+    const { ledger } = makeLedger();
+    ledger.ingestFill({ tradeId: 'gate-buy', orderId: 'gate-buy', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    for (const [index, time] of [2, 3].entries()) {
+      ledger.ingestFill({ tradeId: `gate-sell-${index}`, orderId: 'gate-sell', side: 'sell', price: '60000', size: '0.005', tradeTime: at(time) }, null, { skipPersist: true });
+    }
+    run(ledger, {
+      celestialBodies: [],
+      activeTpOrderId: null,
+      orphanGate: { orders: { 'gate-sell': { matchedBodyIds: [], maxExecuted: 0.01 } } },
+    });
+
+    for (const id of ['gate-sell-0', 'gate-sell-1', 'gate-buy']) {
+      const fill = byTrade(ledger, id);
+      assert.equal(fill.isBodyOwned, undefined, id);
+      assert.equal(fill.bodyPnl, undefined, id);
+      assert.equal(fill.bodyHoldbackAsset, undefined, id);
+      assert.equal(fill.sellOrderId, undefined, id);
+    }
+  });
+
+  it('does not merge an orphan buy into a body held by the orphan gate', () => {
+    const { ledger } = makeLedger();
+    ledger.ingestFill({ tradeId: 'orphan-buy', orderId: 'orphan-buy', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    const body = celestialHierarchy.createNewBody({ assetQty: 0.01, costBasis: 500, avgPrice: 50000 }, 'body-buy');
+    Object.assign(body, { createdAt: T0, tpPrice: 50500, tpOrderId: 'body-tp' });
+    const positionState = {
+      celestialBodies: [body],
+      activeTpOrderId: null,
+      orphanGate: { orders: { 'stray-sell': { matchedBodyIds: [body.id], maxExecuted: 0.005 } } },
+    };
+    const orphanGate = createOrphanGate({
+      positionState, logger: { info() {}, warn() {} }, exchange: 'coinbase', productId: 'BTC-USDC', baseCurrency: 'BTC',
+    });
+
+    run(ledger, positionState, [], { celestialHierarchy, orphanGate });
+
+    assert.equal(body.assetQty, 0.01);
+    assert.equal(body.costBasis, 500);
+    assert.deepEqual(body.sourceOrderIds, ['body-buy']);
+    assert.equal(byTrade(ledger, 'orphan-buy').bodyId, undefined);
+  });
+
+  it('persists orphan-buy ownership when the receiving body has no TP', () => {
+    const { ledger, reloadLedger, persistCount } = makeLedger();
+    ledger.ingestFill({ tradeId: 'orphan-buy', orderId: 'orphan-buy', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    const body = celestialHierarchy.createNewBody({ assetQty: 0.01, costBasis: 500, avgPrice: 50000 }, 'body-buy');
+    Object.assign(body, { createdAt: T0, tpPrice: 50500, tpOrderId: null });
+
+    run(ledger, { celestialBodies: [body], activeTpOrderId: null }, [], { celestialHierarchy });
+
+    assert.equal(body.assetQty, 0.02);
+    assert.equal(persistCount(), 1);
+    const reloaded = byTrade(reloadLedger(), 'orphan-buy');
+    assert.equal(reloaded.isBodyOwned, true);
+    assert.equal(reloaded.bodyId, body.id);
+    assert.equal(reloaded.bodyTier, body.tier);
+    assert.equal(reloaded.sellOrderId, undefined);
   });
 
   it('does not re-book a foreign (untrackedSell) sell as a body sell or close the matching buy', () => {

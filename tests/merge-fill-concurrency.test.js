@@ -955,6 +955,80 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     // own contribution to realizedAssetPnL is exactly that value: 0.
   });
 
+  for (const afterCommit of [false, true]) {
+    it(`handles an immediate booking error ${afterCommit ? 'after' : 'before'} the roll-up sale commits`, async () => {
+      const orderId = `tp-rollup-retry-${afterCommit}`;
+      const source = makeBody('rollup-source', 50000, 0.01, orderId);
+      source.assetOnOrder = 0.009;
+      const target = makeBody('rollup-target', 51000, 0.02, 'untouched-target');
+      const execution = { orderId, filledSize: 0.004, filledValue: 202, averageFilledPrice: 50500, totalFees: 0.02 };
+      let cancelled = false;
+      const placed = [];
+      const eng = makeEngine({
+        bodies: [source, target],
+        adapter: {
+          getOrder: async (id) => ({ status: id === orderId && cancelled ? 'CANCELLED' : 'OPEN' }),
+          getOpenOrders: async () => [],
+          getOrderFills: async (id) => [{
+            tradeId: `${id}-t1`, orderId: id, side: 'sell', price: '50500', size: '0.004',
+            totalCommission: '0.02', tradeTime: new Date().toISOString(),
+          }],
+        },
+        executor: {
+          cancelBodyTpOrder: async () => { cancelled = true; return { cancelled: true, ...execution }; },
+          placeBodyTpOrder: async (size, price, bodyId) => {
+            placed.push({ bodyId, size });
+            return { success: true, orderId: `rollup-replaced-${placed.length}` };
+          },
+          handleOrderFill: id => { if (afterCommit && id === orderId) throw new Error('ack failed'); },
+        },
+      });
+      const ledger = eng.getFillLedger();
+      const aggregate = ledger.aggregateFills;
+      if (!afterCommit) {
+        // Fail after the dispatch claimed its sell dedup key but before it
+        // consumed the snapshot or changed the body's quantity.
+        ledger.aggregateFills = () => {
+          ledger.aggregateFills = aggregate;
+          throw new Error('aggregation interrupted');
+        };
+      }
+
+      const result = await eng.manualMergeBody(source.id, { targetId: target.id });
+      assert.equal(result.success, false);
+      assert.match(result.message, afterCommit ? /— booked,/ : /deferred to reconciliation/);
+      assert.equal(eng._test.getMergeTpSnapshots().completed.has(orderId), false);
+      const saved = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'regime-state.json'), 'utf8'));
+      const persisted = saved.position.celestialBodies.find(body => body.id === source.id);
+
+      if (!afterCommit) {
+        assert.equal(eng._test.expiringStores.sell.size, 0, 'failed booking released its dedup key');
+        for (const body of [source, persisted]) {
+          assert.equal(body.tpOrderId, orderId);
+          assert.equal(body.tpPrice, 50500);
+          assert.equal(body.assetOnOrder, 0.009);
+          assert.equal(body.assetQty, 0.01);
+          assert.deepEqual(body.pendingTpCancelExecution, execution);
+        }
+        await eng._test.ensureTakeProfitPlaced();
+        assert.equal(placed.length, 0);
+        await Promise.all(eng._test.reconcileBodyTps());
+      } else {
+        assert.equal(persisted.assetQty, 0.006);
+        assert.equal(persisted.pendingTpCancelExecution, undefined);
+        assert.notEqual(persisted.tpOrderId, orderId);
+      }
+      assert.equal(source.pendingTpCancelExecution, undefined);
+      assert.equal(source.assetQty, 0.006);
+      assert.equal(source.costBasis, 300);
+      assert.notEqual(source.tpOrderId, orderId);
+      const replacements = placed.filter(p => p.bodyId === source.id);
+      assert.equal(replacements.length, 1);
+      assert.ok(replacements[0].size > 0 && replacements[0].size <= 0.006);
+      assert.equal(ledger.getSellBooking(orderId).bookedSize, 0.004);
+    });
+  }
+
   it('restores the source TP and books the sold tranche when the TARGET TP fires during cancel', async () => {
     const calls = [];
     let getOrderTgtCalls = 0;

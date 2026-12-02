@@ -232,6 +232,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       // Publish BEFORE the cancel sweep starts: a slow or rejected cancel must
       // never delay or swallow the operator's SAFE warning (issue #1030).
       tradeEvents.safeMode(exchange, reason, fundEventData);
+      if (callbacks.onHealthChange) {
+        callbacks.onHealthChange('SAFE', reason);
+      }
       return fencedWrite(`engine-safe-mode:${fundLabel}`, async () => {
         logger.warn(`⚠️ [${exchange}] SAFE mode: ${reason}`, { reason });
         // A disk fault is not an exchange fault (issue #532): the intervention is
@@ -241,14 +244,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         // unmanaged-position fault, which is strictly worse.
         if (!isPersistenceOnlySafeReason(reason)) {
           // A failed sweep is logged rather than thrown: the health monitor
-          // never awaits this callback, so a rejection would go unhandled, and
-          // the dashboard still has to hear about the SAFE transition.
+          // never awaits this callback, so a rejection would go unhandled.
           await orderExecutor.cancelAllEntries().catch((err) => logger.error(
             `❌ [${exchange}] SAFE-mode entry cancel failed: ${err.message}`, { error: err.message, reason }
           ));
-        }
-        if (callbacks.onHealthChange) {
-          callbacks.onHealthChange('SAFE', reason);
         }
       });
     },
@@ -295,9 +294,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   const regimeDetector = createRegimeDetector(exchange, config, {
     onTransition: (prevMode, newMode, reason) => {
       tradeEvents.emitTradeEvent('regime_change', exchange, `${prevMode} -> ${newMode}`, { prevMode, newMode, reason });
-      if (callbacks.onRegimeChange) {
-        callbacks.onRegimeChange(prevMode, newMode, reason);
-      }
     },
   }, productId);
 
@@ -1485,20 +1481,21 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getOrderExecutor: () => orderExecutor,
     getPriceIncrement: () => priceIncrement,
     lookupOrNull, saveLiveState,
-    handleOrderFill: (fillData) => handleOrderFill(fillData),
+    bookMergeTpCancelExecution: (body, snapshot, execution, context) =>
+      bookMergeTpCancelExecution(body, snapshot, execution, context),
     cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
     orphanGate,
     placeBodyTp: (body) => placeBodyTp(body),
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
     calculateDynamicTpPercent: () => calculateDynamicTpPercent(),
   });
-  const { handleOrderFill, handleOrderFillImpl, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution } =
+  const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
     createFillHandler({
       exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks,
       fillLedger, FillValidationError,
       getAdapter: () => adapter,
       getOrderExecutor: () => orderExecutor,
-      isBodyTpSellOrder, fencedWrite, saveLiveState, handleBuyOrderFill, orphanGate,
+      isBodyTpSellOrder, fencedWrite, saveLiveState, handleBuyOrderFill, orphanGate, completeMergeSnapshot, completedMergeTpOrders,
       handleSellOrderFill: (fillData, dedupRef, keepEntryTracked, evidence) =>
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
@@ -1910,8 +1907,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // consumption model says which of it is still open. Needs no exchange
     // call, so it also covers funds the balance check below cannot.
     const ledger = computeLedgerCoverage(inBodies);
+    const hasLedgerGap = Math.abs(ledger.unmodelled) > tolerance;
+    const ledgerCoverage = { ledger, tolerance, hasLedgerGap };
     const reportLedgerGap = () => {
-      if (Math.abs(ledger.unmodelled) <= tolerance) return;
+      if (!hasLedgerGap) return;
       logger.warn(
         `⚖️ [${exchange}] Ledger coverage gap: ledger nets ${ledger.net} ${baseCurrency}, model accounts for ${roundAsset(ledger.inBodies + ledger.reserves)} `
         + `(${ledger.inBodies} in bodies + ${ledger.reserves} reserves) — ${ledger.unmodelled} ${baseCurrency} untracked; ledger holds ${ledger.heldOpen} ${baseCurrency} of buys open`
@@ -1921,7 +1920,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     };
 
     if (typeof adapter.getAccountBalance !== 'function') {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'adapter has no account balance', ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: 'adapter has no account balance', ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
@@ -1932,14 +1931,14 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     const sharingBase = getConfiguredFunds()
       .filter(f => f.exchange === exchange && getBaseCurrency(f.pair) === baseCurrency);
     if (sharingBase.length > 1) {
-      positionCoverage = { checkedAt: Date.now(), skipped: `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`, ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`, ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
     const balance = await adapter.getAccountBalance(baseCurrency);
     const onExchange = Number(balance?.total);
     if (!Number.isFinite(onExchange)) {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'account balance unavailable', ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: 'account balance unavailable', ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
@@ -1952,7 +1951,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       inBodies: roundAsset(inBodies),
       reserves: roundAsset(reserves),
       unmodelled,
-      ledger,
+      ...ledgerCoverage,
     };
 
     if (Math.abs(unmodelled) <= tolerance) return;
@@ -2884,7 +2883,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getPriceIncrement: () => priceIncrement,
     getCycleResetGeneration: () => cycleResetGeneration,
     lookupOrNull, captureEntryAdmission, getState, getStatus,
-    handleOrderFillImpl, completeMergeSnapshot, cancelBodyTpForReplace,
+    bookMergeTpCancelExecution, completeMergeSnapshot, cancelBodyTpForReplace,
     placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
     saveLiveState, refreshRealizedFromCyclePairs,

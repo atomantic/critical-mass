@@ -22,27 +22,17 @@
  * prices and are flagged `substitute`.
  */
 
-const fs = require('fs');
 const path = require('path');
 const { createCandleAggregator, TIMEFRAME_KEYS } = require('../candle-aggregator');
-const { seedDerivedTimeframes, aggregateCandles } = require('../candle-cache');
-const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
+const { seedDerivedTimeframes } = require('../candle-cache');
+const {
+  MINUTE_MS, CRYPTOCOM_SEED_TIMEFRAMES: SEEDED, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
+  FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
+  listRecordedIndexFiles, readRecordedIndexFile, accumulateIndexSample,
+} = require('./cryptocom-index-io');
 
-const MINUTE_MS = 60_000;
-/** Fetched timeframe -> [bucket ms, bars seeded, Crypto.com name]: 1m 3h, 5m 15h, 15m 45h, 1h 220h, 1d 365d. */
-const SEEDED = /** @type {const} */ ({
-  '1m': [MINUTE_MS, 180, '1m'],
-  '5m': [5 * MINUTE_MS, 180, '5m'],
-  '15m': [15 * MINUTE_MS, 180, '15m'],
-  '1h': [60 * MINUTE_MS, 220, '1h'],
-  '1d': [1440 * MINUTE_MS, 365, '1D'],
-});
 /** 1m first: the higher seeds net out the boundary minute it records. */
 const SEED_TFS = /** @type {Array<keyof typeof SEEDED>} */ (Object.keys(SEEDED));
-const MIN_VALUES = 30;
-/** Values and trades can arrive a moment after their second. */
-const FINALIZE_DELAY_MS = 2_000;
-const GIVE_UP_MS = 120_000;
 /**
  * The btc-feed watchdog calls the trade socket stalled 30s after its last trade and backdates
  * the outage. A minute whose last trade came more than 28s before its end is held until that
@@ -51,97 +41,75 @@ const GIVE_UP_MS = 120_000;
 const QUIET_MS = 28_000;
 const STALL_MS = 30_000;
 /** A failed seed retries after 30s, doubling per failure to 15 min, back to 30s once one succeeds. */
-const SEED_RETRY_MS = 30_000;
 const SEED_RETRY_MAX_MS = 15 * 60_000;
-const FETCH_INTERVAL_MS = 20_000;
-const POLL_MS = 1_000;
-const MAX_PAGE = 300;
 /** A seeded timeframe needs at least this share of its bars, or the attempt fails. */
 const MIN_SEED_SHARE = 0.9;
 const STATUS_MINUTES = 60;
 /** Index and trades kept before seeding; the seed covers anything older. */
 const UNSEEDED_KEEP_MS = 5 * MINUTE_MS;
-const CANDLE_URL = 'https://api.crypto.com/exchange/v1/public/get-candlestick?instrument_name=BTC_USD';
+
+/** @typedef {import('./cryptocom-index-io').Candle} Candle */
+/** @typedef {import('./cryptocom-index-io').IndexMinute} IndexMinute */
+/** @typedef {{open: number, high: number, low: number, close: number, openTs: number, closeTs: number, count: number}} RecordedBucket */
 
 /**
- * @typedef {{timestamp: number, open: number, high: number, low: number, close: number, volume: number, substitute?: true}} Candle
- * @typedef {{open: number, high: number, low: number, close: number, n: number}} IndexMinute
- * @typedef {{t: number, open: number, high: number, low: number, close: number, samples: number}} RecordedMinute
- */
-
-const floorMinute = (ms) => Math.floor(ms / MINUTE_MS) * MINUTE_MS;
-
-/**
- * Crypto.com BTC_USD candles, oldest first: windows of up to 300 bars walked back from
- * `endTs`, each with `start_ts = end_ts - n × span`. Throws on a failed page; a short
- * history comes back short, for the caller to judge.
- * @param {keyof typeof SEEDED} tf
- * @param {{count: number, endTs?: number}} opts
- * @returns {Promise<Candle[]>}
- */
-const fetchBtcUsd = async (tf, { count, endTs = Date.now() }) => {
-  const span = SEEDED[tf][0];
-  /** @type {Map<number, Candle>} */
-  const byTime = new Map();
-  for (let left = count, end = endTs; left > 0; left -= MAX_PAGE) {
-    const n = Math.min(MAX_PAGE, left);
-    const start = end - n * span;
-    const res = await fetch(`${CANDLE_URL}&timeframe=${SEEDED[tf][2]}&count=${n}&start_ts=${start}&end_ts=${end}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
-    if (!res.ok) throw new Error(`BTC_USD ${tf} candles: HTTP ${res.status}`);
-    const data = (await res.json())?.result?.data;
-    for (const c of Array.isArray(data) ? data : []) {
-      const bar = { timestamp: c.t, open: parseFloat(c.o), high: parseFloat(c.h), low: parseFloat(c.l), close: parseFloat(c.c), volume: parseFloat(c.v) };
-      if (Object.values(bar).every(Number.isFinite)) byTime.set(bar.timestamp, bar);
-    }
-    // The next window ends 1ms before this one's oldest whole bucket, so windows never overlap.
-    end = Math.floor(start / span) * span + span - 1;
-  }
-  return [...byTime.values()].sort((x, y) => x.timestamp - y.timestamp).slice(-count);
-};
-
-/**
- * Recorded index minutes with at least 30 samples from `from` on, oldest first (see
- * src/btc-feed/index-history.js). A missing directory is no history.
+ * The index recorder puts each minute in its UTC day file. Fold each deduplicated day
+ * into the fetched seed windows, counting all valid minutes from the oldest seed onward.
  * @param {string} dir
- * @param {number} from
- * @returns {Promise<RecordedMinute[]>}
+ * @param {Candle[][]} fetched
  */
-const readRecorded = async (dir, from) => {
-  let names;
-  try {
-    names = await fs.promises.readdir(dir);
-  } catch (err) {
-    if (err.code === 'ENOENT') return [];
-    throw err;
-  }
-  const first = `index-${new Date(Math.floor(from / 86_400_000) * 86_400_000).toISOString().slice(0, 10)}.jsonl`;
-  /** @type {Map<number, RecordedMinute>} */
-  const byTime = new Map();
-  for (const name of names.filter((n) => /^index-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n >= first)) {
-    for (const line of (await fs.promises.readFile(path.join(dir, name), 'utf8')).split('\n')) {
-      try {
-        const m = JSON.parse(line);
-        if (m.t >= from && m.samples >= MIN_VALUES && [m.t, m.open, m.high, m.low, m.close].every(Number.isFinite)) byTime.set(m.t, m);
-      } catch { /* blank or torn line */ }
+const readRecordedBuckets = async (dir, fetched) => {
+  const windows = SEED_TFS.map((tf, i) => {
+    const span = SEEDED[tf][0];
+    const candles = fetched[i];
+    return {
+      span,
+      from: candles[0].timestamp,
+      until: candles[candles.length - 1].timestamp + span,
+      buckets: /** @type {Map<number, RecordedBucket>} */ (new Map()),
+    };
+  });
+  const from = Math.min(...windows.map((window) => window.from));
+  let recordedMinutes = 0;
+  for (const name of (await listRecordedIndexFiles(dir, from)).sort()) {
+    const day = await readRecordedIndexFile(path.join(dir, name), from);
+    recordedMinutes += day.size;
+    for (const { t, open, high, low, close } of day.values()) {
+      for (const window of windows) {
+        if (t < window.from || t >= window.until) continue;
+        const timestamp = Math.floor(t / window.span) * window.span;
+        const bucket = window.buckets.get(timestamp);
+        if (!bucket) {
+          window.buckets.set(timestamp, { open, high, low, close, openTs: t, closeTs: t, count: 1 });
+          continue;
+        }
+        if (t < bucket.openTs) {
+          bucket.open = open;
+          bucket.openTs = t;
+        }
+        if (t > bucket.closeTs) {
+          bucket.close = close;
+          bucket.closeTs = t;
+        }
+        if (high > bucket.high) bucket.high = high;
+        if (low < bucket.low) bucket.low = low;
+        bucket.count++;
+      }
     }
   }
-  return [...byTime.values()].sort((a, b) => a.t - b.t);
+  return { buckets: windows.map((window) => window.buckets), recordedMinutes };
 };
 
 /**
  * Seeded buckets with every minute recorded take the recorded OHLC; volume stays REST.
  * @param {Candle[]} candles
  * @param {number} span
- * @param {RecordedMinute[]} minutes
+ * @param {Map<number, RecordedBucket> | undefined} buckets
  */
-const withRecorded = (candles, span, minutes) => {
-  // Volume 1 per minute, so a bucket's volume counts its recorded minutes.
-  const full = new Map(aggregateCandles(minutes.map((m) => ({ timestamp: m.t, open: m.open, high: m.high, low: m.low, close: m.close, volume: 1 })), span)
-    .filter((b) => b.volume === span / MINUTE_MS)
-    .map((b) => [b.timestamp, b]));
+const withRecorded = (candles, span, buckets) => {
   return candles.map((c) => {
-    const b = full.get(c.timestamp);
-    return b ? { ...c, open: b.open, high: b.high, low: b.low, close: b.close } : c;
+    const b = buckets?.get(c.timestamp);
+    return b?.count === span / MINUTE_MS ? { ...c, open: b.open, high: b.high, low: b.low, close: b.close } : c;
   });
 };
 
@@ -192,16 +160,7 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
   const onIndex = ({ value, timestamp }) => {
     if (!Number.isFinite(value) || !Number.isFinite(timestamp)) return;
     lastPrice = { value, at: now() };
-    const t = floorMinute(timestamp);
-    if (agg && t < next) return;
-    const m = live.get(t);
-    if (!m) live.set(t, { open: value, high: value, low: value, close: value, n: 1 });
-    else {
-      m.high = Math.max(m.high, value);
-      m.low = Math.min(m.low, value);
-      m.close = value;
-      m.n++;
-    }
+    accumulateIndexSample(live, value, timestamp, agg ? next : -Infinity);
   };
 
   /** @param {{qty: number, timestamp: number, id: string}} trade */
@@ -269,26 +228,25 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       lastSeedAt = -Infinity;
       return;
     }
-    /** @type {RecordedMinute[]} */
-    let minutes = [];
+    let recorded;
     try {
-      minutes = await readRecorded(path.join(DATA_DIR, 'btc-feed'), Math.min(...fetched.map((c) => c[0].timestamp)));
+      recorded = await readRecordedBuckets(path.join(DATA_DIR, 'btc-feed'), fetched);
     } catch (err) {
       logger.warn(`⚠️ 🕯️ Recorded index minutes could not be read: ${err.message}`, { action: 'cryptocom-candles-seed', error: err.message });
     }
     if (mine !== generation) return;
     const seeded = createCandleAggregator();
-    SEED_TFS.forEach((tf, i) => seeded.seedCandles(tf, withRecorded(fetched[i], SEEDED[tf][0], minutes), at, { boundaryInclusive: true }));
+    SEED_TFS.forEach((tf, i) => seeded.seedCandles(tf, withRecorded(fetched[i], SEEDED[tf][0], recorded?.buckets[i]), at, { boundaryInclusive: true }));
     seedDerivedTimeframes(seeded, at);
     const seededMinutes = seeded.getCandles('1m');
     if (!seededMinutes.length) return;
-    const recorded = new Set(minutes.map((m) => m.t));
-    for (const c of seededMinutes) if (!recorded.has(c.timestamp)) substitutes.add(c.timestamp);
+    const recorded1m = recorded?.buckets[0];
+    for (const c of seededMinutes) if (recorded1m?.get(c.timestamp)?.openTs !== c.timestamp) substitutes.add(c.timestamp);
     agg = seeded;
     seedFailures = 0;
     next = seededMinutes[seededMinutes.length - 1].timestamp + MINUTE_MS;
     dropBefore(next);
-    logger.info(`ℹ️ 🕯️ Crypto.com candles seeded; live from ${new Date(next).toISOString()}`, { action: 'cryptocom-candles-seed', next, recordedMinutes: minutes.length });
+    logger.info(`ℹ️ 🕯️ Crypto.com candles seeded; live from ${new Date(next).toISOString()}`, { action: 'cryptocom-candles-seed', next, recordedMinutes: recorded?.recordedMinutes ?? 0 });
   };
 
   /** @param {number} t @param {'index' | 'substitute' | 'gap'} outcome */
@@ -310,7 +268,7 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
     while (at >= next + MINUTE_MS + FINALIZE_DELAY_MS) {
       const t = next;
       const index = live.get(t);
-      const fromIndex = Boolean(index && index.n >= MIN_VALUES);
+      const fromIndex = Boolean(index && index.n >= MIN_INDEX_VALUES);
       const covered = t >= subscribedAt && getTradeCoverage(t);
       // A quiet minute may be a stall the watchdog has not called yet: ask again once it has.
       const lastTrade = trades.get(t)?.last ?? lastTradeTs;

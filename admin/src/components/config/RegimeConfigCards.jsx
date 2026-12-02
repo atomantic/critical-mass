@@ -121,7 +121,7 @@ export function TakeProfitCard({ regimeConfig, baseCurrency, defaults, handleReg
   return (
     <SectionCard title="Take-Profit">
       <div className="grid grid-cols-2 gap-3">
-        <FormInput label="TP Multiplier" hint="ATR-based TP scaling factor" value={fv('tpMult')} onChange={(v) => handleRegimeChange('tpMult', v)} type="number" />
+        <FormInput label="TP Multiplier" hint="Scales the swing range of the last three 5-minute candles" value={fv('tpMult')} onChange={(v) => handleRegimeChange('tpMult', v)} type="number" />
         <FormInput label="TP Min %" hint="Floor for take-profit percentage" value={fv('tpMinPercent')} onChange={(v) => handleRegimeChange('tpMinPercent', v)} type="number" />
         <FormInput label="TP Max %" hint="Ceiling for take-profit percentage" value={fv('tpMaxPercent')} onChange={(v) => handleRegimeChange('tpMaxPercent', v)} type="number" />
         <FormInput label="Holdback Ratio" hint="Base share of gross TP profit allocated to retained asset (0-1)" value={fv('holdbackRatio')} onChange={(v) => handleRegimeChange('holdbackRatio', v)} type="number" />
@@ -141,7 +141,7 @@ export function RegimeDetectionCard({ regimeConfig, defaults, handleRegimeChange
   return (
     <DisclosureCard cardId="regimeDetection" title="Regime Detection" disclosure={disclosure}>
       <div className="grid grid-cols-2 gap-3">
-        <FormInput label="Momentum Mult" hint="VWAP divergence threshold (×10 bps)" value={fv('momentumMult')} onChange={(v) => handleRegimeChange('momentumMult', v)} type="number" />
+        <FormInput label="Momentum Mult" hint="Candle momentum threshold (×10 bps), amplified by trade imbalance when available" value={fv('momentumMult')} onChange={(v) => handleRegimeChange('momentumMult', v)} type="number" />
         <FormInput label="Vol Expansion" hint="realizedVol/baseline ratio to enter CAUTION" value={fv('volExpansionMult')} onChange={(v) => handleRegimeChange('volExpansionMult', v)} type="number" />
         <FormInput label="Vol Contraction" hint="realizedVol/baseline ratio to return to HARVEST" value={fv('volContractionMult')} onChange={(v) => handleRegimeChange('volContractionMult', v)} type="number" />
         <FormInput label="VWAP Hours" hint="Rolling window for VWAP calculation" value={fv('vwapPeriodHours')} onChange={(v) => handleRegimeChange('vwapPeriodHours', v)} type="number" />
@@ -283,7 +283,7 @@ export function TpAutoManagementCard({ regimeConfig, defaults, handleRegimeChang
         />
         {regimeConfig.tpAutoManaged && (
           <span className="text-xs text-cyan-400">
-            TP values will be dynamically adjusted based on observed cycle data
+            Adjusts TP using completed cycles and streaming volatility samples
           </span>
         )}
       </div>
@@ -298,8 +298,9 @@ export function TpAutoManagementCard({ regimeConfig, defaults, handleRegimeChang
             <FormInput label="TP Absolute Max %" hint="Hard ceiling: TP can never go above this" value={fv('tpAbsoluteMax')} onChange={(v) => handleRegimeChange('tpAbsoluteMax', v)} type="number" />
           </div>
           <div className="mt-2 text-xs text-gray-400">
-            Auto-adjusts TP range every {fv('tpEvaluationCycles')} cycles or {fv('tpEvaluationMaxHours')}h.
-            Requires {fv('tpMinSampleSize')} samples before first adjustment.
+            After at least {fv('tpMinSampleSize')} completed cycles, evaluates the TP range every {fv('tpEvaluationCycles')} cycles
+            or on the next completed cycle after {fv('tpEvaluationMaxHours')} hours.
+            Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate.
             The Holdback Ratio stays at the value configured in the Take-Profit card.
           </div>
         </>
@@ -362,7 +363,7 @@ export function RiskCapsCard({ regimeConfig, baseCurrency, quoteCurrency, defaul
         <FormInput label={`Max Deployed (${quoteCurrency})`} hint={`Max ${quoteCurrency} deployed across open positions and pending buys`} value={fv('maxUsdcDeployed')} onChange={(v) => handleRegimeChange('maxUsdcDeployed', v)} type="number" />
         <FormInput label="Max Drawdown %" hint="Pause new buys when fund equity (capital + realized + held coins at market) falls this % below its peak" value={fv('maxDrawdownPercent')} onChange={(v) => handleRegimeChange('maxDrawdownPercent', v)} type="number" />
         <FormInput label="Liquidity Factor Cap" hint="Max reactive size multiplier as price drops below average cost basis (orderbook depth is unavailable in this build)" value={fv('liquidityFactorCap')} onChange={(v) => handleRegimeChange('liquidityFactorCap', v)} type="number" />
-        <FormInput label="Divergence Scale %" hint="Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap" value={fv('divergenceScalePct')} onChange={(v) => handleRegimeChange('divergenceScalePct', v)} type="number" />
+        <FormInput label="Divergence Scale %" hint="Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap (0.5–20)" value={fv('divergenceScalePct')} onChange={(v) => handleRegimeChange('divergenceScalePct', v)} type="number" />
         <FormInput label="Drawdown Reset (hrs)" hint="Hours at drawdown cap before auto-resuming (0 = off)" value={fv('drawdownResetHours')} onChange={(v) => handleRegimeChange('drawdownResetHours', v)} type="number" />
         <FormInput label="Cycle Reset (hrs)" hint="Hours at cycle buys limit before auto-resetting (0 = off)" value={fv('cycleResetHours')} onChange={(v) => handleRegimeChange('cycleResetHours', v)} type="number" />
       </div>
@@ -378,7 +379,7 @@ export function OrderExecutionCard({ regimeConfig, defaults, handleRegimeChange,
   return (
     <DisclosureCard cardId="orderExecution" title="Order Execution" disclosure={disclosure}>
       <div className="grid grid-cols-2 gap-3">
-        <FormInput label="Entry Offset (bps)" hint="Place limit buy this many bps below market" value={fv('entryOffsetBps')} onChange={(v) => handleRegimeChange('entryOffsetBps', v)} type="number" />
+        <FormInput label="Entry Offset (bps)" hint="Place limit buys this many bps below the current best bid" value={fv('entryOffsetBps')} onChange={(v) => handleRegimeChange('entryOffsetBps', v)} type="number" />
         <FormInput label="Entry Offset Up (bps)" hint="Offset when momentum is UP (tighter to fill before rise)" value={fv('entryOffsetUpBps')} onChange={(v) => handleRegimeChange('entryOffsetUpBps', v)} type="number" />
         <FormInput label="Entry Offset Down (bps)" hint="Offset when momentum is DOWN (deeper to catch the dip)" value={fv('entryOffsetDownBps')} onChange={(v) => handleRegimeChange('entryOffsetDownBps', v)} type="number" />
         <FormInput label="Entry Max Retries" hint="Max entry retries after post-only rejections and immediate post-only cancellations" value={fv('entryMaxRetries')} onChange={(v) => handleRegimeChange('entryMaxRetries', v)} type="number" />
@@ -408,8 +409,8 @@ export function SafetyTailEventsCard({ regimeConfig, defaults, handleRegimeChang
           <div className="grid grid-cols-2 gap-3">
             <FormInput label="Max Spread (bps)" hint="Pause entries when bid-ask spread exceeds this" value={fv('maxSpreadBps')} onChange={(v) => handleRegimeChange('maxSpreadBps', v)} type="number" />
             <DurationInput label="Spread Pause" hint="How long to pause after spread breach" value={fv('spreadPauseMs')} onChange={(v) => handleRegimeChange('spreadPauseMs', v)} />
-            <FormInput label="Flash Move Mult" hint="ATR multiplier to detect flash crashes" value={fv('flashMoveMult')} onChange={(v) => handleRegimeChange('flashMoveMult', v)} type="number" />
-            <DurationInput label="Flash Cooldown" hint="Pause duration after flash event detected" value={fv('flashCooldownMs')} onChange={(v) => handleRegimeChange('flashCooldownMs', v)} />
+            <FormInput label="Flash Move Mult" hint="ATR multiplier for detecting sharp price moves in either direction" value={fv('flashMoveMult')} onChange={(v) => handleRegimeChange('flashMoveMult', v)} type="number" />
+            <DurationInput label="Flash Cooldown" hint="How long a flash move pauses additional buys in an active cycle. The first buy of a new cycle can still proceed." value={fv('flashCooldownMs')} onChange={(v) => handleRegimeChange('flashCooldownMs', v)} />
           </div>
           <div className="mt-3">
             <div className="flex items-center gap-2">

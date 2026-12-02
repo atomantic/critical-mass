@@ -8,7 +8,7 @@ const {
 } = require('../base-adapter');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
-const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
+const { incrementToDecimals, floorToIncrement, finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 
@@ -44,6 +44,20 @@ const RATE_LIMIT_BACKOFF_MS = 500;  // linear: 500ms, 1000ms
 // as an unknown outcome carrying the client_order_id instead of a plain network
 // error that a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_ENDPOINT = '/v1/order/new';
+const ORDER_STATUS_ENDPOINT = '/v1/order/status';
+
+/** @param {unknown} value @param {number} multiplier */
+const parseTimestampMs = (value, multiplier) => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const ms = new Date(Number(value) * multiplier).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/** @param {{timestampms?: number|string, timestamp?: number|string}} item */
+const getTimestampMs = (item) => parseTimestampMs(item.timestampms, 1) ?? parseTimestampMs(item.timestamp, 1000);
+
+/** @param {{timestampms?: number|string, timestamp?: number|string}} item */
+const toIsoTimestamp = (item) => new Date(getTimestampMs(item) ?? Date.now()).toISOString();
 
 /**
  * Build a self-spacing gate that serializes callers to at most one request per
@@ -115,6 +129,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     err?.status === 404 || /ordernotfound/i.test(err?.responseData?.reason ?? '');
 
   /**
+   * @param {Response} response
+   * @param {string} endpoint
+   * @param {any} responseData
+   */
+  const createApiError = (response, endpoint, responseData) => {
+    const detail = responseData?.reason || responseData?.message || '';
+    const error = Object.assign(new Error(`Gemini API ${response.status}: ${response.statusText}${detail ? ` (${detail})` : ''}`), {
+      status: response.status,
+      endpoint,
+      responseData,
+    });
+    return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
+  };
+
+  /**
    * Make authenticated REST request to Gemini API
    * Preserves large order IDs (exceeding JavaScript's MAX_SAFE_INTEGER) as strings
    * @param {string} endpoint - API endpoint (e.g., '/v1/balances')
@@ -122,6 +151,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
    * @returns {Promise<any>} API response
    */
   const makeRestRequest = async (endpoint, payload = {}, opts = {}) => {
+    const requestEndpoint = `POST ${endpoint}`;
     // retryRateLimit defaults true. Order placement (/v1/order/new) opts OUT:
     // blind-retrying it on a 429 could double-place if the 429 originated from
     // an intermediary AFTER the order reached the matching engine (Gemini does
@@ -161,16 +191,16 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         // Placement specifically must not degrade to a plain network error —
         // its outcome is unknown and must stay reconcilable by client_order_id.
         if (endpoint === ORDER_PLACEMENT_ENDPOINT) {
-          throw createAmbiguousPlacementError('Gemini', `POST ${endpoint}`, payload?.client_order_id, err.message);
+          throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, err.message);
         }
-        throw createNetworkError(`Gemini API network: ${describeTransportError(err)}`, `POST ${endpoint}`, err);
+        throw createNetworkError(`Gemini API network: ${describeTransportError(err)}`, requestEndpoint, err);
       }
 
       if (!response.ok) {
         // A 5xx may originate after the order reached the matching engine.
         // Keep the sent id reconcilable; never retry the POST blindly.
         if (endpoint === ORDER_PLACEMENT_ENDPOINT && response.status >= 500) {
-          throw createAmbiguousPlacementError('Gemini', `POST ${endpoint}`, payload?.client_order_id, `HTTP ${response.status}`);
+          throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, `HTTP ${response.status}`);
         }
         if (retryRateLimit && isRetryableRateLimit(response.status, attempt, RATE_LIMIT_MAX_RETRIES)) {
           await awaitAndAccountQueuedTime(sleep(RATE_LIMIT_BACKOFF_MS * (attempt + 1)));
@@ -178,17 +208,10 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         }
         let errData;
         try { errData = JSON.parse(rawText); } catch { errData = {}; }
-        const detail = errData.reason || errData.message || '';
-        const cleanError = new Error(`Gemini API ${response.status}: ${response.statusText}${detail ? ` (${detail})` : ''}`);
-        cleanError.status = response.status;
-        cleanError.endpoint = `POST ${endpoint}`;
-        cleanError.responseData = errData;
-        cleanError.orderNotFound = isOrderNotFound(cleanError);
-        throw cleanError;
+        throw createApiError(response, requestEndpoint, errData);
       }
 
       const preserved = rawText.replace(/"(order_id|tid)":\s*(\d{15,})/g, '"$1":"$2"');
-      const requestEndpoint = `POST ${endpoint}`;
       let acknowledgement;
       try {
         acknowledgement = JSON.parse(preserved);
@@ -199,7 +222,13 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         }
         throw createNetworkError(`Gemini API undecodable response on ${requestEndpoint}: ${err.message}`, requestEndpoint, err);
       }
-      if (endpoint !== ORDER_PLACEMENT_ENDPOINT) return acknowledgement;
+      if (endpoint !== ORDER_PLACEMENT_ENDPOINT) {
+        if (acknowledgement === null || typeof acknowledgement !== 'object') {
+          throw createNetworkError(`Gemini API expected a JSON object or array on ${requestEndpoint}`, requestEndpoint);
+        }
+        if (acknowledgement.result === 'error') throw createApiError(response, requestEndpoint, acknowledgement);
+        return acknowledgement;
+      }
 
       const rejected = acknowledgement?.result === 'error' &&
         typeof acknowledgement.reason === 'string' && acknowledgement.reason.trim().length > 0;
@@ -212,7 +241,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       // An identified IOC cancellation still needs a known fill amount: a
       // missing/invalid amount cannot establish that no money moved.
       if (!rejected && (!isUsableOrderId(acknowledgement?.order_id) || !validCancellationFlag || !confirmedCancellation)) {
-        throw createAmbiguousPlacementError('Gemini', `POST ${endpoint}`, payload?.client_order_id, 'malformed order acknowledgement');
+        throw createAmbiguousPlacementError('Gemini', requestEndpoint, payload?.client_order_id, 'malformed order acknowledgement');
       }
       return acknowledgement;
     }
@@ -264,6 +293,9 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     const geminiCurrency = currency.toUpperCase() === 'USDC' ? 'USD' : currency.toUpperCase();
 
     const balances = await makeRestRequest('/v1/balances');
+    if (!Array.isArray(balances)) {
+      throw createNetworkError('Gemini API expected an array of balances', 'POST /v1/balances');
+    }
 
     const account = balances.find(b => b.currency.toUpperCase() === geminiCurrency);
 
@@ -458,15 +490,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
 
     const result = await makeRestRequest('/v1/order/new', orderPayload, { retryRateLimit: false });
 
-    const success = !result.is_cancelled && result.order_id;
+    // A cancelled remainder can still leave an execution for the caller to book.
+    const filledSize = Math.max(0, parseFiniteNumber(result.executed_amount) || 0);
+    const filledPrice = Math.max(0, parseFiniteNumber(result.avg_execution_price) || 0);
+    const success = isUsableOrderId(result.order_id) && (!result.is_cancelled || filledSize > 0);
+    const cancellationMessage = postOnly ? 'Order was cancelled (maker-or-cancel rejected)' : 'Order was cancelled';
 
     return {
       orderId: result.order_id,
       clientOrderId,
       success,
-      errorMessage: result.reason || (result.is_cancelled ? 'Order was cancelled (maker-or-cancel rejected)' : null),
+      errorMessage: success ? null : result.reason || (result.is_cancelled ? cancellationMessage : null),
       baseSize: roundedAmount,
       limitPrice: roundedPrice,
+      filledSize,
+      filledPrice,
     };
   };
 
@@ -545,9 +583,18 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       averageFilledPrice: avgPrice,
       completionPercentage: originalAmount > 0 ? (executedAmount / originalAmount) * 100 : 0,
       totalFees: 0, // Gemini fees are deducted from proceeds, need to calculate separately
-      createdTime: new Date(result.timestampms).toISOString(),
+      createdTime: toIsoTimestamp(result),
       clientOrderId: result.client_order_id || null,
     };
+  };
+
+  /** @param {string} orderId */
+  const fetchOrderStatus = async (orderId) => {
+    const order = await makeRestRequest(ORDER_STATUS_ENDPOINT, { order_id: orderId });
+    if (Array.isArray(order) || !isUsableOrderId(order.order_id)) {
+      throw createNetworkError('Gemini API order status did not identify an order', `POST ${ORDER_STATUS_ENDPOINT}`);
+    }
+    return order;
   };
 
   /**
@@ -556,10 +603,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
    * @returns {Promise<OrderDetails>} Order details
    */
   adapter.getOrder = async (orderId) => {
-    // Gemini order IDs can exceed JavaScript's MAX_SAFE_INTEGER
-    // Pass as number but let JSON serialization handle it
-    const result = await makeRestRequest('/v1/order/status', { order_id: orderId });
-    return normalizeOrderStatus(result);
+    return normalizeOrderStatus(await fetchOrderStatus(orderId));
   };
 
   /**
@@ -580,7 +624,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     if (!clientOrderId) return null;
 
     const notFound = Symbol('order-not-found');
-    let result = await makeRestRequest('/v1/order/status', { client_order_id: clientOrderId })
+    let result = await makeRestRequest(ORDER_STATUS_ENDPOINT, { client_order_id: clientOrderId })
       .catch((err) => {
         if (isOrderNotFound(err)) return notFound;
         throw err;
@@ -624,9 +668,13 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
    */
   adapter.getOpenOrders = async (productId) => {
     const orders = await makeRestRequest('/v1/orders');
+    if (!Array.isArray(orders)) {
+      throw createNetworkError('Gemini API expected an array of open orders', 'POST /v1/orders');
+    }
+    const symbol = toGeminiSymbol(productId);
 
     return orders
-      .filter(order => toGeminiSymbol(productId) === order.symbol.toLowerCase())
+      .filter(order => typeof order?.symbol === 'string' && order.symbol.toLowerCase() === symbol)
       .map(order => {
         // finiteFloat (not a bare `parseFloat(x || 0)`) guards a TRUTHY but
         // non-numeric field too — e.g. original_amount: "N/A" — which would
@@ -659,7 +707,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
           originalSize,
           price: finiteFloat(order.price),
           filledSize,
-          createdTime: new Date(order.timestampms).toISOString(),
+          createdTime: toIsoTimestamp(order),
           clientOrderId: order.client_order_id || null,
         };
       });
@@ -734,7 +782,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
         // tid is a big-int string (preserved by makeRestRequest); never Number() it.
         const tid = trade.tid?.toString();
         if (tid !== undefined && !byTid.has(tid)) byTid.set(tid, trade);
-        const ts = Number(trade.timestampms || 0);
+        const ts = getTimestampMs(trade) ?? 0;
         if (ts > newestMs) newestMs = ts;
       }
 
@@ -797,7 +845,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
     // all-symbol scan that would silently under-report a fully-filled sell.
     let order;
     try {
-      order = await makeRestRequest('/v1/order/status', { order_id: orderId });
+      order = await fetchOrderStatus(orderId);
     } catch (err) {
       // Prefix the message on the SAME error object rather than throwing a
       // fresh plain Error — makeRestRequest attaches `status`/`responseData`
@@ -808,9 +856,9 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
       err.message = `[gemini] getOrderFills: order-status lookup failed for ${orderId}: ${err.message}`;
       throw err;
     }
-    const symbol = order?.symbol ? order.symbol.toLowerCase() : null;
-    const createdMs = Number(order?.timestampms || (order?.timestamp ? Number(order.timestamp) * 1000 : 0));
-    const sinceMs = createdMs > 0 ? createdMs - 60000 : Date.now() - 60 * 60 * 1000; // 60s pad, or last hour/all symbols when order carries no timestamp
+    const symbol = typeof order.symbol === 'string' ? order.symbol.toLowerCase() : null;
+    const createdMs = getTimestampMs(order);
+    const sinceMs = createdMs > 0 ? createdMs - 60000 : Date.now() - 60 * 60 * 1000; // 60s pad, or last hour when order carries no timestamp
     const executedAmount = parseFloat(order?.executed_amount || 0);
 
     // Step 2: paginate trades since order creation and filter by order.
@@ -850,7 +898,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep } = {}) => 
               price,
               size,
               commission: feeAmount,
-              tradeTime: new Date(trade.timestampms).toISOString(),
+              tradeTime: toIsoTimestamp(trade),
               liquidityIndicator: trade.is_maker ? 'MAKER' : 'TAKER',
             });
           });

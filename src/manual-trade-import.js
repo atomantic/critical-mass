@@ -28,7 +28,7 @@ const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-sto
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isFilledStatus, isCancelledStatus, sleep } = require('./shared-utils');
-const { parseSellImport, parseBuyImport, parsePairImport } = require('./manual-trade-input');
+const { parseSellImport, parseBuyImport, parsePairImport, parseTradeIdPayload, parseRetryRecovery } = require('./manual-trade-input');
 const { getQuoteCurrency, getRegimeConfig } = require('./config-utils');
 
 /** Logger used when a caller supplies none (tests, CLI paths). */
@@ -521,8 +521,10 @@ const createManualTradeImporter = ({
    * @param {Object} payload
    * @param {string} payload.tradeId
    */
-  const checkPendingBuy = async ({ tradeId } = {}) => {
-    if (!tradeId) return fail('tradeId is required');
+  const checkPendingBuy = async (payload = {}) => {
+    const parsed = parseTradeIdPayload(payload);
+    if (!parsed.payload) return fail(parsed.error);
+    const { tradeId } = parsed.payload;
 
     const trade = store.getById(tradeId);
     if (!trade) return fail(`Manual trade ${tradeId} not found`);
@@ -662,22 +664,16 @@ const createManualTradeImporter = ({
    * @param {string|number} [payload.recoveryBuyPrice] - Limit price for a new buy
    * @param {string} [payload.existingBuyOrderId] - Already-placed replacement to link instead
    */
-  const retryRecovery = async ({ tradeId, recoveryBuyPrice, existingBuyOrderId } = {}) => {
-    if (!tradeId) return fail('tradeId is required');
-    const hasPrice = recoveryBuyPrice !== undefined && recoveryBuyPrice !== null && recoveryBuyPrice !== '';
-    const linking = existingBuyOrderId !== undefined && existingBuyOrderId !== null && existingBuyOrderId !== '';
-    if (hasPrice === linking) return fail('Provide exactly one of recoveryBuyPrice or existingBuyOrderId');
-    if (linking && (typeof existingBuyOrderId !== 'string' || !existingBuyOrderId.trim())) {
-      return fail('existingBuyOrderId must be a non-blank string');
-    }
-    const buyPrice = linking ? 0 : Number(recoveryBuyPrice);
-    if (!linking && (!Number.isFinite(buyPrice) || buyPrice <= 0)) return fail('Invalid recoveryBuyPrice');
+  const retryRecovery = async (payload = {}) => {
+    const parsed = parseRetryRecovery(payload);
+    if (!parsed.payload) return fail(parsed.error);
+    const { tradeId, recoveryBuyPrice, existingBuyOrderId } = parsed.payload;
 
     const trade = store.getById(tradeId);
     if (!trade) return fail(`Manual trade ${tradeId} not found`);
-    return store.withSellLock(recoveryLockKey(trade), () => (linking
-      ? linkReplacementLocked(tradeId, existingBuyOrderId.trim())
-      : placeReplacementLocked(tradeId, buyPrice)));
+    return store.withSellLock(recoveryLockKey(trade), () => (existingBuyOrderId
+      ? linkReplacementLocked(tradeId, existingBuyOrderId)
+      : placeReplacementLocked(tradeId, recoveryBuyPrice)));
   };
 
   const placeReplacementLocked = async (tradeId, buyPrice) => {

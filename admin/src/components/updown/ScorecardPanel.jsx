@@ -23,18 +23,18 @@ function accuracyBg(accuracy) {
 function AccuracyBar({ accuracy, label, detail }) {
   const pct = accuracy ?? 0
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <div className="flex items-center gap-1.5 text-xs">
       <span className="w-16 text-gray-400 truncate">{label}</span>
-      <div className="flex-1 bg-gray-700 rounded-full h-1.5">
+      <div className="min-w-8 flex-1 bg-gray-700 rounded-full h-1.5">
         <div
           className={`${accuracyBg(accuracy)} h-1.5 rounded-full transition-all`}
           style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
         />
       </div>
-      <span className={`w-12 text-right font-mono ${accuracyColor(accuracy)}`}>
+      <span className={`shrink-0 text-right font-mono ${accuracyColor(accuracy)}`}>
         {accuracy != null ? `${accuracy.toFixed(0)}%` : '---'}
       </span>
-      {detail && <span className="text-gray-400 w-14 text-right">{detail}</span>}
+      {detail && <span className="w-14 text-right text-gray-400 wrap-anywhere">{detail}</span>}
     </div>
   )
 }
@@ -79,7 +79,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride }) {
             <span className="text-2xs font-mono text-teal-400">{perp.contracts} open @ {scoreUsd(perp.avgEntry)}</span>
           )}
         </div>
-        <div className="flex items-center justify-between mb-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1">
           <span className={`text-2xl font-bold font-mono ${pnlColor(perp?.totalPnl ?? 0)}`}>
             {scoreUsd(perp?.totalPnl ?? 0)}
           </span>

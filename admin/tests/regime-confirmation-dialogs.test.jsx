@@ -138,3 +138,22 @@ it('placement-intent reconcile confirmation is labelled per action and closes on
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   expect(screen.getByRole('dialog', { name: 'Discard the placement intent' })).toBeTruthy()
 })
+
+it('shows recovery guidance and hides reconciliation for unreadable files and in-flight dispatches', () => {
+  const recoveryHint = 'Repair or move aside the placement-intents.json file for this fund.'
+  const intents = [
+    { id: 'unreadable-intent-file', status: 'unresolved', needsAttention: true, recoveryHint },
+    { id: 'i2', status: 'dispatching', needsAttention: false, clientOrderId: 'coid-2' },
+  ]
+  const props = { asset: 'ETH', exchange: 'coinbase', pairQuery: '', addToast: vi.fn(), fetchStatus: vi.fn(), fetchFills: vi.fn() }
+  const { rerender } = render(<PlacementIntentsPanel {...props} placementIntents={[{ ...intents[1], status: 'unresolved', needsAttention: true }]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  expect(screen.getByRole('dialog')).toBeTruthy()
+
+  rerender(<PlacementIntentsPanel {...props} placementIntents={intents} />)
+  expect(screen.getByText(recoveryHint)).toBeTruthy()
+  expect(screen.getByText('DISPATCHING')).toBeTruthy()
+  expect(screen.getByText('Waiting for exchange response before manual reconciliation is available.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Adopt|Discard/ })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
