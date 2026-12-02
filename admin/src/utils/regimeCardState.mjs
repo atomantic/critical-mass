@@ -3,8 +3,8 @@
 
 // Regime keys each collapsible card owns, by card id.
 export const DISCLOSURE_CARD_FIELDS = {
-  orderExecution: ['entryOffsetBps', 'entryOffsetUpBps', 'entryOffsetDownBps', 'entryMaxRetries', 'orderStaleMs', 'maxOpenOrders', 'tpUpdateThresholdPct', 'reconcileIntervalMs'],
-  systemHealth: ['staleDataMs', 'staleOrdersMs', 'maxLatencyMs', 'safeRecoveryMs', 'maxRestErrors', 'maxRateLimits'],
+  orderExecution: ['entryOffsetBps', 'entryOffsetUpBps', 'entryOffsetDownBps', 'entryMaxRetries', 'orderStaleMs', 'maxOpenOrders', 'tpUpdateThresholdPct', 'reconcileIntervalMs', 'fillDriftSweepMs'],
+  systemHealth: ['staleDataMs', 'staleOrdersMs', 'wsConnectGraceMs', 'maxLatencyMs', 'safeRecoveryMs', 'maxRestErrors', 'maxRateLimits'],
   safetyTail: ['maxSpreadBps', 'spreadPauseMs', 'flashMoveMult', 'flashCooldownMs', 'cancelEntriesOnFlash'],
   regimeDetection: ['momentumMult', 'volExpansionMult', 'volContractionMult', 'vwapPeriodHours', 'trendConfirmationPeriods'],
   macro: ['macroEnabled', 'macroUpdateIntervalMs', 'aggressivenessSuggestionHours', 'macroHysteresis', 'macroAccumulationThreshold', 'macroDeclineThreshold', 'macroMarkupThreshold',

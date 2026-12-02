@@ -362,6 +362,7 @@ export function RiskCapsCard({ regimeConfig, baseCurrency, quoteCurrency, defaul
         <FormInput label={`Max Deployed (${quoteCurrency})`} hint={`Max ${quoteCurrency} deployed across open positions and pending buys`} value={fv('maxUsdcDeployed')} onChange={(v) => handleRegimeChange('maxUsdcDeployed', v)} type="number" />
         <FormInput label="Max Drawdown %" hint="Pause new buys when fund equity (capital + realized + held coins at market) falls this % below its peak" value={fv('maxDrawdownPercent')} onChange={(v) => handleRegimeChange('maxDrawdownPercent', v)} type="number" />
         <FormInput label="Liquidity Factor Cap" hint="Max reactive size multiplier as price drops below average cost basis (orderbook depth is unavailable in this build)" value={fv('liquidityFactorCap')} onChange={(v) => handleRegimeChange('liquidityFactorCap', v)} type="number" />
+        <FormInput label="Divergence Scale %" hint="Price drop below average cost where reactive sizing reaches the Liquidity Factor Cap" value={fv('divergenceScalePct')} onChange={(v) => handleRegimeChange('divergenceScalePct', v)} type="number" />
         <FormInput label="Drawdown Reset (hrs)" hint="Hours at drawdown cap before auto-resuming (0 = off)" value={fv('drawdownResetHours')} onChange={(v) => handleRegimeChange('drawdownResetHours', v)} type="number" />
         <FormInput label="Cycle Reset (hrs)" hint="Hours at cycle buys limit before auto-resetting (0 = off)" value={fv('cycleResetHours')} onChange={(v) => handleRegimeChange('cycleResetHours', v)} type="number" />
       </div>
@@ -385,6 +386,7 @@ export function OrderExecutionCard({ regimeConfig, defaults, handleRegimeChange,
         <FormInput label="Max Open Orders" hint="Max total open orders (entries, ladder rungs, and take-profit sells)" value={fv('maxOpenOrders')} onChange={(v) => handleRegimeChange('maxOpenOrders', v)} type="number" />
         <FormInput label="TP Update Threshold %" hint="Min price change before updating TP order" value={fv('tpUpdateThresholdPct')} onChange={(v) => handleRegimeChange('tpUpdateThresholdPct', v)} type="number" />
         <DurationInput label="Reconcile Interval" hint="How often to sync local state with exchange" value={fv('reconcileIntervalMs')} onChange={(v) => handleRegimeChange('reconcileIntervalMs', v)} />
+        <DurationInput label="Fill Drift Sweep" hint="How often to check exchange history for fills missing from the local ledger (0 = disabled; minimum 60s when enabled)" value={fv('fillDriftSweepMs')} onChange={(v) => handleRegimeChange('fillDriftSweepMs', v)} />
       </div>
     </DisclosureCard>
   )
@@ -435,6 +437,7 @@ export function SystemHealthCard({ regimeConfig, defaults, handleRegimeChange, d
       <div className="grid grid-cols-2 gap-3">
         <DurationInput label="Stale Data" hint="Enter SAFE mode if no ticker data for this long" value={fv('staleDataMs')} onChange={(v) => handleRegimeChange('staleDataMs', v)} />
         <DurationInput label="Stale Orders" hint="Enter SAFE mode if no order updates arrive for this long while orders are open" value={fv('staleOrdersMs')} onChange={(v) => handleRegimeChange('staleOrdersMs', v)} />
+        <DurationInput label="WebSocket Connect Grace" hint="Initial connection window after startup before a missing WebSocket trips SAFE mode" value={fv('wsConnectGraceMs')} onChange={(v) => handleRegimeChange('wsConnectGraceMs', v)} />
         <DurationInput label="Max Latency" hint="Enter SAFE mode if API latency exceeds this" value={fv('maxLatencyMs')} onChange={(v) => handleRegimeChange('maxLatencyMs', v)} />
         <DurationInput label="Safe Recovery" hint="Time healthy before exiting SAFE mode" value={fv('safeRecoveryMs')} onChange={(v) => handleRegimeChange('safeRecoveryMs', v)} />
         <FormInput label="Max REST Errors" hint="Enter SAFE mode when API errors exceed this count in a rolling 5-minute window" value={fv('maxRestErrors')} onChange={(v) => handleRegimeChange('maxRestErrors', v)} type="number" />
