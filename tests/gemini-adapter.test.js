@@ -120,10 +120,10 @@ describe('gemini getOrderFills', () => {
     const adapter = createGeminiAdapter(keysPath);
     const createdMs = 1750000000000;
 
-    // Slice 0: 500 trades, oldest-first window of other-order trades.
+    // Slice 0: 500 trades with seconds-only timestamps from other orders.
     // 1s spacing → newest of slice 0 is createdMs + 499_000.
     const slice0 = Array.from({ length: 500 }, (_, i) =>
-      makeTrade({ tid: 10000 + i, order_id: 111, symbol: 'btcusd', timestampms: createdMs + i * 1000 }));
+      makeTrade({ tid: 10000 + i, order_id: 111, symbol: 'btcusd', timestampms: undefined, timestamp: createdMs / 1000 + i }));
     const boundaryMs = createdMs + 499 * 1000; // newest of slice 0
     // Slice 1 (since = boundaryMs): the boundary trade reappears (tid 10499)
     // plus the target fill and one more, all at/after boundaryMs. Partial page.
@@ -230,7 +230,7 @@ describe('gemini getOrderFills', () => {
       console.log = origLog;
       console.warn = origWarn;
     }
-    installFetchMock(() => ({ result: 'error', reason: 'Maintenance' }));
+    installFetchMock(() => ({ unexpected: true }));
     const malformed = await clock.run(adapter.getReconciliationFills('BTCUSD', at));
     assert.equal(malformed.length, 0);
     assert.equal(malformed.incomplete, true, 'a non-array body is not an empty fill history');
@@ -725,5 +725,93 @@ describe('Gemini transport failures', () => {
         return true;
       });
     }
+  });
+});
+
+describe('Gemini private response validation', () => {
+  it('rejects an API error envelope on HTTP 200 and preserves its metadata', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const maintenance = { result: 'error', reason: 'Maintenance', message: 'Try again later' };
+    const orderNotFound = { result: 'error', reason: 'OrderNotFound', message: 'No order found' };
+    const { calls } = installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/cancel') return maintenance;
+      if (endpoint === '/v1/order/status') return orderNotFound;
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    await assert.rejects(clock.run(adapter.cancelOrder('555')), {
+      status: 200, endpoint: 'POST /v1/order/cancel', responseData: maintenance, orderNotFound: false,
+    });
+    await assert.rejects(clock.run(adapter.getOrderFills('555')), {
+      status: 200, endpoint: 'POST /v1/order/status', responseData: orderNotFound, orderNotFound: true,
+    });
+    assert.equal(mytradesCalls(calls).length, 0);
+    assert.equal(await clock.run(adapter.findOrderByClientOrderId('missing-client-id')), null);
+  });
+
+  it('classifies null and primitive private responses as network errors', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    for (const body of [null, false, 42, '"unexpected"']) {
+      installFetchMock(() => body);
+      await assert.rejects(clock.run(adapter.cancelOrder('555')), {
+        status: 'network', endpoint: 'POST /v1/order/cancel',
+      });
+    }
+  });
+
+  it('rejects non-array responses from balances and open orders', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    installFetchMock(() => ({}));
+    await assert.rejects(clock.run(adapter.getAccountBalance('USD')), {
+      status: 'network', endpoint: 'POST /v1/balances',
+    });
+    await assert.rejects(clock.run(adapter.getOpenOrders('ETH-USD')), {
+      status: 'network', endpoint: 'POST /v1/orders',
+    });
+  });
+
+  it('rejects malformed order status and never scans trades without a usable order ID', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const expectedError = { status: 'network', endpoint: 'POST /v1/order/status' };
+    for (const body of [{}, [{ order_id: 555 }], { order_id: ' ' }, { order_id: {} }]) {
+      const { calls } = installFetchMock(() => body);
+      await assert.rejects(clock.run(adapter.getOrder('555')), expectedError);
+      await assert.rejects(clock.run(adapter.getOrderFills('555')), expectedError);
+      assert.equal(mytradesCalls(calls).length, 0);
+    }
+  });
+
+  it('normalizes seconds-only timestamps and ignores open-order rows without a symbol', async (t) => {
+    const createdAt = 1750000000;
+    const clock = useVirtualClock(t, { now: createdAt * 1000 + 600000 });
+    const adapter = createGeminiAdapter(keysPath);
+    const order = { order_id: 555, symbol: 'ETHUSD', timestamp: String(createdAt), executed_amount: '0.5' };
+    const { calls } = installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/status') return order;
+      if (endpoint === '/v1/orders') return [null, {}, { symbol: 42 }, order];
+      if (endpoint === '/v1/mytrades') return [makeTrade({ timestampms: undefined, timestamp: createdAt + 1 })];
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const expected = new Date(createdAt * 1000).toISOString();
+    assert.equal((await clock.run(adapter.getOrder('555'))).createdTime, expected);
+    const open = await clock.run(adapter.getOpenOrders('ETH-USD'));
+    assert.deepEqual(open.map(order => order.createdTime), [expected]);
+    const fills = await clock.run(adapter.getOrderFills('555'));
+    assert.deepEqual(fills.map(fill => fill.tradeTime), [new Date((createdAt + 1) * 1000).toISOString()]);
+    assert.equal(mytradesCalls(calls)[0].payload.timestamp, createdAt - 60);
+  });
+
+  it('falls back safely when both timestamp formats are invalid or out of range', async (t) => {
+    const clock = useVirtualClock(t, { now: 1750000000000 });
+    const adapter = createGeminiAdapter(keysPath);
+    installFetchMock(() => ({ order_id: 555, timestampms: '9e15', timestamp: 'invalid' }));
+
+    const order = await clock.run(adapter.getOrder('555'));
+    assert.equal(order.createdTime, new Date(1750000000000).toISOString());
   });
 });
