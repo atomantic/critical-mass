@@ -353,9 +353,12 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       allMatchingAccounts = allMatchingAccounts.concat(matches);
 
       const nextCursor = data.cursor;
-      if (data.has_next === false || !nextCursor || seenCursors.has(nextCursor)) {
+      if (data.has_next === false || (data.has_next == null && !nextCursor)) {
         cursor = null;
         break;
+      }
+      if (typeof nextCursor !== 'string' || !nextCursor.trim() || seenCursors.has(nextCursor)) {
+        throw createNetworkError('Coinbase accounts pagination is incomplete: missing or repeated cursor', 'GET /api/v3/brokerage/accounts');
       }
       seenCursors.add(nextCursor);
       cursor = nextCursor;
@@ -535,7 +538,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    */
   adapter.getOrder = async (orderId) => {
     const data = await makeRequest('GET', `/api/v3/brokerage/orders/historical/${orderId}`);
-    const order = data.order;
+    const order = data?.order;
     if (!order || typeof order !== 'object' || Array.isArray(order)) {
       throw createNetworkError(`Coinbase order response is malformed for order ${orderId}`, `GET /api/v3/brokerage/orders/historical/${orderId}`);
     }
