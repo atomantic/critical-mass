@@ -232,6 +232,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       // Publish BEFORE the cancel sweep starts: a slow or rejected cancel must
       // never delay or swallow the operator's SAFE warning (issue #1030).
       tradeEvents.safeMode(exchange, reason, fundEventData);
+      if (callbacks.onHealthChange) {
+        callbacks.onHealthChange('SAFE', reason);
+      }
       return fencedWrite(`engine-safe-mode:${fundLabel}`, async () => {
         logger.warn(`⚠️ [${exchange}] SAFE mode: ${reason}`, { reason });
         // A disk fault is not an exchange fault (issue #532): the intervention is
@@ -241,14 +244,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         // unmanaged-position fault, which is strictly worse.
         if (!isPersistenceOnlySafeReason(reason)) {
           // A failed sweep is logged rather than thrown: the health monitor
-          // never awaits this callback, so a rejection would go unhandled, and
-          // the dashboard still has to hear about the SAFE transition.
+          // never awaits this callback, so a rejection would go unhandled.
           await orderExecutor.cancelAllEntries().catch((err) => logger.error(
             `❌ [${exchange}] SAFE-mode entry cancel failed: ${err.message}`, { error: err.message, reason }
           ));
-        }
-        if (callbacks.onHealthChange) {
-          callbacks.onHealthChange('SAFE', reason);
         }
       });
     },
@@ -295,9 +294,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   const regimeDetector = createRegimeDetector(exchange, config, {
     onTransition: (prevMode, newMode, reason) => {
       tradeEvents.emitTradeEvent('regime_change', exchange, `${prevMode} -> ${newMode}`, { prevMode, newMode, reason });
-      if (callbacks.onRegimeChange) {
-        callbacks.onRegimeChange(prevMode, newMode, reason);
-      }
     },
   }, productId);
 

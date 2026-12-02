@@ -37,9 +37,9 @@ after(() => {
   isolatedData.cleanup();
 });
 
-const makeEngine = () => {
+const makeEngine = (callbacks = {}) => {
   const pair = `__test1030${String.fromCharCode(97 + pairSeq++)}__`;
-  const eng = createRegimeEngine('coinbase', pair, { dryRun: true, productId: 'BTC-USDC' }, {});
+  const eng = createRegimeEngine('coinbase', pair, { dryRun: true, productId: 'BTC-USDC' }, callbacks);
   engines.push(eng);
   const config = eng._getConfig();
   config.maxUsdcDeployed = 1000;
@@ -89,8 +89,25 @@ const evaluateEntry = async (eng) => {
 const { deferred } = require('./helpers/deferred');
 
 describe('regime engine publishes advertised notification events (issue #1030)', () => {
+  it('still publishes a micro-regime transition on the trade bus', (t) => {
+    const { eng } = makeEngine();
+    const changes = [];
+    const listener = (event) => { if (event.type === 'regime_change') changes.push(event); };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.off('trade', listener));
+
+    eng.forceRegime('TREND', 'test transition');
+
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].exchange, 'coinbase');
+    assert.deepEqual(changes[0].data, { prevMode: 'HARVEST', newMode: 'TREND', reason: 'forced:test transition' });
+  });
+
   it('publishes SAFE before a stalled cancel resolves, and SAFE/ACTIVE once per transition', async (t) => {
-    const { eng, pair } = makeEngine();
+    const healthChanges = [];
+    const { eng, pair } = makeEngine({
+      onHealthChange: (mode, reason) => healthChanges.push([mode, reason]),
+    });
     const events = captureEvents(t, pair);
     const exec = eng._test.getOrderExecutor();
     const cancel = deferred();
@@ -106,6 +123,8 @@ describe('regime engine publishes advertised notification events (issue #1030)',
     eng._test.healthMonitor.exitSafeMode();
     eng._test.healthMonitor.exitSafeMode();
     assert.equal(ofType(events, 'active_mode').length, 1, 'one ACTIVE alert per real recovery');
+    assert.deepEqual(healthChanges, [['SAFE', 'ws_disconnected'], ['ACTIVE', null]],
+      'realtime health transitions stay in order while cancellation stalls');
     cancel.resolve({ cancelled: 0 });
   });
 
