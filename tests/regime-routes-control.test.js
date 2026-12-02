@@ -845,12 +845,44 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/retry (#1034)', () =>
     let seen;
     const app = setupApp((op, payload) => { seen = { op, payload }; return Promise.resolve({ success: true, placed: true }); });
 
-    const req = reqFor({ recoveryBuyPrice: 95000, sellOrderId: 'ignored', status: 'completed' });
-    const res = await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/retry', { ...req, params: { ...req.params, tradeId: 't-1' } });
+    const route = 'POST /api/:exchange/regime/manual-trade/:tradeId/retry';
+    for (const [body, expected] of [
+      [{ recoveryBuyPrice: 95000 }, { recoveryBuyPrice: 95000 }],
+      [{ recoveryBuyPrice: ' 95000.5 ' }, { recoveryBuyPrice: 95000.5 }],
+      [{ existingBuyOrderId: ' b-2 ' }, { existingBuyOrderId: 'b-2' }],
+    ]) {
+      const req = reqFor({ ...body, tradeId: 'ignored', sellOrderId: 'ignored', status: 'completed' });
+      const res = await invoke(app, route, { ...req, params: { ...req.params, tradeId: ' t-1 ' } });
 
-    assert.equal(res.statusCode, 200);
-    assert.equal(seen.op, 'regime:manual-trade-retry');
-    assert.deepEqual(seen.payload, { tradeId: 't-1', recoveryBuyPrice: 95000, existingBuyOrderId: undefined });
+      assert.equal(res.statusCode, 200);
+      assert.equal(seen.op, 'regime:manual-trade-retry');
+      assert.deepEqual(seen.payload, { tradeId: 't-1', ...expected });
+    }
+  });
+
+  it('rejects malformed trade check and retry requests before IPC', async () => {
+    const sendRequest = mock.fn(() => assert.fail('invalid manual trade request reached IPC'));
+    const app = setupApp(sendRequest);
+    const validPrice = { recoveryBuyPrice: 100 };
+    const requests = [
+      ['check', '   ', {}],
+      ['retry', '   ', validPrice],
+      ...[undefined, null, [], 'body', 1, new Date(), {}].map(body => ['retry', 't-1', body]),
+      ...[true, [100], '0x10', '0b101', '', 0, -1, null, Infinity, '1e309']
+        .map(recoveryBuyPrice => ['retry', 't-1', { recoveryBuyPrice }]),
+      ...['', '   ', null, 1, 'b-2']
+        .map(existingBuyOrderId => ['retry', 't-1', { ...validPrice, existingBuyOrderId }]),
+    ];
+
+    for (const [action, tradeId, body] of requests) {
+      const req = reqFor(body);
+      const res = await invoke(app, `POST /api/:exchange/regime/manual-trade/:tradeId/${action}`,
+        { ...req, params: { ...req.params, tradeId } });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body.success, false);
+      assert.ok(res.body.error);
+    }
+    assert.equal(sendRequest.mock.callCount(), 0);
   });
 
   it('returns a refused retry as a 400 with the engine explanation', async () => {

@@ -1937,8 +1937,13 @@ describe('Manual Trade Import', () => {
       const getOrderCalls = ex.adapter.calls.getOrder.length;
       assert.match((await importer.retryRecovery({ tradeId })).error, /exactly one/);
       assert.match((await importer.retryRecovery({ tradeId, recoveryBuyPrice: 1, existingBuyOrderId: 'x' })).error, /exactly one/);
-      assert.equal((await importer.retryRecovery({ tradeId, recoveryBuyPrice: 'abc' })).error, 'Invalid recoveryBuyPrice');
-      assert.equal((await importer.retryRecovery({ tradeId, recoveryBuyPrice: -1 })).error, 'Invalid recoveryBuyPrice');
+      for (const recoveryBuyPrice of ['abc', -1, true, [100], '0x10']) {
+        assert.equal((await importer.retryRecovery({ tradeId, recoveryBuyPrice })).error, 'Invalid recoveryBuyPrice');
+      }
+      assert.match((await importer.retryRecovery({ tradeId, recoveryBuyPrice: 100, existingBuyOrderId: '' })).error, /existingBuyOrderId/);
+      for (const invalidTradeId of ['   ', 1]) {
+        assert.match((await importer.checkPendingBuy({ tradeId: invalidTradeId })).error, /tradeId/);
+      }
       assert.match((await importer.retryRecovery({ tradeId: 'nope', recoveryBuyPrice: 1 })).error, /not found/);
       assert.equal(ex.adapter.calls.getOrder.length, getOrderCalls);
       assert.equal(ex.adapter.calls.placeLimitBuy.length, 1);

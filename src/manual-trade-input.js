@@ -92,4 +92,37 @@ const parseDismissFills = (body) => {
   return { payload: { orderIds: normalized } };
 };
 
-module.exports = { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills };
+/** @param {Object} body */
+const parseTradeIdPayload = (body) => {
+  if (!isRequestObject(body)) return invalid('Request body must be a plain object');
+  if (body.tradeId === undefined) return invalid('tradeId is required');
+  if (!isOrderId(body.tradeId)) return invalid('tradeId must be a non-blank string');
+  return { payload: { tradeId: body.tradeId.trim() } };
+};
+
+/** @param {Object} body */
+const parseRetryRecovery = (body) => {
+  const parsed = parseTradeIdPayload(body);
+  if (!parsed.payload) return invalid(parsed.error);
+  const { tradeId } = parsed.payload;
+  const { recoveryBuyPrice, existingBuyOrderId } = body;
+  if (existingBuyOrderId !== undefined && !isOrderId(existingBuyOrderId)) {
+    return invalid('existingBuyOrderId must be a non-blank string');
+  }
+  if ((recoveryBuyPrice === undefined) === (existingBuyOrderId === undefined)) {
+    return invalid('Provide exactly one of recoveryBuyPrice or existingBuyOrderId');
+  }
+  if (existingBuyOrderId !== undefined) {
+    return { payload: { tradeId, existingBuyOrderId: existingBuyOrderId.trim() } };
+  }
+  if (typeof recoveryBuyPrice === 'string' && !DECIMAL_PRICE.test(recoveryBuyPrice.trim())) {
+    return invalid('Invalid recoveryBuyPrice');
+  }
+  const price = parseFiniteNumber(recoveryBuyPrice);
+  if (!(price > 0)) return invalid('Invalid recoveryBuyPrice');
+  return { payload: { tradeId, recoveryBuyPrice: price } };
+};
+
+module.exports = {
+  isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery,
+};

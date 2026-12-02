@@ -11,7 +11,7 @@ const { resolvePlacementIntent } = require('../placement-intent-storage');
 const { buildStoppedRegimeStatus } = require('../regime-status');
 const { createContextLogger } = require('../logger');
 const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
-const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills } = require('../manual-trade-input');
+const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
 const {
   createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure, parsePaging,
@@ -96,8 +96,8 @@ const rejectRequest = (message) => ({ [REJECT]: message });
 /** @param {unknown} bodyId */
 const trimBodyId = (bodyId) => typeof bodyId === 'string' ? bodyId.trim() : '';
 
-const validatedPayload = (parse) => (req) => {
-  const { payload, error } = parse(req.body);
+const validatedPayload = (parse, getPayload = (req) => req.body) => (req) => {
+  const { payload, error } = parse(getPayload(req));
   return error ? rejectRequest(error) : payload;
 };
 
@@ -465,7 +465,9 @@ module.exports = (app, deps) => {
 
   app.post('/api/:exchange/regime/manual-trade', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE, { payload: validatedPayload(parseSellImport) }));
 
-  app.post('/api/:exchange/regime/manual-trade/:tradeId/check', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { payload: (req) => ({ tradeId: req.params.tradeId }) }));
+  app.post('/api/:exchange/regime/manual-trade/:tradeId/check', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, {
+    payload: validatedPayload(parseTradeIdPayload, (req) => ({ tradeId: req.params.tradeId })),
+  }));
 
   // Resume the selected durable body intent, without re-importing fills or
   // starting recovery work for any other manual trade.
@@ -480,10 +482,9 @@ module.exports = (app, deps) => {
   // Continue a sell-first recovery whose buy is confirmed terminal (issue
   // #1034): place a buy for the uncovered remainder, or link a replacement.
   app.post('/api/:exchange/regime/manual-trade/:tradeId/retry', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, {
-    payload: (req) => {
-      const { recoveryBuyPrice, existingBuyOrderId } = req.body || {};
-      return { tradeId: req.params.tradeId, recoveryBuyPrice, existingBuyOrderId };
-    },
+    payload: validatedPayload(parseRetryRecovery, (req) => (
+      isRequestObject(req.body) ? { ...req.body, tradeId: req.params.tradeId } : req.body
+    )),
   }));
 
   app.post('/api/:exchange/regime/manual-trade-buy', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, {
