@@ -97,6 +97,19 @@ afterEach(() => {
   if (keysPath && fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
 });
 
+describe('coinbase getOrder response validation', () => {
+  it('reports a missing or non-object order as a network error with endpoint metadata', async () => {
+    for (const body of [{}, { order: null }, { order: [] }]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      installFetchMock(() => body);
+      await assert.rejects(
+        () => adapter.getOrder('order-123'),
+        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/orders/historical/order-123' && /malformed/.test(error.message),
+      );
+    }
+  });
+});
+
 it('sends the supplied market-buy client order id and generates one when omitted', async () => {
   const adapter = createCoinbaseAdapter(keysPath);
   const sentIds = [];
