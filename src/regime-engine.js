@@ -1906,8 +1906,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // consumption model says which of it is still open. Needs no exchange
     // call, so it also covers funds the balance check below cannot.
     const ledger = computeLedgerCoverage(inBodies);
+    const hasLedgerGap = Math.abs(ledger.unmodelled) > tolerance;
+    const ledgerCoverage = { ledger, tolerance, hasLedgerGap };
     const reportLedgerGap = () => {
-      if (Math.abs(ledger.unmodelled) <= tolerance) return;
+      if (!hasLedgerGap) return;
       logger.warn(
         `⚖️ [${exchange}] Ledger coverage gap: ledger nets ${ledger.net} ${baseCurrency}, model accounts for ${roundAsset(ledger.inBodies + ledger.reserves)} `
         + `(${ledger.inBodies} in bodies + ${ledger.reserves} reserves) — ${ledger.unmodelled} ${baseCurrency} untracked; ledger holds ${ledger.heldOpen} ${baseCurrency} of buys open`
@@ -1917,7 +1919,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     };
 
     if (typeof adapter.getAccountBalance !== 'function') {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'adapter has no account balance', ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: 'adapter has no account balance', ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
@@ -1928,14 +1930,14 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     const sharingBase = getConfiguredFunds()
       .filter(f => f.exchange === exchange && getBaseCurrency(f.pair) === baseCurrency);
     if (sharingBase.length > 1) {
-      positionCoverage = { checkedAt: Date.now(), skipped: `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`, ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`, ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
     const balance = await adapter.getAccountBalance(baseCurrency);
     const onExchange = Number(balance?.total);
     if (!Number.isFinite(onExchange)) {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'account balance unavailable', ledger };
+      positionCoverage = { checkedAt: Date.now(), skipped: 'account balance unavailable', ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
@@ -1948,7 +1950,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       inBodies: roundAsset(inBodies),
       reserves: roundAsset(reserves),
       unmodelled,
-      ledger,
+      ...ledgerCoverage,
     };
 
     if (Math.abs(unmodelled) <= tolerance) return;
