@@ -492,6 +492,10 @@
  * @property {number} [initialCapital]
  * @property {number} [originalCapital] - Legacy capital before explicit deposits were tracked
  * @property {number} [depositedCapital] - Operator deposits, excluding profits
+ * @property {number} [heldAssetCostBasis] - Cost basis of held open buys
+ * @property {string[]} [announcedCaps]
+ * @property {number} [lastHourlySummaryEventAt]
+ * @property {string[]} [appliedSellCorrections]
  * @property {{orders: Record<string, import('./orphan-gate').GateEntry>}} [orphanGate] - Persisted orphan orders held for reconciliation
  * @property {string[]} [_cancelOnStartup] - Stale exchange order IDs awaiting cancellation on startup
  * @property {number} [_saveVersion] - Version acknowledged after a committed state write
@@ -617,7 +621,10 @@
  * @property {import('./celestial-hierarchy').CelestialBody['buyOrders']} [buyOrders]
  * @property {number} [manualTpPct]
  * @property {number} [_overrideTpPct]
+ * @property {number} [_maxTpPct]
  * @property {boolean} [needsTpReprice]
+ * @property {number} [consumedCostFraction]
+ * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]
  */
 
 /**
@@ -774,7 +781,7 @@
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} capabilities - Executor feature metadata
  * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
- * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, price?: number, updated?: boolean, errorMessage?: string}>} placeTakeProfitOrder
+ * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, price?: number, updated?: boolean, filledDuringCancel?: boolean, filledOrderId?: string, filledSize?: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number, errorMessage?: string}>} placeTakeProfitOrder
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
  * @property {() => Promise<{cancelled: boolean, filled: boolean, filledDuringCancel?: boolean, filledSize?: number}>} cancelTpOrder
  * @property {() => Promise<{cancelled: number, filled?: number, failed?: number}>} cancelAllEntries
@@ -787,7 +794,7 @@
  * @property {(orderId: string) => boolean} isTrackedTpOrder - true when orderId is/was this executor's legacy core take_profit (issue #672)
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}) => Promise<{success: boolean, orderId?: string, errorMessage?: string}>} placeBodyTpOrder
- * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize?: number}>} cancelBodyTpOrder
+ * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
  * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean}>} placeLadderOrders
@@ -800,7 +807,10 @@
  * @property {(multiplier: number) => void} [setStaleTimeoutMultiplier]
  * @property {() => Array<any>} [getPendingOrdersList]
  * @property {() => number} [getEffectiveStaleMs]
- * @property {(found: any, intent: any) => {tracked: boolean, message: string}} [adoptPlacement]
+ * @property {(found: {orderId: string, price?: number, size?: number}, intent: {action?: string, price?: number, size?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}) => {tracked: boolean, message: string}} [adoptPlacement]
+ * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
+ * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
+ * @property {() => {cycles: {optimalTpPct: number}[]}} [getOptimalTpAnalytics] - Dry-run executor only
  * @property {(orderId: string) => boolean} [isBodyTpOrder] - Not contract-required: called by regime-placement-reconciler, not regime-engine
  * @property {{getActiveTpOrderId: () => string|null, getBodyByTpOrderId: (tpOrderId: string) => Object|null}} [_test] - Test-only observability (issue #1611); no production caller
  */

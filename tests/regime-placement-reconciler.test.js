@@ -4,10 +4,13 @@ const assert = require('node:assert/strict');
 const { createPlacementReconciler } = require('../src/regime-placement-reconciler');
 
 const build = (overrides = {}) => createPlacementReconciler({
-  exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', isDryRun: true,
-  getPositionState: () => ({}), getOrderExecutor: () => ({}), getAdapter: () => ({}),
-  fillLedger: {}, logger: { info() {}, warn() {}, error() {} }, saveLiveState() {},
-  ...overrides,
+  core: {
+    exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', isDryRun: true,
+    getOrderExecutor: () => ({}), getAdapter: () => ({}),
+    fillLedger: {}, logger: { info() {}, warn() {}, error() {} }, saveLiveState() {},
+    ...overrides,
+  },
+  getPositionState: () => ({}),
 });
 
 describe('createPlacementReconciler', () => {

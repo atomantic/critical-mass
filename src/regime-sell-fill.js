@@ -15,18 +15,39 @@ const {
 } = require('./regime-sell-booking');
 
 /**
+ * @typedef {object} SellFillBookingDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {{onStatusUpdate?: (state: object) => void}} callbacks
+ * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedSellFills
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
+ * @property {Map<string, number>} dustWaitLoggedQty
+ * @property {(orderId: string) => boolean} isBodyTpSellOrder
+ * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
+ * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
+ * @property {(cycle: {stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {() => void} resaveAfterSizeOptimizerLive
+ * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
+ * @property {() => object} getState
+ */
+
+/**
  * Settle sell fills for one fund. The caller has ingested exchange evidence
  * and holds the fill gate. Keep the ledger and capital commits synchronous
  * before TP replacement or cycle-reset awaits can interleave with another fill.
- * @param {Object} deps
+ * @param {SellFillBookingDeps} deps
  */
 const createSellFillBooking = ({
-  exchange, pair, productId, baseCurrency, config, logger, callbacks,
-  positionState, fillLedger, closedTrades,
-  recentlyProcessedSellFills, pendingMergeTpOrders, completedMergeTpOrders, dustWaitLoggedQty,
-  getOrderExecutor, isBodyTpSellOrder, bookTpCancelExecution, placeBodyTp,
+  core: {
+    exchange, pair, productId, baseCurrency, config, logger, positionState, fillLedger,
+    pendingMergeTpOrders, getOrderExecutor, placeBodyTp, saveLiveState,
+  },
+  callbacks,
+  closedTrades,
+  recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
+  isBodyTpSellOrder, bookTpCancelExecution,
   recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
-  resetCycle, saveLiveState, getState,
+  resetCycle, getState,
 }) => {
   /**
    * Identity fields for a closed trade, derived from the SELL's own fills.

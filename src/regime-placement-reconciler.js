@@ -32,24 +32,23 @@ const PLACEMENT_INTENT_CACHE_MS = 1_000;
 // How often one intent may be searched for in open orders and fill history.
 const PLACEMENT_EVIDENCE_INTERVAL_MS = 5 * 60_000;
 
+/** @typedef {{success?: true, tracked: boolean, message: string} | {success: false, error: string, tracked?: never, message?: never}} PlacementAdoption */
+
 /**
- * @param {Object} deps
- * @param {string} deps.exchange
- * @param {string} deps.pair
- * @param {string} deps.productId
- * @param {boolean} deps.isDryRun
- * @param {() => Object} deps.getPositionState - Current position state (reassigned on reload)
- * @param {() => Object} deps.getOrderExecutor - Current order executor (swappable)
- * @param {() => Object} deps.getAdapter - Current exchange adapter
- * @param {Object} deps.fillLedger
- * @param {Object} deps.logger
- * @param {() => void} deps.saveLiveState
- * @returns {{reconcilePlacementIntent: Function, recoverPlacementIntent: Function, reconcilePendingPlacements: Function, blockingPlacementIntents: () => ReturnType<typeof getBlockingPlacementIntents>}}
+ * @typedef {object} PlacementReconcilerDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {() => import('./types').RegimePositionState} getPositionState
+ */
+
+/**
+ * @param {PlacementReconcilerDeps} deps
  */
 const createPlacementReconciler = ({
-  exchange, pair, productId, isDryRun,
-  getPositionState, getOrderExecutor, getAdapter,
-  fillLedger, logger, saveLiveState,
+  core: {
+    exchange, pair, productId, isDryRun, getOrderExecutor, getAdapter, fillLedger, logger,
+    saveLiveState,
+  },
+  getPositionState,
 }) => {
   // Rate limit for the "placements blocked by an unresolved intent" log line.
   let placementBlockLoggedAt = 0;
@@ -146,6 +145,9 @@ const createPlacementReconciler = ({
     return sourceIds;
   };
 
+  /**
+   * @returns {PlacementAdoption}
+   */
   const adoptBodyTpPlacement = (intent, found) => {
     const positionState = getPositionState();
     const body = (positionState.celestialBodies || []).find(b => b.id === intent.bodyId);
@@ -163,6 +165,9 @@ const createPlacementReconciler = ({
     return adopted;
   };
 
+  /**
+   * @returns {PlacementAdoption}
+   */
   const adoptLegacyTpPlacement = (intent, found) => {
     const positionState = getPositionState();
     if (positionState.activeTpOrderId && positionState.activeTpOrderId !== found.orderId) return { success: false, error: 'The position already owns another TP; reconcile the exchange orders before adopting this placement' };
@@ -177,7 +182,7 @@ const createPlacementReconciler = ({
     return adopted;
   };
 
-  const placementAdopters = new Map([
+  const placementAdopters = new Map(/** @type {[string, (intent: object, found: import('./types').OrderDetails) => PlacementAdoption][]} */ ([
     ['entry_bid', adoptEntryPlacement],
     ['entry_replacement', adoptEntryPlacement],
     ['ladder_entry', adoptLadderPlacement],
@@ -185,7 +190,7 @@ const createPlacementReconciler = ({
     ['take_profit', adoptLegacyTpPlacement],
     ['take_profit_taker', adoptLegacyTpPlacement],
     ['take_profit_replacement', adoptLegacyTpPlacement],
-  ]);
+  ]));
 
   /** Remove an intent and drop every engine-side cache of it. */
   const releasePlacementIntent = (intentId) => {
@@ -325,7 +330,7 @@ const createPlacementReconciler = ({
    * clears the intent, and an ambiguous or failed search retries later.
    * @param {string} intentId
    * @param {Object} intent
-   * @returns {Promise<{success: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
+   * @returns {Promise<{success: boolean, deferred?: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
   const resolveFromExchangeEvidence = async (intentId, intent) => {
     const lastChecked = placementEvidenceCheckedAt.get(intentId) ?? 0;
@@ -335,7 +340,7 @@ const createPlacementReconciler = ({
     placementEvidenceCheckedAt.set(intentId, Date.now());
 
     const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, ...ownedExchangeActivity() })
-      .catch(err => ({ verdict: 'inconclusive', reason: `exchange search failed (${err.message})` }));
+      .catch(err => ({ verdict: /** @type {const} */ ('inconclusive'), reason: `exchange search failed (${err.message})` }));
     if (evidence.verdict === 'inconclusive') {
       return { success: false, error: `Exchange evidence inconclusive: ${evidence.reason}; retrying automatically` };
     }

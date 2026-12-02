@@ -39,19 +39,48 @@ const { clamp, roundAsset, roundPrice } = require('./volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
 
 /**
- * @param {Object} deps
- * @returns {{calculateDynamicTpPercent: () => number, placeBodyTp: Function, placeBodyTpWithRetry: Function, placeTakeProfitOrder: Function, planBodyTp: Function, sizeBodyTpAt: Function, linkBodyBuysToTp: Function}}
+ * @typedef {object} BodyTpPlan
+ * @property {number} tpPrice
+ * @property {'at_or_below_avg'|'negative_pnl'|'zero_sell_qty'|'full_qty_negative_pnl'|'dust'} [skip]
+ * @property {number} [sellQty]
+ * @property {number} [holdbackQty]
+ * @property {number} [finalTpPct]
+ * @property {ReturnType<typeof celestialHierarchy.getTierConfig>} [tierCfg]
+ * @property {{sellQty: number, fullQty: number, baseMinSize: number}|null} [fullQtyFallback]
+ * @property {number} [finalEstPnl]
+ * @property {number} [fullPnl]
+ * @property {number} [fullQty]
+ * @property {number} [roundedFullQty]
+ * @property {number} [baseMinSize]
+ * @property {true} [dust]
+ */
+
+/**
+ * @typedef {object} TpPlacementDeps
+ * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks' | 'hasBlockingEntries' | 'describeFor' | 'add'>}} core
+ * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
+ * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
+ * @property {Set<string>} tpPlacementInFlight
+ * @property {Map<string, number>} dustWaitLoggedQty
+ * @property {() => import('./types').MarketState} getMarketState
+ * @property {() => import('./types').ProductDetails} getProductDetails
+ * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
+ */
+
+/**
+ * @param {TpPlacementDeps} deps
  */
 const createTpPlacement = ({
-  exchange, baseCurrency, isDryRun, config, logger,
-  positionState, fillLedger, regimeDetector, getMacroRegime, positionSizer,
+  core: {
+    exchange, baseCurrency, isDryRun, config, logger, positionState, fillLedger, positionSizer,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    orphanGate = { blocks: () => false, hasBlockingEntries: () => false, describeFor: () => '', add: () => {} },
+  },
+  regimeDetector, getMacroRegime,
   // Placement guard and log throttle owned by the engine
   tpPlacementInFlight, dustWaitLoggedQty,
-  // The orphan gate (src/orphan-gate.js): no TP is placed for a body a gated
-  // orphan may be selling (a candidate body).
-  orphanGate = { blocks: () => false, hasBlockingEntries: () => false, describeFor: () => '', add: () => {} },
-  getAdapter, getOrderExecutor, getMarketState, getPriceIncrement, getProductDetails,
-  lookupOrNull,
+  getMarketState, getProductDetails,
   // Live fill pipeline
   handleOrderFill,
   // State persistence (regime-state-persistence)
@@ -86,7 +115,7 @@ const createTpPlacement = ({
    * sizer's holdback split for the body's tier, or the full body (no
    * holdback) when the holdback would push the sell below the exchange
    * minimum. Null when even the full body is below the minimum (dust).
-   * @param {Object} body - CelestialBody
+   * @param {import('./types').CelestialBody} body
    * @param {number} tpPrice - TP price
    * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
@@ -114,9 +143,9 @@ const createTpPlacement = ({
    * loop and the minimum-order fallback — exactly what placeBodyTp places.
    * Returns `skip` (with the values its log line needs) when no TP would be
    * placed. Pure apart from reading market state and product details.
-   * @param {Object} body - CelestialBody
+   * @param {import('./types').CelestialBody} body
    * @param {{mergeMaxTpPct?: number|null, overrideTpPct?: number|null}} [hints] - One-shot TP% hints (placeBodyTp consumes them from the body)
-   * @returns {Object} `{tpPrice, sellQty, holdbackQty, finalTpPct, tierCfg, fullQtyFallback}` or `{skip, ...}`
+   * @returns {BodyTpPlan}
    */
   const planBodyTp = (body, { mergeMaxTpPct = null, overrideTpPct = null } = {}) => {
     // Get tier-specific TP percentage
@@ -208,7 +237,7 @@ const createTpPlacement = ({
 
   /**
    * Link every source buy of a body to its TP sell order in one ledger write.
-   * @param {Object} body - CelestialBody
+   * @param {import('./types').CelestialBody} body
    * @param {string} orderId - The body's TP order id
    */
   const linkBodyBuysToTp = (body, orderId) => {
@@ -228,7 +257,7 @@ const createTpPlacement = ({
   /**
    * Place or update TP order for a celestial body
    * Calculates tier-specific TP, applies holdback, places via executor
-   * @param {Object} body - CelestialBody
+   * @param {import('./types').CelestialBody} body
    * @returns {Promise<boolean>} Whether TP was successfully placed
    */
   const placeBodyTp = async (body) => {
@@ -392,6 +421,7 @@ const createTpPlacement = ({
    */
   const cancelDetachedBodyTp = async (body, orderId) => {
     const id8 = orderId.slice(0, 8);
+    /** @type {Awaited<ReturnType<import('./types').OrderExecutor['cancelBodyTpOrder']>> & {error?: string}} */
     const result = await getOrderExecutor().cancelBodyTpOrder(body.id, orderId)
       .catch(err => ({ cancelled: false, filled: false, filledSize: 0, error: err.message }));
     if (result.cancelled && !(result.filledSize > 0)) {
@@ -409,7 +439,11 @@ const createTpPlacement = ({
     );
   };
 
-  /** Place body TP with a single retry on failure to avoid leaving body without sell */
+  /**
+   * Place body TP with a single retry on failure to avoid leaving body without sell.
+   * @param {import('./types').CelestialBody} body
+   * @param {string} context
+   */
   const placeBodyTpWithRetry = async (body, context) => {
     let placed = await placeBodyTp(body);
     if (!placed && !body.tpOrderId) {
@@ -490,6 +524,7 @@ const createTpPlacement = ({
       // re-fetching via a second, redundant getOrder() call whose own failure
       // would otherwise silently drop the fill entirely (issue #227 follow-up).
       // Fall back to a fresh fetch only if that data is missing for some reason.
+      /** @type {import('./regime-engine-context').TpCancelExecution|null} */
       let fillData = result.filledSize > 0 ? result : null;
       if (!fillData) {
         fillData = await lookupOrNull('getOrder', result.filledOrderId, getAdapter().getOrder(result.filledOrderId));
@@ -500,10 +535,10 @@ const createTpPlacement = ({
           orderId: result.filledOrderId,
           side: 'sell',
           status: 'FILLED',
-          filledSize: parseFloat(fillData.filledSize || 0),
-          filledValue: parseFloat(fillData.filledValue || 0),
-          averageFilledPrice: parseFloat(fillData.averageFilledPrice || 0),
-          totalFees: parseFloat(fillData.totalFees || 0),
+          filledSize: parseFloat(String(fillData.filledSize || 0)),
+          filledValue: parseFloat(String(fillData.filledValue || 0)),
+          averageFilledPrice: parseFloat(String(fillData.averageFilledPrice || 0)),
+          totalFees: parseFloat(String(fillData.totalFees || 0)),
         });
       }
       return;

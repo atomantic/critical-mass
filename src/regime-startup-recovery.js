@@ -58,9 +58,9 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {() => import('./types').ProductDetails} getProductDetails
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
- * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['handleOrderFill']} handleOrderFill
+ * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
  * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['knownTpCancelExecution']} knownTpCancelExecution
- * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['bookTpCancelExecution']} bookTpCancelExecution
+ * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {ReturnType<typeof import('./regime-reconcile').createReconcileLoop>['catchUpTerminalEntry']} catchUpTerminalEntry
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
@@ -590,7 +590,7 @@ const createStartupRecovery = ({
       // executor tracking for the SAME orderId and stamped the resolved size
       // onto the row; keep it in pendingEntryOrders (below) instead of
       // purging it.
-      const result = await catchUpTerminalEntry(savedEntry, orderStatus, 'entry');
+      const result = await catchUpTerminalEntry(savedEntry, /** @type {import('./types').OrderDetails} */ (orderStatus), 'entry');
       if (result.outcome === 'filled') caughtUpEntries++;
       else if (result.outcome === 'failed') failedCatchUpIds.add(savedEntry.orderId);
       // 'empty': truly empty cancel, ok to purge below
@@ -666,7 +666,7 @@ const createStartupRecovery = ({
           failedLadderCatchUpIds.add(savedRung.orderId);
           continue;
         }
-        const result = await catchUpTerminalEntry(savedRung, orderStatus, 'ladder_entry');
+        const result = await catchUpTerminalEntry(savedRung, /** @type {import('./types').OrderDetails} */ (orderStatus), 'ladder_entry');
         if (result.outcome === 'failed') failedLadderCatchUpIds.add(savedRung.orderId);
       }
       // A catch-up that threw after handleOrderFill already dropped the live
