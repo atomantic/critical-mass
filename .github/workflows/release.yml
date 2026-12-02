@@ -16,6 +16,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Act only on successful push-to-main CI runs, never on pull_request runs.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&

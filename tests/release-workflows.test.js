@@ -27,6 +27,22 @@ const releaseDocs = fs.readFileSync(
   'utf8',
 );
 
+test('every direct workflow runner job has a positive job-level timeout', () => {
+  const workflowDir = path.join(root, '.github/workflows');
+  let runnerJobs = 0;
+  for (const file of fs.readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name))) {
+    const workflow = fs.readFileSync(path.join(workflowDir, file), 'utf8');
+    const jobs = workflow.split(/^jobs:\r?$/m)[1];
+    assert.ok(jobs, `${file} must define jobs`);
+    for (const [, jobId, properties] of jobs.matchAll(/^  ([\w-]+):\r?\n((?:^ {4,}.*\r?(?:\n|$)|^\r?\n)*)/gm)) {
+      if (!/^    runs-on:/m.test(properties)) continue;
+      runnerJobs++;
+      assert.match(properties, /^    timeout-minutes: [1-9]\d*(?: +#.*)? *\r?$/m, `${file} job ${jobId} needs a timeout`);
+    }
+  }
+  assert.ok(runnerJobs > 0, 'Expected to inspect direct runner jobs');
+});
+
 test('Docker workflow accepts reusable and manual release-tag invocations', () => {
   assert.match(dockerWorkflow, /on:\n  workflow_call:\n    inputs:\n      release_tag:/);
   assert.match(dockerWorkflow, /\n  workflow_dispatch:\n    inputs:\n      release_tag:/);
@@ -42,7 +58,7 @@ test('Docker workflow validates the exact immutable source and publishes both ar
   assert.match(dockerWorkflow, /arch: arm64\n            runner: ubuntu-24\.04-arm/);
   assert.match(dockerWorkflow, /platforms: linux\/\$\{\{ matrix\.arch \}\}/);
   assert.match(dockerWorkflow, /outputs: type=image,[^\n]+push-by-digest=true,[^\n]+push=true/);
-  assert.match(dockerWorkflow, /publish-manifest:\n    runs-on: ubuntu-latest\n    needs: build/);
+  assert.match(dockerWorkflow, /publish-manifest:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: build/);
   assert.doesNotMatch(dockerWorkflow, /setup-qemu|fetch-depth: 0/);
   assert.match(dockerWorkflow, /org\.opencontainers\.image\.revision=\$\{\{ steps\.source\.outputs\.revision \}\}/);
 });
@@ -72,7 +88,7 @@ test('release runs only after CI succeeds on a main push, from the CI run head_s
   assert.doesNotMatch(releaseWorkflow, /GITHUB_SHA|github\.sha/);
   assert.match(releaseWorkflow, /^permissions:\n  contents: read$/m);
   assert.equal((releaseWorkflow.match(/contents: write/g) || []).length, 1);
-  assert.match(releaseWorkflow, /release:\n    runs-on: ubuntu-latest\n    # [^\n]*\n    if: [\s\S]*?permissions:\n      contents: write/);
+  assert.match(releaseWorkflow, /release:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    # [^\n]*\n    if: [\s\S]*?permissions:\n      contents: write/);
   assert.match(releaseWorkflow, /workflows: \[CI\]/);
   assert.match(ciWorkflow, /^name: CI$/m);
 });
@@ -84,6 +100,7 @@ test('CI keeps the required check name and cancels only superseded pull request 
   assert.match(ciWorkflow, /  admin:[\s\S]*?cache-dependency-path: admin\/package-lock\.json/);
   const backendJob = ciWorkflow.match(/^  backend-tests:\n([\s\S]*?)(?=^  admin:)/m)?.[1];
   assert.ok(backendJob);
+  assert.ok(Number(/^    timeout-minutes: (\d+)/m.exec(backendJob)?.[1]) >= 20);
   assert.match(backendJob, /cache-dependency-path: package-lock\.json/);
   assert.match(backendJob, /run: npm ci\n\n      - name: Typecheck\n        run: npm run typecheck -- --strict-ratchet\n\n      - name: Run backend tests\n        run: npm test/);
   assert.doesNotMatch(backendJob, /admin\/package-lock\.json|npm ci --prefix admin/);

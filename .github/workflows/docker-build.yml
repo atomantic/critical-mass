@@ -25,6 +25,7 @@ jobs:
   build:
     name: Build linux/${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     strategy:
       matrix:
         include:
@@ -107,6 +108,7 @@ jobs:
 
   publish-manifest:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: build
     permissions:
       packages: write
