@@ -1,5 +1,5 @@
 import Button from './ui/Button'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import ModalDialog from './ModalDialog'
 import { apiPost } from '../utils/apiClient'
 
@@ -78,6 +78,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   const [pair, setPair] = useState(EXCHANGE_FORMATS[initialExchange]?.defaultPair || '')
   const [totalAllocation, setTotalAllocation] = useState('5000')
   const [dryRun, setDryRun] = useState(true)
+  const submittingRef = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
 
@@ -102,6 +103,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submittingRef.current) return
     setError(null)
 
     const trimmedPair = pair.trim()
@@ -120,6 +122,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const res = await apiPost(`/api/${exchange}/funds`, {
@@ -130,7 +133,6 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       })
       if (!res.ok) {
         setError(res.error)
-        setSubmitting(false)
         return
       }
       // The fund exists now. Whatever the follow-up refresh does, close the
@@ -145,6 +147,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     } catch (err) {
       setError(err.message || 'Network error')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
