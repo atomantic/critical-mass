@@ -10,7 +10,7 @@ export default function MacroRegimePanel({ config, macro }) {
       {config?.macroEnabled && macro && (() => {
         const m = macro
         const macroStyle = MACRO_COLORS[m.mode] || MACRO_COLORS.RANGING
-        const mults = (() => {
+        const mults = m.stale ? { size: 1.0, tp: 1.0, offset: 1.0 } : (() => {
           switch (m.mode) {
             case 'ACCUMULATION': return { size: config.macroAccumulationSizeMult ?? 1.3, tp: config.macroAccumulationTpMult ?? 0.85, offset: config.macroAccumulationOffsetMult ?? 0.8 }
             case 'MARKUP': return { size: config.macroMarkupSizeMult ?? 0.7, tp: config.macroMarkupTpMult ?? 1.3, offset: config.macroMarkupOffsetMult ?? 1.2 }
@@ -27,6 +27,7 @@ export default function MacroRegimePanel({ config, macro }) {
               <span className={`px-1.5 py-0.5 rounded-sm text-2xs font-medium ${macroStyle.bg} ${macroStyle.text}`}>
                 {macroStyle.label} ({m.score?.toFixed(0)})
               </span>
+              {m.stale && <span role="status" className="px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-gray-700 text-gray-300">Stale (neutral 1.0x)</span>}
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
               <div className="flex justify-between">
