@@ -703,12 +703,6 @@ describe('injectBody durability (issue #1022)', () => {
 });
 
 describe('extendBody (issue #726)', () => {
-  // saveRegimeState's optimistic version-locking merges PROTECTED_FIELDS
-  // (including celestialBodies) from whatever's already on disk whenever
-  // its version is ahead of this process's in-memory count — a leftover
-  // file from a prior test run would silently clobber the body state these
-  // tests just computed. Clear the disposable fund file before and after
-  // every test so each one starts and ends from a clean slate.
   const stateFile = getRegimeStateFile('gemini', 'BTC-USD');
   beforeEach(() => { fs.rmSync(stateFile, { force: true }); });
   afterEach(() => { fs.rmSync(stateFile, { force: true }); });
