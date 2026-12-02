@@ -40,7 +40,7 @@ export const isTpOrderType = (type) =>
  * @param {number} [ctx.holdbackRatio] - base config.holdbackRatio (pre-tier-scale)
  * @param {number} [ctx.feeRatePerSide] - config.feeRatePerSide ?? config.feeRate; falls
  *   back to DEFAULT_FEE_RATE_PER_SIDE
- * @returns {{estSellFee: number|null, estPnl: number|null, estHoldback: number|null, estHoldbackValue: number|null, tpPercent: string|number|null}}
+ * @returns {{estSellFee: number|null, estCostBasis: number|null, estPnl: number|null, estHoldback: number|null, estHoldbackValue: number|null, tpPercent: string|number|null}}
  */
 export const computeOpenOrderEstimate = (order, bodyData, ctx = {}) => {
   const {
@@ -59,8 +59,9 @@ export const computeOpenOrderEstimate = (order, bodyData, ctx = {}) => {
   const proratedCost = satCostBasis && satBtcQty
     ? (satCostBasis / satBtcQty) * order.size
     : null
+  const estCostBasis = isTpOrder ? (proratedCost || (orderAvgCost > 0 ? orderAvgCost * order.size : null)) : null
   const estPnl = isTpOrder && orderAvgCost > 0
-    ? (sellValue - estSellFee) - (proratedCost || orderAvgCost * order.size)
+    ? (sellValue - estSellFee) - estCostBasis
     : null
 
   const profitPerAsset = order.price - orderAvgCost
@@ -91,5 +92,5 @@ export const computeOpenOrderEstimate = (order, bodyData, ctx = {}) => {
       ? ((order.price - orderAvgCost) / orderAvgCost * 100).toFixed(2)
       : null)
 
-  return { estSellFee, estPnl, estHoldback, estHoldbackValue, tpPercent }
+  return { estSellFee, estCostBasis, estPnl, estHoldback, estHoldbackValue, tpPercent }
 }

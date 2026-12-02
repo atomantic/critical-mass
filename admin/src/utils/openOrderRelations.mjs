@@ -171,11 +171,11 @@ export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, avgCost,
     .map(order => {
       const isTpOrder = isTpOrderType(order.type)
       const bodyData = isTpOrder ? bodyLookup.get(order.orderId) : null
-      const { estSellFee, estPnl, estHoldback, estHoldbackValue, tpPercent } = computeOpenOrderEstimate(
+      const estimate = computeOpenOrderEstimate(
         order, bodyData, { avgCost, holdbackRatio, feeRatePerSide }
       )
       const relatedBuys = relatedBuysForOrder(order, { bodyLookup, index })
-      return { ...order, age: now - order.placedAt, estPnl, estSellFee, estHoldback, estHoldbackValue, tpPercent, relatedBuys }
+      return { ...order, ...estimate, age: now - order.placedAt, relatedBuys }
     })
     .sort((a, b) => (b.price || 0) - (a.price || 0))
 }
