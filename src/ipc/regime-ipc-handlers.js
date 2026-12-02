@@ -48,6 +48,11 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!closeDrainedEmptyPosition(position)) return;
     saveFundRegimeState(exchange, pair, { ...savedState, position });
     saveRegimeRunningFlag(exchange, pair, false);
+    ioProxy?.emit('regime:closed', {
+      exchange,
+      pair,
+      isDryRun: Boolean(getFundConfig?.(exchange, pair)?.dryRun),
+    });
     logger(exchange, pair).info(`ℹ️ 🛑 [${fundLabel(exchange, pair)}] Draining fund has empty position — auto-closed`);
   };
 
