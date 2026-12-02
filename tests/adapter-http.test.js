@@ -94,3 +94,38 @@ describe('createPublicNetworkError', () => {
     );
   });
 });
+
+const { generateKeyPairSync } = require('node:crypto');
+const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+const { createGeminiAdapter } = require('../src/adapters/gemini/api');
+const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
+
+// Synthetic in-memory signing material; exercise each adapter's real private
+// request path, including the response parser and balance mapping.
+const { privateKey } = generateKeyPairSync('ec', {
+  namedCurve: 'prime256v1',
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+const balanceCases = [
+  { name: 'Coinbase', create: createCoinbaseAdapter, apiSecret: privateKey, empty: { accounts: [] }, malformed: {} },
+  { name: 'Gemini', create: createGeminiAdapter, apiSecret: 'test', empty: [], malformed: {} },
+  { name: 'Crypto.com', create: createCryptocomAdapter, apiSecret: 'test', empty: { code: 0, result: { data: [] } }, malformed: { code: 0, result: {} } },
+];
+for (const exchange of balanceCases) {
+  describe(`${exchange.name} private read contract`, () => {
+    const makeAdapter = (options = {}) => {
+      const adapter = exchange.create(null, options);
+      adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: exchange.apiSecret });
+      return adapter;
+    };
+
+    it('rejects a malformed balance and accepts an empty account', async t => {
+      const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.malformed));
+      await assert.rejects(makeAdapter().getAccountBalance('BTC'), { status: 'network' });
+      fetch.mock.mockImplementation(async () => Response.json(exchange.empty));
+      assert.deepEqual(await makeAdapter().getAccountBalance('BTC'), { available: 0, hold: 0, total: 0 });
+      assert.equal(fetch.mock.callCount(), 2);
+    });
+  });
+}

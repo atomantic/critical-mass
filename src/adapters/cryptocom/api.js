@@ -262,16 +262,19 @@ const createCryptocomAdapter = (keysPath = null) => {
 
     const method = 'private/user-balance';
     const result = await makePrivateRequest(method);
-    if (!isResponseObject(result)) {
+    if (!Array.isArray(result?.data) || (result.data.length && !isResponseObject(result.data[0]))) {
       throw createNetworkError(`Crypto.com API malformed balance result on ${method}`, method);
     }
 
     // Find position balance for the currency
     const data = result.data?.[0];
-    if (!data || !data.position_balances) {
+    if (data?.position_balances === undefined) {
       return { available: 0, hold: 0, total: 0 };
     }
 
+    if (!Array.isArray(data.position_balances)) {
+      throw createNetworkError(`Crypto.com API malformed position_balances on ${method}`, method);
+    }
     const position = data.position_balances.find(
       p => p.instrument_name?.toUpperCase() === normalizedCurrency
     );
