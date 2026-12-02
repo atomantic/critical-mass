@@ -164,7 +164,7 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
         stroke: '#ef4444',
         strokeDasharray: '3 3',
         label: `Stop ${formatBTCPrice(contract.stop)}`,
-        labelFill: '#ef4444',
+        labelFill: '#f87171',
       })
     }
     return lines
@@ -173,13 +173,13 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
   const dailySMALines = useMemo(() => {
     const lines = []
     if (dailySMA?.sma50 > 0) {
-      lines.push({ y: dailySMA.sma50, stroke: '#3b82f6', strokeDasharray: '4 2', label: `SMA50 ${formatBTCPrice(dailySMA.sma50)}`, labelFill: '#3b82f6' })
+      lines.push({ y: dailySMA.sma50, stroke: '#3b82f6', strokeDasharray: '4 2', label: `SMA50 ${formatBTCPrice(dailySMA.sma50)}`, labelFill: '#60a5fa' })
     }
     if (dailySMA?.sma100 > 0) {
       lines.push({ y: dailySMA.sma100, stroke: '#f59e0b', strokeDasharray: '4 2', label: `SMA100 ${formatBTCPrice(dailySMA.sma100)}`, labelFill: '#f59e0b' })
     }
     if (dailySMA?.sma200 > 0) {
-      lines.push({ y: dailySMA.sma200, stroke: '#ef4444', strokeDasharray: '6 3', label: `SMA200 ${formatBTCPrice(dailySMA.sma200)}`, labelFill: '#ef4444' })
+      lines.push({ y: dailySMA.sma200, stroke: '#ef4444', strokeDasharray: '6 3', label: `SMA200 ${formatBTCPrice(dailySMA.sma200)}`, labelFill: '#f87171' })
     }
     return lines
   }, [dailySMA?.sma50, dailySMA?.sma100, dailySMA?.sma200])
