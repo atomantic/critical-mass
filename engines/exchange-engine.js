@@ -58,6 +58,7 @@ const { guardIncompleteRestore } = require('../src/restore-apply');
 const { recoverDcaImport } = require('../src/dca-conversion-transaction');
 const { LIFECYCLE, closeDrainedEmptyPosition, loadFundRegimeState, loadRegimeStateSafe, saveFundRegimeState } = require('../src/regime-state-store');
 const { getAdapter } = require('../src/adapters');
+const { scrubSecretText } = require('../src/ai-security');
 const { registerProcessGuards } = require('../src/process-guard');
 const { resolveIpcPort } = require('../src/ipc-port-defaults');
 const { lookupStoppedFundTpOrder } = require('../src/stopped-fund-tp-lookup');
@@ -94,7 +95,13 @@ const ENGINE_NAME = `cm-${EXCHANGE_NAME}`;
 
 // ============ IPC Server ============
 
-const ipcServer = createIPCServer(IPC_PORT, ENGINE_NAME);
+const ipcServer = createIPCServer(IPC_PORT, ENGINE_NAME, {
+  redactHandlerError: (message, exchange) => {
+    const credentials = getAdapter(exchange || EXCHANGE_NAME).loadCredentials();
+    return scrubSecretText(message, [credentials.apiKey, credentials.apiSecret])
+      .replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  },
+});
 const ioProxy = createRealtimeProxy(ipcServer);
 forwardTradeEvents(ipcServer);
 

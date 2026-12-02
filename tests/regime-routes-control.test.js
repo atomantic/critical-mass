@@ -220,7 +220,7 @@ describe('GET /api/:exchange/regime/chart-data', () => {
 
     assert.equal(res.statusCode, 500);
     assert.equal(res.body.success, false);
-    assert.doesNotMatch(res.body.error, /cache handler crashed|unavailable/i);
+    assert.equal(res.body.error, 'Engine error: cache handler crashed');
   });
 
   it('returns the engine-busy refusal unchanged with its HTTP status', async () => {
@@ -1293,12 +1293,12 @@ describe('engine IPC failure contract (architecture #10)', () => {
     });
   }
 
-  it('maps a handler throw inside a healthy engine to 500 without leaking its message', async () => {
+  it('maps a handler throw inside a healthy engine to 500 and relays its message', async () => {
     const app = setupApp(() => Promise.reject(withCode('TypeError: cannot read /secret/path', 'handler')));
     const res = await invoke(app, route, reqFor({}));
     assert.equal(res.statusCode, 500);
     assert.equal(res.body.success, false);
-    assert.doesNotMatch(res.body.error, /secret|unavailable/i);
+    assert.equal(res.body.error, 'Engine error: TypeError: cannot read /secret/path');
   });
 
   it('does not serve an offline status or claim engineDown when the engine handler threw', async () => {

@@ -19,6 +19,7 @@
  */
 
 const { createContextLogger } = require('./logger');
+const { scrubSecretText } = require('./ai-security');
 
 // Whether a value is a usable HTTP status code for our own response — guards
 // against adapter/exchange errors whose `.status` carries a different
@@ -61,11 +62,16 @@ const errorMiddleware = (err, req, res, next) => {
       ? err.statusCode
       : 500;
 
-  // Server-side detail (message, stack) never crosses this boundary for a
-  // 5xx, regardless of NODE_ENV — only the thrower's own message is relayed
-  // for a 4xx, since routes throw those deliberately with an actionable
-  // message (e.g. "API keys not configured").
-  const message = status < 500 ? (err?.message || 'Request failed') : 'Internal server error — see engine logs';
+  // Unexpected details are useful to the signed-in operator, but must not be
+  // disclosed on errors raised before authentication succeeds. Never include
+  // the stack: only the scrubbed message crosses the HTTP boundary.
+  const authenticatedOperator = /** @type {any} */ (req).operator?.role === 'operator';
+  const safeMessage = scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  const message = status < 500
+    ? (err?.message || 'Request failed')
+    : authenticatedOperator
+      ? (safeMessage || 'Internal server error')
+      : 'Internal server error';
 
   // Restores headers the throw site attached (e.g. Retry-After on the
   // operator-auth rate-limit path), which Express's default handler ignores.

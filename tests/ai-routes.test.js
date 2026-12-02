@@ -152,7 +152,7 @@ describe('owned AI provider and run routes', () => {
 
       const response = await api(endpoint);
       assert.equal(response.status, 500);
-      assert.deepEqual(response.json, { success: false, error: 'Internal server error — see engine logs' });
+      assert.deepEqual(response.json, { success: false, error: 'Internal server error' });
       assert.ok(!response.text.includes(marker));
       const logged = log.mock.calls.at(-1)?.arguments.join(' ') ?? '';
       assert.ok(logged.includes(message));

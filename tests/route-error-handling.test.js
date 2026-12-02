@@ -66,8 +66,9 @@ const withNodeEnv = async (value, run) => {
 // Real app-shaped registration: a throwing dependency wrapped with the
 // asyncRoute helper (src/routes/route-utils.js), same as the 14 handlers
 // fixed by #530, feeding the same error middleware server.js registers.
-const buildThrowingApp = (buildError) => {
+const buildThrowingApp = (buildError, { authenticated = true } = {}) => {
   const app = express();
+  if (authenticated) app.use((req, res, next) => { req.operator = { role: 'operator' }; next(); });
   app.get('/api/boom', asyncRoute(async () => {
     throw buildError();
   }));
@@ -76,20 +77,18 @@ const buildThrowingApp = (buildError) => {
 };
 
 describe('route error handling (issue #530)', () => {
-  it('returns application/json with a { success: false, error } body when a route dependency throws, regardless of NODE_ENV', async () => {
+  it('relays the authenticated operator error message without a stack, regardless of NODE_ENV', async () => {
     for (const nodeEnv of [undefined, 'development', 'production']) {
       await withNodeEnv(nodeEnv, async () => {
-        const app = buildThrowingApp(() => new Error(
-          `adapter exploded at /Users/operator/critical-mass/src/adapters/coinbase/api.js:83`
-        ));
+    const app = buildThrowingApp(() => new Error('ledger file is locked\n    at /private/install/src/ledger.js:12'));
         const { server, baseUrl } = await listen(app);
         try {
           const res = await fetch(`${baseUrl}/api/boom`);
           assert.equal(res.status, 500, `status for NODE_ENV=${nodeEnv}`);
           assert.match(res.headers.get('content-type') || '', /application\/json/);
           const body = await res.json();
-          assert.deepStrictEqual(body, { success: false, error: 'Internal server error — see engine logs' });
-          // Never a stack frame, a node_modules reference, or a filesystem path.
+          assert.deepStrictEqual(body, { success: false, error: 'ledger file is locked' });
+          // Never a stack frame, node_modules reference, or stack filesystem path.
           assert.doesNotMatch(body.error, / at /);
           assert.doesNotMatch(body.error, /node_modules/);
           assert.doesNotMatch(body.error, /\//);
@@ -98,6 +97,41 @@ describe('route error handling (issue #530)', () => {
           await close(server);
         }
       });
+    }
+  });
+
+  it('keeps unexpected details hidden before authentication succeeds', async () => {
+    const app = buildThrowingApp(() => new Error('private adapter detail'), { authenticated: false });
+    const { server, baseUrl } = await listen(app);
+    try {
+      const res = await fetch(`${baseUrl}/api/boom`);
+      assert.equal(res.status, 500);
+      assert.deepStrictEqual(await res.json(), { success: false, error: 'Internal server error' });
+    } finally {
+      await close(server);
+    }
+  });
+
+  it('uses a generic fallback when an authenticated 5xx has no message', async () => {
+    const app = buildThrowingApp(() => new Error(''));
+    const { server, baseUrl } = await listen(app);
+    try {
+      const res = await fetch(`${baseUrl}/api/boom`);
+      assert.equal(res.status, 500);
+      assert.deepStrictEqual(await res.json(), { success: false, error: 'Internal server error' });
+    } finally {
+      await close(server);
+    }
+  });
+
+  it('scrubs recognizable credentials from relayed messages', async () => {
+    const app = buildThrowingApp(() => new Error('provider rejected sk-live_credential123'));
+    const { server, baseUrl } = await listen(app);
+    try {
+      const res = await fetch(`${baseUrl}/api/boom`);
+      assert.deepStrictEqual(await res.json(), { success: false, error: 'provider rejected [REDACTED]' });
+    } finally {
+      await close(server);
     }
   });
 
@@ -120,7 +154,7 @@ describe('route error handling (issue #530)', () => {
     try {
       const res = await fetch(`${baseUrl}/api/boom`);
       assert.equal(res.status, 500);
-      assert.deepStrictEqual(await res.json(), { success: false, error: 'Internal server error — see engine logs' });
+      assert.deepStrictEqual(await res.json(), { success: false, error: 'Coinbase API network error: socket hang up' });
     } finally {
       await close(server);
     }
