@@ -1481,20 +1481,21 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getOrderExecutor: () => orderExecutor,
     getPriceIncrement: () => priceIncrement,
     lookupOrNull, saveLiveState,
-    handleOrderFill: (fillData) => handleOrderFill(fillData),
+    bookMergeTpCancelExecution: (body, snapshot, execution, context) =>
+      bookMergeTpCancelExecution(body, snapshot, execution, context),
     cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
     orphanGate,
     placeBodyTp: (body) => placeBodyTp(body),
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
     calculateDynamicTpPercent: () => calculateDynamicTpPercent(),
   });
-  const { handleOrderFill, handleOrderFillImpl, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution } =
+  const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
     createFillHandler({
       exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks,
       fillLedger, FillValidationError,
       getAdapter: () => adapter,
       getOrderExecutor: () => orderExecutor,
-      isBodyTpSellOrder, fencedWrite, saveLiveState, handleBuyOrderFill, orphanGate,
+      isBodyTpSellOrder, fencedWrite, saveLiveState, handleBuyOrderFill, orphanGate, completeMergeSnapshot, completedMergeTpOrders,
       handleSellOrderFill: (fillData, dedupRef, keepEntryTracked, evidence) =>
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
@@ -2882,7 +2883,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getPriceIncrement: () => priceIncrement,
     getCycleResetGeneration: () => cycleResetGeneration,
     lookupOrNull, captureEntryAdmission, getState, getStatus,
-    handleOrderFillImpl, completeMergeSnapshot, cancelBodyTpForReplace,
+    bookMergeTpCancelExecution, completeMergeSnapshot, cancelBodyTpForReplace,
     placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
     saveLiveState, refreshRealizedFromCyclePairs,
