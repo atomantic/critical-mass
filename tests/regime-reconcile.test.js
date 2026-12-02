@@ -183,3 +183,134 @@ describe('createReconcileLoop (issue #1979)', () => {
     ]);
   });
 });
+
+describe('take-profit absence checks', () => {
+  const bodyId = 'body-tp';
+  const legacyId = 'legacy-tp';
+  const notFound = (orderId) => Object.assign(new Error(`order ${orderId} not found`), { orderNotFound: true });
+  const listings = {
+    'truncated listing': async () => Object.defineProperty([], 'incomplete', { value: true }),
+    'failed listing': async () => { throw new Error('network unavailable'); },
+    'malformed listing': async () => ({ orders: [] }),
+    'orders still open': async () => [{ orderId: bodyId }, { orderId: legacyId }],
+    'orders absent': async () => [],
+  };
+
+  for (const [label, getOpenOrders] of Object.entries(listings)) {
+    for (const status of ['CANCELLED', 'not found']) {
+      it(`checks ${label} before clearing a body TP reported ${status} or a missing legacy TP`, async () => {
+        const placed = [];
+        const { api, calls, live, positionState } = make({
+          placeBodyTp: async (body) => { placed.push(body.id); },
+        });
+        const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
+        const before = { ...body };
+        positionState.activeTpOrderId = legacyId;
+        positionState.celestialBodies = [body];
+        live.orderExecutor.removeBodyTracking = (id) => { calls.push(['removeBodyTracking', id]); };
+        live.orderExecutor.handleOrderCancel = (id) => { calls.push(['handleOrderCancel', id]); };
+        live.adapter = {
+          getOrder: async (orderId) => {
+            if (orderId === legacyId || status === 'not found') throw notFound(orderId);
+            return { status, filledSize: 0 };
+          },
+          getOpenOrders: async (productId) => {
+            calls.push(['getOpenOrders', productId]);
+            return getOpenOrders();
+          },
+        };
+
+        await api.reconcileLegacyTp();
+        await Promise.all(api.reconcileBodyTps());
+        if (label === 'orders absent') {
+          assert.equal(positionState.activeTpOrderId, null);
+          assert.deepEqual(body, { ...before, tpOrderId: null, tpPrice: 0, assetOnOrder: 0 });
+          assert.deepEqual(calls, [
+            ['getOpenOrders', 'BTC-USD'], ['handleOrderCancel', legacyId],
+            ['getOpenOrders', 'BTC-USD'], ['removeBodyTracking', bodyId], 'saveLiveState',
+          ]);
+          assert.deepEqual(placed, [body.id]);
+        } else {
+          assert.equal(positionState.activeTpOrderId, legacyId);
+          assert.deepEqual(body, before);
+          assert.deepEqual(calls, [['getOpenOrders', 'BTC-USD'], ['getOpenOrders', 'BTC-USD']]);
+          assert.deepEqual(placed, []);
+        }
+      });
+    }
+  }
+
+  it('preserves newer TP IDs when an older listing finishes', async () => {
+    const { api, calls, live, positionState } = make();
+    const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
+    positionState.activeTpOrderId = legacyId;
+    positionState.celestialBodies = [body];
+    const { promise, resolve } = Promise.withResolvers();
+    const { promise: listingStarted, resolve: startListing } = Promise.withResolvers();
+    let requests = 0;
+    live.adapter = {
+      getOrder: async (orderId) => { throw notFound(orderId); },
+      getOpenOrders: () => {
+        if (++requests === 2) startListing();
+        return promise;
+      },
+    };
+    live.orderExecutor.removeBodyTracking = (id) => { calls.push(['removeBodyTracking', id]); };
+    live.orderExecutor.handleOrderCancel = (id) => { calls.push(['handleOrderCancel', id]); };
+
+    const checks = [api.reconcileLegacyTp(), ...api.reconcileBodyTps()];
+    await listingStarted;
+    positionState.activeTpOrderId = 'new-legacy-tp';
+    body.tpOrderId = 'new-body-tp';
+    resolve([]);
+    await Promise.all(checks);
+    assert.equal(positionState.activeTpOrderId, 'new-legacy-tp');
+    assert.equal(body.tpOrderId, 'new-body-tp');
+    assert.deepEqual(calls, []);
+  });
+});
+
+describe('reconcileBodyTps repricing', () => {
+  for (const outcome of ['cancelled', 'booked', 'booking_failed', 'unresolved', 'filled']) {
+    it(`persists the appropriate repricing state after a ${outcome} cancel`, async () => {
+      const body = { id: 'body-1', tpOrderId: 'old-tp', assetOnOrder: 1, needsTpReprice: true };
+      const { api, calls, positionState } = make({
+        positionSizer: { calculateTakeProfitSize: () => ({ sellQty: 1 }) },
+        cancelBodyTpForReplace: async () => { calls.push('cancel'); return outcome; },
+        saveLiveState: () => { calls.push(['save', body.needsTpReprice]); },
+        placeBodyTp: async () => { calls.push(['place', body.needsTpReprice]); return true; },
+      });
+      positionState.celestialBodies.push(body);
+
+      await Promise.all(api.reconcileBodyTps());
+
+      const expectedCalls = ['cancel'];
+      if (outcome === 'cancelled' || outcome === 'booked') expectedCalls.push(['save', false]);
+      if (outcome === 'cancelled') expectedCalls.push(['place', false]);
+      assert.deepEqual(calls, expectedCalls);
+      assert.equal(body.needsTpReprice, outcome !== 'cancelled' && outcome !== 'booked');
+    });
+  }
+
+  for (const status of ['CANCELLED', 'not found']) {
+    it(`clears and persists the flag before replacing a TP that is ${status}`, async () => {
+      const body = { id: 'body-1', tpOrderId: 'old-tp', tpPrice: 100, assetOnOrder: 1, needsTpReprice: true };
+      const { api, calls, live, positionState } = make({
+        saveLiveState: () => { calls.push(['save', body.needsTpReprice]); },
+        placeBodyTp: async () => { calls.push(['place', body.needsTpReprice]); return true; },
+      });
+      live.adapter.getOrder = async () => {
+        if (status === 'not found') throw new Error('order old-tp not found');
+        return { status, filledSize: 0 };
+      };
+      Object.assign(live.adapter, { getOpenOrders: async () => [] });
+      Object.assign(live.orderExecutor, { removeBodyTracking: (id) => { calls.push(['remove', id]); } });
+      positionState.celestialBodies.push(body);
+
+      await Promise.all(api.reconcileBodyTps());
+
+      assert.deepEqual(calls, [['remove', 'old-tp'], ['save', false], ['place', false]]);
+      assert.equal(body.tpOrderId, null);
+    });
+  }
+});

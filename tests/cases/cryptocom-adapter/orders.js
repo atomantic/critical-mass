@@ -59,6 +59,18 @@ describe('Crypto.com shared limit-order placement', () => {
     assert.match(params[1].client_oid, /^[0-9a-f]{32}$/);
   });
 
+  it('keeps a non-object placement acknowledgement reconcilable by client order ID', async () => {
+    const adapter = createCryptocomAdapter(keysPath);
+    stubProduct(adapter);
+    global.fetch = async () => ({ ok: true, text: async () => 'null' });
+
+    const clientOrderId = 'placement-2320';
+    await assert.rejects(
+      () => adapter.placeLimitBuy('BTC-USD', 0.019, 100, { clientOrderId }),
+      { status: 'unknown', unknownOutcome: true, clientOrderId },
+    );
+  });
+
   it('rejects an undersized sell before sending it to the exchange', async () => {
     const adapter = createCryptocomAdapter(keysPath);
     stubProduct(adapter);

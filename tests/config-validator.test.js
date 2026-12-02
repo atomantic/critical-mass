@@ -37,6 +37,14 @@ describe('validateConfigUpdate', () => {
     });
   });
 
+  it('rejects empty and whitespace-only product IDs', () => {
+    for (const productId of ['', '   ']) {
+      const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, { productId });
+      assert.deepStrictEqual(value, {});
+      assert.deepStrictEqual(errors, ['productId: must be a non-empty string']);
+    }
+  });
+
   it('silently drops unknown fields', () => {
     const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
       enabled: true,

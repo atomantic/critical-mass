@@ -1,0 +1,1 @@
+- Reduce scorecard analysis journal memory and I/O by caching all 31 days and retaining only analytics fields from relevant records.

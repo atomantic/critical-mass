@@ -401,6 +401,7 @@ const createTpPlacement = ({
     const unresolved = !result.cancelled && !result.filled;
     if (unresolved && !isDryRun) {
       orphanGate.add(orderId, { matchedBodyIds: [], executed: result.filledSize || 0, reason: `placed for body ${body.id.slice(-8)}, which left mid-placement; cancel unresolved` });
+      saveLiveStateGuarded('detached-body-tp-gated');
     }
     logger.warn(
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} left the position while its TP ${id8} was being placed — orphan cancel ${unresolved ? 'unresolved; gated so the reconcile tick retries it' : `found ${result.filledSize} ${baseCurrency} executed (owned by no body, not booked)`}`,

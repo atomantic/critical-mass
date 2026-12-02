@@ -40,6 +40,18 @@ function contractLine(t) {
   return parts.join(' · ')
 }
 
+function amountInputClass(readOnly, invalid) {
+  const base = 'w-full border rounded-sm px-2 py-1 text-xs focus:outline-hidden focus-visible:ring-2'
+  if (readOnly) {
+    return `${base} bg-gray-900/60 border-gray-700/60 text-gray-400 cursor-not-allowed focus-visible:ring-gray-400`
+  }
+  const editable = 'bg-gray-800 text-white placeholder-gray-400'
+  const border = invalid
+    ? 'border-red-500 focus:border-red-500 focus-visible:ring-red-400'
+    : 'border-gray-700 focus:border-emerald-500 focus-visible:ring-emerald-400'
+  return `${base} ${editable} ${border}`
+}
+
 function isExpression(str) {
   return typeof str === 'string' && str.includes('+')
 }
@@ -304,7 +316,7 @@ export default function TradeHistory() {
                 required={!editingImported}
                 aria-invalid={Boolean(validationErrors.cost)}
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.cost ? costErrorId : undefined}
-                className={`w-full bg-gray-800 border rounded-sm px-2 py-1 text-xs text-white placeholder-gray-400 focus:outline-hidden ${validationErrors.cost ? 'border-red-500 focus:border-red-500 focus-visible:ring-2 focus-visible:ring-red-400' : 'border-gray-700 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-400'}`}
+                className={amountInputClass(editingImported, validationErrors.cost)}
               />
               {validationErrors.cost && (
                 <div id={costErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.cost}</div>
@@ -327,7 +339,7 @@ export default function TradeHistory() {
                 required={!editingImported}
                 aria-invalid={Boolean(validationErrors.returnAmount)}
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.returnAmount ? returnErrorId : undefined}
-                className={`w-full bg-gray-800 border rounded-sm px-2 py-1 text-xs text-white placeholder-gray-400 focus:outline-hidden ${validationErrors.returnAmount ? 'border-red-500 focus:border-red-500 focus-visible:ring-2 focus-visible:ring-red-400' : 'border-gray-700 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-400'}`}
+                className={amountInputClass(editingImported, validationErrors.returnAmount)}
               />
               {validationErrors.returnAmount && (
                 <div id={returnErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.returnAmount}</div>
@@ -437,22 +449,23 @@ export default function TradeHistory() {
             <tbody>
               {[...trades].reverse().map(t => {
                 const line = contractLine(t)
+                const dateLabel = <span className="whitespace-nowrap">{fmtDate(t.date)}</span>
                 const note = t.note || t.appNote
                 const expanded = expandedId === t.id
                 return (<Fragment key={t.id}>
                 <tr className="border-b border-gray-700/50 hover:bg-gray-700/20">
-                  <td className="py-1 pr-1 text-gray-300 whitespace-nowrap">
+                  <td className="py-1 pr-1 text-gray-300">
                     {t.fills?.length ? (
                       <button type="button" disabled={busy} onClick={() => setExpandedId(expanded ? null : t.id)} aria-expanded={expanded}
                         aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${fmtDate(t.date)}`}
                         className={`${TOUCH_TARGET} gap-1 text-left hover:text-white`}>
                         <ChevronsDown size={12} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
                         <span>
-                          {fmtDate(t.date)}
+                          {dateLabel}
                           {line && <span className="block text-2xs text-gray-400">{line}</span>}
                         </span>
                       </button>
-                    ) : fmtDate(t.date)}
+                    ) : dateLabel}
                     {note && <div className="max-w-48 whitespace-normal wrap-anywhere text-2xs text-gray-400">Note: {note}</div>}
                   </td>
                   <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.cost)}</td>

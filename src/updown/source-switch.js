@@ -12,7 +12,7 @@
 const fs = require('fs')
 const path = require('path')
 const { atomicWriteSync } = require('../durable-write')
-const { withScorecardLock, lockPath } = require('./scorecard-maintenance')
+const { withScorecardLock, lockPath, parseJsonlRecords } = require('./scorecard-maintenance')
 const { tallyHistory, dedupeScorecardRecords, recordSource } = require('./scorecard')
 
 const ARCHIVE_PREFIX = 'source-'
@@ -33,10 +33,7 @@ const writeExclusive = (file, data) => atomicWriteSync(file, data, { exclusive: 
 const readJournal = (scorecardDir) => {
   const records = []
   for (const file of fs.readdirSync(scorecardDir).filter(f => f.endsWith('.jsonl')).sort()) {
-    for (const line of fs.readFileSync(path.join(scorecardDir, file), 'utf8').split('\n')) {
-      if (!line.trim()) continue
-      try { records.push(JSON.parse(line)) } catch { /* a torn line is not a record */ }
-    }
+    for (const record of parseJsonlRecords(fs.readFileSync(path.join(scorecardDir, file), 'utf8'))) records.push(record)
   }
   return records
 }

@@ -548,9 +548,9 @@ export default function ContractSetup({ initialContract }) {
           </select>
         </div>
         {providersError ? (
-          <div role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-sm px-2 py-1">
-            {providersError}
-            <Button type="button" onClick={loadProviders} variant="link" size="inline" className="ml-2 underline">Retry</Button>
+          <div role="alert" className="flex items-center justify-between gap-2 text-xs text-red-400 bg-red-900/20 rounded-sm px-2 py-1">
+            <span>{providersError}</span>
+            <Button type="button" onClick={loadProviders} variant="secondary" size="xs" className="shrink-0">Retry</Button>
           </div>
         ) : providers?.length === 0 && (
           <div className="text-xs text-gray-400">
@@ -808,7 +808,7 @@ export default function ContractSetup({ initialContract }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <div>
             <label htmlFor={rangeId} className="text-xs text-gray-400 block mb-1">Range</label>
             <select

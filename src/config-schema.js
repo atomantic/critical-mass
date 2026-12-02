@@ -409,6 +409,59 @@ const GLOBAL_SECRET_KEYS = Object.freeze(['notifications', 'sentinel']);
 /** Global-only sections that portable backups carry. */
 const GLOBAL_PORTABLE_SECTION_KEYS = Object.freeze(['backup', 'aggressivenessPresets', 'updown', 'arbitrage']);
 
+/** Override-file metadata for restored sections that must not inherit base fields. */
+const REPLACED_GLOBAL_SECTIONS = 'replacedGlobalSections';
+
+/** @param {Object} override */
+const getReplacedGlobalSections = (override) => {
+  const sections = override[REPLACED_GLOBAL_SECTIONS];
+  return Array.isArray(sections) ? GLOBAL_PORTABLE_SECTION_KEYS.filter(key => sections.includes(key)) : [];
+};
+
+/**
+ * Apply the on-disk override, removing the replacement metadata from the
+ * effective configuration. A marked section omitted from the override is absent.
+ * @param {Object} base
+ * @param {Object} override
+ * @returns {Object}
+ */
+const mergeConfig = (base, override) => {
+  const config = deepMerge(base, override);
+  delete config[REPLACED_GLOBAL_SECTIONS];
+  const sections = getReplacedGlobalSections(override);
+  if (sections.length) {
+    config.global = { ...config.global };
+    for (const key of sections) {
+      if (Object.hasOwn(override.global ?? {}, key)) config.global[key] = override.global[key];
+      else delete config.global[key];
+    }
+  }
+  return config;
+};
+
+/**
+ * Diff the effective config for storage, retaining any restored section
+ * replacements across subsequent settings changes.
+ * @param {Object} base
+ * @param {Object} config
+ * @param {Object} [selected]
+ * @returns {Object}
+ */
+const computeConfigOverride = (base, config, selected = {}) => {
+  const override = computeDiff(base, config, selected);
+  const sections = getReplacedGlobalSections(selected);
+  if (sections.length) {
+    override[REPLACED_GLOBAL_SECTIONS] = sections;
+    for (const key of sections) {
+      if (Object.hasOwn(config.global ?? {}, key)) {
+        override.global ??= {};
+        override.global[key] = config.global[key];
+      }
+    }
+  }
+  return override;
+};
+
 /** Global-only sections stay out of fund configs, which API routes can return verbatim. */
 const GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG = Object.freeze([
   ...GLOBAL_SECRET_KEYS,
@@ -543,6 +596,10 @@ module.exports = {
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
   GLOBAL_PORTABLE_SECTION_KEYS,
+  REPLACED_GLOBAL_SECTIONS,
+  getReplacedGlobalSections,
+  mergeConfig,
+  computeConfigOverride,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   omitExcludedGlobals,
   deepMerge,

@@ -13,7 +13,7 @@ const { existsSync } = require('fs')
 const path = require('path')
 const { createContextLogger } = require('../logger')
 const { UPDOWN_DATA_DIR } = require('../paths')
-const { appendScorecardRecord, withScorecardLock } = require('./scorecard-maintenance')
+const { appendScorecardRecord, parseJsonlRecords, withScorecardLock } = require('./scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
 const { buyCost, settlementProceeds } = require('./app-order-history')
@@ -33,7 +33,7 @@ const {
 const scorecardLogger = createContextLogger({ module: 'updown-scorecard' })
 
 const SCORECARD_DIR = path.join(UPDOWN_DATA_DIR, 'scorecard')
-// Pending-write label of a journal append, which writes only under SCORECARD_DIR.
+// Pending-write label of a journal append under the scorecard's directory.
 const JOURNAL_WRITE_LABEL = 'updown-scorecard-journal'
 const SAMPLE_INTERVAL_MS = 60_000
 const EVAL_WINDOWS = [60_000, 300_000, 900_000, 3_600_000]
@@ -147,19 +147,12 @@ const scorecardDirection = (result) => {
 
 /**
  * Get today's JSONL file path
+ * @param {string} directory
  * @returns {string}
  */
-const getJournalPath = () => {
+const getJournalPath = (directory) => {
   const dateStr = new Date().toISOString().slice(0, 10)
-  return path.join(SCORECARD_DIR, `${dateStr}.jsonl`)
-}
-
-/**
- * Append a JSONL record (fire-and-forget)
- * @param {Object} record
- */
-const appendRecord = async (record, options) => {
-  await appendScorecardRecord(SCORECARD_DIR, getJournalPath(), record, options)
+  return path.join(directory, `${dateStr}.jsonl`)
 }
 
 /**
@@ -353,86 +346,106 @@ const tallyHistory = (records) => {
   return { outcomes, predCount, skipCount, totalPredictions: predCount - skipCount }
 }
 
-/**
- * Find directional predictions from hydrated JSONL history that never received an
- * outcome for one or more of EVAL_WINDOWS — orphaned by a process restart/crash
- * (issue #212E). Predictions in flight at shutdown live only as `setTimeout` handles,
- * which `stop()` clears; without this, they inflate `totalPredictions` forever while
- * never contributing to `totalEvaluated`.
- *
- * Pure — no timers, no I/O. For each missing (prediction, window) pair:
- *  - if the window's target time is still in the future, it's `pending` — the caller
- *    should schedule a real timeout for the remaining time so live evaluation runs it
- *    normally once reached;
- *  - if the target time has already elapsed, it's `elapsed` — resolved here using the
- *    earliest recorded price at/after the target time (built from other predictions'
- *    `price` and outcomes' `exitPrice` in the same record set). If no later price
- *    exists, `exitPrice` is null: a pre-target mark must never be relabeled as a
- *    future settlement.
- *
- * @param {Array<Object|null>} records - parsed JSONL records (predictions + outcomes), any order
- * @param {number} now - current time (ms), injected for testability
- * @returns {{
- *   pending: Array<{prediction: Object, windowMs: number, remainingMs: number}>,
- *   elapsed: Array<{prediction: Object, windowMs: number, targetTs: number, settlementTs: number|null, exitPrice: number|null}>
- * }}
- */
-const findUnsettledPredictions = (records, now) => {
+const rememberRecordedKnockout = (record, ts, now, knockouts) => {
+  const { contract, price } = record
+  if (!contract || !Number.isFinite(price) || price <= 0
+      || !Number.isFinite(contract.expiry) || ts > now || ts >= contract.expiry) return false
+  const knockout = contractTouch(contract, price)
+  if (!knockout) return false
+  const key = contractKey(contract)
+  if (!knockouts.has(key) || ts < knockouts.get(key).ts) {
+    knockouts.set(key, { contract, ts, price, knockout, recorded: true })
+  }
+  return true
+}
+
+const collectPriceTimeline = (marks) => {
+  // Stable order matters for ties: recent ticks first, then rows in journal order.
+  marks.sort((a, b) => a.ts - b.ts)
+  return {
+    fixedPrices: marks.filter(mark => !mark.contractOnly),
+    contractPrices: marks.filter(mark => Number.isFinite(mark.price) && mark.price > 0),
+  }
+}
+
+/** Partition the journal once for both recovery planners. */
+const collectRecoveryJournal = (records, now, recentTicks = []) => {
   const predictions = []
-  const priceTimeline = [] // {ts, price}, will be sorted ascending
-  const settledKeys = new Set() // `${predictionId}:${windowLabel}`
+  const marks = recentTicks
+    .filter(tick => Number.isFinite(tick.timestamp) && Number.isFinite(tick.price) && tick.price > 0)
+    .map(tick => ({ ts: tick.timestamp, price: tick.price, contractOnly: true }))
+  const settledWindows = new Set()
+  const settledContracts = new Set()
+  const knockouts = new Map()
 
   for (const record of records) {
     if (!record) continue
+    if ((record.type === 'expired' || record.type === 'outcome') && record.predictionId && record.window) {
+      if (record.window === 'contract') settledContracts.add(record.predictionId)
+      else settledWindows.add(`${record.predictionId}:${record.window}`)
+    }
+    if (record.type === 'expired') continue
+
+    const ts = Date.parse(record.ts)
+    if (!Number.isFinite(ts)) continue
     if (record.type === 'prediction') {
-      const ts = Date.parse(record.ts)
-      if (Number.isNaN(ts)) continue
-      // Every sample's price feeds backfill, including DOWN/NEUTRAL journals.
-      if (record.price) priceTimeline.push({ ts, price: record.price })
-      if (record.compositeDirection === 'up' || record.trainIndicators === true) {
-        predictions.push({ ...record, _ts: ts })
-      }
-    } else if (record.type === 'expired') {
-      if (record.predictionId && record.window) settledKeys.add(`${record.predictionId}:${record.window}`)
+      predictions.push({ prediction: record, ts })
+      // DOWN and NEUTRAL samples also contribute marks.
+      if (record.price) marks.push({ ts, price: record.price, contractOnly: false })
     } else if (record.type === 'outcome') {
-      if (record.predictionId && record.window) settledKeys.add(`${record.predictionId}:${record.window}`)
-      const ts = Date.parse(record.ts)
-      if (!Number.isNaN(ts) && record.exitPrice) priceTimeline.push({ ts, price: record.exitPrice })
+      if (record.exitPrice) marks.push({ ts, price: record.exitPrice, contractOnly: false })
+    } else if (record.type === 'contract_knockout' && rememberRecordedKnockout(record, ts, now, knockouts)) {
+      marks.push({ ts, price: record.price, contractOnly: true })
     }
   }
 
-  priceTimeline.sort((a, b) => a.ts - b.ts)
+  return { predictions, settledWindows, settledContracts, knockouts, ...collectPriceTimeline(marks) }
+}
 
+const findFirstMarkWithinLag = (prices, targetTs, latestTs) => {
+  const mark = prices[firstPriceIndexAt(prices, targetTs)]
+  return mark && mark.ts <= latestTs && mark.ts - targetTs <= MAX_EVAL_LAG_MS ? mark : null
+}
+
+const recoverElapsedMark = (mark, targetTs, now) => ({
+  settlementTs: mark?.ts ?? null,
+  exitPrice: mark?.price ?? null,
+  expired: mark == null && now - targetTs > MAX_EVAL_LAG_MS,
+})
+
+const classifyUnsettledWindows = ({ predictions, fixedPrices, settledWindows }, now) => {
   const pending = []
   const elapsed = []
-
-  for (const prediction of predictions) {
+  for (const { prediction: record, ts } of predictions) {
+    if (record.compositeDirection !== 'up' && record.trainIndicators !== true) continue
+    const prediction = { ...record, _ts: ts }
     for (const windowMs of EVAL_WINDOWS) {
-      const label = WINDOW_LABELS[windowMs]
-      if (settledKeys.has(`${prediction.id}:${label}`)) continue
+      if (settledWindows.has(`${prediction.id}:${WINDOW_LABELS[windowMs]}`)) continue
 
-      const targetTs = prediction._ts + windowMs
+      const targetTs = ts + windowMs
       if (targetTs > now) {
         pending.push({ prediction, windowMs, remainingMs: targetTs - now })
         continue
       }
-
-      let exitPrice = null
-      let settlementTs = null
-      const p = priceTimeline[firstPriceIndexAt(priceTimeline, targetTs)]
-      if (p && p.ts - targetTs <= MAX_EVAL_LAG_MS) {
-        exitPrice = p.price
-        settlementTs = p.ts
-      }
-      // Same lag limit live evaluation applies: no price within it means the window
-      // is unrecoverable, so the caller journals an `expired` marker (never settled late).
-      const expired = exitPrice == null && now - targetTs > MAX_EVAL_LAG_MS
-      elapsed.push({ prediction, windowMs, targetTs, settlementTs, exitPrice, expired })
+      // Fixed windows historically accept any journal mark within lag.
+      const mark = findFirstMarkWithinLag(fixedPrices, targetTs, Infinity)
+      elapsed.push({ prediction, windowMs, targetTs, ...recoverElapsedMark(mark, targetTs, now) })
     }
   }
-
   return { pending, elapsed }
 }
+
+/**
+ * Plan recovery for fixed windows whose outcomes were lost on restart.
+ * Future windows are pending. Elapsed windows use the first journal mark at or
+ * after the target, within the lag allowance. Without a timely mark, the caller
+ * retries live evaluation or records the window as expired.
+ *
+ * @param {Array<Object|null>} records - parsed JSONL records in any order
+ * @param {number} now - current time (ms)
+ */
+const findUnsettledPredictions = (records, now) =>
+  classifyUnsettledWindows(collectRecoveryJournal(records, now), now)
 
 /**
  * Journal marker for a window that missed MAX_EVAL_LAG_MS with no usable price.
@@ -446,107 +459,74 @@ const buildExpiredRecord = (prediction, window) => ({
   window,
 })
 
-/**
- * Find UP predictions whose valid snapshotted contract has not been settled.
- * Recover the first observed touch between prediction and expiry, or use the
- * first observed expiry mark if no earlier touch was captured.
- * @param {Array<Object|null>} records
- * @param {number} now
- * @param {Array<{price: number, timestamp: number}>} [recentTicks]
- */
-const findUnsettledContractPredictions = (records, now, recentTicks = []) => {
-  const predictions = []
-  const prices = recentTicks
-    .filter(tick => Number.isFinite(tick.timestamp) && Number.isFinite(tick.price) && tick.price > 0)
-    .map(tick => ({ ts: tick.timestamp, price: tick.price }))
-  const settled = new Set()
-  const knockouts = new Map()
-  for (const record of records) {
-    if (!record) continue
-    const ts = Date.parse(record.ts)
-    if (record.type === 'prediction') {
-      if (Number.isFinite(ts) && Number.isFinite(record.price) && record.price > 0) {
-        prices.push({ ts, price: record.price })
-      }
-      const expiry = Number(record.contract?.expiry)
-      if (record.compositeDirection === 'up' && Number.isFinite(ts) &&
-          Number.isFinite(expiry) && expiry > ts) {
-        predictions.push(record)
-      }
-    } else if (record.type === 'contract_knockout') {
-      const { contract, price } = record
-      if (!contract || !Number.isFinite(price) || price <= 0 || !Number.isFinite(ts)
-          || !Number.isFinite(contract.expiry) || ts > now || ts >= contract.expiry) continue
-      const knockout = contractTouch(contract, price)
-      if (!knockout) continue
-      prices.push({ ts, price })
-      const key = contractKey(contract)
-      if (!knockouts.has(key) || ts < knockouts.get(key).ts) {
-        knockouts.set(key, { contract, ts, price, knockout, recorded: true })
-      }
-    } else if (record.type === 'expired') {
-      if (record.window === 'contract' && record.predictionId) settled.add(record.predictionId)
-    } else if (record.type === 'outcome') {
-      if (record.window === 'contract' && record.predictionId) settled.add(record.predictionId)
-      if (Number.isFinite(ts) && Number.isFinite(record.exitPrice) && record.exitPrice > 0) {
-        prices.push({ ts, price: record.exitPrice })
-      }
-    }
-  }
-  prices.sort((a, b) => a.ts - b.ts)
-  // Look for the first sampled touch for each listing from its earliest known
-  // entry, including entries whose outcome was already written by an old build.
+const collectContractRecoveryInputs = (predictions) => {
+  const entries = []
   const firstEntries = new Map()
-  for (const { contract, price, ts } of predictions) {
-    if (!validContractEntry(contract, price)) continue
-    const key = contractKey(contract)
-    const entryTs = Date.parse(ts)
-    if (!firstEntries.has(key) || entryTs < firstEntries.get(key).ts) {
-      firstEntries.set(key, { contract, ts: entryTs })
+  for (const { prediction, ts } of predictions) {
+    const { compositeDirection, contract, price } = prediction
+    if (compositeDirection !== 'up') continue
+    const targetTs = Number(contract?.expiry)
+    if (!Number.isFinite(targetTs) || targetTs <= ts) continue
+    const key = validContractEntry(contract, price) ? contractKey(contract) : null
+    entries.push({ prediction, ts, key, targetTs })
+    // Include entries whose outcomes were already written by an old build.
+    if (key && (!firstEntries.has(key) || ts < firstEntries.get(key).ts)) {
+      firstEntries.set(key, { contract, ts })
     }
   }
+  return { entries, firstEntries }
+}
+
+const detectUnrecordedKnockouts = (firstEntries, prices, knockouts, now) => {
   for (const [key, { contract, ts }] of firstEntries) {
     const limit = Math.min(now, contract.expiry - 1, (knockouts.get(key)?.ts ?? Infinity) - 1)
     for (let i = firstPriceIndexAt(prices, ts + 1); i < prices.length && prices[i].ts <= limit; i++) {
       const mark = prices[i]
       const knockout = contractTouch(contract, mark.price)
       if (!knockout) continue
-      knockouts.set(key, { contract, ...mark, knockout, recorded: false })
+      knockouts.set(key, { contract, ts: mark.ts, price: mark.price, knockout, recorded: false })
       break
     }
   }
+}
 
+const classifyUnsettledContracts = (entries, prices, settled, knockouts, now) => {
   const pending = []
   const elapsed = []
-  for (const prediction of predictions) {
+  for (const { prediction, ts, key, targetTs } of entries) {
     if (settled.has(prediction.id)) continue
-    const { contract } = prediction
-    const targetTs = Number(contract.expiry)
-    if (validContractEntry(contract, prediction.price)) {
-      const touch = knockouts.get(contractKey(contract))
-      if (touch) {
-        if (Date.parse(prediction.ts) < touch.ts) {
-          elapsed.push({ prediction, targetTs, settlementTs: touch.ts, exitPrice: touch.price, knockout: touch.knockout })
-        }
-        continue
+    const touch = knockouts.get(key)
+    if (touch) {
+      if (ts < touch.ts) {
+        elapsed.push({ prediction, targetTs, settlementTs: touch.ts, exitPrice: touch.price, knockout: touch.knockout })
       }
+      continue
     }
     if (targetTs > now) {
       pending.push({ prediction, targetTs, remainingMs: targetTs - now })
       continue
     }
-    const found = prices[firstPriceIndexAt(prices, targetTs)]
-    const mark = found && found.ts <= now && found.ts - targetTs <= MAX_EVAL_LAG_MS ? found : null
-    elapsed.push({
-      prediction,
-      targetTs,
-      settlementTs: mark?.ts ?? null,
-      exitPrice: mark?.price ?? null,
-      expired: mark == null && now - targetTs > MAX_EVAL_LAG_MS,
-    })
+    const mark = findFirstMarkWithinLag(prices, targetTs, now)
+    elapsed.push({ prediction, targetTs, ...recoverElapsedMark(mark, targetTs, now) })
   }
   return { pending, elapsed, knockouts }
 }
+
+const planContractRecovery = ({ predictions, contractPrices, settledContracts, knockouts }, now) => {
+  const { entries, firstEntries } = collectContractRecoveryInputs(predictions)
+  detectUnrecordedKnockouts(firstEntries, contractPrices, knockouts, now)
+  return classifyUnsettledContracts(entries, contractPrices, settledContracts, knockouts, now)
+}
+
+/**
+ * Find UP predictions whose snapshotted contracts have not been settled.
+ * Recover the first touch between prediction and expiry, or the first expiry mark.
+ * @param {Array<Object|null>} records
+ * @param {number} now
+ * @param {Array<{price: number, timestamp: number}>} [recentTicks]
+ */
+const findUnsettledContractPredictions = (records, now, recentTicks = []) =>
+  planContractRecovery(collectRecoveryJournal(records, now, recentTicks), now)
 
 const knockoutRecord = (contract, ts, price) => ({
   type: 'contract_knockout',
@@ -594,7 +574,7 @@ const computeByHour = (outcomes, getCorrect = o => o.compositeCorrect) => {
  * @param {Function} [opts.contractFn] - Returns current contract config
  * @param {() => Array<{price: number, timestamp: number}>} [opts.recentTicksFn] - Ticks received during hydration
  * @param {Function} [opts.journalWriter] - Testable persistence boundary; receives (record, {signal})
- * @param {string} [opts.scorecardDir] - Testable history source directory
+ * @param {string} [opts.scorecardDir] - Directory for reading, writing, and pruning daily journals
  * @param {(file: string) => Promise<void>} [opts.unlinkFile] - Testable history deletion boundary
  * @param {typeof scorecardLogger} [opts.retentionLogger] - Testable retention logging boundary
  * @param {number} [opts.pruneLockWaitMs] - How long retention waits for the maintenance lock before skipping
@@ -605,7 +585,10 @@ const computeByHour = (outcomes, getCorrect = o => o.compositeCorrect) => {
  * @param {() => boolean} [opts.isSubstituteLatest] - True while the newest 1m bar is a stand-in; flags predictions and perp fills
  * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: Function, resetHistory: () => void}}
  */
-const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter = appendRecord, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, pruneLockWaitMs = PRUNE_LOCK_WAIT_MS, historyLockWaitMs = HISTORY_LOCK_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
+const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, pruneLockWaitMs = PRUNE_LOCK_WAIT_MS, historyLockWaitMs = HISTORY_LOCK_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
+  const useDefaultWriter = !journalWriter
+  const writeJournal = journalWriter || ((record, options) =>
+    appendScorecardRecord(scorecardDir, getJournalPath(scorecardDir), record, options))
   const currentSource = () => (typeof priceSource === 'function' ? priceSource() : priceSource) ?? DEFAULT_PRICE_SOURCE
   const substituteFlag = () => (isSubstituteLatest() ? { substitute: true } : {})
   /** @type {Array<Object>} Ring buffer of evaluated outcomes */
@@ -650,7 +633,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     const source = currentSource()
     const stamp = (r) => ({ ...r, priceSource: source })
     const record = Array.isArray(unstamped) ? unstamped.map(stamp) : stamp(unstamped)
-    return trackPendingWrite(JOURNAL_WRITE_LABEL, () => journalWriter(record, { signal }))
+    return trackPendingWrite(JOURNAL_WRITE_LABEL, () => writeJournal(record, { signal }))
       .then(() => {
         journal.healthy = true
         journal.lastError = null
@@ -671,7 +654,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   }
 
   const persistBatch = (records) => {
-    if (journalWriter === appendRecord) persistRecord(records)
+    if (useDefaultWriter) persistRecord(records)
     else for (const record of records) persistRecord(record)
   }
 
@@ -733,30 +716,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }
   }
 
-  /**
-   * Evaluate a single prediction outcome for a given window
-   * @param {Object} prediction
-   * @param {number} windowMs
-   */
-  const evaluateOutcome = (prediction, windowMs) => {
-    const exitPrice = lastPriceFn()
-    if (!exitPrice) {
-      return false
-    }
-
-    const outcome = buildOutcomeRecord(prediction, windowMs, exitPrice)
-
-    // Persist to JSONL
-    persistRecord(outcome)
-
-    // Push to ring buffer
-    outcomeBuffer.push(outcome)
+  const recordOutcomesAndEmit = (outcomes, train = false) => {
+    outcomeBuffer.push(...outcomes)
     if (outcomeBuffer.length > BUFFER_SIZE) {
       outcomeBuffer.splice(0, outcomeBuffer.length - BUFFER_SIZE)
     }
     outcomeVersion++
 
-    updateAdaptiveWeights()
+    if (train) updateAdaptiveWeights()
 
     // Throttled emit
     const now = Date.now()
@@ -764,6 +731,20 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       lastEmitTs = now
       io.to('updown').emit('updown:scorecard', getMetrics())
     }
+  }
+
+  /**
+   * Evaluate a single prediction outcome for a given window
+   * @param {Object} prediction
+   * @param {number} windowMs
+   */
+  const evaluateOutcome = (prediction, windowMs) => {
+    const exitPrice = lastPriceFn()
+    if (!exitPrice) return false
+
+    const outcome = buildOutcomeRecord(prediction, windowMs, exitPrice)
+    persistRecord(outcome)
+    recordOutcomesAndEmit([outcome], true)
     return true
   }
 
@@ -771,16 +752,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     const outcomes = predictions.map(prediction => buildContractOutcomeRecord(prediction, exitPrice, opts)).filter(Boolean)
     if (outcomes.length === 0) return
     persistBatch(marker ? [marker, ...outcomes] : outcomes)
-    outcomeBuffer.push(...outcomes)
-    if (outcomeBuffer.length > BUFFER_SIZE) {
-      outcomeBuffer.splice(0, outcomeBuffer.length - BUFFER_SIZE)
-    }
-    outcomeVersion++
-    const now = Date.now()
-    if (now - lastEmitTs >= EMIT_THROTTLE_MS) {
-      lastEmitTs = now
-      io.to('updown').emit('updown:scorecard', getMetrics())
-    }
+    recordOutcomesAndEmit(outcomes)
   }
 
   /**
@@ -1124,6 +1096,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
    * Loads from the most recent files (up to 3 days) to hydrate metrics on restart
    */
   const loadHistory = async (generation) => {
+    /** @type {Array<Object>} */
+    const recoveryRecords = []
     if (!existsSync(scorecardDir)) {
       if (running && generation === lifecycleGeneration) {
         outcomeBuffer.length = 0
@@ -1132,7 +1106,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         totalSkipped = 0
         adaptiveWeights = { ...BASE_WEIGHTS }
       }
-      return
+      return recoveryRecords
     }
 
     const files = await readdir(scorecardDir)
@@ -1146,13 +1120,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     let allRecords = []
     for (const file of recentFiles) {
       const content = await readFile(path.join(scorecardDir, file), 'utf8').catch(() => '')
-      const records = content.split('\n').filter(Boolean).map(line => {
-        try { return JSON.parse(line) } catch { return null }
-      })
-      allRecords.push(...records)
+      for (const record of parseJsonlRecords(content)) allRecords.push(record)
     }
 
-    if (!running || generation !== lifecycleGeneration) return
+    if (!running || generation !== lifecycleGeneration) return recoveryRecords
     // One scorecard never mixes venues: records priced on another source (an
     // unstamped record is Coinbase) are skipped for the tally and the recovery.
     const source = currentSource()
@@ -1170,21 +1141,29 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     // reschedule real timers for windows still open so live evaluation picks them
     // up normally.
     const now = Date.now()
-    const { pending, elapsed } = findUnsettledPredictions(allRecords, now)
-    const contractRecovery = findUnsettledContractPredictions(allRecords, now, recentTicksFn())
+    const recoveryJournal = collectRecoveryJournal(allRecords, now, recentTicksFn())
+    const { pending, elapsed } = classifyUnsettledWindows(recoveryJournal, now)
+    const contractRecovery = planContractRecovery(recoveryJournal, now)
     for (const [key, touch] of contractRecovery.knockouts) {
       if (touch.contract.expiry > now) {
         knockedOutContracts.set(key, touch.contract.expiry)
-        if (!touch.recorded) persistRecord(knockoutRecord(touch.contract, touch.ts, touch.price))
+        if (!touch.recorded) recoveryRecords.push(knockoutRecord(touch.contract, touch.ts, touch.price))
       }
     }
 
     let backfilled = 0
+    const commitBackfilledOutcome = (outcome) => {
+      outcome.backfilled = true
+      recoveryRecords.push(outcome)
+      outcomeBuffer.push(outcome)
+      backfilled++
+    }
+
     // Fell due during the downtime with no recorded mark, but still inside the
     // lag allowance: live evaluation settles it against a fresh price or expires it.
     const lateWindows = []
     for (const { prediction, windowMs, targetTs, settlementTs, exitPrice, expired } of elapsed) {
-      if (expired) persistRecord(buildExpiredRecord(prediction, WINDOW_LABELS[windowMs]))
+      if (expired) recoveryRecords.push(buildExpiredRecord(prediction, WINDOW_LABELS[windowMs]))
       if (exitPrice == null && !expired) {
         lateWindows.push({ prediction, targetTs, evaluate: () => evaluateOutcome(prediction, windowMs), label: WINDOW_LABELS[windowMs] })
         continue
@@ -1193,10 +1172,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       const outcome = buildOutcomeRecord(prediction, windowMs, exitPrice, {
         ts: new Date(settlementTs).toISOString(),
       })
-      outcome.backfilled = true
-      persistRecord(outcome)
-      outcomeBuffer.push(outcome)
-      backfilled++
+      commitBackfilledOutcome(outcome)
     }
 
     for (const { prediction, windowMs } of pending) {
@@ -1210,7 +1186,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }
 
     for (const { prediction, settlementTs, exitPrice, expired, knockout } of contractRecovery.elapsed) {
-      if (expired) persistRecord(buildExpiredRecord(prediction, 'contract'))
+      if (expired) recoveryRecords.push(buildExpiredRecord(prediction, 'contract'))
       if (exitPrice == null && !expired) {
         registerContract(prediction)
         continue
@@ -1221,10 +1197,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         knockout,
       })
       if (!outcome) continue
-      outcome.backfilled = true
-      persistRecord(outcome)
-      outcomeBuffer.push(outcome)
-      backfilled++
+      commitBackfilledOutcome(outcome)
     }
 
     for (const { prediction } of contractRecovery.pending) {
@@ -1270,6 +1243,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       skipped,
       files: recentFiles.length,
     })
+    return recoveryRecords
   }
 
   /**
@@ -1334,11 +1308,12 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
           return loadHistory(generation)
         })
       : loadHistory(generation)
-    await hydrate.catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
+    const recoveryRecords = await hydrate.catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
       action: 'load-history',
       error: err.message,
-    }))
+    })) || []
     if (!running || generation !== lifecycleGeneration) return
+    if (recoveryRecords.length > 0) persistBatch(recoveryRecords)
     if (outcomeBuffer.length > 0) {
       io.to('updown').emit('updown:scorecard', getMetrics())
     }
@@ -1364,7 +1339,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }, SAMPLE_INTERVAL_MS)
 
     // Daily prune of old scorecard files (every 24h)
-    pruneTimer = setInterval(() => pruneHistory(30).catch(err => retentionLogger.warn(`⚠️ 📊 Scorecard prune failed err=${err.message}`, { action: 'prune', error: err.message })), 24 * 60 * 60 * 1000)
+    pruneTimer = setInterval(() => pruneHistory(SCORECARD_RETENTION_DAYS).catch(err => retentionLogger.warn(`⚠️ 📊 Scorecard prune failed err=${err.message}`, { action: 'prune', error: err.message })), 24 * 60 * 60 * 1000)
 
     scorecardLogger.info('ℹ️ 📊 Scorecard started interval=60s windows=[1m,5m,15m,1h] primary=[1m,5m] upOnly=true', {
       action: 'start',

@@ -31,7 +31,7 @@ const { classifyBodyTpCancellation } = require('./cancellation-result');
 const { tradeEvents } = require('./trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('./shared-utils');
-const { buildPartialFillData, snapshotBody } = require('./regime-pure-helpers');
+const { snapshotBody } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 
 /**
@@ -46,7 +46,7 @@ const createOperatorActions = ({
   getIsRunning, getAdapter, getOrderExecutor, getMarketState, getPriceIncrement, getCycleResetGeneration,
   lookupOrNull, captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
-  handleOrderFillImpl, completeMergeSnapshot, cancelBodyTpForReplace,
+  bookMergeTpCancelExecution, completeMergeSnapshot, cancelBodyTpForReplace,
   placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
@@ -221,6 +221,9 @@ const createOperatorActions = ({
     // Check both orders for partial fills before merging
     for (const body of [source, target]) {
       if (body.tpOrderId) {
+        if (body.pendingTpCancelExecution?.orderId === body.tpOrderId) {
+          return { success: false, message: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — cannot merge` };
+        }
         const orderStatus = await lookupOrNull('getOrder', body.tpOrderId, getAdapter().getOrder(body.tpOrderId));
         if (orderStatus && orderStatus.filledSize > 0) {
           const which = body === source ? 'Source' : 'Target';
@@ -244,39 +247,6 @@ const createOperatorActions = ({
     const prevTargetTpPct = targetSnapshot.tpPrice > 0 && targetSnapshot.avgPrice > 0
       ? (targetSnapshot.tpPrice / targetSnapshot.avgPrice - 1) * 100
       : null;
-
-    // A body TP that executes a tranche WHILE we're cancelling it (issue #368,
-    // mirrors the buy-merge precedent at #227) still reports cancelled: true —
-    // classifyBodyTpCancellation is what tells clean cancels apart from
-    // execution-bearing ones. The Race-3 snapshots set above (before either
-    // cancel call) let handleOrderFillImpl's merge-snapshot branch find the
-    // still-live body (neither source nor target has been removed from
-    // celestialBodies yet at this point), deduct the sold qty/prorated cost,
-    // and re-place a right-sized TP — all in one call, reusing the exact same
-    // booking path the buy-merge race already relies on. We call
-    // handleOrderFillImpl directly (not the handleOrderFill wrapper) because
-    // the wrapper's fill gate waits on this merge hold — going through it
-    // would self-stall for its full 15s wait window every time.
-    const bookExecutionDuringCancel = async (body, snapshot, cancelResult) => {
-      const soldTp = snapshot.tpOrderId;
-      completeMergeSnapshot(snapshot);
-      body.tpOrderId = null;
-      body.tpPrice = 0;
-      body.assetOnOrder = 0;
-      saveLiveState();
-      await handleOrderFillImpl(buildPartialFillData(soldTp, 'sell', {
-        status: 'CANCELLED',
-        filledSize: cancelResult.filledSize,
-        filledValue: cancelResult.filledValue,
-        averageFilledPrice: cancelResult.averageFilledPrice,
-      }, { totalFees: cancelResult.totalFees || 0 }), { set: null, key: null }).catch((err) => {
-        logger.warn(
-          `⚠️ [${exchange}] Failed to book body TP partial fill for ${soldTp.slice(0, 8)} immediately: ${err.message} — relying on a later WS/poll event`,
-          { orderId: soldTp, error: err.message }
-        );
-      });
-      return soldTp;
-    };
 
     // Snapshot holders are read after cancellation: the source's live TP ID
     // is cleared before the target leg, so that leg uses sourceSnapshot.
@@ -302,13 +272,14 @@ const createOperatorActions = ({
         for (const pending of dropSnapshots) {
           if (pending !== body && pending.tpOrderId) pendingMergeTpOrders.delete(pending.tpOrderId);
         }
-        const soldTp = await bookExecutionDuringCancel(body, snapshot, cancelResult);
-        logger.warn(`⚠️ [${exchange}] ${leg} body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — booked ${soldTp.slice(-8)}, ${restoreSource ? 'restoring source TP, ' : ''}aborting roll-up (#368)`);
+        const bookingResult = await bookMergeTpCancelExecution(body, snapshot, cancelResult, 'Roll-up');
+        const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
+        logger.warn(`⚠️ [${exchange}] ${leg} body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking} ${snapshot.tpOrderId.slice(-8)}, ${restoreSource ? 'restoring source TP, ' : ''}aborting roll-up (#368)`);
         if (restoreSource) {
           await placeBodyTp(source);
           saveLiveState();
         }
-        return { abort: { success: false, message: `${leg} TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — booked, ${restoreSource ? 'source restored, ' : ''}roll-up aborted` } };
+        return { abort: { success: false, message: `${leg} TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}, ${restoreSource ? 'source restored, ' : ''}roll-up aborted` } };
       }
       body.tpOrderId = null;
       body.tpPrice = 0;

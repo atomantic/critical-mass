@@ -30,9 +30,10 @@ const REJECTIONS = [
   'INVALID_LIMIT_PRICE_POST_ONLY',
   'Order would cross the book',
   'post only order rejected',
-  'MakerOrCancelWouldTake',
   'Post Only mode: would immediately match',
   'price is too aggressive',
+  'MakerOrCancelWouldTake',
+  'Order was cancelled (maker-or-cancel rejected)',
 ];
 
 describe('isPostOnlyRejection', () => {
@@ -83,31 +84,32 @@ describe('post-only rejection call paths', () => {
     ['Gemini', 'MakerOrCancelWouldTake'],
   ]) {
     it(`TP placement retries a non-throwing ${exchange} post-only rejection as taker`, async () => {
-    const calls = [];
-    const intentActions = [];
-    const adapter = {
-      placeLimitSell: async (_productId, _size, _price, options) => {
-        calls.push(options);
-        const file = getPlacementIntentsFile(exchange === 'Coinbase' ? 'coinbase' : 'gemini', 'BTC-USDC');
-        const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-        intentActions.push(['take_profit_taker', 'take_profit'].find(action => raw.includes(`"${action}"`)) ?? null);
-        return calls.length === 1 ? { success: false, errorMessage: rejection } : { success: true, orderId: 'clean-result-taker' };
-      },
-    };
-    const exchangeId = exchange === 'Coinbase' ? 'coinbase' : 'gemini';
-    const exec = createOrderExecutor(exchangeId, tpConfig(), adapter, 'BTC-USDC');
-    const result = await exec.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true });
+      const calls = [];
+      const intentActions = [];
+      const adapter = {
+        placeLimitSell: async (_productId, _size, _price, options) => {
+          calls.push(options);
+          const file = getPlacementIntentsFile(exchange === 'Coinbase' ? 'coinbase' : 'gemini', 'BTC-USDC');
+          const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+          intentActions.push(['take_profit_taker', 'take_profit'].find(action => raw.includes(`"${action}"`)) ?? null);
+          return calls.length === 1 ? { success: false, errorMessage: rejection } : { success: true, orderId: 'clean-result-taker' };
+        },
+      };
+      const exchangeId = exchange === 'Coinbase' ? 'coinbase' : 'gemini';
+      const exec = createOrderExecutor(exchangeId, tpConfig(), adapter, 'BTC-USDC');
+      const result = await exec.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true });
 
-    assert.equal(result.success, true);
-    assert.equal(result.orderId, 'clean-result-taker');
-    assert.deepEqual(calls.map(withoutClientId), [{}, { postOnly: false }]);
-    assert.deepEqual(intentActions, ['take_profit', 'take_profit_taker']);
+      assert.equal(result.success, true);
+      assert.equal(result.orderId, 'clean-result-taker');
+      assert.deepEqual(calls.map(withoutClientId), [{}, { postOnly: false }]);
+      assert.deepEqual(intentActions, ['take_profit', 'take_profit_taker']);
     });
   }
 
-  it('does not retry pending or unrelated clean maker failures', async () => {
+  it('does not retry pending, partially filled, or unrelated maker failures', async () => {
     for (const firstResult of [
       { success: false, pending: true, errorMessage: 'POST_ONLY_REJ' },
+      { success: false, filledSize: 0.005, errorMessage: 'POST_ONLY_REJ' },
       { success: false, errorMessage: 'insufficient funds' },
     ]) {
       let calls = 0;
@@ -276,6 +278,28 @@ describe('post-only rejection call paths', () => {
       }
     });
 
+    it('retains an acknowledged fill when the first status reports a zero-fill cancellation', async (t) => {
+      const clock = useVirtualClock(t);
+      let buyCalls = 0;
+      const adapter = {
+        placeLimitBuy: async () => {
+          buyCalls++;
+          return { success: true, orderId: 'partial-entry', filledSize: 0.002 };
+        },
+        getBidAsk: async () => assert.fail('an executed order must not be retried'),
+        getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
+      };
+      const exec = createOrderExecutor('gemini', entryConfig(), adapter, 'BTC-USDC');
+      try {
+        const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
+        assert.equal(result.success, true);
+        assert.equal(buyCalls, 1);
+        assert.equal(exec.getPendingOrdersList()[0].filledSize, 0.002);
+      } finally {
+        exec.clearTimers();
+      }
+    });
+
     it('does not retry a non-post-only failure', async () => {
       let buyCalls = 0;
       let bidAskCalls = 0;
@@ -292,7 +316,7 @@ describe('post-only rejection call paths', () => {
     });
   });
 
-  it('sell retry bumps priceMultiplier on a Coinbase POST_ONLY_REJ message', async (t) => {
+  it('sell retry bumps priceMultiplier on a Gemini maker-or-cancel rejection', async (t) => {
     const clock = useVirtualClock(t);
     const prices = [];
     const adapter = {
@@ -300,7 +324,7 @@ describe('post-only rejection call paths', () => {
       placeLimitSell: async (_p, _q, price) => {
         prices.push(price);
         return prices.length === 1
-          ? { success: false, errorMessage: 'POST_ONLY_REJ' }
+          ? { success: false, errorMessage: 'MakerOrCancelWouldTake' }
           : { success: true, orderId: 'sell-2' };
       },
     };

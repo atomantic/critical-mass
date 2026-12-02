@@ -45,6 +45,11 @@ const validateConfigUpdate = (schema, update) => {
       }
     }
 
+    if (rule.nonEmpty && typeof value === 'string' && !value.trim()) {
+      errors.push(`${key}: must be a non-empty string`);
+      continue;
+    }
+
     if (rule.enum && !rule.enum.includes(value)) {
       errors.push(`${key}: must be one of [${rule.enum.join(', ')}]`);
       continue;

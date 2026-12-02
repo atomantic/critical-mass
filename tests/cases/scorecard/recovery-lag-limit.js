@@ -58,4 +58,16 @@ describe('recovery lag limit', () => {
     const marker = { type: 'expired', predictionId: 'c1', window: 'contract', ts: iso(now) };
     assert.deepEqual(findUnsettledContractPredictions([p, late, marker], now + 1000).elapsed, []);
   });
+
+  it('preserves the different mark sources and time limits for fixed windows and contracts', () => {
+    const expiry = t0 + 60_000;
+    const timestamp = expiry + 1_000;
+    const prediction = pred('c1', t0, { contract: { target: 130, stop: 90, direction: 'up', expiry } });
+    const records = [prediction, lateSample(timestamp)];
+    const recentTicks = [{ timestamp, price: 105 }];
+
+    assert.equal(findUnsettledPredictions(records, expiry).elapsed[0].exitPrice, 110);
+    assert.equal(findUnsettledContractPredictions(records, expiry, recentTicks).elapsed[0].exitPrice, null);
+    assert.equal(findUnsettledContractPredictions(records, timestamp, recentTicks).elapsed[0].exitPrice, 105);
+  });
 });

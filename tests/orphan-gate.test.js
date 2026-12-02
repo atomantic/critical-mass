@@ -133,6 +133,37 @@ describe('orphan gate', () => {
     assert.ok(logs.some(([l, m]) => l === 'warn' && m.includes('0.003 BTC executed') && m.includes('no body')), JSON.stringify(logs));
   });
 
+  for (const status of [{ status: 'FILLED' }, { status: 'OPEN', completionPercentage: 100, filledSize: 0 }]) {
+    it(`keeps candidates and warns about ownerless fills without a quantity (${JSON.stringify(status)})`, async () => {
+      const { gate, positionState, logs } = make();
+      gate.add('candidate', { matchedBodyIds: ['body-1'], reason: 'unconfirmed' });
+      gate.add('ownerless', { reason: 'unconfirmed' });
+      await gate.recheck({ getOrder: async () => status, getOpenOrders: async () => listing() });
+      assert.equal(gate.get('ownerless'), null);
+      assert.ok(logs.some(([level, message]) => level === 'warn' && message.includes('ownerles') && message.includes('quantity unavailable')));
+
+      const restarted = make(JSON.parse(JSON.stringify(positionState))).gate;
+      await restarted.recheck({ getOrder: async () => ({ status: 'CANCELLED' }), getOpenOrders: async () => listing() });
+      assert.equal(restarted.blocks('body-1'), true);
+      assert.equal(restarted.get('candidate').maxExecuted, 0);
+    });
+  }
+
+  it('remembers a cancel retry that confirms a fill without an executed quantity', async () => {
+    const { gate } = make();
+    gate.add('candidate', { matchedBodyIds: ['body-1'], reason: 'unconfirmed' });
+    for (let i = 0; i < CANCEL_RETRY_EVERY_RECHECKS; i++) {
+      await gate.recheck({
+        getOrder: async () => ({ status: 'OPEN' }),
+        getOpenOrders: async () => listing('candidate'),
+        cancel: async () => ({ filled: true, filledSize: 0 }),
+      });
+    }
+    assert.equal(gate.get('candidate').filledWithoutSize, true);
+    await gate.recheck({ getOrder: async () => ({ status: 'CANCELLED' }), getOpenOrders: async () => listing() });
+    assert.equal(gate.blocks('body-1'), true);
+  });
+
   it('maxExecuted never decreases when a later response omits the filled size', async () => {
     const { gate } = make();
     gate.add('o-1', { matchedBodyIds: ['b-1'], executed: 0.002, reason: 'r' });

@@ -20,7 +20,8 @@ const {
   reconstructConfigOverride,
   diffSnapshotAgainstConfig,
 } = require('./config-snapshot');
-const { invalidateConfigCache, deepMerge } = require('./config-utils');
+const { invalidateConfigCache } = require('./config-utils');
+const { mergeConfig } = require('./config-schema');
 const { normalizeExchangeTreeToPairs, normalizeLegacyRootToNamespace } = require('./migration');
 const {
   isRestoreSkippedPath,
@@ -249,7 +250,7 @@ const resolveRestoreSnapshot = ({ legacy, readManifest, readArchivedOverride, le
     // source's base reconstructs what the source machine actually ran.
     const archivedOverride = readArchivedOverride();
     if (!archivedOverride.ok) return { ok: false, code: 'manifest-malformed', error: archivedOverride.error };
-    return { ok: true, snapshot: buildConfigSnapshot(deepMerge(legacyBaseConfig, archivedOverride.value || {})) };
+    return { ok: true, snapshot: buildConfigSnapshot(mergeConfig(legacyBaseConfig, archivedOverride.value || {})) };
   }
   if (!acceptLegacyWithoutBase) {
     return {

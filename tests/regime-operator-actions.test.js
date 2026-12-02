@@ -57,7 +57,7 @@ const make = (overrides = {}) => {
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     captureEntryAdmission: () => () => true,
     getState: () => ({}), getStatus: () => ({}),
-    handleOrderFillImpl: async () => {}, completeMergeSnapshot: () => {},
+    bookMergeTpCancelExecution: async () => 'booked', completeMergeSnapshot: () => {},
     cancelBodyTpForReplace: async () => 'cancelled',
     placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true, placeTakeProfitOrder: async () => {},
     resetCycle: async () => {},

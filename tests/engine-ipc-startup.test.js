@@ -81,8 +81,9 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       getFundsForExchange: () => { calls.push('funds'); return failFirst ? ['BTC-USD', 'ETH-USD'] : ['BTC-USD']; },
       resolveConfiguredPair: (_, pair) => ({ pair }),
     },
-    '../src/regime-engine': { createRegimeEngine: (_, pair) => {
+    '../src/regime-engine': { createRegimeEngine: (_, pair, config, callbacks) => {
       calls.push('construct');
+      hooks.engineCallbacks = callbacks;
       return { start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
     } },
     '../src/market-data-service': {
@@ -91,7 +92,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       fenceMarketDataService: async () => ({ drained: true }),
       startMarketDataService: async () => {},
     },
-    '../src/chart-data-buffer': {},
+    '../src/chart-data-buffer': { getChartDataBuffer: () => ({ processStatus: () => {} }) },
     '../src/fill-ledger': { createFillLedger: makePageLedger },
     '../src/transactions-regime-query': require('../src/transactions-regime-query'),
     '../src/manual-trade-import': {},
@@ -99,7 +100,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/ipc/ipc-protocol': require('../src/ipc/ipc-protocol'),
     '../src/ipc/ipc-server': { createIPCServer: () => ipc },
     '../src/ipc/regime-ipc-handlers': require('../src/ipc/regime-ipc-handlers'),
-    '../src/ipc/realtime-proxy': { createRealtimeProxy: () => ({}), forwardTradeEvents: () => {} },
+    '../src/ipc/realtime-proxy': { createRealtimeProxy: require('../src/ipc/realtime-proxy').createRealtimeProxy, forwardTradeEvents: () => {} },
     '../src/shared-utils': {
       fundKey: (name, pair) => `${name}::${pair}`,
       fundLabel: (name, pair) => `${name}/${pair}`,
@@ -156,6 +157,28 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('IPC bind ownership and exchange startup', () => {
+  it('publishes fund health and status frames without a separate regime change broadcast', async (t) => {
+    const h = createHarness();
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    const frames = h.send('ping', 'ping');
+    const callbacks = h.hooks.engineCallbacks;
+    const fund = { exchange: 'coinbase', pair: 'BTC-USD' };
+    const status = { isRunning: true, regime: { mode: 'TREND' } };
+    assert.equal(callbacks.onRegimeChange, undefined);
+    callbacks.onHealthChange('AUTH_DENIED', 'api_key_denied');
+    callbacks.onStatusUpdate(status);
+
+    assert.deepEqual(frames.filter(frame => frame.type === 'event').map(frame => [frame.channel, frame.payload]), [
+      ['regime:health', { ...fund, mode: 'AUTH_DENIED', reason: 'api_key_denied', message: 'api_key_denied' }],
+      ['regime:status', { ...fund, status }],
+    ]);
+  });
+
   it('resolves only on listening, keeps start idempotent and logs then', async () => {
     const h = createHarness();
     const started = h.ipc.start();

@@ -1,0 +1,1 @@
+- Report Gemini API errors and invalid order responses even when the exchange returns HTTP 200, and read order and fill timestamps supplied in seconds.

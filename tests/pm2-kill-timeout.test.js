@@ -2,7 +2,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { apps } = require('../ecosystem.config.cjs');
+const { apps, PORTS } = require('../ecosystem.config.cjs');
 const { SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
 const { FILL_DRAIN_MS } = require('../src/engine-locks');
 const {
@@ -66,6 +66,20 @@ describe('PM2 kill_timeout ordering', () => {
       assert.ok(graceMs > app.kill_timeout);
     });
   }
+});
+
+describe('Docker container health', () => {
+  it('checks the gateway session endpoint on loopback with a bounded request', () => {
+    const healthcheck = read('Dockerfile').match(
+      /^HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \\\r?\n +CMD (\[.+\])$/m,
+    );
+    assert.ok(healthcheck, 'Dockerfile must define the gateway health check');
+    const [command, flag, script] = JSON.parse(healthcheck[1]);
+    assert.equal(command, 'node');
+    assert.equal(flag, '-e');
+    assert.ok(script.includes(`fetch('http://127.0.0.1:' + (process.env.PORT || ${PORTS.API}) + '/api/auth/session'`));
+    assert.match(script, /signal: AbortSignal\.timeout\(3000\)/);
+  });
 });
 
 describe('Docker Compose container logs', () => {

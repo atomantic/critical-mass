@@ -167,8 +167,6 @@ const wireMarketDataCallbacks = (exchange, pair) => {
 };
 
 const createEngineCallbacks = (exchange, pair) => ({
-  onRegimeChange: (prevMode, newMode, reason) =>
-    ioProxy.emit('regime:change', { exchange, pair, prevMode, newMode, reason, message: `${prevMode} -> ${newMode}` }),
   onHealthChange: (mode, reason) =>
     ioProxy.emit('regime:health', { exchange, pair, mode, reason, message: reason || `Health: ${mode}` }),
   onStatusUpdate: (status) => {

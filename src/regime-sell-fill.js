@@ -264,14 +264,10 @@ const createSellFillBooking = ({
     // === body.assetQty is never true on a healthy fill). Same classifier
     // and whole-inventory rule (issue #770) as the normal path, using
     // mergeSnapshot.assetOnOrder — the frozen size the cancelled/fired TP
-    // was actually placed for (snapshotted before assetOnOrder is cleared
-    // to 0 on cancel, both in the buy-merge race and in
-    // bookExecutionDuringCancel's roll-up snapshots). Deliberately does
+    // was actually placed for before the merge cancellation. Deliberately does
     // NOT pass `fillData.isPartialFill`: every caller that reaches this
-    // branch via buildPartialFillData (the #227/#368 immediate
-    // self-booking paths) hardcodes that flag to `true` regardless of
-    // whether the fill was actually partial, so it is not a usable signal
-    // here (unlike the normal path's other callers).
+    // branch can be reporting a partial status for the whole planned TP.
+    // Only the confirmed size against the snapshot settles that distinction.
     const fill = classifyTpFill({ body: mergeSnapshot, summary });
     const { proratedCostBasis, pnl, holdbackAsset, reservesSoldAsset } = fill;
     const isPartialSnapshotFill = fill.isPartial;
@@ -434,7 +430,16 @@ const createSellFillBooking = ({
     } = commitMergedSnapshotSell({ fillData, summary, booking, mergeSnapshot, bookedTradeIds });
 
     if (liveMerged) {
-      if (liveMerged.tpOrderId && liveMerged.tpOrderId === fillData.orderId) {
+      const execution = liveMerged.pendingTpCancelExecution;
+      if (execution?.orderId === fillData.orderId && liveMerged.tpOrderId === fillData.orderId
+        && booking.bookedSize + 1e-9 >= execution.filledSize) {
+        // The merge cancel has returned and its reported sale is committed.
+        // Re-arm only the remaining inventory, or remove the drained body.
+        delete liveMerged.pendingTpCancelExecution;
+        liveMerged.tpOrderId = null;
+        liveMerged.tpPrice = 0;
+        liveMerged.assetOnOrder = 0;
+      } else if (liveMerged.tpOrderId && liveMerged.tpOrderId === fillData.orderId) {
         // The body still points at the snapshotted order itself: this
         // fill landed while a buy-merge / roll-up cancel of that same
         // order is still in flight (issue #744). Its execution is the one

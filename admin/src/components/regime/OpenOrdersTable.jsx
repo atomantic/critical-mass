@@ -106,6 +106,9 @@ function OpenOrdersTable({
 
   // Sell order totals
   const totalSellSize = sellOrders.reduce((sum, o) => sum + (o.size || 0), 0)
+  const avgSellCostBasis = totalSellSize > 0 && sellOrders.every(o => Number.isFinite(o.estCostBasis))
+    ? sellOrders.reduce((sum, o) => sum + o.estCostBasis, 0) / totalSellSize
+    : null
   const totalSellValue = sellOrders.reduce((sum, o) => sum + (o.size || 0) * (o.price || 0), 0)
   const totalSellPnl = sellOrders.reduce((sum, o) => sum + (o.estPnl || 0), 0)
   const hasPnl = sellOrders.some(o => o.estPnl !== null)
@@ -292,7 +295,12 @@ function OpenOrdersTable({
             <td className="py-2 pr-2"></td>
             <td className="py-2 pr-2"></td>
             <td className="text-right py-2 pr-2 font-mono text-white">{totalSellSize.toFixed(8)}</td>
-            <td className="py-2 pr-2"></td>
+            <td className="text-right py-2 pr-2">
+              <div className="text-gray-400">Avg. cost basis</div>
+              <div className="font-mono text-white">
+                {avgSellCostBasis === null ? '—' : `$${avgSellCostBasis.toLocaleString(undefined, { minimumFractionDigits: priceDecimals, maximumFractionDigits: priceDecimals })}`}
+              </div>
+            </td>
             <td className="text-right py-2 pr-2 font-mono text-gray-300">${totalSellValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
             <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: $${totalSellFees.toFixed(4)}` : undefined}>
               {hasPnl ? `${signedPrefix(totalSellPnl)}${formatCurrency(totalSellPnl)}` : '—'}
