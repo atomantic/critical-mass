@@ -64,8 +64,25 @@ describe('Crypto.com getAccountBalance mapping', () => {
   });
 
   it('treats a missing max_withdrawal_balance as fully available', async () => {
-    mockReply(balances([{ instrument_name: 'USDT', quantity: '250.5' }]));
-    assert.deepEqual(await adapter.getAccountBalance('USDT'), { available: 250.5, hold: 0, total: 250.5 });
+    for (const max_withdrawal_balance of [undefined, null, '']) {
+      mockReply(balances([{ instrument_name: 'USDT', quantity: '250.5', max_withdrawal_balance }]));
+      assert.deepEqual(await adapter.getAccountBalance('USDT'), { available: 250.5, hold: 0, total: 250.5 });
+    }
+  });
+
+  it('preserves zero withdrawable balance when all funds are held', async () => {
+    mockReply(balances([{ instrument_name: 'USDT', quantity: '250.5', max_withdrawal_balance: 0 }]));
+    assert.deepEqual(await adapter.getAccountBalance('USDT'), { available: 0, hold: 250.5, total: 250.5 });
+  });
+
+  it('rejects malformed balance results as network errors', async () => {
+    for (const result of [undefined, null, 42, []]) {
+      mockReply({ code: 0, result });
+      await assert.rejects(() => adapter.getAccountBalance('BTC'), {
+        status: 'network',
+        endpoint: 'private/user-balance',
+      });
+    }
   });
 
   it('clamps negative hold to zero', async () => {
@@ -272,6 +289,19 @@ describe('Crypto.com error translation', () => {
     );
   });
 
+  it('classifies rate limit envelopes from both private and public requests', async () => {
+    for (const code of [42901, 10006, '42901']) {
+      const responseData = { code, message: 'TOO_MANY_REQUESTS' };
+      mockReply(responseData);
+      await assert.rejects(() => adapter.getAccountBalance('BTC'), {
+        status: 429, code, responseData, endpoint: 'private/user-balance', orderNotFound: false,
+      });
+      await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), {
+        status: 429, code, responseData, endpoint: 'public/get-tickers',
+      });
+    }
+  });
+
   it('uses "Unknown error" when the reply carries no message', async () => {
     mockReply({ code: 50001 });
     await assert.rejects(() => adapter.getAccountBalance('BTC'), /Crypto\.com API error: Unknown error \(code: 50001\)/);
@@ -325,6 +355,18 @@ describe('Crypto.com transport failures', () => {
         assert.equal(err.endpoint, endpoint);
         assert.ok(err.cause instanceof SyntaxError);
         return true;
+      });
+    }
+  });
+
+  it('classifies non-object private and public envelopes as network errors', async () => {
+    for (const body of [null, 42, true, '"unexpected"', []]) {
+      mockReply(body);
+      await assert.rejects(() => adapter.getAccountBalance('USDT'), {
+        status: 'network', endpoint: 'private/user-balance',
+      });
+      await assert.rejects(() => adapter.getCurrentPrice('BTC-USDT'), {
+        status: 'network', endpoint: 'public/get-tickers',
       });
     }
   });
