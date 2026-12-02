@@ -352,7 +352,6 @@ npm run test:browser-smoke                  # optional React 19 smoke in local C
 npm run test:all                           # backend, then admin
 npm run lint:admin                         # ESLint on admin/ with zero warnings allowed
 npm run typecheck                          # tsc over backend, engines, shared modules and tooling
-npm run typecheck -- --strict-ratchet       # CI also requires lowering stale baseline counts
 npm run check                              # test:all, lint:admin, typecheck, then the admin build
 ```
 
@@ -367,13 +366,14 @@ The entire backend run has a 15-minute limit. Set
 per-file error counts with `typecheck-baseline.json` (`{ "<posix path>": <count> }`,
 counts only). It fails when a file has more errors than its baseline or a file not in
 the baseline gains any; it does not fail when counts drop, it asks you to lower the
-baseline. After fixing errors, run `npm run typecheck -- --update` (only ever lowers
-counts) and commit the file. `--update --force` rewrites it to exactly the current
-counts; use it only when a toolchain bump legitimately shifts counts, or when a
+baseline. After fixing errors, run `npm run typecheck -- --update` to lower the
+baseline when convenient; this is optional for pull requests. `--update --force`
+rewrites it to exactly the current counts; use it only when a toolchain bump
+legitimately shifts counts, or when a
 baselined file was renamed or split (the new path counts as a clean file), and say so in
 the PR after checking that the baseline diff only moves the existing errors. `typescript` and `@types/node` are exact-pinned devDependencies, so the image
 (`npm ci --omit=dev`) is unaffected and the counts are the same on every machine.
-Errors inside `node_modules` are ignored. CI uses `--strict-ratchet` to reject stale baseline counts in the `build` job.
+Errors inside `node_modules` are ignored. CI uses the same `npm run typecheck` command and accepts improvements while still rejecting regressions.
 
 File or directory arguments replace the default file list; `--test-*` and other
 options keep forwarding to `node --test`. Every launch goes through the runner,

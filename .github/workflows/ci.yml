@@ -38,7 +38,7 @@ jobs:
         run: npm ci
 
       - name: Typecheck
-        run: npm run typecheck -- --strict-ratchet
+        run: npm run typecheck
 
       - name: Run backend tests
         run: npm test

@@ -102,7 +102,7 @@ test('CI keeps the required check name and cancels only superseded pull request 
   assert.ok(backendJob);
   assert.ok(Number(/^    timeout-minutes: (\d+)/m.exec(backendJob)?.[1]) >= 20);
   assert.match(backendJob, /cache-dependency-path: package-lock\.json/);
-  assert.match(backendJob, /run: npm ci\n\n      - name: Typecheck\n        run: npm run typecheck -- --strict-ratchet\n\n      - name: Run backend tests\n        run: npm test/);
+  assert.match(backendJob, /run: npm ci\n\n      - name: Typecheck\n        run: npm run typecheck\n\n      - name: Run backend tests\n        run: npm test/);
   assert.doesNotMatch(backendJob, /admin\/package-lock\.json|npm ci --prefix admin/);
   assert.doesNotMatch(ciWorkflow, /^  typecheck:/m);
   assert.doesNotMatch(ciWorkflow, /matrix:|\[skip ci\]|\bdev\b/);

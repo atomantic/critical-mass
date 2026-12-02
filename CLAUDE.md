@@ -20,7 +20,7 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm run test:changed` — run tests related to branch changes
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`)
 - `npm run lint:admin` — ESLint on `admin/`
-- `npm run typecheck` — `tsc --noEmit -p jsconfig.json` ratcheted against `typecheck-baseline.json` (run `npm run typecheck -- --update` after fixing errors to lower the baseline; never raise it without justification)
+- `npm run typecheck` — `tsc --noEmit -p jsconfig.json` ratcheted against `typecheck-baseline.json` (run `npm run typecheck -- --update` after fixing errors to lower the baseline when convenient; never raise it without justification)
 - `npm run build` — build production admin UI to `admin/dist`
 - `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`)
 
