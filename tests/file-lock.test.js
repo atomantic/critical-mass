@@ -23,16 +23,18 @@ it('preserves an ownerless lock when its policy requires readable ownership', (t
 it('keeps an owner that is unreachable with EPERM or belongs to another host', (t) => {
   const lock = fixture(t);
   const ownerPath = path.join(lock, 'owner.json');
+  const otherPid = process.pid + 1;
+  const host = os.hostname();
   fs.mkdirSync(lock);
   const probe = t.mock.method(process, 'kill', () => {
     throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
   });
 
-  fs.writeFileSync(ownerPath, JSON.stringify({ pid: 123, host: 'other-host' }));
+  fs.writeFileSync(ownerPath, JSON.stringify({ pid: otherPid, host: `${host}-remote` }));
   assert.equal(tryOwnerDirectoryLock(lock, { ownerlessMs: 1 }), null);
   assert.equal(probe.mock.callCount(), 0);
 
-  fs.writeFileSync(ownerPath, JSON.stringify({ pid: 123, host: os.hostname() }));
+  fs.writeFileSync(ownerPath, JSON.stringify({ pid: otherPid, host }));
   assert.equal(tryOwnerDirectoryLock(lock, { ownerlessMs: 1 }), null);
   assert.equal(probe.mock.callCount(), 1);
 });
