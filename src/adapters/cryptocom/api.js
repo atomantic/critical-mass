@@ -5,11 +5,15 @@ const crypto = require('crypto');
 const { createAuthenticatedRequest } = require('./auth');
 const {
   createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
-  collectOrderFillsWithRetry, buildFill, createPriceUnavailableError,
+  collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
+const {
+  parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
+  takeReconciliationTradeId,
+} = require('../normalize');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, describeTransportError } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
-const { incrementToDecimals, floorToIncrement, finiteFloat } = require('../../shared-utils');
+const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 
@@ -76,15 +80,38 @@ const createResponseError = (data, endpoint) => {
 };
 
 /**
- * Quote-denominated execution fee: `fees` uses the exchange's cash-flow sign
- * (charges negative, rebates positive); legacy `fee` already uses cost sign.
- * An explicit zero in `fees` must take precedence over the legacy field.
- * @param {Object} trade
- * @returns {number}
+ * @param {any} raw
+ * @param {{seenTrades: Set<string>, feeCurrency: string}} [reconciliation]
+ * @returns {import('../normalize').NormalizedTrade|null}
  */
-const normalizeTradeFee = (trade) => trade.fees !== undefined
-  ? -parseFloat(trade.fees || 0)
-  : parseFloat(trade.fee || 0);
+const parseTrade = (raw, reconciliation) => {
+  const tradeId = reconciliation
+    ? takeReconciliationTradeId(raw.trade_id, reconciliation.seenTrades)
+    : raw.trade_id?.toString();
+  if (reconciliation && !tradeId) return null;
+
+  const time = raw.create_time || raw.trade_time;
+  const numericTime = Number(time || 0);
+  const tradeDate = new Date(Number.isFinite(numericTime) ? numericTime : time);
+  // Exchange v1 calls its maker/taker classification taker_side.
+  const liquidityIndicator = raw.taker_side || raw.liquidity_indicator || 'TAKER';
+  // 'fees' is a cash flow (charges negative). Legacy 'fee' uses cost sign.
+  // An explicit zero in 'fees' takes precedence over the legacy field.
+  const commission = raw.fees !== undefined ? -parseFloat(raw.fees || 0) : parseFloat(raw.fee || 0);
+  return {
+    tradeId,
+    orderId: reconciliation ? String(raw.order_id || '') : raw.order_id?.toString(),
+    productId: raw.instrument_name,
+    side: reconciliation ? String(raw.side || '') : (raw.side || '').toUpperCase(),
+    price: parseFloat(raw.traded_price || raw.price || 0),
+    size: parseFloat(raw.traded_quantity || raw.quantity || 0),
+    commission,
+    tradeTime: undefined,
+    timestamp: time || reconciliation ? tradeDate.getTime() : Date.now(),
+    feeCurrency: reconciliation ? raw.fee_instrument_name || raw.fee_currency || reconciliation.feeCurrency : undefined,
+    liquidityIndicator,
+  };
+};
 
 /**
  * Create a Crypto.com adapter instance
@@ -420,19 +447,12 @@ const createCryptocomAdapter = (keysPath = null) => {
 
     // Get product details for quantity precision
     const details = await adapter.getProductDetails(productId);
-    const qtyTickSize = parseFloat(details.baseIncrement) || 1;
     const price = details.price;
     if (!(price > 0)) throw createPriceUnavailableError('cryptocom', productId, price);
 
-    // Calculate quantity from notional, round down to tick size
-    const rawQuantity = quoteAmount / price;
-    const roundedQuantity = floorToIncrement(rawQuantity, qtyTickSize);
-    // Format to the instrument's decimal precision: floorToIncrement returns a
-    // mathematically-correct tick but can carry binary float artifacts
-    // (e.g. 8.200000000000001), and raw toString() would send over-precision
-    // digits that Crypto.com rejects. The limit paths already toFixed; match them.
-    const qtyDecimals = incrementToDecimals(details.baseIncrement);
-    const quantityStr = roundedQuantity.toFixed(qtyDecimals);
+    const qtyTickSize = parseFloat(details.baseIncrement) || 1;
+    const { rounded: roundedQuantity, formatted: quantityStr } =
+      roundAndFormat(quoteAmount / price, details.baseIncrement, qtyTickSize);
 
     // Use quantity for more control over rounding
     const orderParams = {
@@ -484,17 +504,9 @@ const createCryptocomAdapter = (keysPath = null) => {
 
     // Get product details for proper rounding
     const details = await adapter.getProductDetails(productId);
-    const baseIncrement = parseFloat(details.baseIncrement);
-    const priceTickSize = parseFloat(details.quoteIncrement);
-
-    const priceDecimals = incrementToDecimals(details.quoteIncrement);
-    const qtyDecimals = incrementToDecimals(details.baseIncrement);
-
-    const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-    const roundedPrice = floorToIncrement(price, priceTickSize);
-
-    const minQty = parseFloat(details.baseMinSize) || baseIncrement;
-    if (roundedAmount < minQty) {
+    const prepared = prepareLimitOrder(details, baseAmount, price);
+    const { roundedAmount, roundedPrice, minimum: minQty, baseIncrement } = prepared;
+    if (prepared.rejected) {
       logger.warn(`⚠️ Crypto.com order qty ${roundedAmount} (from ${baseAmount}) below minimum ${minQty} (tick_size=${baseIncrement})`, {
         pair: productId,
         side,
@@ -506,9 +518,9 @@ const createCryptocomAdapter = (keysPath = null) => {
       return {
         orderId: '',
         status: ORDER_STATUS.REJECTED,
-        clientOrderId: '',
+        clientOrderId,
         success: false,
-        errorMessage: `Order quantity ${baseAmount} rounds to ${roundedAmount}, below minimum ${minQty}`,
+        errorMessage: prepared.rejected,
         baseSize: roundedAmount,
         limitPrice: roundedPrice,
       };
@@ -518,8 +530,8 @@ const createCryptocomAdapter = (keysPath = null) => {
       instrument_name: instrument,
       side,
       type: 'LIMIT',
-      quantity: roundedAmount.toFixed(qtyDecimals),
-      price: roundedPrice.toFixed(priceDecimals),
+      quantity: prepared.size,
+      price: prepared.price,
       client_oid: clientOrderId,
       spot_margin: 'SPOT',
       time_in_force: 'GOOD_TILL_CANCEL',
@@ -630,19 +642,14 @@ const createCryptocomAdapter = (keysPath = null) => {
     const quantityField = Object.prototype.hasOwnProperty.call(order, 'cumulative_quantity')
       ? 'cumulative_quantity'
       : 'filled_quantity';
-    const rawFilledQuantity = order[quantityField];
-    const validNumericString = typeof rawFilledQuantity === 'string'
-      && /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawFilledQuantity.trim())
-      && Number.isFinite(Number(rawFilledQuantity))
-      // A positive decimal smaller than Number's range must not collapse to
-      // zero and release the placement intent as though it were unfilled.
-      && !(Number(rawFilledQuantity) === 0 && /[1-9]/.test(rawFilledQuantity.trim().split(/[eE]/, 1)[0]));
-    if (!((typeof rawFilledQuantity === 'number' && Number.isFinite(rawFilledQuantity)) || validNumericString)
-      || Number(rawFilledQuantity) < 0) {
+    let filledQuantity;
+    try {
+      filledQuantity = parseStrictNonNegativeDecimal(order[quantityField]);
+    } catch {
       throw new Error(`Crypto.com order lookup for client_oid ${clientOrderId} returned invalid ${quantityField} — outcome still unresolved`);
     }
 
-    return normalizeOrderDetail({ ...order, cumulative_quantity: rawFilledQuantity }, clientOrderId);
+    return normalizeOrderDetail({ ...order, cumulative_quantity: filledQuantity }, clientOrderId);
   };
 
   /**
@@ -959,7 +966,7 @@ const createCryptocomAdapter = (keysPath = null) => {
       expected: cumulativeQuantity,
       label: 'Crypto.com',
       orderId,
-      sumOf: (t) => parseFloat(t.traded_quantity || t.quantity || 0),
+      sumOf: (trade) => trade.size,
       fetchMatching: async () => {
         const rawTrades = await walkTrades({
           instrument,
@@ -967,29 +974,16 @@ const createCryptocomAdapter = (keysPath = null) => {
           endNs: BigInt(Math.trunc(windowEndMs)) * NS_PER_MS,
           budget,
         });
-        return rawTrades.filter(t => String(t.order_id) === String(orderId));
+        return rawTrades
+          .filter(trade => String(trade.order_id) === String(orderId))
+          .map(raw => parseTrade(raw));
       },
     });
 
-    return matching.map(trade => {
-      const price = parseFloat(trade.traded_price || trade.price || 0);
-      const size = parseFloat(trade.traded_quantity || trade.quantity || 0);
-      const feeAmount = normalizeTradeFee(trade);
-
-      return buildFill({
-        tradeId: trade.trade_id?.toString(),
-        orderId: trade.order_id?.toString(),
-        productId: trade.instrument_name,
-        side: (trade.side || '').toUpperCase(),
-        price,
-        size,
-        commission: feeAmount,
-        tradeTime: (trade.create_time || trade.trade_time)
-          ? new Date(trade.create_time || trade.trade_time).toISOString()
-          : new Date().toISOString(),
-        liquidityIndicator: trade.liquidity_indicator || 'TAKER',
-      });
-    });
+    return matching.map(trade => toOrderFill({
+      ...trade,
+      tradeTime: new Date(trade.timestamp).toISOString(),
+    }));
   };
 
   /**
@@ -1054,28 +1048,10 @@ const createCryptocomAdapter = (keysPath = null) => {
       }
     }
     report();
-    const rawFills = scan.rawFills;
-
-    const seenTrades = new Set();
-    const fills = rawFills.flatMap(raw => {
-      const tradeId = String(raw.trade_id || '');
-      if (!tradeId || seenTrades.has(tradeId)) return [];
-      seenTrades.add(tradeId);
-      const price = parseFloat(raw.traded_price || raw.price || 0);
-      const size = parseFloat(raw.traded_quantity || raw.quantity || 0);
-      const fee = normalizeTradeFee(raw);
-      return [{
-        tradeId,
-        orderId: String(raw.order_id || ''),
-        side: String(raw.side || '').toLowerCase(),
-        price,
-        size,
-        quoteAmount: price * size,
-        fee,
-        feeCurrency: raw.fee_instrument_name || raw.fee_currency || getQuoteCurrency(normalizedProductId),
-        timestamp: Number(raw.create_time || raw.trade_time || 0),
-        liquidityIndicator: raw.taker_side || raw.liquidity_indicator || 'TAKER',
-      }];
+    const reconciliation = { seenTrades: new Set(), feeCurrency: getQuoteCurrency(normalizedProductId) };
+    const fills = scan.rawFills.flatMap(raw => {
+      const trade = parseTrade(raw, reconciliation);
+      return trade ? [toReconciliationFill(trade)] : [];
     });
     // The request range stops at scan start. The exchange may still be indexing
     // trades up to this bound. Keep it non-enumerable for array consumers.

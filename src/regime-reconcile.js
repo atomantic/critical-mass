@@ -32,22 +32,41 @@ const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrd
 const { buildPartialFillData } = require('./regime-pure-helpers');
 
 /**
- * @param {Object} deps
- * @returns {{catchUpTerminalEntry: Function, reconcileEntryFills: Function, sweepOrphanedSavedOrders: Function, reconcileLegacyTp: Function, reconcileBodyTps: Function, reconcileRecoveredPosition: Function, reconcileTick: Function}}
+ * @typedef {object} ReconcileLoopDeps
+ * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedFills
+ * @property {Map<string, number>} incompleteFillRetries
+ * @property {() => boolean} getIsRunning
+ * @property {() => ReturnType<typeof import('./recovery').createRecoveryModule>} getRecoveryModule
+ * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
+ * @property {(orderId: string, filledSize: number) => void} stampKnownFilledSize
+ * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
+ * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['knownTpCancelExecution']} knownTpCancelExecution
+ * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
+ * @property {ReturnType<typeof import('./regime-placement-reconciler').createPlacementReconciler>['reconcilePendingPlacements']} reconcilePendingPlacements
+ * @property {() => Promise<void>} completeOwedCycleReset
+ * @property {() => Promise<void>} [recheckOrphanGate]
+ * @property {() => Promise<void>} [retryOrphanRectification]
+ */
+
+/**
+ * @param {ReconcileLoopDeps} deps
  */
 const createReconcileLoop = ({
-  exchange, productId, isDryRun, logger,
-  positionState, fillLedger, healthMonitor, positionSizer, engineLocks,
+  core: {
+    exchange, productId, isDryRun, logger, positionState, fillLedger, positionSizer,
+    engineLocks, getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
+    saveLiveState,
+    orphanGate = { blocks: () => false },
+  },
+  healthMonitor,
   // Dedup stores owned by the engine's polled-fill path
   recentlyProcessedFills, incompleteFillRetries,
-  getIsRunning, getAdapter, getOrderExecutor, getRecoveryModule,
-  lookupOrNull, restoredEntryStaleMs, stampKnownFilledSize,
+  getIsRunning, getRecoveryModule,
+  restoredEntryStaleMs, stampKnownFilledSize,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
-  cancelBodyTpForReplace, placeBodyTp,
-  // The orphan gate (src/orphan-gate.js): a candidate body's TP is never
-  // cancelled for a re-size or a frozen partial
-  orphanGate = { blocks: () => false },
   // Steps a pass runs before it dispatches its own
   reconcilePendingPlacements, completeOwedCycleReset,
   // Re-check the orphan gate (orphan-gate.js) so an entry leaves once its order ends unfilled
@@ -55,7 +74,6 @@ const createReconcileLoop = ({
   // Re-run an owed orphan-rectification pass (regime-startup-recovery.js), with backoff
   retryOrphanRectification = async () => {},
   // State persistence (regime-state-persistence)
-  saveLiveState,
 }) => {
   /**
    * Build the payload orderExecutor.restorePendingOrder expects from a saved
@@ -316,9 +334,9 @@ const createReconcileLoop = ({
           orderId,
           side: 'sell',
           status: 'FILLED',
-          filledSize: parseFloat(orderStatus.filledSize || 0),
-          filledValue: parseFloat(orderStatus.filledValue || 0),
-          averageFilledPrice: parseFloat(orderStatus.averageFilledPrice || 0),
+          filledSize: parseFloat(String(orderStatus.filledSize || 0)),
+          filledValue: parseFloat(String(orderStatus.filledValue || 0)),
+          averageFilledPrice: parseFloat(String(orderStatus.averageFilledPrice || 0)),
         });
       }, async (err) => {
         if (!isOrderNotFoundError(err)) throw err;
@@ -362,9 +380,9 @@ const createReconcileLoop = ({
               orderId: body.tpOrderId,
               side: 'sell',
               status: 'FILLED',
-              filledSize: parseFloat(bodyStatus.filledSize || 0),
-              filledValue: parseFloat(bodyStatus.filledValue || 0),
-              averageFilledPrice: parseFloat(bodyStatus.averageFilledPrice || 0),
+              filledSize: parseFloat(String(bodyStatus.filledSize || 0)),
+              filledValue: parseFloat(String(bodyStatus.filledValue || 0)),
+              averageFilledPrice: parseFloat(String(bodyStatus.averageFilledPrice || 0)),
             };
             getOrderExecutor().markSettled(body.tpOrderId);
             await handleOrderFill(fillData);

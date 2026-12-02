@@ -102,7 +102,16 @@ const make = (overrides = {}) => {
     saveLiveState: () => { calls.push('saveLiveState'); },
     ...overrides,
   };
-  return { api: createEntryEvaluator(deps), calls, logs, positionState, live, locks, riskCheck };
+  const {
+    exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+    ...specific
+  } = deps;
+  const core = {
+    exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+  };
+  return { api: createEntryEvaluator({ core, ...specific }), calls, logs, positionState, live, locks, riskCheck };
 };
 
 describe('createEntryEvaluator (issue #1980)', () => {

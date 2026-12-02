@@ -33,7 +33,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     regimeEngines, resolvePair, fundKey, fundLabel, logger, ioProxy,
     getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore,
     invalidateStandaloneLedger, unaccountedFillsJobs,
-    getFundConfig, getRegimeConfig, getMarketDataService, getChartData, getAdapter,
+    getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     lookupStoppedFundTpOrder, createManualTradeImporter,
@@ -154,14 +154,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: true, exchange, pair: resolvedPair, lifecycle: LIFECYCLE.ACTIVE };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_FORCE_REGIME, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    engine.forceRegime(payload.regime, payload.reason || 'Forced via API');
-    return { success: true, exchange, pair: resolvedPair, regime: payload.regime, status: engine.getStatus() };
-  });
-
   ipcServer.onRequest(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
@@ -271,13 +263,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: result.status || engine.getStatus() };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_CONFIG, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const regimeConfig = getRegimeConfig(exchange, resolvedPair);
-    const fundConfig = getFundConfig(exchange, resolvedPair);
-    return { ...regimeConfig, dryRun: fundConfig.dryRun, productId: fundConfig.productId };
-  });
-
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
@@ -374,24 +359,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { running: false, orders, exchange, pair: resolvedPair };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_DRY_RUN_LOG, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    if (!engine.isDryRun) return { success: false, error: 'Not in dry-run mode' };
-    return { success: true, isDryRun: true, log: engine.getDryRunLog(payload?.limit || 100) };
-  });
-
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_DRY_RUN_PNL, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    if (!engine.isDryRun) return { success: false, error: 'Not in dry-run mode' };
-    const pnl = engine.getDryRunPnL();
-    const state = engine.getState();
-    return { success: true, isDryRun: true, pnl, position: state.position, cyclesCompleted: state.position.cyclesCompleted, realizedPnL: state.position.realizedPnL, unrealizedPnL: state.position.unrealizedPnL };
-  });
-
   ipcServer.onRequest(IPC_CHANNELS.REGIME_DRY_RUN_RESET, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
@@ -399,15 +366,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!engine.isDryRun) return { success: false, error: 'Not in dry-run mode' };
     const reset = engine.resetDryRun();
     return { success: reset, status: engine.getStatus() };
-  });
-
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_DRY_RUN_STATE, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const state = engine.getState();
-    if (!state.isDryRun) return { success: false, error: 'Not in dry-run mode' };
-    return { success: true, isDryRun: true, dryRunState: state.dryRun, position: state.position, regime: state.regime, market: state.market };
   });
 
   /**

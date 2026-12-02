@@ -14,7 +14,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
 const {
-  createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure, parsePaging,
+  createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
@@ -263,17 +263,6 @@ module.exports = (app, deps) => {
     },
   }));
 
-  app.post('/api/:exchange/regime/force-regime', proxyRegime(IPC_CHANNELS.REGIME_FORCE_REGIME, {
-    payload: (req) => {
-      const { regime, reason } = req.body || {};
-      const validRegimes = ['HARVEST', 'CAUTION', 'TREND'];
-      if (typeof regime !== 'string' || !validRegimes.includes(regime.toUpperCase())) {
-        return rejectRequest(`Invalid regime. Must be one of: ${validRegimes.join(', ')}`);
-      }
-      return { regime: regime.toUpperCase(), reason };
-    },
-  }));
-
   app.post('/api/:exchange/regime/resume-drawdown', proxyRegime(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN));
 
   app.get('/api/:exchange/regime/preview-ladder', proxyRegime(IPC_CHANNELS.REGIME_PREVIEW_LADDER));
@@ -500,15 +489,7 @@ module.exports = (app, deps) => {
     payload: validatedPayload(parseDismissFills),
   }));
 
-  // ============ Dry-Run Routes (forwarded via IPC) ============
-
-  app.get('/api/:exchange/regime/dry-run/log', proxyRegime(IPC_CHANNELS.REGIME_DRY_RUN_LOG, {
-    payload: (req) => ({ limit: parsePaging(req.query, 100).limit }),
-  }));
-
-  app.get('/api/:exchange/regime/dry-run/pnl', proxyRegime(IPC_CHANNELS.REGIME_DRY_RUN_PNL));
+  // ============ Dry-Run Reset (forwarded via IPC) ============
 
   app.post('/api/:exchange/regime/dry-run/reset', proxyRegime(IPC_CHANNELS.REGIME_DRY_RUN_RESET));
-
-  app.get('/api/:exchange/regime/dry-run/state', proxyRegime(IPC_CHANNELS.REGIME_DRY_RUN_STATE));
 };

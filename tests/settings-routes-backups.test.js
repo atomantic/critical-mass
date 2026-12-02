@@ -20,6 +20,7 @@ const configUtils = require('../src/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
+const { BACKUPS_DIR } = require('../src/backup-common');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
 
 const BASE_CONFIG = {
@@ -54,6 +55,7 @@ const setupFsMocks = (base) => {
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === USER_CONFIG_FILE && writtenData !== null) return { mtimeMs: ++mtime };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime };
+    if (filePath === BACKUPS_DIR) return { mode: 0o700 };
     const err = new Error(`ENOENT: ${filePath}`);
     err.code = 'ENOENT';
     throw err;
@@ -66,11 +68,12 @@ const setupFsMocks = (base) => {
   });
   mock.method(fs, 'renameSync', () => {});
   mock.method(fs, 'mkdirSync', () => {});
+  mock.method(fs, 'readdirSync', () => []);
   supportConfigDescriptors(USER_CONFIG_FILE);
   mock.method(fs, 'rmdirSync', () => {}); // paired with the synthetic lock-directory creation
 };
 
-const { createRes, invoke, createFakeApp } = require('./helpers/route-harness');
+const { invoke, createFakeApp } = require('./helpers/route-harness');
 
 describe('PUT /api/backups/config', () => {
   afterEach(() => {
@@ -90,7 +93,7 @@ describe('PUT /api/backups/config', () => {
     return { app, getRescheduleCalls: () => rescheduleCalls };
   };
 
-  const getConfig = (app) => invoke(app, 'GET /api/backups/config');
+  const getConfig = (app) => invoke(app, 'GET /api/backups');
   const putConfig = (app, body) => invoke(app, 'PUT /api/backups/config', { body });
 
   const invalidCases = [

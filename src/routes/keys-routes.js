@@ -41,14 +41,6 @@ const keysLogger = (exchange, route) => createContextLogger({
 module.exports = (app, deps) => {
   const { writeJSON } = deps;
 
-  // Check if keys exist for an exchange
-  app.get('/api/:exchange/keys/status', (req, res) => {
-    const { exchange } = req.params;
-    const keysPath = getExchangeKeysPath(exchange);
-    const exists = fs.existsSync(keysPath);
-    res.json({ exchange, configured: exists });
-  });
-
   // Get keys configuration status for an exchange (returns per-field boolean flags)
   app.get('/api/:exchange/keys', (req, res) => {
     const { exchange } = req.params;
@@ -118,7 +110,6 @@ module.exports = (app, deps) => {
     const configured = getAdapterConfiguredState(exchange);
     res.json({ success: true, exchange, configured });
   };
-  app.post('/api/:exchange/keys', saveExchangeKeys);
   app.put('/api/:exchange/keys', saveExchangeKeys);
 
   // Test connection for an exchange

@@ -51,24 +51,56 @@ const CAP_ALERT_LABELS = {
 };
 
 /**
- * @param {Object} deps
+ * @typedef {object} EntryEvaluatorDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {Pick<import('./types').ExchangeConfig, 'minOrderSize'>} exchangeConfig
+ * @property {{pair: string}} fundEventData
+ * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
+ * @property {ReturnType<typeof import('./tail-events').createTailEventsMonitor>} tailEvents
+ * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
+ * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
+ * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
+ * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
+ * @property {() => import('./types').MarketState} getMarketState
+ * @property {() => number} getCycleResetGeneration
+ * @property {() => Promise<void>|null} getFlashCancelSweep
+ * @property {() => Set<string>} getLoggedEntryBlockKinds
+ * @property {(kinds: Set<string>) => void} setLoggedEntryBlockKinds
+ * @property {() => boolean} getBudgetExhaustedWarningLogged
+ * @property {(logged: boolean) => void} setBudgetExhaustedWarningLogged
+ * @property {() => Set<string>} getAnnouncedCaps
+ * @property {(caps: Set<string>) => void} setAnnouncedCaps
+ * @property {() => boolean} getLowBalancePauseLogged
+ * @property {(logged: boolean) => void} setLowBalancePauseLogged
+ * @property {() => ReturnType<typeof import('./placement-intent-storage').getBlockingPlacementIntents>} blockingPlacementIntents
+ * @property {() => () => boolean} captureEntryAdmission
+ * @property {() => () => boolean} captureReactiveEntryAdmission
+ * @property {() => number} getAllocatedCapital
+ * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
+ * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
+ */
+
+/**
+ * @param {EntryEvaluatorDeps} deps
  * @returns {{evaluateEntryTrigger: Function, evaluateLadderEntry: Function}}
  */
 const createEntryEvaluator = ({
-  exchange, productId, isDryRun, config, exchangeConfig, logger, fundEventData,
-  positionState, engineLocks,
-  healthMonitor, tailEvents, regimeDetector, getMacroRegime, positionSizer, riskManager, ladderCalculator,
-  getAdapter, getOrderExecutor, getMarketState, getPriceIncrement, getCycleResetGeneration, getFlashCancelSweep,
+  core: {
+    exchange, productId, isDryRun, config, logger, positionState, engineLocks, positionSizer,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+  },
+  exchangeConfig, fundEventData,
+  healthMonitor, tailEvents, regimeDetector, getMacroRegime, riskManager, ladderCalculator,
+  getMarketState, getCycleResetGeneration, getFlashCancelSweep,
   // Log / alert latches owned by the engine (cleared on a cycle reset)
   getLoggedEntryBlockKinds, setLoggedEntryBlockKinds,
   getBudgetExhaustedWarningLogged, setBudgetExhaustedWarningLogged,
   getAnnouncedCaps, setAnnouncedCaps,
   getLowBalancePauseLogged, setLowBalancePauseLogged,
-  lookupOrNull, blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
+  blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
   // Ladder helpers shared with the operator's ladder rebuild
   getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   // State persistence (regime-state-persistence)
-  saveLiveState,
 }) => {
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
 
@@ -239,7 +271,7 @@ const createEntryEvaluator = ({
         logger.info(`🚦 [${exchange}] Ladder skipped during the balance preflight — ${ENTRY_NOT_ADMITTED}`);
         return;
       }
-      const availableQuote = parseFloat(quoteBalance.available) || 0;
+      const availableQuote = parseFloat(String(quoteBalance.available)) || 0;
       if (availableQuote < remainingBudget) {
         remainingBudget = availableQuote;
       }

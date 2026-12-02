@@ -3,9 +3,13 @@ const path = require('path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
-const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, buildFill, createPriceUnavailableError, awaitAndAccountQueuedTime } = require('../base-adapter');
+const { createBaseAdapter, createAmbiguousPlacementError, isUsableOrderId, createPriceUnavailableError, awaitAndAccountQueuedTime } = require('../base-adapter');
+const {
+  parseStrictNonNegativeDecimal, prepareOrderSize, prepareLimitOrder, roundAndFormat,
+  toOrderFill, toReconciliationFill,
+} = require('../normalize');
 const { withAbortTimeout, createNetworkError, describeTransportError } = require('../http');
-const { incrementToDecimals, floorToIncrement, finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
+const { finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation');
@@ -50,6 +54,71 @@ const OPEN_ORDERS_MAX_PAGES = 20;
 const ORDER_FILLS_PAGE_LIMIT = 250;
 const ORDER_FILLS_MAX_PAGES = 64;
 const RECONCILIATION_MAX_PAGES = 10000;
+
+/**
+ * @param {any} raw
+ * @returns {import('../normalize').NormalizedTrade}
+ */
+const parseTrade = (raw) => {
+  // Coinbase's size_in_quote flag changes the currency of the raw size.
+  const price = parseFloat(raw.price);
+  const rawSize = parseFloat(raw.size);
+  const sizeInQuote = raw.size_in_quote === true || raw.size_in_quote === 'true';
+  const size = sizeInQuote && price > 0 ? rawSize / price : rawSize;
+  const tradeTime = raw.trade_time;
+  const commission = parseFloat(raw.commission || 0);
+  const commissionDetail = raw.commission_detail_total || {};
+  const totalCommission = commissionDetail.total_commission;
+  return {
+    tradeId: raw.trade_id,
+    orderId: raw.order_id,
+    productId: raw.product_id,
+    side: raw.side,
+    price,
+    size,
+    sizeInQuote: sizeInQuote ? rawSize : price * size,
+    commission,
+    totalCommission: totalCommission ? parseFloat(totalCommission) : commission,
+    rebate: parseFloat(commissionDetail.rebate || 0),
+    tradeTime,
+    timestamp: new Date(tradeTime).getTime(),
+    liquidityIndicator: raw.liquidity_indicator,
+    commissionDetail,
+  };
+};
+
+/**
+ * Identical copies contribute one execution. Refuse conflicting economics
+ * before either reader can use the result to size or reconcile inventory.
+ * @param {any[]} rawFills
+ * @param {string} scope
+ * @param {boolean} [reconciliation] Reconciliation uses string IDs and skips absent IDs
+ * @returns {import('../normalize').NormalizedTrade[]}
+ */
+const parseUniqueTrades = (rawFills, scope, reconciliation = false) => {
+  const seen = new Map();
+  const trades = [];
+  for (const raw of rawFills) {
+    const trade = parseTrade(raw);
+    const tradeId = reconciliation ? String(trade.tradeId || '') : trade.tradeId;
+    if (typeof tradeId !== 'string' || !tradeId) {
+      // Leave malformed order-fill IDs visible to the order caller's validation.
+      if (!reconciliation) trades.push(trade);
+      continue;
+    }
+    const prior = seen.get(tradeId);
+    if (prior) {
+      // commissionDetail is debug-only; normalized scalar fields are canonical.
+      if (Object.keys(trade).some(key => key !== 'commissionDetail' && !Object.is(prior[key], trade[key]))) {
+        throw new Error(`Conflicting Coinbase fill data for trade ${tradeId} on ${scope}`);
+      }
+      continue;
+    }
+    seen.set(tradeId, trade);
+    trades.push(reconciliation ? { ...trade, tradeId } : trade);
+  }
+  return trades;
+};
 
 /**
  * Construct an incomplete-fills rejection error recognized across retry and recovery paths.
@@ -488,16 +557,13 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     // Get product details for proper rounding
     const product = await adapter.getProductDetails(productId);
 
-    // Round to proper increments (use floats for arithmetic, strings for precision)
-    const baseIncrement = parseFloat(product.baseIncrement);
-    const quoteIncrement = parseFloat(product.quoteIncrement);
-
-    const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-    const roundedPrice = floorToIncrement(price, quoteIncrement);
-
-    // Derive decimal precision from original increment strings to avoid float → scientific-notation issues
-    const basePrecision = incrementToDecimals(product.baseIncrement);
-    const quotePrecision = incrementToDecimals(product.quoteIncrement);
+    const { size, price: limitPrice, roundedAmount, roundedPrice, rejected } = prepareLimitOrder(product, baseAmount, price);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount, limitPrice: roundedPrice, postOnly,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,
@@ -505,8 +571,8 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       side,
       order_configuration: {
         limit_limit_gtc: {
-          base_size: roundedAmount.toFixed(basePrecision),
-          limit_price: roundedPrice.toFixed(quotePrecision),
+          base_size: size,
+          limit_price: limitPrice,
           post_only: postOnly,
         },
       },
@@ -628,13 +694,10 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       throw new Error('Coinbase client order lookup inconclusive: matched order has a different product_id');
     }
 
-    const rawFilledSize = match.filled_size;
-    const fillText = typeof rawFilledSize === 'string' ? rawFilledSize.trim() : '';
-    const decimal = /^(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(fillText);
-    const filledSize = typeof rawFilledSize === 'number' ? rawFilledSize : (decimal ? Number(fillText) : NaN);
-    // A positive decimal that underflows is not evidence of a zero fill.
-    if (!Number.isFinite(filledSize) || filledSize < 0
-      || (filledSize === 0 && decimal && /[1-9]/.test(decimal[1]))) {
+    let filledSize;
+    try {
+      filledSize = parseStrictNonNegativeDecimal(match.filled_size);
+    } catch {
       throw new Error('Coinbase client order lookup inconclusive: invalid filled_size');
     }
 
@@ -811,58 +874,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: exceeded ${ORDER_FILLS_MAX_PAGES}-page budget`);
     }
 
-    const fillsByTradeId = new Map();
-    return allFills.map(fill => {
-      // Extract detailed commission breakdown
-      const commissionDetail = fill.commission_detail_total || {};
-
-      // Coinbase returns `size_in_quote` as a boolean flag (not a numeric size).
-      // When true (e.g. market-buy fills), `size` is denominated in quote
-      // currency (USDC), so convert it to base currency and derive the quote
-      // notional separately — mirroring the reconciliation contract and the
-      // Gemini/Crypto.com adapters, where `size` is base currency and
-      // `sizeInQuote` is the quote-currency amount.
-      const price = parseFloat(fill.price);
-      const rawSize = parseFloat(fill.size);
-      const sizeInQuote = fill.size_in_quote === true || fill.size_in_quote === 'true';
-      const size = sizeInQuote && price > 0 ? rawSize / price : rawSize;
-      const quoteAmount = sizeInQuote ? rawSize : price * size;
-
-      return {
-        ...buildFill({
-          tradeId: fill.trade_id,
-          orderId: fill.order_id,
-          productId: fill.product_id,
-          side: fill.side,
-          price,
-          size,
-          sizeInQuote: quoteAmount,
-          // Fee breakdown
-          commission: parseFloat(fill.commission || 0),
-          totalCommission: parseFloat(commissionDetail.total_commission || fill.commission || 0),
-          rebate: parseFloat(commissionDetail.rebate || 0),
-          tradeTime: fill.trade_time,
-          liquidityIndicator: fill.liquidity_indicator, // MAKER or TAKER
-        }),
-        // Raw commission detail for debugging
-        commissionDetail,
-      };
-    }).filter(fill => {
-      // Dedup before callers size bodies/recovery orders, but reject conflicting
-      // copies instead of hiding malformed economics behind a valid execution.
-      const tradeId = fill.tradeId;
-      if (typeof tradeId !== 'string' || !tradeId) return true;
-      const prior = fillsByTradeId.get(tradeId);
-      if (prior) {
-        // commissionDetail is debug-only; normalized scalar fields are canonical.
-        if (Object.keys(fill).some(key => key !== 'commissionDetail' && !Object.is(prior[key], fill[key]))) {
-          throw new Error(`Conflicting Coinbase fill data for trade ${tradeId} on order ${orderId}`);
-        }
-        return false;
-      }
-      fillsByTradeId.set(tradeId, fill);
-      return true;
-    });
+    return parseUniqueTrades(allFills, `order ${orderId}`).map(toOrderFill);
   };
 
   /**
@@ -924,28 +936,15 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       cursor = nextCursor;
     }
 
-    const seenTrades = new Set();
-    const fills = rawFills.flatMap(raw => {
-      const tradeId = String(raw.trade_id || '');
-      if (!tradeId || seenTrades.has(tradeId)) return [];
-      seenTrades.add(tradeId);
-      const price = parseFloat(raw.price || 0);
-      const rawSize = parseFloat(raw.size || 0);
-      const sizeInQuote = raw.size_in_quote === true || raw.size_in_quote === 'true';
-      const size = sizeInQuote && price > 0 ? rawSize / price : rawSize;
-      return [{
-        tradeId,
-        orderId: String(raw.order_id || ''),
-        side: String(raw.side || '').toLowerCase(),
-        price,
-        size,
-        quoteAmount: sizeInQuote ? rawSize : price * size,
-        fee: parseFloat(raw.commission || 0),
-        feeCurrency: normalizedProductId.split('-')[1] || 'USDC',
-        timestamp: new Date(raw.trade_time).getTime(),
-        liquidityIndicator: raw.liquidity_indicator || 'TAKER',
-      }];
-    });
+    const feeCurrency = normalizedProductId.split('-')[1] || 'USDC';
+    const fills = parseUniqueTrades(rawFills, `product ${normalizedProductId}`, true)
+      .map(trade => toReconciliationFill({
+        ...trade,
+        orderId: String(trade.orderId || ''),
+        side: String(trade.side || ''),
+        feeCurrency,
+        liquidityIndicator: trade.liquidityIndicator || 'TAKER',
+      }));
     // Callers that must prove a fill is absent (placement-evidence) check this;
     // non-enumerable so the array still compares and serializes as before.
     if (!complete) Object.defineProperty(fills, 'incomplete', { value: true });
@@ -983,23 +982,23 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @param {number} baseAmount - Amount of base currency to sell
    * @param {number} stopPrice - Price that triggers the order
    * @param {number} limitPrice - Limit price for execution once triggered
-   * @returns {Promise<{orderId: string, clientOrderId: string, success: boolean, errorMessage?: string, baseSize: number, stopPrice: number, limitPrice: number}>}
+   * @returns {Promise<LimitSellResult & {stopPrice: number}>}
    */
   adapter.placeStopLimitSell = async (productId, baseAmount, stopPrice, limitPrice) => {
     const clientOrderId = crypto.randomUUID();
 
     const product = await adapter.getProductDetails(productId);
 
-    const baseIncrement = parseFloat(product.baseIncrement);
-    const quoteIncrement = parseFloat(product.quoteIncrement);
-
-    const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-    const roundedStopPrice = floorToIncrement(stopPrice, quoteIncrement);
-    const roundedLimitPrice = floorToIncrement(limitPrice, quoteIncrement);
-
-    // Derive decimal precision from original increment strings to avoid float → scientific-notation issues
-    const basePrecision = incrementToDecimals(product.baseIncrement);
-    const quotePrecision = incrementToDecimals(product.quoteIncrement);
+    const { size, price, roundedAmount, roundedPrice: roundedLimitPrice, rejected } =
+      prepareLimitOrder(product, baseAmount, limitPrice);
+    const { rounded: roundedStopPrice, formatted: stop } = roundAndFormat(stopPrice, product.quoteIncrement);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount, stopPrice: roundedStopPrice,
+        limitPrice: roundedLimitPrice,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,
@@ -1007,9 +1006,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       side: 'SELL',
       order_configuration: {
         stop_limit_stop_limit_gtc: {
-          base_size: roundedAmount.toFixed(basePrecision),
-          limit_price: roundedLimitPrice.toFixed(quotePrecision),
-          stop_price: roundedStopPrice.toFixed(quotePrecision),
+          base_size: size,
+          limit_price: price,
+          stop_price: stop,
           stop_direction: 'STOP_DIRECTION_STOP_DOWN',
         },
       },
@@ -1024,16 +1023,20 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * Place a market sell order using base currency amount
    * @param {string} productId - Product ID (e.g., 'BTC-USDC')
    * @param {number} baseAmount - Amount of base currency to sell
-   * @returns {Promise<{orderId: string, clientOrderId: string, success: boolean, errorMessage?: string, baseSize: number}>}
+   * @returns {Promise<{orderId: string, clientOrderId: string, status: import('../../types').ExchangeOrderStatus,
+   *   success: boolean, errorMessage?: string, baseSize: number}>}
    */
   adapter.placeMarketSell = async (productId, baseAmount) => {
     const clientOrderId = crypto.randomUUID();
 
     const product = await adapter.getProductDetails(productId);
-    const baseIncrement = parseFloat(product.baseIncrement);
-    const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
-    // Derive precision from original increment string to avoid float → scientific-notation issues
-    const basePrecision = incrementToDecimals(product.baseIncrement);
+    const { roundedAmount, size, rejected } = prepareOrderSize(product, baseAmount);
+    if (rejected) {
+      return {
+        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
+        errorMessage: rejected, baseSize: roundedAmount,
+      };
+    }
 
     const orderData = {
       client_order_id: clientOrderId,
@@ -1041,7 +1044,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       side: 'SELL',
       order_configuration: {
         market_market_ioc: {
-          base_size: roundedAmount.toFixed(basePrecision),
+          base_size: size,
         },
       },
     };

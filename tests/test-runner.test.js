@@ -522,7 +522,11 @@ describe('scripts/test.js runner lifecycle', () => {
     const repo = path.join(control, 'option-repo');
     fs.mkdirSync(path.join(repo, 'scripts/lib'), { recursive: true });
     fs.mkdirSync(path.join(repo, 'tests'));
-    fs.copyFileSync(path.join(REPO_ROOT, 'scripts/test.js'), path.join(repo, 'scripts/test.js'));
+    for (const file of ['scripts/test.js', 'scripts/check-install.js']) {
+      fs.copyFileSync(path.join(REPO_ROOT, file), path.join(repo, file));
+    }
+    fs.writeFileSync(path.join(repo, 'package.json'), '{}');
+    fs.writeFileSync(path.join(repo, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
     fs.copyFileSync(path.join(REPO_ROOT, 'scripts/lib/process-group.js'), path.join(repo, 'scripts/lib/process-group.js'));
     fs.writeFileSync(path.join(repo, 'tests/quiet-console.js'), '');
     fs.copyFileSync(path.join(REPO_ROOT, 'tests/isolated-data-root.js'), path.join(repo, 'tests/isolated-data-root.js'));

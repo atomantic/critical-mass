@@ -59,7 +59,20 @@ const make = (overrides = {}) => {
     saveLiveState: () => { calls.push('saveLiveState'); },
     ...overrides,
   };
-  return { api: createReconcileLoop(deps), calls, positionState, live, locks, deps };
+  const {
+    healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning, getRecoveryModule,
+    restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill, knownTpCancelExecution,
+    bookTpCancelExecution, reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
+    retryOrphanRectification,
+    ...core
+  } = deps;
+  const api = createReconcileLoop({
+    core, healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
+    getRecoveryModule, restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill,
+    knownTpCancelExecution, bookTpCancelExecution, reconcilePendingPlacements,
+    completeOwedCycleReset, recheckOrphanGate, retryOrphanRectification,
+  });
+  return { api, calls, positionState, live, locks, deps };
 };
 
 describe('createReconcileLoop (issue #1979)', () => {

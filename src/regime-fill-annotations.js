@@ -20,7 +20,7 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
  * position from fills. Older state files omit this marker and deliberately
  * fall back to the fill-ledger heuristic.
  * @param {Object} fillLedger
- * @param {RegimePositionState} positionState
+ * @param {import('./types').RegimePositionState} positionState
  * @param {Object} logger
  * @param {string} exchange
  * @returns {boolean} Whether a valid persisted cycle ID was applied
@@ -381,28 +381,26 @@ const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleI
 };
 
 /**
+ * @typedef {Pick<import('./regime-engine-context').RegimeEngineCore, 'fillLedger' | 'positionState' | 'config' | 'logger' | 'baseCurrency' | 'exchange'> & {
+ *   priceIncrement: number,
+ *   celestialHierarchy: typeof import('./celestial-hierarchy'),
+ *   calculateDynamicTpPercent: () => number,
+ *   roundPrice: typeof import('./volatility-utils').roundPrice,
+ *   roundAsset: typeof import('./volatility-utils').roundAsset,
+ *   fmtPrice: typeof import('./shared-utils').fmtCurrency,
+ *   orphanGate?: Pick<ReturnType<typeof import('./orphan-gate').createOrphanGate>, 'blocks'>,
+ *   mergeSnapshotTpOrderIds?: Iterable<string>,
+ * }} FillAnnotationDeps
+ */
+
+/**
  * Repair historical fill annotations from ledger.
  * Performs four steps of self-healing for fills that predate annotation code:
  * 0. recoverOrphanBuys — merge orphan buys into historical bodies
  * 1. annotateBodyBuyFills — stamp buy fills of active celestial bodies
  * 2. annotateBodySells — match unannotated body sells to buys (TP linkage or legacy size matching)
  * 3. moveRecoveredCycleFills — rewrite -recovered- cycle IDs to current cycle
- * @param {Object} deps - Helper dependencies
- * @param {Object} deps.fillLedger - Fill ledger instance
- * @param {Object} deps.positionState - Current position state
- * @param {Object} deps.config - Engine configuration
- * @param {Object} deps.logger - Logger instance
- * @param {string} deps.baseCurrency - Asset symbol (e.g., 'BTC')
- * @param {number} deps.priceIncrement - Min price increment for TP rounding
- * @param {string} deps.exchange - Exchange name for logging
- * @param {Object} deps.celestialHierarchy - Celestial body manager
- * @param {Function} deps.calculateDynamicTpPercent - TP % calculator
- * @param {Function} deps.roundPrice - Price rounding utility
- * @param {Function} deps.roundAsset - Asset qty rounding utility
- * @param {Function} deps.fmtPrice - Price formatting utility
- * @param {Pick<ReturnType<typeof import('./orphan-gate').createOrphanGate>, 'blocks'>} [deps.orphanGate] - Checks whether a body is held
- * @param {Iterable<string>} [deps.mergeSnapshotTpOrderIds] - TP order ids of
- *   pending/completed merge snapshots; their sells are never re-derived
+ * @param {FillAnnotationDeps} deps - Helper dependencies
  */
 const repairHistoricalFillAnnotations = (deps) => {
   const { fillLedger, positionState, logger, exchange } = deps;

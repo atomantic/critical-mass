@@ -102,6 +102,22 @@ const cases = [
   },
 ];
 
+const mockCryptocomTradeReads = (now, trades) => {
+  global.fetch = async (_url, options) => {
+    const { method } = JSON.parse(options.body);
+    if (method === 'private/get-order-detail') {
+      return jsonResponse({ code: 0, result: { order_info: {
+        order_id: trades[0].order_id,
+        instrument_name: 'CRO_USDT',
+        cumulative_quantity: String(5000 * trades.length),
+        create_time: now - 2000,
+      } } });
+    }
+    assert.equal(method, 'private/get-trades');
+    return jsonResponse({ code: 0, result: { data: trades } });
+  };
+};
+
 describe('adapter fill reconciliation contract (issue #252)', () => {
   for (const testCase of cases) {
     it(`${testCase.name} advertises support and returns normalized fills`, async () => {
@@ -130,6 +146,53 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     });
   }
 
+  it('shares timestamp parsing between order fills and reconciliation fills', async (t) => {
+    const now = Date.parse('2026-08-23T00:00:00Z');
+    const clock = useVirtualClock(t, { now });
+    const timestamp = now - 1000;
+    const [, geminiCase, cryptocomCase] = cases;
+
+    const geminiTrade = { ...geminiCase.response[0], timestampms: 'invalid', timestamp: String(timestamp / 1000) };
+    global.fetch = async (url) => jsonResponse(String(url).endsWith('/v1/order/status')
+      ? { order_id: geminiTrade.order_id, symbol: 'ETHUSD', executed_amount: '0.2', timestampms: now - 2000 }
+      : [geminiTrade]);
+
+    const gemini = createGeminiAdapter(writeKeys('gemini'));
+    const [geminiFill] = await clock.run(gemini.getOrderFills(geminiTrade.order_id));
+    const [geminiReconciled] = await clock.run(gemini.getReconciliationFills(geminiCase.pair, now - 3000));
+    assert.equal(Date.parse(geminiFill.tradeTime), timestamp);
+    assert.equal(geminiReconciled.timestamp, timestamp);
+
+    const cryptocomTrade = { ...cryptocomCase.response.result.data[0], instrument_name: 'CRO_USDT', create_time: String(timestamp) };
+    mockCryptocomTradeReads(now, [cryptocomTrade]);
+    const cryptocom = createCryptocomAdapter(writeKeys('cryptocom'));
+    const [cryptocomFill] = await clock.run(cryptocom.getOrderFills(cryptocomTrade.order_id));
+    const [cryptocomReconciled] = await clock.run(cryptocom.getReconciliationFills(cryptocomCase.pair, now - 3000));
+    assert.equal(Date.parse(cryptocomFill.tradeTime), timestamp);
+    assert.equal(cryptocomReconciled.timestamp, timestamp);
+  });
+
+  it('prefers the Crypto.com v1 maker/taker field in both fill readers', async (t) => {
+    const now = Date.parse('2026-08-23T00:00:00Z');
+    const clock = useVirtualClock(t, { now });
+    const [, , cryptocomCase] = cases;
+    const trade = {
+      ...cryptocomCase.response.result.data[0], instrument_name: 'CRO_USDT', create_time: now - 1000,
+    };
+    mockCryptocomTradeReads(now, [
+      { ...trade, taker_side: 'MAKER', liquidity_indicator: 'TAKER' },
+      { ...trade, trade_id: 'legacy', taker_side: undefined, liquidity_indicator: 'MAKER' },
+      { ...trade, trade_id: 'default', taker_side: undefined },
+    ]);
+    const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
+    const orderFills = await clock.run(adapter.getOrderFills(trade.order_id));
+    const reconciled = await clock.run(adapter.getReconciliationFills(cryptocomCase.pair, now - 3000));
+    for (const fills of [orderFills, reconciled]) {
+      assert.deepEqual(fills.map(fill => fill.liquidityIndicator), ['MAKER', 'MAKER', 'TAKER']);
+      assert.ok(fills.every(fill => fill.side.toLowerCase() === 'buy'));
+    }
+  });
+
   it('coinbase stops reconciliation between pages when aborted', async () => {
     const controller = new AbortController();
     let calls = 0;
@@ -145,6 +208,30 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
       { name: 'AbortError' },
     );
     assert.equal(calls, 1);
+  });
+
+  it('coalesces equivalent Coinbase fills and rejects conflicts in both readers', async () => {
+    const [coinbaseCase] = cases;
+    const [trade] = coinbaseCase.response.fills;
+    let copy = { ...trade, size: '0.2', size_in_quote: false };
+    global.fetch = async (url) => jsonResponse(new URL(String(url)).searchParams.has('cursor')
+      ? { fills: [copy], has_next: false }
+      : { fills: [trade], cursor: 'next', has_next: true });
+
+    const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
+    const readers = [
+      () => adapter.getOrderFills(trade.order_id),
+      () => adapter.getReconciliationFills(coinbaseCase.pair, Date.now() - 1000),
+    ];
+    for (const read of readers) {
+      const fills = await read();
+      assert.equal(fills.length, 1);
+      assert.equal(fills[0].size, 0.2);
+    }
+    copy = { ...copy, commission: '2.50' };
+    for (const read of readers) {
+      await assert.rejects(read(), /Conflicting Coinbase fill data for trade cb-trade/);
+    }
   });
 
   it('gemini stops reconciliation between pages when aborted', async (t) => {

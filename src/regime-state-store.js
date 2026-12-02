@@ -1,9 +1,7 @@
 // @ts-check
 // Regime fund state: lifecycle constants, initial shapes, legacy-field
 // migrations and the load/save entry points (split out of the former
-// state-tracker facade). File I/O and the per-file save-version bookkeeping that
-// saveRegimeState's optimistic locking depends on live in fund-state-storage,
-// which loadRegimeState/saveRegimeState here delegate to.
+// state-tracker facade). File I/O lives in fund-state-storage.
 
 /**
  * @typedef {import('./types').RegimePositionState} RegimePositionState
@@ -247,10 +245,8 @@ const loadFundRegimeState = (exchange, pair) => {
 };
 
 /**
- * Cached, read-only variant of loadFundRegimeState for status builders. Never
- * records a save version, so it cannot disturb saveRegimeState's optimistic
- * locking; returns a private deep clone (safe to mutate). Do NOT use this on
- * any path that will save the result: engines keep using loadFundRegimeState.
+ * Cached, read-only variant of loadFundRegimeState for status builders.
+ * Returns a private deep clone. Writers use the uncached loadFundRegimeState.
  * @param {string} exchange
  * @param {string} pair
  */

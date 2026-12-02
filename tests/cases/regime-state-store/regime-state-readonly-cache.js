@@ -3,7 +3,7 @@
  * Read-only parsed regime-state cache used by the stopped-fund status builder
  * (issue #1976). Covers: no re-read/re-parse while the file is unchanged,
  * operator edits showing up, payload equality with the uncached path, cache
- * entries never being mutated, no participation in optimistic locking, and
+ * entries never being mutated, freshness after a save, and
  * bounded/evicted entries.
  */
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
@@ -141,28 +141,15 @@ describe('read-only regime-state cache (issue #1976)', () => {
     assert.deepEqual(regimeState, before);
   });
 
-  it('never records a save version: saveRegimeState still sees the disk edit as external', () => {
+  it('returns the newly committed position after a cached read', () => {
     writeState({ _saveVersion: 5, celestialBodies: [{ id: 'disk-body', tier: 'MOON' }] });
-    // Read-only read must not register version 5 for this file.
-    build();
-    const position = { ...store.createInitialRegimePositionState(), celestialBodies: [{ id: 'mem-body', tier: 'MOON' }] };
-    storage.saveRegimeState(position, store.createInitialRegimeState(), EX, null, null, PAIR);
-    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    // myVersion stayed 0 < diskVersion 5 -> protected fields merged from disk, version 6.
+    const prior = store.loadFundRegimeStateReadOnly(EX, PAIR);
+    const position = { ...prior.position, celestialBodies: [{ id: 'mem-body', tier: 'MOON' }] };
+    storage.saveRegimeState(position, prior.regime, EX, null, null, PAIR);
+    const saved = store.loadFundRegimeStateReadOnly(EX, PAIR);
     assert.equal(saved.position._saveVersion, 6);
-    assert.deepEqual(saved.position.celestialBodies, [{ id: 'disk-body', tier: 'MOON' }]);
-  });
-
-  it('does not disturb a version recorded by the normal load path', () => {
-    writeState({ _saveVersion: 5, celestialBodies: [{ id: 'disk-body', tier: 'MOON' }] });
-    store.loadFundRegimeState(EX, PAIR); // engine-style load records version 5
-    // Operator-style bump on disk would normally be seen as external; a read-only read must not overwrite 5.
-    build();
-    const position = { ...store.createInitialRegimePositionState(), celestialBodies: [{ id: 'mem-body', tier: 'MOON' }] };
-    storage.saveRegimeState(position, store.createInitialRegimeState(), EX, null, null, PAIR);
-    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    assert.equal(saved.position._saveVersion, 6);
-    assert.deepEqual(saved.position.celestialBodies, [{ id: 'mem-body', tier: 'MOON' }]); // 5 == 5 -> no merge
+    assert.equal(saved.position.celestialBodies[0].id, 'mem-body');
+    assert.equal(prior.position.celestialBodies[0].id, 'disk-body');
   });
 
   it('keeps one entry per fund file, never caches a missing file, and drops entries on evict/removal', () => {

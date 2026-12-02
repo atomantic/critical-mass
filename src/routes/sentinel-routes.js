@@ -37,7 +37,7 @@ module.exports = (app, deps) => {
     const filter = {};
     if (req.query.severity) filter.severity = req.query.severity;
     const alerts = sentinelService.getAlerts(filter);
-    res.json(pagedEnvelope(alerts, parsePaging(req.query), 'alerts'));
+    res.json(pagedEnvelope(alerts, parsePaging(req.query)));
   });
 
   app.post('/api/sentinel/poll', asyncRoute(async (req, res) => {

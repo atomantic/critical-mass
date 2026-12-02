@@ -89,7 +89,18 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     resyncLiveCycleCountersAfterRecalc: log('resyncLiveCycleCountersAfterRecalc', () => false),
     ...overrides,
   };
-  return { api: createStartupRecovery(deps), calls, positionState, executor, setAdapter: (v) => { adapter = v; } };
+  const {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger: coreFillLedger,
+    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    cancelBodyTpForReplace, placeBodyTp, orphanGate, saveLiveState,
+    ...specific
+  } = deps;
+  const core = {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger: coreFillLedger,
+    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    cancelBodyTpForReplace, placeBodyTp, orphanGate, saveLiveState,
+  };
+  return { api: createStartupRecovery({ core, ...specific }), calls, positionState, executor, setAdapter: (v) => { adapter = v; } };
 };
 
 describe('createStartupRecovery (issue #1601)', () => {

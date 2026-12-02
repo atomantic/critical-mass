@@ -342,24 +342,6 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
     }
   });
 
-  describe('POST /api/:exchange/regime/force-regime regime typing', () => {
-    for (const [label, payload] of [
-      ['a numeric regime', { regime: 5 }],
-      ['an object regime', { regime: {} }],
-    ]) {
-      it(`${label} returns 400, not 500`, async () => {
-        await withRoutes('regime-routes', {}, async (baseUrl) => {
-          const res = await fetch(`${baseUrl}/api/coinbase/regime/force-regime?pair=BTC-USDC`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          await expect400(res, /regime/i);
-        });
-      });
-    }
-  });
-
   describe('an absent or non-JSON body never reaches the error boundary', () => {
     // `req.body` is genuinely `undefined` for both shapes below — no
     // `body: {}` harness default can stand in for them (that is what let this
@@ -371,9 +353,7 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
 
     /** Endpoints whose own required-field check should now produce its documented 400. */
     const documented400 = [
-      ['keys-routes', {}, 'POST', '/api/coinbase/keys', /required/i],
       ['keys-routes', {}, 'PUT', '/api/coinbase/keys', /required/i],
-      ['regime-routes', {}, 'POST', '/api/coinbase/regime/force-regime?pair=BTC-USDC', /regime/i],
       ['regime-routes', {}, 'POST', '/api/coinbase/regime/dismiss-fills?pair=BTC-USDC', /orderIds/i],
       ['updown-routes', updownDeps, 'PUT', '/api/updown/position', /required/i],
       ['updown-routes', updownDeps, 'POST', '/api/updown/trades', /required/i],
@@ -413,4 +393,22 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
       }
     }
   });
+});
+
+it('lets the removed backup config GET reach the API 404 handler', async () => {
+  const app = express();
+  require('../src/routes/settings-routes')(app, {});
+  require('../src/routes/exchange-routes')(app, {});
+  app.all('/api/*splat', (req, res) => res.status(404).json({ success: false, error: 'Not found' }));
+
+  const { server, baseUrl } = await listen(app);
+  try {
+    for (const route of ['/api/backups/config', '/api/BACKUPS/config/']) {
+      const res = await fetch(baseUrl + route);
+      assert.equal(res.status, 404);
+      assert.deepEqual(await res.json(), { success: false, error: 'Not found' });
+    }
+  } finally {
+    await close(server);
+  }
 });

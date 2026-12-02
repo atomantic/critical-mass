@@ -277,6 +277,13 @@ they do not need a repository `.env` inside the image. Compose's host-side
 
 **Development (with hot-reload)**
 
+Development, test, typecheck, admin lint, and admin build commands check the
+installed direct dependencies against their lockfiles. If the check reports
+missing or mismatched packages, run `npm ci && npm ci --prefix admin` from the
+repository root. In a worktree with linked installs, reinstall in the checkout
+that owns the dependency directories. Set `CRITICAL_MASS_SKIP_INSTALL_CHECK=1`
+for an intentionally different install.
+
 `npm run dev` (`scripts/dev.js`) starts exactly two children: the gateway
 (`server.js`) and the Vite UI. It does not start any exchange engine. The gateway
 reaches the engines over IPC, so without running engines the dashboard loads but

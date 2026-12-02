@@ -233,10 +233,11 @@ module.exports = (app, deps) => {
     }
     if (!imageBuffer.length) return res.status(400).json({ success: false, error: 'Empty image body' });
 
-    // Screenshots contain operator/account details. Process them in memory and
-    // remove embedded metadata before sending the pixels to the provider.
-    const image = stripImageMetadata(imageBuffer, req.headers['content-type'] || 'image/png');
-    if (!image.ok) return res.status(400).json({ success: false, error: image.error });
+    const contentType = (req.headers['content-type'] || 'image/png').split(';', 1)[0].trim().toLowerCase();
+    if (!/^image\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(contentType)) {
+      return res.status(400).json({ success: false, error: 'Unsupported image type. Use PNG, JPEG, WebP, or GIF.' });
+    }
+    const mediaType = contentType === 'image/jpg' ? 'image/jpeg' : contentType;
 
     // Load provider
     const data = readJSON(PROVIDERS_PATH, { providers: {} });
@@ -248,12 +249,21 @@ module.exports = (app, deps) => {
     const selectedModel = typeof model === 'string' && model || provider.defaultModel;
     if (!selectedModel) return res.status(400).json({ success: false, error: `No model specified and provider has no defaultModel` });
 
+    const strippedImage = stripImageMetadata(imageBuffer, mediaType);
+    if (!strippedImage) {
+      logger.warn('⚠️ 📸 UpDown could not strip screenshot metadata. Sending the original image.', {
+        action: 'screenshot',
+        contentType,
+        sizeBytes: imageBuffer.length,
+      });
+    }
+
     const result = await visionClient.analyzeScreenshot({
       provider,
       providerId,
       model: selectedModel,
-      imageBuffer: image.imageBuffer,
-      mediaType: image.mediaType,
+      imageBuffer: strippedImage ?? imageBuffer,
+      mediaType,
       logger,
     });
     if (!result.ok) {
@@ -410,23 +420,6 @@ module.exports = (app, deps) => {
   // Chart history on the selected venue, with the other venue's closes for the overlay.
   app.get('/api/updown/candles', (req, res) => {
     res.json({ success: true, ...updownService.getCandleHistory() });
-  });
-
-  app.get('/api/updown/scorecard', (req, res) => {
-    res.json({ success: true, ...updownService.getScorecard() });
-  });
-
-  app.get('/api/updown/signal', (req, res) => {
-    const status = updownService.getStatus();
-    const ctx = updownService.getTradeContext?.() ?? {};
-    res.json({
-      success: true,
-      signal: ctx.latestSignal ?? null,
-      trendFilter: ctx.trendFilter ?? null,
-      volatility: ctx.volatility ?? null,
-      lastPrice: ctx.lastPrice ?? null,
-      running: status.running ?? false,
-    });
   });
 
   app.put('/api/updown/contract', (req, res) => {
@@ -652,7 +645,7 @@ module.exports = (app, deps) => {
       const trades = tradeLog.list();
 
       res.json({
-        ...pagedEnvelope(trades, parsePaging(req.query), 'trades'),
+        ...pagedEnvelope(trades, parsePaging(req.query)),
         summary: tradeLog.summarize(trades),
       });
     } catch (err) {

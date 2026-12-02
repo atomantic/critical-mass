@@ -85,14 +85,14 @@ describe('state storage owners', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 
-  it('shares observed save versions across regime store reloads and direct storage saves, per file', () => {
+  it('advances versions across regime store reloads and direct storage saves, per file', () => {
     const file = storage.getRegimeStateFile(EXCHANGE, PAIR);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ position: { _saveVersion: 7, realizedPnL: 1 }, regime: {} }));
     const state = regimeStateStore.loadFundRegimeState(EXCHANGE, PAIR);
     state.position.realizedPnL = 9;
     reloadRegimeStateStore().saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position.realizedPnL, 9, 'a duplicate empty version store would wrongly restore disk P&L');
+    assert.equal(state.position.realizedPnL, 9);
     assert.equal(state.position._saveVersion, 8);
     state.position.realizedPnL = 10;
     storage.saveRegimeState(state.position, state.regime, EXCHANGE, null, null, PAIR);
@@ -106,7 +106,7 @@ describe('state storage owners', () => {
     disk.position.realizedPnL = 21;
     fs.writeFileSync(file, JSON.stringify(disk));
     regimeStateStore.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position.realizedPnL, 21, 'external protected-field edits still win');
+    assert.equal(state.position.realizedPnL, 10);
     assert.equal(state.position._saveVersion, 21);
   });
 
