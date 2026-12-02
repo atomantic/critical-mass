@@ -8,6 +8,7 @@
 const { resolveConfiguredPair } = require('../config-utils');
 const { IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { createContextLogger } = require('../logger');
+const { scrubSecretText } = require('../ai-security');
 
 const routeUtilsLogger = createContextLogger({ module: 'route-utils' });
 
@@ -87,8 +88,8 @@ const createIPCResolver = (exchangeIPCMap) => (exchange) => getSafeIPC(exchangeI
 //   - transport / timeout (or an untagged rejection, e.g. a missing client):
 //       the engine is unreachable            -> 503 "Engine unavailable: ..."
 //   - handler (the engine answered with an error reply; its handler threw):
-//       the engine is healthy, the request blew up -> 500, raw message logged
-//       server-side only (same policy as error-middleware.js for 5xx)
+//       the engine is healthy, the request blew up -> 500, scrubbed message
+//       relayed to the authenticated operator (stack remains server-side)
 //   - a resolved `{ success: false, ... }` domain reply:
 //       the engine refused the request       -> its explicit `statusCode`, else 400
 //       admission's engine-busy keeps its structured code and statusCode:503
@@ -99,8 +100,6 @@ const createIPCResolver = (exchangeIPCMap) => (exchange) => getSafeIPC(exchangeI
 const IPC_FAILURE_STATUS = Symbol('ipcFailureStatus');
 const IPC_FAILURE_KIND = Symbol('ipcFailureKind');
 
-const HANDLER_FAILURE_MESSAGE = 'Internal server error — see engine logs';
-
 /**
  * Turn a rejected IPC request into a `{ success: false, error }` result carrying
  * its HTTP status. Use as `ipc.request(...).catch(engineError)`.
@@ -109,12 +108,15 @@ const HANDLER_FAILURE_MESSAGE = 'Internal server error — see engine logs';
  */
 const engineError = (err) => {
   const handlerFailure = err?.code === IPC_ERROR_CODE.HANDLER;
+  const safeMessage = scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
   if (handlerFailure) {
     routeUtilsLogger.error(`❌ Engine handler failed: ${err.message}`, { action: 'engine-handler-error', error: err.message });
   }
   const result = {
     success: false,
-    error: handlerFailure ? HANDLER_FAILURE_MESSAGE : `Engine unavailable: ${err?.message}`,
+    error: handlerFailure
+      ? `Engine error: ${safeMessage || 'Internal server error'}`
+      : `Engine unavailable: ${err?.message}`,
   };
   Object.defineProperty(result, IPC_FAILURE_STATUS, { value: handlerFailure ? 500 : 503 });
   Object.defineProperty(result, IPC_FAILURE_KIND, {

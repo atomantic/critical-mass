@@ -121,6 +121,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
     '../src/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
     '../src/adapters': { getAdapter: () => { calls.push('adapter'); return { hasValidKeys: () => true }; } },
+    '../src/ai-security': require('../src/ai-security'),
     '../src/process-guard': { registerProcessGuards: () => {} },
     '../src/ipc-port-defaults': { resolveIpcPort: () => 12345 },
     '../src/stopped-fund-tp-lookup': {},

@@ -7,6 +7,7 @@ const net = require('node:net');
 const { createIPCServer } = require('../src/ipc/ipc-server');
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { getIpcSecret, ipcSecretMatches, resetIpcSecretCache, IPC_SECRET_HEADER } = require('../src/ipc/ipc-secret');
+const { scrubSecretText } = require('../src/ai-security');
 
 const freePort = () => new Promise((resolve) => {
   const s = net.createServer();
@@ -42,6 +43,35 @@ describe('IPC shared secret (#1580)', () => {
     const client = connectClient(port, 's3cret');
     assert.ok(await waitFor(() => client.isConnected()));
     assert.deepEqual(await client.request('ping:test', {}), { ok: true });
+  });
+
+  it('scrubs the engine credentials before relaying handler failures', async () => {
+    const port = await freePort();
+    const server = createIPCServer(port, 'test-engine', {
+      secret: 's3cret',
+      redactHandlerError: (message) => scrubSecretText(message, ['actual-provider-key-123', 'actual-provider-secret-456'])
+        .replace(/\r?\n\s*at\s[\s\S]*$/, ''),
+    });
+    server.onRequest('failure:test', async () => { throw new Error('Rejected actual-provider-key-123\n    at /private/engine.js:12'); });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const client = connectClient(port, 's3cret');
+    assert.ok(await waitFor(() => client.isConnected()));
+    await assert.rejects(() => client.request('failure:test', {}), { message: 'Rejected [REDACTED]' });
+  });
+
+  it('keeps engine handler errors generic when credential lookup is unsafe', async () => {
+    const port = await freePort();
+    const server = createIPCServer(port, 'test-engine', {
+      secret: 's3cret',
+      redactHandlerError: () => { throw new Error('credentials unavailable'); },
+    });
+    server.onRequest('failure:test', async () => { throw new Error('possibly-sensitive upstream response'); });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const client = connectClient(port, 's3cret');
+    assert.ok(await waitFor(() => client.isConnected()));
+    await assert.rejects(() => client.request('failure:test', {}), { message: 'Internal server error' });
   });
 
   it('refuses a client with a wrong secret', async () => {

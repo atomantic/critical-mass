@@ -45,15 +45,21 @@ describe('engineError + ipcFailureResponse', () => {
     assert.match(result.error, /^Engine unavailable:/);
   });
 
-  it('maps a handler-coded rejection to 500 with a generic message that hides the raw text', () => {
+  it('maps a handler-coded rejection to 500 and relays a scrubbed engine message', () => {
     const result = engineError(coded('ENOENT: /secret/path/fund.json', IPC_ERROR_CODE.HANDLER));
     const { status, body } = ipcFailureResponse(result);
     assert.equal(status, 500);
     assert.equal(ipcFailureKind(result), IPC_ERROR_CODE.HANDLER);
     assert.equal(body.success, false);
-    assert.doesNotMatch(body.error, /ENOENT|secret|fund\.json/);
+    assert.equal(body.error, 'Engine error: ENOENT: /secret/path/fund.json');
     assert.doesNotMatch(body.error, /^Engine unavailable/);
-    assert.equal(JSON.stringify(body).includes('secret'), false);
+    assert.equal(JSON.stringify(body).includes('secret'), true);
+  });
+
+  it('uses a generic message when an engine handler error has no message', () => {
+    const result = engineError(coded('', IPC_ERROR_CODE.HANDLER));
+    assert.equal(ipcFailureResponse(result).status, 500);
+    assert.equal(result.error, 'Engine error: Internal server error');
   });
 
   it('keeps the failure kind and status out of the serialized body', () => {
@@ -98,7 +104,7 @@ describe('sendIpcFailure', () => {
     const handler = fakeRes();
     sendIpcFailure(handler, engineError(coded('boom', IPC_ERROR_CODE.HANDLER)));
     assert.equal(handler.statusCode, 500);
-    assert.doesNotMatch(handler.body.error, /boom/);
+    assert.equal(handler.body.error, 'Engine error: boom');
 
     const domain = fakeRes();
     sendIpcFailure(domain, { success: false, error: 'bad pair', statusCode: 404 });

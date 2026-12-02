@@ -37,7 +37,7 @@ const encodedFrameBytes = (data) => {
  * Create an IPC server for an engine process
  * @param {number} port - Port to listen on (localhost only)
  * @param {string} name - Human-readable name for logs (e.g. 'coinbase-engine')
- * @param {{ secret?: string }} [options] - `secret` overrides the shared env/file secret (tests)
+ * @param {{ secret?: string, redactHandlerError?: (message: string, exchange: string|null) => string }} [options] - `secret` overrides the shared env/file secret (tests); optional handler error redaction is owned by the engine caller
  * @returns {Object}
  */
 const createIPCServer = (port, name, options = {}) => {
@@ -272,9 +272,28 @@ const createIPCServer = (port, name, options = {}) => {
         const response = createMessage(MSG_TYPE.RESPONSE, msg.channel, result, { id: msg.id });
         sendFrame(ws, serialize(response));
       } catch (err) {
+        logger.error(`❌ 🔗 [${name}] IPC handler failed: ${err?.message}`, {
+          event: 'handler-error',
+          channel: msg.channel,
+          exchange: msg.exchange,
+          error: err?.message,
+          stack: err?.stack,
+        });
+        let error = err?.message || 'Internal server error';
+        try {
+          // The server itself has no credential context. A caller that can
+          // safely redact known secrets may provide a formatter here.
+          if (typeof options.redactHandlerError === 'function') {
+            error = options.redactHandlerError(err?.message || '', msg.exchange) || 'Internal server error';
+          }
+        } catch {
+          // If credentials cannot be enumerated, the source is not safe to
+          // relay. Keep the request error generic and retain server logs.
+          error = 'Internal server error';
+        }
         const response = createMessage(MSG_TYPE.RESPONSE, msg.channel, null, {
           id: msg.id,
-          error: err.message,
+          error,
         });
         sendFrame(ws, serialize(response));
       } finally {
