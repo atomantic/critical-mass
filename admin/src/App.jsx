@@ -2,6 +2,7 @@ import { Component, useState, useEffect, useLayoutEffect, useRef, Suspense } fro
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
+import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
@@ -79,6 +80,32 @@ function TradeEventListener() {
       }
     }
   }, [latestEvent, addToast])
+
+  return null
+}
+
+const regimeHealthToasts = new Map([
+  ['AUTH_DENIED', { type: 'error', title: 'API key denied — trading paused' }],
+  ['SAFE', { type: 'warning', title: 'Entered SAFE mode' }],
+  ['ACTIVE', { type: 'success', title: 'Health restored to ACTIVE' }],
+])
+
+function RegimeHealthListener() {
+  const { addToast } = useToast()
+
+  useEffect(() => {
+    const socket = getRealtimeClient()
+    const handleHealthChange = (payload) => {
+      if (!payload) return
+      const { exchange, pair, mode, reason } = payload
+      const toast = regimeHealthToasts.get(mode)
+      if (!toast || !exchange || !pair) return
+      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${toast.title}`, message: reason })
+    }
+
+    socket.on('regime:health', handleHealthChange)
+    return () => socket.off('regime:health', handleHealthChange)
+  }, [addToast])
 
   return null
 }
@@ -302,6 +329,7 @@ function App() {
   return (
     <ToastProvider>
       <TradeEventListener />
+      <RegimeHealthListener />
       <AppContent />
     </ToastProvider>
   )

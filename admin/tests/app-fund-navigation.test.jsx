@@ -8,9 +8,18 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
   useRealtimeConnection: () => true,
   useMultiRegimeStatuses: () => ({ snapshots: {}, statuses: {} }),
 }))
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ subscribe() {}, unsubscribe() {}, on() {}, off() {} }),
-}))
+const socket = vi.hoisted(() => {
+  const listeners = new Set()
+  return {
+    listeners,
+    subscribe() {},
+    unsubscribe() {},
+    on(event, listener) { if (event === 'regime:health') listeners.add(listener) },
+    off(event, listener) { if (event === 'regime:health') listeners.delete(listener) },
+    pushHealth(payload) { for (const listener of listeners) listener(payload) },
+  }
+})
+vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
@@ -31,8 +40,39 @@ const response = data => ({ ok: true, status: 200, json: async () => data })
 const geminiFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', strategy: 'regime' }
 const mount = path => {
   window.history.replaceState({}, '', path)
-  render(<BrowserRouter><App /></BrowserRouter>)
+  return render(<BrowserRouter><App /></BrowserRouter>)
 }
+
+it('shows fund health toasts across routes and releases the listener on unmount', async () => {
+  vi.stubGlobal('fetch', vi.fn(async url => response(url === '/api/exchanges'
+    ? { exchanges: [geminiFund] }
+    : { config: { productId: 'BTCUSD' }, status: { isRunning: false } })))
+  const { unmount } = mount('/gemini/BTCUSD/config')
+  await screen.findByRole('heading', { name: 'Config for gemini/BTCUSD' })
+  const health = { exchange: 'coinbase', pair: 'ETH-USD' }
+
+  act(() => socket.pushHealth({ ...health, mode: 'SAFE', reason: 'REST rate limited' }))
+  const warning = screen.getByText('[coinbase/ETH-USD] Entered SAFE mode').closest('[role="alert"]')
+  expect(warning.classList.contains('bg-yellow-900/90')).toBe(true)
+  expect(within(warning).getByText('REST rate limited')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('link', { name: 'Arbitrage', exact: true }))
+  await screen.findByRole('heading', { name: 'Arbitrage dashboard' })
+  expect(socket.listeners.size).toBe(1)
+
+  act(() => {
+    socket.pushHealth({ ...health, mode: 'AUTH_DENIED', reason: 'IP outside the allowlist' })
+    socket.pushHealth({ ...health, mode: 'ACTIVE', reason: null })
+  })
+  const error = screen.getByText('[coinbase/ETH-USD] API key denied — trading paused').closest('[role="alert"]')
+  expect(error.classList.contains('bg-red-900/90')).toBe(true)
+  expect(within(error).getByText('IP outside the allowlist')).toBeTruthy()
+  const success = screen.getByText('[coinbase/ETH-USD] Health restored to ACTIVE').closest('[role="alert"]')
+  expect(success.classList.contains('bg-green-900/90')).toBe(true)
+
+  unmount()
+  expect(socket.listeners.size).toBe(0)
+})
 
 it('stays on a direct Arbitrage visit after the fund list arrives', async () => {
   let release
