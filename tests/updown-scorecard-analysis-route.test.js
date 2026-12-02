@@ -89,7 +89,7 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     assert.equal(third.summary.outcomes, 2)
   })
 
-  it('keeps the newest days cached when a long-range request reads older journals', async (t) => {
+  it('caches all 31 days and keeps the newest days cached when a long-range request reads older journals', async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
     const journalDir = path.join(dir, 'scorecard')
@@ -105,6 +105,11 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     assert.equal(counts.asyncReads, 7 + 24, 'the long range reads only the days it has not cached')
     await call(recent)
     assert.equal(counts.asyncReads, 7 + 24, 'the recent window must still be served from cache')
+    const newestFile = path.join(journalDir, '2026-08-31.jsonl')
+    fs.appendFileSync(newestFile, JSON.stringify(outcome('newest')) + '\n')
+    const updated = await call({ from: '2026-08-01', to: '2026-08-31' })
+    assert.equal(counts.asyncReads, 7 + 24 + 1, 'an appended newest day must cause exactly one additional read')
+    assert.equal(updated.summary.outcomes, 32)
   })
 
   it('analyses only the active price source records from a mixed journal', async (t) => {
@@ -130,6 +135,35 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
 
     status = { priceSource: null, stateSource: null }
     assert.equal((await call()).priceSource, 'coinbase')
+  })
+
+  it('preserves builder parity for projected mixed records and drops irrelevant history', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const rows = [
+      { type: 'prediction', id: 'p1', priceSource: 'coinbase', compositeDirection: 'up', timeframes: {}, contract: { range: '4-5', ignored: 'large' }, ignored: 'large' },
+      { type: 'prediction', id: 'legacy', price: 100, timeframes: {}, ignored: 'large' },
+      { type: 'prediction', id: 'neutral', compositeDirection: 'neutral', timeframes: {} },
+      outcome('p1', { predictionId: 'p1', contractOutcome: 'win', window: 'contract', ts: DATE + 'T10:06:00Z', extraPayload: 'large' }),
+      outcome('p1', { predictionId: 'p1', window: '5m', compositeCorrect: false, compositeDirection: 'down' }),
+      outcome('training', { predictionId: 'training', trainingOnly: true }),
+      { type: 'weights', ts: DATE + 'T10:00:00Z', weights: { momentum: 0.4 }, priceSource: 'coinbase', ignored: 'large' },
+      { type: 'perp_fill', action: 'CLOSE', trade: { avgEntry: 100, exitPrice: 102, contracts: 1, feesUsd: 0.1, pnl: 1.9 }, priceSource: 'coinbase', ignored: 'kept' },
+      { type: 'expired', id: 'irrelevant' },
+      { type: 'knockout', id: 'irrelevant' },
+    ]
+    fs.writeFileSync(path.join(journalDir, DATE + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+
+    const { call, counts } = loadRoute(dir)
+    const result = await call()
+    const analyzedRows = rows.filter((r) => ['prediction', 'outcome', 'weights', 'perp_fill'].includes(r.type)
+      && !(r.type === 'outcome' && (r.trainingOnly || r.compositeDirection === 'down'))
+      && !(r.type === 'prediction' && r.compositeDirection && r.compositeDirection !== 'up'))
+    const expected = { ...buildScorecardAnalysis(analyzedRows), priceSource: 'coinbase' }
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(expected)))
+    assert.equal(counts.asyncReads, 1)
   })
 
   it('returns the empty analysis when the scorecard directory does not exist', async (t) => {
