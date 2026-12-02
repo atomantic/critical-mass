@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithToasts as render } from './renderWithToasts'
+import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+
+vi.mock('../src/hooks/useSentinelSocket.js', () => ({
+  default: () => ({ connected: true }),
+}))
+
+const initialConfig = {
+  enabled: true,
+  feeds: [],
+  pollIntervalMs: 300_000,
+  maxAlerts: 200,
+  aiClassification: { enabled: true, maxPerHour: 10 },
+  keywords: { critical: ['rate hike', 'emergency'], warning: ['inflation'], info: ['GDP'] },
+}
+
+let config
+let write
+let readbackFails
+const reply = (body, status = 200) => ({ ok: status === 200, status, json: async () => body })
+
+beforeEach(() => {
+  config = structuredClone(initialConfig)
+  readbackFails = false
+  write = vi.fn(async updates => {
+    config = {
+      ...config,
+      ...updates,
+      aiClassification: { ...config.aiClassification, ...updates.aiClassification },
+      keywords: { ...config.keywords, ...updates.keywords },
+    }
+    return reply({ config })
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (url === '/api/sentinel/status') {
+      if (readbackFails) return reply({ error: 'Status unavailable' }, 503)
+      return reply({ running: true, config })
+    }
+    if (url === '/api/sentinel/config' && options?.method === 'PUT') return write(JSON.parse(options.body))
+    return reply({ items: [] })
+  }))
+})
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+async function openSettings() {
+  render(<SentinelDashboard />)
+  const summary = await screen.findByText('Sentinel Settings')
+  fireEvent.click(summary)
+}
+
+const field = name => screen.getByLabelText(name)
+const button = name => screen.getByRole('button', { name })
+const change = (name, value) => fireEvent.change(field(name), { target: { value } })
+const save = () => fireEvent.click(button('Save Settings'))
+
+describe('Sentinel dashboard settings', () => {
+  it('loads persisted values and sends the edited settings once on explicit save', async () => {
+    await openSettings()
+
+    expect(field('Poll Interval').value).toBe('5')
+    expect(field('Poll Interval unit').value).toBe('min')
+    expect(field('Max Alerts Retained').value).toBe('200')
+    expect(field('AI Classification').checked).toBe(true)
+    expect(field('Max AI Classifications / Hour').value).toBe('10')
+    expect(field('Critical').value).toBe('rate hike\nemergency')
+    expect(field('Warning').value).toBe('inflation')
+    expect(field('Info').value).toBe('GDP')
+    expect(button('Save Settings').disabled).toBe(true)
+
+    change('Poll Interval', '30')
+    change('Max Alerts Retained', '5000')
+    fireEvent.click(field('AI Classification'))
+    change('Max AI Classifications / Hour', '0')
+    change('Critical', ' court ruling, ,bank closure\n emergency ')
+    change('Warning', ' ')
+    change('Info', 'Treasury, CPI')
+    expect(write).not.toHaveBeenCalled()
+    save()
+
+    await waitFor(() => expect(button('Reset Settings').disabled).toBe(true))
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      pollIntervalMs: 1_800_000,
+      maxAlerts: 5000,
+      aiClassification: { enabled: false, maxPerHour: 0 },
+      keywords: { critical: ['court ruling', 'bank closure', 'emergency'], warning: [], info: ['Treasury', 'CPI'] },
+    })
+    expect(field('Critical').value).toBe('court ruling\nbank closure\nemergency')
+  })
+
+  it('validates bounds, keeps edits on server rejection, and resets to saved values', async () => {
+    await openSettings()
+    change('Poll Interval', '0.5')
+    save()
+    expect(screen.getByRole('alert').textContent).toContain('between 1 minute and 24 hours')
+    expect(write).not.toHaveBeenCalled()
+    change('Poll Interval', '5')
+    change('Max Alerts Retained', '5001')
+    expect(field('Max Alerts Retained').validity.rangeOverflow).toBe(true)
+    save()
+    expect(write).not.toHaveBeenCalled()
+
+    change('Max Alerts Retained', '300')
+    write.mockResolvedValueOnce(reply({ errors: ['Retention setting rejected'] }, 400))
+    save()
+    expect((await screen.findByRole('alert')).textContent).toContain('Retention setting rejected')
+    expect(field('Max Alerts Retained').value).toBe('300')
+    expect(write).toHaveBeenCalledExactlyOnceWith({ maxAlerts: 300 })
+
+    fireEvent.click(button('Reset Settings'))
+    expect(field('Max Alerts Retained').value).toBe('200')
+    expect(button('Save Settings').disabled).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('blocks settings during another config write and an uncertain outcome until readback succeeds', async () => {
+    await openSettings()
+    change('Info', 'New keyword')
+    let finishWrite
+    write.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve }))
+    fireEvent.click(button('Disable service'))
+
+    for (const name of ['Poll Interval', 'Poll Interval unit', 'Max Alerts Retained', 'AI Classification', 'Max AI Classifications / Hour', 'Critical', 'Warning', 'Info']) {
+      expect(field(name).matches(':disabled')).toBe(true)
+    }
+    expect(button('Reset Settings').disabled).toBe(true)
+    save()
+    expect(write).toHaveBeenCalledTimes(1)
+
+    readbackFails = true
+    await act(async () => finishWrite(reply({ error: 'Save outcome unknown' }, 503)))
+    expect(screen.getByText(/Configuration save outcome is unknown/)).toBeTruthy()
+    expect(button('Save Settings').disabled).toBe(true)
+    readbackFails = false
+    fireEvent.click(button('Retry'))
+    await waitFor(() => expect(button('Save Settings').disabled).toBe(false))
+    expect(field('Info').value).toBe('New keyword')
+    save()
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+    expect(write).toHaveBeenLastCalledWith({ keywords: { info: ['New keyword'] } })
+  })
+})

@@ -1,5 +1,6 @@
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { DurationInput } from '../config/ConfigFormControls'
 import DestructiveConfirmation from '../DestructiveConfirmation'
 import useSentinelSocket from '../../hooks/useSentinelSocket'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
@@ -20,6 +21,137 @@ const SEVERITY_BADGES = {
   critical: 'bg-red-600 text-white',
   warning: 'bg-yellow-600 text-black',
   info: 'bg-blue-600 text-white',
+}
+
+const KEYWORD_LEVELS = { critical: 'Critical', warning: 'Warning', info: 'Info' }
+const SETTINGS_INPUT = 'block w-full px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white'
+
+function SentinelSettings({ config, blocked, saveConfig }) {
+  const [draft, setDraft] = useState({})
+  const [error, setError] = useState('')
+  const dirty = Object.keys(draft).length > 0
+
+  const edit = (key, value, saved) => {
+    setError('')
+    setDraft(previous => {
+      const next = { ...previous }
+      if (value === saved) delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
+
+  const reset = () => {
+    setDraft({})
+    setError('')
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (blocked || !dirty) return
+    if (draft.pollIntervalMs != null && (
+      !Number.isInteger(draft.pollIntervalMs) || draft.pollIntervalMs < 60_000 || draft.pollIntervalMs > 86_400_000
+    )) {
+      setError('Poll Interval must be between 1 minute and 24 hours.')
+      return
+    }
+
+    const { pollIntervalMs, maxAlerts, aiEnabled, maxPerHour } = draft
+    const updates = {}
+    if (pollIntervalMs != null) updates.pollIntervalMs = pollIntervalMs
+    if (maxAlerts != null) updates.maxAlerts = Number(maxAlerts)
+    if (aiEnabled != null || maxPerHour != null) {
+      updates.aiClassification = {
+        ...(aiEnabled != null && { enabled: aiEnabled }),
+        ...(maxPerHour != null && { maxPerHour: Number(maxPerHour) }),
+      }
+    }
+    const keywords = Object.entries(draft)
+      .filter(([key]) => Object.hasOwn(KEYWORD_LEVELS, key))
+      .map(([key, value]) => [key, value.split(/[,\n]/).map(word => word.trim()).filter(Boolean)])
+    if (keywords.length) updates.keywords = Object.fromEntries(keywords)
+
+    setError('')
+    try {
+      if (await saveConfig(updates, { throwOnError: true })) reset()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  return (
+    <details className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <summary className="cursor-pointer text-lg font-semibold text-white">Sentinel Settings</summary>
+      <form onSubmit={submit} className="mt-3">
+        <fieldset disabled={blocked} className="min-w-0 space-y-4 disabled:opacity-70">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <DurationInput
+              label="Poll Interval"
+              hint="1 minute to 24 hours"
+              value={draft.pollIntervalMs ?? config.pollIntervalMs}
+              onChange={value => edit('pollIntervalMs', value, config.pollIntervalMs)}
+            />
+            <label className="block text-xs text-gray-400">
+              Max Alerts Retained
+              <input
+                type="number" min="1" max="5000" step="1" required
+                value={draft.maxAlerts ?? config.maxAlerts}
+                onChange={event => edit('maxAlerts', event.target.value, String(config.maxAlerts))}
+                className={SETTINGS_INPUT}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={draft.aiEnabled ?? config.aiClassification.enabled}
+                onChange={event => edit('aiEnabled', event.target.checked, config.aiClassification.enabled)}
+              />
+              AI Classification
+            </label>
+            <label className="block text-xs text-gray-400">
+              Max AI Classifications / Hour
+              <input
+                type="number" min="0" max="1000" step="1" required
+                value={draft.maxPerHour ?? config.aiClassification.maxPerHour}
+                onChange={event => edit('maxPerHour', event.target.value, String(config.aiClassification.maxPerHour))}
+                className={SETTINGS_INPUT}
+              />
+            </label>
+          </div>
+          <fieldset className="min-w-0">
+            <legend className="text-sm font-medium text-gray-300">Keywords</legend>
+            <p className="mb-2 text-xs text-gray-400">Separate keywords with commas or new lines.</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {Object.entries(KEYWORD_LEVELS).map(([severity, label]) => {
+                const words = config.keywords[severity]
+                const saved = Array.isArray(words) ? words.join('\n') : ''
+                return (
+                  <label key={severity} className="block text-xs text-gray-400">
+                    {label}
+                    <textarea
+                      rows={3}
+                      value={draft[severity] ?? saved}
+                      onChange={event => edit(severity, event.target.value, saved)}
+                      className={SETTINGS_INPUT}
+                    />
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={blocked || !dirty} variant="primary" size="compact" touchTarget="always">
+              Save Settings
+            </Button>
+            <Button type="button" onClick={reset} disabled={blocked || !dirty} variant="secondary" size="compact" touchTarget="always">
+              Reset Settings
+            </Button>
+          </div>
+        </fieldset>
+        {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
+      </form>
+    </details>
+  )
 }
 
 export default function SentinelDashboard() {
@@ -347,8 +479,12 @@ export default function SentinelDashboard() {
       {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
       {configUncertain && (
         <p role="alert" className="text-yellow-300">
-          Configuration save outcome is unknown. Feed and service changes are paused until status can be read back.
+          Configuration save outcome is unknown. Configuration changes are paused until status can be read back.
         </p>
+      )}
+
+      {status?.config?.aiClassification && status.config.keywords && (
+        <SentinelSettings config={status.config} blocked={configWriteBlocked} saveConfig={saveConfig} />
       )}
 
       {/* Feed Configuration */}
