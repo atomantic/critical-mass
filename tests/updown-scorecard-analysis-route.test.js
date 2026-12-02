@@ -145,8 +145,9 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     const rows = [
       { type: 'prediction', id: 'p1', priceSource: 'coinbase', compositeDirection: 'up', timeframes: {}, contract: { range: '4-5', ignored: 'large' }, ignored: 'large' },
       { type: 'prediction', id: 'legacy', price: 100, timeframes: {}, ignored: 'large' },
-      { type: 'prediction', id: 'neutral', compositeDirection: 'neutral', timeframes: {} },
-      outcome('p1', { predictionId: 'p1', contractOutcome: 'win', window: 'contract', ts: DATE + 'T10:06:00Z', extraPayload: 'large' }),
+      { type: 'prediction', id: 'neutral', compositeDirection: 'neutral', timeframes: { '1m': { scores: { momentum: 1 } } }, contract: { range: '4-5', ignored: 'large' } },
+      outcome('neutral-contract', { predictionId: 'neutral', contractOutcome: 'win', window: 'contract', ts: DATE + 'T10:06:00Z', extraPayload: 'large' }),
+      outcome('neutral-legacy', { predictionId: 'neutral', window: '5m', alignedIndicators: false, priceChangeBps: 100, ts: DATE + 'T10:07:00Z' }),
       outcome('p1', { predictionId: 'p1', window: '5m', compositeCorrect: false, compositeDirection: 'down' }),
       outcome('training', { predictionId: 'training', trainingOnly: true }),
       { type: 'weights', ts: DATE + 'T10:00:00Z', weights: { momentum: 0.4 }, priceSource: 'coinbase', ignored: 'large' },
@@ -158,12 +159,27 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
 
     const { call, counts } = loadRoute(dir)
     const result = await call()
-    const analyzedRows = rows.filter((r) => ['prediction', 'outcome', 'weights', 'perp_fill'].includes(r.type)
-      && !(r.type === 'outcome' && (r.trainingOnly || r.compositeDirection === 'down'))
-      && !(r.type === 'prediction' && r.compositeDirection && r.compositeDirection !== 'up'))
-    const expected = { ...buildScorecardAnalysis(analyzedRows), priceSource: 'coinbase' }
+    const expected = { ...buildScorecardAnalysis(rows), priceSource: 'coinbase' }
     assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(expected)))
     assert.equal(counts.asyncReads, 1)
+  })
+
+  it('preserves raw first-wins outcome dedupe across cached days before filtering', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const first = outcome('duplicate-first', { predictionId: 'cross-day', window: '5m', trainingOnly: true })
+    const later = outcome('duplicate-later', { predictionId: 'cross-day', window: '5m', compositeCorrect: false })
+    fs.writeFileSync(path.join(journalDir, '2026-09-06.jsonl'), JSON.stringify(first) + '\n')
+    fs.writeFileSync(path.join(journalDir, DATE + '.jsonl'), JSON.stringify(later) + '\n')
+
+    const { call, counts } = loadRoute(dir)
+    const result = await call({ from: '2026-09-06', to: DATE })
+    const expected = { ...buildScorecardAnalysis([first, later]), priceSource: 'coinbase' }
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(expected)))
+    assert.equal(result.summary.outcomes, 0, 'the first training-only row still wins semantic dedupe')
+    assert.equal(counts.asyncReads, 2)
   })
 
   it('returns the empty analysis when the scorecard directory does not exist', async (t) => {

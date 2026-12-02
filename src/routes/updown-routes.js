@@ -24,6 +24,7 @@ const { createVisionClient, parseFiniteNumber, sanitizeExtractedFields } = requi
 const {
   buildScorecardAnalysis,
   buildIndicatorTimeframeHeatmap,
+  isScorecardOutcomeIncluded,
 } = require('../updown/scorecard-analytics');
 
 /**
@@ -286,7 +287,18 @@ module.exports = (app, deps) => {
       .flatMap((record) => {
         if (!record) return [record];
         if (record.type === 'outcome') {
-          if (record.trainingOnly || record.compositeDirection === 'down') return [];
+          // Keep a minimal first-wins key for discarded outcomes: analytics
+          // dedupes raw history before applying the inclusion predicate.
+          if (!isScorecardOutcomeIncluded(record)) {
+            return [{
+              type: record.type,
+              predictionId: record.predictionId,
+              window: record.window,
+              priceSource: record.priceSource,
+              trainingOnly: record.trainingOnly,
+              compositeDirection: record.compositeDirection,
+            }];
+          }
           return [{
             type: record.type,
             predictionId: record.predictionId,
@@ -306,7 +318,6 @@ module.exports = (app, deps) => {
           }];
         }
         if (record.type === 'prediction') {
-          if (record.compositeDirection && record.compositeDirection !== 'up') return [];
           return [{
             type: record.type,
             id: record.id,

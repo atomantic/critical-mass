@@ -90,6 +90,10 @@ const dedupeScorecardRecords = (records) => {
   return result
 }
 
+const isScorecardOutcomeIncluded = (record) => record.type === 'outcome'
+  && !record.trainingOnly
+  && record.compositeDirection !== 'down'
+
 const buildIndicatorTimeframeHeatmap = (
   predictions,
   outcomes,
@@ -405,7 +409,7 @@ const buildScorecardAnalysis = (journalRecords) => {
   const records = dedupeScorecardRecords(journalRecords);
   const predictions = records.filter(r => r.type === 'prediction');
   const predictionById = new Map(predictions.map(p => [p.id, p]));
-  const outcomes = records.filter(r => r.type === 'outcome' && !r.trainingOnly && r.compositeDirection !== 'down');
+  const outcomes = records.filter(isScorecardOutcomeIncluded);
   const weights = records.filter(r => r.type === 'weights');
   const perpFills = records.filter(r => r.type === 'perp_fill');
 
@@ -455,6 +459,7 @@ module.exports = {
   evaluateDirection,
   resolvePerpCorrect,
   dedupeScorecardRecords,
+  isScorecardOutcomeIncluded,
   WINDOW_MS,
   buildIndicatorTimeframeHeatmap,
   buildScorecardAnalysis,
