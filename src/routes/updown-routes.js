@@ -422,23 +422,6 @@ module.exports = (app, deps) => {
     res.json({ success: true, ...updownService.getCandleHistory() });
   });
 
-  app.get('/api/updown/scorecard', (req, res) => {
-    res.json({ success: true, ...updownService.getScorecard() });
-  });
-
-  app.get('/api/updown/signal', (req, res) => {
-    const status = updownService.getStatus();
-    const ctx = updownService.getTradeContext?.() ?? {};
-    res.json({
-      success: true,
-      signal: ctx.latestSignal ?? null,
-      trendFilter: ctx.trendFilter ?? null,
-      volatility: ctx.volatility ?? null,
-      lastPrice: ctx.lastPrice ?? null,
-      running: status.running ?? false,
-    });
-  });
-
   app.put('/api/updown/contract', (req, res) => {
     const { expiry, target, stop, range, direction } = req.body || {};
     if (direction && direction !== 'up' && direction !== 'down') {
@@ -662,7 +645,7 @@ module.exports = (app, deps) => {
       const trades = tradeLog.list();
 
       res.json({
-        ...pagedEnvelope(trades, parsePaging(req.query), 'trades'),
+        ...pagedEnvelope(trades, parsePaging(req.query)),
         summary: tradeLog.summarize(trades),
       });
     } catch (err) {

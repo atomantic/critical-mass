@@ -37,7 +37,7 @@ const SAVE_DEBOUNCE_MS = 5000; // Debounce saves to avoid excessive disk writes
 
 let pendingSave = null;
 let lastSaveTime = 0;
-/** @type {Map<string, {exchange: string, pair: string|undefined, state: ExchangeDryRunState}>} */
+/** @type {Map<string, {exchange: string, pair: string|undefined, state: DryRunStateSnapshot}>} */
 const pendingStates = new Map();
 
 /**
@@ -57,35 +57,15 @@ const pendingStates = new Map();
  */
 
 /**
- * @typedef {Object} PositionState
- * @property {number} totalAsset - Total BTC position
- * @property {number} totalCostBasis - Total cost basis in USD
- * @property {number} avgCostBasis - Average cost basis per BTC
- * @property {number} cycleBuys - Current ladder step
- * @property {number} lastEntryPrice - Last entry price
- * @property {number} lastEntryTime - Last entry timestamp
- * @property {number} anchorPrice - Anchor price for volatility trigger
- * @property {string|null} activeTpOrderId - Active TP order ID
- * @property {number} lastTpPrice - Last TP price
- * @property {number} cyclesCompleted - Number of completed cycles
- * @property {number} unrealizedPnL - Unrealized P&L
- * @property {number} realizedPnL - Realized P&L
- * @property {number} realizedAssetPnL - Realized BTC P&L
- * @property {number} assetOnOrder - BTC on open orders
- * @property {number} maxDrawdownSeen - Max drawdown seen
- * @property {boolean} scalingDisabled - Whether scaling is disabled
- * @property {string|null} scalingDisabledReason - Reason scaling is disabled
- * @property {number|null} engineStartTime - Timestamp when engine first started with capital
- * @property {number} initialCapital - Initial capital (maxUsdcDeployed from config)
- */
-
-/**
- * @typedef {Object} ExchangeDryRunState
+ * @typedef {Object} DryRunStateSnapshot
  * @property {boolean} isDryRun - Whether dry-run mode is enabled
  * @property {DryRunExecutorState} executor - Executor state
- * @property {PositionState} position - Position state
- * @property {number} savedAt - Timestamp when saved
+ * @property {import('./types').RegimePositionState} position - Position state
+ * @property {ReturnType<ReturnType<typeof import('./tp-optimizer').createTpOptimizer>['exportState']>} [tpOptimizer]
+ * @property {ReturnType<ReturnType<typeof import('./size-optimizer').createSizeOptimizer>['exportState']>} [sizeOptimizer]
  */
+
+/** @typedef {DryRunStateSnapshot & {savedAt: number}} ExchangeDryRunState */
 
 /**
  * On-disk envelope for one fund. `state: null` is a tombstone written by
@@ -344,7 +324,7 @@ const loadState = (exchange, pair) => {
 /**
  * Save dry-run state for a fund (exchange + pair).
  * @param {string} exchange - Exchange name
- * @param {ExchangeDryRunState} exchangeState - State to save
+ * @param {DryRunStateSnapshot} exchangeState - State to save
  * @param {string} [pair] - Pair name
  */
 const saveState = (exchange, exchangeState, pair) => {
@@ -433,7 +413,7 @@ const clearState = (exchange, pair) => {
 /**
  * Force immediate save (bypass debounce)
  * @param {string} exchange - Exchange name
- * @param {ExchangeDryRunState} exchangeState - State to save
+ * @param {DryRunStateSnapshot} exchangeState - State to save
  * @param {string} [pair] - Pair name
  */
 const forceSave = (exchange, exchangeState, pair) => {

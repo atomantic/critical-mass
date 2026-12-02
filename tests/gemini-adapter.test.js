@@ -699,6 +699,17 @@ describe('Gemini client-id array lookup', () => {
     assert.equal(found.status, 'CANCELLED');
     assert.equal(found.filledSize, 0);
   });
+  it('refuses underflowing or coercible non-decimal execution quantities', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    for (const executedAmount of ['1e-400', 'abc', '0x0', false, [0]]) {
+      installFetchMock(() => [{ ...order, executed_amount: executedAmount }]);
+      await assert.rejects(
+        clock.run(adapter.findOrderByClientOrderId('client-1', 'ETHUSD')),
+        /no valid fill amount.*unresolved/,
+      );
+    }
+  });
   for (const [name, response] of [['missing fill amount', [{ ...order, executed_amount: undefined }]], ['invalid fill amount', [{ ...order, executed_amount: 'invalid' }]], ['empty', []], ['wrong client', [{ ...order, client_order_id: 'other' }]], ['duplicate', [order, order]], ['wrong product', [{ ...order, symbol: 'btcusd' }]], ['missing id', [{ ...order, order_id: undefined }]]]) {
     it(`retains uncertainty for ${name} responses`, async () => {
       installFetchMock(() => response);

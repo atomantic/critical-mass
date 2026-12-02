@@ -7,7 +7,10 @@ const {
   createBaseAdapter, defaultSleep,
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
 } = require('../base-adapter');
-const { prepareLimitOrder, toOrderFill, toReconciliationFill, takeReconciliationTradeId } = require('../normalize');
+const {
+  parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
+  takeReconciliationTradeId,
+} = require('../normalize');
 const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
@@ -71,6 +74,7 @@ const parseTrade = (raw, seenTrades) => {
   const tradeId = seenTrades ? takeReconciliationTradeId(raw.tid, seenTrades) : raw.tid?.toString();
   if (seenTrades && !tradeId) return null;
 
+  const timestamp = getTimestampMs(raw);
   return {
     tradeId,
     orderId: seenTrades ? String(raw.order_id || '') : raw.order_id?.toString(),
@@ -79,8 +83,8 @@ const parseTrade = (raw, seenTrades) => {
     price: parseFloat(raw.price || 0),
     size: parseFloat(raw.amount || 0),
     commission: parseFloat(raw.fee_amount || 0),
-    tradeTime: seenTrades ? undefined : toIsoTimestamp(raw),
-    timestamp: seenTrades ? Number(raw.timestampms || Number(raw.timestamp || 0) * 1000) : undefined,
+    tradeTime: seenTrades ? undefined : new Date(timestamp ?? Date.now()).toISOString(),
+    timestamp: timestamp ?? 0,
     feeCurrency: seenTrades ? raw.fee_currency || 'USD' : undefined,
     liquidityIndicator: raw.is_maker ? 'MAKER' : 'TAKER',
   };
@@ -473,9 +477,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   adapter.placeLimitBuy = (productId, baseAmount, price, options = {}) =>
     placeLimitOrder('buy', productId, baseAmount, price, options);
 
-  /** @param {any} result @returns {OrderDetails} */
-  const normalizeOrderDetail = (result) => {
-    const executedAmount = parseFloat(result.executed_amount || 0);
+  /** @param {any} result @param {number} [executedAmount] @returns {OrderDetails} */
+  const normalizeOrderDetail = (result, executedAmount = parseFloat(result.executed_amount || 0)) => {
     const originalAmount = parseFloat(result.original_amount || 0);
     const avgPrice = parseFloat(result.avg_execution_price || 0);
 
@@ -560,11 +563,13 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       throw new Error(`Gemini order lookup for client_order_id ${clientOrderId} returned no order id — outcome still unresolved`);
     }
 
-    if (result.executed_amount == null || String(result.executed_amount).trim() === ''
-      || !Number.isFinite(Number(result.executed_amount)) || Number(result.executed_amount) < 0) {
+    let executedAmount;
+    try {
+      executedAmount = parseStrictNonNegativeDecimal(result.executed_amount);
+    } catch {
       throw new Error('Gemini client order lookup returned no valid fill amount — outcome still unresolved');
     }
-    return normalizeOrderDetail(result);
+    return normalizeOrderDetail(result, executedAmount);
   };
 
   /**

@@ -749,17 +749,6 @@ const stageConversion = (exchange, pair, importId) => {
     lastVolatilityCheck: null,
   };
 
-  // Read the prior regime state first so saveFundRegimeState's optimistic
-  // version check sees this as an in-process save, not an external edit:
-  // otherwise a prior file's _saveVersion makes it restore the OLD protected
-  // fields (celestialBodies, celestialState, realized P&L) over the freshly
-  // built position. An unreadable prior file is simply replaced.
-  try {
-    loadFundRegimeState(exchange, pair);
-  } catch (_) {
-    // saveFundRegimeState quarantines an unreadable file; the staged-file check
-    // then aborts the import rather than publishing past it.
-  }
   saveFundRegimeState(exchange, pair, { position, regime });
   log('INFO', `🚀 [${fundLabel(exchange, pair)}] Regime state created: ${celestialBodies.length} celestial bodies, ${recalcResult.cyclesCompleted} completed cycles`);
 

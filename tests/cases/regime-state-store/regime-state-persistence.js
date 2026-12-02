@@ -27,7 +27,18 @@ const make = (overrides = {}) => {
     persistEpisodeState: () => {}, restoreEpisodeState: () => {},
     ...overrides,
   };
-  return { api: createEngineStatePersistence(deps), positionState, derived, flags };
+  const {
+    replacePositionState, createInitialPositionState, tpOptimizer, sizeOptimizer, regimeDetector,
+    getMacroRegime, healthMonitor, tpPlacementInFlight, isExtendInFlight, persistEpisodeState,
+    restoreEpisodeState,
+    ...core
+  } = deps;
+  const api = createEngineStatePersistence({
+    core, replacePositionState, createInitialPositionState, tpOptimizer, sizeOptimizer,
+    regimeDetector, getMacroRegime, healthMonitor, tpPlacementInFlight, isExtendInFlight,
+    persistEpisodeState, restoreEpisodeState,
+  });
+  return { api, positionState, derived, flags };
 };
 
 describe('createEngineStatePersistence (issue #1604)', () => {

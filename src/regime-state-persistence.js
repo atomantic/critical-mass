@@ -28,14 +28,32 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL', 'celestialState']);
 
 /**
- * @param {Object} deps
- * @returns {{snapshotDryRunState: Function, saveDryRunState: Function, saveDryRunStateGuarded: Function, loadDryRunState: Function, refreshRealizedFromCyclePairs: Function, syncActiveCycleIdAfterRecalc: Function, resyncLiveCycleCountersAfterRecalc: Function, saveLiveState: Function, saveLiveStateGuarded: Function, describeReloadBlocker: Function, reloadStateFromDisk: Function, loadLiveState: Function}}
+ * @typedef {object} EngineStatePersistenceDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
+ * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
+ * @property {ReturnType<typeof import('./tp-optimizer').createTpOptimizer>} tpOptimizer
+ * @property {ReturnType<typeof import('./size-optimizer').createSizeOptimizer>} sizeOptimizer
+ * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
+ * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
+ * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
+ * @property {Set<string>} tpPlacementInFlight
+ * @property {() => boolean} isExtendInFlight
+ * @property {() => void} persistEpisodeState
+ * @property {(saved: Partial<import('./types').RegimePositionState>) => void} restoreEpisodeState
+ */
+
+/**
+ * @param {EngineStatePersistenceDeps} deps
  */
 const createEngineStatePersistence = ({
-  exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger,
-  positionState, replacePositionState, createInitialPositionState,
-  fillLedger, tpOptimizer, sizeOptimizer, regimeDetector, getMacroRegime, healthMonitor, engineLocks,
-  tpPlacementInFlight, isExtendInFlight, getOrderExecutor,
+  core: {
+    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
+    engineLocks, getOrderExecutor,
+  },
+  replacePositionState, createInitialPositionState,
+  tpOptimizer, sizeOptimizer, regimeDetector, getMacroRegime, healthMonitor,
+  tpPlacementInFlight, isExtendInFlight,
   persistEpisodeState, restoreEpisodeState,
 }) => {
   /**

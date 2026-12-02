@@ -7,13 +7,22 @@ const { isBuyAlreadyCommitted, isUnsettledBuyRow, measureUnbookedOrderQty } = re
 const celestialHierarchy = require('./celestial-hierarchy');
 
 /**
+ * @typedef {object} EntryTrancheRecoveryDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
+ */
+
+/**
  * Repair owned entry tranches at startup. Recovery runs before sealing legacy
  * consumption, so a proven open tranche is counted in its original cycle.
- * @param {Object} deps
+ * @param {EntryTrancheRecoveryDeps} deps
  */
 const createEntryTrancheRecovery = ({
-  exchange, productId, baseCurrency, config, logger, positionState,
-  fillLedger, closedTrades, getAdapter, lookupOrNull, saveLiveState,
+  core: {
+    exchange, productId, baseCurrency, config, logger, positionState, fillLedger, getAdapter,
+    lookupOrNull, saveLiveState,
+  },
+  closedTrades,
 }) => {
   /**
    * Seal the legacy boolean closure into consumption records (issue #607),

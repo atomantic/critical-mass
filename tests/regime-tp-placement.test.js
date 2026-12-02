@@ -67,7 +67,16 @@ const make = (overrides = {}) => {
     saveLiveStateGuarded: (reason) => { calls.push(['saveLiveStateGuarded', reason]); return true; },
     ...overrides,
   };
-  return { api: createTpPlacement(deps), calls, config, positionState, positionSizer, live, deps };
+  const {
+    regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
+    getProductDetails, handleOrderFill, saveLiveStateGuarded,
+    ...core
+  } = deps;
+  const api = createTpPlacement({
+    core, regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
+    getProductDetails, handleOrderFill, saveLiveStateGuarded,
+  });
+  return { api, calls, config, positionState, positionSizer, live, deps };
 };
 
 describe('createTpPlacement (issue #1980)', () => {

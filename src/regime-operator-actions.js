@@ -35,23 +35,56 @@ const { snapshotBody } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 
 /**
- * @param {Object} deps
+ * @typedef {object} OperatorActionsDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {{onStatusUpdate?: (state: object) => void}} callbacks
+ * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
+ * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
+ * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
+ * @property {Map<string, number>} dustWaitLoggedQty
+ * @property {Set<string>} tpPlacementInFlight
+ * @property {() => boolean} getIsRunning
+ * @property {() => import('./types').MarketState} getMarketState
+ * @property {() => number} getCycleResetGeneration
+ * @property {() => () => boolean} captureEntryAdmission
+ * @property {() => object} getState
+ * @property {() => object} getStatus
+ * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
+ * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder
+ * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
+ * @property {() => number} getAllocatedCapital
+ * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
+ * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['refreshRealizedFromCyclePairs']} refreshRealizedFromCyclePairs
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['syncActiveCycleIdAfterRecalc']} syncActiveCycleIdAfterRecalc
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['resyncLiveCycleCountersAfterRecalc']} resyncLiveCycleCountersAfterRecalc
+ */
+
+/**
+ * @param {OperatorActionsDeps} deps
  * @returns {{updatePosition: Function, extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, rebuildTP: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
-  exchange, pair, productId, baseCurrency, fundLabel, config, logger, callbacks,
-  positionState, replacePositionState,
-  fillLedger, riskManager, ladderCalculator, engineLocks,
-  pendingMergeTpOrders, dustWaitLoggedQty, tpPlacementInFlight, orphanGate,
-  getIsRunning, getAdapter, getOrderExecutor, getMarketState, getPriceIncrement, getCycleResetGeneration,
-  lookupOrNull, captureEntryAdmission, getState, getStatus,
+  core: {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
+    engineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
+  },
+  callbacks,
+  replacePositionState,
+  riskManager, ladderCalculator,
+  dustWaitLoggedQty, tpPlacementInFlight,
+  getIsRunning, getMarketState, getCycleResetGeneration,
+  captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
-  bookMergeTpCancelExecution, completeMergeSnapshot, cancelBodyTpForReplace,
-  placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
+  bookMergeTpCancelExecution, completeMergeSnapshot,
+  placeBodyTpWithRetry, placeTakeProfitOrder,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   // State persistence (regime-state-persistence)
-  saveLiveState, refreshRealizedFromCyclePairs,
+  refreshRealizedFromCyclePairs,
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
   /** Operator refusal for an action on a body a gated orphan may be selling. */
@@ -616,7 +649,7 @@ const createOperatorActions = ({
     // Fetch actual exchange balance to cap budget at reality
     const quoteCurrency = getQuoteCurrency(productId);
     const quoteBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
-    const exchangeBalance = quoteBalance ? (parseFloat(quoteBalance.available) || 0) : null;
+    const exchangeBalance = quoteBalance ? (parseFloat(String(quoteBalance.available)) || 0) : null;
     if (exchangeBalance !== null && exchangeBalance < remainingBudget) {
       remainingBudget = exchangeBalance;
     }
@@ -699,7 +732,7 @@ const createOperatorActions = ({
     if (!quoteBalance) {
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
-    const availableQuote = parseFloat(quoteBalance.available) || 0;
+    const availableQuote = parseFloat(String(quoteBalance.available)) || 0;
     if (availableQuote < remainingBudget) {
       remainingBudget = availableQuote;
     }
@@ -761,7 +794,7 @@ const createOperatorActions = ({
     if (cancelTimeSpend > 0) {
       const freshBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
       postCancelQuote = freshBalance
-        ? Math.min(availableQuote, parseFloat(freshBalance.available) || 0)
+        ? Math.min(availableQuote, parseFloat(String(freshBalance.available)) || 0)
         : Math.max(0, availableQuote - cancelTimeSpend);
     }
     // Deployed cap: derived after that await, so a fill committed during it
@@ -884,7 +917,7 @@ const createOperatorActions = ({
    * Inject an externally-created celestial body into the running engine.
    * Syncs position aggregates, saves state, places TP, and saves again.
    * @param {Object} body - A body created via celestialHierarchy.createNewBody()
-   * @returns {Promise<{success: boolean, bodyId: string, tpPlaced: boolean}>}
+   * @returns {Promise<{success: boolean, bodyId?: string, tpPlaced?: boolean, error?: string}>}
    */
   const injectBody = async (body) => {
     if (!getIsRunning()) return { success: false, error: 'Engine not running' };

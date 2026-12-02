@@ -12,10 +12,33 @@
  * start/reset paths, not mid-fill).
  */
 
+/**
+ * @typedef {object} DryRunFillHandlerDeps
+ * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {typeof import('./celestial-hierarchy')} celestialHierarchy
+ * @property {typeof import('./trade-events').tradeEvents} tradeEvents
+ * @property {() => import('./types').RegimePositionState} getPositionState
+ * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
+ * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
+ * @property {(cycle: {stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveDryRunState']} saveDryRunState
+ * @property {() => void} resaveAfterSizeOptimizerDryRun
+ * @property {typeof import('./config-utils').updateRegimeConfig} updateRegimeConfig
+ * @property {typeof import('./volatility-utils').roundPrice} roundPrice
+ * @property {typeof import('./volatility-utils').roundAsset} roundAsset
+ * @property {typeof import('./volatility-utils').roundUSDC} roundUSDC
+ * @property {typeof import('./shared-utils').fmtCurrency} fmtPrice
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
+ */
+
+/** @param {DryRunFillHandlerDeps} deps */
 const createDryRunFillHandlers = ({
-  exchange, pair, baseCurrency, config, celestialHierarchy, tradeEvents, logger,
-  getPositionState, getOrderExecutor, getPriceIncrement,
-  placeBodyTp, resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
+  core: {
+    exchange, pair, baseCurrency, config, logger, getOrderExecutor, getPriceIncrement, placeBodyTp,
+  },
+  celestialHierarchy, tradeEvents,
+  getPositionState,
+  resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
   saveDryRunState, resaveAfterSizeOptimizerDryRun, updateRegimeConfig,
   roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
 }) => {

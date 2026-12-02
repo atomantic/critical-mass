@@ -69,7 +69,18 @@ const make = (overrides = {}) => {
     syncActiveCycleIdAfterRecalc: () => false, resyncLiveCycleCountersAfterRecalc: () => false,
     ...overrides,
   };
-  return { api: createOperatorActions(deps), calls, positionState, live };
+  const {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
+    engineLocks: coreEngineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
+    ...specific
+  } = deps;
+  const core = {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
+    engineLocks: coreEngineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
+  };
+  return { api: createOperatorActions({ core, ...specific }), calls, positionState, live };
 };
 
 describe('createOperatorActions (issue #1978)', () => {

@@ -2,9 +2,7 @@
 /**
  * Tests for API key routes in src/routes/keys-routes.js (issue #405):
  *
- *  - GET  /api/:exchange/keys/status      — reports if keys exist on disk
  *  - GET  /api/:exchange/keys             — returns boolean field flags (NEVER raw secrets)
- *  - POST /api/:exchange/keys             — validates schemas, writes keys to disk
  *  - PUT  /api/:exchange/keys             — validates schemas, writes keys to disk
  *  - POST /api/:exchange/test-connection  — tests connection using adapter
  *  - DELETE /api/:exchange/keys           — removes keys file
@@ -96,39 +94,6 @@ describe('API key routes', () => {
     if (tempKeysDir && realFs.rmSync) {
       realFs.rmSync(tempKeysDir, { recursive: true, force: true });
     }
-  });
-
-  describe('GET /api/:exchange/keys/status', () => {
-    it('returns configured: true when keys file exists', async () => {
-      const app = createFakeApp();
-      const writeJSON = (filePath, data) => fs.writeFileSync(filePath, JSON.stringify(data));
-      registerKeysRoutes(app, { writeJSON });
-
-      // Write keys file
-      const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
-      writeJSON(keysFilePath, { name: 'mykey', privateKey: 'secret' });
-
-      const res = await invoke(app, 'GET /api/:exchange/keys/status', {
-        params: { exchange: 'coinbase' },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.body.configured, true);
-      assert.equal(res.body.exchange, 'coinbase');
-    });
-
-    it('returns configured: false when keys file does not exist', async () => {
-      const app = createFakeApp();
-      registerKeysRoutes(app, { writeJSON: () => {} });
-
-      const res = await invoke(app, 'GET /api/:exchange/keys/status', {
-        params: { exchange: 'gemini' },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.body.configured, false);
-      assert.equal(res.body.exchange, 'gemini');
-    });
   });
 
   describe('GET /api/:exchange/keys', () => {
@@ -280,13 +245,13 @@ describe('API key routes', () => {
     });
   });
 
-  describe('POST /api/:exchange/keys', () => {
+  describe('PUT /api/:exchange/keys', () => {
     it('rejects Coinbase keys when name is missing (400)', async () => {
       const app = createFakeApp();
       const writeJSON = () => { throw new Error('should not write'); };
       registerKeysRoutes(app, { writeJSON });
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: { privateKey: 'secret' }, // name is missing
       });
@@ -300,7 +265,7 @@ describe('API key routes', () => {
       const writeJSON = () => { throw new Error('should not write'); };
       registerKeysRoutes(app, { writeJSON });
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: { name: 'my-key' }, // privateKey is missing
       });
@@ -314,7 +279,7 @@ describe('API key routes', () => {
       const writeJSON = () => { throw new Error('should not write'); };
       registerKeysRoutes(app, { writeJSON });
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: { apiKey: 'regular-key', apiSecret: 'regular-secret' },
       });
@@ -338,14 +303,12 @@ describe('API key routes', () => {
         { name: 'working-account', privateKey: 'A'.repeat(88) },
         { name: 'working-account', privateKey: 'x'.repeat(50 * 400) },
       ];
-      for (const method of ['POST', 'PUT']) {
-        for (const body of invalidBodies) {
-          const res = await invoke(app, `${method} /api/:exchange/keys`, {
-            params: { exchange: 'coinbase' }, body,
-          });
-          assert.equal(res.statusCode, 400);
-          assert.deepEqual(fs.readFileSync(keysFilePath), existing);
-        }
+      for (const body of invalidBodies) {
+        const res = await invoke(app, 'PUT /api/:exchange/keys', {
+          params: { exchange: 'coinbase' }, body,
+        });
+        assert.equal(res.statusCode, 400);
+        assert.deepEqual(fs.readFileSync(keysFilePath), existing);
       }
     });
 
@@ -355,7 +318,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
       mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => true }));
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'gemini' },
         body: { apiKey: '  gemini-key-123  ', apiSecret: '  gemini-secret-456  ' },
       });
@@ -371,7 +334,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON: () => {} });
       mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => false }));
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'gemini' },
         body: { apiKey: 'gemini-key-123', apiSecret: 'gemini-secret-456' },
       });
@@ -385,7 +348,7 @@ describe('API key routes', () => {
       const writeJSON = () => { throw new Error('should not write'); };
       registerKeysRoutes(app, { writeJSON });
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'crypto.com' },
         body: { apiSecret: 'secret' }, // apiKey is missing
       });
@@ -399,7 +362,7 @@ describe('API key routes', () => {
       const writeJSON = () => { throw new Error('should not write'); };
       registerKeysRoutes(app, { writeJSON });
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'gemini' },
         body: { apiKey: 'key' }, // apiSecret is missing
       });
@@ -414,7 +377,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
       mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => true }));
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: { name: 'my-key-name', privateKey: PEM_PRIVATE_KEY },
       });
@@ -438,7 +401,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
       mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => true }));
 
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'crypto.com' },
         body: { apiKey: 'my-api-key-long', apiSecret: 'my-api-secret-long' },
       });
@@ -460,7 +423,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
 
       const before = new Date();
-      const res = await invoke(app, 'POST /api/:exchange/keys', {
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'gemini' },
         body: { apiKey: 'long-test-key', apiSecret: 'long-test-secret' },
       });
@@ -473,26 +436,6 @@ describe('API key routes', () => {
       const createdAt = new Date(written.createdAt);
       assert.ok(createdAt >= before && createdAt <= after, 'createdAt must be current time');
     });
-  });
-
-  describe('PUT /api/:exchange/keys', () => {
-    it('works identically to POST for valid keys', async () => {
-      const app = createFakeApp();
-      const writeJSON = (filePath, data) => fs.writeFileSync(filePath, JSON.stringify(data));
-      registerKeysRoutes(app, { writeJSON });
-
-      const res = await invoke(app, 'PUT /api/:exchange/keys', {
-        params: { exchange: 'coinbase' },
-        body: { name: 'updated-key-name', privateKey: PEM_PRIVATE_KEY },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.body.success, true);
-
-      const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
-      const written = JSON.parse(fs.readFileSync(keysFilePath, 'utf8'));
-      assert.equal(written.name, 'updated-key-name');
-    });
 
     it('rejects non-PEM Coinbase secrets with ECDSA guidance without writing keys', async () => {
       const app = createFakeApp();
@@ -501,31 +444,15 @@ describe('API key routes', () => {
       const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
       const expectedError = "This private key isn't an ECDSA key in PEM format. In the Coinbase Developer Platform, create a new API key with the signature algorithm set to ECDSA (under Advanced settings), then paste the private key that starts with -----BEGIN EC PRIVATE KEY-----.";
 
-      for (const method of ['POST', 'PUT']) {
-        const res = await invoke(app, `${method} /api/:exchange/keys`, {
-          params: { exchange: 'coinbase' },
-          body: { name: '12345678-1234-1234-1234-123456789012', privateKey: 'A'.repeat(88) },
-        });
-        assert.equal(res.statusCode, 400);
-        assert.equal(res.body.success, false);
-        assert.equal(res.body.error, expectedError);
-        assert.equal(writes, 0);
-        assert.equal(fs.existsSync(keysFilePath), false);
-      }
-    });
-
-    it('rejects invalid payload on PUT (same validation as POST)', async () => {
-      const app = createFakeApp();
-      const writeJSON = () => { throw new Error('should not write'); };
-      registerKeysRoutes(app, { writeJSON });
-
       const res = await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
-        body: { name: 'key-only' }, // missing privateKey
+        body: { name: '12345678-1234-1234-1234-123456789012', privateKey: 'A'.repeat(88) },
       });
-
       assert.equal(res.statusCode, 400);
-      assert.match(res.body.error, /name and privateKey are required/i);
+      assert.equal(res.body.success, false);
+      assert.equal(res.body.error, expectedError);
+      assert.equal(writes, 0);
+      assert.equal(fs.existsSync(keysFilePath), false);
     });
   });
 
@@ -666,7 +593,7 @@ describe('API key routes', () => {
       }));
 
       // First, create keys
-      await invoke(app, 'POST /api/:exchange/keys', {
+      await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: { name: 'valid-key-name', privateKey: PEM_PRIVATE_KEY },
       });
@@ -712,7 +639,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
 
       // Create keys
-      await invoke(app, 'POST /api/:exchange/keys', {
+      await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'crypto.com' },
         body: { apiKey: 'long-test-key', apiSecret: 'long-test-secret' },
       });
@@ -723,7 +650,7 @@ describe('API key routes', () => {
       });
 
       // Verify status reflects deletion
-      const statusRes = await invoke(app, 'GET /api/:exchange/keys/status', {
+      const statusRes = await invoke(app, 'GET /api/:exchange/keys', {
         params: { exchange: 'crypto.com' },
       });
 
@@ -793,7 +720,7 @@ describe('API key routes', () => {
       registerKeysRoutes(app, { writeJSON });
 
       // Save keys with sensitive values
-      await invoke(app, 'POST /api/:exchange/keys', {
+      await invoke(app, 'PUT /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
         body: {
           name: 'prod-account-secret-name',
@@ -830,7 +757,7 @@ describe('API key routes', () => {
       ];
 
       for (const { exchange, body } of exchanges) {
-        const res = await invoke(app, 'POST /api/:exchange/keys', {
+        const res = await invoke(app, 'PUT /api/:exchange/keys', {
           params: { exchange },
           body,
         });
