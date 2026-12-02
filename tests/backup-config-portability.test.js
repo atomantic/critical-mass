@@ -16,6 +16,9 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { createBackup, restoreBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup-service');
+const { mergeConfig, GLOBAL_DEFAULTS } = require('../src/config-schema');
+const { createUpDownSettings } = require('../src/config-settings/updown');
+const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
 const {
   buildConfigSnapshot,
   CONFIG_SNAPSHOT_VERSION,
@@ -27,7 +30,6 @@ const {
 const {
   normalizeToMultiExchange,
   normalizeExchangeBlock,
-  deepMerge,
   REGIME_DEFAULTS,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   GLOBAL_SECRET_KEYS,
@@ -89,7 +91,7 @@ const makeInstall = (name, baseConfig, userOverride = {}) => {
 };
 
 /** Effective (base + override) configuration of an install, read from disk. */
-const effectiveConfig = ({ dataDir, baseConfigFile }) => normalizeToMultiExchange(deepMerge(
+const effectiveConfig = ({ dataDir, baseConfigFile }) => normalizeToMultiExchange(mergeConfig(
   JSON.parse(fs.readFileSync(baseConfigFile, 'utf8')),
   JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')),
 ));
@@ -450,6 +452,120 @@ describe('backup config portability — global settings (#2181)', () => {
     const { updown, arbitrage } = effectiveConfig(dest).global;
     assert.deepEqual({ updown, arbitrage }, settings);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'updown-state.json'), 'utf8')), state);
+  });
+
+  it('restores the default Coinbase source with its state over a configured Crypto.com source', async () => {
+    const source = makeInstall('source', SOURCE_BASE);
+    assert.equal(buildConfigSnapshot(effectiveConfig(source)).global.updown, undefined);
+    const state = { priceSource: 'coinbase' };
+    writeJson(path.join(source.dataDir, 'updown-state.json'), state);
+    const created = await createBackup({ paths: source.paths });
+    assert.equal(created.success, true, created.error);
+
+    for (const inBase of [false, true]) {
+      const dest = makeInstall(
+        `dest-${inBase}`,
+        inBase ? { ...SOURCE_BASE, global: { ...SOURCE_BASE.global, updown: settings.updown } } : SOURCE_BASE,
+        inBase ? {} : { global: { updown: settings.updown } },
+      );
+      const { getUpDownConfig } = createUpDownSettings({ loadConfig: () => effectiveConfig(dest), mutateConfig: assert.fail });
+      assert.equal(getUpDownConfig().priceSource, 'cryptocom');
+      transferArchive(source, dest, created.filename);
+
+      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      assert.equal(restored.success, true, restored.error);
+      assert.equal(getUpDownConfig().priceSource, 'coinbase');
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'updown-state.json'), 'utf8')), state);
+    }
+  });
+
+  it('replaces portable sections across base and override without keeping destination-only nested settings', async (t) => {
+    const archivedGlobal = {
+      arbitrage: { enabled: true, venues: { coinbase: { takerFeeBps: 25 } } },
+      aggressivenessPresets: { aggressive: { entryOffsetBps: 14 } },
+      backup: { maxBackups: 3 },
+    };
+    const source = makeInstall('source', SOURCE_BASE, { global: archivedGlobal });
+    const created = await createBackup({ paths: source.paths });
+    assert.equal(created.success, true, created.error);
+
+    const dest = makeInstall('dest', {
+      ...SOURCE_BASE,
+      global: {
+        ...SOURCE_BASE.global,
+        arbitrage: { enabled: false, venues: { kraken: { enabled: false } } },
+        aggressivenessPresets: { aggressive: { kFactor: 0.4 } },
+        backup: { maxBackups: 3, includePriceCache: true },
+      },
+    }, { global: {
+      arbitrage: { venues: { gemini: { takerFeeBps: 60 } } },
+      aggressivenessPresets: { aggressive: { trendScale: 0.8 } },
+      backup: { enabled: false },
+    } });
+    transferArchive(source, dest, created.filename);
+    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    assert.equal(restored.success, true, restored.error);
+    const expectedGlobal = { ...SOURCE_BASE.global, ...archivedGlobal };
+    assert.deepEqual(effectiveConfig(dest).global, expectedGlobal);
+
+    // Read from and write to the restored fixture through the regular config
+    // facade. Redirect only reads of the checkout's base to the fixture file.
+    const paths = require('../src/paths');
+    const config = require('../src/config-utils');
+    const dataDir = paths.DATA_DIR;
+    const baseFile = config.resolveBaseConfigFile();
+    const read = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (file, ...args) => read(file === baseFile ? dest.baseConfigFile : file, ...args));
+    paths.DATA_DIR = dest.dataDir;
+    t.after(() => {
+      paths.DATA_DIR = dataDir;
+      config.invalidateConfigCache();
+    });
+    assert.deepEqual(config.loadConfig().global, expectedGlobal);
+    config.updateGlobalConfig({ schedulerInterval: 42000 });
+    assert.deepEqual(config.loadConfig().global, { ...expectedGlobal, schedulerInterval: 42000 });
+
+    // Startup base reconciliation must also respect the replacement when a
+    // previously masked nested value is removed from the base.
+    const { reconcileBaseConfig } = require('../src/config-base-drift');
+    const nextBase = JSON.parse(fs.readFileSync(dest.baseConfigFile, 'utf8'));
+    delete nextBase.global.arbitrage.venues;
+    writeJson(dest.baseConfigFile, nextBase);
+    const { pins } = reconcileBaseConfig({ ...dest.paths, logger: console });
+    assert.deepEqual(pins, []);
+    assert.deepEqual(effectiveConfig(dest).global, { ...expectedGlobal, schedulerInterval: 42000 });
+  });
+
+  it('clears enabled features when the archive used defaults and pins defaults over the destination base', async () => {
+    const sourceBase = { exchanges: SOURCE_BASE.exchanges };
+    const source = makeInstall('source', sourceBase);
+    assert.deepEqual(buildConfigSnapshot(effectiveConfig(source)).global, {});
+    const created = await createBackup({ paths: source.paths });
+    assert.equal(created.success, true, created.error);
+    const enabled = { simpleDcaEnabled: true, arbitrage: { enabled: true } };
+
+    const overrideDest = makeInstall('override-dest', sourceBase, { global: enabled });
+    const baseDest = makeInstall('base-dest', {
+      ...sourceBase,
+      global: {
+        ...enabled,
+        schedulerInterval: 50000,
+        backup: { enabled: false, maxBackups: 50 },
+        aggressivenessPresets: { aggressive: { kFactor: 0.4 } },
+      },
+    });
+    for (const dest of [overrideDest, baseDest]) {
+      transferArchive(source, dest, created.filename);
+      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      assert.equal(restored.success, true, restored.error);
+      const global = effectiveConfig(dest).global;
+      const { getArbitrageConfig } = createArbitrageSettings({ loadConfig: () => ({ global }), mutateConfig: assert.fail });
+      assert.equal(global.simpleDcaEnabled ?? GLOBAL_DEFAULTS.simpleDcaEnabled, false);
+      assert.equal(getArbitrageConfig().enabled, false);
+    }
+    const override = JSON.parse(fs.readFileSync(path.join(overrideDest.dataDir, 'config.json'), 'utf8'));
+    assert.deepEqual(override.global ?? {}, {});
+    assert.deepEqual(effectiveConfig(baseDest).global, { ...GLOBAL_DEFAULTS, arbitrage: ARBITRAGE_DEFAULTS });
   });
 
   it('restores a version-1 revision-127 archive and preserves settings that it omitted', async () => {
