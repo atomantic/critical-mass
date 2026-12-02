@@ -6,13 +6,14 @@ const path = require('node:path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 
 const MINUTE_MS = 60_000;
+const DAY_MS = 1440 * MINUTE_MS;
 /** Fetched timeframe -> [bucket ms, bars seeded, Crypto.com name]: 1m 3h, 5m 15h, 15m 45h, 1h 220h, 1d 365d. */
 const CRYPTOCOM_SEED_TIMEFRAMES = /** @type {const} */ ({
   '1m': [MINUTE_MS, 180, '1m'],
   '5m': [5 * MINUTE_MS, 180, '5m'],
   '15m': [15 * MINUTE_MS, 180, '15m'],
   '1h': [60 * MINUTE_MS, 220, '1h'],
-  '1d': [1440 * MINUTE_MS, 365, '1D'],
+  '1d': [DAY_MS, 365, '1D'],
 });
 const MIN_INDEX_VALUES = 30;
 /** Values and trades can arrive a moment after their second. */
@@ -62,13 +63,11 @@ const fetchBtcUsd = async (tf, { count, endTs = Date.now() }) => {
 };
 
 /**
- * Recorded index minutes with at least 30 samples from `from` on, oldest first (see
- * src/btc-feed/index-history.js). A missing directory is no history.
+ * Recorded index files from the UTC day containing `from` on. A missing directory is no history.
  * @param {string} dir
  * @param {number} from
- * @returns {Promise<RecordedMinute[]>}
  */
-const readRecordedIndexMinutes = async (dir, from) => {
+const listRecordedIndexFiles = async (dir, from) => {
   let names;
   try {
     names = await fs.readdir(dir);
@@ -76,16 +75,37 @@ const readRecordedIndexMinutes = async (dir, from) => {
     if (err.code === 'ENOENT') return [];
     throw err;
   }
-  const first = `index-${new Date(Math.floor(from / 86_400_000) * 86_400_000).toISOString().slice(0, 10)}.jsonl`;
+  const first = `index-${new Date(Math.floor(from / DAY_MS) * DAY_MS).toISOString().slice(0, 10)}.jsonl`;
+  return names.filter((n) => /^index-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n >= first);
+};
+
+/**
+ * Recorded index minutes with at least 30 samples. The last valid row for a minute wins.
+ * @param {string} file
+ * @param {number} from
+ * @param {Map<number, RecordedMinute>} [byTime]
+ */
+const readRecordedIndexFile = async (file, from, byTime = new Map()) => {
+  for (const line of (await fs.readFile(file, 'utf8')).split('\n')) {
+    try {
+      const m = JSON.parse(line);
+      if (m.t >= from && m.samples >= MIN_INDEX_VALUES && [m.t, m.open, m.high, m.low, m.close].every(Number.isFinite)) byTime.set(m.t, m);
+    } catch { /* blank or torn line */ }
+  }
+  return byTime;
+};
+
+/**
+ * Recorded index minutes with at least 30 samples from `from` on, oldest first.
+ * @param {string} dir
+ * @param {number} from
+ * @returns {Promise<RecordedMinute[]>}
+ */
+const readRecordedIndexMinutes = async (dir, from) => {
   /** @type {Map<number, RecordedMinute>} */
   const byTime = new Map();
-  for (const name of names.filter((n) => /^index-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n >= first)) {
-    for (const line of (await fs.readFile(path.join(dir, name), 'utf8')).split('\n')) {
-      try {
-        const m = JSON.parse(line);
-        if (m.t >= from && m.samples >= MIN_INDEX_VALUES && [m.t, m.open, m.high, m.low, m.close].every(Number.isFinite)) byTime.set(m.t, m);
-      } catch { /* blank or torn line */ }
-    }
+  for (const name of await listRecordedIndexFiles(dir, from)) {
+    await readRecordedIndexFile(path.join(dir, name), from, byTime);
   }
   return [...byTime.values()].sort((a, b) => a.t - b.t);
 };
@@ -115,5 +135,5 @@ const accumulateIndexSample = (liveMap, value, timestamp, minTimestamp) => {
 module.exports = {
   MINUTE_MS, CRYPTOCOM_SEED_TIMEFRAMES, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
-  readRecordedIndexMinutes, accumulateIndexSample,
+  listRecordedIndexFiles, readRecordedIndexFile, readRecordedIndexMinutes, accumulateIndexSample,
 };
