@@ -49,7 +49,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @property {() => () => boolean} captureEntryAdmission
  * @property {() => object} getState
  * @property {() => object} getStatus
- * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['bookMergeTpCancelExecution']} bookMergeTpCancelExecution
+ * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder

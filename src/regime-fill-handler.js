@@ -37,19 +37,33 @@ const cancelPartialFillOrder = async (deps, orderId) => {
 };
 
 /**
+ * @typedef {object} FillHandlerDeps
+ * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {typeof import('./fill-ledger').FillValidationError} FillValidationError
+ * @property {(orderId: string) => boolean} isBodyTpSellOrder
+ * @property {<T>(label: string, run: () => Promise<T>) => Promise<T>} fencedWrite
+ * @property {ReturnType<typeof import('./regime-buy-booking').createBuyBooking>['handleBuyOrderFill']} handleBuyOrderFill
+ * @property {ReturnType<typeof import('./regime-sell-fill').createSellFillBooking>['handleSellOrderFill']} handleSellOrderFill
+ * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
+ */
+
+/**
  * Gather and persist exchange evidence, then dispatch it to buy or sell
  * booking. All normal callers share the engine's backup fence and fill gate.
  * Nested sell booking during a TP cancel keeps the outer fill's admission.
  * Fill validation uses the constructor from the ledger's module instance.
- * @param {Object} deps
+ * @param {FillHandlerDeps} deps
  */
 const createFillHandler = ({
-  exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks,
-  fillLedger, FillValidationError,
-  getAdapter, getOrderExecutor, isBodyTpSellOrder, fencedWrite, saveLiveState,
+  core: {
+    exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks, fillLedger,
+    getAdapter, getOrderExecutor, saveLiveState,
+    orphanGate = { blocks: () => false },
+  },
+  FillValidationError,
+  isBodyTpSellOrder, fencedWrite,
   handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot, completedMergeTpOrders,
-  // The orphan gate (src/orphan-gate.js): a candidate body's TP is never frozen.
-  orphanGate = { blocks: () => false },
 }) => {
   /** orderId -> filled size last deferred, so the deferral logs once per advance */
   const gatedPartialLogged = new Map();
@@ -422,6 +436,7 @@ const createFillHandler = ({
    * instead of skipping it as "already processed" until the 5-min TTL. Applies
    * to ALL callers (WS, reconcile, polling) — the polling callback also clears
    * its own outer recentlyProcessedFills key (issue #99 follow-up).
+   * @type {import('./regime-engine-context').HandleOrderFill}
    */
   const handleOrderFill = (fillData) => fencedWrite(`engine-booking:${fundLabel}`, async () => {
     const dedupRef = { set: null, key: null };
@@ -531,14 +546,14 @@ const createFillHandler = ({
    * body's current TP (see bookTpCancelExecution), when the exchange's
    * CANCELLED status does not report MORE than it — a status that omits the
    * size, or reports a smaller one, must not override what we already knew.
-   * @param {Object} body
-   * @param {Object|null} status - Exchange order status for body.tpOrderId
-   * @returns {Object|null}
+   * @param {import('./types').CelestialBody} body
+   * @param {{filledSize?: number|string}|null} status - Exchange order status for body.tpOrderId
+   * @returns {import('./types').CelestialBody['pendingTpCancelExecution']|null}
    */
   const knownTpCancelExecution = (body, status) => {
     const known = body.pendingTpCancelExecution;
     if (!known || !body.tpOrderId || known.orderId !== body.tpOrderId) return null;
-    return (parseFloat(status?.filledSize) || 0) > known.filledSize ? null : known;
+    return (parseFloat(String(status?.filledSize)) || 0) > known.filledSize ? null : known;
   };
 
   const cancelExecutionMarker = (orderId, execution) => ({
@@ -561,7 +576,7 @@ const createFillHandler = ({
    * the TP and re-place against the unreduced body, losing the sale.
    * @param {Object} body
    * @param {string} orderId - The cancelled TP
-   * @param {{filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}} execution
+   * @param {import('./regime-engine-context').TpCancelExecution} execution
    * @param {string} context - Log label
    * @param {{nested?: boolean, merge?: boolean}} [opts] - `nested: true` when the caller is
    *   itself running inside handleOrderFillImpl or a roll-up merge
@@ -633,6 +648,7 @@ const createFillHandler = ({
 
   // Preserve the executed order across all asynchronous exchange lookups and
   // process restarts. The snapshot sell handler clears it at booking commit.
+  /** @type {import('./regime-engine-context').BookMergeTpCancelExecution} */
   const bookMergeTpCancelExecution = (body, snapshot, execution, context) => {
     completeMergeSnapshot(snapshot);
     body.pendingTpCancelExecution = cancelExecutionMarker(snapshot.tpOrderId, execution);

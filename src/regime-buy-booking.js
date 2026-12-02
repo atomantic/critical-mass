@@ -11,17 +11,29 @@ const {
 } = require('./regime-pure-helpers');
 
 /**
+ * @typedef {object} BuyBookingDeps
+ * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedBuyFills
+ * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
+ * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
+ */
+
+/**
  * Book a batch of order executions into a new or existing body. The fill
  * handler serializes calls for the same buy order and owns dedup retry cleanup.
- * @param {Object} deps
+ * @param {BuyBookingDeps} deps
  */
 const createBuyBooking = ({
-  exchange, baseCurrency, config, logger, positionState, positionSizer, fillLedger,
-  recentlyProcessedBuyFills, pendingMergeTpOrders, completeMergeSnapshot,
-  getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
-  bookMergeTpCancelExecution, cancelBodyTpForReplace, placeBodyTp, placeBodyTpWithRetry, calculateDynamicTpPercent,
-  // The orphan gate (src/orphan-gate.js): a candidate body is never a merge target.
-  orphanGate = { blocks: () => false },
+  core: {
+    exchange, baseCurrency, config, logger, positionState, positionSizer, fillLedger,
+    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    saveLiveState, cancelBodyTpForReplace, placeBodyTp,
+    orphanGate = { blocks: () => false },
+  },
+  recentlyProcessedBuyFills, completeMergeSnapshot,
+  bookMergeTpCancelExecution, placeBodyTpWithRetry, calculateDynamicTpPercent,
 }) => {
   /**
    * Drop a terminal order from the persisted pending-entry / ladder lists.

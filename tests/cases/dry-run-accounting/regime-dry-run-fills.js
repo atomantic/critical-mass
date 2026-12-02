@@ -19,13 +19,16 @@ const makeHarness = () => {
     getOptimalTpAnalytics: () => null,
   };
   const handlers = createDryRunFillHandlers({
-    exchange: 'test', pair: 'X-USD', baseCurrency: 'X', config, celestialHierarchy,
+    core: {
+      exchange: 'test', pair: 'X-USD', baseCurrency: 'X', config,
+      logger: { info() {}, warn() {} },
+      getOrderExecutor: () => orderExecutor,
+      getPriceIncrement: () => 0.01,
+      placeBodyTp: async (body) => { calls.push(['placeTp', body.id]); body.tpOrderId = `tp-${body.id}`; },
+    },
+    celestialHierarchy,
     tradeEvents: { emitTradeEvent: (...a) => events.push(a) },
-    logger: { info() {}, warn() {} },
     getPositionState: () => positionState,
-    getOrderExecutor: () => orderExecutor,
-    getPriceIncrement: () => 0.01,
-    placeBodyTp: async (body) => { calls.push(['placeTp', body.id]); body.tpOrderId = `tp-${body.id}`; },
     resetCycle: async () => { calls.push(['reset']); positionState.cycleBuys = 0; },
     recordCycleForOptimizer: () => calls.push(['optimizer']),
     recordCycleForSizeOptimizer: async () => { calls.push(['sizeOptimizer']); },

@@ -4,6 +4,46 @@
 /** @typedef {ReturnType<typeof import('./regime-pure-helpers').snapshotBody>} MergeSnapshot */
 
 /**
+ * @typedef {object} RegimeFillData
+ * @property {string} orderId
+ * @property {string} side
+ * @property {string} status
+ * @property {number|string} [filledSize]
+ * @property {number|string} [filledValue]
+ * @property {number|string} [averageFilledPrice]
+ * @property {number|string} [totalFees]
+ * @property {number} [completionPercentage]
+ * @property {boolean} [isPartialFill]
+ * @property {number} [placedAt]
+ * @property {string} [source]
+ */
+
+/** @typedef {(fill: RegimeFillData) => Promise<boolean|void>} HandleOrderFill */
+
+/**
+ * @typedef {{filledSize?: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}} TpCancelExecution
+ */
+
+/**
+ * @callback BookTpCancelExecution
+ * @param {CelestialBody} body
+ * @param {string} orderId
+ * @param {TpCancelExecution} execution
+ * @param {string} context
+ * @param {{nested?: boolean, merge?: boolean}} [opts]
+ * @returns {Promise<'booked' | 'booking_failed'>}
+ */
+
+/**
+ * @callback BookMergeTpCancelExecution
+ * @param {CelestialBody} body
+ * @param {MergeSnapshot} snapshot
+ * @param {TpCancelExecution} execution
+ * @param {string} context
+ * @returns {Promise<'booked' | 'booking_failed'>}
+ */
+
+/**
  * Collaborators shared across the regime engine's satellites. Accessors read
  * the current instance so startup and test swaps are visible to every caller.
  * @typedef {object} RegimeEngineCore

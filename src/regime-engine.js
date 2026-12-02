@@ -965,13 +965,12 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     refreshRealizedFromCyclePairs, syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
     saveLiveState, saveLiveStateGuarded, reloadStateFromDisk, loadLiveState, flushDeferredSave,
   } = createEngineStatePersistence({
-    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger,
-    positionState, replacePositionState, createInitialPositionState,
-    fillLedger, tpOptimizer, sizeOptimizer, regimeDetector, healthMonitor, engineLocks,
+    core,
+    replacePositionState, createInitialPositionState,
+    tpOptimizer, sizeOptimizer, regimeDetector, healthMonitor,
     getMacroRegime: () => macroRegime,
     tpPlacementInFlight,
     isExtendInFlight: () => isExtendInFlight(),
-    getOrderExecutor: () => orderExecutor,
     persistEpisodeState: () => persistEpisodeState(),
     restoreEpisodeState: (saved) => restoreEpisodeState(saved),
   });
@@ -1483,34 +1482,24 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   };
 
   const { recoverUnbookedOwnedEntryTranches, sealLegacyClosure } = createEntryTrancheRecovery({
-    exchange, productId, baseCurrency, config, logger, positionState,
-    fillLedger, closedTrades, getAdapter: () => adapter, lookupOrNull, saveLiveState,
+    core, closedTrades,
   });
 
   // The booking paths call back into fill dispatch for execution discovered
   // during a TP cancel. Late calls also read the active placement functions.
   const { handleBuyOrderFill, retireTrackedEntry } = createBuyBooking({
-    exchange, baseCurrency, config, logger, positionState, positionSizer, fillLedger,
-    recentlyProcessedBuyFills, pendingMergeTpOrders, completeMergeSnapshot,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
-    getPriceIncrement: () => priceIncrement,
-    lookupOrNull, saveLiveState,
+    core,
+    recentlyProcessedBuyFills, completeMergeSnapshot,
     bookMergeTpCancelExecution: (body, snapshot, execution, context) =>
       bookMergeTpCancelExecution(body, snapshot, execution, context),
-    cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
-    orphanGate,
-    placeBodyTp: (body) => placeBodyTp(body),
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
     calculateDynamicTpPercent: () => calculateDynamicTpPercent(),
   });
   const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
     createFillHandler({
-      exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks,
-      fillLedger, FillValidationError,
-      getAdapter: () => adapter,
-      getOrderExecutor: () => orderExecutor,
-      isBodyTpSellOrder, fencedWrite, saveLiveState, handleBuyOrderFill, orphanGate, completeMergeSnapshot, completedMergeTpOrders,
+      core,
+      FillValidationError,
+      isBodyTpSellOrder, fencedWrite, handleBuyOrderFill, completeMergeSnapshot, completedMergeTpOrders,
       handleSellOrderFill: (fillData, dedupRef, keepEntryTracked, evidence) =>
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
@@ -2083,16 +2072,12 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
     planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
   } = createTpPlacement({
-    exchange, baseCurrency, isDryRun, config, logger,
-    positionState, fillLedger, regimeDetector, positionSizer,
+    core,
+    regimeDetector,
     getMacroRegime: () => macroRegime,
-    tpPlacementInFlight, dustWaitLoggedQty, orphanGate,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
+    tpPlacementInFlight, dustWaitLoggedQty,
     getMarketState: () => marketState,
-    getPriceIncrement: () => priceIncrement,
     getProductDetails: () => productDetails,
-    lookupOrNull,
     handleOrderFill,
     saveLiveStateGuarded,
   });
@@ -2378,11 +2363,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // Set up dry-run callbacks now that all functions are defined
   if (isDryRun) {
     const { onBuyFill, onSellFill } = createDryRunFillHandlers({
-      exchange, pair, baseCurrency, config, celestialHierarchy, tradeEvents, logger,
+      core,
+      celestialHierarchy, tradeEvents,
       getPositionState: () => positionState,
-      getOrderExecutor: () => orderExecutor,
-      getPriceIncrement: () => priceIncrement,
-      placeBodyTp, resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
+      resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
       saveDryRunState, resaveAfterSizeOptimizerDryRun, updateRegimeConfig,
       roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
     });
@@ -2570,24 +2554,21 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // Sell settlement shares the engine's ledger, fill dedup and merge snapshots.
   // Read the active executor on demand so startup and test swaps stay visible.
   const { handleSellOrderFill } = createSellFillBooking({
-    exchange, pair, productId, baseCurrency, config, logger, callbacks,
-    positionState, fillLedger, closedTrades,
-    recentlyProcessedSellFills, pendingMergeTpOrders, completedMergeTpOrders, dustWaitLoggedQty,
-    getOrderExecutor: () => orderExecutor,
-    isBodyTpSellOrder, bookTpCancelExecution, placeBodyTp,
+    core,
+    callbacks,
+    closedTrades,
+    recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
+    isBodyTpSellOrder, bookTpCancelExecution,
     recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
-    resetCycle, saveLiveState, getState,
+    resetCycle, getState,
   });
 
   // Placement-intent reconciliation (adopt / clear / block). Callers hold the engine lock.
   const {
     reconcilePlacementIntent, recoverPlacementIntent, reconcilePendingPlacements, blockingPlacementIntents,
   } = createPlacementReconciler({
-    exchange, pair, productId, isDryRun, fillLedger, logger,
+    core,
     getPositionState: () => positionState,
-    getOrderExecutor: () => orderExecutor,
-    getAdapter: () => adapter,
-    saveLiveState: () => saveLiveState(),
   });
 
   // The reconcile loop (regime-reconcile): one pass and the steps it dispatches,
@@ -2599,20 +2580,16 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     catchUpTerminalEntry, reconcileEntryFills, sweepOrphanedSavedOrders,
     reconcileLegacyTp, reconcileBodyTps, reconcileRecoveredPosition, reconcileTick,
   } = createReconcileLoop({
-    exchange, productId, isDryRun, config, logger,
-    positionState, fillLedger, healthMonitor, positionSizer, engineLocks,
+    core,
+    healthMonitor,
     recentlyProcessedFills, incompleteFillRetries,
     getIsRunning: () => isRunning,
-    getAdapter: () => adapter,
-    getOrderExecutor: () => orderExecutor,
     getRecoveryModule: () => recoveryModule,
-    lookupOrNull, restoredEntryStaleMs, stampKnownFilledSize,
+    restoredEntryStaleMs, stampKnownFilledSize,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
-    cancelBodyTpForReplace, placeBodyTp, orphanGate,
     reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
     // Declared below; only called from a reconcile tick, after start().
     retryOrphanRectification: () => startupRecovery.retryOrphanRectification(),
-    saveLiveState,
   });
 
   // Built here, after every collaborator it captures is declared; startImpl
@@ -3112,7 +3089,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       placeBodyTp,
       recheckOrphanGate,
       refreshDrawdownGuard,
-      getOrderExecutor: () => orderExecutor,
+      getOrderExecutor: core.getOrderExecutor,
       resetCycle: () => resetCycle(),
       // A reset that timed out on the ladder lock and proceeded unserialised.
       resetCycleUnserialised: (opts = {}) => resetCycleLocked(null, opts.resetKind || 'close'),

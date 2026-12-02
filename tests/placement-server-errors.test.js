@@ -213,20 +213,23 @@ for (const c of cases) {
           const position = {};
           const handedOff = [];
           const reconciler = createPlacementReconciler({
-            exchange: c.name, pair: product, productId: product, isDryRun: false,
-            getAdapter: () => adapter, getPositionState: () => position,
-            getOrderExecutor: () => ({ capabilities: { liveReconciliation: true },
-              adoptPlacement: (found) => {
+            getPositionState: () => position,
+            core: {
+              exchange: c.name, pair: product, productId: product, isDryRun: false,
+              getAdapter: () => adapter,
+              getOrderExecutor: () => ({ capabilities: { liveReconciliation: true },
+                adoptPlacement: (found) => {
+                  assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
+                  handedOff.push(found.orderId);
+                  return { success: true };
+                } }),
+              saveLiveState: () => {
                 assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
-                handedOff.push(found.orderId);
-                return { success: true };
-              } }),
-            saveLiveState: () => {
-              assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
-              fs.writeFileSync(path.join(root, 'owner.json'), JSON.stringify(position));
+                fs.writeFileSync(path.join(root, 'owner.json'), JSON.stringify(position));
+              },
+              fillLedger: { persist: () => assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1) },
+              logger: { info() {}, warn() {}, error() {} },
             },
-            fillLedger: { persist: () => assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1) },
-            logger: { info() {}, warn() {}, error() {} },
           });
           assert.equal((await reconciler.recoverPlacementIntent(intent.id)).adoptedOrderId, 'accepted-order');
           assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'owner.json'))).pendingEntryOrders[0].orderId, 'accepted-order');
