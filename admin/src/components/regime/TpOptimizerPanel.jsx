@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -6,7 +7,7 @@ export default function TpOptimizerPanel({ tpOptimizer }) {
   return (
     <>
       {tpOptimizer.enabled && (
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-medium text-gray-400">TP Auto-Management</h3>
             <span className="px-1.5 py-0.5 bg-green-900/50 text-green-400 text-2xs rounded-sm">
@@ -78,7 +79,7 @@ export default function TpOptimizerPanel({ tpOptimizer }) {
               </div>
             )}
           </div>
-        </div>
+        </Card>
       )}
     </>
   )

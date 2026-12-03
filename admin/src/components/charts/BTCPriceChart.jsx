@@ -1,5 +1,6 @@
+import LoadingState from '../ui/LoadingState'
+import RetryBanner from '../ui/RetryBanner'
 import { formatBTCPrice } from '../../utils/format.mjs'
-import Button from '../ui/Button'
 import { memo, useMemo } from 'react'
 import { BarChart3 } from '../icons'
 import useCandleData from '../../hooks/useCandleData'
@@ -211,14 +212,11 @@ function BTCPriceChart({
       </div>
 
       {error && !isLoading ? (
-        <div role="alert" className="flex flex-col items-center justify-center gap-3 py-12">
-          <div className="text-red-400 text-sm">Failed to load price history: {error}</div>
-          <Button type="button" onClick={retry} variant="primary" size="compact">Retry</Button>
-        </div>
-      ) : isLoading || displayData.length < 2 ? (
-        <div className="text-gray-400 text-sm text-center py-12">
-          {isLoading ? 'Loading chart data...' : 'Waiting for price data...'}
-        </div>
+        <RetryBanner variant="page" className="py-12" message={<>Failed to load price history: {error}</>} onRetry={retry} size="compact" />
+      ) : isLoading ? (
+        <LoadingState message="Loading chart data..." className="text-sm text-center py-12" />
+      ) : displayData.length < 2 ? (
+        <div className="text-gray-400 text-sm text-center py-12">Waiting for price data...</div>
       ) : (
         <div className="space-y-0">
           {/* Main Price Chart */}

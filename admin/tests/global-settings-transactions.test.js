@@ -26,7 +26,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   for (const name of ['NotificationsConfig', 'BackupRestore']) {
-    const bundle = await rolldown({ input: path.join(import.meta.dirname, `../src/components/${name}.jsx`), external: id => !/\b(?:useDraftConfig|SaveBar|PageHeader)(?:\.jsx?)?$/.test(id), transform: { jsx: 'react' } })
+    const bundle = await rolldown({ input: path.join(import.meta.dirname, `../src/components/${name}.jsx`), external: id => !/\b(?:useDraftConfig|SaveBar|PageHeader|Card|LoadingState|RetryBanner)(?:\.jsx?)?$/.test(id), transform: { jsx: 'react' } })
     try { compiled.set(name, (await bundle.generate({ format: 'cjs' })).output[0].code) }
     finally { await bundle.close() }
   }
@@ -139,7 +139,7 @@ function createView(name) {
   }
 }
 function expandForm(tree) {
-  return React.isValidElement(tree) && ['SaveBar', 'PageHeader'].includes(tree.type.name) ? tree.type(tree.props) : expand(tree)
+  return React.isValidElement(tree) && ['SaveBar', 'PageHeader', 'Card', 'LoadingState', 'RetryBanner'].includes(tree.type.name) ? tree.type(tree.props) : expand(tree)
 }
 function elements(tree) { tree = expandForm(tree); return Array.isArray(tree) ? tree.flatMap(elements) : React.isValidElement(tree) ? [tree, ...elements(tree.props.children)] : [] }
 function text(tree) { tree = expandForm(tree); return Array.isArray(tree) ? tree.map(text).join('') : React.isValidElement(tree) ? text(tree.props.children) : typeof tree === 'string' ? tree : '' }

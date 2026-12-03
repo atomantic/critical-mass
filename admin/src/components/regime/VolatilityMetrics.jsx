@@ -1,10 +1,11 @@
+import Card from '../ui/Card'
 import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import React from 'react'
 
 export default function VolatilityMetrics({ market }) {
   return (
     <>
-      <div className="bg-gray-800 rounded-lg p-3">
+      <Card padding="p-3">
         <h3 className="text-xs font-medium text-gray-400 mb-2">Volatility</h3>
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <div className="flex justify-between">
@@ -36,7 +37,7 @@ export default function VolatilityMetrics({ market }) {
             </span>
           </div>
         </div>
-      </div>
+      </Card>
     </>
   )
 }

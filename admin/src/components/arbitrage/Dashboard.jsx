@@ -1,3 +1,4 @@
+import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -395,10 +396,7 @@ export default function ArbitrageDashboard() {
       {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
 
       {loadError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-sm text-red-400">
-          <span>{loadError}</span>
-          <Button onClick={refresh} variant="secondary" size="compact" touchTarget="always">Retry</Button>
-        </div>
+        <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={refresh} touchTarget="always" size="compact" />
       )}
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">

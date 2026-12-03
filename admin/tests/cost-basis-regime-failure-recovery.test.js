@@ -11,6 +11,8 @@ import { pathToFileURL } from 'node:url'
 
 const adminRequire = createRequire(import.meta.url)
 import React from 'react'
+import LoadingState from '../src/components/ui/LoadingState'
+import RetryBanner from '../src/components/ui/RetryBanner'
 let componentCode
 
 beforeAll(async () => {
@@ -106,6 +108,8 @@ function createView(props = {}) {
   const apiClient = apiClientStub(fetchImpl)
   const stubs = {
     react: React,
+    './ui/LoadingState': LoadingState,
+    './ui/RetryBanner': RetryBanner,
     './ui/Button': ({ children, ...props }) => React.createElement('button', props, children),
     '../hooks/useRealtimeRefresh': asHookModule(useRealtimeRefresh),
     '../hooks/useFundStatus': {

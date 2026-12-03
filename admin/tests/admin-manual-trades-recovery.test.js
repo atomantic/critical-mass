@@ -16,6 +16,8 @@ import { pathToFileURL } from 'node:url'
 
 const adminRequire = createRequire(import.meta.url)
 import React from 'react'
+import Card from '../src/components/ui/Card'
+import LoadingState from '../src/components/ui/LoadingState'
 let compiled
 
 beforeAll(async () => {
@@ -90,6 +92,8 @@ function createView(respond) {
   }
   const stubs = {
     react: hooks,
+    './ui/Card': Card,
+    './ui/LoadingState': LoadingState,
     './ui/Button': 'button',
     '../utils/apiClient': {
       apiGet: (url) => request('GET', url),

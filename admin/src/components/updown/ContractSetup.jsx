@@ -1,3 +1,4 @@
+import RetryBanner from '../ui/RetryBanner'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
@@ -413,10 +414,13 @@ export default function ContractSetup({ initialContract }) {
           </select>
         </div>
         {providersError ? (
-          <div role="alert" className="flex items-center justify-between gap-2 text-xs text-red-400 bg-red-900/20 rounded-sm px-2 py-1">
-            <span>{providersError}</span>
-            <Button type="button" onClick={loadProviders} variant="secondary" size="xs" className="shrink-0">Retry</Button>
-          </div>
+          <RetryBanner
+            variant="inline"
+            className="justify-between text-xs bg-red-900/20 rounded-sm px-2 py-1"
+            message={providersError}
+            onRetry={loadProviders}
+            size="xs"
+          />
         ) : providers?.length === 0 && (
           <div className="text-xs text-gray-400">
             No enabled API providers. Add one on the{' '}

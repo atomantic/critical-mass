@@ -1,3 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import { FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
@@ -324,16 +327,7 @@ function BackupRestore() {
     return (
       <div className="max-w-2xl">
         <PageHeader title="Backups" />
-        <div className="flex items-center justify-center h-32">
-          <div className="max-w-sm text-center">
-            <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
-              {error}
-            </div>
-            <Button className="font-medium" onClick={() => fetchData()} disabled={loading}>
-              {loading ? 'Retrying...' : 'Retry'}
-            </Button>
-          </div>
-        </div>
+        <RetryBanner variant="page" className="h-32" message={error} onRetry={() => fetchData()} retrying={loading} size="md" />
       </div>
     )
   }
@@ -343,7 +337,7 @@ function BackupRestore() {
       <div className="max-w-2xl">
         <PageHeader title="Backups" />
         <div className="flex items-center justify-center h-32">
-          <div className="text-gray-400">Loading...</div>
+          <LoadingState />
         </div>
       </div>
     )
@@ -387,7 +381,7 @@ function BackupRestore() {
         </RestoreDialog>
       )}
 
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
 
         {refreshError && (
@@ -478,10 +472,10 @@ function BackupRestore() {
 
         </fieldset>
         <SaveBar className="mt-6" dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveLabel="Save Settings" saveWhenClean />
-      </div>
+      </Card>
 
       {/* Manual Backup */}
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-lg font-semibold">Manual Backup</h3>
@@ -491,10 +485,10 @@ function BackupRestore() {
             {creating ? 'Creating...' : 'Create Backup Now'}
           </Button>
         </div>
-      </div>
+      </Card>
 
       {/* Hourly Fund-State Recovery */}
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <h3 className="text-lg font-semibold mb-1">Fund-State Recovery Points ({fundStateBackups.length})</h3>
         <p className="text-sm text-gray-400 mb-4">Small rolling snapshots protect fills and position state even when a fund directory is lost.</p>
         {fundStateBackups.length === 0 ? (
@@ -530,7 +524,7 @@ function BackupRestore() {
             ))}
           </div>
         )}
-      </div>
+      </Card>
 
       {/* Restore Confirmation (dialog so it is always in view, whatever the scroll position) */}
       {restoreTarget && (
@@ -545,7 +539,7 @@ function BackupRestore() {
           onClose={cancelRestore}
           onRestore={handleRestore}
         >
-          {compatibilityLoading && <p role="status">Checking archive compatibility…</p>}
+          {compatibilityLoading && <LoadingState as="p" message="Checking archive compatibility…" />}
           {compatibilityError && !compatibilityLoading && <p role="alert">Could not check archive compatibility: {compatibilityError}. Reopen this dialog to retry.</p>}
           {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
           {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
@@ -572,7 +566,7 @@ function BackupRestore() {
       )}
 
       {/* Backups List */}
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <h3 className="text-lg font-semibold mb-4">Backups ({backups.length})</h3>
         {backups.length === 0 ? (
           <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
@@ -610,7 +604,7 @@ function BackupRestore() {
             ))}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

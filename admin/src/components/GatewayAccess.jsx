@@ -1,3 +1,5 @@
+import LoadingState from './ui/LoadingState'
+import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import { useEffect, useState } from 'react'
@@ -78,16 +80,13 @@ export default function GatewayAccess() {
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold">Operator password</h2>
           {required === null
-            ? <span className="text-xs font-mono text-gray-400" role="status">Checking…</span>
+            ? <LoadingState as="span" message="Checking…" className="text-xs font-mono" />
             : <span className="text-xs font-mono text-green-400">Password set</span>}
         </div>
 
         {required === null ? (
           statusError ? (
-            <div className="space-y-2" role="alert">
-              <p className="text-sm text-red-300">Could not read gateway status — reload to retry.</p>
-              <Button type="button" onClick={refresh} variant="secondary" size="compact">Retry</Button>
-            </div>
+            <RetryBanner variant="inline" message="Could not read gateway status — reload to retry." onRetry={refresh} size="compact" />
           ) : null
         ) : (
         <>

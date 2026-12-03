@@ -1,3 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
 import React, { useState, lazy, Suspense } from 'react'
@@ -44,9 +47,7 @@ const EMPTY_FILLS = []
 
 function ChartPlaceholder({ height, label }) {
   return (
-    <div role="status" className="bg-gray-800 rounded-lg p-4 flex items-center justify-center text-xs text-gray-400" style={{ minHeight: height }}>
-      {label}
-    </div>
+    <LoadingState as={Card} message={label} className="flex items-center justify-center text-xs" style={{ minHeight: height }} />
   )
 }
 
@@ -81,7 +82,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       <>
         <StoppedBanner status={status} unreachable={unreachable} />
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading regime engine status...</div>
+          <LoadingState message="Loading regime engine status..." />
         </div>
       </>
     )
@@ -96,10 +97,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     <div className="space-y-6">
       {/* Error display */}
       {error && (
-        <div role="alert" className="p-3 bg-red-900/50 border border-red-700 rounded-sm text-red-200 text-sm">
-          {error}. {stale && 'Showing last good data (stale). '}
-          <Button type="button" onClick={retry} variant="link" size="inline" className="ml-2 underline">Retry</Button>
-        </div>
+        <RetryBanner
+          className=""
+          message={<>{error}. {stale && 'Showing last good data (stale). '}</>}
+          onRetry={retry}
+          size="inline"
+          buttonVariant="link"
+        />
       )}
 
       <StoppedBanner status={status} unreachable={unreachable} showStopped />
@@ -158,7 +162,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           <div className="space-y-4">
             {/* 3D Celestial Visualization */}
             {status?.celestial && (
-              <Suspense fallback={<div className="bg-gray-800 rounded-lg p-4 text-xs text-gray-400">Loading celestial system...</div>}>
+              <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
                 <CelestialVisualization
                   celestial={status.celestial}
                   pendingOrders={pendingOrdersList}
@@ -226,7 +230,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         {/* Orders Section - Stacked vertically */}
         <div className="space-y-4">
           {/* Open Orders */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
               <h3 className="text-sm font-medium text-gray-400">Open Orders</h3>
               <div className="flex flex-wrap items-center gap-2">
@@ -292,7 +296,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               setTpEditModal={setTpEditModal}
               setRollUpConfirm={setRollUpConfirm}
             />
-          </div>
+          </Card>
 
           {/* Unresolved placement intents — while any exist the fund refuses new placements */}
           <PlacementIntentsPanel placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />

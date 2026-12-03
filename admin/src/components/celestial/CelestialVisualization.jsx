@@ -1,3 +1,5 @@
+import Card from '../ui/Card'
+import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { memo, useMemo, useState, useRef, useEffect, Suspense } from 'react'
 import { Canvas } from '@react-three/fiber'
@@ -84,7 +86,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
   }, [canvasLabel])
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
+    <Card>
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-sm font-medium text-gray-400">Celestial System</h3>
         <div className="flex items-center gap-2 text-xs">
@@ -117,9 +119,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           </div>
         ) : everInView && (
           <Suspense fallback={
-            <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
-              Loading 3D scene...
-            </div>
+            <LoadingState message="Loading 3D scene..." className="absolute inset-0 flex items-center justify-center text-xs" />
           }>
             <Canvas
               dpr={[1, 1.5]}
@@ -160,7 +160,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           </div>
         )}
       </div>
-    </div>
+    </Card>
   )
 }
 

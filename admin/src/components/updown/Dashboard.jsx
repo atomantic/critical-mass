@@ -1,3 +1,6 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
+import Card from '../ui/Card'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
@@ -225,7 +228,7 @@ export default function UpDownDashboard() {
       <div className="space-y-4">
         {fillLiveRegion}
         <PageHeader title="UpDown BTC Perp Longs" />
-        <div className="flex items-center justify-center h-64 text-gray-400">Loading UpDown dashboard...</div>
+        <LoadingState message="Loading UpDown dashboard..." className="flex items-center justify-center h-64" />
       </div>
     )
   }
@@ -237,10 +240,13 @@ export default function UpDownDashboard() {
       <div className="bg-gray-800 rounded-lg p-8 text-center space-y-3">
         {fillLiveRegion}
         <PageHeader title="UpDown BTC Perp Longs" className="justify-center" />
-        <div role="alert" className="text-red-400">{statusError || 'Could not load UpDown status.'}</div>
-        <Button onClick={fetchStatus} variant="secondary" size="md" touchTarget="always">
-          Retry
-        </Button>
+        <RetryBanner
+          variant="page"
+          message={statusError || 'Could not load UpDown status.'}
+          onRetry={fetchStatus}
+          touchTarget="always"
+          size="md"
+        />
       </div>
     )
   }
@@ -249,16 +255,18 @@ export default function UpDownDashboard() {
     <div className="space-y-4">
       {fillLiveRegion}
       {statusError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-sm text-red-400">
-          <span>{statusError} Showing the last loaded status.</span>
-          <Button onClick={fetchStatus} variant="secondary" size="md" touchTarget="always" className="shrink-0">
-            Retry
-          </Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="justify-between"
+          message={<>{statusError} Showing the last loaded status.</>}
+          onRetry={fetchStatus}
+          touchTarget="always"
+          size="md"
+        />
       )}
 
       {/* Top Bar */}
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <PageHeader
             title="UpDown BTC Perp Longs"
@@ -339,7 +347,7 @@ export default function UpDownDashboard() {
             />
           </div>
         </div>
-      </div>
+      </Card>
 
       {confirmRestart && (
         <ConfirmDialog

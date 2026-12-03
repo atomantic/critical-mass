@@ -1,3 +1,4 @@
+import Card from './ui/Card'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState } from 'react'
@@ -33,7 +34,7 @@ function ActivityFeed({ exchange = null, maxEvents = 10, showWhenEmpty = true })
   }
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
+    <Card>
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <h3 className="text-lg font-semibold">Live Activity</h3>
@@ -88,7 +89,7 @@ function ActivityFeed({ exchange = null, maxEvents = 10, showWhenEmpty = true })
           })}
         </div>
       )}
-    </div>
+    </Card>
   )
 }
 

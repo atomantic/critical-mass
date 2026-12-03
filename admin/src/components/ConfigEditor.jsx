@@ -1,3 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import Card from './ui/Card'
+import LoadingState from './ui/LoadingState'
 import { formatUsd } from '../utils/format.mjs'
 import { FormInput, FormSelect } from './ui/FormControls'
 import { SectionCard } from './ui/SectionCard'
@@ -121,18 +124,23 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   // the real form only once its own authoritative config is available.
   if (!initialConfig || !config) {
     return (
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
         <Button disabled>Save Configuration</Button>
         {loadError ? (
-          <div role="alert" className="mt-4 text-red-200">
-            Failed to load configuration: {loadError}
-            <Button type="button" onClick={onRetry} variant="link" size="inline" className="ml-3 underline">Retry configuration</Button>
-          </div>
+          <RetryBanner
+            variant="inline"
+            className="mt-4"
+            message={<>Failed to load configuration: {loadError}</>}
+            onRetry={onRetry}
+            retryLabel="Retry configuration"
+            size="inline"
+            buttonVariant="link"
+          />
         ) : (
-          <p role="status" className="mt-4 text-gray-400">Loading configuration...</p>
+          <LoadingState as="p" message="Loading configuration..." className="mt-4" />
         )}
-      </div>
+      </Card>
     )
   }
 
@@ -376,7 +384,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
         </div>
       </div>
 
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
         <fieldset className="rounded-lg border border-gray-700 p-3 mb-4">
           <legend className="px-1 text-sm font-medium text-gray-300">Instant-apply controls</legend>
@@ -608,15 +616,12 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
             <SystemHealthCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
           </fieldset>
         )}
-      </div>
+      </Card>
 
       {isRegime && (
         <section aria-label="Global presets" className="mt-6 bg-gray-800 rounded-lg p-4">
           {presetsError && !editingPresets && (
-            <div role="alert" className="flex items-center gap-3 text-sm text-yellow-400">
-              <span>{presetsError}</span>
-              <Button variant="secondary" size="xs" onClick={() => loadPresets()}>Retry</Button>
-            </div>
+            <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={() => loadPresets()} size="xs" />
           )}
           {editingPresets && (
             <SectionCard title="Global Aggressiveness Presets">

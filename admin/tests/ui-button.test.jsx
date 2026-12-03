@@ -84,3 +84,18 @@ it('keeps in-sentence links inline while retaining explicit always-touch control
   expect(remove.className).toContain('hover:text-red-400')
   expect(remove.className).toContain('text-gray-400')
 })
+
+it('RetryBanner keeps the retry action unavailable until the pending request clears', () => {
+  const onRetry = vi.fn()
+  const { container, rerender } = render(<RetryBanner variant="inline" message="Disconnected" onRetry={onRetry} retrying touchTarget="always" />)
+  const pending = within(container).getByRole('button', { name: 'Retrying...' })
+  expect(pending.disabled).toBe(true)
+  expect(pending.classList.contains('min-h-11')).toBe(true)
+  expect(pending.classList.contains('md:pointer-fine:min-h-0')).toBe(false)
+  fireEvent.click(pending)
+  expect(onRetry).not.toHaveBeenCalled()
+
+  rerender(<RetryBanner variant="inline" message="Disconnected" onRetry={onRetry} />)
+  fireEvent.click(within(container).getByRole('button', { name: 'Retry' }))
+  expect(onRetry).toHaveBeenCalledOnce()
+})

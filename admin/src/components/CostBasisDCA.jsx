@@ -1,5 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import Card from './ui/Card'
 import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
-import Button from './ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import { getBaseCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
@@ -104,10 +105,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
   return (
     <div className="space-y-6">
       {priceError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-sm text-red-400">
-          <span>{priceError}</span>
-          <Button type="button" onClick={() => setRetryKey(k => k + 1)} variant="secondary" size="xs">Retry</Button>
-        </div>
+        <RetryBanner variant="inline" className="justify-between" message={priceError} onRetry={() => setRetryKey(k => k + 1)} size="xs" />
       )}
       {/* Current Price Banner */}
       <div className="bg-gray-800 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -124,7 +122,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Reserves */}
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-lg font-semibold text-yellow-400 mb-3">{baseCurrency} Reserves (Holdback)</h3>
           <div className="space-y-2">
             <div className="flex justify-between">
@@ -153,10 +151,10 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
               ) : <span className="text-gray-400">{NA}</span>}
             </div>
           </div>
-        </div>
+        </Card>
 
         {/* Pending Orders */}
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-lg font-semibold text-purple-400 mb-3">Pending Sell Orders</h3>
           <div className="space-y-2">
             <div className="flex justify-between">
@@ -185,10 +183,10 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
               ) : <span className="text-gray-400">{NA}</span>}
             </div>
           </div>
-        </div>
+        </Card>
 
         {/* Total */}
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-lg font-semibold text-blue-400 mb-3">Total {baseCurrency} Holdings</h3>
           <div className="space-y-2">
             <div className="flex justify-between">
@@ -223,21 +221,21 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
               ) : <span className="text-gray-400">{NA}</span>}
             </div>
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* Realized P&L */}
       {realizedPnL !== 0 && (
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-lg font-semibold mb-3">Realized P&L (from filled sell orders)</h3>
           <div className={`text-3xl font-bold ${pnlColorClass(realizedPnL)}`}>
             {formatUsd(realizedPnL, { signed: true })}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Order Breakdown Table */}
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h3 className="text-lg font-semibold mb-4">Cost Basis by Order</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -313,7 +311,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </tbody>
           </table>
         </div>
-      </div>
+      </Card>
 
       {/* Explanation */}
       <div className="bg-gray-800/50 rounded-lg p-4 text-sm text-gray-400">

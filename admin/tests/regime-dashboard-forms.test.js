@@ -14,7 +14,7 @@ let computeCapitalAdjustment
 // Invoke the operational forms and their configuration-summary wrapper.
 // Data/action hooks are bundled so this harness still exercises the dashboard
 // through its public props after the #1141 extraction.
-const EXTRACTED_COMPONENT_NAMES = new Set(['PositionCard', 'LadderPanel', 'CapitalAdjust', 'AggressivenessControl', 'ConfigurationSummary', 'FormInput', 'FormSelect', 'SaveBar'])
+const EXTRACTED_COMPONENT_NAMES = new Set(['PositionCard', 'LadderPanel', 'CapitalAdjust', 'AggressivenessControl', 'ConfigurationSummary', 'FormInput', 'FormSelect', 'SaveBar', 'RetryBanner'])
 
 beforeAll(async () => {
   // Use the admin build's JSX compiler, with dependencies left external so no
@@ -26,7 +26,7 @@ beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   const bundle = await rolldown({
     input: path.join(import.meta.dirname, '..', 'src', 'components', 'RegimeDashboard.jsx'),
-    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|FormControls|SaveBar|useDraftConfig|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|actionFailure|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
+    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|FormControls|SaveBar|RetryBanner|useDraftConfig|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|actionFailure|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
     transform: { jsx: 'react' },
   })
   try {

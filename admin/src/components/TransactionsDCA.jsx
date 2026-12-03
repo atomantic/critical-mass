@@ -1,3 +1,4 @@
+import Card from './ui/Card'
 import Button from './ui/Button'
 import { useState } from 'react'
 import { formatDateTime, formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
@@ -137,7 +138,7 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
 
       {/* Summary */}
       {sortedTx.length > 0 && (
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-sm font-medium text-gray-400 mb-3">Summary</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
@@ -171,7 +172,7 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
               </span>
             </div>
           </div>
-        </div>
+        </Card>
       )}
     </div>
   )

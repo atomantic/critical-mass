@@ -1,5 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
 import { formatDateTime } from '../../utils/format.mjs'
-import Button from '../ui/Button'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Signal, Minus } from '../icons'
 import { signalBadgeColors, getSignalIcon, getActionLabel, labelHistoryActions } from '../../constants/signals'
@@ -104,10 +104,13 @@ export default function SignalPanel({ signal, indicators, position }) {
       )}
 
       {historyError && (
-        <div role="alert" className="flex items-center justify-between gap-2 mb-2 text-xs text-red-400">
-          <span>{historyError}</span>
-          <Button onClick={() => fetchHistory()} variant="secondary" size="xs" className="shrink-0">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="justify-between mb-2 text-xs"
+          message={historyError}
+          onRetry={() => fetchHistory()}
+          size="xs"
+        />
       )}
 
       {/* History Log */}

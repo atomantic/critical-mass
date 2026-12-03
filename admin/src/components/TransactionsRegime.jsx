@@ -1,3 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
@@ -127,7 +130,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
       <>
         {statusBanner}
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading regime transactions...</div>
+          <LoadingState message="Loading regime transactions..." />
         </div>
       </>
     )
@@ -135,9 +138,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
 
   return (
     <div className="space-y-4">
-      {fillsError && <div role="alert" className="text-sm text-yellow-400">
-        {fillsError} <Button type="button" onClick={() => fetchData()} variant="secondary" size="xs">Retry</Button>
-      </div>}
+      {fillsError && <RetryBanner variant="inline" tone="warning" message={fillsError} onRetry={() => fetchData()} size="xs" />}
       {statusBanner}
       {isDryRun && (
         <div className="bg-purple-900/30 border border-purple-700/50 rounded-lg p-3 text-sm text-purple-400">
@@ -146,22 +147,20 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
       )}
 
       {/* Open Orders Section */}
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
           {openOrders.length > 0 && <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse"></span>}
           Open Orders
         </h3>
         {ordersError && (
-          <div className="flex items-center gap-3 text-sm text-yellow-400 mb-2" role="alert">
-            <span>
-              {openOrders.length > 0
-                ? `Open orders may be stale: ${ordersError}`
-                : `Open orders unavailable: ${ordersError}`}
-            </span>
-            <Button type="button" onClick={() => fetchData()} variant="secondary" size="xs">
-              Retry
-            </Button>
-          </div>
+          <RetryBanner
+            variant="inline"
+            className="mb-2"
+            tone="warning"
+            message={openOrders.length > 0 ? `Open orders may be stale: ${ordersError}` : `Open orders unavailable: ${ordersError}`}
+            onRetry={() => fetchData()}
+            size="xs"
+          />
         )}
         {openOrders.length > 0 && (
           <div className={`overflow-x-auto ${ordersError ? 'opacity-60' : ''}`}>
@@ -229,11 +228,11 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
         {openOrders.length === 0 && !ordersError && (
           <div className="text-sm text-gray-400">No open orders</div>
         )}
-      </div>
+      </Card>
 
       {/* Summary */}
       {pageInfo.total > 0 && (
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <h3 className="text-sm font-medium text-gray-400 mb-3">Summary</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
@@ -273,7 +272,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
               </span>
             </div>
           </div>
-        </div>
+        </Card>
       )}
       {/* Manual Trades Section */}
       <ManualTrades exchange={exchange} pair={pair} />

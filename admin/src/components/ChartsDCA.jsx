@@ -1,3 +1,4 @@
+import Card from './ui/Card'
 import { useMemo } from 'react'
 import {
   AreaChart,
@@ -151,7 +152,7 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
       </div>
 
       {/* Price History - Full width at top */}
-      <div className="bg-gray-800 rounded-lg p-3">
+      <Card padding="p-3">
         <h3 className="text-sm font-semibold mb-2 text-gray-300">Price History with Buy/Sell Targets & Cost Basis</h3>
         <div className="h-56">
           {chartData.priceHistory.length > 0 ? (
@@ -166,12 +167,12 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
             <div className="flex items-center justify-center h-full text-gray-400 text-sm">No buy data yet</div>
           )}
         </div>
-      </div>
+      </Card>
 
       {/* Secondary Charts - 3 columns */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Fund Balance Chart */}
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <h3 className="text-sm font-semibold mb-2 text-gray-300">Fund Balance</h3>
           <div className="h-40">
             <AreaChart
@@ -182,10 +183,10 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
               color={colors.blue}
             />
           </div>
-        </div>
+        </Card>
 
         {/* Volume Chart */}
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <h3 className="text-sm font-semibold mb-2 text-gray-300">Volume</h3>
           <div className="h-40">
             {chartData.volumeData.length > 0 ? (
@@ -202,10 +203,10 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
               <div className="flex items-center justify-center h-full text-gray-400 text-sm">No volume data</div>
             )}
           </div>
-        </div>
+        </Card>
 
         {/* Fees Chart */}
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <h3 className="text-sm font-semibold mb-2 text-gray-300">Fees & Rebates</h3>
           <div className="h-40">
             {chartData.feeHistory.length > 0 ? (
@@ -225,13 +226,13 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
               <div className="flex items-center justify-center h-full text-gray-400 text-sm">No fee data</div>
             )}
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* Pending Orders Charts - Full width */}
       {pendingOrders.length > 0 && currentPrice > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-gray-800 rounded-lg p-3">
+          <Card padding="p-3">
             <h3 className="text-sm font-semibold mb-2 text-gray-300">Pending Sell Orders vs Current Price</h3>
             <div className="h-48">
               <PendingOrdersChart
@@ -239,9 +240,9 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
                 currentPrice={currentPrice}
               />
             </div>
-          </div>
+          </Card>
 
-          <div className="bg-gray-800 rounded-lg p-3">
+          <Card padding="p-3">
             <h3 className="text-sm font-semibold mb-2 text-gray-300">Cost Basis Distribution</h3>
             <div className="h-48">
               <CostBasisDistributionChart
@@ -249,7 +250,7 @@ function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
                 currentPrice={currentPrice}
               />
             </div>
-          </div>
+          </Card>
         </div>
       )}
     </div>

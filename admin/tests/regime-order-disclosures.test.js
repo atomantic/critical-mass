@@ -30,7 +30,7 @@ beforeAll(async () => {
       },
     }
     const m = { exports: {} }
-    vm.runInNewContext(code, { module: m, exports: m.exports, require: name => name === 'react' ? hooks : name === '../ui/Button' ? 'button' : adminRequire(name), console })
+    vm.runInNewContext(code, { module: m, exports: m.exports, React, require: name => name === 'react' ? hooks : name === '../ui/Button' ? 'button' : adminRequire(name), console })
     components[name] = m.exports.default || m.exports
   }
 })

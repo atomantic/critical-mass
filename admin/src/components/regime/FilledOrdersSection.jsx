@@ -1,3 +1,6 @@
+import RetryBanner from '../ui/RetryBanner'
+import Card from '../ui/Card'
+import LoadingState from '../ui/LoadingState'
 import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -147,7 +150,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
   }
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
+    <Card>
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-medium text-gray-400">Filled Orders</h3>
         <div className="flex items-center gap-3">
@@ -185,13 +188,19 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
       {fillsLoading && !isDryRun ? (
         // First fills read still pending: never show "no filled orders" or a
         // zero/partial P&L total in its place.
-        <div role="status" className="text-gray-400 text-sm text-center py-4">Loading fills…</div>
+        <LoadingState message="Loading fills…" className="text-sm text-center py-4" />
       ) : (<>
       {fillsUnavailable && !isDryRun && (
-        <div className="text-red-300 text-sm py-4">
-          Fills unavailable{(fillAggregates?.fillCount || liveFills?.length) > 0 ? ' — showing last good fills (stale)' : ''}.
-          <Button type="button" onClick={retry} variant="link" size="inline" className="ml-2 underline">Retry fills</Button>
-        </div>
+        <RetryBanner
+          role="status"
+          variant="inline"
+          className="py-4"
+          message={<>Fills unavailable{(fillAggregates?.fillCount || liveFills?.length) > 0 ? ' — showing last good fills (stale)' : ''}.</>}
+          onRetry={retry}
+          retryLabel="Retry fills"
+          size="inline"
+          buttonVariant="link"
+        />
       )}
       {(isDryRun
         ? dryRunFilled.length
@@ -544,7 +553,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
         </div>
       )}
       </>)}
-    </div>
+    </Card>
   )
 }
 

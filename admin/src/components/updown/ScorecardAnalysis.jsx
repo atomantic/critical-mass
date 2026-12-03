@@ -1,3 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useId } from 'react'
@@ -148,19 +150,26 @@ export default function ScorecardAnalysis() {
       </div>
 
       {error && data && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-sm text-red-400">
-          <span>{error} Showing the last loaded analysis.</span>
-          <Button onClick={fetchData} disabled={loading} variant="secondary" size="compact-xs" className="shrink-0">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="justify-between"
+          message={<>{error} Showing the last loaded analysis.</>}
+          onRetry={fetchData}
+          disabled={loading}
+          size="compact-xs"
+        />
       )}
 
       {error && !data && !loading ? (
-        <div role="alert" className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center">
-          <p className="text-red-400">{error}</p>
-          <Button onClick={fetchData} variant="primary" size="md" className="mt-3">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="page"
+          className="bg-gray-800 rounded-lg p-8 border border-gray-700"
+          message={error}
+          onRetry={fetchData}
+          size="md"
+        />
       ) : !data ? (
-        <div className="flex items-center justify-center h-48 text-gray-400">Loading analysis...</div>
+        <LoadingState message="Loading analysis..." className="flex items-center justify-center h-48" />
       ) : !data.summary ? (
         <div className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center text-gray-400">
           No scorecard data found for this date range.

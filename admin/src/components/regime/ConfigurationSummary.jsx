@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import React from 'react'
 import AggressivenessControl from './AggressivenessControl'
 import { ConfigTooltip } from './RegimeHelp'
@@ -7,7 +8,7 @@ function ConfigurationSummary({ config, exchange, pairQuery, fetchConfig, preset
   return (
     <>
       {config && (
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-medium text-gray-400">Configuration Summary</h3>
             {config.dryRun && (
@@ -79,7 +80,7 @@ function ConfigurationSummary({ config, exchange, pairQuery, fetchConfig, preset
               <div className="text-white">{config.maxCycleBuys}</div>
             </div>
           </div>
-        </div>
+        </Card>
       )}
     </>
   )

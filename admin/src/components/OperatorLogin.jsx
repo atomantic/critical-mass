@@ -1,3 +1,4 @@
+import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import { useEffect, useRef, useState } from 'react'
@@ -139,10 +140,15 @@ export default function OperatorLogin({ children }) {
         <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
           <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
           <PageHeader title="Can't reach the gateway" className="justify-center" />
-          <p className="mt-2 text-sm text-gray-400">critical-mass did not respond. Check that it is running, then try again.</p>
-          <Button type="button" onClick={checkSession} variant="primary" size="md" className="mt-6 w-full font-medium">
-            Try again
-          </Button>
+          <RetryBanner
+            variant="page"
+            className="mt-2 items-stretch!"
+            message="critical-mass did not respond. Check that it is running, then try again."
+            retryLabel="Try again"
+            onRetry={checkSession}
+            buttonVariant="primary"
+            size="md"
+          />
         </section>
       </main>
     )

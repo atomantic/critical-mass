@@ -1,3 +1,5 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
@@ -252,10 +254,13 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
     return (
       <div className="space-y-6">
         {statusBanner}
-        <div role="alert" className="flex flex-col items-center justify-center h-64 gap-4">
-          <div className="text-red-400">Error: {error || statusError}</div>
-          <Button onClick={error ? refresh : () => reload()} variant="primary" size="md">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="page"
+          className="h-64"
+          message={<>Error: {error || statusError}</>}
+          onRetry={error ? refresh : () => reload()}
+          size="md"
+        />
       </div>
     )
   }
@@ -265,7 +270,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
       <>
         {statusBanner}
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading regime charts...</div>
+          <LoadingState message="Loading regime charts..." />
         </div>
       </>
     )
@@ -277,10 +282,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
     <div className="space-y-6">
       {statusBanner}
       {statusError && (
-        <div role="alert" className="bg-red-900/40 border border-red-700 rounded-lg p-3 flex items-center justify-between text-red-200 text-sm">
-          <span>Status probe failed. Data is stale. {statusError}.</span>
-          <Button onClick={() => reload()} variant="primary" size="compact">Retry</Button>
-        </div>
+        <RetryBanner className="" message={<>Status probe failed. Data is stale. {statusError}.</>} onRetry={() => reload()} size="compact" />
       )}
       {effectiveStale && !statusError && <div role="status" className="bg-yellow-900/30 border border-yellow-600 rounded-lg p-3 flex items-center justify-between"><span className="text-yellow-400">Data is stale. Waiting for a successful refresh...</span><Button onClick={refresh} variant="warning" size="sm">Refresh Now</Button></div>}
       {!effectiveStale && !statusError && <div className="flex justify-end"><Button onClick={refresh} variant="secondary" size="sm">Refresh</Button></div>}

@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -7,7 +8,7 @@ export default function OptimalTpAnalysis({ isDryRun, optimalTpAnalytics, tpMinP
   return (
     <>
       {isDryRun && optimalTpAnalytics && (
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-medium text-gray-400">Optimal TP Analysis</h3>
             <span className="text-2xs text-purple-400">
@@ -42,7 +43,7 @@ export default function OptimalTpAnalysis({ isDryRun, optimalTpAnalytics, tpMinP
 
           {/* Historical Analytics */}
             <HistoricalAnalytics optimalTpAnalytics={optimalTpAnalytics} tpMinPercent={tpMinPercent} tpMaxPercent={tpMaxPercent} />
-        </div>
+        </Card>
       )}
     </>
   )

@@ -1,6 +1,6 @@
+import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import Button from '../ui/Button'
 import { Link } from '../../lib/router'
 import { apiGet } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
@@ -148,7 +148,18 @@ export default function AlertBanner() {
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>
-    {loadError && <Button onClick={fetchAlerts} disabled={loading} variant="link" size="compact" touchTarget="always">{loading ? 'Loading...' : 'Retry'}</Button>}
+    {loadError && (
+      <RetryBanner
+        variant="inline"
+        role="group"
+        onRetry={fetchAlerts}
+        retrying={loading}
+        retryingLabel="Loading..."
+        buttonVariant="link"
+        size="compact"
+        touchTarget="always"
+      />
+    )}
     </div>}
     </>
   )
