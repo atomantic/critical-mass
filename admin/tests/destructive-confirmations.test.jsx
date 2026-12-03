@@ -20,7 +20,6 @@ beforeEach(() => {
     'DELETE /api/sentinel/alerts',
     'DELETE /api/updown/trades/7',
     'GET /api/providers',
-    'GET /api/runs?limit=20',
     'GET /api/sentinel/alerts',
     'GET /api/sentinel/status',
     'GET /api/updown/trades',
@@ -32,7 +31,7 @@ beforeEach(() => {
       if (options.method === 'DELETE' && !fail) providers = []
       return jsonReply(fail ? { error: failMessage } : ({}), fail ? 400 : 200)
     }
-    return Response.json(url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url === '/api/runs?limit=20' ? { runs: [] } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts })
+    return Response.json(url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts })
   })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })

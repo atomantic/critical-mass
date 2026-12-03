@@ -264,7 +264,7 @@ describe('settings navigation guard', () => {
 
 describe('AI provider form', () => {
   it('keeps the same model-tier input while typing', async () => {
-    mockApi(['GET /api/providers', 'GET /api/runs?limit=20'], async url => {
+    mockApi(['GET /api/providers'], async url => {
       if (url === '/api/providers') return ok({ providers: [], activeProvider: null })
       return ok({ runs: [] })
     })

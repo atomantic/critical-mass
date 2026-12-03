@@ -19,7 +19,6 @@ const sampleTwo = { id: 'sample-two', name: 'Sample Two', enabled: true, type: '
 function stubProviders(routes, providers = [], activeProvider = null) {
   return mockApi({
     'GET /api/providers': { providers, activeProvider },
-    'GET /api/runs?limit=20': { runs: [] },
     ...routes,
   })
 }
@@ -39,26 +38,14 @@ async function loadSamples() {
   await screen.findByText('Sample One')
 }
 
-it('opens the prompt runner and executes the entered prompt with the selected provider', async () => {
-  const api = stubProviders({ 'POST /api/runs': { runId: 'run-one' }, 'PUT /api/providers/active': undefined }, [
-    { id: 'one', name: 'First', enabled: true, type: 'api' },
-    { id: 'two', name: 'Second', enabled: true, type: 'api' },
-  ], 'two')
+it('loads AI Providers without a prompt playground or a run history request', async () => {
+  const api = stubProviders({}, [{ id: 'one', name: 'First', enabled: true, type: 'api' }], 'one')
   render(<Providers />)
   await screen.findByText('First')
-  fireEvent.click(button('Run Prompt'))
-  const provider = screen.getByRole('combobox', { name: 'Select Provider' })
-  const prompt = screen.getByRole('textbox', { name: 'Prompt' })
-  expect(provider.id).toBeTruthy()
-  expect(prompt.id).toBeTruthy()
-  expect(provider.id).not.toBe(prompt.id)
-  await act(async () => { fireEvent.change(provider, { target: { value: 'one' } }) })
-  expect(provider.value).toBe('one')
-  fireEvent.change(prompt, { target: { value: 'Summarize this test fixture' } })
-  expect(button('Execute').disabled).toBe(false)
-  await act(async () => { fireEvent.click(button('Execute')) })
-  expect(writes(api)).toHaveLength(1)
-  expect(await writes(api)[0].json()).toEqual({ providerId: 'one', prompt: 'Summarize this test fixture' })
+  expect(screen.getByRole('button', { name: 'Test' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Run Prompt' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Recent Runs' })).toBeNull()
+  expect(api.calls.map(call => new URL(call.url).pathname)).toEqual(['/api/providers'])
 })
 
 it('associates Available Models with the textarea and saves an unblurred model edit', async () => {

@@ -12,10 +12,9 @@ HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
 const button = name => screen.getByRole('button', { name, exact: true })
 const change = (scope, label, value) => fireEvent.change(scope.getByLabelText(label), { target: { value } })
 
-function stubProviders(routes, { providers = [], activeProvider = null, runs = [] } = {}) {
+function stubProviders(routes, { providers = [], activeProvider = null } = {}) {
   return mockApi({
     'GET /api/providers': { providers, activeProvider },
-    'GET /api/runs?limit=20': { runs },
     ...routes,
   })
 }
@@ -50,7 +49,6 @@ it('creates API providers by default without exposing CLI fields or a CLI choice
 
 it('marks legacy CLI providers unavailable and permits explicit API conversion or deletion', async () => {
   const api = stubProviders({
-    'GET /api/runs/old-run/prompt': new Response('previous prompt'),
     'POST /api/providers/api/test': { success: true },
     'PUT /api/providers/legacy': {},
   }, {
@@ -59,23 +57,12 @@ it('marks legacy CLI providers unavailable and permits explicit API conversion o
       { id: 'api', name: 'Working API', type: 'api', endpoint: 'https://api.example.test/v1', enabled: true },
     ],
     activeProvider: 'legacy',
-    runs: [{ id: 'old-run', prompt: 'previous prompt', providerId: 'legacy', providerName: 'Old CLI',
-      startTime: '2026-10-10T00:00:00.000Z', endTime: '2026-10-10T00:01:00.000Z', success: true }],
   })
   render(<Providers />)
   const legacy = within((await screen.findByRole('heading', { name: 'Old CLI' })).closest('.rounded-xl'))
   expect(legacy.getByRole('status').textContent).toMatch(/CLI providers are unsupported/)
   expect(legacy.queryByRole('button', { name: /^(Test|Enable|Disable|Set Default)$/ })).toBeNull()
   expect(legacy.getByRole('button', { name: 'Delete' })).toBeTruthy()
-
-  fireEvent.click(button('Run Prompt'))
-  const provider = screen.getByRole('combobox', { name: 'Select Provider' })
-  expect(Array.from(provider.options, option => option.value)).toEqual(['', 'api'])
-  expect(provider.value).toBe('')
-  expect(button('Execute').disabled).toBe(true)
-  fireEvent.click(button('Rerun'))
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Prompt' }).value).toBe('previous prompt'))
-  expect(provider.value).toBe('')
 
   fireEvent.click(button('Test'))
   await waitFor(() => expect(api.calls.some(call => call.method === 'POST' && new URL(call.url).pathname === '/api/providers/api/test')).toBe(true))

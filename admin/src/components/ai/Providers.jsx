@@ -2,36 +2,14 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
-import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
-import { createRunLifecycle, RUN_NOTICE } from '../../utils/runLifecycle.mjs'
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
-
-// A run record without endTime is either live or was interrupted; only the
-// per-run metadata (isActive) can tell them apart, so each is looked up.
-async function classifyRun(run) {
-  if (run.endTime) return 'done'
-  const result = await apiGet(`/api/runs/${run.id}`)
-  // The run record carries its own `success` flag, so a failed run is `ok: false` to the client but its metadata is still readable.
-  const readable = result.status >= 200 && result.status < 300 && result.data && typeof result.data === 'object'
-  const meta = readable ? result.data : null
-  if (!meta) return 'unavailable'
-  if (meta.endTime) return 'done'
-  return meta.isActive === false ? 'interrupted' : 'active'
-}
-
-const RUN_STATUS_LABELS = {
-  active: 'Running...',
-  interrupted: 'Interrupted',
-  unavailable: 'Status unavailable',
-  done: 'Finished',
-}
 
 // Distinguishes a failed read from a legitimately empty one: resolves to
 // { data } on success, or { error } for a network failure, non-OK status or an
@@ -54,8 +32,6 @@ function requireAccepted(result) {
 }
 
 export default function AIProviders() {
-  const providerSelectId = useId()
-  const promptTextareaId = useId()
   const [providers, setProviders] = useState([])
   const [activeProviderId, setActiveProviderId] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -63,66 +39,33 @@ export default function AIProviders() {
   const [editingProvider, setEditingProvider] = useState(null)
   const [deleteProvider, setDeleteProvider] = useState(null)
   const [testResults, setTestResults] = useState({})
-  const [runs, setRuns] = useState([])
-  const [confirmClearHistory, setConfirmClearHistory] = useState(false)
-  const [showRunner, setShowRunner] = useState(false)
-  const [runPrompt, setRunPrompt] = useState('')
-  const [runningId, setRunningId] = useState(null)
-  const [runOutput, setRunOutput] = useState('')
-  const [runNotice, setRunNotice] = useState(null)
-  const [stopPending, setStopPending] = useState(false)
-  const [runStatuses, setRunStatuses] = useState({})
   const notify = useNotify()
   const [providersLoaded, setProvidersLoaded] = useState(false)
   const [providersError, setProvidersError] = useState('')
-  const [runsError, setRunsError] = useState('')
   const [sampleProviders, setSampleProviders] = useState([])
   const [samplesError, setSamplesError] = useState('')
   const [showSamples, setShowSamples] = useState(false)
   const [loadingSamples, setLoadingSamples] = useState(false)
-  const [runPending, setRunPending] = useState(false)
   const [mutationPending, setMutationPending] = useState({})
   const mutationLocks = useRef(new Set())
   const loadDataRef = useRef(null)
   const [loadRequest] = useState(createRequestOwner)
   const [samplesRequest] = useState(createRequestOwner)
-  const reconciledRef = useRef(false)
   const mountedRef = useRef(false)
-  const operatorRunActionRef = useRef(false)
-  const lifecycleRef = useRef(null)
-  if (!lifecycleRef.current) {
-    lifecycleRef.current = createRunLifecycle({
-      setRunningId,
-      setRunOutput,
-      setPending: setRunPending,
-      setStopPending,
-      setRunNotice,
-      refreshRuns: () => loadDataRef.current?.(),
-    })
-  }
-
-  // The lifecycle owner holds every runner timer and in-flight read; unmounting
-  // invalidates its generation so no pending continuation can revive polling on
-  // a detached view. Server-side work is only cancelled by an explicit Stop.
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      lifecycleRef.current.dispose()
       loadRequest.invalidate()
       samplesRequest.invalidate()
     }
   }, [loadRequest, samplesRequest])
 
-  // Reloads overlap (mount, post-mutation, run-lifecycle refresh); only the
-  // newest may commit. A failed read keeps the last good list and reports the
+  // Reloads can overlap; only the newest may commit. A failed read keeps the last good list and reports the
   // failure instead of replacing it with an empty one.
   const loadData = async () => {
     const generation = loadRequest.claim()
-    const [providersRes, runsRes] = await Promise.all([
-      readJson('/api/providers', 'providers', loadRequest.getSignal()),
-      readJson('/api/runs?limit=20', 'recent runs', loadRequest.getSignal()),
-    ])
+    const providersRes = await readJson('/api/providers', 'providers', loadRequest.getSignal())
     if (!loadRequest.owns(generation) || !mountedRef.current) return
     if (providersRes.data) {
       const loadedProviders = Array.isArray(providersRes.data.providers) ? providersRes.data.providers : []
@@ -136,37 +79,8 @@ export default function AIProviders() {
       setProvidersError(providersRes.error)
     }
     setLoading(false)
-    if (!runsRes.data) {
-      setRunsError(runsRes.error)
-      return
-    }
-    const loadedRuns = Array.isArray(runsRes.data.runs) ? runsRes.data.runs : []
-    setRuns(loadedRuns)
-    setRunsError('')
-    await reconcileRuns(loadedRuns, generation)
   }
 
-  // Server-side runs outlive the page. Classify every unfinished record, and on
-  // the first load re-attach to the newest live (else interrupted) one so its
-  // progress, output and Stop are visible again without creating a second run.
-  const reconcileRuns = async (loadedRuns, generation) => {
-    const unfinished = loadedRuns.filter(run => !run.endTime)
-    const entries = await Promise.all(unfinished.map(async run => [run.id, await classifyRun(run)]))
-    if (!loadRequest.owns(generation) || !mountedRef.current) return
-    setRunStatuses(Object.fromEntries(entries))
-    if (reconciledRef.current) return
-    reconciledRef.current = true
-    // An explicit operator choice made while classification was pending wins.
-    if (operatorRunActionRef.current) return
-    const outstanding = entries.find(([, status]) => status === 'active')
-      || entries.find(([, status]) => status === 'interrupted')
-    if (!outstanding) return
-    setShowRunner(true)
-    lifecycleRef.current.attach(outstanding[0])
-  }
-
-  // Keep the lifecycle owner's run-list refresh pointed at the current closure
-  // without rebuilding the owner (and losing its generation) on every render.
   useEffect(() => { loadDataRef.current = loadData })
   useEffect(() => { loadDataRef.current() }, [])
 
@@ -216,47 +130,6 @@ export default function AIProviders() {
 
   const handleRefreshModels = async (id) => {
     await runMutation(`refresh:${id}`, () => apiPost(`/api/providers/${id}/refresh-models`, undefined, { allowEmpty: true }), loadData)
-  }
-
-  const handleExecuteRun = () => {
-    if (!runPrompt.trim() || !activeProviderId) return
-    operatorRunActionRef.current = true
-    lifecycleRef.current.execute({ providerId: activeProviderId, prompt: runPrompt })
-  }
-
-  const handleStopRun = (runId) => {
-    operatorRunActionRef.current = true
-    lifecycleRef.current.stop(runId)
-  }
-
-  const handleAttachRun = (runId) => {
-    operatorRunActionRef.current = true
-    setShowRunner(true)
-    lifecycleRef.current.attach(runId)
-  }
-
-  // Loads the persisted full prompt into the editor. Nothing runs until the
-  // operator presses Execute, so a rerun is always an explicit new run.
-  const handleRerun = async (runId) => {
-    const result = await apiGet(`/api/runs/${runId}/prompt`, { asText: true })
-    if (!result.ok) {
-      notify('error', `Could not load the original prompt${result.status ? ` (HTTP ${result.status})` : ''}.`)
-      return
-    }
-    setRunPrompt(result.data)
-    setShowRunner(true)
-  }
-
-  const handleDeleteRun = (runId) => runMutation(
-    `delete-run:${runId}`,
-    () => apiDelete(`/api/runs/${runId}`, { allowEmpty: true }),
-    loadData,
-    loadData,
-  )
-
-  const handleClearHistory = async () => {
-    requireAccepted(await apiDelete('/api/runs?filter=all'))
-    await loadData()
   }
 
   const handleLoadSamples = async () => {
@@ -310,93 +183,18 @@ export default function AIProviders() {
           onConfirm={() => handleDelete(deleteProvider)}
         >
           {deleteProvider.id === activeProviderId ? 'This is your default provider. ' : ''}
-          {`This removes ${deleteProvider.name} and its saved API key from Critical Mass. Features that use it (Sentinel AI classification, prompt runs) stop until another provider is set up. This can't be undone.`}
+          {`This removes ${deleteProvider.name} and its saved API key from Critical Mass. Features that use it (Sentinel AI classification, UpDown Vision) stop until another provider is set up. This can't be undone.`}
         </DestructiveConfirmation>
       )}
       <PageHeader title="AI Providers" actions={<>
           <Button variant="secondary" onClick={handleLoadSamples}>
             {loadingSamples ? 'Loading...' : 'Load Samples'}
           </Button>
-          <Button onClick={() => setShowRunner(!showRunner)}>
-            {showRunner ? 'Hide Runner' : 'Run Prompt'}
-          </Button>
           <Button variant="secondary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
             Add Provider
           </Button>
       </>} />
 
-
-      {/* Prompt Runner */}
-      {showRunner && (
-        <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
-            <select
-              id={providerSelectId}
-              aria-label="Select Provider"
-              value={activeProviderId || ''}
-              disabled={Boolean(mutationPending.active)}
-              onChange={(e) => handleSetActive(e.target.value)}
-              className="px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white w-full sm:w-auto"
-            >
-              <option value="">Select Provider</option>
-              {providers.filter(p => p.enabled && p.type === 'api').map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <textarea
-            id={promptTextareaId}
-            aria-label="Prompt"
-            value={runPrompt}
-            onChange={(e) => setRunPrompt(e.target.value)}
-            placeholder="Enter your prompt..."
-            rows={3}
-            className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white resize-none focus:border-indigo-500 focus:outline-hidden"
-          />
-
-          <div className="flex justify-between items-center">
-            <Button
-              variant="success"
-              onClick={handleExecuteRun}
-              disabled={!runPrompt.trim() || !activeProviderId || !!runningId || runPending}
-            >
-              {runningId || runPending ? 'Running...' : 'Execute'}
-            </Button>
-            {runningId && (
-              <Button
-                variant="destructive"
-                onClick={() => handleStopRun()}
-                disabled={stopPending}
-              >
-                {stopPending ? 'Stopping...' : runNotice?.kind === RUN_NOTICE.STOP ? 'Retry Stop' : 'Stop'}
-              </Button>
-            )}
-          </div>
-
-          {runningId && (
-            <p className="text-xs text-gray-400 font-mono truncate">
-              <span className="inline-block w-2 h-2 rounded-full bg-yellow-500 animate-pulse mr-2" />
-              Run {runningId} is in progress on the server
-            </p>
-          )}
-
-          {runNotice && (
-            <RetryBanner
-              variant="inline"
-              message={runNotice.message}
-              onRetry={runNotice.kind === RUN_NOTICE.READ ? () => lifecycleRef.current.refresh() : undefined}
-              size="compact"
-            />
-          )}
-
-          {runOutput && (
-            <div className="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-64 overflow-auto">
-              <pre className="text-sm text-gray-300 font-mono whitespace-pre-wrap">{runOutput}</pre>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Sample Providers */}
       {showSamples && sampleProviders.length > 0 && (
@@ -618,108 +416,6 @@ export default function AIProviders() {
             <Button className="mt-3" onClick={handleLoadSamples}>
               Load Sample Providers
             </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Recent Runs */}
-      {confirmClearHistory && (
-        <DestructiveConfirmation
-          title="Clear run history?"
-          confirmLabel="Clear history"
-          onConfirm={handleClearHistory}
-          onClose={() => setConfirmClearHistory(false)}
-        >
-          This permanently deletes saved prompts and responses for all finished and interrupted runs. Active runs will continue.
-        </DestructiveConfirmation>
-      )}
-      {runsError && (
-        <RetryBanner
-          variant="inline"
-          className="mt-8 sm:flex-row sm:items-center"
-          message={runs.length > 0 ? `${runsError} Showing the last loaded runs.` : runsError}
-          onRetry={loadData}
-          size="compact"
-        />
-      )}
-      <div className="mt-8">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="text-xl font-bold text-white">Recent Runs</h2>
-          <Button variant="soft-danger" size="compact" onClick={() => setConfirmClearHistory(true)}>
-            Clear History
-          </Button>
-        </div>
-        {runs.length > 0 && (
-          <div className="space-y-2">
-            {runs.map(run => {
-              const status = run.endTime ? 'done' : runStatuses[run.id]
-              const attached = runningId === run.id
-              return (
-                <div
-                  key={run.id}
-                  className="bg-gray-800 border border-gray-700 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div className="flex items-start sm:items-center gap-3 min-w-0">
-                    <span className={`w-2 h-2 rounded-full shrink-0 mt-1.5 sm:mt-0 ${
-                      run.success === true ? 'bg-green-500' :
-                      run.success === false || status === 'interrupted' ? 'bg-red-500' :
-                      status === 'unavailable' ? 'bg-gray-500' :
-                      'bg-yellow-500 animate-pulse'
-                    }`} />
-                    <div className="min-w-0">
-                      <p className="text-sm text-white truncate">{run.prompt}</p>
-                      <p className="text-xs text-gray-400">
-                        {run.providerName} &middot; {formatDateTime(run.startTime, 'local')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 pl-5 sm:pl-0">
-                    <span className={`text-sm ${status === 'interrupted' ? 'text-red-400' : 'text-gray-400'}`}>
-                      {run.duration ? `${(run.duration / 1000).toFixed(1)}s` : (RUN_STATUS_LABELS[status] || 'Checking...')}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      onClick={() => handleAttachRun(run.id)}
-                      disabled={attached}
-                    >
-                      {status === 'active' ? (attached ? 'Attached' : 'Attach') : 'View'}
-                    </Button>
-                    {status === 'active' && (
-                      <Button
-                        variant="soft-danger"
-                        size="compact"
-                        onClick={() => handleStopRun(run.id)}
-                        disabled={stopPending}
-                      >
-                        Stop
-                      </Button>
-                    )}
-                    {status !== 'active' && status !== undefined && (
-                      <Button
-                        variant="secondary"
-                        size="compact"
-                        onClick={() => handleRerun(run.id)}
-                        title="Load the full original prompt into the runner; nothing runs until Execute"
-                      >
-                        Rerun
-                      </Button>
-                    )}
-                    {(status === 'done' || status === 'interrupted') && (
-                      <Button
-                        variant="soft-danger"
-                        size="compact"
-                        aria-label="Delete run"
-                        onClick={() => handleDeleteRun(run.id)}
-                        disabled={mutationPending[`delete-run:${run.id}`]}
-                      >
-                        Delete
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
           </div>
         )}
       </div>
