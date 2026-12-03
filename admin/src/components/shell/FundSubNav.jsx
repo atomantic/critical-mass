@@ -1,15 +1,106 @@
 import { Link } from '../../lib/router'
 import ExchangeSelector from '../ExchangeSelector'
 import Button from '../ui/Button'
+import ServiceStatusBar from '../ui/ServiceStatusBar'
+import useServiceAction from '../../hooks/useServiceAction'
+
+function RegimeControls({
+  regimeRunning, regimeDryRun, regimeLifecycle, wsConnected,
+  resetting, closing, stopping, reopening, starting,
+  onResetDryRun, onOpenCloseFund, onStop, onOpenReopenFund, onStart,
+}) {
+  const { run, busy } = useServiceAction(regimeRunning ? onStop : onStart)
+  const serviceBusy = busy || starting || stopping
+
+  return (
+    <>
+      {regimeDryRun && (
+        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-purple-900/50 border border-purple-500 text-purple-400 text-2xs md:text-xs font-medium rounded-sm">
+          DRY-RUN
+        </span>
+      )}
+      {regimeLifecycle === 'draining' && (
+        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-yellow-900/50 border border-yellow-500 text-yellow-300 text-2xs md:text-xs font-medium rounded-sm animate-pulse" title="Draining: blocking new entries; will close after current cycle's TP fills.">
+          DRAINING
+        </span>
+      )}
+      {regimeLifecycle === 'closed' && (
+        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-red-900/50 border border-red-500 text-red-300 text-2xs md:text-xs font-medium rounded-sm" title="Fund is closed. Click Reopen to reactivate.">
+          CLOSED
+        </span>
+      )}
+      <ServiceStatusBar
+        serviceState={starting ? 'starting' : regimeRunning ? 'running' : 'stopped'}
+        connectionState={wsConnected ? 'live' : 'offline'}
+        actions={<>
+          {regimeRunning ? (
+            <>
+              {regimeDryRun && (
+                <Button
+                  variant="purple"
+                  size="responsive-xs"
+                  onClick={onResetDryRun}
+                  disabled={resetting}
+                  title="Reset dry-run state"
+                >
+                  {resetting ? '...' : 'Reset'}
+                </Button>
+              )}
+              {regimeLifecycle === 'active' && (
+                <Button
+                  variant="warning"
+                  size="responsive"
+                  className="font-medium"
+                  onClick={onOpenCloseFund}
+                  disabled={closing}
+                  title="Block new entries; auto-close after current cycle's TP fills"
+                >
+                  {closing ? '...' : 'Close Fund'}
+                </Button>
+              )}
+              <Button
+                variant="destructive"
+                size="responsive"
+                className="font-medium"
+                onClick={run}
+                disabled={serviceBusy}
+              >
+                {serviceBusy ? '...' : 'Stop'}
+              </Button>
+            </>
+          ) : regimeLifecycle === 'closed' ? (
+            <Button
+              size="responsive"
+              className="font-medium"
+              onClick={onOpenReopenFund}
+              disabled={reopening}
+              title="Reopen fund (does not restart the engine)"
+            >
+              {reopening ? '...' : 'Reopen'}
+            </Button>
+          ) : (
+            <Button
+              variant="success"
+              size="responsive"
+              className="font-medium"
+              onClick={run}
+              disabled={serviceBusy}
+            >
+              {serviceBusy ? '...' : 'Start'}
+            </Button>
+          )}
+        </>}
+      />
+    </>
+  )
+}
 
 // Fund sub-nav: view tabs plus the fund selector and regime engine controls.
 // Rendered on fund routes only; global pages have no fund controls.
 export default function FundSubNav({
   tabs, buildPath, isActiveTab, fundsUnavailable, exchangesError, retryExchanges,
   currentExchange, currentPair, exchanges, onExchangeChange, onAddFund,
-  currentStrategy, regimeRunning, regimeDryRun, regimeLifecycle, wsConnected,
-  resetting, closing, stopping, reopening, starting,
-  onResetDryRun, onOpenCloseFund, onStop, onOpenReopenFund, onStart,
+  currentStrategy, regimeRunning, ...regimeControls
 }) {
   return (
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
@@ -49,92 +140,13 @@ export default function FundSubNav({
                 onAddFund={onAddFund}
               />
             )}
-          {!fundsUnavailable && currentStrategy === 'regime' && regimeRunning !== null && (<>
-
-              {regimeDryRun && (
-                <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-purple-900/50 border border-purple-500 text-purple-400 text-2xs md:text-xs font-medium rounded-sm">
-                  DRY-RUN
-                </span>
-              )}
-              {regimeLifecycle === 'draining' && (
-                <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-yellow-900/50 border border-yellow-500 text-yellow-300 text-2xs md:text-xs font-medium rounded-sm animate-pulse" title="Draining: blocking new entries; will close after current cycle's TP fills.">
-                  DRAINING
-                </span>
-              )}
-              {regimeLifecycle === 'closed' && (
-                <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-red-900/50 border border-red-500 text-red-300 text-2xs md:text-xs font-medium rounded-sm" title="Fund is closed. Click Reopen to reactivate.">
-                  CLOSED
-                </span>
-              )}
-              <div className="flex items-center gap-1 md:gap-1.5 text-xs md:text-sm">
-                <span className={`w-1.5 md:w-2 h-1.5 md:h-2 rounded-full ${regimeRunning ? 'bg-green-500 animate-pulse' : 'bg-gray-500'}`} />
-                <span className={regimeRunning ? 'text-green-400' : 'text-gray-400'}>
-                  {regimeRunning ? 'Running' : 'Stopped'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 md:gap-1.5 text-xs md:text-sm">
-                <span className={`w-1.5 md:w-2 h-1.5 md:h-2 rounded-full ${wsConnected ? 'bg-blue-500' : 'bg-red-500'}`} />
-                <span className={wsConnected ? 'text-blue-400' : 'text-red-400'}>
-                  {wsConnected ? 'Live' : 'Offline'}
-                </span>
-              </div>
-              {regimeRunning ? (
-                <>
-                  {regimeDryRun && (
-                    <Button
-                      variant="purple"
-                      size="responsive-xs"
-                      onClick={onResetDryRun}
-                      disabled={resetting}
-                      title="Reset dry-run state"
-                    >
-                      {resetting ? '...' : 'Reset'}
-                    </Button>
-                  )}
-                  {regimeLifecycle === 'active' && (
-                    <Button
-                      variant="warning"
-                      size="responsive"
-                      className="font-medium"
-                      onClick={onOpenCloseFund}
-                      disabled={closing}
-                      title="Block new entries; auto-close after current cycle's TP fills"
-                    >
-                      {closing ? '...' : 'Close Fund'}
-                    </Button>
-                  )}
-                  <Button
-                    variant="destructive"
-                    size="responsive"
-                    className="font-medium"
-                    onClick={onStop}
-                    disabled={stopping}
-                  >
-                    {stopping ? '...' : 'Stop'}
-                  </Button>
-                </>
-              ) : regimeLifecycle === 'closed' ? (
-                <Button
-                  size="responsive"
-                  className="font-medium"
-                  onClick={onOpenReopenFund}
-                  disabled={reopening}
-                  title="Reopen fund (does not restart the engine)"
-                >
-                  {reopening ? '...' : 'Reopen'}
-                </Button>
-              ) : (
-                <Button
-                  variant="success"
-                  size="responsive"
-                  className="font-medium"
-                  onClick={onStart}
-                  disabled={starting}
-                >
-                  {starting ? '...' : 'Start'}
-                </Button>
-              )}
-          </>)}
+            {!fundsUnavailable && currentStrategy === 'regime' && regimeRunning !== null && (
+              <RegimeControls
+                key={`${currentExchange}:${currentPair}`}
+                regimeRunning={regimeRunning}
+                {...regimeControls}
+              />
+            )}
           </div>
         </div>
       </div>

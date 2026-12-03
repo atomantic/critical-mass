@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
 import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -331,9 +332,12 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const listError = funds ? fundsError : exchangesError
   if (funds ? !fundsLoaded && !fundsError : loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading...</div>
-      </div>
+      <>
+        <PageHeader title="Funds" />
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading...</div>
+        </div>
+      </>
     )
   }
 
@@ -341,8 +345,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     <div>
       {exchanges.map(fund => <ObserveFundStatus key={fundKey(fund)} fund={fund} report={report} forget={forget} />)}
       {/* Header with Add Fund button */}
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold text-white">Funds</h1>
+      <PageHeader title="Funds" className="mb-4" actions={
         <Button
           onClick={onAddFund}
           variant="primary" size="compact" className="font-medium"
@@ -350,7 +353,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
         >
           + Add Fund
         </Button>
-      </div>
+      } />
 
       {listError && (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-red-700 bg-red-900/20 p-4 mb-4 text-red-200">

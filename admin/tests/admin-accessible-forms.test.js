@@ -78,6 +78,7 @@ function createView(component, extraStubs = {}, fetchResponse = null) {
     '../ui/DestructiveConfirmation': { default: ({ children }) => children },
     '../ui/ModalDialog': { default: ({ children }) => children },
     '../ui/Button': 'button',
+    '../ui/PageHeader': 'header',
     './ui/Button': 'button',
     '../ui/touchTarget': { TOUCH_TARGET: 'min-h-11' },
     '../../utils/runLifecycle.mjs': { createRunLifecycle: () => ({ execute: value => executed.push(value), dispose() {} }) },
@@ -114,7 +115,7 @@ function createView(component, extraStubs = {}, fetchResponse = null) {
 
 function elements(tree) {
   if (Array.isArray(tree)) return tree.flatMap(elements)
-  return React.isValidElement(tree) ? [tree, ...elements(tree.props.children)] : []
+  return React.isValidElement(tree) ? [tree, ...elements(tree.props.children), ...elements(tree.props.actions)] : []
 }
 function text(tree) {
   if (Array.isArray(tree)) return tree.map(text).join('')

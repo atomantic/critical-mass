@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
@@ -121,7 +122,7 @@ export default function OperatorLogin({ children }) {
           aria-live="polite"
         >
           <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
-          <h1 className="text-xl font-semibold">Critical Mass</h1>
+          <PageHeader title="Critical Mass" className="justify-center" />
           <div
             className="mx-auto mt-6 h-7 w-7 animate-spin rounded-full border-2 border-gray-700 border-t-blue-500"
             aria-hidden="true"
@@ -137,7 +138,7 @@ export default function OperatorLogin({ children }) {
       <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
         <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
           <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
-          <h1 className="text-2xl font-semibold">Can&apos;t reach the gateway</h1>
+          <PageHeader title="Can't reach the gateway" className="justify-center" />
           <p className="mt-2 text-sm text-gray-400">critical-mass did not respond. Check that it is running, then try again.</p>
           <Button type="button" onClick={checkSession} variant="primary" size="md" className="mt-6 w-full font-medium">
             Try again
@@ -151,7 +152,7 @@ export default function OperatorLogin({ children }) {
     <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
       <form onSubmit={login} className="w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-8 shadow-2xl">
         <div className="text-3xl mb-3">⚛</div>
-        <h1 className="text-2xl font-semibold">{bootstrapRequired ? 'Set up operator access' : 'Operator sign-in'}</h1>
+        <PageHeader title={bootstrapRequired ? 'Set up operator access' : 'Operator sign-in'} />
         <p className="mt-2 text-sm text-gray-400">
           {bootstrapRequired
             ? bootstrapSecretRequired

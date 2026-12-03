@@ -4,6 +4,9 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import { FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
+import PageHeader from '../ui/PageHeader'
+import ServiceStatusBar from '../ui/ServiceStatusBar'
+import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -300,14 +303,14 @@ export default function ArbitrageDashboard() {
     }
   }
 
-  const handleToggleEnabled = async () => {
+  const { run: toggleEnabled, busy: toggling } = useServiceAction(async () => {
     if (configWriteActive.current) return
     try {
       await saveConfig({ enabled: !config.enabled })
     } catch (error) {
       notify('error', error.message)
     }
-  }
+  })
 
   const handlePoll = async () => {
     setPolling(true)
@@ -378,16 +381,10 @@ export default function ArbitrageDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Arbitrage Monitor</h1>
-          <p className="text-sm text-gray-400">Same-exchange BTC price slippage across currency pairs, from public order books. Alerts only: nothing here places orders.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500' : 'bg-red-500'}`} />
-          <span className={`text-xs ${connected ? 'text-green-400' : 'text-red-400'}`}>{connected ? 'Live' : 'Offline'}</span>
-        </div>
-      </div>
+      <PageHeader
+        title="Arbitrage Monitor"
+        description="Same-exchange BTC price slippage across currency pairs, from public order books. Alerts only: nothing here places orders."
+      />
 
       {status?.dashboardVersion > DASHBOARD_VERSION && (
         <div role="alert" className="rounded-lg border border-yellow-700 bg-yellow-900/30 p-3 text-sm text-yellow-200">
@@ -405,13 +402,20 @@ export default function ArbitrageDashboard() {
       )}
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full ${status?.running ? 'bg-green-500 animate-pulse' : 'bg-gray-500'}`} />
-            <span className={status?.running ? 'text-green-400' : 'text-gray-400'}>
-              {!status ? 'Loading...' : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
-            </span>
-          </div>
+        <ServiceStatusBar
+          serviceState={status?.running ? 'running' : 'stopped'}
+          serviceLabel={!status ? 'Loading...' : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
+          connectionState={connected ? 'live' : 'offline'}
+          actionsClassName="ml-auto"
+          actions={<>
+            <Button onClick={handlePoll} disabled={!enabled || polling} variant="primary" size="compact" touchTarget="always">
+              {polling ? 'Polling...' : 'Poll now'}
+            </Button>
+            <Button onClick={toggleEnabled} disabled={!config || configWriting || saving || toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+              {enabled ? 'Disable monitor' : 'Enable monitor'}
+            </Button>
+          </>}
+        >
           {status && (
             <div className="text-sm text-gray-400 flex flex-wrap gap-x-4">
               <span>Polls: {status.pollCount}</span>
@@ -420,15 +424,7 @@ export default function ArbitrageDashboard() {
               {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
           )}
-          <div className="ml-auto flex flex-wrap gap-2">
-            <Button onClick={handlePoll} disabled={!enabled || polling} variant="primary" size="compact" touchTarget="always">
-              {polling ? 'Polling...' : 'Poll now'}
-            </Button>
-            <Button onClick={handleToggleEnabled} disabled={!config || configWriting || saving} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
-              {enabled ? 'Disable monitor' : 'Enable monitor'}
-            </Button>
-          </div>
-        </div>
+        </ServiceStatusBar>
       </div>
 
       <section className="space-y-3">

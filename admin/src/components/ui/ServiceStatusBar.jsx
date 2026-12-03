@@ -18,7 +18,7 @@ function Indicator({ state, label }) {
 }
 
 export default function ServiceStatusBar({
-  serviceState, connectionState, serviceLabel, connectionLabel, actions, children, className = '',
+  serviceState, connectionState, serviceLabel, connectionLabel, actions, children, className = '', actionsClassName = '',
 }) {
   return (
     <div className={`flex flex-wrap items-center gap-3 ${className}`}>
@@ -27,7 +27,7 @@ export default function ServiceStatusBar({
         <Indicator state={connectionState} label={connectionLabel} />
       </div>
       {children}
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className={`flex flex-wrap items-center gap-2 ${actionsClassName}`}>{actions}</div>}
     </div>
   )
 }

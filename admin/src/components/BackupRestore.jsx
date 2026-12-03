@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import { FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
@@ -321,14 +322,17 @@ function BackupRestore() {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-32">
-        <div className="max-w-sm text-center">
-          <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
-            {error}
+      <div className="max-w-2xl">
+        <PageHeader title="Backups" />
+        <div className="flex items-center justify-center h-32">
+          <div className="max-w-sm text-center">
+            <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
+              {error}
+            </div>
+            <Button className="font-medium" onClick={() => fetchData()} disabled={loading}>
+              {loading ? 'Retrying...' : 'Retry'}
+            </Button>
           </div>
-          <Button className="font-medium" onClick={() => fetchData()} disabled={loading}>
-            {loading ? 'Retrying...' : 'Retry'}
-          </Button>
         </div>
       </div>
     )
@@ -336,14 +340,18 @@ function BackupRestore() {
 
   if (loading || !config) {
     return (
-      <div className="flex items-center justify-center h-32">
-        <div className="text-gray-400">Loading...</div>
+      <div className="max-w-2xl">
+        <PageHeader title="Backups" />
+        <div className="flex items-center justify-center h-32">
+          <div className="text-gray-400">Loading...</div>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="max-w-2xl space-y-6">
+      <PageHeader title="Backups" />
       {/* Delete backup confirmation dialog */}
       {deleteConfirm && (
         <ConfirmDialog
