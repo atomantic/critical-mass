@@ -41,6 +41,12 @@ deliberately out of scope (issue #2408).
 
 ## Crash recovery
 
+Restore, `--recover` and `--clear-stale-writers` each hold an identity lock
+(`.maintenance-fence-operator`) for their whole run. It is reclaimed only on
+ESRCH for its recorded PID, so recovery can never retire a reservation whose
+restore is still running. A live or reused PID keeps the lock held. If
+it persists with no command running, remove it by hand.
+
 - **Killed before the reservation:** nothing changed. Stage directories
   are swept at the next boot.
 - **Killed while reserved:** the reservation, which holds an owner record
@@ -53,7 +59,12 @@ deliberately out of scope (issue #2408).
   journal never applies an archive.
 - **Stale registrations** (forced kill): `--clear-stale-writers` removes
   them only while PM2 confirms the stack stopped, on explicit operator
-  request. A PID or a marker's age is never treated as proof.
+  request. A PID or a marker's age is never treated as proof. It holds a
+  reservation (or the abandoned one) throughout, so a writer starting
+  meanwhile refuses instead of losing its marker.
+- **Release** renames the reservation aside with its owner record intact
+  before removing it, so an interrupted release never leaves an active
+  reservation without a recoverable id.
 
 Registrations and reservations are restore bookkeeping and never enter
 archives or restore destinations.

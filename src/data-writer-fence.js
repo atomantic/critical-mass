@@ -104,11 +104,13 @@ function listWriterRegistrations(dataDir) {
  * owner always leaves an identifiable reservation for explicit recovery.
  * Callers must establish the compatibility boundary separately: an empty
  * registry is not evidence that an older or uninstrumented writer is absent.
+ * `allowRegistrations` is only for removing registrations the operator has
+ * confirmed stale: the reservation then stops new ones arriving meanwhile.
  * @param {string} dataDir
- * @param {{purpose?: string}} [owner]
+ * @param {{purpose?: string, allowRegistrations?: boolean}} [owner]
  * @returns {(() => void) & {id: string}}
  */
-function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance' } = {}) {
+function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance', allowRegistrations = false } = {}) {
   const root = fs.realpathSync(dataDir);
   if (!evidenceEnabled(root)) throw new Error('Writer evidence is not enabled. Offline maintenance refused.');
   const marker = path.join(root, OFFLINE_NAME);
@@ -136,7 +138,7 @@ function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance'
     released = true;
   };
   try {
-    if (listWriterRegistrations(root).length) {
+    if (!allowRegistrations && listWriterRegistrations(root).length) {
       throw new Error('Data writer registrations remain. Offline maintenance refused.');
     }
     return Object.assign(release, { id });
@@ -152,7 +154,7 @@ function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance'
  *   null when unreserved; id null when the owner record is unreadable.
  */
 function readOfflineReservation(dataDir) {
-  const marker = path.join(fs.realpathSync(dataDir), OFFLINE_NAME);
+  const marker = path.join(dataDir, OFFLINE_NAME);
   if (!fs.lstatSync(marker, { throwIfNoEntry: false })) return null;
   try {
     const owner = JSON.parse(fs.readFileSync(path.join(marker, OWNER_FILE), 'utf8'));
@@ -175,8 +177,11 @@ function releaseReservation(dataDir, id) {
   const marker = path.join(root, OFFLINE_NAME);
   const owner = readOfflineReservation(root);
   if (!owner || owner.id !== id) throw new Error('The offline reservation is not owned by this operation.');
-  fs.unlinkSync(path.join(marker, OWNER_FILE));
-  fs.rmdirSync(marker);
+  // One rename retires it with its owner record intact, so an interruption
+  // never leaves an active reservation that no id can recover.
+  const retired = path.join(root, `${OFFLINE_NAME}.retired-${id}`);
+  fs.renameSync(marker, retired);
+  fs.rmSync(retired, { recursive: true, force: true });
 }
 
 /**

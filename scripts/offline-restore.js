@@ -13,6 +13,10 @@ const USAGE = `Usage:
 /** @param {string[]} argv */
 function parseArgs(argv) {
   const parsed = { mode: 'restore', filename: '', reservationId: '', options: /** @type {Record<string, unknown>} */ ({}) };
+  const setMode = (mode) => {
+    if (parsed.mode !== 'restore') throw new Error(`Choose one of --recover or --clear-stale-writers.\n${USAGE}`);
+    parsed.mode = mode;
+  };
   const acknowledged = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -21,8 +25,8 @@ function parseArgs(argv) {
       if (!next || next.startsWith('--')) throw new Error(`${arg} needs a value.\n${USAGE}`);
       return next;
     };
-    if (arg === '--recover') { parsed.mode = 'recover'; parsed.reservationId = value(); }
-    else if (arg === '--clear-stale-writers') parsed.mode = 'clear';
+    if (arg === '--recover') { setMode('recover'); parsed.reservationId = value(); }
+    else if (arg === '--clear-stale-writers') setMode('clear');
     else if (arg === '--accept-fund-removal') parsed.options.acceptFundRemoval = true;
     else if (arg === '--acknowledge-removed-fund') acknowledged.push(value());
     else if (arg === '--accept-legacy-without-base') parsed.options.acceptLegacyWithoutBase = true;
@@ -32,15 +36,18 @@ function parseArgs(argv) {
   }
   if (acknowledged.length) parsed.options.acknowledgedRemovedFunds = acknowledged;
   if (parsed.mode === 'restore' && !parsed.filename) throw new Error(USAGE);
+  if (parsed.mode !== 'restore' && (parsed.filename || Object.keys(parsed.options).length)) {
+    throw new Error(`--${parsed.mode === 'recover' ? 'recover' : 'clear-stale-writers'} takes no archive or restore options.\n${USAGE}`);
+  }
   return parsed;
 }
 
-/** @param {string[]} argv @param {{run?: import('./pm2-stack').CommandRunner}} [deps] */
-async function main(argv, { run = spawnSync } = {}) {
+/** @param {string[]} argv @param {{run?: import('./pm2-stack').CommandRunner, dataDir?: string}} [deps] */
+async function main(argv, { run = spawnSync, dataDir } = {}) {
   const args = parseArgs(argv);
   // Resolve the data directory exactly as `npm start` does before loading modules that capture it.
   require('../src/runtime-env').loadRuntimeEnv();
-  const { DATA_DIR } = require('../src/paths');
+  const DATA_DIR = dataDir ?? require('../src/paths').DATA_DIR;
   const { createStack, NAMES, main: stackMain } = require('./pm2-stack');
   const { runOfflineRestore, recoverOfflineRestore, clearStaleWriters } = require('../src/offline-restore');
   const stack = { ...createStack(run), names: NAMES };

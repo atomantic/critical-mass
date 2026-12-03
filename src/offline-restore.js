@@ -28,7 +28,11 @@
  * it never applies an archive.
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { acquireIdentityLock } = require('./file-lock');
 const {
+  PREFIX,
   evidenceEnabled,
   listWriterRegistrations,
   reserveForOfflineMaintenance,
@@ -50,12 +54,42 @@ const {
 const RECOVER_HINT = (id) => `Run \`npm run restore:offline -- --recover ${id}\` once you have confirmed the earlier offline restore is no longer running.`;
 const STALE_HINT = 'If those processes are no longer running (for example after a crash or forced kill), confirm nothing else uses this data directory and run `npm run restore:offline -- --clear-stale-writers`.';
 
+/** Held for the whole life of every offline restore command on one data directory. */
+const OPERATOR_LOCK = `${PREFIX}operator`;
+
 /** @param {string} code @param {string} error @param {Object} [extra] @returns {Outcome} */
 const refuse = (code, error, extra = {}) => ({ ok: false, code, error, ...extra });
 
 /** @param {() => unknown} fn @returns {Error | null} */
 const failure = (fn) => {
   try { fn(); return null; } catch (error) { return error; }
+};
+
+/**
+ * Serialize restore, recovery and cleanup, so recovery can never retire a
+ * reservation whose restore is still running. The lock is reclaimed only on
+ * ESRCH for its recorded process; a live or reused PID keeps it held.
+ * @template T
+ * @param {string} dataDir
+ * @param {() => T | Promise<T>} operation
+ * @returns {Promise<T | Outcome>}
+ */
+const withOperatorLock = async (dataDir, operation) => {
+  if (!fs.existsSync(dataDir)) {
+    return refuse('writer-registration-disabled', `The data directory ${dataDir} does not exist. Run \`npm start\` once to initialize it and enable writer registration. No files were changed.`);
+  }
+  const lockPath = path.join(dataDir, OPERATOR_LOCK);
+  const release = acquireIdentityLock(lockPath, {
+    // A dead owner is retired on one attempt and acquired on the next poll.
+    waitMs: 250, pollMs: 25, candidatePrefix: `${lockPath}.new-`,
+    invalidOwner: () => new Error(`Unrecognized contents in ${lockPath}; check that no offline restore is running, then remove it.`),
+  });
+  if (!release) return refuse('operation-running', 'Another offline restore command is running for this data directory. Wait for it to finish. No files were changed.');
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
 };
 
 /**
@@ -73,10 +107,15 @@ const failure = (fn) => {
  * @param {{info: Function, warn: Function, error: Function}} params.logger
  * @returns {Promise<Outcome>}
  */
-const runOfflineRestore = async ({ filename, options = {}, dataDir, stack, stageRestore, applyStaged, createBackup, startStack, inContainer = false, logger }) => {
+const runOfflineRestore = async ({ inContainer = false, ...params }) => {
   if (inContainer) {
     return refuse('unsupported-deployment', 'Offline restore supports the native PM2 stack only. In Docker, restore from the dashboard.');
   }
+  return withOperatorLock(params.dataDir, () => restoreOffline(params));
+};
+
+/** @param {Omit<Parameters<typeof runOfflineRestore>[0], 'inContainer'>} params @returns {Promise<Outcome>} */
+const restoreOffline = async ({ filename, options = {}, dataDir, stack, stageRestore, applyStaged, createBackup, startStack, logger }) => {
   const reserved = readOfflineReservation(dataDir);
   if (reserved) {
     return refuse('reservation-present', `The data directory is still reserved by an earlier offline restore (${reserved.id ?? 'unreadable owner'}). No files were changed. ${RECOVER_HINT(reserved.id ?? '<reservation-id>')}`);
@@ -132,7 +171,7 @@ const runOfflineRestore = async ({ filename, options = {}, dataDir, stack, stage
     release();
     release = null;
     const funds = handle.live.restoredFunds.map(({ exchange, pair }) => `${exchange}/${pair}`);
-    if (wasRunning) await startStack();
+    const restart = wasRunning ? await Promise.resolve().then(startStack).then(() => null, (error) => error) : null;
     return {
       ok: true,
       filesRestored: applied.filesRestored,
@@ -142,7 +181,8 @@ const runOfflineRestore = async ({ filename, options = {}, dataDir, stack, stage
         `Restored ${applied.filesRestored} ${applied.filesRestored === 1 ? 'file' : 'files'} from ${filename}.`,
         `The data it replaced is saved as ${recoveryPoint}.`,
         funds.length ? `Restored funds stay stopped until you start them from the dashboard: ${funds.join(', ')}.` : null,
-        wasRunning ? 'The stack was restarted.' : 'Start the stack with `npm start`.',
+        restart ? `The restore is committed, but restarting the stack failed (${restart.message}); retry with \`npm start\`.`
+          : wasRunning ? 'The stack was restarted.' : 'Start the stack with `npm start`.',
       ].filter(Boolean).join(' '),
     };
   } finally {
@@ -161,9 +201,12 @@ const runOfflineRestore = async ({ filename, options = {}, dataDir, stack, stage
  * @param {Stack} params.stack
  * @param {(params: {dataDir: string, logger: Object}) => {blocked: boolean, pending: boolean, error?: string}} params.recoverIncompleteRestore
  * @param {{info: Function, warn: Function, error: Function}} params.logger
- * @returns {Outcome}
+ * @returns {Promise<Outcome>}
  */
-const recoverOfflineRestore = ({ dataDir, reservationId, stack, recoverIncompleteRestore, logger }) => {
+const recoverOfflineRestore = (params) => withOperatorLock(params.dataDir, () => recoverOffline(params));
+
+/** @param {Parameters<typeof recoverOfflineRestore>[0]} params @returns {Outcome} */
+const recoverOffline = ({ dataDir, reservationId, stack, recoverIncompleteRestore, logger }) => {
   const reserved = readOfflineReservation(dataDir);
   if (!reserved) return refuse('no-reservation', 'The data directory is not reserved; there is nothing to recover.');
   if (!reservationId || reserved.id !== reservationId) {
@@ -186,14 +229,22 @@ const recoverOfflineRestore = ({ dataDir, reservationId, stack, recoverIncomplet
  * Remove registrations left by processes that died without exiting cleanly.
  * Only PM2's confirmation that the stack is stopped and this explicit command
  * authorize it; a PID or a marker's age never does.
+ * The reservation (an abandoned one, or a fresh one held here) keeps new
+ * registrations out while the confirmed-stale ones are removed.
  * @param {{dataDir: string, stack: Stack}} params
- * @returns {Outcome}
+ * @returns {Promise<Outcome>}
  */
-const clearStaleWriters = ({ dataDir, stack }) => {
-  const running = failure(() => stack.assertStopped(stack.names));
-  if (running) return refuse('stop-unconfirmed', `${running.message} Stop the stack with \`npm run pm2:stop\` first.`);
-  const writers = clearStaleWriterRegistrations(dataDir);
-  return { ok: true, cleared: writers, message: writers.length ? `Cleared ${writers.length} stale registration(s): ${writers.join(', ')}.` : 'No writer registrations were present.' };
-};
+const clearStaleWriters = ({ dataDir, stack }) => withOperatorLock(dataDir, () => {
+  if (!evidenceEnabled(dataDir)) return { ok: true, cleared: [], message: 'Writer registration is not enabled; there is nothing to clear.' };
+  const release = readOfflineReservation(dataDir) ? null : reserveForOfflineMaintenance(dataDir, { purpose: 'clear stale writers', allowRegistrations: true });
+  try {
+    const running = failure(() => stack.assertStopped(stack.names));
+    if (running) return refuse('stop-unconfirmed', `${running.message} Stop the stack with \`npm run pm2:stop\` first.`);
+    const writers = clearStaleWriterRegistrations(dataDir);
+    return { ok: true, cleared: writers, message: writers.length ? `Cleared ${writers.length} stale registration(s): ${writers.join(', ')}.` : 'No writer registrations were present.' };
+  } finally {
+    if (release) release();
+  }
+});
 
 module.exports = { runOfflineRestore, recoverOfflineRestore, clearStaleWriters };

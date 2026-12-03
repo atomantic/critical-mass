@@ -16,8 +16,8 @@ const { createBackup, stageRestore, applyStaged } = require('../src/backup-servi
 const { recoverIncompleteRestore, guardIncompleteRestore, JOURNAL_FILENAME, STATUS } = require('../src/restore-apply');
 const fence = require('../src/data-writer-fence');
 const { runOfflineRestore, recoverOfflineRestore, clearStaleWriters } = require('../src/offline-restore');
+const { acquireIdentityLock } = require('../src/file-lock');
 const { parseArgs, main } = require('../scripts/offline-restore');
-const { DATA_DIR } = require('../src/paths');
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const FLAG = 'regime-engine-running.json';
@@ -225,13 +225,13 @@ describe('offline restore', () => {
     assert.deepEqual(events, []);
 
     const stack = fakeStack([], { running: false });
-    const wrongId = recoverOfflineRestore({ dataDir: install.dataDir, reservationId: 'not-it', stack, recoverIncompleteRestore, logger: silent });
+    const wrongId = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: 'not-it', stack, recoverIncompleteRestore, logger: silent });
     assert.equal(wrongId.ok === false && wrongId.code, 'reservation-mismatch');
-    const busy = recoverOfflineRestore({ dataDir: install.dataDir, reservationId: reservation.id, stack: fakeStack([]), recoverIncompleteRestore, logger: silent });
+    const busy = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: reservation.id, stack: fakeStack([]), recoverIncompleteRestore, logger: silent });
     assert.equal(busy.ok === false && busy.code, 'stop-unconfirmed');
     assert.equal(fence.readOfflineReservation(install.dataDir)?.id, reservation.id);
 
-    const recovered = recoverOfflineRestore({ dataDir: install.dataDir, reservationId: reservation.id, stack, recoverIncompleteRestore, logger: silent });
+    const recovered = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: reservation.id, stack, recoverIncompleteRestore, logger: silent });
     assert.equal(recovered.ok, true, recovered.ok ? '' : recovered.error);
     assert.deepEqual(liveLedger(), ['archived', 'live'], 'the interrupted apply is rolled back, never completed');
     assert.equal(fence.readOfflineReservation(install.dataDir), null);
@@ -242,14 +242,80 @@ describe('offline restore', () => {
     assert.deepEqual(liveLedger(), ['archived', 'live']);
   });
 
-  it('clears stale registrations only while PM2 confirms the stack stopped', () => {
+  it('clears stale registrations only while PM2 confirms the stack stopped, holding new ones out', async () => {
     fs.mkdirSync(path.join(install.dataDir, `${fence.WRITER_PREFIX}4242-orphan`));
-    const refused = clearStaleWriters({ dataDir: install.dataDir, stack: fakeStack([]) });
+    const refused = await clearStaleWriters({ dataDir: install.dataDir, stack: fakeStack([]) });
     assert.equal(refused.ok === false && refused.code, 'stop-unconfirmed');
     assert.deepEqual(fence.listWriterRegistrations(install.dataDir), [`${fence.WRITER_PREFIX}4242-orphan`]);
-    const cleared = clearStaleWriters({ dataDir: install.dataDir, stack: fakeStack([], { running: false }) });
+    assert.equal(fence.readOfflineReservation(install.dataDir), null);
+    const stack = fakeStack([], { running: false });
+    const cleared = await clearStaleWriters({ dataDir: install.dataDir, stack: { ...stack, assertStopped: (names) => {
+      assert.throws(() => fence.registerConfiguredDataWriter(install.dataDir), /reserved/);
+      stack.assertStopped(names);
+    } } });
     assert.equal(cleared.ok, true);
     assert.deepEqual(fence.listWriterRegistrations(install.dataDir), []);
+    assert.deepEqual(bookkeeping(), []);
+  });
+
+  it('clears stale registrations under an abandoned reservation so recovery can proceed', async () => {
+    const abandoned = fence.reserveForOfflineMaintenance(install.dataDir);
+    fs.mkdirSync(path.join(install.dataDir, `${fence.WRITER_PREFIX}4242-orphan`));
+    const stack = fakeStack([], { running: false });
+    const blocked = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: abandoned.id, stack, recoverIncompleteRestore, logger: silent });
+    assert.equal(blocked.ok === false && blocked.code, 'writers-registered');
+    assert.equal((await clearStaleWriters({ dataDir: install.dataDir, stack })).ok, true);
+    assert.equal(fence.readOfflineReservation(install.dataDir)?.id, abandoned.id);
+    const recovered = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: abandoned.id, stack, recoverIncompleteRestore, logger: silent });
+    assert.equal(recovered.ok, true);
+    assert.equal(fence.readOfflineReservation(install.dataDir), null);
+  });
+
+  it('a live offline command excludes recovery, cleanup and a second restore', async () => {
+    const lockPath = path.join(install.dataDir, `${fence.PREFIX}operator`);
+    // This test process is alive, so its identity holds the lock.
+    const release = acquireIdentityLock(lockPath, { waitMs: 0, pollMs: 25, candidatePrefix: `${lockPath}.new-`, invalidOwner: () => new Error('bad') });
+    assert.ok(release);
+    const reservation = fence.reserveForOfflineMaintenance(install.dataDir);
+    const stack = fakeStack([], { running: false });
+    for (const outcome of [
+      await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: reservation.id, stack, recoverIncompleteRestore, logger: silent }),
+      await clearStaleWriters({ dataDir: install.dataDir, stack }),
+      await restore([]),
+    ]) assert.equal(outcome.ok === false && outcome.code, 'operation-running');
+    assert.equal(fence.readOfflineReservation(install.dataDir)?.id, reservation.id);
+    reservation();
+    release();
+  });
+
+  it('refuses when the configuration changed after staging, with no files changed', async () => {
+    const events = [];
+    const outcome = await restore(events, {
+      stageRestore: async (...args) => {
+        events.push('stage');
+        const staged = await stageRestore(...args);
+        // The gateway was still running, and an operator edit landed before the stop.
+        writeJson(path.join(install.dataDir, 'config.json'), { global: { dcaIntervalMinutes: 30 } });
+        return staged;
+      },
+    });
+    assert.equal(outcome.ok === false && outcome.code, 'destination-config-changed');
+    assert.deepEqual(events, ['stage', 'stop', 'recovery-archive', 'apply']);
+    assert.deepEqual(liveLedger(), ['archived', 'live']);
+    assert.deepEqual(bookkeeping(), []);
+  });
+
+  it('reports a committed restore when the restart fails', async () => {
+    const outcome = await restore([], { startStack: async () => { throw new Error('port 5570 is occupied'); } });
+    assert.equal(outcome.ok, true);
+    assert.match(outcome.ok ? outcome.message : '', /saved as backup-.*restore is committed, but restarting the stack failed \(port 5570 is occupied\); retry with `npm start`/);
+    assert.deepEqual(liveLedger(), ['archived']);
+  });
+
+  it('explains a missing data directory instead of throwing', async () => {
+    const outcome = await restore([], { dataDir: path.join(root, 'missing') });
+    assert.equal(outcome.ok === false && outcome.code, 'writer-registration-disabled');
+    assert.equal(fs.existsSync(path.join(root, 'missing')), false);
   });
 });
 
@@ -264,19 +330,24 @@ describe('offline restore command line', () => {
     assert.throws(() => parseArgs([]), /Usage/);
     assert.throws(() => parseArgs(['--recover']), /needs a value/);
     assert.throws(() => parseArgs(['a.zip', 'b.zip']), /Unexpected argument/);
+    assert.throws(() => parseArgs(['--recover', 'abc', '--clear-stale-writers']), /Choose one/);
+    assert.throws(() => parseArgs(['--clear-stale-writers', 'a.zip']), /takes no archive/);
+    assert.throws(() => parseArgs(['--recover', 'abc', '--accept-fund-removal']), /takes no archive/);
   });
 
-  it('drives PM2 through the shared stack helpers', async () => {
+  it('drives PM2 through the shared stack helpers', async (t) => {
     const calls = [];
     const stoppedApps = ['critical-mass', 'critical-mass-coinbase'].map((name, pm_id) => ({ name, pm_id, pid: 0, pm2_env: { status: 'stopped' } }));
     const run = (command, args) => {
       calls.push([command, ...args]);
       return { status: 0, stdout: JSON.stringify(stoppedApps) };
     };
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const marker = path.join(DATA_DIR, `${fence.WRITER_PREFIX}1-orphan`);
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-offline-cli-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    fence.enableWriterEvidence(dataDir);
+    const marker = path.join(dataDir, `${fence.WRITER_PREFIX}1-orphan`);
     fs.mkdirSync(marker);
-    const outcome = await main(['--clear-stale-writers'], { run });
+    const outcome = await main(['--clear-stale-writers'], { run, dataDir });
     assert.equal(outcome.ok, true);
     assert.equal(fs.existsSync(marker), false);
     assert.deepEqual(calls, [['pm2', '--silent', 'jlist']]);
