@@ -858,9 +858,33 @@ describe('full restore stages and validates before quiescence', () => {
     bytes.writeUInt16LE(0, 6);
     fs.writeFileSync(malformed, bytes);
     const check = await checkStaging(filename, options);
-    assert.ok(['archive-corrupt', 'archive-unsafe-paths'].includes(check.code));
-    assert.equal(inspectBackup(filename, options).code, 'archive-unsafe-paths');
-    assert.equal((await restoreBackup(filename, options)).code, 'archive-unsafe-paths');
+    assert.equal(check.code, 'archive-unsafe-paths');
+    assert.match(check.error, /local and central member names or flags differ/);
+    assert.equal(inspectBackup(filename, options).error, check.error);
+    const restored = await restoreBackup(filename, options);
+    assert.equal(restored.code, check.code);
+    assert.equal(restored.error, check.error);
+  });
+
+  it('refuses an unzip warning when the metadata has no specific refusal', async () => {
+    const dest = makeInstall('dest-integrity-warning', BASE);
+    const filename = 'backup-warning.zip';
+    const backups = path.join(dest.dataDir, 'backups');
+    fs.mkdirSync(backups);
+    archiveWithMembers(path.join(backups, filename), [{ name: 'note.txt', content: 'archive bytes' }]);
+    const shimDir = path.join(root, 'warning-bin');
+    fs.mkdirSync(shimDir);
+    const realUnzip = spawnSync('which', ['unzip']).stdout.toString().trim();
+    fs.writeFileSync(path.join(shimDir, 'unzip'),
+      `#!/bin/sh\n"${realUnzip}" "$@" || exit $?\necho "archive warning" >&2\nexit 1\n`, { mode: 0o755 });
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = `${shimDir}${path.delimiter}${originalPath}`;
+      const check = await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+      assert.equal(check.code, 'archive-corrupt');
+      assert.equal(check.error, 'Archive failed its integrity check: archive warning. No files were changed.');
+    } finally { process.env.PATH = originalPath; }
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'note.txt')), false);
   });
 
   it('round-trips ordinary UTF-8 and glob characters in a real backup', async () => {

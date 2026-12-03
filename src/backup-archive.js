@@ -268,6 +268,10 @@ const extractArchiveToStage = async (zipPath, stageDir) => {
   const integrityError = async (fallback) => {
     // Keep the existing integrity diagnostic, including a missing unzip binary.
     const result = await spawnAsync('unzip', ['-tq', zipPath]);
+    // Info-ZIP exit 1 is a warning. Linux reports it for mismatched local
+    // and central flags that macOS accepts. Keep the parser's specific
+    // refusal when metadata was already rejected on either platform.
+    if (archive.ok === false && !result.error && result.status === 1) return null;
     const failure = checkTailFailure(result, 'Archive integrity check failed');
     return failure || fallback
       ? { ok: false, code: 'archive-corrupt', error: `Archive failed its integrity check: ${failure?.error ?? fallback}. No files were changed.` }
