@@ -7,6 +7,17 @@ const { DATA_DIR } = require('./paths');
 const PREFIX = '.maintenance-fence-';
 const WRITER_PREFIX = PREFIX + 'writer-';
 const OFFLINE_NAME = PREFIX + 'offline';
+const EVIDENCE_NAME = PREFIX + 'evidence';
+
+const OFFLINE_RESERVED = 'Offline maintenance has reserved the data directory. No state was loaded; check the maintenance operation before restarting.';
+
+/** @param {string} dataDir */
+function evidenceEnabled(dataDir) {
+  const entry = fs.lstatSync(path.join(dataDir, EVIDENCE_NAME), { throwIfNoEntry: false });
+  if (!entry) return false;
+  if (!entry.isDirectory()) throw new Error('The data writer evidence marker must be a directory.');
+  return true;
+}
 
 /**
  * Register before any state read, write, or recovery, and hold until exit.
@@ -31,12 +42,26 @@ function registerDataWriter(dataDir = DATA_DIR) {
   };
   try {
     if (fs.lstatSync(path.join(root, OFFLINE_NAME), { throwIfNoEntry: false })) {
-      throw new Error('Offline maintenance has reserved the data directory. No state was loaded; check the maintenance operation before restarting.');
+      throw new Error(OFFLINE_RESERVED);
     }
     return release;
   } catch (error) {
     release();
     throw error;
+  }
+}
+
+/**
+ * Startup only collects lifetime evidence where explicitly enabled against the
+ * data root. An ordinary install must not accumulate stale forensic markers
+ * for an offline restore command that does not exist yet.
+ * @param {string} [dataDir]
+ * @returns {undefined | (() => void)}
+ */
+function registerConfiguredDataWriter(dataDir = DATA_DIR) {
+  if (evidenceEnabled(dataDir)) return registerDataWriter(dataDir);
+  if (fs.lstatSync(path.join(dataDir, OFFLINE_NAME), { throwIfNoEntry: false })) {
+    throw new Error(OFFLINE_RESERVED);
   }
 }
 
@@ -47,7 +72,8 @@ function registerDataWriter(dataDir = DATA_DIR) {
  * defer state writes to a later process 'exit' listener.
  */
 function holdDataWriterUntilExit() {
-  const release = registerDataWriter();
+  const release = registerConfiguredDataWriter();
+  if (!release) return;
   process.once('exit', () => {
     try { release(); } catch (error) {
       console.error('Could not remove this process’s data-writer registration:', error.message);
@@ -63,6 +89,7 @@ function holdDataWriterUntilExit() {
  */
 function reserveForOfflineMaintenance(dataDir) {
   const root = fs.realpathSync(dataDir);
+  if (!evidenceEnabled(root)) throw new Error('Writer evidence is not enabled. Offline maintenance refused.');
   const marker = path.join(root, OFFLINE_NAME);
   fs.mkdirSync(marker, { mode: 0o700 });
   let released = false;
@@ -82,4 +109,7 @@ function reserveForOfflineMaintenance(dataDir) {
   }
 }
 
-module.exports = { PREFIX, WRITER_PREFIX, OFFLINE_NAME, registerDataWriter, holdDataWriterUntilExit, reserveForOfflineMaintenance };
+module.exports = {
+  PREFIX, WRITER_PREFIX, OFFLINE_NAME, EVIDENCE_NAME,
+  registerConfiguredDataWriter, holdDataWriterUntilExit, reserveForOfflineMaintenance,
+};

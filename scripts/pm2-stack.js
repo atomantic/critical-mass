@@ -102,7 +102,7 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
   }
 
   const dataDir = action === 'start' ? require('../src/paths').resolveDataDir() : null;
-  const release = dataDir && require('../src/data-writer-fence').registerDataWriter(dataDir);
+  const release = dataDir && require('../src/data-writer-fence').registerConfiguredDataWriter(dataDir);
   try {
     const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
     if (action === 'stop') {

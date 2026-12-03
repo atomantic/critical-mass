@@ -24,3 +24,13 @@ these directories based on age or an empty process listing. A future managed
 recovery flow must prove those owners are stopped before clearing them. The
 existing restore journal is still only for completing cleanup or rolling back
 an interrupted apply, never a queue for applying a pending archive.
+
+## Testing writer coverage
+
+In a disposable data directory, create the empty
+`.maintenance-fence-evidence` directory **before** launching the participating
+processes. Their `.maintenance-fence-writer-*` entries show which PIDs
+registered; stop those processes normally to observe the entries disappear.
+Do not enable evidence mid-run and interpret the result as a full census.
+This opt-in is only for diagnostics and does not enable an apply command.
+An ordinary installation does not record writer markers.

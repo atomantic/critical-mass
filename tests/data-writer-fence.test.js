@@ -5,19 +5,28 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { WRITER_PREFIX, OFFLINE_NAME, registerDataWriter, reserveForOfflineMaintenance } = require('../src/data-writer-fence');
+const { WRITER_PREFIX, OFFLINE_NAME, EVIDENCE_NAME, registerConfiguredDataWriter, reserveForOfflineMaintenance } = require('../src/data-writer-fence');
 const { isRestoreBookkeeping } = require('../src/restore-apply');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-writer-fence-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, EVIDENCE_NAME));
   return root;
 }
 
+test('ordinary startup does not publish a marker and cannot authorize a reservation', (t) => {
+  const root = fixture(t);
+  fs.rmdirSync(path.join(root, EVIDENCE_NAME));
+  assert.equal(registerConfiguredDataWriter(root), undefined);
+  assert.deepEqual(fs.readdirSync(root), []);
+  assert.throws(() => reserveForOfflineMaintenance(root), /evidence is not enabled/);
+});
+
 test('independent writer registrations both exclude offline maintenance', (t) => {
   const root = fixture(t);
-  const releaseFirst = registerDataWriter(root);
-  const releaseSecond = registerDataWriter(root);
+  const releaseFirst = registerConfiguredDataWriter(root);
+  const releaseSecond = registerConfiguredDataWriter(root);
   assert.throws(() => reserveForOfflineMaintenance(root), /registrations remain/);
   releaseFirst();
   releaseFirst();
@@ -25,20 +34,20 @@ test('independent writer registrations both exclude offline maintenance', (t) =>
   releaseSecond();
   const unlock = reserveForOfflineMaintenance(root);
   assert.throws(() => reserveForOfflineMaintenance(root), { code: 'EEXIST' });
-  assert.throws(() => registerDataWriter(root), /reserved/);
-  assert.deepEqual(fs.readdirSync(root), [OFFLINE_NAME]);
+  assert.throws(() => registerConfiguredDataWriter(root), /reserved/);
+  assert.deepEqual(fs.readdirSync(root), [EVIDENCE_NAME, OFFLINE_NAME]);
   unlock();
-  assert.deepEqual(fs.readdirSync(root), []);
+  assert.deepEqual(fs.readdirSync(root), [EVIDENCE_NAME]);
 });
 
 test('an alias cannot bypass a reservation and the fence is excluded from restores', (t) => {
   const parent = fixture(t);
   const root = path.join(parent, 'data');
   const alias = path.join(parent, 'alias');
-  fs.mkdirSync(root);
+  fs.mkdirSync(path.join(root, EVIDENCE_NAME), { recursive: true });
   fs.symlinkSync(root, alias, 'dir');
   const unlock = reserveForOfflineMaintenance(root);
-  assert.throws(() => registerDataWriter(alias), /reserved/);
+  assert.throws(() => registerConfiguredDataWriter(alias), /reserved/);
   assert.equal(isRestoreBookkeeping(OFFLINE_NAME, true), true);
   assert.equal(isRestoreBookkeeping(WRITER_PREFIX + 'unrecognized', true), true);
   unlock();
@@ -55,19 +64,24 @@ test('real gateway and exchange engine launches refuse before loading applicatio
     assert.equal(child.status, 1, child.stderr);
     assert.match(child.stderr, /Offline maintenance has reserved the data directory/);
   }
-  assert.deepEqual(fs.readdirSync(root), [OFFLINE_NAME]);
+  assert.deepEqual(fs.readdirSync(root), [EVIDENCE_NAME, OFFLINE_NAME]);
   unlock();
 });
 
-test('clean process exit removes the registration; forced death never guesses an owner is gone', async (t) => {
+test('graceful signal shutdown removes the registration; forced death retains it', { timeout: 5000 }, async (t) => {
   const root = fixture(t);
   const env = { ...process.env, CRITICAL_MASS_DATA_DIR: root };
   const modulePath = require.resolve('../src/data-writer-fence');
   const register = `require(${JSON.stringify(modulePath)}).holdDataWriterUntilExit()`;
-  const normal = spawnSync(process.execPath, ['-e', register], { env, encoding: 'utf8', timeout: 5_000 });
-  assert.ifError(normal.error);
-  assert.equal(normal.status, 0, normal.stderr);
-  assert.deepEqual(fs.readdirSync(root), []);
+  const graceful = spawn(process.execPath, ['-e', `${register}; process.once('SIGTERM', () => process.exit(0)); console.log('ready'); setInterval(() => {}, 1000)`], { env });
+  t.after(() => graceful.kill('SIGKILL'));
+  const gracefulDone = once(graceful, 'exit');
+  const readyGraceful = await Promise.race([once(graceful.stdout, 'data').then(([buf]) => String(buf)), gracefulDone.then(() => 'exited')]);
+  assert.match(readyGraceful, /^ready/);
+  assert.throws(() => reserveForOfflineMaintenance(root), /registrations remain/);
+  graceful.kill('SIGTERM');
+  assert.deepEqual(await gracefulDone, [0, null]);
+  assert.deepEqual(fs.readdirSync(root), [EVIDENCE_NAME]);
 
   const processHandle = spawn(process.execPath, ['-e', `${register}; console.log('ready'); setInterval(() => {}, 1000)`], { env });
   t.after(() => processHandle.kill('SIGKILL'));
