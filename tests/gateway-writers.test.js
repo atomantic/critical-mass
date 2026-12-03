@@ -1,4 +1,5 @@
 const { it } = require('node:test');
+const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { createGatewayWriters } = require('../src/gateway-writers');
 
@@ -17,8 +18,9 @@ it('uses the same seven writers for backup and restore with operation-specific r
   });
   const services = {
     updownService: service('updown', false),
-    sentinelService: service('sentinel', false),
-    arbitrageService: service('arbitrage', false),
+    featureWriters: gatewayFeatures({
+      Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', false),
+    }).writers,
     upDipPaper: book('paper'),
     upDipShadow: book('shadow'),
     btcFeedService: {

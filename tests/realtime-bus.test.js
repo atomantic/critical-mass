@@ -16,6 +16,9 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 
+const { createGatewayFeatures } = require('../src/gateway-features');
+const { createGatewayWriters } = require('../src/gateway-writers');
+const { buildRuntimeHealth } = require('../src/runtime-health');
 const { createRealtimeBus } = require('../src/realtime-bus');
 const { createOperatorAuth, COOKIE_NAME } = require('../src/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
@@ -62,7 +65,7 @@ const startBus = async (t, { count = 1, auth = false, ...options } = {}) => {
   t.after(async () => {
     await Promise.all([bus.close(), ...servers.map(closeServer)]);
   });
-  return { bus, servers, hosts };
+  return { app, bus, servers, hosts };
 };
 
 /** The session cookie a signed-in browser carries, from the real sign-in route. */
@@ -327,6 +330,43 @@ describe('realtime bus: operator check at upgrade', () => {
 });
 
 describe('realtime bus: delivery', () => {
+  it('registers the full lifecycle of a feature added to the gateway array', async (t) => {
+    const { app, bus, hosts: [host] } = await startBus(t, { rooms: [] });
+    const calls = [];
+    const features = createGatewayFeatures([{
+      name: 'probe', room: 'probe-events',
+      routes: (app) => app.get('/api/probe', (req, res) => res.json({ listening: true })),
+      start: () => calls.push('start'), stop: () => calls.push('stop'),
+      writers: () => [{
+        name: 'probe writer', pause: () => calls.push('pause'),
+        resume: ({ reload }) => calls.push(['resume', reload]),
+      }],
+      health: () => ({ status: 'degraded', reason: 'late sample' }),
+    }]);
+    features.register(app, bus);
+    features.start();
+    assert.deepEqual(await (await fetch(`http://${host}/api/probe`)).json(), { listening: true });
+
+    const client = await connect(t, host);
+    send(client, { t: 'sub', r: 'probe-events' });
+    await roundTrip(client);
+    bus.to('probe-events').emit('sample', { value: 1 });
+    await roundTrip(client);
+    assert.deepEqual(events(client, 'sample'), [{ value: 1 }]);
+
+    const [writer] = createGatewayWriters({ featureWriters: features.writers }, { reloadOnResume: true });
+    await writer.stop();
+    await writer.resume();
+    const health = await buildRuntimeHealth({
+      exchangeIPCMap: {}, getEnabledFunds: () => [], getConfiguredFunds: () => [],
+      getUpDownStatus: () => ({ running: false }), getFeatureHealth: features.health,
+    });
+    assert.deepEqual(health.engines.probe, { status: 'degraded', reason: 'late sample' });
+    assert.equal(health.status, 'degraded');
+    for (const [, stop] of features.stopSteps()) stop();
+    assert.deepEqual(calls, ['start', 'pause', ['resume', true], 'stop']);
+  });
+
   it('delivers room emits to subscribers only, broadcasts to everyone, and stops after unsubscribe', async (t) => {
     const { bus, hosts: [host] } = await startBus(t, { rooms: ['updown', 'sentinel'] });
     const [subscriber, other] = [await connect(t, host), await connect(t, host)];

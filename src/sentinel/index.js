@@ -1,0 +1,32 @@
+// @ts-check
+
+const { createSentinelService } = require('./sentinel-service');
+const { getSentinelConfig, updateSentinelConfig } = require('../config-utils');
+const { monitorLifecycle } = require('../monitor-feature');
+const registerRoutes = require('../routes/sentinel-routes');
+
+const summarizeSentinel = (s) => ({
+  status: !s.running ? 'stopped'
+    : (s.feedState === 'unavailable' || s.feedState === 'degraded') ? 'degraded' : 'ok',
+  running: s.running,
+  activeAlerts: s.activeAlerts || 0,
+  lastPollAt: s.lastPollAt || null,
+  feedState: s.feedState,
+  enabledFeeds: s.enabledFeeds,
+  failedFeeds: s.failedFeeds,
+  lastSuccessfulFetchAt: s.lastSuccessfulFetchAt,
+});
+
+/** @returns {import('../gateway-features').GatewayFeature} */
+const createFeature = ({ io, readJSON, writeJSON, DATA_DIR, providers }) => {
+  const service = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, providers, getSentinelConfig });
+  return {
+    name: 'sentinel',
+    room: 'sentinel',
+    routes: (app) => registerRoutes(app, { sentinelService: service, getSentinelConfig, updateSentinelConfig }),
+    ...monitorLifecycle('Sentinel', service),
+    health: () => summarizeSentinel(service.getStatus()),
+  };
+};
+
+module.exports = { createFeature, summarizeSentinel };

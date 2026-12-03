@@ -391,6 +391,8 @@ const createRealtimeBus = ({
   if (httpServer) attach(httpServer);
 
   return {
+    /** Register a feature room before the gateway binds. @param {string} room */
+    registerRoom: (room) => { joinable?.add(room); },
     sockets,
     attach,
     /** Undo `attach` for a server that never served (failed late bind). @param {import('node:http').Server} server */

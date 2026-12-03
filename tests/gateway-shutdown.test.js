@@ -1,4 +1,5 @@
 const { describe, it } = require('node:test');
+const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
@@ -80,8 +81,10 @@ describe('gateway shutdown owns admitted work', () => {
       const context = vm.createContext({
         isMaintenanceActive: () => maintenance,
         updownService: { getStatus: () => ({ running }), stop: () => calls.push('updown') },
-        sentinelService: { getStatus: () => ({ running }), stop: () => calls.push('sentinel') },
-        arbitrageService: { getStatus: () => ({ running }), stop: () => calls.push('arbitrage') },
+        features: gatewayFeatures({
+          Sentinel: { getStatus: () => ({ running }), stop: () => calls.push('sentinel') },
+          Arbitrage: { getStatus: () => ({ running }), stop: () => calls.push('arbitrage') },
+        }, () => maintenance),
         upDipPaper: { isRunning: () => running, stop: () => calls.push('paper') },
         upDipShadow: { isRunning: () => running, stop: () => calls.push('shadow') },
         upDipCandles: { stop: () => calls.push('candles') },

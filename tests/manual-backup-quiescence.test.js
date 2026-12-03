@@ -1,4 +1,5 @@
 const { describe, it } = require('node:test');
+const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -74,7 +75,8 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     SCORECARD_JOURNAL_WRITE_LABEL: JOURNAL_WRITE_LABEL,
     createGatewayWriters,
     gatewayServices: {
-      updownService: service('updown', true), sentinelService: service('sentinel', false), arbitrageService: service('arbitrage', true),
+      updownService: service('updown', true),
+      featureWriters: gatewayFeatures({ Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true) }).writers,
       upDipPaper: { ...service('paper', true), isRunning: () => true },
       upDipShadow: { ...service('shadow', true), isRunning: () => true },
       btcFeedService: { pauseHistory: async () => {}, resumeHistory() {}, pauseSeconds: async () => {}, resumeSeconds() {} },
