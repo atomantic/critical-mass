@@ -6,8 +6,12 @@
  * require config modules that would then form a require cycle.
  */
 
-/** True for non-null, non-array objects. */
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
+const isPlainObject = (value) => value !== null && typeof value === 'object'
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
 /** True only for number-typed finite values (no string coercion). */
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);

@@ -554,6 +554,7 @@ describe('UpDown config routes', () => {
       assert.equal(res.statusCode, 400, `400 for ${JSON.stringify(body)}`)
       assert.equal(res.body.success, false)
     }
+    assert.deepEqual((await put({ priceSource: 'cryptocom', extra: 1 })).body.errors, ['extra: unknown field'])
     assert.deepEqual(switched, [], 'nothing reached the service')
 
     const ok = await put({ priceSource: 'cryptocom' })

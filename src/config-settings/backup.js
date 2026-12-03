@@ -8,8 +8,26 @@
 // Node clamps delays above its signed 32-bit limit to 1 ms.
 const BACKUP_INTERVAL_BOUNDS = { min: 300000, max: 2147483647 };
 
+const BACKUP_DEFAULTS = {
+  enabled: true,
+  intervalMs: 24 * 60 * 60 * 1000, // 24 hours
+  maxBackups: 7,
+  fundStateIntervalMs: 60 * 60 * 1000, // 1 hour; small state snapshots close the recovery gap
+  fundStateMaxBackups: 24, // retain one day of hourly fund-state recovery points
+  includePriceCache: false, // price caches are ~45MB per exchange, can be regenerated
+};
+const BACKUP_CONFIG_SCHEMA = {
+  enabled: { type: 'boolean' },
+  intervalMs: { type: 'number', ...BACKUP_INTERVAL_BOUNDS },
+  // A zero/negative retention count could prune every archive.
+  maxBackups: { type: 'number', min: 1, max: 100, integer: true },
+  fundStateIntervalMs: { type: 'number', ...BACKUP_INTERVAL_BOUNDS },
+  fundStateMaxBackups: { type: 'number', min: 1, max: 168, integer: true },
+  includePriceCache: { type: 'boolean' },
+};
+
 /** Create the settings service using the facade-owned config operations. */
-const createBackupSettings = ({ loadConfig, mutateConfig, globalDefaults }) => {
+const createBackupSettings = ({ loadConfig, mutateConfig }) => {
   /**
    * Get backup configuration with defaults
    * @returns {Object} Backup config
@@ -18,7 +36,7 @@ const createBackupSettings = ({ loadConfig, mutateConfig, globalDefaults }) => {
     const config = loadConfig();
     const backup = config.global?.backup || {};
     const result = {
-      ...globalDefaults.backup,
+      ...BACKUP_DEFAULTS,
       ...backup,
     };
     // Files edited by hand bypass the API schema. Never hand an unsafe delay
@@ -26,7 +44,7 @@ const createBackupSettings = ({ loadConfig, mutateConfig, globalDefaults }) => {
     for (const key of ['intervalMs', 'fundStateIntervalMs']) {
       const value = result[key];
       if (!Number.isFinite(value) || value < BACKUP_INTERVAL_BOUNDS.min || value > BACKUP_INTERVAL_BOUNDS.max) {
-        result[key] = globalDefaults.backup[key];
+        result[key] = BACKUP_DEFAULTS[key];
       }
     }
     return result;
@@ -42,7 +60,7 @@ const createBackupSettings = ({ loadConfig, mutateConfig, globalDefaults }) => {
 
     config.global = config.global || {};
     config.global.backup = {
-      ...globalDefaults.backup,
+      ...BACKUP_DEFAULTS,
       ...current,
       ...updates,
     };
@@ -51,4 +69,4 @@ const createBackupSettings = ({ loadConfig, mutateConfig, globalDefaults }) => {
   return { getBackupConfig, updateBackupConfig };
 };
 
-module.exports = { createBackupSettings, BACKUP_INTERVAL_BOUNDS };
+module.exports = { createBackupSettings, BACKUP_DEFAULTS, BACKUP_INTERVAL_BOUNDS, BACKUP_CONFIG_SCHEMA };

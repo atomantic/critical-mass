@@ -8,7 +8,8 @@
 const { createContextLogger } = require('../logger');
 const { validateEndpointUrl } = require('../url-validator');
 const { registerMonitorRoutes } = require('./route-utils');
-const { validateConfigUpdate, SENTINEL_CONFIG_SCHEMA, validateSentinelConfigUpdate } = require('../config-validator');
+const { validateConfigUpdate } = require('../schema-validate');
+const { SENTINEL_CONFIG_SCHEMA } = require('../config-settings/sentinel');
 
 /**
  * Context logger for the Sentinel routes. Sentinel watches news feeds rather
@@ -22,70 +23,28 @@ const sentinelRouteLogger = (route) => createContextLogger({
   route,
 });
 
-// Allowlist of top-level keys accepted by updateSentinelConfig.
-// Sub-objects (aiClassification, keywords, feeds) are whitelisted as a unit
-// and value-checked below by validateSentinelConfigUpdate (issue #687).
-const SENTINEL_CONFIG_ALLOWED_KEYS = new Set([
-  'enabled',
-  'pollIntervalMs',
-  'maxAlerts',
-  'aiClassification',
-  'feeds',
-  'keywords',
-]);
-
 const validateConfig = async (body, logger) => {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return { error: 'Request body must be a JSON object' };
-  }
-
-  // Strip any keys not in the allowlist (mass-assignment defence).
-  const sanitized = {};
-  for (const key of Object.keys(body)) {
-    if (SENTINEL_CONFIG_ALLOWED_KEYS.has(key)) {
-      sanitized[key] = body[key];
-    }
-  }
-
-  if (Object.keys(sanitized).length === 0) {
-    return { error: `No recognised config keys. Allowed: ${[...SENTINEL_CONFIG_ALLOWED_KEYS].join(', ')}` };
-  }
-
-  // Value-validate every key before anything is persisted or looked up
-  // (issue #687): flat fields (enabled/pollIntervalMs/maxAlerts) via the
-  // shared schema, nested/array fields (aiClassification/feeds/keywords)
-  // via the dedicated sub-validator. This runs before the SSRF loop below
-  // so a non-array `feeds` is rejected outright instead of silently
-  // skipping that check.
-  const { errors: flatErrors } = validateConfigUpdate(SENTINEL_CONFIG_SCHEMA, sanitized);
-  const { errors: nestedErrors } = validateSentinelConfigUpdate(sanitized);
-  const validationErrors = [...flatErrors, ...nestedErrors];
-  if (validationErrors.length > 0) {
-    return { errors: validationErrors };
-  }
+  const { value, errors } = validateConfigUpdate(SENTINEL_CONFIG_SCHEMA, body, { unknown: 'error' });
+  if (errors.length > 0) return { errors };
+  if (Object.keys(value).length === 0) return { error: 'No settings to update' };
 
   // SSRF guard (issue #215-A): validate every feed URL at config-write time,
   // not just before each poll fetch, so an unsafe URL never even lands in
   // config.json. The poller (feed-poller.js) re-validates before each fetch
   // too, since config can also be edited by hand outside this endpoint.
-  if (Array.isArray(sanitized.feeds)) {
-    for (const feed of sanitized.feeds) {
-      if (!feed || typeof feed.url !== 'string') {
-        return { error: 'Each feed requires a url string' };
-      }
-      const validation = await validateEndpointUrl(feed.url);
-      if (!validation.valid) {
-        logger.warn(`⚠️ Sentinel config rejected: unsafe feed url "${feed.url}": ${validation.error}`, {
-          action: 'update-config',
-          url: feed.url,
-          error: validation.error,
-        });
-        return { error: `Feed URL "${feed.url}" is not allowed: ${validation.error}` };
-      }
+  for (const feed of value.feeds ?? []) {
+    const validation = await validateEndpointUrl(feed.url);
+    if (!validation.valid) {
+      logger.warn(`⚠️ Sentinel config rejected: unsafe feed url "${feed.url}": ${validation.error}`, {
+        action: 'update-config',
+        url: feed.url,
+        error: validation.error,
+      });
+      return { error: `Feed URL "${feed.url}" is not allowed: ${validation.error}` };
     }
   }
 
-  return { value: sanitized };
+  return { value };
 };
 
 /**

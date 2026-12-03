@@ -27,12 +27,43 @@ const SENTINEL_DEFAULTS = {
 // Same "~1ms setInterval" clamp risk as BACKUP_INTERVAL_BOUNDS (#547): a
 // 60s floor keeps a bad pollIntervalMs from hammering every configured RSS
 // feed back-to-back, a 24h ceiling keeps it from effectively never running.
-// Shared with SENTINEL_CONFIG_SCHEMA (config-validator.js) so the PUT-time
+// Shared with SENTINEL_CONFIG_SCHEMA so the PUT-time
 // bound and the on-disk clamp below never drift apart (issue #687).
 const SENTINEL_POLL_INTERVAL_BOUNDS = { min: 60000, max: 86400000 };
 // alerts.slice(-maxAlerts) (sentinel-service.js) needs a small positive
 // integer — 0/negative/non-finite would keep the wrong tail (or none).
 const SENTINEL_MAX_ALERTS_BOUNDS = { min: 1, max: 5000 };
+
+const SENTINEL_CONFIG_SCHEMA = {
+  enabled: { type: 'boolean' },
+  pollIntervalMs: { type: 'number', ...SENTINEL_POLL_INTERVAL_BOUNDS, integer: true },
+  maxAlerts: { type: 'number', ...SENTINEL_MAX_ALERTS_BOUNDS, integer: true },
+  aiClassification: {
+    type: 'object',
+    fields: {
+      enabled: { type: 'boolean' },
+      maxPerHour: { type: 'number', min: 0, max: 1000, integer: true },
+    },
+  },
+  feeds: {
+    type: 'array',
+    maxLength: 50,
+    of: {
+      type: 'object',
+      fields: {
+        name: { type: 'string', required: true },
+        url: { type: 'string', required: true },
+        enabled: { type: 'boolean' },
+      },
+    },
+  },
+  keywords: {
+    type: 'object',
+    fields: Object.fromEntries(Object.keys(SENTINEL_DEFAULTS.keywords).map(key => [
+      key, { type: 'array', of: { type: 'string' } },
+    ])),
+  },
+};
 
 /** Create the settings service using the facade-owned config operations. */
 const createSentinelSettings = ({ loadConfig, mutateConfig }) => {
@@ -87,4 +118,4 @@ const createSentinelSettings = ({ loadConfig, mutateConfig }) => {
   return { getSentinelConfig, updateSentinelConfig };
 };
 
-module.exports = { createSentinelSettings, SENTINEL_DEFAULTS, SENTINEL_POLL_INTERVAL_BOUNDS, SENTINEL_MAX_ALERTS_BOUNDS };
+module.exports = { createSentinelSettings, SENTINEL_DEFAULTS, SENTINEL_POLL_INTERVAL_BOUNDS, SENTINEL_MAX_ALERTS_BOUNDS, SENTINEL_CONFIG_SCHEMA };

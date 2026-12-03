@@ -27,7 +27,9 @@ const { createContextLogger } = require('../logger');
 const { syncFundOrders, runIntervalCycle, resumePendingBuy, executeConsolidation, reconcilePlacementIntent, retryFailedSell } = require('../dca-engine');
 const { shouldAutoResumeRegime, readBooleanFlag } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
-const { validateConfigUpdate, validateAndSanitizeRegimeConfig, EXCHANGE_CONFIG_SCHEMA } = require('../config-validator');
+const { validateConfigUpdate } = require('../schema-validate');
+const { validateAndSanitizeRegimeConfig } = require('../config-validator');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../config-settings/exchange');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
 const { fundRoute, createIPCResolver, tradeResultStatusCode, sendValidationErrors } = require('./route-utils');
 
@@ -299,11 +301,12 @@ module.exports = (app, deps) => {
   app.put('/api/:exchange/config', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const logger = exchangeLogger(exchange, pair, '/api/:exchange/config');
-    const { value: updates, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, req.body);
+    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
+    const { regime: rawRegime, schedulerInterval: _schedulerInterval, simpleDcaEnabled: _simpleDcaEnabled, daysToSpread: _daysToSpread, ...updates } = value;
     const prepared = prepareConfigUpdate({
-      exchange, pair, updates, fullConfig: true, rawRegime: req.body?.regime,
+      exchange, pair, updates, fullConfig: true, rawRegime,
       onProductMismatch: ({ productId, incomingBase, pairBase }) => {
         logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected config save: productId "${productId}" trades ${incomingBase}, not ${pairBase}`, {
           action: 'update-config', productId, incomingBase, pairBase,

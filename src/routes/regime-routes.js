@@ -144,13 +144,8 @@ module.exports = (app, deps) => {
   app.put('/api/:exchange/regime/config', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const logger = regimeLogger(exchange, pair, '/api/:exchange/regime/config');
-    const rawUpdates = req.body;
-    if (typeof rawUpdates !== 'object' || rawUpdates === null || Array.isArray(rawUpdates)) {
-      return sendValidationErrors(res, ['config update must be an object']);
-    }
-
     const prepared = prepareConfigUpdate({
-      exchange, pair, updates: rawUpdates,
+      exchange, pair, updates: req.body,
       onDroppedKeys: (droppedKeys) => {
         logger.warn(`⚠️ 🧹 [${exchange}/${pair}] Ignored unknown regime config keys: ${droppedKeys.join(', ')}`, {
           action: 'update-config', droppedKeys,

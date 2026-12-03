@@ -2,12 +2,11 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const {
-  validateConfigUpdate,
-  sanitizeRegimeConfig,
-  EXCHANGE_CONFIG_SCHEMA,
-  AGGRESSIVENESS_SCHEMA,
-} = require('../src/config-validator');
+const { sanitizeRegimeConfig } = require('../src/config-validator');
+const { validateConfigUpdate } = require('../src/schema-validate');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config-settings/exchange');
+const { PRESETS_CONFIG_SCHEMA } = require('../src/config-settings/aggressiveness');
+const AGGRESSIVENESS_SCHEMA = PRESETS_CONFIG_SCHEMA.moderate.fields;
 
 const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('../src/regime-preset-contract');
 

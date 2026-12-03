@@ -93,10 +93,20 @@ describe('aggressiveness preset save/read/apply contract', () => {
   const savePreset = (app, update) => invoke(app, 'PUT /api/presets/aggressiveness', { body: { moderate: update } });
   const fundReq = body => ({ params: { exchange: 'cryptocom' }, query: { pair: 'CRO_USD' }, body });
 
+  it('rejects unknown preset fields without saving the valid subset', async () => {
+    const { app, calls } = setup();
+    const before = await getPresets(app);
+    const res = await savePreset(app, { mergeProximityScale: 2, unknownPresetKey: 99 });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body.errors, ['moderate.unknownPresetKey: unknown field']);
+    assert.deepEqual((await getPresets(app)).body, before.body);
+    assert.equal(calls.length, 0);
+  });
+
   it('persists merge proximity, preserves stored overrides, and only applies on an explicit fund PUT', async () => {
     const { app, calls } = setup();
     const beforeFund = await invoke(app, 'GET /api/:exchange/regime/config', fundReq({}));
-    const saved = await savePreset(app, { mergeProximityScale: 2, unknownPresetKey: 99 });
+    const saved = await savePreset(app, { mergeProximityScale: 2 });
     assert.equal(saved.statusCode, 200);
     assert.equal(saved.body.success, true);
     assert.equal(saved.body.presets.moderate.mergeProximityScale, 2);
@@ -104,7 +114,6 @@ describe('aggressiveness preset save/read/apply contract', () => {
     assert.deepStrictEqual(read.body, saved.body);
     assert.equal(read.body.presets.moderate.entryOffsetBps, 20);
     assert.equal(read.body.presets.moderate.targetMarkup, 0.2);
-    assert.equal(read.body.presets.moderate.unknownPresetKey, undefined);
     assert.deepStrictEqual(read.body.presets.conservative, DEFAULT_AGGRESSIVENESS_PRESETS.conservative);
     assert.equal(calls.length, 0);
     const untouched = await invoke(app, 'GET /api/:exchange/regime/config', fundReq({}));

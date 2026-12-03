@@ -3,7 +3,7 @@
  * Settings Routes: Aggressiveness Presets, Notifications, Backups
  */
 
-const { getNotificationConfig, updateNotificationConfig, getAggressivenessPresets, updateAggressivenessPresets, DEFAULT_AGGRESSIVENESS_PRESETS, getBackupConfig, updateBackupConfig, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config-utils');
+const { getNotificationConfig, updateNotificationConfig, getAggressivenessPresets, updateAggressivenessPresets, getBackupConfig, updateBackupConfig, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config-utils');
 const {
   createBackup,
   listBackups,
@@ -19,8 +19,10 @@ const {
 const { createContextLogger } = require('../logger');
 const { performRestore } = require('../restore-coordinator');
 const { drainPendingWrites } = require('../pending-writes');
-const { validateConfigUpdate, AGGRESSIVENESS_SCHEMA, BACKUP_CONFIG_SCHEMA, validateNotificationConfigUpdate } = require('../config-validator');
-const { PresetValidationError } = require('../config-settings/aggressiveness');
+const { validateConfigUpdate } = require('../schema-validate');
+const { BACKUP_CONFIG_SCHEMA } = require('../config-settings/backup');
+const { NOTIFICATION_CONFIG_SCHEMA } = require('../config-settings/notification');
+const { PRESETS_CONFIG_SCHEMA, PresetValidationError } = require('../config-settings/aggressiveness');
 const { asyncRoute, sendValidationErrors } = require('./route-utils');
 
 /**
@@ -58,36 +60,18 @@ module.exports = (app, deps) => {
   });
 
   app.put('/api/presets/aggressiveness', (req, res) => {
-    const updates = req.body;
-    if (typeof updates !== 'object' || updates === null || Array.isArray(updates)) {
-      return sendValidationErrors(res, ['Request body must be an object']);
-    }
-
-    const validLevels = Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS);
-    const errors = [];
-    const sanitized = {};
-
-    for (const [level, params] of Object.entries(updates)) {
-      if (!validLevels.includes(level)) { errors.push(`Unknown level: ${level}`); continue; }
-      if (typeof params !== 'object' || params === null) { errors.push(`${level}: params must be an object`); continue; }
-      const { value: validParams, errors: paramErrors } = validateConfigUpdate(AGGRESSIVENESS_SCHEMA, params);
-      for (const err of paramErrors) errors.push(`${level}.${err}`);
-      sanitized[level] = validParams;
-    }
-
-    if (errors.length > 0) {
-      return sendValidationErrors(res, errors);
-    }
+    const { value: updates, errors } = validateConfigUpdate(PRESETS_CONFIG_SCHEMA, req.body, { unknown: 'error' });
+    if (errors.length > 0) return sendValidationErrors(res, errors);
 
     try {
-      updateAggressivenessPresets(sanitized);
+      updateAggressivenessPresets(updates);
     } catch (err) {
       if (!(err instanceof PresetValidationError)) throw err;
       return sendValidationErrors(res, err.errors);
     }
     settingsLogger('/api/presets/aggressiveness').info('ℹ️ 🔧 Aggressiveness presets updated', {
       action: 'update-presets',
-      levels: Object.keys(sanitized),
+      levels: Object.keys(updates),
     });
     const presets = getAggressivenessPresets();
     res.json({ success: true, presets });
@@ -109,22 +93,15 @@ module.exports = (app, deps) => {
   });
 
   app.put('/api/notifications/config', (req, res) => {
-    const updates = { ...req.body };
+    const { value: updates, errors } = validateConfigUpdate(NOTIFICATION_CONFIG_SCHEMA, req.body, { unknown: 'error' });
+    if (errors.length > 0) return sendValidationErrors(res, errors);
+
     // Server timezone is read-only response metadata, never configuration.
     delete updates.timezone;
     // Round-trip guard: GET /api/notifications/config masks the bot token.
     // If a client echoes the masked value back, drop it so the stored token
     // is preserved instead of being overwritten with the mask.
-    if (updates.telegram && isMaskedSecret(updates.telegram.botToken)) {
-      const telegram = { ...updates.telegram };
-      delete telegram.botToken;
-      updates.telegram = telegram;
-    }
-
-    const { errors } = validateNotificationConfigUpdate(updates);
-    if (errors.length > 0) {
-      return sendValidationErrors(res, errors);
-    }
+    if (isMaskedSecret(updates.telegram?.botToken)) delete updates.telegram.botToken;
 
     updateNotificationConfig(updates);
     notifier.updateConfig(updates);
@@ -151,7 +128,7 @@ module.exports = (app, deps) => {
   }));
 
   app.put('/api/backups/config', (req, res) => {
-    const { value: updates, errors } = validateConfigUpdate(BACKUP_CONFIG_SCHEMA, req.body);
+    const { value: updates, errors } = validateConfigUpdate(BACKUP_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
     updateBackupConfig(updates);

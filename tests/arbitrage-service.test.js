@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 
 const { createArbitrageService } = require('../src/arbitrage/arbitrage-service');
-const { createArbitrageSettings, validateArbitrageConfigUpdate, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
+const { createArbitrageSettings, ARBITRAGE_CONFIG_SCHEMA, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
 const { tradeEvents } = require('../src/trade-events');
+const { validateConfigUpdate } = require('../src/schema-validate');
 const registerArbitrageRoutes = require('../src/routes/arbitrage-routes');
 
 const MARKETS = [
@@ -88,7 +89,17 @@ const configEndpoint = (service, config) => {
       for (const [id, patch] of Object.entries(venues || {})) Object.assign(config.venues[id], patch);
     },
   });
-  return (body) => handler({ body }, { json: (result) => assert.equal(result.success, true) }, (err) => { throw err; });
+  return async (body, expectedStatus = 200) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this.body = payload; return this; },
+    };
+    await handler({ body }, res, (err) => { throw err; });
+    assert.equal(res.statusCode, expectedStatus);
+    assert.equal(res.body.success, expectedStatus === 200);
+    return res.body;
+  };
 };
 
 const captureTradeEvents = () => {
@@ -372,12 +383,32 @@ describe('arbitrage service episodes', () => {
 
 describe('arbitrage config', () => {
   it('validates updates and rejects unknown or out-of-range keys', () => {
-    assert.deepEqual(validateArbitrageConfigUpdate({ enabled: true, alertMinNetBps: 25, venues: { kraken: { takerFeeBps: 26 } } }), {
+    assert.deepEqual(validateConfigUpdate(ARBITRAGE_CONFIG_SCHEMA, { enabled: true, alertMinNetBps: 25, venues: { kraken: { takerFeeBps: 26 } } }, { unknown: 'error' }), {
       value: { enabled: true, alertMinNetBps: 25, venues: { kraken: { takerFeeBps: 26 } } },
       errors: [],
     });
-    const { errors } = validateArbitrageConfigUpdate({ pollIntervalMs: 10, venues: { binance: {} }, quoteCurrencies: ['cad'], placeOrders: true });
+    const { errors } = validateConfigUpdate(ARBITRAGE_CONFIG_SCHEMA, { pollIntervalMs: 10, venues: { binance: {} }, quoteCurrencies: ['cad'], placeOrders: true }, { unknown: 'error' });
     assert.equal(errors.length, 4, errors.join('; '));
+  });
+
+  it('rejects unknown config fields before changing config or applying updates', async () => {
+    const { service, config } = makeService();
+    const before = structuredClone(config);
+    const res = await configEndpoint(service, config)({
+      enabled: !config.enabled,
+      venues: { kraken: { typo: true } },
+      unknownKey: true,
+    }, 400);
+
+    assert.deepEqual(res.errors, ['venues.kraken.typo: unknown field', 'unknownKey: unknown field']);
+    assert.deepEqual(config, before);
+  });
+
+  it('deduplicates valid quote currencies by first occurrence', async (t) => {
+    const { service, config } = makeService();
+    t.after(() => service.stop());
+    await configEndpoint(service, config)({ quoteCurrencies: ['CAD', 'USD', 'CAD'] });
+    assert.deepEqual(config.quoteCurrencies, ['CAD', 'USD']);
   });
 
   it('merges per-venue updates and clamps hand-edited values', () => {

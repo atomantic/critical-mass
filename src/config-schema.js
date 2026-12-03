@@ -6,6 +6,8 @@
  * @typedef {import('./types').MultiExchangeConfig} MultiExchangeConfig
  */
 
+const { BACKUP_DEFAULTS } = require('./config-settings/backup');
+const { DEFAULTS } = require('./config-settings/exchange');
 const { REGIME_DEFAULTS, MERGE_PROXIMITY_BOUNDS } = require('../shared/regime-fields.mjs');
 const DEFAULT_MAX_USDC_DEPLOYED = REGIME_DEFAULTS.maxUsdcDeployed;
 // Legacy input remains readable for the engine's startup warning.
@@ -63,37 +65,11 @@ const computeDiff = (base, modified, selected = {}) => {
   return diff;
 };
 
-/**
- * Default configuration values
- * @type {ExchangeConfig}
- */
-const DEFAULTS = {
-  productId: 'BTC-USDC',
-  totalAllocation: 10000,
-  intervalsToSpread: 60,
-  intervalType: 'daily',
-  sellMarkupPercent: 10,
-  holdbackPercent: 5,
-  minOrderSize: 1,
-  maxBuyPrice: 500000,
-  enabled: false,
-  dryRun: true,
-  dcaStrategy: 'fixed',
-  fibBaseAmount: 10,
-};
-
 /** Global default configuration. */
 const GLOBAL_DEFAULTS = {
   simpleDcaEnabled: false,
   schedulerInterval: 30000,
-  backup: {
-    enabled: true,
-    intervalMs: 24 * 60 * 60 * 1000, // 24 hours
-    maxBackups: 7,
-    fundStateIntervalMs: 60 * 60 * 1000, // 1 hour; small state snapshots close the recovery gap
-    fundStateMaxBackups: 24, // retain one day of hourly fund-state recovery points
-    includePriceCache: false, // price caches are ~45MB per exchange, can be regenerated
-  },
+  backup: BACKUP_DEFAULTS,
 };
 
 /**

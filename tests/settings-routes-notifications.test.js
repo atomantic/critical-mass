@@ -165,10 +165,11 @@ describe('PUT /api/notifications/config', () => {
     { label: 'events: non-object', body: { events: [] } },
     { label: 'events: unknown key', body: { events: { unexpected: true } } },
     { label: 'events: non-boolean value', body: { events: { buy_filled: 'yes' } } },
-    { label: 'unknown top-level key', body: { unexpected: true } },
+    { label: 'unknown top-level key', body: { dailySummaryHour: 9, unexpected: true }, field: 'unexpected' },
+    { label: 'quietHours: unknown key', body: { quietHours: { typo: 9 } }, field: 'quietHours.typo' },
   ];
 
-  for (const { label, body } of invalidCases) {
+  for (const { label, body, field } of invalidCases) {
     it(`rejects ${label} with 400 and leaves stored config unchanged`, async () => {
       const { app, getUpdateConfigCalls } = setup();
       const before = configUtils.getNotificationConfig();
@@ -176,6 +177,7 @@ describe('PUT /api/notifications/config', () => {
       assert.equal(res.statusCode, 400, JSON.stringify(res.body));
       assert.equal(res.body.success, false);
       assert.ok(res.body.errors.length > 0);
+      if (field) assert.deepEqual(res.body.errors, [`${field}: unknown field`]);
       assert.deepStrictEqual(configUtils.getNotificationConfig(), before);
       assert.equal(getUpdateConfigCalls(), 0);
     });
