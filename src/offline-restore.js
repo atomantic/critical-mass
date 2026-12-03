@@ -103,18 +103,12 @@ const withOperatorLock = async (dataDir, operation) => {
  * @param {Function} params.applyStaged
  * @param {() => Promise<{success: boolean, filename?: string, error?: string}>} params.createBackup
  * @param {() => Promise<unknown>} params.startStack
- * @param {boolean} [params.inContainer]
  * @param {{info: Function, warn: Function, error: Function}} params.logger
  * @returns {Promise<Outcome>}
  */
-const runOfflineRestore = async ({ inContainer = false, ...params }) => {
-  if (inContainer) {
-    return refuse('unsupported-deployment', 'Offline restore supports the native PM2 stack only. In Docker, restore from the dashboard.');
-  }
-  return withOperatorLock(params.dataDir, () => restoreOffline(params));
-};
+const runOfflineRestore = (params) => withOperatorLock(params.dataDir, () => restoreOffline(params));
 
-/** @param {Omit<Parameters<typeof runOfflineRestore>[0], 'inContainer'>} params @returns {Promise<Outcome>} */
+/** @param {Parameters<typeof runOfflineRestore>[0]} params @returns {Promise<Outcome>} */
 const restoreOffline = async ({ filename, options = {}, dataDir, stack, stageRestore, applyStaged, createBackup, startStack, logger }) => {
   const reserved = readOfflineReservation(dataDir);
   if (reserved) {
@@ -143,6 +137,7 @@ const restoreOffline = async ({ filename, options = {}, dataDir, stack, stageRes
       const writers = listWriterRegistrations(dataDir);
       return refuse('writers-registered', `${error.message} No files were changed.${writers.length ? ` Still registered: ${writers.join(', ')}. ${STALE_HINT}` : ''}`, { writers });
     }
+    logger.info(`ℹ️ 💾 Data directory reserved (${release.id}). If this command is interrupted, run \`npm run restore:offline -- --recover ${release.id}\`.`);
     // A writer started between the stop and the reservation is visible here
     // (registered) or to PM2 (relaunched).
     const relaunched = failure(() => stack.assertStopped(stack.names));
@@ -226,9 +221,9 @@ const recoverOffline = ({ dataDir, reservationId, stack, recoverIncompleteRestor
 };
 
 /**
- * Remove registrations left by processes that died without exiting cleanly.
- * Only PM2's confirmation that the stack is stopped and this explicit command
- * authorize it; a PID or a marker's age never does.
+ * Remove registrations left by processes that died without exiting cleanly:
+ * on this explicit command, with PM2 confirming the stack stopped, and only
+ * for markers whose process is gone (ESRCH). Age never counts.
  * The reservation (an abandoned one, or a fresh one held here) keeps new
  * registrations out while the confirmed-stale ones are removed.
  * @param {{dataDir: string, stack: Stack}} params
@@ -240,8 +235,10 @@ const clearStaleWriters = ({ dataDir, stack }) => withOperatorLock(dataDir, () =
   try {
     const running = failure(() => stack.assertStopped(stack.names));
     if (running) return refuse('stop-unconfirmed', `${running.message} Stop the stack with \`npm run pm2:stop\` first.`);
-    const writers = clearStaleWriterRegistrations(dataDir);
-    return { ok: true, cleared: writers, message: writers.length ? `Cleared ${writers.length} stale registration(s): ${writers.join(', ')}.` : 'No writer registrations were present.' };
+    const { cleared, kept } = clearStaleWriterRegistrations(dataDir);
+    const note = cleared.length ? `Cleared ${cleared.length} stale registration(s): ${cleared.join(', ')}.` : 'No stale writer registrations were present.';
+    if (kept.length) return refuse('writers-alive', `${note} Kept ${kept.join(', ')}: their processes are still running or could not be confirmed gone. Stop them, then retry.`, { cleared, kept });
+    return { ok: true, cleared, message: note };
   } finally {
     if (release) release();
   }

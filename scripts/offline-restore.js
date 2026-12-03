@@ -42,9 +42,12 @@ function parseArgs(argv) {
   return parsed;
 }
 
-/** @param {string[]} argv @param {{run?: import('./pm2-stack').CommandRunner, dataDir?: string}} [deps] */
-async function main(argv, { run = spawnSync, dataDir } = {}) {
+/** @param {string[]} argv @param {{run?: import('./pm2-stack').CommandRunner, dataDir?: string, inContainer?: boolean}} [deps] */
+async function main(argv, { run = spawnSync, dataDir, inContainer = fs.existsSync('/.dockerenv') } = {}) {
   const args = parseArgs(argv);
+  if (inContainer) {
+    return { ok: /** @type {const} */ (false), code: 'unsupported-deployment', error: 'Offline restore supports the native PM2 stack only. In Docker, restore from the dashboard.' };
+  }
   // Resolve the data directory exactly as `npm start` does before loading modules that capture it.
   require('../src/runtime-env').loadRuntimeEnv();
   const DATA_DIR = dataDir ?? require('../src/paths').DATA_DIR;
@@ -68,7 +71,6 @@ async function main(argv, { run = spawnSync, dataDir } = {}) {
     applyStaged,
     createBackup: () => createBackup(),
     startStack: () => stackMain('start', { run }),
-    inContainer: fs.existsSync('/.dockerenv'),
     logger,
   });
 }

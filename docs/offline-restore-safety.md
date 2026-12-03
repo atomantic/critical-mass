@@ -32,6 +32,10 @@ stopped, so every process it launches registers for its lifetime. Offline
 restore refuses when registration is not enabled, inside a container
 (`/.dockerenv`), or while any registration remains.
 
+A writer started before the first `npm start` enabled registration has no
+marker, so the operator finishes running commands before that start (README).
+All three modes refuse inside a container.
+
 Unsupported during an offline restore: Docker (its bootstrap writes before Node
 entry points start), `npm run dev`, a second checkout or PM2 daemon, and
 ad-hoc tools pointed at the same `CRITICAL_MASS_DATA_DIR`. This is a
@@ -49,7 +53,8 @@ it persists with no command running, remove it by hand.
 
 - **Killed before the reservation:** nothing changed. Stage directories
   are swept at the next boot.
-- **Killed while reserved:** the reservation, which holds an owner record
+- **Killed while reserved:** the id is printed as soon as the reservation is
+  taken, and a retry prints it again. The reservation, which holds an owner record
   (`owner.json` with a random id), stays. Every participating start refuses
   before reading state, so a mixed generation never loads. A retry refuses,
   and so does the boot guard. `--recover <id>` requires the matching id, a
@@ -59,7 +64,9 @@ it persists with no command running, remove it by hand.
   journal never applies an archive.
 - **Stale registrations** (forced kill): `--clear-stale-writers` removes
   them only while PM2 confirms the stack stopped, on explicit operator
-  request. A PID or a marker's age is never treated as proof. It holds a
+  request, and only for markers whose PID reports ESRCH. That is the same
+  proof of death `src/file-lock.js` uses. A live, reused or unparseable PID
+  keeps its marker, and a marker's age never counts. It holds a
   reservation (or the abandoned one) throughout, so a writer starting
   meanwhile refuses instead of losing its marker.
 - **Release** renames the reservation aside with its owner record intact

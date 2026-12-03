@@ -331,6 +331,6 @@ const releaseOwnerFileLock = (lock) => {
 };
 
 module.exports = {
-  acquireIdentityLock, waitForLock, waitForLockAsync, withUnreclaimedLock, sweepLocksAtColdStart,
+  isDeadPid, acquireIdentityLock, waitForLock, waitForLockAsync, withUnreclaimedLock, sweepLocksAtColdStart,
   tryOwnerDirectoryLock, readOwner, acquireOwnerFileLock, breakFileLock, fileLockIsHeld, releaseOwnerFileLock,
 };

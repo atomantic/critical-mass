@@ -95,16 +95,19 @@ If the archive would remove funds from your configuration, add
 `--accept-fund-removal` (or `--acknowledge-removed-fund coinbase/BTC-USDC` for
 each one), as the dashboard asks.
 
-Before the first offline restore, run `npm start` once to enable writer
-registration. Don't run `npm run dev`, a second checkout, or other scripts
-against the same data directory during the restore. Docker installs use the
-dashboard restore.
+Before the first offline restore, finish any running Critical Mass commands
+or scripts, then run `npm start` once to enable writer registration. Don't run
+`npm run dev`, a second checkout, or other scripts against the same data
+directory during the restore. Docker installs use the dashboard restore.
 
-If the command is interrupted, the stack refuses to start until you run the
-recovery command it prints, `npm run restore:offline -- --recover <id>`. That
-rolls back the partly applied archive. If a process crashed and left a stale
-registration, the command names it. Once you have checked that nothing else is
-running, clear it with `npm run restore:offline -- --clear-stale-writers`.
+If the command is interrupted after it reserves the data directory, the stack
+refuses to start until you run `npm run restore:offline -- --recover <id>`. That
+command rolls back the partly applied archive. The restore prints the id before
+it changes anything. If you missed it, run the restore command again: it
+refuses and prints the recovery command. If a crashed process left a stale
+registration, the restore names it, and
+`npm run restore:offline -- --clear-stale-writers` removes it once that process
+has exited.
 
 ## Installation
 

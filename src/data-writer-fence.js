@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { DATA_DIR } = require('./paths');
+const { isDeadPid } = require('./file-lock');
 
 const PREFIX = '.maintenance-fence-';
 const WRITER_PREFIX = PREFIX + 'writer-';
@@ -185,16 +186,25 @@ function releaseReservation(dataDir, id) {
 }
 
 /**
- * Remove every registration once the operator has confirmed their processes
- * are gone (see src/offline-restore.js). Returns the removed names.
+ * Remove registrations whose recorded process no longer exists (ESRCH), the
+ * same proof of death the repository's identity locks use. A live, reused or
+ * unparseable PID keeps its marker. Native only: a PID from another namespace
+ * proves nothing.
  * @param {string} dataDir
- * @returns {string[]}
+ * @returns {{cleared: string[], kept: string[]}}
  */
 function clearStaleWriterRegistrations(dataDir) {
   const root = fs.realpathSync(dataDir);
-  const names = listWriterRegistrations(root);
-  for (const name of names) fs.rmdirSync(path.join(root, name));
-  return names;
+  const cleared = [];
+  const kept = [];
+  for (const name of listWriterRegistrations(root)) {
+    const pid = Number(/^(\d+)-[0-9a-f-]{36}$/.exec(name.slice(WRITER_PREFIX.length))?.[1]);
+    if (isDeadPid(pid)) {
+      fs.rmdirSync(path.join(root, name));
+      cleared.push(name);
+    } else kept.push(name);
+  }
+  return { cleared, kept };
 }
 
 module.exports = {

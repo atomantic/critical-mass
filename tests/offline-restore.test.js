@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 const { ledgerOf } = require('./helpers/ledger-fixture');
 const { createBackup, stageRestore, applyStaged } = require('../src/backup-service');
@@ -31,6 +32,13 @@ const writeJson = (file, value) => {
   fs.writeFileSync(file, JSON.stringify(value));
 };
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+/** A registration left by a process that has exited (its PID now reports ESRCH). */
+const deadMarker = (dataDir) => {
+  const { pid } = spawnSync(process.execPath, ['-e', '']);
+  const name = `${fence.WRITER_PREFIX}${pid}-${randomUUID()}`;
+  fs.mkdirSync(path.join(dataDir, name));
+  return name;
+};
 
 /** PM2 stand-in recording the order of operations. */
 const fakeStack = (events, { stopFails = false, relaunch = false, running = true } = {}) => {
@@ -171,8 +179,7 @@ describe('offline restore', () => {
     assert.equal(fs.existsSync(path.join(install.fundDir, FLAG)), true);
   });
 
-  it('refuses outside the supported native deployment or without writer registration', async () => {
-    assert.equal((await restore([], { inContainer: true })).ok === false, true);
+  it('refuses without writer registration', async () => {
     fs.rmdirSync(path.join(install.dataDir, fence.EVIDENCE_NAME));
     const events = [];
     const outcome = await restore(events);
@@ -243,10 +250,10 @@ describe('offline restore', () => {
   });
 
   it('clears stale registrations only while PM2 confirms the stack stopped, holding new ones out', async () => {
-    fs.mkdirSync(path.join(install.dataDir, `${fence.WRITER_PREFIX}4242-orphan`));
+    const orphan = deadMarker(install.dataDir);
     const refused = await clearStaleWriters({ dataDir: install.dataDir, stack: fakeStack([]) });
     assert.equal(refused.ok === false && refused.code, 'stop-unconfirmed');
-    assert.deepEqual(fence.listWriterRegistrations(install.dataDir), [`${fence.WRITER_PREFIX}4242-orphan`]);
+    assert.deepEqual(fence.listWriterRegistrations(install.dataDir), [orphan]);
     assert.equal(fence.readOfflineReservation(install.dataDir), null);
     const stack = fakeStack([], { running: false });
     const cleared = await clearStaleWriters({ dataDir: install.dataDir, stack: { ...stack, assertStopped: (names) => {
@@ -258,9 +265,21 @@ describe('offline restore', () => {
     assert.deepEqual(bookkeeping(), []);
   });
 
+  it('keeps a registration whose process is still alive, even outside PM2', async () => {
+    const orphan = deadMarker(install.dataDir);
+    const release = fence.registerConfiguredDataWriter(install.dataDir);
+    assert.ok(release);
+    const live = fence.listWriterRegistrations(install.dataDir).filter((name) => name !== orphan);
+    const outcome = await clearStaleWriters({ dataDir: install.dataDir, stack: fakeStack([], { running: false }) });
+    assert.equal(outcome.ok === false && outcome.code, 'writers-alive');
+    assert.deepEqual(outcome.ok === false && outcome.cleared, [orphan]);
+    assert.deepEqual(fence.listWriterRegistrations(install.dataDir), live);
+    release();
+  });
+
   it('clears stale registrations under an abandoned reservation so recovery can proceed', async () => {
     const abandoned = fence.reserveForOfflineMaintenance(install.dataDir);
-    fs.mkdirSync(path.join(install.dataDir, `${fence.WRITER_PREFIX}4242-orphan`));
+    deadMarker(install.dataDir);
     const stack = fakeStack([], { running: false });
     const blocked = await recoverOfflineRestore({ dataDir: install.dataDir, reservationId: abandoned.id, stack, recoverIncompleteRestore, logger: silent });
     assert.equal(blocked.ok === false && blocked.code, 'writers-registered');
@@ -345,11 +364,18 @@ describe('offline restore command line', () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-offline-cli-'));
     t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
     fence.enableWriterEvidence(dataDir);
-    const marker = path.join(dataDir, `${fence.WRITER_PREFIX}1-orphan`);
-    fs.mkdirSync(marker);
-    const outcome = await main(['--clear-stale-writers'], { run, dataDir });
+    const marker = path.join(dataDir, deadMarker(dataDir));
+    const outcome = await main(['--clear-stale-writers'], { run, dataDir, inContainer: false });
     assert.equal(outcome.ok, true);
     assert.equal(fs.existsSync(marker), false);
     assert.deepEqual(calls, [['pm2', '--silent', 'jlist']]);
+  });
+
+  it('refuses every mode inside a container before touching PM2 or data', async () => {
+    const run = () => assert.fail('PM2 must not be called');
+    for (const argv of [['backup-x.zip'], ['--recover', 'abc'], ['--clear-stale-writers']]) {
+      const outcome = await main(argv, { run, dataDir: path.join(os.tmpdir(), 'cm-never-created'), inContainer: true });
+      assert.equal(outcome.ok === false && outcome.code, 'unsupported-deployment');
+    }
   });
 });
