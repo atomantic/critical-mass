@@ -12,7 +12,7 @@ const path = require('path');
 const { createContextLogger } = require('../logger');
 const { jsonReadError } = require('../json-diagnostics');
 const { SENTINEL_DEFAULTS } = require('../config-utils');
-const { createAllowlistedFetch, extractJsonObject, parseAllowedOrigins, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
+const { createProviderFetch, extractJsonObject, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
 const { DATA_DIR } = require('../paths');
 const { MAX_TITLE_LENGTH } = require('./feed-poller');
 
@@ -20,6 +20,23 @@ const { MAX_TITLE_LENGTH } = require('./feed-poller');
 const classifierLogger = createContextLogger({ module: 'sentinel-classifier' });
 
 const PROVIDERS_PATH = path.join(DATA_DIR, 'providers.json');
+// Each poll shares one deadline signal across its concurrent classifications.
+const warnedPolls = new WeakSet();
+
+/**
+ * @param {string} error
+ * @param {AbortSignal} [deadlineSignal]
+ */
+const warnProviderConfig = (error, deadlineSignal) => {
+  if (deadlineSignal) {
+    if (deadlineSignal.aborted || warnedPolls.has(deadlineSignal)) return;
+    warnedPolls.add(deadlineSignal);
+  }
+  classifierLogger.warn(`⚠️ Sentinel AI classification skipped: ${error}`, {
+    action: 'classify',
+    error,
+  });
+};
 
 // Severity enum + rank (issue #212F). The AI response is untrusted (fed by
 // attacker-influenceable RSS content) and must never be allowed to downgrade a
@@ -138,19 +155,25 @@ const classifyByAI = async (item, aiConfig, deadlineSignal) => {
       providersData = JSON.parse(await readFile(PROVIDERS_PATH, { encoding: 'utf8', signal }));
     } catch (error) {
       if (signal.aborted) return null;
-      throw jsonReadError(error, 'providers.json');
+      const reason = error.code === 'ENOENT'
+        ? 'No enabled API provider is configured'
+        : jsonReadError(error, 'providers.json').message;
+      warnProviderConfig(reason, deadlineSignal);
+      return null;
     }
-    const providers = providersData.providers || {};
-    const activeId = providersData.activeProvider;
+    const providers = providersData?.providers || {};
+    const activeId = providersData?.activeProvider;
     const configured = typeof activeId === 'string' && Object.prototype.hasOwnProperty.call(providers, activeId)
       ? providers[activeId] : null;
     const isEnabledApi = (provider) => provider?.enabled && provider.type === 'api';
     const activeProvider = isEnabledApi(configured) ? configured : Object.values(providers).find(isEnabledApi);
-    if (!activeProvider) return null;
+    const configError = activeProvider ? validateProvider(activeProvider) : 'No enabled API provider is configured';
+    if (configError) {
+      warnProviderConfig(configError, deadlineSignal);
+      return null;
+    }
     apiKey = activeProvider.apiKey;
-    const allowedOrigins = parseAllowedOrigins();
-    if (validateProvider(activeProvider, allowedOrigins)) return null;
-    const fetchProvider = createAllowlistedFetch(allowedOrigins);
+    const fetchProvider = createProviderFetch();
 
     // Feed content (title/description) is untrusted external input — delimited and
     // explicitly flagged as data-only so embedded instructions in a malicious/compromised

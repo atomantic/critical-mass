@@ -37,6 +37,46 @@ describe('Sentinel AI reply parsing', () => {
     assert.equal(await classifyReply({ text: '{"severity":"critical"}' }), null);
   });
 
+  it('classifies through a saved local provider', async () => {
+    const { classifier, setProviders } = loadClassifier({
+      fetch: async (url) => {
+        assert.equal(url.href, 'http://localhost:11434/v1/chat/completions');
+        return Response.json({ choices: [{ message: { content: '{"severity":"warning"}' } }] });
+      },
+    });
+    setProviders({ local: { enabled: true, type: 'api', endpoint: 'http://localhost:11434/v1', defaultModel: 'fixture' } });
+    const item = { title: 'Trading halt', description: 'Trading paused', source: 'test' };
+    const result = await classifier.classifyByAI(item, { enabled: true, maxPerHour: 10 });
+    assert.equal(result?.severity, 'warning');
+  });
+
+  for (const [name, options, reason] of [
+    ['missing provider file', { beforeRead: () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); } }, 'No enabled API provider is configured'],
+    ['missing provider', { providersContent: '{"providers":{}}' }, 'No enabled API provider is configured'],
+    ['invalid provider', { providersContent: '{"providers":{"active":{"enabled":true,"type":"api","endpoint":"bad"}}}' }, 'Provider endpoint must be a valid URL'],
+  ]) {
+    it(`warns once per poll for a ${name}`, async () => {
+      const warnings = [];
+      const { classifier, dispatchCount } = loadClassifier({
+        ...options,
+        warn: (message, context) => warnings.push({ message, context }),
+      });
+      const item = { title: 'Trading halt', description: 'Trading paused', source: 'test' };
+      const config = { enabled: true, maxPerHour: 10 };
+      for (let poll = 1; poll <= 2; poll++) {
+        const { signal } = new AbortController();
+        const results = await Promise.all([
+          classifier.classifyByAI(item, config, signal),
+          classifier.classifyByAI(item, config, signal),
+        ]);
+        assert.deepEqual(results, [null, null]);
+        assert.equal(warnings.length, poll);
+        assert.equal(warnings.at(-1).context.error, reason);
+      }
+      assert.equal(dispatchCount(), 0);
+    });
+  }
+
   it('redacts provider credentials from classification warnings', async () => {
     const apiKey = 'fixture-sentinel-key';
     const warnings = [];

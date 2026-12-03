@@ -125,7 +125,6 @@ async function analyze(image, type) {
       outbound.push(JSON.parse(options.body).messages[0].content.find(item => item.type === 'image_url').image_url.url);
       return Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] });
     },
-    allowedAiOrigins: new Set(['https://vision.example.test']),
   });
   const req = {
     query: { providerId: 'fixture' },

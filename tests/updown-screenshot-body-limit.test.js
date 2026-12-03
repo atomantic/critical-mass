@@ -104,7 +104,6 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
         type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
       } } }),
       fetchImpl: async () => Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] }),
-      allowedAiOrigins: new Set(['https://vision.example.test']),
     });
 
     const req = makeFakeReq({

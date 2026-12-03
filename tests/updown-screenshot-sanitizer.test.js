@@ -24,7 +24,6 @@ const analyze = async content => {
       type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
     } } }),
     fetchImpl: async () => createResponse(content),
-    allowedAiOrigins: new Set(['https://vision.example.test']),
   });
   const req = {
     query: { providerId: 'fixture' },

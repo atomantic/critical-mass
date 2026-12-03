@@ -26,14 +26,13 @@ const makeLogger = () => {
 
 const okResponse = (content) => Response.json({ choices: [{ message: { content } }] });
 
-const makeClient = ({ allowedOrigins = new Set(['https://ai.example.com']), fetchImpl } = {}) => {
+const makeClient = ({ fetchImpl } = {}) => {
   const fetchCalls = [];
   const client = createVisionClient({
     fetchImpl: async (url, opts) => {
       fetchCalls.push({ url, opts });
       return fetchImpl ? fetchImpl(url, opts) : okResponse('{"screenType":"select"}');
     },
-    allowedOrigins,
   });
   return { client, fetchCalls };
 };
@@ -142,16 +141,24 @@ describe('createVisionClient.analyzeScreenshot', () => {
     assert.equal('Authorization' in fetchCalls[0].opts.headers, false);
   });
 
-  it('rejects an unlisted local endpoint before fetching', async () => {
+  it('analyzes a screenshot using a saved local endpoint', async () => {
+    const { client, fetchCalls } = makeClient();
+    const args = baseArgs(makeLogger());
+    args.provider.endpoint = 'http://localhost:11434/v1';
+    assert.equal((await client.analyzeScreenshot(args)).ok, true);
+    assert.equal(fetchCalls[0].url.href, 'http://localhost:11434/v1/chat/completions');
+  });
+
+  it('explains an invalid endpoint before fetching', async () => {
     const { client, fetchCalls } = makeClient();
     const logger = makeLogger();
     const args = baseArgs(logger);
-    args.provider.endpoint = 'http://localhost:11434/v1';
+    args.provider.endpoint = 'file:///fixture';
     const result = await client.analyzeScreenshot(args);
-    assert.deepEqual(result, { ok: false, status: 400, error: 'Provider endpoint is misconfigured. Contact the administrator.' });
+    assert.deepEqual(result, { ok: false, status: 400, error: 'Provider endpoint must use http or https' });
     assert.equal(fetchCalls.length, 0);
     assert.equal(logger.calls.warn.length, 1);
-    assert.match(logger.calls.warn[0][0], /origin is not allowlisted: http:\/\/localhost:11434/);
+    assert.match(logger.calls.warn[0][0], /must use http or https/);
   });
 
   it('maps a non-ok provider response to 502 with a truncated body', async () => {
@@ -193,14 +200,14 @@ describe('createVisionClient.analyzeScreenshot', () => {
     assert.equal(logger.calls.error[0][1].error, error);
   });
 
-  it('hides SSRF-blocked redirect details behind a generic 502', async () => {
+  it('explains why a provider redirect was rejected', async () => {
     const { client } = makeClient({
-      fetchImpl: () => Response.redirect('https://unlisted.example/v1/chat/completions', 307),
+      fetchImpl: () => Response.redirect('file:///fixture', 307),
     });
     const logger = makeLogger();
     const result = await client.analyzeScreenshot(baseArgs(logger));
-    assert.deepEqual(result, { ok: false, status: 502, error: 'AI provider endpoint is misconfigured. Contact the administrator.' });
-    assert.equal(logger.calls.error[0][1].ssrfBlocked, true);
+    assert.deepEqual(result, { ok: false, status: 502, error: 'AI provider redirect must use http or https' });
+    assert.equal(logger.calls.error[0][1].endpointRejected, true);
   });
 
   it('reports other fetch failures with the error message', async () => {

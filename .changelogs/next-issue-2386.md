@@ -1,0 +1,2 @@
+- Configure local and hosted OpenAI-compatible endpoints directly in AI Providers. Sentinel and UpDown Vision use saved provider settings, and the provider samples are available on a fresh install.
+- Sentinel warns once per poll when its AI provider is missing or invalid. UpDown Vision reports the specific endpoint error.

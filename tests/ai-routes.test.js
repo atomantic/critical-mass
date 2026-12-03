@@ -42,7 +42,7 @@ describe('owned AI provider and run routes', () => {
   let providerBehavior = {};
   /** @type {{ url?: string, auth?: string, body?: any }[]} */
   let providerRequests = [];
-  let provider, blocked, gateway, dataDir, base;
+  let provider, gateway, dataDir, base;
   let providerFetch;
 
   const api = async (route, { method = 'GET', body } = {}) => {
@@ -80,13 +80,12 @@ describe('owned AI provider and run routes', () => {
         res.writeHead(404).end('{}');
       });
     });
-    blocked = await listen((req, res) => res.end('{"data":[{"id":"leaked"}]}'));
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-routes-'));
     const app = express();
     app.use(express.json());
-    mountAiRoutes(/** @type {any} */ (app), { DATA_DIR: dataDir }, { allowedOrigins: new Set([provider.origin]), maxConcurrentRuns: 1, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
+    mountAiRoutes(/** @type {any} */ (app), { DATA_DIR: dataDir }, { maxConcurrentRuns: 1, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
     const parallel = express.Router();
-    mountAiRoutes(/** @type {any} */ (parallel), { DATA_DIR: dataDir }, { allowedOrigins: new Set([provider.origin]), maxConcurrentRuns: 2, maxRuns: 3 });
+    mountAiRoutes(/** @type {any} */ (parallel), { DATA_DIR: dataDir }, { maxConcurrentRuns: 2, maxRuns: 3 });
     app.use('/parallel', parallel);
     app.use(errorMiddleware);
     gateway = await listen(app);
@@ -94,7 +93,7 @@ describe('owned AI provider and run routes', () => {
   });
 
   after(async () => {
-    await Promise.all([provider.close(), blocked.close(), gateway.close()]);
+    await Promise.all([provider.close(), gateway.close()]);
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -133,7 +132,7 @@ describe('owned AI provider and run routes', () => {
     const runDir = seedRun(runId, null);
     fs.writeFileSync(path.join(runDir, 'metadata.json'), `{"prompt":${prompt}}`);
 
-    const providers = createProviderStore({ dataDir, allowedOrigins: new Set() });
+    const providers = createProviderStore({ dataDir });
     const runs = createRunRecorder({ dataDir, providers });
     const log = t.mock.method(console, 'error', () => {});
     const failures = [
@@ -210,10 +209,11 @@ describe('owned AI provider and run routes', () => {
     assert.equal((await api('/api/providers/second')).status, 404);
   });
 
-  it('rejects CLI, non-allowlisted, credentialed and malformed providers', async () => {
+  it('rejects CLI providers and malformed, non-HTTP or credentialed endpoints', async () => {
     const cases = [
       [{ ...apiProvider(), type: 'cli', command: 'sh' }, /CLI providers are not supported/],
-      [apiProvider({ endpoint: `${blocked.origin}/v1` }), /not allowlisted/],
+      [apiProvider({ endpoint: 'file:///fixture' }), /must use http or https/],
+      [apiProvider({ endpoint: 'not a URL' }), /must be a valid URL/],
       [apiProvider({ endpoint: provider.origin.replace('http://', 'http://u:p@') }), /credentials/],
       [apiProvider({ name: '' }), /Name must be/],
       [apiProvider({ timeout: 5 }), /Timeout/],
@@ -270,37 +270,26 @@ describe('owned AI provider and run routes', () => {
     assert.equal(fs.readFileSync(path.join(dataDir, 'providers.json'), 'utf8'), '{ not json');
   });
 
-  it('offers only allowlisted API samples and keeps a sample key through the redacted echo', async () => {
-    const samplesFile = path.join(__dirname, '../src/ai/providers.sample.json');
-    const samples = JSON.parse(fs.readFileSync(samplesFile, 'utf8')).providers;
-    assert.ok(Object.values(samples).every((sample) => sample.type === 'api'));
-    // No sample endpoint is allowlisted in this fixture, so none are offered.
-    assert.deepEqual((await api('/api/providers/samples')).json, { providers: [] });
+  it('offers built-in API samples and keeps a sample key through the redacted echo', async () => {
+    const offered = await api('/api/providers/SaMpLeS/');
+    assert.equal(offered.status, 200);
+    assert.deepEqual(offered.json.providers.map((sample) => sample.id), ['nvidia-kimi', 'lmstudio', 'ollama']);
+    const lmStudio = offered.json.providers.find((sample) => sample.id === 'lmstudio');
+    assert.equal(lmStudio.apiKey, REDACTED);
 
-    const localApp = express();
-    localApp.use(express.json());
-    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-samples-'));
-    mountAiRoutes(/** @type {any} */ (localApp), { DATA_DIR: localDir }, { allowedOrigins: new Set(['http://localhost:1234']) });
-    localApp.use(errorMiddleware);
-    const local = await listen(localApp);
-    try {
-      const offered = await (await fetch(`${local.origin}/api/providers/SaMpLeS/`)).json();
-      assert.deepEqual(offered.providers.map((sample) => sample.id), ['lmstudio']);
-      assert.equal(offered.providers[0].apiKey, REDACTED);
-      const created = await fetch(`${local.origin}/api/providers`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(offered.providers[0]),
-      });
-      assert.equal(created.status, 201);
-      const stored = JSON.parse(fs.readFileSync(path.join(localDir, 'providers.json'), 'utf8'));
-      assert.equal(stored.providers.lmstudio.apiKey, 'lm-studio');
-      assert.deepEqual((await (await fetch(`${local.origin}/api/providers/samples`)).json()).providers, []);
-    } finally {
-      await local.close();
-      fs.rmSync(localDir, { recursive: true, force: true });
-    }
+    assert.equal((await api('/api/providers', { method: 'POST', body: lmStudio })).status, 201);
+    assert.equal(readProvidersFile().providers.lmstudio.apiKey, 'lm-studio');
+    assert.deepEqual((await api('/api/providers/samples')).json.providers.map((sample) => sample.id), ['nvidia-kimi', 'ollama']);
   });
 
-  it('tests connectivity and refreshes models through the allowlist', async () => {
+  it('saves a local provider directly', async () => {
+    const endpoint = 'http://localhost:11434/v1';
+    const created = await api('/api/providers', { method: 'POST', body: apiProvider({ endpoint }) });
+    assert.equal(created.status, 201);
+    assert.equal(readProvidersFile().providers.fixture.endpoint, endpoint);
+  });
+
+  it('tests connectivity and refreshes models through the saved provider', async () => {
     providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'a' }, { id: 'b' }] }));
     await api('/api/providers', { method: 'POST', body: apiProvider({ id: 'MiXeD' }) });
 
@@ -323,8 +312,8 @@ describe('owned AI provider and run routes', () => {
     assert.match(failedRefresh.json.error, /Model refresh failed: API not reachable: HTTP 503/);
     assert.deepEqual(readProvidersFile().providers.MiXeD.models, ['a', 'b'], 'a failed refresh keeps the stored list');
 
-    providerBehavior['/v1/models'] = (req, res) => res.writeHead(302, { Location: `${blocked.origin}/v1/models` }).end();
-    assert.match((await api('/api/providers/MiXeD/test', { method: 'POST' })).json.error, /redirect origin is not allowlisted/);
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(302, { Location: 'file:///fixture' }).end();
+    assert.match((await api('/api/providers/MiXeD/test', { method: 'POST' })).json.error, /redirect must use http or https/);
     assert.equal((await api('/api/providers/missing/test', { method: 'POST' })).status, 404);
   });
 
@@ -384,7 +373,7 @@ describe('owned AI provider and run routes', () => {
     assert.equal((await api(`/api/runs/${runId}/output`)).text, 'only thoughts');
   });
 
-  it('records provider errors and redirects as failed runs, and bulk-deletes them', async () => {
+  it('records provider errors and invalid redirects as failed runs, and bulk-deletes them', async () => {
     providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(429).end('{"error":"rate limited"}');
     await api('/api/providers', { method: 'POST', body: apiProvider() });
     const first = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json.runId;
@@ -393,10 +382,10 @@ describe('owned AI provider and run routes', () => {
     assert.equal(failed.success, false);
     assert.match(failed.error, /API error: HTTP 429 — \{"error":"rate limited"\}/);
 
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(307, { Location: `${blocked.origin}/v1/chat/completions` }).end();
+    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(307, { Location: 'file:///fixture' }).end();
     const second = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json.runId;
     await waitFor(async () => (await api(`/api/runs/${second}`)).json.endTime, 'redirected run');
-    assert.match((await api(`/api/runs/${second}`)).json.error, /redirect origin is not allowlisted/);
+    assert.match((await api(`/api/runs/${second}`)).json.error, /redirect must use http or https/);
 
     assert.equal((await api('/api/runs', { method: 'DELETE' })).status, 400);
     assert.deepEqual((await api('/api/runs?filter=failed', { method: 'DELETE' })).json, { deletedCount: 2 });

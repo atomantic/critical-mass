@@ -45,7 +45,6 @@ const registerRoute = (dataDir, overrides = {}) => {
     readJSON: () => ({ providers: { vision: validProvider } }),
     DATA_DIR: dataDir,
     fetchImpl: async () => responseWithContent('{"screenType":"select","direction":"Up"}'),
-    allowedAiOrigins: new Set(['https://vision.example.test']),
     ...overrides,
   });
   return app.handlers['POST /api/updown/screenshot'];

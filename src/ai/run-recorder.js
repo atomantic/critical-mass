@@ -101,7 +101,7 @@ const createRunRecorder = ({ dataDir, providers, maxConcurrentRuns = 3, maxRuns 
 
   /** Stream (or read) the completion; resolves to the text it produced. */
   const requestCompletion = async (provider, model, prompt, signal) => {
-    const response = await providers.allowlistedFetch(`${provider.endpoint}/chat/completions`, {
+    const response = await providers.fetchProvider(`${provider.endpoint}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...providers.authHeaders(provider) },
       signal,

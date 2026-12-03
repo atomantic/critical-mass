@@ -4,10 +4,8 @@
  *
  * Owns the API-provider subset the admin Providers page uses: CRUD, the
  * active provider, sample providers, a connectivity test and model refresh.
- * Only OpenAI-compatible API providers can be stored or contacted, and every
- * outbound request goes through the AI_ALLOWED_ENDPOINTS allowlist. Legacy CLI
- * records already in the file are still listed (so they can be deleted) but
- * are never executed.
+ * OpenAI-compatible API providers use their saved HTTP(S) endpoints. Legacy
+ * CLI records already in the file are still listed so they can be deleted.
  *
  * File shape (kept compatible with the former portos-ai-toolkit store, which
  * Sentinel and UpDown also read directly):
@@ -19,7 +17,7 @@ const path = require('path');
 const { atomicWriteSync } = require('../durable-write');
 const { jsonReadError } = require('../json-diagnostics');
 const { httpError } = require('../routes/route-utils');
-const { createAllowlistedFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
+const { createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
 const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -71,11 +69,11 @@ const pickProviderFields = (body) => {
 };
 
 /**
- * @param {{ dataDir: string, allowedOrigins: Set<string>, fetchImpl?: typeof fetch, samplesFile?: string }} options
+ * @param {{ dataDir: string, fetchImpl?: typeof fetch, samplesFile?: string }} options
  */
-const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile = DEFAULT_SAMPLES_FILE }) => {
+const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES_FILE }) => {
   const providersPath = path.join(dataDir, 'providers.json');
-  const allowlistedFetch = createAllowlistedFetch(allowedOrigins, fetchImpl);
+  const fetchProvider = createProviderFetch(fetchImpl);
 
   // Reads and writes are synchronous, so a read-modify-write never interleaves
   // with another request. A corrupt file throws instead of reading as empty,
@@ -106,7 +104,7 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
   const requireUsable = (id) => {
     const provider = find(load(), id);
     if (!provider) throw httpError(404, 'Provider not found');
-    const error = validateProvider(provider, allowedOrigins);
+    const error = validateProvider(provider);
     if (error) throw httpError(400, error);
     return provider;
   };
@@ -114,7 +112,7 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
   const authHeaders = (provider) => (provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {});
 
   const fetchModels = async (provider) => {
-    const response = await allowlistedFetch(`${provider.endpoint}/models`, {
+    const response = await fetchProvider(`${provider.endpoint}/models`, {
       headers: authHeaders(provider),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -157,10 +155,10 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
       return provider;
     },
 
-    /** Built-in API samples not yet configured whose endpoint is allowlisted. */
+    /** Valid built-in API samples the operator has yet to add. */
     samples() {
       const existing = load().providers;
-      return readSamples().filter((sample) => !Object.hasOwn(existing, sample.id) && !validateProvider(sample, allowedOrigins));
+      return readSamples().filter((sample) => !Object.hasOwn(existing, sample.id) && !validateProvider(sample));
     },
 
     create(body) {
@@ -185,7 +183,7 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
         enabled: true,
         ...pickProviderFields(restoreRedactedValues(body, sample)),
       };
-      const error = validateProvider(provider, allowedOrigins);
+      const error = validateProvider(provider);
       if (error) throw httpError(400, error);
       data.providers[id] = provider;
       if (!data.activeProvider) data.activeProvider = id;
@@ -200,7 +198,7 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
       // Preserve stored API settings verbatim and discard legacy CLI fields.
       const storedFields = Object.fromEntries(Object.entries(existing).filter(([key]) => API_PROVIDER_FIELDS.includes(key)));
       const provider = { ...storedFields, ...pickProviderFields(restoreRedactedValues(body, existing)), id };
-      const error = validateProvider(provider, allowedOrigins);
+      const error = validateProvider(provider);
       if (error) throw httpError(400, error);
       data.providers[id] = provider;
       save(data);
@@ -246,7 +244,7 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
     /** Contact-eligible provider for a run (404/400 otherwise). */
     requireUsable,
     authHeaders,
-    allowlistedFetch,
+    fetchProvider,
   };
 };
 

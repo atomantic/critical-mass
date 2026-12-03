@@ -3,9 +3,8 @@
  * AI provider security policy.
  *
  * Pure helpers shared by the owned AI provider/run routes, Sentinel and
- * UpDown: secret redaction for provider JSON, the outbound origin allowlist
- * (AI_ALLOWED_ENDPOINTS), provider eligibility and an allowlisted fetch that
- * re-checks every redirect hop.
+ * UpDown: secret redaction for provider JSON, provider URL validation and a
+ * fetch wrapper that validates redirects and bounds response bodies.
  */
 
 const REDACTED = '[REDACTED]';
@@ -112,21 +111,11 @@ const restoreRedactedValues = (incoming, existing) => {
 };
 
 /**
- * @param {string} [value] - comma-separated origins (defaults to AI_ALLOWED_ENDPOINTS)
- * @returns {Set<string>}
- */
-const parseAllowedOrigins = (value = process.env.AI_ALLOWED_ENDPOINTS || '') => new Set(
-  value.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => new URL(entry).origin)
-);
-
-/**
  * @param {URL} endpoint
- * @param {Set<string>} allowedOrigins
  */
-const validateOrigin = (endpoint, allowedOrigins) => {
+const validateOrigin = (endpoint) => {
   if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') return 'must use http or https';
   if (endpoint.username || endpoint.password) return 'must not contain credentials';
-  if (!allowedOrigins.has(endpoint.origin)) return `origin is not allowlisted: ${endpoint.origin}`;
   return null;
 };
 
@@ -135,15 +124,14 @@ class AiEndpointError extends Error {}
 /**
  * Why a provider may not be stored or contacted, or null when it may.
  * @param {any} provider
- * @param {Set<string>} allowedOrigins
  * @returns {string | null}
  */
-const validateProvider = (provider, allowedOrigins) => {
+const validateProvider = (provider) => {
   if (provider?.type === 'cli') return 'CLI providers are not supported; configure an API provider';
   if (provider?.type !== 'api') return 'Provider type must be api';
   const endpoint = typeof provider.endpoint === 'string' ? URL.parse(provider.endpoint) : null;
   if (!endpoint) return 'Provider endpoint must be a valid URL';
-  const error = validateOrigin(endpoint, allowedOrigins);
+  const error = validateOrigin(endpoint);
   return error ? `Provider endpoint ${error}` : null;
 };
 
@@ -215,19 +203,18 @@ const boundResponse = (response, signal) => {
 };
 
 /**
- * A fetch that only contacts allowlisted origins and follows redirects
- * manually, re-checking each hop and dropping Authorization across origins.
- * @param {Set<string>} allowedOrigins
+ * Follow redirects manually, validate each URL, and drop Authorization when
+ * the origin changes.
  * @param {typeof fetch} [fetchImpl]
  * @returns {(input: string | URL, init?: RequestInit) => Promise<Response>}
  */
-const createAllowlistedFetch = (allowedOrigins, fetchImpl = globalThis.fetch) => async (input, init = {}) => {
+const createProviderFetch = (fetchImpl = globalThis.fetch) => async (input, init = {}) => {
   let url = new URL(input);
   /** @type {RequestInit} */
   let options = { ...init, redirect: 'manual' };
   for (let redirects = 0; ; redirects += 1) {
     options.signal?.throwIfAborted();
-    const error = validateOrigin(url, allowedOrigins);
+    const error = validateOrigin(url);
     if (error) throw new AiEndpointError(`AI provider ${redirects ? 'redirect ' : ''}${error}`);
     const response = await fetchImpl(url, options);
     if (!REDIRECT_STATUSES.has(response.status)) return boundResponse(response, options.signal);
@@ -255,9 +242,8 @@ module.exports = {
   AiEndpointError,
   MAX_RESPONSE_BYTES,
   REDACTED,
-  createAllowlistedFetch,
+  createProviderFetch,
   extractJsonObject,
-  parseAllowedOrigins,
   redactSecrets,
   restoreRedactedValues,
   scrubSecretText,
