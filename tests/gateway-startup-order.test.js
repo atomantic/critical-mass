@@ -65,6 +65,7 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
     }),
     logRotator: { start: recorder('logRotator.start') },
     rescheduleBackupTimer: recorder('rescheduleBackupTimer'),
+    reportDcaDeprecation: recorder('reportDcaDeprecation'),
     dcaScheduler: createDcaScheduler({
       isStopping: () => stopping, track: (p) => p,
       setTimer: (fn, ms) => { started.push(`interval:${ms}`); return { fn }; },
@@ -95,7 +96,7 @@ describe('gateway startup order', () => {
       'notifier.start', 'ipc.connect:coinbase', 'ipc.connect:gemini', 'candleCache.seedAll',
       'updown.start', 'sentinel.start', 'arbitrage.start', 'btcFeed.start',
       'upDipCandles.start', 'cryptocomCandles.start', 'upDipPaper.start', 'upDipShadow.start',
-      'logRotator.start', 'rescheduleBackupTimer', 'interval:30000', 'checkAndRunIntervalTrade',
+      'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation', 'interval:30000', 'checkAndRunIntervalTrade',
     ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
   });

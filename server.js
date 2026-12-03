@@ -26,6 +26,7 @@ const {
   getTimeUntilNext,
 } = require('./src/interval-utils');
 const { createDcaScheduler } = require('./src/dca-scheduler');
+const { reportDcaDeprecation } = require('./src/dca-deprecation');
 const { createNotifier } = require('./src/notifier');
 const { createBackupScheduler, createBackupKinds } = require('./src/backup-scheduler');
 const { DATA_DIR } = require('./src/paths');
@@ -425,6 +426,7 @@ const startGatewayServices = () => {
   // Start backup scheduler
   rescheduleBackupTimer();
 
+  reportDcaDeprecation();
   dcaScheduler.start();
 };
 
