@@ -19,7 +19,8 @@ beforeEach(() => {
   keysPath = path.join(os.tmpdir(), `cryptocom-mapping-keys-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
   fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
   originalFetch = global.fetch;
-  adapter = createCryptocomAdapter(keysPath);
+  // No-op sleep: error-path cases would otherwise wait out real 429/network retry backoff.
+  adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
 });
 
 afterEach(() => {

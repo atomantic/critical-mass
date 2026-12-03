@@ -719,9 +719,11 @@ describe('Gemini client-id array lookup', () => {
 });
 
 describe('Gemini transport failures', () => {
+  const noSleep = { sleep: async () => {} };
+
   it('classifies an undecodable private response as a network error', async () => {
     installFetchMock(() => '<html>Bad Gateway</html>');
-    const adapter = createGeminiAdapter(keysPath);
+    const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getAccountBalance('USD'), (err) => {
       assert.equal(err.status, 'network');
@@ -733,7 +735,7 @@ describe('Gemini transport failures', () => {
 
   it('preserves the status and endpoint of a public HTTP failure', async () => {
     global.fetch = async () => new Response(null, { status: 429, statusText: 'Too Many Requests' });
-    const adapter = createGeminiAdapter(keysPath);
+    const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getCurrentPrice('BTC-USD'), {
       message: 'Gemini API 429: Too Many Requests',
@@ -742,23 +744,25 @@ describe('Gemini transport failures', () => {
     });
   });
 
-  it('preserves the fetch cause and endpoint for private and public requests', async () => {
+  it('preserves the fetch cause and endpoint for private and public requests', async (t) => {
+    // Virtual clock: the REST throttle paces consecutive calls with real setTimeout.
+    const clock = useVirtualClock(t);
     const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
     const failure = new TypeError('fetch failed', { cause });
     global.fetch = async () => { throw failure; };
-    const adapter = createGeminiAdapter(keysPath);
+    const adapter = createGeminiAdapter(keysPath, noSleep);
 
     for (const [request, endpoint] of [
       [() => adapter.getAccountBalance('USD'), 'POST /v1/balances'],
       [() => adapter.getCurrentPrice('BTC-USD'), '/v1/pubticker/btcusd'],
     ]) {
-      await assert.rejects(request, (err) => {
+      await clock.run(assert.rejects(request, (err) => {
         assert.equal(err.status, 'network');
         assert.equal(err.endpoint, endpoint);
         assert.equal(err.cause, failure);
         assert.match(err.message, /fetch failed: read ECONNRESET$/);
         return true;
-      });
+      }));
     }
   });
 });
