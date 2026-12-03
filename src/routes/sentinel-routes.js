@@ -33,7 +33,7 @@ const validateConfig = async (body, logger) => {
   // config.json. The poller (feed-poller.js) re-validates before each fetch
   // too, since config can also be edited by hand outside this endpoint.
   for (const feed of value.feeds ?? []) {
-    const validation = await validateEndpointUrl(feed.url);
+    const validation = await validateEndpointUrl(feed.url, { allowPrivate: feed.allowPrivate === true });
     if (!validation.valid) {
       logger.warn(`⚠️ Sentinel config rejected: unsafe feed url "${feed.url}": ${validation.error}`, {
         action: 'update-config',

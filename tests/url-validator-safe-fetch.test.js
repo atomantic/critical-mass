@@ -286,6 +286,19 @@ describe('safeFetch', () => {
     assert.equal(calls.length, 1);
   });
 
+  it('keeps opted-in feeds on their chosen origin across redirects', async () => {
+    const calls = [];
+    installFakeRequest([
+      { statusCode: 302, headers: { location: '/rss' } },
+      { statusCode: 200, headers: {}, chunks: ['ok'] },
+      { statusCode: 302, headers: { location: 'http://192.168.1.11:1200/rss' } },
+    ], calls);
+    const url = 'http://192.168.1.10:1200/start';
+    assert.equal(await (await safeFetch(url, { allowPrivate: true })).text(), 'ok');
+    await assert.rejects(() => safeFetch(url, { allowPrivate: true }), /must stay on the configured origin/);
+    assert.deepEqual(calls.map(call => call.url.href), [url, 'http://192.168.1.10:1200/rss', url]);
+  });
+
   it('re-validates a redirect target and refuses deprecated site-local IPv6', async () => {
     const calls = [];
     installFakeRequest([

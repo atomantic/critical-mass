@@ -53,6 +53,7 @@ const SENTINEL_CONFIG_SCHEMA = {
       fields: {
         name: { type: 'string', required: true },
         url: { type: 'string', required: true },
+        allowPrivate: { type: 'boolean' },
         enabled: { type: 'boolean' },
       },
     },

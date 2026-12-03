@@ -1,0 +1,1 @@
+- Sentinel: opt individual RSS feeds into a trusted LAN or Tailscale IP without relaxing protection for public feeds.

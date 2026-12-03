@@ -102,7 +102,9 @@ Sign-in attempts are throttled per peer (5 failures per minute); successful sign
 
 Docker Compose and Umbrel must bind the container interface for their local proxy. On a fresh container start, the entrypoint therefore generates the one-time credential at `data/operator-bootstrap-secret` with owner-only permissions; read that file from the mounted app data directory and enter it in the setup screen. Successful enrollment deletes the file. You can instead supply a fresh `OPERATOR_BOOTSTRAP_SECRET` explicitly.
 
-Save an OpenAI-compatible HTTP or HTTPS endpoint in AI Providers to test and run it. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers. Sentinel RSS feeds still require public destinations.
+Save an OpenAI-compatible HTTP or HTTPS endpoint in AI Providers to test and run it. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers.
+
+Sentinel RSS feeds use public destinations by default. To add a trusted LAN or Tailscale feed, select **Private LAN or Tailscale feed** and enter its numeric IP address (an RFC 1918 IPv4 or Tailscale address; the API/config field is `allowPrivate: true` on that feed). Private feeds may redirect only within that same origin (scheme, IP, and port).
 
 ```bash
 git clone https://github.com/atomantic/critical-mass.git

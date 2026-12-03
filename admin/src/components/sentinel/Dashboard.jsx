@@ -173,6 +173,7 @@ export default function SentinelDashboard() {
   // New feed form
   const [newFeedName, setNewFeedName] = useState('')
   const [newFeedUrl, setNewFeedUrl] = useState('')
+  const [newFeedPrivate, setNewFeedPrivate] = useState(false)
 
   const { data: status, error: statusError, reload: fetchStatus, setData: setStatus, invalidate: invalidateStatus } = useOwnedResource(async options => {
     const result = await apiGet('/api/sentinel/status', options)
@@ -304,7 +305,9 @@ export default function SentinelDashboard() {
     // Feeds are saved as a whole list; without the loaded list this would
     // replace every configured feed with the new one.
     if (!status?.config || !newFeedName.trim() || !newFeedUrl.trim()) return
-    if (await updateFeeds([...(status?.config?.feeds || []), { name: newFeedName.trim(), url: newFeedUrl.trim(), enabled: true }])) {
+    const feed = { name: newFeedName.trim(), url: newFeedUrl.trim(), enabled: true, ...(newFeedPrivate ? { allowPrivate: true } : {}) }
+    if (await updateFeeds([...(status?.config?.feeds || []), feed])) {
+      setNewFeedPrivate(false)
       setNewFeedName('')
       setNewFeedUrl('')
     }
@@ -460,6 +463,7 @@ export default function SentinelDashboard() {
               </button>
               <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
               <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
+              {feed.allowPrivate === true && <span className="text-xs text-gray-300">Private</span>}
               <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
             </div>
           ))}
@@ -489,6 +493,10 @@ export default function SentinelDashboard() {
             Add Feed
           </Button>
         </div>
+        <label className="mt-2 flex items-center gap-2 text-sm text-gray-300">
+          <input type="checkbox" checked={newFeedPrivate} onChange={e => setNewFeedPrivate(e.target.checked)} disabled={configWriteBlocked} />
+          Private LAN or Tailscale feed (numeric IP address)
+        </label>
       </div>
 
       {confirmationError && <p role="alert" className="text-red-300">{confirmationError}</p>}
