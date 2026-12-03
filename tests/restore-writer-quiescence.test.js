@@ -507,10 +507,10 @@ describe('settings route is wired to the quiescence gate', () => {
     const createRecoveryPoint = async () => { recoveryCalls.push('archive'); return { success: true, filename: 'backup-pre-restore.zip' }; };
     // The archive pre-flight is stubbed to pass (recording its options) unless
     // a test exercises the real one against the missing archive.
-    const checkRestorePreconditions = realPreflight
+    const stageRestore = realPreflight
       ? undefined
-      : async (filename, options) => { preflightCalls.push({ filename, options }); return { ok: true }; };
-    registerSettingsRoutes(app, { exchangeIPCMap: { coinbase: ipc }, rescheduleBackupTimer: () => {}, createRecoveryPoint, checkRestorePreconditions, ...extraDeps });
+      : async (filename, { logger, ...options }) => { preflightCalls.push({ filename, options }); return { ok: true, handle: { discard() {} } }; };
+    registerSettingsRoutes(app, { exchangeIPCMap: { coinbase: ipc }, rescheduleBackupTimer: () => {}, createRecoveryPoint, stageRestore, applyStaged: () => ({success: false, error: 'apply failed'}), ...extraDeps });
     return async (body = {}) => {
       const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
       await handler({ params: { filename: 'backup-2026-01-01.zip' }, body }, res);
@@ -524,7 +524,7 @@ describe('settings route is wired to the quiescence gate', () => {
     configUtils._resetConfigCacheForTests();
   });
 
-  it('returns 409 without attempting extraction when the engine will not confirm', async () => {
+  it('returns 409 without applying the staged archive when the engine will not confirm', async () => {
     const recoveryCalls = [];
     const invoke = setup({ isConnected: () => true, request: async () => { throw new Error('socket hang up'); } }, recoveryCalls);
     const res = await invoke();
@@ -534,15 +534,13 @@ describe('settings route is wired to the quiescence gate', () => {
   });
 
   it('proceeds to the archive applier once the engine confirms', async () => {
-    // existsSync is mocked false for the archive, so restoreBackup reports
-    // "Backup not found" — reaching that error proves the gate let it through.
     const recoveryCalls = [];
     const invoke = setup(okIPC(), recoveryCalls);
     const res = await invoke();
     assert.deepEqual(recoveryCalls, ['archive'], 'the live data is archived before the applier runs');
     assert.equal(res.statusCode, 500);
     assert.equal(res.body.code, 'restore-failed');
-    assert.equal(res.body.error, 'Backup not found. Engines stopped for the restore were restarted: coinbase BTC-USDC.');
+    assert.equal(res.body.error, 'apply failed. Engines stopped for the restore were restarted: coinbase BTC-USDC.');
     assert.deepEqual(res.body.stoppedEngines, ['coinbase BTC-USDC']);
     assert.deepEqual(res.body.restartedEngines, ['coinbase BTC-USDC']);
   });
@@ -599,11 +597,10 @@ describe('settings route is wired to the quiescence gate', () => {
     assert.equal(forced.body.code, 'restore-failed');
   });
 
-  it('forwards legacyBaseConfig from the request body to the archive applier', async () => {
-    const invoke = setup({ isConnected: () => false, request: async () => ({}) });
-    // A non-object reaches restoreBackup's own validation, proving it was forwarded.
+  it('validates legacyBaseConfig before opening a window even with force', async () => {
+    const invoke = setup({ isConnected: () => false, request: async () => ({}) }, [], {realPreflight: true});
     const res = await invoke({ force: true, legacyBaseConfig: 'not-a-config' });
-    assert.equal(res.statusCode, 500);
+    assert.equal(res.statusCode, 400);
     assert.equal(res.body.code, 'legacy-base-invalid');
   });
 });

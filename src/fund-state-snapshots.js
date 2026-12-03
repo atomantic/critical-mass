@@ -153,48 +153,25 @@ const listTreeFiles = (root, prefix = '') => fs.readdirSync(root, { withFileType
 });
 
 /**
- * The funds a full restore of `entries` would write or reset, decided from the
- * archive listing alone: `restoredArchiveFunds` over the extracted tree, with
- * every legacy exchange-level and root-level translation counted (a superset,
- * so the pre-flight never admits a restore the applier would refuse).
- * @param {string[]} entries
- * @param {Object|null} snapshot
- * @param {Array<{exchange: string, pair: string}>} translations
- * @param {{exchange: string, pair: string|null}|null} [rootTranslation]
- * @returns {Array<{exchange: string, pair: string}>}
- */
-const archiveEntryFunds = (entries, snapshot, translations, rootTranslation) => {
-  const funds = new Map(configuredFundIdentities(snapshot).map((fund) => [`${fund.exchange}/${fund.pair}`, fund]));
-  for (const entry of entries) {
-    const [exchange, pair, name, ...rest] = entry.split('/');
-    if (rest.length > 0 || !name || NON_EXCHANGE_DIRS.has(exchange) || exchange.startsWith('.') || pair.startsWith('.')) continue;
-    if (FUND_STATE_SNAPSHOT_FILENAMES.includes(name)) funds.set(`${exchange}/${pair}`, { exchange, pair });
-  }
-  for (const { exchange, pair } of translations) funds.set(`${exchange}/${pair}`, { exchange, pair });
-  if (rootTranslation?.pair) {
-    funds.set(`${rootTranslation.exchange}/${rootTranslation.pair}`, { exchange: rootTranslation.exchange, pair: rootTranslation.pair });
-  }
-  return [...funds.values()];
-};
-
-/**
  * Apply the accounting readers' compatibility rules to files already on disk
  * (a snapshot or a staging tree), read-only. The caller supplies the paths to
  * check, relative to `root`.
  * @param {string} root
  * @param {Array<string>} relPaths - forward-slash relative paths
+ * @param {Map<string, string>} [targets] - Translated destinations of legacy root artifacts
  * @returns {{ok: true} | {ok: false, error: string}}
  */
-const checkPersistedPayloads = (root, relPaths) => {
+const checkPersistedPayloads = (root, relPaths, targets) => {
   for (const rel of relPaths) {
-    if (!classifyPayloadPath(rel)) continue;
+    const target = targets?.get(rel) ?? rel;
+    if (!classifyPayloadPath(target)) continue;
     let content;
     try {
       content = fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
     } catch (error) {
       return { ok: false, error: `${rel} is not readable: ${error.message}` };
     }
-    const checked = validatePersistedPayload(rel, content);
+    const checked = validatePersistedPayload(target, content);
     if (!checked.ok) return checked;
   }
   return { ok: true };
@@ -676,7 +653,6 @@ module.exports = {
   dcaImportJournalPaths,
   archivedDcaImportRefusal,
   listTreeFiles,
-  archiveEntryFunds,
   checkPersistedPayloads,
   listStagedPayloadPaths,
   listFundStateBackups,

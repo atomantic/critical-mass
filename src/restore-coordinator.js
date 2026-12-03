@@ -524,7 +524,7 @@ const applyRestoreUnderLock = async ({
  * rollback retains the gateway lock until startup recovery proves coherence.
  *
  * @param {Object} params - See `applyRestoreUnderLock`, plus:
- * @param {() => Promise<{ok: boolean, code?: string, error?: string}> | {ok: boolean, code?: string, error?: string}} [params.preflight]
+ * @param {() => Promise<{ok: boolean, code?: string, error?: string, handle?: Object}> | {ok: boolean, code?: string, error?: string, handle?: Object}} [params.preflight]
  *   - Archive and acknowledgement checks that need no writer stopped
  * @param {number} [params.startTimeoutMs] - Per-fund restart acknowledgement timeout
  * @returns {Promise<{status: number, body: Object}>} HTTP status + response body
@@ -562,6 +562,7 @@ const performRestore = async ({
 
   // Checked under the lock so no other maintenance operation changes the
   // destination between this verdict and the restore it gates.
+  let staged;
   if (preflight) {
     const check = await Promise.resolve()
       .then(() => preflight())
@@ -579,22 +580,33 @@ const performRestore = async ({
         stoppedEngines: [],
       } };
     }
+    staged = 'handle' in check ? check.handle : undefined;
   }
 
   // Open the engine windows BEFORE asking anything to stop, so nothing can be
   // started back up in the gap between the stop acknowledgement and the copy.
   const windowArgs = { exchangeIPCMap, configuredExchanges, reason: `restore ${filename}`, logger, timeoutMs: stopTimeoutMs };
-  await setEngineMaintenanceWindows({ ...windowArgs, active: true });
-
-  const outcome = await applyRestoreUnderLock({
-    filename, force, exchangeIPCMap, configuredExchanges, restore, gatewayWriters,
-    drainPendingWrites, invalidateCaches, createRecoveryPoint, logger, stopTimeoutMs, drainTimeoutMs,
-  }).catch((err) => {
+  let outcome;
+  try {
+    await setEngineMaintenanceWindows({ ...windowArgs, active: true });
+    outcome = await applyRestoreUnderLock({
+      filename, force, exchangeIPCMap, configuredExchanges, gatewayWriters,
+      drainPendingWrites, invalidateCaches, createRecoveryPoint, logger, stopTimeoutMs, drainTimeoutMs,
+      restore: (name) => {
+        const handle = staged;
+        staged = null; // The applier now owns cleanup or journal recovery.
+        return restore(name, handle);
+      },
+    });
+  } catch (err) {
     logger.error(`❌ 💾 Restore aborted by an unexpected error on ${filename}: ${err.message}`, {
       action: 'restore-backup', filename, error: err.message,
     });
-    return { status: 500, body: { success: false, code: 'restore-error', error: err.message } };
-  });
+    outcome = { status: 500, body: { success: false, code: 'restore-error', error: err.message } };
+  } finally {
+    // Quiescence can refuse or throw before the applier receives the stage.
+    staged?.discard();
+  }
 
   await setEngineMaintenanceWindows({ ...windowArgs, active: false });
 

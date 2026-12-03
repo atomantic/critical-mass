@@ -56,7 +56,7 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
 
   const restored = format === 'hourly'
     ? backup.restoreFundStateBackup(saved.snapshotId, 'coinbase', 'BTC-USDC', { paths })
-    : backup.restoreBackup(saved.filename, { paths });
+    : await backup.restoreBackup(saved.filename, { paths });
   assert.equal(restored.success, true, JSON.stringify(restored));
   const ledger = JSON.parse(fs.readFileSync(path.join(fund, 'fill-ledger.json'), 'utf8'));
   assert.deepEqual(ledger, []);

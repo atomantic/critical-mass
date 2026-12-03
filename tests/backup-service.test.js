@@ -175,10 +175,10 @@ describe('backup-service — createBackup/restoreBackup', () => {
     const inspected = inspectBackup(filename);
     assert.equal(inspected.legacy, true);
     assert.equal(inspected.code, 'legacy-archive-missing-base');
-    assert.equal(restoreBackup(filename).success, false);
+    assert.equal((await restoreBackup(filename)).success, false);
     assert.deepEqual(JSON.parse(fs.readFileSync(TEST_FILE, 'utf8')), { marker: 'backup-service-test' });
     cleanupTestFile();
-    const restored = restoreBackup(filename, { acceptLegacyWithoutBase: true });
+    const restored = await restoreBackup(filename, { acceptLegacyWithoutBase: true });
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(JSON.parse(fs.readFileSync(TEST_FILE, 'utf8')), { marker: 'legacy-recovery' });
   });
@@ -274,7 +274,7 @@ exec "${realZip}" "$@"
     createdBackups.push(created.filename);
 
     process.env.PATH = '';
-    const result = restoreBackup(created.filename);
+    const result = await restoreBackup(created.filename);
     process.env.PATH = originalPath;
 
     assert.equal(result.success, false);
@@ -307,7 +307,7 @@ exec "${realZip}" "$@"
     fs.writeFileSync(liveRun, 'local output');
     cleanupTestFile();
 
-    const restored = restoreBackup(backup.filename);
+    const restored = await restoreBackup(backup.filename);
     assert.equal(restored.success, true, restored.error);
     assert.equal(fs.existsSync(TEST_FILE), true);
     assert.equal(fs.existsSync(path.join(DATA_DIR, archivedRun)), false);
@@ -323,7 +323,7 @@ exec "${realZip}" "$@"
     cleanupTestFile();
     assert.equal(fs.existsSync(TEST_FILE), false);
 
-    const result = restoreBackup(created.filename);
+    const result = await restoreBackup(created.filename);
     assert.equal(result.success, true);
     assert.ok(result.filesRestored > 0);
     assert.equal(fs.existsSync(TEST_FILE), true);
@@ -371,7 +371,7 @@ describe('backup-service — dry-run state round-trips (#531)', () => {
     fs.rmSync(path.join(DATA_DIR, '__backup_dryrun__'), { recursive: true, force: true });
     assert.equal(fs.existsSync(stateFile), false);
 
-    const restored = restoreBackup(created.filename);
+    const restored = await restoreBackup(created.filename);
     assert.equal(restored.success, true);
     assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), payload);
   });
@@ -568,7 +568,7 @@ describe('backup-service — scorecard maintenance lock', () => {
     fs.rmSync(lockDir, { recursive: true, force: true });
     cleanupTestFile();
 
-    const result = restoreBackup(created.filename);
+    const result = await restoreBackup(created.filename);
     assert.equal(result.success, true);
     assert.equal(fs.existsSync(TEST_FILE), true);
     assert.equal(fs.existsSync(lockDir), false, 'restore must not install a scorecard maintenance lock');
@@ -635,7 +635,7 @@ describe('backup-service — restoreBackup preserves existing credentials', () =
   it('leaves on-disk credential files untouched while restoring non-credential files', async () => {
     // The crafted archive has no #430 configuration manifest, so it is a
     // legacy archive: accept it data-only, which is what this test is about.
-    const result = restoreBackup(craftedFilename, { acceptLegacyWithoutBase: true });
+    const result = await restoreBackup(craftedFilename, { acceptLegacyWithoutBase: true });
     assert.equal(result.success, true);
 
     // Key file on disk must retain its original (live) content.
@@ -717,21 +717,21 @@ describe('backup-service — deleteBackup guards', () => {
 
 describe('backup-service — restoreBackup guards', () => {
   it('rejects filenames containing ".."', async () => {
-    const result = restoreBackup('../backup-evil.zip');
+    const result = await restoreBackup('../backup-evil.zip');
     assert.deepEqual(result, { success: false, error: 'Invalid filename' });
   });
 
   it('rejects filenames containing a path separator', async () => {
-    const result = restoreBackup('sub/backup-evil.zip');
+    const result = await restoreBackup('sub/backup-evil.zip');
     assert.deepEqual(result, { success: false, error: 'Invalid filename' });
   });
 
   it('rejects filenames that do not match the backup-*.zip format', async () => {
-    assert.deepEqual(restoreBackup('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
+    assert.deepEqual(await restoreBackup('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
   });
 
   it('returns not-found for a well-formed filename that does not exist', async () => {
-    const result = restoreBackup('backup-does-not-exist.zip');
+    const result = await restoreBackup('backup-does-not-exist.zip');
     assert.deepEqual(result, { success: false, error: 'Backup not found' });
   });
 
@@ -743,7 +743,7 @@ describe('backup-service — restoreBackup guards', () => {
     const symlinkPath = path.join(BACKUP_DIR, symlinkName);
     fs.symlinkSync(targetOutsideBackups, symlinkPath);
 
-    const result = restoreBackup(symlinkName);
+    const result = await restoreBackup(symlinkName);
     assert.deepEqual(result, { success: false, error: 'Invalid backup file' });
 
     fs.rmSync(symlinkPath, { force: true });
@@ -1034,7 +1034,7 @@ it('full restore resets a configured fund that had no accounting files yet (#170
   for (const filename of ['fill-ledger.json', 'regime-state.json', 'closed-trades.json', 'state.json', 'manual-trades.json', 'pending-corrective-buys.json']) {
     fs.writeFileSync(path.join(fundDir, filename), '{"later":true}');
   }
-  const result = restoreBackup(archived.filename, { paths });
+  const result = await restoreBackup(archived.filename, { paths });
   assert.equal(result.success, true, JSON.stringify(result));
   assert.deepEqual(fs.readdirSync(fundDir), ['dry-run-state.json']);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'dry-run-state.json'), 'utf8')), { version: 1, state: null });
