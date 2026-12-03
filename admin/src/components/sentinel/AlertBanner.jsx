@@ -85,7 +85,7 @@ export default function AlertBanner() {
           setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
         }
         alertSnapshot.current = { initialized: true, alerts: nextAlerts }
-        setActiveAlerts(nextAlerts.slice(0, 3))
+        setActiveAlerts(nextAlerts)
       } else {
         const previous = alertSnapshot.current
         if (previous.initialized && previous.alerts.length) {
@@ -121,7 +121,10 @@ export default function AlertBanner() {
   // after the first paint never push <main> down. The banner itself is fixed
   // to the bottom edge (beneath the toast stack, z-50) rather than floating
   // over the top of <main>, where it would cover the first row of content.
-  const hasCritical = activeAlerts.some(a => a.severity === 'critical')
+  // The list is newest first. A critical alert always wins the headline and the
+  // colour, even when a burst of newer warnings sits in front of it.
+  const headline = activeAlerts.find(a => a.severity === 'critical') || activeAlerts[0]
+  const hasCritical = headline?.severity === 'critical'
 
   return (
     <>
@@ -142,7 +145,7 @@ export default function AlertBanner() {
         {hasCritical ? 'ALERT' : 'WARNING'}
       </span>
       <span className="truncate">
-        {activeAlerts[0]?.title || 'Active alert details unavailable.'}
+        {headline?.title || 'Active alert details unavailable.'}
         {loadError && <span role="alert"> {loadError}</span>}
         {activeAlerts.length > 1 && ` (+${activeAlerts.length - 1} more)`}
       </span>
