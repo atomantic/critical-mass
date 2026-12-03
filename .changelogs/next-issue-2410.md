@@ -1,0 +1,1 @@
+- AI runs, Sentinel, and UpDown now share the saved provider configuration and connection handling.

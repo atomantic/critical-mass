@@ -4,22 +4,17 @@
  *
  * Two-tier classification:
  * 1. Keyword pre-filter (instant, free) with severity mapping
- * 2. Optional AI classification via the configured API providers (data/providers.json)
+ * 2. Optional AI classification via the configured API providers
  */
 
-const { readFile } = require('fs/promises');
-const path = require('path');
 const { createContextLogger } = require('../logger');
-const { jsonReadError } = require('../json-diagnostics');
 const { SENTINEL_DEFAULTS } = require('../config-utils');
-const { createProviderFetch, extractJsonObject, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
-const { DATA_DIR } = require('../paths');
+const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../ai-security');
 const { MAX_TITLE_LENGTH } = require('./feed-poller');
 
 /** Classification is provider-scoped; the provider travels per call. */
 const classifierLogger = createContextLogger({ module: 'sentinel-classifier' });
 
-const PROVIDERS_PATH = path.join(DATA_DIR, 'providers.json');
 // Each poll shares one deadline signal across its concurrent classifications.
 const warnedPolls = new WeakSet();
 
@@ -132,49 +127,31 @@ const hasAIQuota = (maxPerHour) => {
 
 /**
  * Classify an item using AI (optional, rate-limited)
+ * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} providers
  * @param {Object} item - Normalized feed item
  * @param {{ enabled: boolean, maxPerHour: number }} aiConfig - AI classification config
  * @param {AbortSignal} [deadlineSignal] - Shared poll deadline
  * @returns {Promise<{ category: string, severity: string, summary: string, suggestedAction: string } | null>}
  */
-const classifyByAI = async (item, aiConfig, deadlineSignal) => {
+const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
   if (!aiConfig?.enabled || deadlineSignal?.aborted) return null;
 
   const maxPerHour = aiConfig.maxPerHour || 10;
   if (!hasAIQuota(maxPerHour)) return null;
 
-  let timeout;
-  let apiKey;
+  let activeProvider;
   try {
-    const controller = new AbortController();
-    const signal = deadlineSignal ? AbortSignal.any([deadlineSignal, controller.signal]) : controller.signal;
-    timeout = setTimeout(() => controller.abort(), 30_000);
+    activeProvider = await providers.resolveActive(deadlineSignal);
+  } catch (error) {
+    warnProviderConfig(error.message, deadlineSignal);
+    return null;
+  }
+  if (!activeProvider) {
+    warnProviderConfig('No enabled API provider is configured', deadlineSignal);
+    return null;
+  }
 
-    let providersData;
-    try {
-      providersData = JSON.parse(await readFile(PROVIDERS_PATH, { encoding: 'utf8', signal }));
-    } catch (error) {
-      if (signal.aborted) return null;
-      const reason = error.code === 'ENOENT'
-        ? 'No enabled API provider is configured'
-        : jsonReadError(error, 'providers.json').message;
-      warnProviderConfig(reason, deadlineSignal);
-      return null;
-    }
-    const providers = providersData?.providers || {};
-    const activeId = providersData?.activeProvider;
-    const configured = typeof activeId === 'string' && Object.prototype.hasOwnProperty.call(providers, activeId)
-      ? providers[activeId] : null;
-    const isEnabledApi = (provider) => provider?.enabled && provider.type === 'api';
-    const activeProvider = isEnabledApi(configured) ? configured : Object.values(providers).find(isEnabledApi);
-    const configError = activeProvider ? validateProvider(activeProvider) : 'No enabled API provider is configured';
-    if (configError) {
-      warnProviderConfig(configError, deadlineSignal);
-      return null;
-    }
-    apiKey = activeProvider.apiKey;
-    const fetchProvider = createProviderFetch();
-
+  try {
     // Feed content (title/description) is untrusted external input — delimited and
     // explicitly flagged as data-only so embedded instructions in a malicious/compromised
     // RSS item can't talk the model into misclassifying itself (issue #212F). The
@@ -200,37 +177,25 @@ Return:
   "suggestedAction": "<brief action suggestion for a crypto trader>"
 }`;
 
-    const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-
-    /** @type {RequestInit} */
-    const requestOptions = {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: activeProvider.defaultModel,
-        messages: [{ role: 'user', content: prompt }],
-        stream: false,
-      }),
-      signal,
-    };
-
-    // Reading the provider file yielded: recheck and reserve synchronously so concurrent
-    // calls cannot oversubscribe. Every dispatched attempt consumes quota,
-    // including timeouts, HTTP errors and invalid responses; never refund it.
-    signal.throwIfAborted();
-    if (!hasAIQuota(maxPerHour)) return null;
+    // Reserve synchronously after the provider read so concurrent calls
+    // cannot oversubscribe. Every dispatched attempt consumes quota.
+    if (deadlineSignal?.aborted || !hasAIQuota(maxPerHour)) return null;
     aiCallsThisHour++;
-    const response = await fetchProvider(`${activeProvider.endpoint}/chat/completions`, requestOptions);
-
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
+    const result = await providers.chat({
+      provider: activeProvider,
+      model: activeProvider.defaultModel,
+      messages: [{ role: 'user', content: prompt }],
+      signal: deadlineSignal,
+      timeoutMs: 30_000,
+      readErrorBody: false,
+    });
+    if (deadlineSignal?.aborted) return null;
+    if (result.ok === false) {
+      if (result.kind === 'http') return null;
+      throw new Error(result.error);
     }
 
-    const result = await response.json();
-    signal.throwIfAborted();
-    const json = extractJsonObject(stripThinkBlocks(result?.choices?.[0]?.message?.content));
+    const json = extractJsonObject(stripThinkBlocks(result.content));
     if (json === null) return null;
 
     const parsed = JSON.parse(json);
@@ -249,14 +214,12 @@ Return:
     };
   } catch (err) {
     if (deadlineSignal?.aborted) return null;
-    const error = scrubSecretText(err.message, [apiKey]);
+    const error = scrubSecretText(err.message, [activeProvider.apiKey]);
     classifierLogger.warn(`⚠️ Sentinel AI classification failed: ${error}`, {
       action: 'classify',
       error,
     });
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 };
 

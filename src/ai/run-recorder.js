@@ -2,7 +2,7 @@
 /**
  * AI run recorder — data/runs/<runId>/{metadata.json,prompt.txt,output.txt}.
  *
- * Executes a prompt against an OpenAI-compatible `/chat/completions` endpoint
+ * Executes a prompt against an OpenAI-compatible provider
  * (streamed when the server supports it) and records the result in the same
  * on-disk layout the former portos-ai-toolkit runner used, so existing run
  * history keeps loading. Runs outlive the request that started them; only an
@@ -20,7 +20,6 @@ const { httpError } = require('../routes/route-utils');
 
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_OUTPUT_CHARS = 2_000_000;
-const ERROR_BODY_CHARS = 300;
 
 /** @param {unknown} runId */
 const isValidRunId = (runId) => typeof runId === 'string' && RUN_ID.test(runId);
@@ -101,17 +100,9 @@ const createRunRecorder = ({ dataDir, providers, maxConcurrentRuns = 3, maxRuns 
 
   /** Stream (or read) the completion; resolves to the text it produced. */
   const requestCompletion = async (provider, model, prompt, signal) => {
-    const response = await providers.fetchProvider(`${provider.endpoint}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...providers.authHeaders(provider) },
-      signal,
-      body: JSON.stringify({ model: model || undefined, messages: [{ role: 'user', content: prompt }], stream: true }),
+    const response = await providers.streamChat({
+      provider, model: model || undefined, messages: [{ role: 'user', content: prompt }], signal,
     });
-    if (!response.ok) {
-      const body = scrubSecretText(await response.text(), [provider.apiKey])
-        .replace(/\s+/g, ' ').trim().slice(0, ERROR_BODY_CHARS);
-      throw new Error(`API error: HTTP ${response.status}${body ? ` — ${body}` : ''}`);
-    }
 
     let content = '';
     let reasoning = '';

@@ -31,6 +31,7 @@ require.cache[optimizerPath] = {
     getTopResults: (results) => results,
   },
 };
+const { createProviderStore } = require('../src/ai/provider-store');
 const mountAiRoutes = require('../src/routes/ai-routes');
 const registerBacktestRoutes = require('../src/routes/backtest-routes');
 
@@ -100,7 +101,8 @@ describe('AI runs are owned by the gateway shutdown drain', () => {
     const app = express();
     app.use(gateway.middleware);
     app.use(express.json());
-    mountAiRoutes(/** @type {any} */ (gateway.routes(app)), { DATA_DIR: dataDir, trackBackgroundWork: gateway.track }, { maxConcurrentRuns: 2 });
+    const providers = createProviderStore({ dataDir });
+    mountAiRoutes(/** @type {any} */ (gateway.routes(app)), { DATA_DIR: dataDir, providers, trackBackgroundWork: gateway.track }, { maxConcurrentRuns: 2 });
     app.use(errorMiddleware);
     const server = await listen(app);
     servers.push(provider, server);

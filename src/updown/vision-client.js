@@ -8,7 +8,7 @@
  * dependency: the route validates the HTTP request and shapes the response.
  */
 
-const { AiEndpointError, createProviderFetch, extractJsonObject, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
+const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../ai-security');
 const { parseFiniteNumber } = require('../shared-utils');
 
 const ALLOWED_EXTRACTED_KEYS = new Set([
@@ -169,10 +169,9 @@ const applyExpiry = (extracted, now = Date.now()) => {
  */
 
 /**
- * @param {{fetchImpl?: typeof fetch}} deps
+ * @param {{providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'chat'>}} deps
  */
-const createVisionClient = ({ fetchImpl }) => {
-  const fetchProvider = createProviderFetch(fetchImpl);
+const createVisionClient = ({ providers }) => {
   /**
    * Send a screenshot to an OpenAI-compatible vision provider and return the
    * sanitized extracted fields, or an `{ ok:false, status, error }` the route
@@ -181,80 +180,51 @@ const createVisionClient = ({ fetchImpl }) => {
    * @returns {Promise<VisionResult>}
    */
   const analyzeScreenshot = async ({ provider, providerId, model, imageBuffer, mediaType, logger }) => {
-    const endpointError = validateProvider(provider);
-    if (endpointError) {
-      logger.warn(`⚠️ 🤖 UpDown screenshot rejected: unsafe endpoint for "${providerId}": ${endpointError}`, {
-        action: 'screenshot',
-        provider: providerId,
-        error: endpointError,
-      });
-      return { ok: false, status: 400, error: endpointError };
-    }
-
     const base64Image = imageBuffer.toString('base64');
-    const headers = { 'Content-Type': 'application/json' };
-    if (provider.apiKey) headers['Authorization'] = `Bearer ${provider.apiKey}`;
+    const messages = [{
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url: `data:${mediaType};base64,${base64Image}` } },
+        { type: 'text', text: VISION_PROMPT },
+      ],
+    }];
 
-    const body = {
+    logger.info(`ℹ️ 🤖 UpDown screenshot → ${providerId}/${model}`, {
+      action: 'screenshot',
+      provider: providerId,
       model,
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image_url', image_url: { url: `data:${mediaType};base64,${base64Image}` } },
-          { type: 'text', text: VISION_PROMPT }
-        ]
-      }],
-      stream: false
-    };
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), provider.timeout || 120_000);
-
-    let aiResponse;
-    try {
-      logger.info(`ℹ️ 🤖 UpDown screenshot → ${providerId}/${model}`, {
-        action: 'screenshot',
-        provider: providerId,
-        model,
-      });
-      const response = await fetchProvider(`${provider.endpoint}/chat/completions`, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify(body)
-      });
-
-      if (!response.ok) {
-        const errBody = scrubSecretText(await response.text().catch(() => ''), [provider.apiKey]);
-        logger.error(`❌ 🤖 UpDown screenshot AI error: ${response.status}`, {
+    });
+    const result = await providers.chat({ provider, model, messages, timeoutMs: provider.timeout || 120_000 });
+    if (result.ok === false) {
+      const { kind, error, status } = result;
+      if (kind === 'config') {
+        logger.warn(`⚠️ 🤖 UpDown screenshot rejected: unsafe endpoint for "${providerId}": ${error}`, {
+          action: 'screenshot',
+          provider: providerId,
+          error,
+        });
+        return { ok: false, status: 400, error };
+      }
+      if (kind === 'http') {
+        logger.error(`❌ 🤖 UpDown screenshot AI error: ${status}`, {
           action: 'screenshot',
           provider: providerId,
           model,
-          status: response.status,
+          status,
         });
-        return { ok: false, status: 502, error: `AI provider returned ${response.status}: ${errBody.slice(0, 200)}` };
+        return { ok: false, status: 502, error: `AI provider returned ${status}: ${error.slice(0, 200)}` };
       }
-
-      const result = await response.json();
-      const content = result?.choices?.[0]?.message?.content;
-      aiResponse = typeof content === 'string' ? content : '';
-    } catch (err) {
-      const isEndpointError = err instanceof AiEndpointError;
-      const error = scrubSecretText(err.message, [provider.apiKey]);
+      const endpointRejected = kind === 'endpoint';
       logger.error(`❌ 🤖 UpDown screenshot AI failed: ${error}`, {
         action: 'screenshot',
         provider: providerId,
         model,
-        endpointRejected: isEndpointError,
+        endpointRejected,
         error,
       });
-      if (isEndpointError) {
-        return { ok: false, status: 502, error };
-      }
-      return { ok: false, status: 502, error: `AI request failed: ${error}` };
-    } finally {
-      clearTimeout(timeout);
+      return { ok: false, status: 502, error: endpointRejected ? error : `AI request failed: ${error}` };
     }
+    const aiResponse = result.content;
 
     let extracted;
     try {

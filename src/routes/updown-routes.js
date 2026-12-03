@@ -174,7 +174,7 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('express').Express} app
- * @param {{updownService: Object, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, readJSON: Function, DATA_DIR: string, fetchImpl?: typeof fetch}} deps
+ * @param {{updownService: Object, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
 module.exports = (app, deps) => {
   const {
@@ -185,23 +185,27 @@ module.exports = (app, deps) => {
     appQuotes = null,
     upDipCandles = null,
     io = null,
-    readJSON,
     writeJSON,
     DATA_DIR,
-    fetchImpl,
+    providers,
   } = deps;
-  const PROVIDERS_PATH = path.join(DATA_DIR, 'providers.json');
-  const visionClient = createVisionClient({ fetchImpl });
+  const visionClient = createVisionClient({ providers });
+  const readVisionProviders = (read, fallback, route) => {
+    try {
+      return read();
+    } catch (error) {
+      // UpDown treats malformed provider JSON as an empty configuration.
+      if (error.code !== 'ERR_INVALID_JSON') throw error;
+      updownRouteLogger(route).error(error.message, { action: 'read-providers', error: error.message, code: error.code });
+      return fallback;
+    }
+  };
 
   // --- AI Vision: providers list ---
   app.get('/api/updown/providers', (req, res) => {
-    const data = readJSON(PROVIDERS_PATH, { providers: {} });
-    const result = [];
-    for (const [id, p] of Object.entries(data.providers || {})) {
-      if (p.type === 'api' && p.enabled) {
-        result.push({ id, name: p.name || id, models: p.models || [], defaultModel: p.defaultModel });
-      }
-    }
+    const result = readVisionProviders(() => providers.list({ withStoredIds: true }).providers, [], '/api/updown/providers')
+      .filter((p) => p.type === 'api' && p.enabled)
+      .map(({ id, name, models, defaultModel }) => ({ id, name: name || id, models: models || [], defaultModel }));
     res.json({ success: true, providers: result });
   });
 
@@ -235,8 +239,7 @@ module.exports = (app, deps) => {
     const mediaType = contentType === 'image/jpg' ? 'image/jpeg' : contentType;
 
     // Load provider
-    const data = readJSON(PROVIDERS_PATH, { providers: {} });
-    const provider = data.providers?.[providerId];
+    const provider = readVisionProviders(() => providers.get(providerId), null, '/api/updown/screenshot');
     if (!provider) return res.status(400).json({ success: false, error: `Provider "${providerId}" not found` });
     if (provider.type !== 'api') return res.status(400).json({ success: false, error: `Provider "${providerId}" is type "${provider.type}", need "api"` });
     if (!provider.enabled) return res.status(400).json({ success: false, error: `Provider "${providerId}" is disabled` });

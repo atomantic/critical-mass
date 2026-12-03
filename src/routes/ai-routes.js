@@ -12,7 +12,6 @@
 const { createContextLogger } = require('../logger');
 const { ts } = require('../time-utils');
 const { redactSecrets } = require('../ai-security');
-const { createProviderStore } = require('../ai/provider-store');
 const { createRunRecorder, isValidRunId } = require('../ai/run-recorder');
 const { asyncRoute, parsePaging } = require('./route-utils');
 
@@ -26,11 +25,10 @@ const DEFAULT_RUN_LIST_LIMIT = 50;
 
 /**
  * @param {import('express').Express} app
- * @param {{ DATA_DIR: string, trackBackgroundWork?: (work: Promise<void>) => unknown }} sharedDeps
- * @param {{ fetchImpl?: typeof fetch, maxConcurrentRuns?: number, maxRuns?: number }} [options] - injectable for tests
+ * @param {{ DATA_DIR: string, providers: ReturnType<typeof import('../ai/provider-store').createProviderStore>, trackBackgroundWork?: (work: Promise<void>) => unknown }} sharedDeps
+ * @param {{ maxConcurrentRuns?: number, maxRuns?: number }} [options] - injectable for tests
  */
-module.exports = (app, { DATA_DIR, trackBackgroundWork }, { fetchImpl, maxConcurrentRuns = 3, maxRuns } = {}) => {
-  const providers = createProviderStore({ dataDir: DATA_DIR, fetchImpl });
+module.exports = (app, { DATA_DIR, providers, trackBackgroundWork }, { maxConcurrentRuns = 3, maxRuns } = {}) => {
   const runs = createRunRecorder({
     dataDir: DATA_DIR,
     providers,

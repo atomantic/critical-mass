@@ -288,7 +288,9 @@ const withRoutes = (moduleName, deps, run) =>
   withApplication(app => require(`../src/routes/${moduleName}`)(app, deps), run);
 
 describe('API error response contract', () => {
-  const deps = { DATA_DIR: process.env.CRITICAL_MASS_DATA_DIR, readJSON, writeJSON };
+  const DATA_DIR = process.env.CRITICAL_MASS_DATA_DIR;
+  const providers = require('../src/ai/provider-store').createProviderStore({ dataDir: DATA_DIR });
+  const deps = { DATA_DIR, readJSON, writeJSON, providers };
   const pair = '?pair=BTC-USDC';
   const invalidRegime = { enabled: 'yes', kFactor: 'fast' };
 

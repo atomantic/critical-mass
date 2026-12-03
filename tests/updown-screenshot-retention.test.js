@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
+const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
 
 const createFakeApp = () => {
@@ -37,14 +38,17 @@ const validProvider = {
 
 const responseWithContent = content => Response.json({ choices: [{ message: { content } }] });
 
-const registerRoute = (dataDir, overrides = {}) => {
+const registerRoute = (dataDir, {
+  provider = validProvider,
+  fetchImpl = async () => responseWithContent('{"screenType":"select","direction":"Up"}'),
+  ...overrides
+} = {}) => {
   const app = createFakeApp();
   registerUpdownRoutes(app, {
     updownService: {},
     candleCache: { getAllCandles: () => [] },
-    readJSON: () => ({ providers: { vision: validProvider } }),
     DATA_DIR: dataDir,
-    fetchImpl: async () => responseWithContent('{"screenType":"select","direction":"Up"}'),
+    providers: { ...createProviderStore({ dataDir, fetchImpl }), get: (id) => id === 'vision' ? provider : null },
     ...overrides,
   });
   return app.handlers['POST /api/updown/screenshot'];
@@ -75,7 +79,7 @@ describe('POST /api/updown/screenshot transient storage (issue #286)', () => {
   it('does not persist a screenshot when provider configuration is invalid', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'critical-mass-updown-'));
     try {
-      const handler = registerRoute(dataDir, { readJSON: () => ({ providers: {} }) });
+      const handler = registerRoute(dataDir, { provider: null, fetchImpl: () => assert.fail('no provider request expected') });
       const res = createRes();
       await handler(createReq(), res);
       assert.equal(res.statusCode, 400);
@@ -128,7 +132,7 @@ describe('POST /api/updown/screenshot transient storage (issue #286)', () => {
     t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
     const apiKey = 'fixture-vision-key';
     const handler = registerRoute(dataDir, {
-      readJSON: () => ({ providers: { vision: { ...validProvider, apiKey } } }),
+      provider: { ...validProvider, apiKey },
       fetchImpl: async () => Response.json({ error: `Rejected ${apiKey} and Bearer opaque-token` }, { status: 401 }),
     });
     const res = createRes();

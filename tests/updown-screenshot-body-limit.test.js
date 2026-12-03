@@ -10,6 +10,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
 const { readBodyWithLimit } = registerUpdownRoutes;
 
@@ -80,7 +81,6 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
     registerUpdownRoutes(app, {
       updownService: {},
       candleCache: { getAllCandles: () => [] },
-      readJSON: () => ({ providers: {} }),
       DATA_DIR: '/tmp/updown-screenshot-test',
     });
 
@@ -100,10 +100,15 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
     registerUpdownRoutes(app, {
       updownService: {},
       DATA_DIR: '/synthetic-unused',
-      readJSON: () => ({ providers: { fixture: {
-        type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
-      } } }),
-      fetchImpl: async () => Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] }),
+      providers: {
+        ...createProviderStore({
+          dataDir: '/synthetic-unused',
+          fetchImpl: async () => Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] }),
+        }),
+        get: (id) => id === 'fixture' ? {
+          type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
+        } : null,
+      },
     });
 
     const req = makeFakeReq({
