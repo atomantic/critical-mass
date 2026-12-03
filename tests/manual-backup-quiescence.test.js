@@ -7,8 +7,8 @@ const path = require('path');
 const vm = require('vm');
 const { createRequire } = require('module');
 const { setImmediate: nextTurn } = require('node:timers/promises');
-const { performBackup } = require('../src/backup-coordinator');
-const { createGatewayWriters } = require('../src/gateway-writers');
+const { createGatewayBackupRunner } = require('../src/backup-coordinator');
+const { createBackupKinds } = require('../src/backup-scheduler');
 const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/pending-writes');
 const maintenance = require('../src/restore-maintenance');
 const backup = require('../src/backup-service');
@@ -61,34 +61,25 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   ]));
   const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const wrapper = serverSource.slice(serverSource.indexOf('const shutdownRoutes ='), serverSource.indexOf('// ============ Middleware'));
-  const runnerStart = serverSource.search(/const run(?:Scheduled)?Backup =/);
-  assert.notEqual(runnerStart, -1, 'server must expose its backup runner');
-  const runner = serverSource.slice(runnerStart, serverSource.indexOf('const backupScheduler =', runnerStart));
-  const runnerName = /const (run\w*Backup) =/.exec(runner)[1];
-  const schedulerStart = serverSource.indexOf('const backupScheduler =', runnerStart);
-  const scheduler = serverSource.slice(schedulerStart, serverSource.indexOf('const rescheduleBackupTimer', schedulerStart));
-  const runtime = vm.runInNewContext(`${wrapper}\n${runner}\n${scheduler}\n({ routes, runBackup: ${runnerName}, backupScheduler });`, {
-    app, gatewayShutdown: { routes: () => app }, trackPendingWrite,
-    performBackup, exchangeIPCMap, getConfiguredExchanges: () => ['coinbase'],
+  const routes = vm.runInNewContext(`${wrapper}\nroutes`, { app, gatewayShutdown: { routes: () => app }, trackPendingWrite });
+  const runBackup = createGatewayBackupRunner({
+    exchangeIPCMap, configuredExchanges: () => ['coinbase'], logger,
     // A short deadline makes accidental self-draining fail deterministically.
-    drainPendingWrites: (_timeoutMs, matches) => drainPendingWrites(100, matches),
-    SCORECARD_JOURNAL_WRITE_LABEL: JOURNAL_WRITE_LABEL,
-    createGatewayWriters,
-    features: gatewayFeatures({
+    drainWrites: (_timeoutMs, matches) => drainPendingWrites(100, matches),
+    featureWriters: gatewayFeatures({
       updownService: service('updown', true),
       Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true),
       upDipPaper: { ...service('paper', true), isRunning: () => true },
       upDipShadow: { ...service('shadow', true), isRunning: () => true },
       btcFeedService: { pauseHistory: async () => {}, resumeHistory() {}, pauseSeconds: async () => {}, resumeSeconds() {} },
-    }),
-    createContextLogger: () => logger,
-    // Capture the scheduler's kinds so tests run the server's own fund-state job.
-    createBackupScheduler: (options) => options,
-    getBackupConfig: () => ({}), log() {}, getNewestBackupTimeAsync() {}, getNewestFundStateBackupTime() {},
-    createFundStateBackup: (options) => {
+    }).writers,
+  });
+  const backupKinds = createBackupKinds({
+    runBackup, log() {},
+    backups: { ...backup, createFundStateBackup: (options) => {
       events.push('fund-state');
       return backup.createFundStateBackup({ ...options, paths });
-    },
+    } },
   });
   const routeFile = path.join(__dirname, '../src/routes/settings-routes.js');
   const routeRequire = createRequire(routeFile);
@@ -118,8 +109,8 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
       return routeRequire(name);
     },
   }, { filename: routeFile });
-  routeModule.exports(runtime.routes, {
-    notifier: {}, exchangeIPCMap, rescheduleBackupTimer() {}, runBackup: runtime.runBackup,
+  routeModule.exports(routes, {
+    notifier: {}, exchangeIPCMap, rescheduleBackupTimer() {}, runBackup,
   });
   const invoke = (requestPath = '/api/backups') => {
     const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
@@ -137,7 +128,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   });
   return { paths, fundDir, events, write, invoke, copies: () => copies, prunes: () => prunes,
     pruneEntered: pruneEntered.promise, finishPrune: finishPrune.resolve,
-    fundStateJob: runtime.backupScheduler.kinds.fundState,
+    fundStateJob: backupKinds.fundState,
     pendingWriter: async () => {
       const gate = deferred();
       const entered = deferred();

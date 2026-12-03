@@ -1,8 +1,51 @@
 // @ts-check
+const backupService = require('./backup-service');
 const MIN_DELAY_MS = 60_000;
 const FAILURE_RETRY_MS = 5 * 60_000;
 const MAINTENANCE_RETRY_MS = 60_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+// Full archives quiesce gateway writers. Fund-state snapshots cover per-fund
+// files and leave the gateway producers running.
+const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
+  archive: {
+    label: 'full archive',
+    failLabel: 'Scheduled backup',
+    intervalKey: 'intervalMs',
+    newest: backups.getNewestBackupTimeAsync,
+    run: async (config) => {
+      log('INFO', '💾 Running scheduled backup...');
+      return runBackup('full archive', async () => {
+        const result = await backups.createBackup({ includePriceCache: config.includePriceCache });
+        if (!result.success) return result;
+        log('INFO', `💾 Scheduled backup created: ${result.filename} (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`);
+        const pruneResult = await backups.pruneBackups(config.maxBackups);
+        if (pruneResult.pruned > 0) {
+          log('INFO', `💾 Pruned ${pruneResult.pruned} old backups, ${pruneResult.remaining} remaining`);
+        }
+        return result;
+      });
+    },
+  },
+  fundState: {
+    label: 'fund state',
+    failLabel: 'Fund-state snapshot',
+    intervalKey: 'fundStateIntervalMs',
+    // Keeps the first snapshot off the archive's instant when both are due at boot.
+    startupOffsetMs: 2 * 60_000,
+    newest: backups.getNewestFundStateBackupTime,
+    run: async (config) => {
+      const result = await runBackup('fund state', () => backups.createFundStateBackup({ maxBackups: config.fundStateMaxBackups }), { stopGatewayWriters: false });
+      if (result.success && result.snapshotId) {
+        log('INFO', `💾 Fund-state snapshot created: ${result.snapshotId} (${result.files} files, ${result.funds.length} funds)`);
+        if (result.pruned > 0) {
+          log('INFO', `💾 Pruned ${result.pruned} old fund-state snapshots, ${result.remaining} remaining`);
+        }
+      }
+      return result;
+    },
+  },
+});
 
 /**
  * Disk-anchored scheduler for the recurring backup kinds. The next due time
@@ -182,4 +225,4 @@ const createBackupScheduler = ({
   return { reschedule, stop, getStatus };
 };
 
-module.exports = { createBackupScheduler, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS };
+module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS };

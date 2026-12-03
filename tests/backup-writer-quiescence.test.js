@@ -4,8 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { performBackup } = require('../src/backup-coordinator');
-const { createGatewayWriters } = require('../src/gateway-writers');
+const { performBackup, createGatewayBackupRunner } = require('../src/backup-coordinator');
 const { registerEngineBackupHandlers } = require('../src/engine-backup-window');
 const { trackPendingWrite, drainPendingWrites, parkPendingWrites, isParkedWrite } = require('../src/pending-writes');
 const maintenance = require('../src/restore-maintenance');
@@ -357,11 +356,6 @@ describe('in-place backup hold', () => {
 });
 
 describe('gateway backup writers', () => {
-  // The production runBackup from server.js, with every service faked (wider
-  // coverage of the same block: manual-backup-quiescence.test.js).
-  const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-  const start = source.indexOf('const runBackup = ');
-  const block = source.slice(start, source.indexOf('\n});', start) + '\n});'.length);
   const makeRunBackup = (events) => {
     const service = { getStatus: () => ({ running: false }), stop: () => {}, start: () => {} };
     const book = (name, running) => ({
@@ -369,14 +363,13 @@ describe('gateway backup writers', () => {
       stop: () => { events.push(`stop:${name}`); },
       start: () => { events.push(`start:${name}`); },
     });
-    return new Function('deps', `const { performBackup, exchangeIPCMap, getConfiguredExchanges, drainPendingWrites, SCORECARD_JOURNAL_WRITE_LABEL, createGatewayWriters, features, createContextLogger } = deps;\n${block}\nreturn runBackup;`)({
-      performBackup, exchangeIPCMap: { coinbase: ipc() }, getConfiguredExchanges: () => ['coinbase'], drainPendingWrites, SCORECARD_JOURNAL_WRITE_LABEL: 'journal',
-      createGatewayWriters, createContextLogger: () => logger,
-      features: gatewayFeatures({
+    return createGatewayBackupRunner({
+      exchangeIPCMap: { coinbase: ipc() }, configuredExchanges: () => ['coinbase'], drainWrites: drainPendingWrites, logger,
+      featureWriters: gatewayFeatures({
         updownService: service, Sentinel: service, Arbitrage: service,
         upDipPaper: book('paper', true), upDipShadow: book('shadow', false),
         btcFeedService: { pauseHistory: async () => { events.push('pause'); }, resumeHistory: () => { events.push('resume'); }, pauseSeconds: async () => {}, resumeSeconds: () => {} },
-      }),
+      }).writers,
     });
   };
   for (const fails of [false, true]) {

@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createBackupScheduler, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup-scheduler');
+const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup-scheduler');
 
 const HOUR = 3600000;
 const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {} } = {}) => {
@@ -28,6 +28,28 @@ const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = 
 };
 
 describe('backup scheduler', () => {
+  it('prunes a successful scheduled archive inside its maintenance window and preserves a failed result', async () => {
+    for (const success of [true, false]) {
+      const calls = [];
+      const result = success ? { success, filename: 'archive.zip', sizeBytes: 42 } : { success, error: 'disk full' };
+      const kinds = createBackupKinds({
+        log() {},
+        runBackup: async (name, copy) => {
+          calls.push(['begin', name]);
+          try { return await copy(); } finally { calls.push('release'); }
+        },
+        backups: {
+          createBackup: async (options) => { calls.push(options); return result; },
+          pruneBackups: async (limit) => { calls.push(['prune', limit]); return { pruned: 0 }; },
+        },
+      });
+      assert.equal(await kinds.archive.run({ includePriceCache: true, maxBackups: 7 }), result);
+      assert.deepEqual(calls, [
+        ['begin', 'full archive'], { includePriceCache: true }, ...(success ? [['prune', 7]] : []), 'release',
+      ]);
+    }
+  });
+
   it('derives the archive due time from disk, not boot time', () => {
     const h = harness();
     h.state.archiveNewest = h.now() - 23 * HOUR;
