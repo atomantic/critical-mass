@@ -30,11 +30,6 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
 
   t.mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(dataDir, exchange));
   t.mock.method(require('../../src/config-utils'), 'getDefaultPair', () => 'BTC-USDC');
-  const legacy = path.join(root, 'legacy-dry-run.json');
-  const previousLegacy = dryRun.LEGACY_STATE_FILE;
-  dryRun.LEGACY_STATE_FILE = legacy;
-  t.after(() => { dryRun.LEGACY_STATE_FILE = previousLegacy; });
-  write(legacy, { version: 1, exchanges: { 'coinbase::BTC-USDC': { isDryRun: true, savedAt: Date.now(), executor: {}, position: { realizedPnL: 99 } } } });
   write(path.join(fund, 'fill-ledger.json'), [{ orderId: 'later-sell' }]);
   write(path.join(fund, 'closed-trades.json'), [{ sellOrderId: 'later-sell', pnl: 25 }]);
   write(path.join(fund, 'manual-trades.json'), { trades: [{ buyOrderId: 'later-manual' }] });
@@ -47,9 +42,8 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
     path.join(dataDir, 'coinbase', 'ETH-USDC', 'dry-run-state.json'),
     path.join(dataDir, 'coinbase-keys.json'),
     path.join(dataDir, 'operator-auth.json'),
-    legacy,
   ];
-  for (const file of protectedFiles.filter(file => file !== legacy)) write(file, { preserve: path.basename(file) });
+  for (const file of protectedFiles) write(file, { preserve: path.basename(file) });
   const originals = protectedFiles.map(file => fs.readFileSync(file));
   const cold = () => { const reader = createClosedTrades('coinbase', 'BTC-USDC'); reader.load(); return reader; };
   assert.equal(cold().getTotalPnL(), 25, 'later sale really reaches the cold consumer');
@@ -70,12 +64,10 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
   for (const name of ['manual-trades.json', 'pending-corrective-buys.json', 'state.json']) {
     assert.equal(fs.existsSync(path.join(fund, name)), false, `${name} must return to absence`);
   }
-  assert.equal(dryRun.loadState('coinbase', 'BTC-USDC'), null, 'cold dry-run reader must not re-import legacy state');
+  assert.equal(dryRun.loadState('coinbase', 'BTC-USDC'), null, 'cold dry-run reader must see the snapshot reset');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fund, 'dry-run-state.json'), 'utf8')), { version: 1, state: null });
   protectedFiles.forEach((file, i) => assert.deepEqual(fs.readFileSync(file), originals[i], `${file} survives`));
-  // Positive control: this legacy fixture really would be imported without the tombstone.
-  fs.rmSync(path.join(fund, 'dry-run-state.json'));
-  assert.equal(dryRun.loadState('coinbase', 'BTC-USDC').position.realizedPnL, 99);
+
 };
 
 module.exports = { exerciseFundRestoreGeneration };

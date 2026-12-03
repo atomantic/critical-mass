@@ -12,11 +12,6 @@
  * which made concurrent read-modify-write saves lose each other's updates
  * (issue #531). One file per fund means each process only ever writes the
  * funds it owns, so no cross-process merge and no lock is needed.
- *
- * A legacy root file is imported lazily, per fund, on first read and is never
- * deleted — it stays as the operator's fallback (unlike `migrateKeys`, which
- * renames its own legacy root file, `keys.json`, out of the way after a
- * successful migration — see `src/migration.js`, issue #688).
  */
 
 const fs = require('fs');
@@ -26,13 +21,10 @@ const { atomicWriteSync } = require('./durable-write');
 const { quarantineFile } = require('./state-file-quarantine');
 const { fundKey: composeFundKey } = require('./shared-utils');
 const { createContextLogger } = require('./logger');
-const { APP_ROOT } = require('./paths');
 
 const dryRunStateLogger = createContextLogger();
 
 const STATE_FILENAME = 'dry-run-state.json';
-/** Pre-#531 location: a single file for every fund, outside the data directory. */
-const LEGACY_STATE_FILE = path.join(APP_ROOT, STATE_FILENAME);
 const SAVE_DEBOUNCE_MS = 5000; // Debounce saves to avoid excessive disk writes
 
 let pendingSave = null;
@@ -70,17 +62,10 @@ const pendingStates = new Map();
 /**
  * On-disk envelope for one fund. `state: null` is a tombstone written by
  * clearState — it records "this fund was deliberately reset" so a later read
- * does NOT fall back to importing a stale slot out of the legacy root file.
+ * remains distinct from an absent snapshot.
  * @typedef {Object} FundStateFile
  * @property {number} version - State version for migration
  * @property {ExchangeDryRunState|null} state - The fund's state, or null when cleared
- */
-
-/**
- * Legacy (pre-#531) root file: every fund in one `exchanges` map.
- * @typedef {Object} LegacyAllDryRunState
- * @property {Object.<string, ExchangeDryRunState>} exchanges - State per fund key
- * @property {number} version - State version for migration
  */
 
 const STATE_VERSION = 1;
@@ -89,7 +74,7 @@ const STALE_STATE_DAYS = 7;
 /** Shared envelope for normal writes and transactional restore tombstones. */
 const serializeFundState = (state = null) => JSON.stringify({ version: STATE_VERSION, state }, null, 2);
 
-// Compose the key identifying a fund in logs (and in the legacy root file).
+// Compose the key identifying a fund in logs.
 // Legacy single-fund installations stored state under bare exchange names;
 // callers that pass no pair still get that form so their log context is stable.
 const fundKey = (exchange, pair) => (pair ? composeFundKey(exchange, pair) : exchange);
@@ -176,79 +161,6 @@ const writeFundStateFile = (exchange, pair, state = null) => {
 };
 
 /**
- * Read the legacy root file's fund map, or null when there is nothing usable.
- * The legacy file is never renamed or deleted here — it is the operator's
- * fallback copy, so an unreadable one is reported and skipped, not quarantined.
- * @param {{warn: Function}} logger - Context logger
- * @returns {Object.<string, ExchangeDryRunState>|null}
- */
-const readLegacyFundMap = (logger) => {
-  // Read through module.exports so tests that repoint LEGACY_STATE_FILE at a
-  // tmp root take effect, the same seam fundPaths.getExchangeDataDir uses.
-  const legacyFile = module.exports.LEGACY_STATE_FILE;
-  if (!fs.existsSync(legacyFile)) return null;
-
-  /** @type {LegacyAllDryRunState} */
-  let legacy;
-  try {
-    legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf8'));
-  } catch (err) {
-    logger.warn(`⚠️ Legacy dry-run state is unreadable (${err.message}) — leaving it in place, starting fresh`, {
-      stateFile: legacyFile,
-      error: err.message,
-    });
-    return null;
-  }
-
-  if (legacy?.version !== STATE_VERSION) {
-    logger.warn(`⚠️ Legacy dry-run state version mismatch (${legacy?.version} vs ${STATE_VERSION}) — leaving it in place, starting fresh`, {
-      stateFile: legacyFile,
-      actualVersion: legacy?.version ?? null,
-      expectedVersion: STATE_VERSION,
-    });
-    return null;
-  }
-
-  return legacy.exchanges ?? null;
-};
-
-/**
- * One-time, idempotent import of a single fund's slot out of the legacy root
- * file. Only ever called when the fund has no file of its own, so re-running it
- * after a successful import is a no-op, and it can never overwrite state the
- * engine has already written. Both key forms the legacy writer produced are
- * accepted: the composite `exchange::pair` and the bare `exchange`.
- * @param {string} exchange - Exchange name
- * @param {string|undefined} pair - Pair name
- * @param {string} resolvedPair - Pair the fund directory actually resolved to
- * @param {{info: Function, warn: Function}} logger - Context logger
- * @returns {ExchangeDryRunState|null}
- */
-const importLegacyFundState = (exchange, pair, resolvedPair, logger) => {
-  const legacyFunds = readLegacyFundMap(logger);
-  if (!legacyFunds) return null;
-
-  const key = composeFundKey(exchange, resolvedPair);
-  // A bare exchange slot predates multi-pair support and belongs only to its
-  // default fund. Importing it into every newly added pair would copy the
-  // original asset's simulated orders and accounting into unrelated funds.
-  const defaultPair = require('./config-utils').getDefaultPair(exchange);
-  const legacyKey = [key, ...(resolvedPair === defaultPair ? [exchange] : [])]
-    .find(candidate => Object.hasOwn(legacyFunds, candidate) && legacyFunds[candidate]);
-  if (!legacyKey) return null;
-
-  const state = legacyFunds[legacyKey];
-  const stateFile = writeFundStateFile(exchange, pair, state);
-  logger.info(`📦 [${key}] Imported dry-run state from legacy ${STATE_FILENAME} slot '${legacyKey}' (original left in place)`, {
-    fundKey: key,
-    legacyKey,
-    legacyFile: module.exports.LEGACY_STATE_FILE,
-    stateFile,
-  });
-  return state;
-};
-
-/**
  * Flush every queued fund in `pendingStates` to its own file, stamping each
  * with `now`, then empty the queue. Shared by the debounce timer, the immediate
  * save branch, and forceSave so none of them can strand a fund that was queued
@@ -276,11 +188,7 @@ const loadState = (exchange, pair) => {
   const logger = createContextLogger({ exchange, pair });
   const stateFile = getStateFile(exchange, pair);
 
-  // The fund directory name is the authoritative pair when the caller omitted
-  // one (resolveFundDataDir falls back to the exchange's configured default).
-  const fundState = fs.existsSync(stateFile)
-    ? readFundStateFile(stateFile, key, logger)
-    : importLegacyFundState(exchange, pair, pair || path.basename(path.dirname(stateFile)), logger);
+  const fundState = fs.existsSync(stateFile) ? readFundStateFile(stateFile, key, logger) : null;
 
   if (!fundState) {
     logger.info(`ℹ️ [${key}] No saved dry-run state found`, { fundKey: key, stateFile });
@@ -403,9 +311,7 @@ const clearState = (exchange, pair) => {
     pendingSave = null;
   }
 
-  // Write a tombstone rather than removing the file: an absent file is the
-  // signal that triggers the legacy-root import, so deleting would let a reset
-  // fund resurrect its pre-migration state on the next read.
+  // Keep the same explicit reset representation used by snapshot restores.
   const stateFile = writeFundStateFile(exchange, pair, null);
   logger.info(`🗑️ [${key}] Dry-run state cleared`, { fundKey: key, stateFile });
 };
@@ -443,6 +349,5 @@ module.exports = {
   forceSave,
   getStateFile,
   STATE_FILENAME,
-  LEGACY_STATE_FILE,
   serializeFundState,
 };

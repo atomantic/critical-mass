@@ -17,7 +17,7 @@ const runCli = async (command, productId, cycleStatus = 'dry_run_success',
     intervalType: 'daily', sellMarkupPercent: 2, holdbackPercent: 10, maxBuyPrice: 3000 };
   const modules = {
     './src/runtime-env': { loadRuntimeEnv: () => {} },
-    './src/migration': { guardLegacyMigration: () => ({ blocked: false }) },
+    './src/layout-preflight': { guardCurrentLayout: () => true },
     './src/restore-apply': { guardIncompleteRestore: ({ processLabel }) => {
       calls.push(['restore-recovery', processLabel]);
       return { pending: false, recovered: false, blocked: false };

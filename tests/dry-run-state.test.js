@@ -7,22 +7,7 @@ const path = require('path');
 
 const fundPaths = require('../src/fund-paths');
 
-/** @returns {string|null} size+mtime of a file, or null when it is absent */
-const fileSignature = (file) => {
-  if (!fs.existsSync(file)) return null;
-  const { size, mtimeMs } = fs.statSync(file);
-  return `${size}:${mtimeMs}`;
-};
-
-/**
- * Reload the module fresh per test so its module-level `pendingStates` /
- * `lastSaveTime` start clean and don't bleed across cases, and point the data
- * directory at a throwaway tmp root through the `fundPaths.getExchangeDataDir`
- * seam every other per-fund module is tested through. `LEGACY_STATE_FILE` is
- * repointed into the same tmp root: the legacy path is a real file in the app
- * root on any machine that has run the engine, so reading it would make these
- * cases depend on developer state, and writing it would clobber it.
- */
+// Reset module state and keep all files inside a fixture directory.
 const setup = (t, now = 10_000) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dry-run-state-'));
@@ -36,25 +21,10 @@ const setup = (t, now = 10_000) => {
   const modPath = require.resolve('../src/dry-run-state');
   delete require.cache[modPath];
   const mod = require('../src/dry-run-state');
-  // Capture the REAL app-root legacy path before repointing. On any machine
-  // that has run the engine it is a live file, and a regression writing
-  // through the closure constant would clobber it while every tmp-root
-  // assertion below still passed — so guard it for the whole suite, not just
-  // the one case that names it.
-  const appRootLegacy = mod.LEGACY_STATE_FILE;
-  const appRootBefore = fileSignature(appRootLegacy);
-  mod.LEGACY_STATE_FILE = path.join(tmpRoot, mod.STATE_FILENAME);
-
   t.after(() => {
     fundPaths.getExchangeDataDir = originalGetExchangeDataDir;
     fs.rmSync(tmpRoot, { recursive: true, force: true });
     delete require.cache[modPath];
-    // Cleanup first, assertion last: a failure here must not strand the tmp
-    // root or the patched seam.
-    assert.equal(
-      fileSignature(appRootLegacy), appRootBefore,
-      `the suite must never create or modify ${appRootLegacy}`
-    );
   });
 
   return {
@@ -105,7 +75,7 @@ const contextFor = (lines, prefix) => {
 
 describe('dry-run-state per-fund location (#531)', () => {
   it('persists each fund inside its own data directory, not the app root', (t) => {
-    const { saveState, getStateFile, fileFor, LEGACY_STATE_FILE } = setup(t);
+    const { saveState, getStateFile, fileFor } = setup(t);
 
     saveState('coinbase', mkState('A'), 'BTC-USD');
 
@@ -114,7 +84,6 @@ describe('dry-run-state per-fund location (#531)', () => {
     assert.ok(fs.existsSync(file), `expected per-fund state at ${file}`);
     assert.equal(readFund(file).tag, 'A');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 1, 'version envelope preserved');
-    assert.equal(fs.existsSync(LEGACY_STATE_FILE), false, 'nothing is written to the legacy single-file location any more');
   });
 
   it('keeps two funds on the same exchange isolated', (t) => {
@@ -158,105 +127,6 @@ describe('dry-run-state per-fund location (#531)', () => {
     const stray = fs.readdirSync(path.join(tmpRoot, 'coinbase', 'BTC-USD'))
       .filter(name => name.endsWith('.tmp'));
     assert.deepEqual(stray, [], 'atomic writes must not leave temp files behind');
-  });
-});
-
-describe('dry-run-state legacy root import (#531)', () => {
-  const writeLegacy = (file, exchanges) => fs.writeFileSync(file, JSON.stringify({ exchanges, version: 1 }));
-
-  it('imports the composite exchange::pair slot and leaves the legacy file in place', (t) => {
-    const { loadState, fileFor, LEGACY_STATE_FILE } = setup(t);
-    writeLegacy(LEGACY_STATE_FILE, { 'coinbase::BTC-USD': { ...mkState('composite'), savedAt: 9_000 } });
-
-    const loaded = loadState('coinbase', 'BTC-USD');
-
-    assert.equal(loaded.tag, 'composite');
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).tag, 'composite', 'slot copied into the data dir');
-    assert.ok(fs.existsSync(LEGACY_STATE_FILE), 'legacy file is the operator fallback — never deleted');
-  });
-
-  it('imports the bare legacy exchange slot', (t) => {
-    const { loadState, fileFor, LEGACY_STATE_FILE } = setup(t);
-    writeLegacy(LEGACY_STATE_FILE, { gemini: { ...mkState('bare'), savedAt: 9_000 } });
-
-    assert.equal(loadState('gemini', 'BTCUSD').tag, 'bare');
-    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).tag, 'bare');
-  });
-
-  it('imports a bare exchange slot only into the default fund, while preserving composite slots', (t) => {
-    const { loadState, fileFor, LEGACY_STATE_FILE } = setup(t);
-    t.mock.method(require('../src/config-utils'), 'getDefaultPair', () => 'BTC-USDC');
-    writeLegacy(LEGACY_STATE_FILE, { coinbase: { ...mkState('legacy-btc'), savedAt: 9_000 } });
-
-    assert.equal(loadState('coinbase', 'ETH-USDC'), null, 'a new ETH fund must not adopt old BTC orders');
-    assert.equal(fs.existsSync(fileFor('coinbase', 'ETH-USDC')), false);
-    assert.equal(loadState('coinbase', 'BTC-USDC').tag, 'legacy-btc');
-
-    writeLegacy(LEGACY_STATE_FILE, {
-      coinbase: { ...mkState('legacy-btc'), savedAt: 9_000 },
-      'coinbase::ETH-USDC': { ...mkState('explicit-eth'), savedAt: 9_000 },
-    });
-    assert.equal(loadState('coinbase', 'ETH-USDC').tag, 'explicit-eth');
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USDC')).tag, 'legacy-btc');
-    assert.equal(readFund(fileFor('coinbase', 'ETH-USDC')).tag, 'explicit-eth');
-  });
-
-  it('imports each fund into its own file and never crosses slots', (t) => {
-    const { loadState, fileFor, LEGACY_STATE_FILE } = setup(t);
-    writeLegacy(LEGACY_STATE_FILE, {
-      'coinbase::BTC-USD': { ...mkState('cb'), savedAt: 9_000 },
-      gemini: { ...mkState('gm'), savedAt: 9_000 },
-    });
-
-    assert.equal(loadState('coinbase', 'BTC-USD').tag, 'cb');
-    assert.equal(loadState('gemini', 'BTCUSD').tag, 'gm');
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).tag, 'cb');
-    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).tag, 'gm');
-  });
-
-  it('is idempotent and never overwrites state the engine already wrote', (t) => {
-    const { loadState, saveState, fileFor, LEGACY_STATE_FILE } = setup(t);
-    writeLegacy(LEGACY_STATE_FILE, { 'coinbase::BTC-USD': { ...mkState('legacy'), savedAt: 9_000 } });
-
-    assert.equal(loadState('coinbase', 'BTC-USD').tag, 'legacy');
-    saveState('coinbase', mkState('fresh'), 'BTC-USD');
-
-    assert.equal(loadState('coinbase', 'BTC-USD').tag, 'fresh', 'a second read must not re-import');
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).tag, 'fresh');
-  });
-
-  it('does not resurrect a cleared fund from the legacy file', (t) => {
-    const { loadState, clearState, LEGACY_STATE_FILE } = setup(t);
-    writeLegacy(LEGACY_STATE_FILE, { 'coinbase::BTC-USD': { ...mkState('legacy'), savedAt: 9_000 } });
-
-    assert.equal(loadState('coinbase', 'BTC-USD').tag, 'legacy');
-    clearState('coinbase', 'BTC-USD');
-
-    assert.equal(loadState('coinbase', 'BTC-USD'), null, 'a reset fund stays reset');
-  });
-
-  // Every other case in this file repoints LEGACY_STATE_FILE at a tmp root, so
-  // nothing else would notice the default being moved. The legacy importer is
-  // only reachable for real operators if that default still resolves to the
-  // pre-#531 path, so pin it here against the un-overridden module.
-  it('defaults LEGACY_STATE_FILE to the pre-#531 app-root path', () => {
-    const modPath = require.resolve('../src/dry-run-state');
-    delete require.cache[modPath];
-    const fresh = require('../src/dry-run-state');
-    assert.equal(fresh.STATE_FILENAME, 'dry-run-state.json');
-    assert.equal(fresh.LEGACY_STATE_FILE, path.join(__dirname, '..', 'dry-run-state.json'));
-    delete require.cache[modPath];
-  });
-
-  it('leaves an unreadable legacy file in place rather than quarantining it', (t) => {
-    const { loadState, LEGACY_STATE_FILE } = setup(t);
-    fs.writeFileSync(LEGACY_STATE_FILE, '{ not json');
-
-    const lines = captureLogs(() => assert.equal(loadState('coinbase', 'BTC-USD'), null));
-
-    assert.ok(fs.existsSync(LEGACY_STATE_FILE), 'the fallback copy must survive');
-    assert.equal(fs.readFileSync(LEGACY_STATE_FILE, 'utf8'), '{ not json');
-    assert.ok(lines.some(line => line.startsWith('⚠️ Legacy dry-run state is unreadable')));
   });
 });
 

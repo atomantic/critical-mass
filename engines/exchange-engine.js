@@ -54,7 +54,7 @@ const { createEngineStopAllHandler } = require('../src/engine-stop-all');
 const { getEngineMaintenance, setEngineRestoreQuiescing } = require('../src/engine-maintenance');
 const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
 const { registerEngineRecalculateHandler } = require('../src/engine-recalculate-handler');
-const { migrateExchangeToPairs, guardLegacyMigration } = require('../src/migration');
+const { guardCurrentLayout } = require('../src/layout-preflight');
 const { guardIncompleteRestore } = require('../src/restore-apply');
 const { recoverDcaImport } = require('../src/dca-conversion-transaction');
 const { LIFECYCLE, closeDrainedEmptyPosition, loadFundRegimeState, loadRegimeStateSafe, saveFundRegimeState } = require('../src/regime-state-store');
@@ -340,25 +340,8 @@ const startup = async () => {
   // A rollback that cannot complete exits the process rather than trading blind.
   guardIncompleteRestore({ processLabel: `${exchange} engine`, logger: startupLogger });
 
+  guardCurrentLayout({ processLabel: `${exchange} engine`, logger: startupLogger });
   initializeConfigBase();
-
-  // ===== Legacy root → exchange namespace migration =====
-  // Same gate as the gateway and CLI (issue #971): an interrupted namespace
-  // migration is finished here before the pair migration below resolves the
-  // exchange tree, and a conflicting one keeps the engine from starting.
-  guardLegacyMigration({ processLabel: `${exchange} engine`, logger: startupLogger });
-
-  // ===== One-time multi-pair migration =====
-  // Move legacy data/<exchange>/ files into data/<exchange>/<defaultPair>/.
-  // Idempotent: returns no-op if already migrated. See UPGRADE.md.
-  const migrationResult = migrateExchangeToPairs(exchange);
-  if (migrationResult.migrated) {
-    startupLogger.info(`ℹ️ ✅ [${exchange}] Pair migration complete: moved ${migrationResult.movedFiles} files into ${exchange}/${migrationResult.defaultPair}/`);
-  } else if (migrationResult.reason && !migrationResult.reason.startsWith('no-op')) {
-    startupLogger.error(`❌ [${exchange}] Pair migration failed: ${migrationResult.reason}`, { reason: migrationResult.reason });
-    startupLogger.error(`❌ [${exchange}] Refusing to start engine. See UPGRADE.md for instructions.`, { reason: migrationResult.reason });
-    process.exit(1);
-  }
 
   // Auto-resume each fund (exchange + pair) that was running before restart
   const fundsForExchange = getFundsForExchange(exchange);

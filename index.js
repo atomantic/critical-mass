@@ -4,13 +4,11 @@ const { runIntervalCycle, checkStatus } = require('./src/dca-engine');
 const { log } = require('./src/logger');
 const { getAdapter } = require('./src/adapters');
 const { getExchangeConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency, getGlobalConfig } = require('./src/config-utils');
-const { guardLegacyMigration } = require('./src/migration');
+const { guardCurrentLayout } = require('./src/layout-preflight');
 const { guardIncompleteRestore } = require('./src/restore-apply');
 const { checkGatewayStopped, claimGatewayListeners } = require('./src/engine-liveness');
 
-// Finish the legacy namespace migration before any command reads persisted
-// state; a conflicting or still-in-progress migration refuses to run (issue #971).
-guardLegacyMigration({
+guardCurrentLayout({
   processLabel: 'CLI',
   logger: { error: (message, data) => log('ERROR', message, data) },
 });
