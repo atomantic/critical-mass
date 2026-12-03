@@ -941,7 +941,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
   });
 
   it('restores every file on the happy path', async () => {
-    const result = restoreBackup(filename, { paths: install });
+    const result = await restoreBackup(filename, { paths: install });
     assert.equal(result.success, true, result.error);
     assert.equal(JSON.parse(read(stateFile())).generation, 'archive');
     assert.equal(JSON.parse(read(ledgerFile()))[0].tradeId, 'archive-1');
@@ -951,7 +951,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
   it('leaves state, ledger and config on ONE generation when the application fails', async () => {
     breakRenameFor({ [ledgerFile()]: [1] });
 
-    const result = restoreBackup(filename, { paths: install });
+    const result = await restoreBackup(filename, { paths: install });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'restore-apply-failed');
@@ -969,7 +969,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
       return realWriteFileSync(target, ...rest);
     });
 
-    const result = restoreBackup(filename, { paths: install });
+    const result = await restoreBackup(filename, { paths: install });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'staging-failed');

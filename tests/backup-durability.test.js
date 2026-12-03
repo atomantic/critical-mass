@@ -102,7 +102,7 @@ describe('durable full archive publication', () => {
       { kind: 'sync', file: backupsDir }, { kind: 'sync', file: paths.dataDir },
     ]);
     mock.restoreAll();
-    const restored = restoreBackup(result.filename, { paths });
+    const restored = await restoreBackup(result.filename, { paths });
     assert.equal(restored.success, true, restored.error);
   });
 });

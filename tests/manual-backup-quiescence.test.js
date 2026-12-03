@@ -171,7 +171,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
       assert.equal(w.prunes(), 1);
       w.write('fill-ledger.json', 3);
       w.write('regime-state.json', 3);
-      assert.equal(backup.restoreBackup(res.body.filename, { paths: w.paths }).success, true);
+      assert.equal((await backup.restoreBackup(res.body.filename, { paths: w.paths })).success, true);
       for (const file of ['fill-ledger.json', 'regime-state.json']) {
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.fundDir, file), 'utf8')), fixturePayload(file, { generation: 2 }));
       }

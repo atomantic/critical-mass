@@ -1,0 +1,1 @@
+- Full restores validate the backup before stopping funds and apply that same staged copy. If the destination configuration changes during shutdown, the restore preserves the edit and asks for another review.

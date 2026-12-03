@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 
 const { performRestore } = require('../src/restore-coordinator');
-const { createBackup, restoreBackup } = require('../src/backup-service');
+const { createBackup, restoreBackup, stageRestore, applyStaged } = require('../src/backup-service');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const roots = [];
@@ -37,7 +37,8 @@ describe('pre-restore recovery archive', () => {
 
     const { status, body } = await performRestore({
       filename: older.filename,
-      restore: (name) => restoreBackup(name, { paths, logger }),
+      preflight: () => stageRestore(older.filename, { paths, logger }),
+      restore: (_name, handle) => applyStaged(handle),
       createRecoveryPoint: () => createBackup({ paths }),
       logger,
     });
@@ -46,7 +47,7 @@ describe('pre-restore recovery archive', () => {
     assert.notEqual(body.recoveryPoint, older.filename);
     assert.ok(body.message.includes(body.recoveryPoint));
 
-    assert.equal(restoreBackup(body.recoveryPoint, { paths, logger }).success, true);
+    assert.equal((await restoreBackup(body.recoveryPoint, { paths, logger })).success, true);
     assert.equal(generation(), 'newer', 'restoring the recovery archive undoes the restore');
   });
 });

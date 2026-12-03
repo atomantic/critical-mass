@@ -184,7 +184,7 @@ describe('placement-intent ownership portability (#1793)', () => {
     assert.ok(entries.includes('placement-intents.json.lock/keep.json'));
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
     const storage = require('../src/placement-intent-storage');
     readIntentsAt(dest, () => {
       assert.deepEqual(storage.loadPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
@@ -211,7 +211,7 @@ describe('placement-intent ownership portability (#1793)', () => {
         for (const name of ownershipNames) writeJson(path.join(dest.dataDir, fundPath, name, 'owner.json'), destinationOwner);
       }
       transferArchive(source, dest, created.filename);
-      const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
       assert.equal(restored.success, true, restored.error);
       for (const name of ownershipNames) {
         const ownerDir = path.join(dest.dataDir, fundPath, name);
@@ -252,7 +252,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     writeJson(path.join(staged, BASE_SNAPSHOT_FILENAME), SOURCE_BASE);
     const appended = spawnSync('zip', ['-q', '-g', path.join(dest.dataDir, 'backups', created.filename), BASE_SNAPSHOT_FILENAME], { cwd: staged });
     assert.equal(appended.status, 0);
-    const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
     const before = effectiveConfig(dest);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, BASE_SNAPSHOT_FILENAME), 'utf8')), DEST_BASE);
@@ -283,9 +283,9 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     assert.equal(report.snapshotFieldRevision, null);
     assert.deepEqual(report.removedFunds.map(({ pair }) => pair), ['BTC-USDC']);
 
-    const refused = restoreBackup(created.filename, { paths: dest.paths });
+    const refused = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(refused.code, 'fund-removal-unacknowledged', 'old archives retain the fund-removal gate');
-    const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'regime-state.json'), 'utf8')), state);
@@ -309,7 +309,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
 
     // DEST_BASE's own coinbase/BTC-USDC fund is not in the archive, so this
     // restore removes it — requires the #533 acknowledgement.
-    const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
     assert.equal(restored.configRestored, true);
     assert.equal(restored.legacy, false);
@@ -344,7 +344,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
     // DEST_BASE's coinbase/BTC-USDC fund is not in the archive — removed.
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
 
     assert.deepEqual(fundIdentities(dest).sort(), ['coinbase/ETH-USDC', 'coinbase/SOL-USDC', 'gemini/BTCUSD']);
     const restoredPairs = buildConfigSnapshot(effectiveConfig(dest)).exchanges.coinbase.pairs;
@@ -382,7 +382,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     const dest = makeInstall('dest', { exchanges: { coinbase: { productId: 'BTC-USDC', totalAllocation: 10000 } } });
     transferArchive(source, dest, created.filename);
     // Destination's own coinbase/BTC-USDC fund is not in the archive — removed.
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
 
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
     const fund = buildConfigSnapshot(effectiveConfig(dest)).exchanges.coinbase.pairs['ETH-USDC'];
@@ -396,7 +396,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     const created = await createBackup({ paths: source.paths });
     const dest = makeInstall('dest', SOURCE_BASE);
     transferArchive(source, dest, created.filename);
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths })).success, true);
 
     // A fully-materialized override would shadow every later edit to the base
     // config.json, so reconstruction must prune what the base already resolves.
@@ -415,7 +415,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
       },
     });
     transferArchive(source, dest, created.filename);
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
   });
 });
@@ -447,7 +447,7 @@ describe('backup config portability — global settings (#2181)', () => {
 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
 
     const { updown, arbitrage } = effectiveConfig(dest).global;
@@ -473,7 +473,7 @@ describe('backup config portability — global settings (#2181)', () => {
       assert.equal(getUpDownConfig().priceSource, 'cryptocom');
       transferArchive(source, dest, created.filename);
 
-      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
       assert.equal(getUpDownConfig().priceSource, 'coinbase');
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'updown-state.json'), 'utf8')), state);
@@ -504,7 +504,7 @@ describe('backup config portability — global settings (#2181)', () => {
       backup: { enabled: false },
     } });
     transferArchive(source, dest, created.filename);
-    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     const expectedGlobal = { ...SOURCE_BASE.global, ...archivedGlobal };
     assert.deepEqual(effectiveConfig(dest).global, expectedGlobal);
@@ -557,7 +557,7 @@ describe('backup config portability — global settings (#2181)', () => {
     });
     for (const dest of [overrideDest, baseDest]) {
       transferArchive(source, dest, created.filename);
-      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
       const global = effectiveConfig(dest).global;
       const { getArbitrageConfig } = createArbitrageSettings({ loadConfig: () => ({ global }), mutateConfig: assert.fail });
@@ -581,7 +581,7 @@ describe('backup config portability — global settings (#2181)', () => {
 
     const dest = makeInstall('dest', DEST_BASE, { global: settings });
     transferArchive(source, dest, created.filename);
-    const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
     const { updown, arbitrage } = effectiveConfig(dest).global;
     assert.deepEqual({ updown, arbitrage }, settings);
@@ -617,7 +617,7 @@ describe('backup config portability — secrets (#430)', () => {
     });
     transferArchive(source, dest, created.filename);
     // DEST_BASE's coinbase/BTC-USDC fund is not in the archive — removed.
-    assert.equal(restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true }).success, true);
+    assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
 
     const after = effectiveConfig(dest);
     assert.equal(after.global.notifications.telegram.botToken, 'DEST-BOT-TOKEN');
@@ -653,7 +653,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     transferArchive(source, dest, filename);
     const before = fingerprint(dest.dataDir);
 
-    const result = restoreBackup(filename, { paths: dest.paths });
+    const result = await restoreBackup(filename, { paths: dest.paths });
     assert.equal(result.success, false);
     assert.equal(result.code, 'legacy-archive-missing-base');
     assert.match(result.error, /No files were changed/);
@@ -669,7 +669,7 @@ describe('backup config portability — rejected archives (#430)', () => {
 
     // DEST_BASE's coinbase/BTC-USDC fund is not in the reconstructed source
     // snapshot — removed.
-    const result = restoreBackup(filename, { paths: dest.paths, legacyBaseConfig: SOURCE_BASE, acceptFundRemoval: true });
+    const result = await restoreBackup(filename, { paths: dest.paths, legacyBaseConfig: SOURCE_BASE, acceptFundRemoval: true });
     assert.equal(result.success, true, result.error);
     assert.equal(result.legacy, true);
     assert.equal(result.configRestored, true);
@@ -689,7 +689,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     const before = fs.readFileSync(configFile, 'utf8');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, false);
     assert.equal(fs.readFileSync(configFile, 'utf8'), before);
@@ -706,7 +706,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     transferArchive(source, dest, created.filename);
     const before = fingerprint(dest.dataDir);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths });
+    const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, false);
     assert.equal(result.code, 'manifest-unsupported-version');
     assert.match(result.error, /not supported by this build/);
@@ -722,7 +722,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     transferArchive(source, dest, created.filename);
     const before = fingerprint(dest.dataDir);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths });
+    const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, false);
     assert.equal(result.code, 'manifest-malformed');
     assert.deepEqual(fingerprint(dest.dataDir), before);
@@ -740,7 +740,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     transferArchive(source, dest, created.filename);
     const before = fingerprint(dest.dataDir);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths });
+    const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, false);
     assert.equal(result.code, 'config-snapshot-invalid');
     assert.match(result.error, /unsupported global field "notifications"/);
@@ -860,7 +860,7 @@ describe('backup config portability — disclosing and gating removed funds (#53
     transferArchive(source, dest, created.filename);
     const before = fingerprint(dest.dataDir);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths });
+    const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, false);
     assert.equal(result.code, 'fund-removal-unacknowledged');
     assert.match(result.error, /coinbase\/BTC-USDC/);
@@ -875,13 +875,13 @@ describe('backup config portability — disclosing and gating removed funds (#53
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    const refused = restoreBackup(created.filename, {
+    const refused = await restoreBackup(created.filename, {
       paths: dest.paths, acceptFundRemoval: true, acknowledgedRemovedFunds: ['coinbase/SOL-USDC'],
     });
     assert.equal(refused.code, 'fund-removal-unacknowledged');
     assert.deepEqual(fundIdentities(dest), ['coinbase/BTC-USDC']);
 
-    const restored = restoreBackup(created.filename, {
+    const restored = await restoreBackup(created.filename, {
       paths: dest.paths, acknowledgedRemovedFunds: ['coinbase/BTC-USDC'],
     });
     assert.equal(restored.success, true, restored.error);
@@ -894,7 +894,7 @@ describe('backup config portability — disclosing and gating removed funds (#53
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
@@ -960,7 +960,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
 
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
@@ -977,7 +977,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
 
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
@@ -993,7 +993,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
     transferArchive(source, dest, created.filename);
 
     const warnings = [];
-    const result = restoreBackup(created.filename, {
+    const result = await restoreBackup(created.filename, {
       paths: dest.paths,
       acceptFundRemoval: true,
       logger: { info: () => {}, warn: (message) => warnings.push(message), error: () => {} },
@@ -1022,7 +1022,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
       transferArchive(source, dest, created.filename);
       const before = overrideText(dest);
 
-      const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+      const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
       assert.equal(result.success, false, `revision ${revision} must stay fatal`);
       assert.equal(result.code, 'config-snapshot-invalid');
       assert.match(result.error, /carries unsupported field "someNewFundField"/);
@@ -1044,7 +1044,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(result.success, true, result.error);
     assert.deepEqual(result.droppedFields, ['global.notifications']);
     assert.doesNotMatch(overrideText(dest), /INJECTED|notifications/);
@@ -1078,7 +1078,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
     transferArchive(source, dest, created.filename);
 
     assert.deepEqual(inspectBackup(created.filename, { paths: dest.paths }).droppedFields, []);
-    const result = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(result.success, true, result.error);
     assert.deepEqual(result.droppedFields, []);
   });
@@ -1120,7 +1120,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     for (const [name, destBase] of [['plain', DEST_BASE], ['off', dcaBase({ consolidateAfterOrders: 0, consolidateInterval: 'never' })]]) {
       const dest = makeInstall(`dest-${name}`, destBase);
       transferArchive(source, dest, created.filename);
-      const restored = restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
       assert.equal(restored.success, true, restored.error);
       const fund = restoredFund(dest);
       assert.equal(fund.consolidateAfterOrders, 40, name);
@@ -1138,7 +1138,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
       const created = await createBackup({ paths: source.paths });
       const dest = makeInstall(`dest-${tag}`, dcaBase(consolidation));
       transferArchive(source, dest, created.filename);
-      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
       assert.equal(overrideOf(dest).exchanges, undefined, `${tag}: ${JSON.stringify(overrideOf(dest))}`);
     }
@@ -1151,7 +1151,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
 
     const dest = makeInstall('dest', dcaBase({ consolidateAfterOrders: 0, consolidateInterval: 'never' }));
     transferArchive(source, dest, created.filename);
-    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(restored.droppedFields, []);
     assert.equal(overrideOf(dest).exchanges, undefined, JSON.stringify(overrideOf(dest)));
@@ -1166,7 +1166,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
 
     const dest = makeInstall('dest', dcaBase({ consolidateAfterOrders: 25, consolidateInterval: 'daily' }));
     transferArchive(source, dest, created.filename);
-    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     const fund = restoredFund(dest);
     assert.equal(fund.consolidateAfterOrders, 0);

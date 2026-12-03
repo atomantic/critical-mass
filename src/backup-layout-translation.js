@@ -8,8 +8,6 @@
  * from an archive's entry listing alone. Nothing here writes to disk.
  */
 
-const fs = require('fs');
-const path = require('path');
 const { spawnSync } = require('child_process');
 const { LEGACY_EXCHANGE, isLegacyRootArtifact } = require('./legacy-namespace-migration');
 const { normalizeExchangeBlock } = require('./config-utils');
@@ -42,14 +40,12 @@ const isLegacyExchangeLayout = (exchange, filenames, knownExchanges) =>
 
 /**
  * Group an archive's entry paths by top-level directory, keeping only the file
- * names that sit directly inside it. Shared shape with `collectExchangeFilesFromDir`
- * so one planner serves both the pre-flight (zip listing) and the restore
- * (extracted staging tree).
+ * names that sit directly inside it.
  *
  * @param {string[]} entries - Archive entry paths (`coinbase/state.json`, ...)
  * @returns {Map<string, string[]>}
  */
-const collectExchangeFilesFromEntries = (entries) => {
+const groupExchangeFiles = (entries) => {
   const byDir = new Map();
   for (const entry of entries) {
     const parts = entry.split('/');
@@ -58,22 +54,6 @@ const collectExchangeFilesFromEntries = (entries) => {
     if (NON_EXCHANGE_DIRS.has(dir) || dir.startsWith('.')) continue;
     if (!byDir.has(dir)) byDir.set(dir, []);
     byDir.get(dir).push(name);
-  }
-  return byDir;
-};
-
-/**
- * Same grouping as `collectExchangeFilesFromEntries`, read from a directory.
- * @param {string} root - Staging (or data) root
- * @returns {Map<string, string[]>}
- */
-const collectExchangeFilesFromDir = (root) => {
-  const byDir = new Map();
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || NON_EXCHANGE_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
-    byDir.set(entry.name, fs.readdirSync(path.join(root, entry.name), { withFileTypes: true })
-      .filter((child) => child.isFile())
-      .map((child) => child.name));
   }
   return byDir;
 };
@@ -190,17 +170,6 @@ const findRootCollisions = ({ entries, rootTranslation, readEntry }) => {
   return collisions;
 };
 
-/** Archive entries `findRootCollisions` needs the bytes of. */
-const rootCollisionEntries = ({ entries, rootTranslation }) => {
-  if (!rootTranslation) return [];
-  const present = new Set(entries);
-  return rootTranslation.files.flatMap(({ name }) => {
-    const others = legacyRootArtifactCandidates(name, rootTranslation.pair)
-      .filter((rel) => present.has(rel));
-    return others.length > 0 ? [name, ...others] : [];
-  });
-};
-
 // Two generations of a guarded accounting file cannot be discarded during
 // layout translation: the exchange-level and per-fund copies may differ, and
 // placement intents may hold an unresolved exchange order. Mirrors the startup
@@ -250,7 +219,7 @@ const projectedArchivePaths = (entries, { translations, rootTranslation }) => {
 const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConfig }) => {
   const { entries, members } = archive;
   const { translations, unresolvable, rootTranslation } = planLayoutTranslation({
-    exchangeFiles: collectExchangeFilesFromEntries(entries),
+    exchangeFiles: groupExchangeFiles(entries),
     rootFiles: collectRootFilesFromEntries(entries),
     snapshot,
     destinationConfig,
@@ -275,12 +244,9 @@ const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConf
 module.exports = {
   FUND_STATE_FILENAMES,
   NON_EXCHANGE_DIRS,
-  collectExchangeFilesFromEntries,
-  collectExchangeFilesFromDir,
+  groupExchangeFiles,
   collectRootFilesFromEntries,
   planLayoutTranslation,
-  findRootCollisions,
-  rootCollisionEntries,
   findLegacyIntentCollisions,
   intentCollisionError,
   projectedArchivePaths,

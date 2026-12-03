@@ -23,7 +23,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createBackup, restoreBackup, inspectBackup, checkRestorePreconditions } = require('../src/backup-service');
+const { createBackup, restoreBackup, inspectBackup, stageRestore } = require('../src/backup-service');
 const { migrateLegacyNamespace } = require('../src/legacy-namespace-migration');
 const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES, findPairMigrationConflicts } = require('../src/migration');
 const { JOURNAL_FILENAME } = require('../src/restore-apply');
@@ -163,7 +163,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), 'corrupt-ledger');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
     assert.equal(result.success, true, result.error);
 
     const fundDir = path.join(dest.dataDir, 'coinbase', 'BTC-USDC');
@@ -191,7 +191,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(fundDir, 'manual-trades.json'), '{"trades":[{"id":"destination-manual"}]}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
     assert.equal(result.success, true, result.error);
 
     assert.equal(read(path.join(fundDir, 'closed-trades.json')), '[{"trade":"closed-1"}]');
@@ -210,7 +210,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"fund":"BTC-USDC"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptFundRemoval: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptFundRemoval: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
 
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json')), '{"fund":"ETH-USDC"}');
@@ -230,7 +230,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"corrupt"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     assert.equal(result.legacy, true);
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json')), '{"generation":"archived"}');
@@ -246,7 +246,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"live"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.code, 'legacy-layout-unresolvable-pair');
     assert.match(String(result.error), /kraken/);
@@ -267,7 +267,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"corrupt"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json')), '{"generation":"archived"}');
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'long-term-candles-btc-usdc.json')), 'candles');
@@ -298,7 +298,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
       return realRenameSync(from, to);
     });
 
-    const result = restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
 
@@ -338,7 +338,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     write(path.join(fundDir, 'transactions.tsv'), 'current-tx\n');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
 
     assert.equal(read(path.join(fundDir, 'state.json')), '{"pending":"old-order"}');
@@ -359,7 +359,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json')), '{"pending":"old-order"}');
   });
@@ -370,7 +370,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"fund":"BTC-USDC"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, {
+    const result = await restoreBackup(filename, {
       paths: dest.paths,
       legacyBaseConfig: configWith({ coinbase: 'ETH-USDC' }),
       acceptFundRemoval: true,
@@ -388,11 +388,11 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     transferArchive(source, dest, filename);
 
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    const preflight = await checkRestorePreconditions(filename, options);
+    const preflight = await stageRestore(filename, options);
     assert.equal(preflight.ok, false);
     assert.equal(preflight.code, 'legacy-layout-unresolvable-pair');
 
-    const result = restoreBackup(filename, { ...options, logger: silentLogger });
+    const result = await restoreBackup(filename, { ...options, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.code, 'legacy-layout-unresolvable-pair');
     assert.match(String(result.error), /coinbase/);
@@ -413,11 +413,11 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     transferArchive(source, dest, filename);
 
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    const preflight = await checkRestorePreconditions(filename, options);
+    const preflight = await stageRestore(filename, options);
     assert.equal(preflight.ok, false);
     assert.equal(preflight.code, 'legacy-layout-ambiguous-generations');
 
-    const result = restoreBackup(filename, { ...options, logger: silentLogger });
+    const result = await restoreBackup(filename, { ...options, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.code, 'legacy-layout-ambiguous-generations');
     assert.equal(read(path.join(fundDir, 'state.json')), '{"generation":"live"}');
@@ -434,7 +434,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.code, 'legacy-layout-ambiguous-generations');
   });
@@ -448,7 +448,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"live"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     assert.equal(read(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json')), '{"generation":"same"}');
     assert.equal(fs.existsSync(path.join(dest.dataDir, 'state.json')), false);
@@ -473,7 +473,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
       return realRenameSync(from, to);
     });
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
     assert.equal(read(path.join(fundDir, 'state.json')), '{"pending":"live"}');
@@ -502,7 +502,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     assert.deepEqual(report.layoutConflicts, []);
     assert.deepEqual(report.unresolvableLayoutExchanges, []);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     for (const { name, target } of report.rootTranslation.files) {
       assert.equal(fs.existsSync(path.join(dest.dataDir, target)), true, `${target} missing`);
@@ -608,12 +608,12 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
 
         const report = inspectBackup(filename, { paths: dest.paths });
         assert.deepEqual(report.layoutConflicts, [{ artifact: `coinbase/${file}`, existing: `coinbase/BTC-USDC/${file}` }]);
-        const check = await checkRestorePreconditions(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+        const check = await stageRestore(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
         assert.equal(check.ok, false);
         assert.equal(check.code, 'legacy-layout-placement-intents-conflict');
         assert.match(check.error, new RegExp(`coinbase/${file.replace('.', '\\.')}`));
 
-        const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+        const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
         assert.equal(result.success, false);
         assert.equal(result.code, 'legacy-layout-placement-intents-conflict');
         assert.deepEqual(snapshotTree(dest.dataDir), before, 'destination bytes, modes and entries unchanged');
@@ -630,7 +630,7 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"live"}');
     transferArchive(source, dest, filename);
 
-    const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
     assert.equal(result.success, true, result.error);
     const exchangeDir = path.join(dest.dataDir, 'coinbase');
     const fundDir = path.join(exchangeDir, 'BTC-USDC');

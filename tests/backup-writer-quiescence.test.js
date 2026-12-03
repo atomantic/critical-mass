@@ -60,7 +60,7 @@ describe('scheduled backup maintenance windows', () => {
       const result = await backup;
       assert.equal(result.success, true, JSON.stringify(result));
       files.forEach((file) => write(file, 2));
-      const restored = kind === 'archive' ? restoreBackup(result.filename, { paths }) : restoreFundStateBackup(result.snapshotId, 'coinbase', 'BTC-USDC', { paths });
+      const restored = kind === 'archive' ? await restoreBackup(result.filename, { paths }) : restoreFundStateBackup(result.snapshotId, 'coinbase', 'BTC-USDC', { paths });
       assert.equal(restored.success, true, JSON.stringify(restored));
       for (const file of files) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, file))), fixturePayload(file, { generation: 1 }));
       fs.rmSync(root, { recursive: true, force: true });

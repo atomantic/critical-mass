@@ -10,9 +10,9 @@ const {
   listFundStateBackups,
   deleteBackup,
   pruneBackups,
-  restoreBackup,
+  applyStaged,
   restoreFundStateBackup,
-  checkRestorePreconditions,
+  stageRestore,
   checkFundStateRestorePreconditions,
   inspectBackup,
 } = require('../backup-service');
@@ -38,7 +38,7 @@ const settingsLogger = (route) => createContextLogger({
 
 /**
  * @param {import('express').Express} app
- * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: Function, checkRestorePreconditions?: Function} & import('../gateway-writers').GatewayServices} deps
+ * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: Function, stageRestore?: Function, applyStaged?: Function} & import('../gateway-writers').GatewayServices} deps
  */
 module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;
@@ -46,7 +46,8 @@ module.exports = (app, deps) => {
   // replacing it, so a wrong restore can be undone from the Backups page.
   // Not pruned here: the next scheduled backup applies the retention count.
   const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup());
-  const checkArchiveRestore = deps.checkRestorePreconditions || checkRestorePreconditions;
+  const stageArchive = deps.stageRestore || stageRestore;
+  const applyArchive = deps.applyStaged || applyStaged;
 
   const getGatewayWriters = deps.getGatewayWriters ?? (() => createGatewayWriters(deps, { reloadOnResume: true }));
 
@@ -292,11 +293,8 @@ module.exports = (app, deps) => {
       // Only exchanges this gateway actually proxies can own a live engine
       // process; a config key with no IPC client has no writer to drain.
       configuredExchanges: getConfiguredExchanges().filter((name) => exchangeIPCMap[name]),
-      // The archive and acknowledgement checks run before any engine is
-      // stopped, so a request that would be refused leaves every fund running
-      // (#1384); the applier repeats them once writers are quiescent.
-      preflight: () => checkArchiveRestore(filename, restoreOptions),
-      restore: (name) => restoreBackup(name, { ...restoreOptions, logger }),
+      preflight: () => stageArchive(filename, { ...restoreOptions, logger }),
+      restore: (_name, handle) => applyArchive(handle),
       gatewayWriters: getGatewayWriters(),
       drainPendingWrites,
       createRecoveryPoint,

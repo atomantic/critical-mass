@@ -4,7 +4,7 @@
  * funds stopped.
  *
  *  - Archive and acknowledgement refusals (legacy archive, fund removal, a
- *    corrupt archive) are decided by `checkRestorePreconditions` before any
+ *    corrupt archive) are decided by `stageRestore` before any
  *    engine window opens or any `regime:stop-all` is sent.
  *  - A refusal after stop-all (an unconfirmed writer, or an applier failure that
  *    rolled back) restarts the stopped funds through `regime:start` once the
@@ -29,7 +29,8 @@ const {
   createFundStateBackup,
   restoreBackup,
   inspectBackup,
-  checkRestorePreconditions,
+  stageRestore,
+  applyStaged,
   checkFundStateRestorePreconditions,
   restoreFundStateBackup,
   MANIFEST_FILENAME,
@@ -288,7 +289,7 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
   });
 });
 
-describe('checkRestorePreconditions mirrors the applier refusals without extracting', () => {
+describe('full restore stages and validates before quiescence', () => {
   /** @type {string} */
   let root;
   const BASE = {
@@ -313,6 +314,28 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
   const transfer = (from, to, filename) => {
     fs.mkdirSync(path.join(to.dataDir, 'backups'), { recursive: true });
     fs.copyFileSync(path.join(from.dataDir, 'backups', filename), path.join(to.dataDir, 'backups', filename));
+  };
+  // Exercise each archive refusal through the maintenance coordinator, including
+  // its HTTP result, the absence of IPC, and disposal of the private stage.
+  const checkStaging = async (filename, options) => {
+    const calls = [];
+    let result;
+    const {status, body} = await performRestore({
+      filename, configuredExchanges: ['coinbase'],
+      exchangeIPCMap: {coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls)},
+      preflight: async () => { result = await stageRestore(filename, options); return result; },
+      restore: (_name, handle) => { handle.discard(); return {success: true, filesRestored: 0}; },
+      logger: silentLogger,
+    });
+    assert.deepEqual(fs.readdirSync(options.paths.dataDir).filter(name => name.startsWith('.restore-temp-')), []);
+    if (!result.ok) {
+      assert.equal(status, 400);
+      assert.equal(body.error, result.error);
+      assert.deepEqual(calls, []);
+      return result;
+    }
+    assert.equal(status, 200);
+    return {ok: true};
   };
   const listDir = (dir) => fs.readdirSync(dir).sort();
   // Production creation refuses archives restore would reject (#1885), so a
@@ -339,19 +362,19 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     transfer(source, dest, filename);
     const before = listDir(dest.dataDir);
 
-    const check = await checkRestorePreconditions(filename, { paths: dest.paths });
+    const check = await checkStaging(filename, { paths: dest.paths });
     assert.equal(check.ok, false);
     assert.equal(check.code, 'legacy-archive-missing-base');
-    assert.equal(check.error, restoreBackup(filename, { paths: dest.paths }).error, 'same refusal text as the applier');
-    assert.equal((await checkRestorePreconditions(filename, { paths: dest.paths, acceptLegacyWithoutBase: true })).ok, true);
-    assert.equal((await checkRestorePreconditions(filename, { paths: dest.paths, legacyBaseConfig: BASE })).ok, true);
+    assert.equal(check.error, (await restoreBackup(filename, { paths: dest.paths })).error, 'same refusal text as the applier');
+    assert.equal((await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true })).ok, true);
+    assert.equal((await checkStaging(filename, { paths: dest.paths, legacyBaseConfig: BASE })).ok, true);
 
     const calls = [];
     const { status, body } = await performRestore({
       filename,
       exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
       configuredExchanges: ['coinbase'],
-      preflight: () => checkRestorePreconditions(filename, { paths: dest.paths }),
+      preflight: () => stageRestore(filename, { paths: dest.paths }),
       restore: () => assert.fail('applier must not run'),
       logger: silentLogger,
     });
@@ -368,18 +391,18 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const dest = makeInstall('dest', DEST_BASE);
     transfer(source, dest, created.filename);
 
-    const check = await checkRestorePreconditions(created.filename, { paths: dest.paths });
+    const check = await checkStaging(created.filename, { paths: dest.paths });
     assert.equal(check.ok, false);
     assert.equal(check.code, 'fund-removal-unacknowledged');
-    assert.equal(check.error, restoreBackup(created.filename, { paths: dest.paths }).error);
-    assert.equal((await checkRestorePreconditions(created.filename, { paths: dest.paths, acceptFundRemoval: true })).ok, true);
+    assert.equal(check.error, (await restoreBackup(created.filename, { paths: dest.paths })).error);
+    assert.equal((await checkStaging(created.filename, { paths: dest.paths, acceptFundRemoval: true })).ok, true);
 
     const calls = [];
     const { status, body } = await performRestore({
       filename: created.filename,
       exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['BTC-USDC'], calls) },
       configuredExchanges: ['coinbase'],
-      preflight: () => checkRestorePreconditions(created.filename, { paths: dest.paths }),
+      preflight: () => stageRestore(created.filename, { paths: dest.paths }),
       restore: () => assert.fail('applier must not run'),
       logger: silentLogger,
     });
@@ -393,7 +416,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const backups = path.join(install.dataDir, 'backups');
     fs.mkdirSync(backups, { recursive: true });
     fs.writeFileSync(path.join(backups, 'backup-corrupt.zip'), 'not a zip at all');
-    assert.equal((await checkRestorePreconditions('backup-corrupt.zip', { paths: install.paths })).code, 'archive-corrupt');
+    assert.equal((await checkStaging('backup-corrupt.zip', { paths: install.paths })).code, 'archive-corrupt');
 
     const filename = 'backup-badmanifest.zip';
     archiveWithMembers(path.join(backups, filename), [
@@ -401,11 +424,36 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       { name: 'coinbase/ETH-USDC/fill-ledger.json', content: '{}' },
     ]);
     const options = { paths: install.paths };
-    assert.equal((await checkRestorePreconditions(filename, options)).code, 'manifest-malformed');
-    assert.equal(restoreBackup(filename, options).code, 'manifest-malformed');
+    assert.equal((await checkStaging(filename, options)).code, 'manifest-malformed');
+    assert.equal((await restoreBackup(filename, options)).code, 'manifest-malformed');
 
-    assert.equal((await checkRestorePreconditions('backup-corrupt.zip', { paths: install.paths, legacyBaseConfig: /** @type {any} */ ('x') })).code, 'legacy-base-invalid');
-    assert.equal((await checkRestorePreconditions('backup-missing.zip', { paths: install.paths })).error, 'Backup not found');
+    assert.equal((await checkStaging('backup-corrupt.zip', { paths: install.paths, legacyBaseConfig: /** @type {any} */ ('x') })).code, 'legacy-base-invalid');
+    assert.equal((await checkStaging('backup-missing.zip', { paths: install.paths })).error, 'Backup not found');
+  });
+
+  for (const [code, members] of [
+    ['manifest-unsupported-version', [{name: MANIFEST_FILENAME, content: '{"manifestVersion":99}'}]],
+    ['config-snapshot-invalid', [{name: MANIFEST_FILENAME, content: '{"manifestVersion":1,"config":{"version":99}}'}]],
+    ['legacy-layout-unresolvable-pair', [{name: 'gemini/state.json', content: '{}'}]],
+    ['legacy-layout-ambiguous-generations', [{name: 'state.json', content: '{}'}, {name: 'coinbase/state.json', content: '{"orders":[]}'}]],
+  ]) {
+    it(`refuses ${code} before any engine receives IPC`, async () => {
+      const dest = makeInstall('dest', BASE);
+      const filename = 'backup-refused.zip';
+      fs.mkdirSync(path.join(dest.dataDir, 'backups'));
+      archiveWithMembers(path.join(dest.dataDir, 'backups', filename), members);
+      const result = await checkStaging(filename, {paths: dest.paths, acceptLegacyWithoutBase: true});
+      assert.equal(result.code, code);
+    });
+  }
+
+  it('refuses an unreadable destination configuration before IPC', async () => {
+    const dest = makeInstall('dest', BASE);
+    const created = await createBackup({paths: dest.paths});
+    fs.writeFileSync(dest.paths.baseConfigFile, '{');
+    const result = await checkStaging(created.filename, {paths: dest.paths});
+    assert.equal(result.code, 'destination-config-unreadable');
+    assert.match(result.error, /config.json: invalid JSON/);
   });
 
   it('passes a manifest archive that restores cleanly', async () => {
@@ -414,7 +462,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     assert.equal(created.success, true, created.error);
     const dest = makeInstall('dest', BASE);
     transfer(source, dest, created.filename);
-    assert.deepEqual(await checkRestorePreconditions(created.filename, { paths: dest.paths }), { ok: true });
+    assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
   });
 
   for (const [name, manifest] of [
@@ -440,10 +488,10 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       const configBefore = fs.readFileSync(configFile);
       const options = { paths: dest.paths };
 
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       assert.equal(check.ok, false);
       assert.equal(check.code, 'manifest-malformed');
-      const applied = restoreBackup(filename, options);
+      const applied = await restoreBackup(filename, options);
       assert.deepEqual(applied, { success: false, code: check.code, error: check.error });
       assert.deepEqual(fs.readFileSync(stateFile), stateBefore);
       assert.deepEqual(fs.readFileSync(configFile), configBefore);
@@ -509,14 +557,14 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       assert.match(hourly.body.error, /coinbase\/ETH-USDC has an interrupted DCA import.*Finish import recovery first/);
       assert.deepEqual(hourly.calls, [], 'no maintenance window or stop-all');
 
-      const check = await checkRestorePreconditions(archive.filename, { paths: install.paths });
+      const check = await checkStaging(archive.filename, { paths: install.paths });
       assert.equal(check.ok, false);
       assert.equal(check.code, 'dca-import-pending');
-      const applied = restoreBackup(archive.filename, { paths: install.paths });
+      const applied = await restoreBackup(archive.filename, { paths: install.paths });
       assert.equal(applied.success, false);
       assert.equal(applied.code, 'dca-import-pending');
       assert.equal(applied.error, check.error, 'same refusal text as the applier');
-      const full = await restoreWith(archive.filename, () => checkRestorePreconditions(archive.filename, { paths: install.paths }));
+      const full = await restoreWith(archive.filename, () => stageRestore(archive.filename, { paths: install.paths }));
       assert.equal(full.status, 400);
       assert.equal(full.body.code, 'dca-import-pending');
       assert.deepEqual(full.calls, []);
@@ -536,15 +584,15 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       transfer(source, dest, created.filename);
       const before = tree(dest.dataDir);
 
-      const check = await checkRestorePreconditions(created.filename, { paths: dest.paths });
+      const check = await checkStaging(created.filename, { paths: dest.paths });
       assert.equal(check.ok, false);
       assert.equal(check.code, 'archive-dca-import-pending');
       assert.match(check.error, new RegExp(`coinbase/ETH-USDC/${JOURNAL_FILENAME.replace(/\./g, '\\.')}`));
       assert.match(check.error, /taken after that import's recovery completed\. No files were changed\./);
-      const applied = restoreBackup(created.filename, { paths: dest.paths });
+      const applied = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(applied.code, 'archive-dca-import-pending');
       assert.equal(applied.error, check.error);
-      const full = await restoreWith(created.filename, () => checkRestorePreconditions(created.filename, { paths: dest.paths }));
+      const full = await restoreWith(created.filename, () => stageRestore(created.filename, { paths: dest.paths }));
       assert.equal(full.body.code, 'archive-dca-import-pending');
       assert.deepEqual(full.calls, []);
       assert.deepEqual(tree(dest.dataDir), before);
@@ -560,9 +608,9 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       fs.mkdirSync(path.join(dest.dataDir, 'backups'), { recursive: true });
       assert.equal(spawnSync('zip', ['-q', path.join(dest.dataDir, 'backups', filename), 'state.json'], { cwd: staging }).status, 0);
       const before = tree(dest.dataDir);
-      const check = await checkRestorePreconditions(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+      const check = await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
       assert.equal(check.code, 'dca-import-pending', JSON.stringify(check));
-      const applied = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+      const applied = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
       assert.equal(applied.code, 'dca-import-pending');
       assert.deepEqual(tree(dest.dataDir), before);
     });
@@ -579,7 +627,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       transfer(source, dest, created.filename);
       writeJson(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', JOURNAL_FILENAME), { version: 1, status: 'publishing', entries: [] });
       // Restoring removes BTC-USDC from the configuration but writes none of its files.
-      assert.deepEqual(await checkRestorePreconditions(created.filename, { paths: dest.paths, acceptFundRemoval: true }), { ok: true });
+      assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths, acceptFundRemoval: true }), { ok: true });
     });
   });
 
@@ -601,7 +649,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       const before = fs.readFileSync(destLedger, 'utf8');
       const dirBefore = listDir(dest.dataDir);
 
-      const check = await checkRestorePreconditions(created.filename, { paths: dest.paths });
+      const check = await checkStaging(created.filename, { paths: dest.paths });
       assert.equal(check.ok, false, name);
       assert.equal(check.code, 'payload-incompatible');
       assert.match(check.error, reason);
@@ -610,7 +658,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
         filename: created.filename,
         exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
         configuredExchanges: ['coinbase'],
-        preflight: () => checkRestorePreconditions(created.filename, { paths: dest.paths }),
+        preflight: () => stageRestore(created.filename, { paths: dest.paths }),
         restore: () => assert.fail('applier must not run'),
         logger: silentLogger,
       });
@@ -618,7 +666,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       assert.equal(body.code, 'payload-incompatible');
       assert.deepEqual(calls, [], 'no engine maintenance or stop-all');
       // The applier repeats the check for a source that changed after preflight.
-      const applied = restoreBackup(created.filename, { paths: dest.paths });
+      const applied = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(applied.success, false);
       assert.equal(applied.code, 'payload-incompatible');
       assert.equal(fs.readFileSync(destLedger, 'utf8'), before, 'working ledger preserved');
@@ -640,7 +688,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
     const inspection = inspectBackup(filename, { paths: dest.paths });
     assert.deepEqual(inspection.layoutConflicts, [{ artifact: legacy, existing: fund }]);
-    const check = await checkRestorePreconditions(filename, options);
+    const check = await checkStaging(filename, options);
     assert.equal(check.code, 'legacy-layout-placement-intents-conflict');
     assert.match(check.error, /preserve both.*reconcile/i);
     const calls = [];
@@ -648,14 +696,14 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       filename,
       exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
       configuredExchanges: ['coinbase'],
-      preflight: () => checkRestorePreconditions(filename, options),
+      preflight: () => stageRestore(filename, options),
       restore: () => assert.fail('applier must not run'),
       logger: silentLogger,
     });
     assert.equal(result.status, 400);
     assert.equal(result.body.code, check.code);
     assert.deepEqual(calls, []);
-    const applied = restoreBackup(filename, options);
+    const applied = await restoreBackup(filename, options);
     assert.equal(applied.code, check.code);
     assert.equal(fs.existsSync(path.join(dest.dataDir, fund)), false);
   });
@@ -675,7 +723,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       ];
       archiveWithMembers(path.join(backups, filename), reverse ? members.reverse() : members);
       const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       assert.equal(check.code, 'archive-unsafe-paths');
       assert.match(check.error, /conflicting members/);
       assert.equal(inspectBackup(filename, { paths: dest.paths }).code, check.code);
@@ -684,13 +732,13 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
         filename,
         exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
         configuredExchanges: ['coinbase'],
-        preflight: () => checkRestorePreconditions(filename, options),
+        preflight: () => stageRestore(filename, options),
         restore: () => assert.fail('applier must not run'),
         logger: silentLogger,
       });
       assert.equal(result.body.code, check.code);
       assert.deepEqual(calls, []);
-      assert.equal(restoreBackup(filename, options).code, check.code);
+      assert.equal((await restoreBackup(filename, options)).code, check.code);
       assert.deepEqual(JSON.parse(fs.readFileSync(destinationFile, 'utf8')), retained);
       assert.ok(!fs.readdirSync(dest.dataDir).some(name => name.startsWith('.restore-temp-')));
     }
@@ -715,20 +763,20 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     for (const [filename, members, code] of cases) {
       archiveWithMembers(path.join(backups, filename), members);
       const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       assert.equal(check.code, code, filename);
       const calls = [];
       const result = await performRestore({
         filename,
         exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
         configuredExchanges: ['coinbase'],
-        preflight: () => checkRestorePreconditions(filename, options),
+        preflight: () => stageRestore(filename, options),
         restore: () => assert.fail('applier must not run'),
         logger: silentLogger,
       });
       assert.equal(result.body.code, code);
       assert.deepEqual(calls, []);
-      assert.equal(restoreBackup(filename, options).code, code);
+      assert.equal((await restoreBackup(filename, options)).code, code);
     }
     assert.deepEqual(inspectBackup('backup-prefixed-intents.zip', { paths: dest.paths }).layoutConflicts, [
       { artifact: 'coinbase/placement-intents.json', existing: 'coinbase/ETH-USDC/placement-intents.json' },
@@ -751,8 +799,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     assert.equal(report.success, true);
     assert.equal(report.legacy, false);
     assert.equal(report.compatible, true);
-    assert.deepEqual(await checkRestorePreconditions(filename, options), { ok: true });
-    const restored = restoreBackup(filename, options);
+    assert.deepEqual(await checkStaging(filename, options), { ok: true });
+    const restored = await restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
     assert.equal(restored.legacy, false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), state);
@@ -760,9 +808,9 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const legacy = 'backup-prefixed-root-valid.zip';
     archiveWithMembers(path.join(backups, legacy), [{ name: './state.json', content: JSON.stringify(state) }]);
     const legacyOptions = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    assert.deepEqual(await checkRestorePreconditions(legacy, legacyOptions), { ok: true });
+    assert.deepEqual(await checkStaging(legacy, legacyOptions), { ok: true });
     assert.equal(inspectBackup(legacy, { paths: dest.paths }).rootTranslation.files[0].target, 'coinbase/ETH-USDC/state.json');
-    assert.equal(restoreBackup(legacy, legacyOptions).success, true);
+    assert.equal((await restoreBackup(legacy, legacyOptions)).success, true);
   });
 
   it('refuses symbolic links, including directory parents, without touching their targets', async () => {
@@ -781,11 +829,11 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       if (parentLink) members.push({ name: 'coinbase/ETH-USDC/state.json', content: '{}' });
       archiveWithMembers(path.join(backups, filename), members);
       const options = { paths: dest.paths };
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       assert.equal(check.code, 'archive-unsafe-paths');
       assert.match(check.error, /symbolic links/);
       assert.equal(inspectBackup(filename, options).code, check.code);
-      assert.equal(restoreBackup(filename, options).code, check.code);
+      assert.equal((await restoreBackup(filename, options)).code, check.code);
       assert.equal(fs.readFileSync(victim, 'utf8'), '{"sentinel":"untouched"}');
     }
   });
@@ -798,8 +846,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     for (const [index, name] of ['../state.json', '/state.json', 'C:/state.json', 'coinbase\\state.json', 'coinbase/evil\nstate.json'].entries()) {
       const filename = `backup-unsafe-${index}.zip`;
       archiveWithMembers(path.join(backups, filename), [{ name, content: '{}' }]);
-      assert.equal((await checkRestorePreconditions(filename, options)).code, 'archive-unsafe-paths', name);
-      assert.equal(restoreBackup(filename, options).code, 'archive-unsafe-paths', name);
+      assert.equal((await checkStaging(filename, options)).code, 'archive-unsafe-paths', name);
+      assert.equal((await restoreBackup(filename, options)).code, 'archive-unsafe-paths', name);
     }
 
     const filename = 'backup-bad-metadata.zip';
@@ -809,10 +857,10 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     // Disagree with the central directory on the UTF-8 flag.
     bytes.writeUInt16LE(0, 6);
     fs.writeFileSync(malformed, bytes);
-    const check = await checkRestorePreconditions(filename, options);
+    const check = await checkStaging(filename, options);
     assert.ok(['archive-corrupt', 'archive-unsafe-paths'].includes(check.code));
     assert.equal(inspectBackup(filename, options).code, 'archive-unsafe-paths');
-    assert.equal(restoreBackup(filename, options).code, 'archive-unsafe-paths');
+    assert.equal((await restoreBackup(filename, options)).code, 'archive-unsafe-paths');
   });
 
   it('round-trips ordinary UTF-8 and glob characters in a real backup', async () => {
@@ -824,8 +872,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const dest = makeInstall('dest-ordinary-names', BASE);
     transfer(source, dest, created.filename);
     assert.equal(inspectBackup(created.filename, { paths: dest.paths }).compatible, true);
-    assert.deepEqual(await checkRestorePreconditions(created.filename, { paths: dest.paths }), { ok: true });
-    const result = restoreBackup(created.filename, { paths: dest.paths });
+    assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
+    const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, true, result.error);
     assert.equal(fs.readFileSync(path.join(dest.dataDir, 'report[1].txt'), 'utf8'), 'brackets');
     assert.equal(fs.readFileSync(path.join(dest.dataDir, '普通.txt'), 'utf8'), 'unicode');
@@ -840,8 +888,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const dest = makeInstall('dest-bom-name', BASE);
     transfer(source, dest, created.filename);
     assert.equal(inspectBackup(created.filename, { paths: dest.paths }).compatible, true);
-    assert.deepEqual(await checkRestorePreconditions(created.filename, { paths: dest.paths }), { ok: true });
-    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     assert.equal(fs.readFileSync(path.join(dest.dataDir, 'note.txt'), 'utf8'), 'plain');
     assert.equal(fs.readFileSync(path.join(dest.dataDir, '\uFEFFnote.txt'), 'utf8'), 'leading BOM');
@@ -861,8 +909,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     ]);
     const options = { paths: dest.paths };
     assert.equal(inspectBackup(filename, options).compatible, true);
-    assert.deepEqual(await checkRestorePreconditions(filename, options), { ok: true });
-    const restored = restoreBackup(filename, options);
+    assert.deepEqual(await checkStaging(filename, options), { ok: true });
+    const restored = await restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
   });
@@ -877,8 +925,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     ], { zip64: true });
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
     assert.equal(inspectBackup(filename, options).legacy, true);
-    assert.deepEqual(await checkRestorePreconditions(filename, options), { ok: true });
-    const restored = restoreBackup(filename, options);
+    assert.deepEqual(await checkStaging(filename, options), { ok: true });
+    const restored = await restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
   });
@@ -892,7 +940,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       { name: 'coinbase/[1]/state.json', content: '[1]' },
       { name: 'coinbase/1/state.json', content: '{}' },
     ]);
-    const check = await checkRestorePreconditions(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+    const check = await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
     assert.equal(check.code, 'payload-incompatible');
     assert.match(check.error, /coinbase\/\[1\]\/state.json/);
   });
@@ -906,18 +954,18 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const baseFile = path.join(dest.dataDir, 'CONFIG-BASE.SNAPSHOT.JSON');
     fs.writeFileSync(baseFile, '{"keep":true}');
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    const check = await checkRestorePreconditions(filename, options);
+    const check = await checkStaging(filename, options);
     assert.equal(check.code, 'destination-path-unsafe');
     assert.equal(inspectBackup(filename, options).code, check.code);
     const calls = [];
     const result = await performRestore({
       filename, exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
-      configuredExchanges: ['coinbase'], preflight: () => checkRestorePreconditions(filename, options),
+      configuredExchanges: ['coinbase'], preflight: () => stageRestore(filename, options),
       restore: () => assert.fail('applier must not run'), logger: silentLogger,
     });
     assert.equal(result.body.code, check.code);
     assert.deepEqual(calls, []);
-    assert.equal(restoreBackup(filename, options).code, check.code);
+    assert.equal((await restoreBackup(filename, options)).code, check.code);
     assert.equal(fs.readFileSync(baseFile, 'utf8'), '{"keep":true}');
   });
 
@@ -944,9 +992,9 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     for (const [index, name] of cases.entries()) {
       const filename = `backup-protected-case-${index}.zip`;
       archiveWithMembers(path.join(backups, filename), [{ name, content: '{}' }]);
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       assert.equal(check.code, 'archive-unsafe-paths', name);
-      assert.equal(restoreBackup(filename, options).code, check.code, name);
+      assert.equal((await restoreBackup(filename, options)).code, check.code, name);
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'operator-auth.json'), 'utf8')), secrets);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'placement-intents.json'), 'utf8')), intents);
@@ -968,7 +1016,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     for (const [index, name] of cases.entries()) {
       const filename = `backup-destination-case-${index}.zip`;
       archiveWithMembers(path.join(backups, filename), [{ name, content: 'overwrite' }]);
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       if (index === cases.length - 1) {
         // Some unzip builds render this UTF-8 spelling lossily; refusing the
         // archive before destination comparison is also safe.
@@ -977,40 +1025,111 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
         assert.equal(check.code, 'destination-path-unsafe', name);
       }
       assert.equal(inspectBackup(filename, options).code, check.code, name);
-      assert.equal(restoreBackup(filename, options).code, check.code, name);
+      assert.equal((await restoreBackup(filename, options)).code, check.code, name);
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), { value: 'keep' });
     assert.equal(fs.readFileSync(accented, 'utf8'), 'keep');
   });
 
-  it('extracts the validated archive copy when the original is replaced during validation', () => {
+  it('applies the staged bytes when the source archive is replaced before quiescence', async () => {
     const dest = makeInstall('dest-archive-swap', BASE);
     const backups = path.join(dest.dataDir, 'backups');
     fs.mkdirSync(backups);
     const filename = 'backup-archive-swap.zip';
     const archive = path.join(backups, filename);
-    const replacement = path.join(root, 'replacement.zip');
-    const victim = path.join(root, 'swap-victim.json');
-    fs.writeFileSync(victim, '{"sentinel":"untouched"}');
-    archiveWithMembers(archive, [{ name: 'state.json', content: '{"orders":[{"id":"original"}]}' }]);
-    archiveWithMembers(replacement, [{ name: 'config.json', content: victim, mode: 0o120777 }]);
-    const fakeBin = path.join(root, 'swap-unzip');
-    fs.mkdirSync(fakeBin);
-    const realUnzip = spawnSync('which', ['unzip']).stdout.toString().trim();
-    fs.writeFileSync(path.join(fakeBin, 'unzip'),
-      `#!/bin/sh\nif [ "$1" = "-o" ]; then cp "${replacement}" "${archive}"; fi\nexec "${realUnzip}" "$@"\n`, { mode: 0o755 });
-    const originalPath = process.env.PATH;
-    process.env.PATH = `${fakeBin}${path.delimiter}${originalPath}`;
-    try {
-      const result = restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
-      assert.equal(result.success, true, result.error);
-    } finally {
-      process.env.PATH = originalPath;
-    }
-    assert.equal(fs.readFileSync(victim, 'utf8'), '{"sentinel":"untouched"}');
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [{ id: 'original' }] });
-    assert.equal(spawnSync('unzip', ['-Z1', archive]).stdout.toString().trim(), 'config.json');
+    const rel = 'coinbase/ETH-USDC/state.json';
+    archiveWithMembers(archive, [{ name: rel, content: '{"generation":"original"}' }]);
+    const prepared = await stageRestore(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+    assert.equal(prepared.ok, true);
+    archiveWithMembers(archive, [{ name: rel, content: '{"generation":"replacement"}' }]);
+    assert.equal(applyStaged(prepared.handle).success, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, rel), 'utf8')), {generation: 'original'});
     assert.ok(!fs.readdirSync(dest.dataDir).some(name => name.startsWith('.restore-temp-')));
+  });
+
+  it('stages large and empty members across stream boundaries', async () => {
+    const dest = makeInstall('dest', BASE);
+    const archive = path.join(dest.dataDir, 'backups', 'backup-stream.zip');
+    fs.mkdirSync(path.dirname(archive));
+    const first = Buffer.alloc(1_048_593, 0x61);
+    const second = Buffer.alloc(786_437, 0x62);
+    const members = [{name: 'a.bin', content: first}, {name: 'empty.bin', content: ''}, {name: 'b.bin', content: second}];
+    archiveWithMembers(archive, members);
+    const result = await restoreBackup(path.basename(archive), {paths: dest.paths, acceptLegacyWithoutBase: true});
+    assert.equal(result.success, true, result.error);
+    for (const {name, content} of members) {
+      assert.deepEqual(fs.readFileSync(path.join(dest.dataDir, name)), Buffer.from(content));
+    }
+  });
+
+  it('refuses a source changed in place between metadata inspection and extraction', async () => {
+    const dest = makeInstall('dest', BASE);
+    const filename = 'backup-overwritten.zip';
+    const archive = path.join(dest.dataDir, 'backups', filename);
+    fs.mkdirSync(path.dirname(archive));
+    archiveWithMembers(archive, [{ name: 'note.txt', content: 'original' }]);
+    const replacement = path.join(root, 'replacement.zip');
+    archiveWithMembers(replacement, [{ name: 'other.txt', content: 'modified' }]);
+    const shimDir = path.join(root, 'bin');
+    fs.mkdirSync(shimDir);
+    const realUnzip = spawnSync('which', ['unzip']).stdout.toString().trim();
+    fs.writeFileSync(path.join(shimDir, 'unzip'),
+      `#!/bin/sh\nif [ "$1" = "-p" ]; then cp "${replacement}" "${archive}"; fi\nexec "${realUnzip}" "$@"\n`, { mode: 0o755 });
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = `${shimDir}${path.delimiter}${originalPath}`;
+      const result = await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
+      assert.equal(result.code, 'archive-corrupt');
+    } finally { process.env.PATH = originalPath; }
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'note.txt')), false);
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'other.txt')), false);
+  });
+
+  for (const [code, change] of [
+    ['dca-import-pending', (install) => writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', require('../src/dca-conversion-transaction').JOURNAL_FILENAME), {})],
+    ['destination-path-unsafe', (install) => writeJson(path.join(install.dataDir, 'NOTE.JSON'), {keep: true})],
+    ['fund-removal-unacknowledged', (install) => writeJson(path.join(install.dataDir, 'config.json'), DEST_BASE)],
+    ['destination-config-changed', (install) => writeJson(path.join(install.dataDir, 'config.json'), {global: {logLevel: 'debug'}})],
+  ]) {
+    it(`preserves destination changes when a draining writer causes ${code}`, async () => {
+      const source = makeInstall('source', BASE);
+      writeJson(path.join(source.dataDir, 'note.json'), {archived: true});
+      const created = await createBackup({paths: source.paths});
+      const dest = makeInstall('dest', BASE);
+      transfer(source, dest, created.filename);
+      const calls = [];
+      let changedConfig;
+      const result = await performRestore({
+        filename: created.filename, configuredExchanges: ['coinbase'],
+        exchangeIPCMap: {coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls)},
+        preflight: () => stageRestore(created.filename, {paths: dest.paths, acknowledgedRemovedFunds: []}),
+        gatewayWriters: [{name: 'finishing writer', stop: () => {
+          assert.ok(calls.includes('regime:stop-all coinbase'));
+          change(dest);
+          changedConfig = fs.readFileSync(path.join(dest.dataDir, 'config.json'));
+        }}],
+        restore: (_name, handle) => applyStaged(handle), logger: silentLogger,
+      });
+      assert.equal(result.status, 500);
+      assert.equal(result.body.code, code);
+      assert.deepEqual(result.body.restartedEngines, ['coinbase ETH-USDC']);
+      assert.deepEqual(fs.readFileSync(path.join(dest.dataDir, 'config.json')), changedConfig);
+      assert.equal(fs.readdirSync(dest.dataDir).includes('note.json'), false);
+      assert.deepEqual(fs.readdirSync(dest.dataDir).filter(name => name.startsWith('.restore-')), []);
+    });
+  }
+
+  it('discards a real stage when the writer shutdown refuses', async () => {
+    const install = makeInstall('dest', BASE);
+    const archive = await createBackup({paths: install.paths});
+    const result = await performRestore({
+      filename: archive.filename, configuredExchanges: ['coinbase'],
+      exchangeIPCMap: {coinbase: {isConnected: () => false}},
+      preflight: () => stageRestore(archive.filename, {paths: install.paths}),
+      restore: () => assert.fail('a blocked restore cannot apply'), logger: silentLogger,
+    });
+    assert.equal(result.body.code, 'writers-not-quiesced');
+    assert.deepEqual(fs.readdirSync(install.dataDir).filter(name => name.startsWith('.restore-temp-')), []);
   });
 
   it('validates translated root state before stopping engines for a legacy restore', async () => {
@@ -1025,7 +1144,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       const filename = `backup-root-state-${name}.zip`;
       assert.equal(spawnSync('zip', ['-q', path.join(backups, filename), 'state.json'], { cwd: staging }).status, 0);
       const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-      const check = await checkRestorePreconditions(filename, options);
+      const check = await checkStaging(filename, options);
       if (name === 'valid') {
         assert.deepEqual(check, { ok: true });
         continue;
@@ -1037,14 +1156,14 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
         filename,
         exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
         configuredExchanges: ['coinbase'],
-        preflight: () => checkRestorePreconditions(filename, options),
+        preflight: () => stageRestore(filename, options),
         restore: () => assert.fail('applier must not run'),
         logger: silentLogger,
       });
       assert.equal(result.status, 400);
       assert.equal(result.body.code, 'payload-incompatible');
       assert.deepEqual(calls, [], 'no engine maintenance or stop-all');
-      assert.equal(restoreBackup(filename, options).code, 'payload-incompatible');
+      assert.equal((await restoreBackup(filename, options)).code, 'payload-incompatible');
     }
   });
 
@@ -1055,7 +1174,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     plantMembers(source, created.filename, { 'coinbase/ETH-USDC/fill-ledger.json': '{not json' });
     const dest = makeInstall('dest', BASE);
     transfer(source, dest, created.filename);
-    const jsonCheck = await checkRestorePreconditions(created.filename, { paths: dest.paths });
+    const jsonCheck = await checkStaging(created.filename, { paths: dest.paths });
     assert.equal(jsonCheck.code, 'payload-incompatible');
     assert.match(jsonCheck.error, /corrupted or unreadable/);
 
@@ -1063,7 +1182,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const second = await createBackup({ paths: source.paths });
     plantMembers(source, second.filename, { 'coinbase/ETH-USDC/regime-state.json': [1] });
     transfer(source, dest, second.filename);
-    const stateCheck = await checkRestorePreconditions(second.filename, { paths: dest.paths });
+    const stateCheck = await checkStaging(second.filename, { paths: dest.paths });
     assert.equal(stateCheck.code, 'payload-incompatible');
     assert.match(stateCheck.error, /regime-state.json did not parse to an object/);
   });
@@ -1081,10 +1200,12 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       assert.equal(created.success, true, created.error);
       const dest = makeInstall('dest', BASE);
       writeJson(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), ledgerOf('working'));
-      writeJson(intentsPath(dest), intentsDoc(intent('intent-live-unresolved', 'unresolved')));
       transfer(source, dest, created.filename);
 
-      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      const prepared = await stageRestore(created.filename, { paths: dest.paths });
+      assert.equal(prepared.ok, true);
+      writeJson(intentsPath(dest), intentsDoc(intent('intent-live-unresolved', 'unresolved')));
+      const restored = applyStaged(prepared.handle);
       assert.equal(restored.success, true, restored.error);
       const ids = JSON.parse(fs.readFileSync(intentsPath(dest), 'utf8')).intents.map((row) => row.id).sort();
       assert.deepEqual(ids, ['intent-archived', 'intent-live-unresolved']);
@@ -1099,7 +1220,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       writeJson(intentsPath(dest), intentsDoc(intent('intent-live-unresolved', 'unresolved')));
       transfer(source, dest, created.filename);
 
-      const restored = restoreBackup(created.filename, { paths: dest.paths });
+      const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
       assert.deepEqual(JSON.parse(fs.readFileSync(intentsPath(dest), 'utf8')).intents, [intent('intent-live-unresolved', 'unresolved')]);
     });
@@ -1125,7 +1246,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
         const ledgerBefore = fs.readFileSync(destLedger, 'utf8');
         const dirBefore = listDir(dest.dataDir);
 
-        const check = await checkRestorePreconditions(created.filename, { paths: dest.paths });
+        const check = await checkStaging(created.filename, { paths: dest.paths });
         assert.equal(check.ok, false, name);
         assert.equal(check.code, 'payload-incompatible');
         assert.match(check.error, /placement-intents\.json/);
@@ -1134,13 +1255,13 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
           filename: created.filename,
           exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
           configuredExchanges: ['coinbase'],
-          preflight: () => checkRestorePreconditions(created.filename, { paths: dest.paths }),
+          preflight: () => stageRestore(created.filename, { paths: dest.paths }),
           restore: () => assert.fail('applier must not run'),
           logger: silentLogger,
         });
         assert.equal(status, 400, name);
         assert.deepEqual(calls, [], 'no engine maintenance or stop-all');
-        const applied = restoreBackup(created.filename, { paths: dest.paths });
+        const applied = await restoreBackup(created.filename, { paths: dest.paths });
         assert.equal(applied.success, false, name);
         assert.equal(applied.code, 'payload-incompatible');
         assert.equal(fs.readFileSync(intentsPath(dest), 'utf8'), intentsBefore, 'live blocker preserved');
@@ -1161,7 +1282,7 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
       transfer(source, dest, created.filename);
       const dirBefore = listDir(dest.dataDir);
 
-      const result = restoreBackup(created.filename, { paths: dest.paths });
+      const result = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(result.success, false);
       assert.match(result.error, /No files were changed/);
       assert.equal(fs.readFileSync(intentsPath(dest), 'utf8'), '{corrupt');
@@ -1178,8 +1299,8 @@ describe('checkRestorePreconditions mirrors the applier refusals without extract
     const created = await createBackup({ paths: source.paths });
     const dest = makeInstall('dest', BASE);
     transfer(source, dest, created.filename);
-    assert.deepEqual(await checkRestorePreconditions(created.filename, { paths: dest.paths }), { ok: true });
-    const restored = restoreBackup(created.filename, { paths: dest.paths });
+    assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), 'utf8')), legacyRows);
   });
