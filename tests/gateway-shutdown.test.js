@@ -79,17 +79,17 @@ describe('gateway shutdown owns admitted work', () => {
     ]) {
       const calls = [];
       const context = vm.createContext({
-        isMaintenanceActive: () => maintenance,
-        updownService: { getStatus: () => ({ running }), stop: () => calls.push('updown') },
+        stopProducers: require('../src/gateway-features').stopProducers,
         features: gatewayFeatures({
+          updownService: { getStatus: () => ({ running }), stop: () => calls.push('updown') },
           Sentinel: { getStatus: () => ({ running }), stop: () => calls.push('sentinel') },
           Arbitrage: { getStatus: () => ({ running }), stop: () => calls.push('arbitrage') },
+          upDipPaper: { isRunning: () => running, stop: () => calls.push('paper') },
+          upDipShadow: { isRunning: () => running, stop: () => calls.push('shadow') },
+          upDipCandles: { stop: () => calls.push('candles') },
+          cryptocomCandles: { stop: () => calls.push('cryptocomCandles') },
+          btcFeedService: { stop: () => calls.push('btcFeed') },
         }, () => maintenance),
-        upDipPaper: { isRunning: () => running, stop: () => calls.push('paper') },
-        upDipShadow: { isRunning: () => running, stop: () => calls.push('shadow') },
-        upDipCandles: { stop: () => calls.push('candles') },
-        cryptocomCandles: { stop: () => calls.push('cryptocomCandles') },
-        btcFeedService: { stop: () => calls.push('btcFeed') },
         activeLogStreams: { stopAll: () => calls.push('logs') },
       });
       vm.runInContext(`({${block}}).stopProducers()`, context);

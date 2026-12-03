@@ -409,8 +409,8 @@ describe('archived book', () => {
 });
 
 describe('gateway wiring', () => {
-  const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-  const block = (name) => { const i = source.indexOf(`const ${name} = createUpDipPaper({`); return source.slice(i, source.indexOf('\n});', i)); };
+  const source = fs.readFileSync(require.resolve('../src/updown'), 'utf8');
+  const block = (name) => { const i = source.indexOf(`const ${name} = createUpDipPaper({`); return source.slice(i, source.indexOf('\n  });', i)); };
   for (const name of ['upDipPaper', 'upDipShadow']) {
     it(`${name} uses the index candles and the app's spread and listing`, () => {
       const text = block(name);
@@ -419,7 +419,7 @@ describe('gateway wiring', () => {
   }
   it('the operator contract checks both sources and is observed on every new minute', () => {
     const i = source.indexOf('const upDipHeld = createUpDipHeld({');
-    const text = source.slice(i, source.indexOf('\n});', i));
+    const text = source.slice(i, source.indexOf('\n  });', i));
     for (const part of ['getCandles: upDipCandles.getCandles', 'getCoinbaseCandles', 'getHalfSpread: getUpDipHalfSpread']) assert.ok(text.includes(part), part);
     assert.ok(i < source.indexOf('const upDipPaper = '), 'created before the book whose changes it observes');
     assert.match(block('upDipPaper'), /upDipHeld\.observe\(\)/);

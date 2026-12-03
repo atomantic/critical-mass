@@ -3,9 +3,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
 const { createProviderStore } = require('../src/ai/provider-store');
-const registerUpdownRoutes = require('../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../src/updown');
 
-const { sanitizeExtractedFields } = registerUpdownRoutes;
+const { sanitizeExtractedFields } = require('../src/routes/updown-routes');
 
 const createApp = () => {
   const handlers = {};
@@ -17,7 +17,7 @@ const createResponse = content => Response.json({ choices: [{ message: { content
 
 const analyze = async content => {
   const app = createApp();
-  registerUpdownRoutes(app, {
+  registerFeatureRoutes(app, {
     updownService: {},
     candleCache: { getAllCandles: () => [] },
     DATA_DIR: '/synthetic-unused',

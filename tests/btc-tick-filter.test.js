@@ -1,9 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { acceptsBtcTick } = require('../src/btc-tick-filter');
+const { acceptsBtcTick, createBtcTickListener } = require('../src/btc-tick-filter');
 
 const accepts = (exchange, pair, defaultPair) => acceptsBtcTick(exchange, pair, () => defaultPair);
 
@@ -29,25 +27,14 @@ describe('acceptsBtcTick', () => {
   });
 });
 
-describe('gateway tick listeners', () => {
-  const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-  /** Run one production ipcEventListeners.push(...) block with a fake gateway. */
-  const listener = (marker, context) => {
-    const start = source.indexOf('ipcEventListeners.push(', source.indexOf(marker));
-    const block = source.slice(start, source.indexOf('\n});', start) + '\n});'.length);
-    let fn;
-    vm.runInContext(block, vm.createContext({
-      ipcEventListeners: { push: (f) => { fn = f; } }, IPC_CHANNELS: { REGIME_STATUS: 'regime:status' },
-      acceptsBtcTick, parseFloat, Number, Date, ...context,
-    }));
-    return fn;
-  };
+describe('gateway tick listener', () => {
   const status = (pair, lastPrice) => ({ channel: 'regime:status', payload: { pair, status: { market: { lastPrice, volume24h: 1 } } } });
 
   it('keeps CRO prices out of the candle cache and lets BTC in', () => {
     const ticks = [];
     const defaults = { cryptocom: 'CRO_USD', coinbase: 'BTC-USDC' };
-    const onStatus = listener('// Feed exchange IPC ticks into the shared candle cache', {
+    const onStatus = createBtcTickListener({
+      onCoinbaseTick: () => {},
       getDefaultPair: (e) => defaults[e], candleCache: { processTick: (name, price) => ticks.push([name, price]) },
     });
     onStatus('cryptocom', status('CRO_USD', 0.09));
@@ -58,12 +45,25 @@ describe('gateway tick listeners', () => {
   it('keeps a non-BTC Coinbase default out of the BTC predictor', () => {
     const run = (defaultPair) => {
       const prices = [];
-      listener('// Forward coinbase BTC price data to updown service', {
-        getDefaultPair: () => defaultPair, updownService: { handlePriceTick: (price) => prices.push(price) },
+      createBtcTickListener({
+        candleCache: { processTick() {} },
+        getDefaultPair: () => defaultPair, onCoinbaseTick: (price) => prices.push(price),
       })('coinbase', status(defaultPair, 3000));
       return prices;
     };
     assert.deepEqual(run('ETH-USDC'), []);
     assert.deepEqual(run('BTC-USDC'), [3000]);
   });
+  it('delivers the same Coinbase tick despite a cache failure and reports the first error', () => {
+    const observed = [];
+    const onStatus = createBtcTickListener({
+      getDefaultPair: () => 'BTC-USDC',
+      candleCache: { processTick: (name, price, timestamp) => { observed.push([price, timestamp]); throw Error('cache'); } },
+      onCoinbaseTick: (price, timestamp) => { observed.push([price, timestamp]); throw Error('predictor'); },
+    });
+    assert.throws(() => onStatus('coinbase', status('BTC-USDC', 61000)), /cache/);
+    assert.equal(observed.length, 2);
+    assert.deepEqual(observed[0], observed[1]);
+  });
+
 });

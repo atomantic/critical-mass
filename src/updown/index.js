@@ -1,0 +1,130 @@
+// @ts-check
+const path = require('node:path');
+const { createContextLogger } = require('../logger');
+const { getUpDownConfig, setUpDownPriceSource, getDefaultPair } = require('../config-utils');
+const { isMaintenanceActive } = require('../restore-maintenance');
+const { createBtcTickListener } = require('../btc-tick-filter');
+const { createTradeLog } = require('./trade-log');
+const { createVisionClient } = require('./vision-client');
+const { createScorecardJournalReader } = require('./scorecard-journal-reader');
+const { summarizeUpDown } = require('./health');
+const { updownLifecycle, upDipLifecycle } = require('./gateway-lifecycle');
+const registerRoutes = require('../routes/updown-routes');
+const { createUpDownService } = require('./updown-service');
+const { createPriceSources } = require('./price-source');
+const { createCryptocomCandles } = require('./cryptocom-candles');
+const { createUpDipPaper } = require('./up-dip-paper');
+const { createUpDipHeld } = require('./up-dip-held');
+const { createUpDipCandles } = require('./up-dip-candles');
+const { createAppQuotes } = require('./app-quotes');
+const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./up-dip-trend-filter');
+
+const registerFeatureRoutes = (app, deps) => registerRoutes(app, {
+  ...deps,
+  tradeLog: createTradeLog({ path: path.join(deps.DATA_DIR, 'updown-trades.json'), writeJSON: deps.writeJSON }),
+  visionClient: createVisionClient({ providers: deps.providers }),
+  readScorecardAnalysis: createScorecardJournalReader(),
+});
+
+const createFeature = (ctx, built) => {
+  const { io, candleCache, exchangeIPCMap, readJSON, writeJSON, DATA_DIR, providers, track, log } = ctx;
+  const btcFeedService = built.get('btc-feed').service;
+  // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
+  // BTC_USD trade volume; the other venue is the chart overlay, never a fallback.
+  const cryptocomCandles = createCryptocomCandles({
+    subscribeIndex: btcFeedService.subscribeIndex,
+    subscribeTrades: btcFeedService.subscribeTrades,
+    getTradeCoverage: btcFeedService.getTradeCoverage,
+    DATA_DIR,
+    logger: createContextLogger({ module: 'cryptocom-candles' }),
+  });
+  const updownService = createUpDownService(io, {
+    exchangeIPCMap, readJSON, writeJSON, DATA_DIR,
+    priceSources: createPriceSources({ candleCache, cryptocomCandles }),
+    // An unreadable setting throws its reason, so UpDown can log and report why it holds.
+    getPriceSource: () => {
+      const { priceSource, error } = getUpDownConfig();
+      if (error) throw new Error(error);
+      return priceSource;
+    },
+    setPriceSource: setUpDownPriceSource,
+    isMaintenanceActive,
+  });
+  btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
+
+  // Paper-only Up dip recommendations (no order paths): Crypto.com index candles, the app's
+  // spread and listed contracts, with Coinbase as a second witness for bound touches.
+  const upDipLogger = createContextLogger({ module: 'up-dip' });
+  const upDipCandles = createUpDipCandles({ subscribeIndex: btcFeedService.subscribeIndex, getCoinbaseMinute: btcFeedService.getCoinbaseMinute, DATA_DIR, logger: upDipLogger });
+  const appQuotes = createAppQuotes({
+    statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
+    readJSON,
+    writeJSON,
+    getLatest: btcFeedService.getLatest,
+    logger: upDipLogger,
+  });
+  const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
+  const getCoinbaseCandles = (tf) => (candleCache.isSeeded('coinbase') ? candleCache.getCandles('coinbase', tf) : []);
+  const upDipArchiveDir = path.join(DATA_DIR, 'updown', 'archive');
+  // The operator's own contract, entered by hand: exit advice only, no order paths.
+  const upDipHeld = createUpDipHeld({
+    getCandles: upDipCandles.getCandles,
+    getCoinbaseCandles,
+    getHalfSpread: getUpDipHalfSpread,
+    statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
+    readJSON,
+    writeJSON,
+    onChange: () => io.to('updown').emit('updown:up-dip', {}),
+  });
+  const upDipPaper = createUpDipPaper({
+    getCandles: upDipCandles.getCandles,
+    getHalfSpread: getUpDipHalfSpread,
+    pick: appQuotes.pick,
+    archiveDir: upDipArchiveDir,
+    statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper.json'),
+    backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'up-dip-report.json'),
+    writeJSON,
+    logger: createContextLogger({ module: 'up-dip-paper' }),
+    onChange: () => {
+      upDipHeld.observe();
+      io.to('updown').emit('updown:up-dip', {});
+    },
+  });
+  // SHADOW paper book: same rule plus the daily-trend stand-aside filter (chosen after
+  // seeing held-out results, so it is under live test). Separate state file; the base
+  // book above is untouched. UPDOWN_SHADOW_MAX_BELOW_SMA_PCT overrides the 4% default
+  // (0 = stand aside whenever below the average; unset or blank keeps the default).
+  const shadowMaxBelowRaw = process.env.UPDOWN_SHADOW_MAX_BELOW_SMA_PCT?.trim();
+  const shadowMaxBelowPct = shadowMaxBelowRaw ? Number(shadowMaxBelowRaw) : NaN;
+  const upDipShadow = createUpDipPaper({
+    getCandles: upDipCandles.getCandles,
+    getHalfSpread: getUpDipHalfSpread,
+    pick: appQuotes.pick,
+    archiveDir: upDipArchiveDir,
+    statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-shadow.json'),
+    writeJSON,
+    logger: createContextLogger({ module: 'up-dip-shadow' }),
+    label: 'up-dip shadow',
+    entryFilter: createDailyTrendEntryFilter({
+      ...DAILY_TREND_PARAMS,
+      ...(Number.isFinite(shadowMaxBelowPct) && shadowMaxBelowPct >= 0 ? { maxBelowSmaPct: shadowMaxBelowPct } : {}),
+    }),
+    onChange: () => io.to('updown').emit('updown:up-dip', {}),
+  });
+
+  ctx.onIpcEvent(createBtcTickListener({
+    getDefaultPair, candleCache,
+    onCoinbaseTick: (price, timestamp) => updownService.handlePriceTick(price, timestamp, 'coinbase'),
+  }));
+  return {
+    name: 'updown', room: 'updown',
+    routes: (app) => registerFeatureRoutes(app, {
+      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, upDipCandles, writeJSON,
+    }),
+    ...updownLifecycle(updownService, { isMaintenanceActive, track, log }),
+    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipCandles, cryptocomCandles }, isMaintenanceActive)],
+    health: () => summarizeUpDown(updownService.getStatus()),
+  };
+};
+
+module.exports = { createFeature, registerFeatureRoutes };

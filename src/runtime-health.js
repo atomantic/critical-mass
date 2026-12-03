@@ -103,27 +103,6 @@ const summarizeExchange = (fundResults) => {
   return null;
 };
 
-/** Pause reasons that hold UpDown until the operator resolves the price source. */
-const UPDOWN_SOURCE_HOLDS = new Set(['source-mismatch', 'setting-unreadable']);
-
-/**
- * Evaluate UpDown (in-process) health. A price source hold is degraded, with its reason.
- */
-const summarizeUpDown = (s) => {
-  const running = !!s?.running;
-  const priceFresh = s?.priceFresh !== false;
-  const hold = running && UPDOWN_SOURCE_HOLDS.has(s?.pauseReason) ? s.pauseReason : null;
-  return {
-    status: !running ? 'stopped' : (priceFresh && !hold ? 'ok' : 'degraded'),
-    reason: hold,
-    running,
-    priceFresh: running ? priceFresh : null,
-    priceAgeMs: s?.priceAgeMs ?? null,
-    lastPrice: s?.lastPrice || null,
-    latestSignal: s?.latestSignal?.type || null,
-  };
-};
-
 /**
  * Build the full health payload.
  *
@@ -131,12 +110,11 @@ const summarizeUpDown = (s) => {
  * @param {Record<string, {isConnected: () => boolean, request: Function}>} deps.exchangeIPCMap
  * @param {() => Array<{exchange: string, pair: string}>} deps.getConfiguredFunds
  * @param {() => Array<{exchange: string, pair: string}>} deps.getEnabledFunds
- * @param {() => *} deps.getUpDownStatus
  * @param {() => Record<string, import('./gateway-features').FeatureHealth>} deps.getFeatureHealth
  * @param {number} [deps.timeoutMs]
  */
 const buildRuntimeHealth = async ({
-  exchangeIPCMap, getConfiguredFunds, getEnabledFunds, getUpDownStatus, getFeatureHealth,
+  exchangeIPCMap, getConfiguredFunds, getEnabledFunds, getFeatureHealth,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 }) => {
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
@@ -208,8 +186,7 @@ const buildRuntimeHealth = async ({
   const failedSweep = exchangeSweeps.find((result) => result.status === 'rejected');
   if (failedSweep) throw failedSweep.reason;
 
-  const featureHealth = { updown: summarizeUpDown(getUpDownStatus()), ...getFeatureHealth() };
-  for (const [name, report] of Object.entries(featureHealth)) {
+  for (const [name, report] of Object.entries(getFeatureHealth())) {
     engines[name] = report;
     if (report.status === 'degraded') failures.push(name);
     relevant.push(report.status);

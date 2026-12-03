@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 
 const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../src/updown');
 const { readBodyWithLimit } = registerUpdownRoutes;
 
 /** Fake IncomingMessage-like async-iterable request. */
@@ -78,7 +79,7 @@ const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
 describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
   it('returns 413 for a declared Content-Length above MAX_SCREENSHOT_BYTES', async () => {
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {},
       candleCache: { getAllCandles: () => [] },
       DATA_DIR: '/tmp/updown-screenshot-test',
@@ -97,7 +98,7 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
 
   it('passes a small valid PNG to the provider', async () => {
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {},
       DATA_DIR: '/synthetic-unused',
       providers: {

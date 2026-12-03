@@ -53,16 +53,16 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
     notifier: { start: recorder('notifier.start') },
     exchangeIPCMap: { coinbase: { connect: recorder('ipc.connect:coinbase') }, gemini: { connect: recorder('ipc.connect:gemini') } },
     candleCache: { seedAll: recorder('candleCache.seedAll') },
-    updownService: { start: () => { started.push('updown.start'); return Promise.resolve(); } },
     features: gatewayFeatures({
+      updownService: { start: () => { started.push('updown.start'); return Promise.resolve(); } },
       Sentinel: { start: recorder('sentinel.start') },
       Arbitrage: { start: recorder('arbitrage.start') },
+      btcFeedService: { start: recorder('btcFeed.start') },
+      upDipCandles: { start: recorder('upDipCandles.start') },
+      cryptocomCandles: { start: recorder('cryptocomCandles.start') },
+      upDipPaper: { start: recorder('upDipPaper.start') },
+      upDipShadow: { start: recorder('upDipShadow.start') },
     }),
-    btcFeedService: { start: recorder('btcFeed.start') },
-    upDipCandles: { start: recorder('upDipCandles.start') },
-    cryptocomCandles: { start: recorder('cryptocomCandles.start') },
-    upDipPaper: { start: recorder('upDipPaper.start') },
-    upDipShadow: { start: recorder('upDipShadow.start') },
     logRotator: { start: recorder('logRotator.start') },
     rescheduleBackupTimer: recorder('rescheduleBackupTimer'),
     getGlobalConfig: () => ({ schedulerInterval: 30000 }),
@@ -74,9 +74,6 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
 
 describe('gateway startup order', () => {
   it('starts no writer, scheduler or engine connection until every listener is bound', async () => {
-    for (const book of ['upDipPaper', 'upDipShadow']) {
-      assert.equal(source.split(`${book}.start();`).length, 2, `${book} must start only in the startup block`);
-    }
     const { bind, started, exits, bindArgs } = runStartBlock();
     assert.equal(bindArgs.length, 1);
     assert.deepEqual(bindArgs[0].hosts, ['127.0.0.1']);
@@ -88,12 +85,12 @@ describe('gateway startup order', () => {
     await settle();
     assert.deepEqual(exits, []);
     assert.equal(started[0], 'notifier.start', 'the notifier subscribes before any producer can emit');
-    for (const name of ['ipc.connect:coinbase', 'ipc.connect:gemini', 'candleCache.seedAll', 'updown.start', 'sentinel.start', 'arbitrage.start', 'btcFeed.start', 'upDipCandles.start', 'cryptocomCandles.start',
-      'upDipPaper.start', 'upDipShadow.start', 'logRotator.start', 'rescheduleBackupTimer', 'interval:30000', 'checkAndRunIntervalTrade']) {
-      assert.ok(started.includes(name), `${name} starts after the bind`);
-    }
-    assert.ok(started.indexOf('upDipCandles.start') < started.indexOf('upDipPaper.start'));
-    assert.ok(started.indexOf('upDipCandles.start') < started.indexOf('upDipShadow.start'));
+    assert.deepEqual(started, [
+      'notifier.start', 'ipc.connect:coinbase', 'ipc.connect:gemini', 'candleCache.seedAll',
+      'updown.start', 'sentinel.start', 'arbitrage.start', 'btcFeed.start',
+      'upDipCandles.start', 'cryptocomCandles.start', 'upDipPaper.start', 'upDipShadow.start',
+      'logRotator.start', 'rescheduleBackupTimer', 'interval:30000', 'checkAndRunIntervalTrade',
+    ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
   });
 

@@ -18,7 +18,6 @@ const {
 } = require('../backup-service');
 const { createContextLogger } = require('../logger');
 const { performRestore } = require('../restore-coordinator');
-const { createGatewayWriters } = require('../gateway-writers');
 const { drainPendingWrites } = require('../pending-writes');
 const { validateConfigUpdate, AGGRESSIVENESS_SCHEMA, BACKUP_CONFIG_SCHEMA, validateNotificationConfigUpdate } = require('../config-validator');
 const { PresetValidationError } = require('../config-settings/aggressiveness');
@@ -38,7 +37,7 @@ const settingsLogger = (route) => createContextLogger({
 
 /**
  * @param {import('express').Express} app
- * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: Function, stageRestore?: Function, applyStaged?: Function} & import('../gateway-writers').GatewayServices} deps
+ * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway-writers').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: Function, stageRestore?: Function, applyStaged?: Function}} deps
  */
 module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;
@@ -49,7 +48,7 @@ module.exports = (app, deps) => {
   const stageArchive = deps.stageRestore || stageRestore;
   const applyArchive = deps.applyStaged || applyStaged;
 
-  const getGatewayWriters = deps.getGatewayWriters ?? (() => createGatewayWriters(deps, { reloadOnResume: true }));
+  const getGatewayWriters = deps.getGatewayWriters ?? (() => []);
 
   // ============ Aggressiveness Presets ============
 

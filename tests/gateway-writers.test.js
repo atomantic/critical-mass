@@ -16,20 +16,18 @@ it('uses the same seven writers for backup and restore with operation-specific r
     isRunning: () => false, stop: record(`${name}:stop`),
     reload: record(`${name}:reload`), start: record(`${name}:start`),
   });
-  const services = {
+  const features = gatewayFeatures({
     updownService: service('updown', false),
-    featureWriters: gatewayFeatures({
-      Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', false),
-    }).writers,
+    Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', false),
     upDipPaper: book('paper'),
     upDipShadow: book('shadow'),
     btcFeedService: {
       pauseHistory: record('history:pause'), resumeHistory: record('history:resume'),
       pauseSeconds: record('seconds:pause'), resumeSeconds: record('seconds:resume'),
     },
-  };
-  const backupWriters = createGatewayWriters(services, { reloadOnResume: false });
-  const restoreWriters = createGatewayWriters(services, { reloadOnResume: true });
+  });
+  const backupWriters = createGatewayWriters(features.writers(), { reloadOnResume: false });
+  const restoreWriters = createGatewayWriters(features.writers(), { reloadOnResume: true });
   const names = [
     'UpDown', 'Sentinel', 'Arbitrage', 'UpDown paper book', 'UpDown shadow book',
     'BTC index history', 'BTC second recorder',

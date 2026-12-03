@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const registerUpdownRoutes = require('../../../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../../../src/updown');
 
 const createFakeApp = () => {
   const handlers = {};
@@ -33,7 +33,7 @@ describe('UpDown trade store failures reach the error middleware (#1329)', () =>
     try {
       fs.writeFileSync(path.join(tmpDir, 'updown-trades.json'), '{"trades": [{"id": 1, "cost": 50, "returnAmount"');
       const app = createFakeApp();
-      registerUpdownRoutes(app, {
+      registerFeatureRoutes(app, {
         updownService: { getTradeContext: () => ({}) },
         candleCache: { getAllCandles: () => [] },
         readJSON: (filepath, def) => {

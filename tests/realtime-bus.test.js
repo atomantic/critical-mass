@@ -333,7 +333,7 @@ describe('realtime bus: delivery', () => {
   it('registers the full lifecycle of a feature added to the gateway array', async (t) => {
     const { app, bus, hosts: [host] } = await startBus(t, { rooms: [] });
     const calls = [];
-    const features = createGatewayFeatures([{
+    const features = createGatewayFeatures([() => ({
       name: 'probe', room: 'probe-events',
       routes: (app) => app.get('/api/probe', (req, res) => res.json({ listening: true })),
       start: () => calls.push('start'), stop: () => calls.push('stop'),
@@ -342,7 +342,7 @@ describe('realtime bus: delivery', () => {
         resume: ({ reload }) => calls.push(['resume', reload]),
       }],
       health: () => ({ status: 'degraded', reason: 'late sample' }),
-    }]);
+    })], {});
     features.register(app, bus);
     features.start();
     assert.deepEqual(await (await fetch(`http://${host}/api/probe`)).json(), { listening: true });
@@ -354,12 +354,12 @@ describe('realtime bus: delivery', () => {
     await roundTrip(client);
     assert.deepEqual(events(client, 'sample'), [{ value: 1 }]);
 
-    const [writer] = createGatewayWriters({ featureWriters: features.writers }, { reloadOnResume: true });
+    const [writer] = createGatewayWriters(features.writers(), { reloadOnResume: true });
     await writer.stop();
     await writer.resume();
     const health = await buildRuntimeHealth({
       exchangeIPCMap: {}, getEnabledFunds: () => [], getConfiguredFunds: () => [],
-      getUpDownStatus: () => ({ running: false }), getFeatureHealth: features.health,
+      getFeatureHealth: features.health,
     });
     assert.deepEqual(health.engines.probe, { status: 'degraded', reason: 'late sample' });
     assert.equal(health.status, 'degraded');

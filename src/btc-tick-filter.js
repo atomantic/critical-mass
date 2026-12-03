@@ -1,4 +1,5 @@
 // @ts-check
+const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
 const { getBaseCurrency } = require('./config-utils');
 
 /**
@@ -18,4 +19,22 @@ const acceptsBtcTick = (exchange, pair, getDefaultPair) => {
   return getBaseCurrency(defaultPair ?? pair) === 'BTC';
 };
 
-module.exports = { acceptsBtcTick };
+// Both consumers see the same accepted price and timestamp. A cache failure
+// must still deliver the tick to the predictor before IPC reports the error.
+const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick }) => (name, msg) => {
+  if (msg.channel !== IPC_CHANNELS.REGIME_STATUS || !acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
+  const market = msg.payload?.status?.market || msg.payload?.market;
+  const price = parseFloat(market?.lastPrice);
+  if (!Number.isFinite(price) || price <= 0) return;
+  const timestamp = Date.now();
+  let cacheFailure;
+  try { candleCache.processTick(name, price, timestamp, parseFloat(market.volume24h) || 0); }
+  catch (err) { cacheFailure = err; }
+  if (name === 'coinbase') {
+    try { onCoinbaseTick(price, timestamp); }
+    catch (err) { throw cacheFailure || err; }
+  }
+  if (cacheFailure) throw cacheFailure;
+};
+
+module.exports = { acceptsBtcTick, createBtcTickListener };
