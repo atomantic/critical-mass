@@ -13,7 +13,9 @@ const monitorLifecycle = (label, service, maintenanceActive = isMaintenanceActiv
   start: () => service.start(),
   stop() {
     // Restore owns a paused writer until its state can safely resume.
-    if (!maintenanceActive() || service.getStatus().running) service.stop();
+    // Gateway shutdown preserves open alerts: the market condition outlives a restart,
+    // and the next poll re-tracks them instead of re-announcing a fake new episode.
+    if (!maintenanceActive() || service.getStatus().running) service.stop({ preserveAlerts: true });
   },
   writers() {
     let wasRunning = false;

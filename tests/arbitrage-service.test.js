@@ -7,6 +7,7 @@ const { createArbitrageService } = require('../src/arbitrage/arbitrage-service')
 const { createArbitrageSettings, ARBITRAGE_CONFIG_SCHEMA, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
 const { tradeEvents } = require('../src/trade-events');
 const { validateConfigUpdate } = require('../src/schema-validate');
+const { monitorLifecycle } = require('../src/monitor-feature');
 const registerArbitrageRoutes = require('../src/routes/arbitrage-routes');
 
 const MARKETS = [
@@ -252,21 +253,69 @@ describe('arbitrage service episodes', () => {
     assert.equal(writes[0].state.alerts[0].closeReason, 'monitor stopped');
   });
 
-  it('closes open episodes when the running monitor stops', async (t) => {
-    capture = captureTradeEvents();
-    const { service, writes, setBooks } = makeService();
+  describe('gateway restart', () => {
+    const restart = async (t, { condition }) => {
+      capture = captureTradeEvents();
+      const first = makeService();
+      t.after(() => first.service.stop());
+      first.service.start();
+      first.setBooks(SLIPPED);
+      await first.service.forcePoll();
+      await first.service.forcePoll();
+      assert.equal(first.service.getStatus().openOpportunities, 1);
+      monitorLifecycle('Arbitrage', first.service, () => false).stop();
+      assert.equal(first.service.getStatus().running, false);
+      const state = first.writes.at(-1).state;
+      assert.equal(state.alerts[0].status, 'open');
+
+      const second = makeService({ savedState: state });
+      t.after(() => second.service.stop());
+      second.service.start();
+      second.setBooks(condition ? SLIPPED : HEALTHY);
+      await second.service.forcePoll();
+      await second.service.forcePoll();
+      return { id: state.alerts[0].id, second };
+    };
+
+    it('keeps open episodes across a gateway restart without re-announcing', async (t) => {
+      const { id, second } = await restart(t, { condition: true });
+      const alerts = second.writes.at(-1).state.alerts;
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].id, id);
+      assert.equal(alerts[0].status, 'open');
+      assert.deepEqual(capture.events.map(({ type }) => type), ['arbitrage_opportunity']);
+    });
+
+    it('closes the restored episode normally once the condition is gone', async (t) => {
+      const { id, second } = await restart(t, { condition: false });
+      const alerts = second.writes.at(-1).state.alerts;
+      assert.equal(alerts[0].id, id);
+      assert.equal(alerts[0].status, 'closed');
+      assert.notEqual(alerts[0].closeReason, 'monitor stopped');
+      assert.deepEqual(capture.events.map(({ type }) => type), ['arbitrage_opportunity', 'arbitrage_closed']);
+    });
+
+    it('still closes saved open episodes when restarting with the monitor disabled', () => {
+      const { service, writes } = makeService({
+        configOverrides: { enabled: false },
+        savedState: { alerts: [{ venue: 'kraken', status: 'open', type: 'opportunity' }] },
+      });
+      service.start();
+      assert.equal(writes[0].state.alerts[0].closeReason, 'monitor stopped');
+    });
+  });
+
+  it('does not count dismissed open opportunities in the status', async (t) => {
+    const { service, setBooks } = makeService();
     t.after(() => service.stop());
     service.start();
     setBooks(SLIPPED);
     await service.forcePoll();
     await service.forcePoll();
     assert.equal(service.getStatus().openOpportunities, 1);
-
-    service.stop();
-    assert.equal(service.getStatus().running, false);
+    service.dismissAlert(service.getAlerts()[0].id);
     assert.equal(service.getStatus().openOpportunities, 0);
-    assert.equal(writes.at(-1).state.alerts[0].closeReason, 'monitor stopped');
-    assert.deepEqual(capture.events.map(({ type }) => type), ['arbitrage_opportunity']);
+    assert.equal(service.getStatus().openAlerts, 0);
   });
 
   it('rebuilds Gemini market discovery when quote currencies change through the config route', async (t) => {

@@ -441,8 +441,9 @@ const createArbitrageService = (io, deps) => {
           failedBooks: v?.failedBooks?.length ?? 0,
         };
       }),
-      openAlerts: alerts.filter((a) => a.status === 'open').length,
-      openOpportunities: alerts.filter((a) => a.status === 'open' && a.type === 'opportunity').length,
+      // Dismissed alerts are hidden from the dashboard list, so they are not counted.
+      openAlerts: alerts.filter((a) => a.status === 'open' && !a.dismissed).length,
+      openOpportunities: alerts.filter((a) => a.status === 'open' && !a.dismissed && a.type === 'opportunity').length,
     };
   };
 
