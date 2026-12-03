@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
+import { mockApi } from './fixtures/vitestApi'
 
 const require = createRequire(import.meta.url)
 const { REGIME_DEFAULTS } = require('../../src/config-utils')
@@ -12,7 +13,7 @@ const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator'
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const setup = (regime, regimeDefaults) => {
-  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => ({ ok: true, json: async () => options.method ? {} : { presets: {} } })))
+  mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? {} : { presets: {} }))
   return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={regimeDefaults} strategy="regime" />)
 }
 const save = async expected => {
@@ -226,9 +227,13 @@ it('saves Long-Term Bias and Auto Aggressiveness edits from server defaults', as
 
 it.each(['save', 'toggle'])('disables every extracted fund control while a %s is pending', async action => {
   let finish
-  vi.stubGlobal('fetch', vi.fn((url, options = {}) => options.method
-    ? new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({}) }) })
-    : Promise.resolve({ ok: true, json: async () => ({ presets: {} }) })))
+  mockApi([
+    'GET /api/presets/aggressiveness',
+    'PATCH /api/coinbase/config',
+    'PUT /api/coinbase/config',
+  ], (url, options = {}) => options.method
+    ? new Promise(resolve => { finish = () => resolve(Response.json({})) })
+    : Promise.resolve(Response.json({ presets: {} })))
   render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } }} strategy="regime" />)
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
   fireEvent.click(action === 'save' ? screen.getByRole('button', { name: /Save Configuration/ }) : screen.getByRole('switch', { name: 'Dry Run' }))

@@ -3,27 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
+import { mockApi } from './fixtures/vitestApi'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const handlers = new Map()
-const emit = (event, data) => {
-  for (const handler of handlers.get(event) || []) handler(data)
-}
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+const emit = (event, data) => socket.emit(event, data)
 const pushStatus = (value, exchange = 'coinbase', pair = 'BTC-USDC') =>
   emit('regime:status', { exchange, pair, status: value })
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({
-    on: (event, handler) => {
-      if (!handlers.has(event)) handlers.set(event, new Set())
-      handlers.get(event).add(handler)
-    },
-    off: (event, handler) => {
-      handlers.get(event)?.delete(handler)
-      if (!handlers.get(event)?.size) handlers.delete(event)
-    },
-    subscribe: () => {},
-    unsubscribe: () => {},
-  }),
-}))
 vi.mock('../src/lib/router', () => ({
   Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
 }))
@@ -51,8 +39,15 @@ function status(totalCostBasis, realizedPnL) {
   }
 }
 
+let replyToApi
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn())
+  replyToApi = vi.fn()
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/exchanges',
+    'GET /api/gemini/regime/status?pair=ETH-USDC',
+  ], replyToApi)
 })
 afterEach(() => {
   cleanup()
@@ -67,14 +62,11 @@ it('refreshes only the affected fund on pushed close and reopen, without waiting
   const affected = { name: 'coinbase', pair: 'BTC-USDC' }
   const sibling = { name: 'coinbase', pair: 'ETH-USDC' }
   const funds = [affected, sibling]
-  fetch.mockImplementation(async url => ({
-    ok: true,
-    json: async () => ({
+  replyToApi.mockImplementation(async url => Response.json({
       status: url.endsWith('BTC-USDC')
         ? { ...status(100, 7), isRunning: lifecycle === 'draining', lifecycle: { lifecycle } }
         : status(900, 90),
-    }),
-  }))
+    }))
   render(<Overview funds={funds} fundsLoaded />)
   await screen.findByText('Draining')
   await screen.findByText('Running')
@@ -105,10 +97,7 @@ it('refreshes only the affected fund on pushed close and reopen, without waiting
 
 it('loads statuses for added funds, removes departed funds, and ignores changes in list order', async () => {
   const [coinbase, gemini] = exchangeList
-  fetch.mockImplementation(async url => ({
-    ok: true,
-    json: async () => ({ status: status(url.includes('/coinbase/') ? 100 : 900, 0) }),
-  }))
+  replyToApi.mockImplementation(async url => Response.json({ status: status(url.includes('/coinbase/') ? 100 : 900, 0) }))
   const { rerender } = render(<Overview funds={[coinbase]} fundsLoaded />)
   const capital = screen.getByText('Capital').parentElement
   await within(capital).findByText('$100.00')
@@ -136,10 +125,10 @@ describe('Overview realtime engine availability', () => {
   const pushEngineDown = () => emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, engineDown: true,
   })
-  const statusResponse = (value) => ({ ok: true, json: async () => ({ status: value }) })
+  const statusResponse = (value) => Response.json({ status: value })
 
   it.each(['Running', 'Stopped', 'Draining'])('marks a %s fund unreachable immediately and preserves its last figures', async (badge) => {
-    fetch.mockImplementation(async url => url.endsWith('BTC-USDC')
+    replyToApi.mockImplementation(async url => url.endsWith('BTC-USDC')
       ? statusResponse({ ...status(100, 7), isRunning: badge !== 'Stopped',
         lifecycle: { lifecycle: badge === 'Draining' ? 'draining' : 'active' } })
       : statusResponse({ ...status(900, 90), isRunning: false }))
@@ -163,7 +152,7 @@ describe('Overview realtime engine availability', () => {
   it('keeps the engine unreachable when its initial HTTP snapshot arrives after the push', async () => {
     let resolveStatus
     const initialStatus = new Promise(resolve => { resolveStatus = resolve })
-    fetch.mockReturnValue(initialStatus)
+    replyToApi.mockReturnValue(initialStatus)
     const selectedFunds = [funds[0]]
     render(<Overview funds={selectedFunds} fundsLoaded />)
 
@@ -183,16 +172,16 @@ describe('Overview realtime engine availability', () => {
 
   it('skips a duplicate initial read and recovers a missed close and a failed probe on reconnect', async () => {
     vi.useFakeTimers()
-    const reconnect = () => emit('connect')
-    fetch.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false }))
-      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+    const reconnect = () => socket.reconnect()
+    replyToApi.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false }))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
     const view = render(<Overview funds={funds} fundsLoaded />)
     await act(async () => reconnect())
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(screen.getByText('Stopped')).toBeTruthy()
     expect(screen.getByText('Status unavailable')).toBeTruthy()
 
-    fetch.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false,
+    replyToApi.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false,
       lifecycle: { lifecycle: 'closed' } }))
       .mockResolvedValueOnce(statusResponse({ ...status(900, 90), isRunning: false }))
     await act(async () => reconnect())
@@ -201,7 +190,7 @@ describe('Overview realtime engine availability', () => {
     expect(screen.queryByText('Status unavailable')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(4)
     view.unmount()
-    expect(handlers.has('connect')).toBe(false)
+    expect(getRealtimeClient().listeners('connect')).toHaveLength(0)
   })
 
   it('rechecks a missed reopen once per visibility burst and cancels pending refreshes on unmount', async () => {
@@ -210,7 +199,7 @@ describe('Overview realtime engine availability', () => {
     const dispatchVisibilityChange = () => document.dispatchEvent(new Event('visibilitychange'))
     const advance = async () => act(async () => vi.advanceTimersByTimeAsync(1000))
     const selectedFunds = [funds[0]]
-    fetch.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false,
+    replyToApi.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false,
       lifecycle: { lifecycle: 'closed' } }))
       .mockResolvedValue(statusResponse({ ...status(100, 7), isRunning: false }))
     const view = render(<Overview funds={selectedFunds} fundsLoaded />)
@@ -248,8 +237,8 @@ it('weights total-return APY by deposits and separates the realized run rate fro
     elapsedDays: 30, estimatedDailyUsdc: 2 })
   const small = status(1000, 0)
   Object.assign(small.apy, { depositedCapital: 1000, estimatedApy: 82, elapsedDays: 30, isApyClamped: true })
-  fetch.mockImplementation(async url => ({ ok: true, json: async () => url === '/api/exchanges'
-    ? { exchanges: exchangeList } : { status: url.includes('/coinbase/') ? large : small } }))
+  replyToApi.mockImplementation(async url => Response.json(url === '/api/exchanges'
+    ? { exchanges: exchangeList } : { status: url.includes('/coinbase/') ? large : small }))
   render(<Overview />)
   await screen.findByText('-18.0%')
   expect(screen.getByText('82.0% (capped)')).toBeTruthy()
@@ -260,8 +249,8 @@ it('weights total-return APY by deposits and separates the realized run rate fro
 it('shows each fund card\'s celestial system in 3D', async () => {
   const withBodies = status(100, 0)
   withBodies.celestial = { bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }, { id: 'b', tier: 'planet', costBasis: 40 }] }
-  fetch.mockImplementation(async url => ({ ok: true, json: async () => url === '/api/exchanges'
-    ? { exchanges: [exchangeList[0]] } : { status: withBodies } }))
+  replyToApi.mockImplementation(async url => Response.json(url === '/api/exchanges'
+    ? { exchanges: [exchangeList[0]] } : { status: withBodies }))
   render(<Overview />)
   const visualization = await screen.findByTestId('celestial-visualization')
   expect(visualization.dataset.bodies).toBe('2')
@@ -270,8 +259,8 @@ it('shows each fund card\'s celestial system in 3D', async () => {
 
 describe('Overview read failures', () => {
   it('shows an exchange error instead of the empty state and retries successfully', async () => {
-    fetch.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ exchanges: [] }) })
+    replyToApi.mockResolvedValueOnce(Response.json({}, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ exchanges: [] }))
 
     render(<Overview />)
     const alert = await screen.findByRole('alert')
@@ -284,13 +273,13 @@ describe('Overview read failures', () => {
   })
 
   it('marks a failed fund unavailable, excludes it from totals, and retries the status read', async () => {
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
       if (url.includes('/gemini/')) return fetch.geminiFails
-        ? { ok: false, status: 504, json: async () => ({}) }
-        : { ok: true, json: async () => ({ status: status(900, 90) }) }
-      return { ok: true, json: async () => ({}) }
+        ? Response.json({}, { status: 504 })
+        : Response.json({ status: status(900, 90) })
+      return Response.json({})
     })
     fetch.geminiFails = true
 
@@ -315,13 +304,11 @@ describe('Overview read failures', () => {
 describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () => {
   it('survives a delayed pre-stop HTTP reply when a stopped socket event arrives during initial load', async () => {
     let resolveCoinbaseHttp
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] })
       if (url.includes('/coinbase/')) {
         return new Promise((resolve) => {
-          resolveCoinbaseHttp = () => resolve({
-            ok: true,
-            json: async () => ({
+          resolveCoinbaseHttp = () => resolve(Response.json({
               status: {
                 isRunning: true,
                 position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
@@ -329,11 +316,10 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
                 apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
                 health: { mode: 'ACTIVE' },
               },
-            }),
-          })
+            }))
         })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -358,28 +344,26 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
 
   it('allows a newer HTTP status to replace an earlier socket snapshot', async () => {
     const funds = [exchangeList[0]]
-    fetch.mockResolvedValue({ ok: true, json: async () => ({ status: status(100, 7) }) })
+    replyToApi.mockResolvedValue(Response.json({ status: status(100, 7) }))
     render(<Overview funds={funds} fundsLoaded />)
     await screen.findByText('Running')
     act(() => pushStatus(status(101, 7)))
     expect(screen.getByText('$101.00 cost')).toBeTruthy()
 
-    fetch.mockResolvedValue({ ok: true, json: async () => ({ status: { ...status(102, 7), isRunning: false } }) })
+    replyToApi.mockResolvedValue(Response.json({ status: { ...status(102, 7), isRunning: false } }))
     await act(async () => {
-      emit('connect')
-      emit('connect')
+      socket.reconnect()
+      socket.reconnect()
     })
     expect(await screen.findByText('Stopped')).toBeTruthy()
     expect(screen.getByText('$102.00 cost')).toBeTruthy()
   })
 
   it('replaces running-only fields when transitioning to stopped', async () => {
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] })
       if (url.includes('/coinbase/')) {
-        return {
-          ok: true,
-          json: async () => ({
+        return Response.json({
             status: {
               isRunning: true,
               risk: { isDrawdownPaused: true },
@@ -389,10 +373,9 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
               apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
               health: { mode: 'ACTIVE' },
             },
-          }),
-        }
+          })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -414,22 +397,22 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
   it('prevents overlapping retries and fund removal from resurrecting old fund maps', async () => {
     let exchangeCallCount = 0
 
-    fetch.mockImplementation(async (url) => {
+    replyToApi.mockImplementation(async (url) => {
       if (url === '/api/exchanges') {
         exchangeCallCount++
         if (exchangeCallCount === 1) {
-          return { ok: true, json: async () => ({ exchanges: exchangeList }) }
+          return Response.json({ exchanges: exchangeList })
         }
         // Second load has gemini removed
-        return { ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) }
+        return Response.json({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] })
       }
       if (url.includes('/coinbase/')) {
-        return { ok: true, json: async () => ({ status: status(100, 7) }) }
+        return Response.json({ status: status(100, 7) })
       }
       if (url.includes('/gemini/')) {
-        return { ok: false, status: 504, json: async () => ({}) }
+        return Response.json({}, { status: 504 })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -449,20 +432,18 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     let resolveFirstLoad
     let exchangeCallCount = 0
 
-    fetch.mockImplementation(async (url) => {
+    replyToApi.mockImplementation(async (url) => {
       if (url === '/api/exchanges') {
         exchangeCallCount++
         if (exchangeCallCount === 1) {
           return new Promise(resolve => {
-            resolveFirstLoad = () => resolve({ ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) })
+            resolveFirstLoad = () => resolve(Response.json({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }))
           })
         }
-        return { ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) }
+        return Response.json({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] })
       }
       if (url.includes('/coinbase/')) {
-        return {
-          ok: true,
-          json: async () => ({
+        return Response.json({
             status: {
               isRunning: true,
               health: { mode: 'ACTIVE' },
@@ -470,10 +451,9 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
               market: { lastPrice: 10 },
               apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
             },
-          }),
-        }
+          })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     const { unmount } = render(<Overview />)
@@ -490,11 +470,11 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
 describe('Overview status freshness and silent engine expiration', () => {
   it('expires silent running fund within STATUS_STALE_MS and probes status', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
-      if (url.includes('/gemini/')) return { ok: true, json: async () => ({ status: status(900, 90) }) }
-      return { ok: true, json: async () => ({}) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
+      if (url.includes('/gemini/')) return Response.json({ status: status(900, 90) })
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -518,16 +498,14 @@ describe('Overview status freshness and silent engine expiration', () => {
   it('handles offline success: removes running indication and shows Stopped without error', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let geminiCalls = 0
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
       if (url.includes('/gemini/')) {
         geminiCalls++
         if (geminiCalls > 1) {
           // Probe returns stopped status
-          return {
-            ok: true,
-            json: async () => ({
+          return Response.json({
               status: {
                 isRunning: false,
                 position: { totalAsset: 1, totalCostBasis: 900, realizedPnL: 90 },
@@ -535,12 +513,11 @@ describe('Overview status freshness and silent engine expiration', () => {
                 apy: { deployedInPosition: 900, estimatedApy: 0, availableCapital: 0 },
                 health: { mode: 'STOPPED' },
               },
-            }),
-          }
+            })
         }
-        return { ok: true, json: async () => ({ status: status(900, 90) }) }
+        return Response.json({ status: status(900, 90) })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -556,17 +533,17 @@ describe('Overview status freshness and silent engine expiration', () => {
   it('handles probe failure: retains last financial values with stale label, excludes from totals, and retries inline', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let geminiCalls = 0
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
       if (url.includes('/gemini/')) {
         geminiCalls++
         if (geminiCalls > 1 && fetch.geminiFails) {
-          return { ok: false, status: 504, json: async () => ({ error: 'Gateway timeout' }) }
+          return Response.json({ error: 'Gateway timeout' }, { status: 504 })
         }
-        return { ok: true, json: async () => ({ status: status(900, 90) }) }
+        return Response.json({ status: status(900, 90) })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
     fetch.geminiFails = true
 
@@ -600,16 +577,16 @@ describe('Overview status freshness and silent engine expiration', () => {
   it('two funds age independently; one active fund does not refresh another silent fund', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let geminiProbeCalled = false
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
       if (url.includes('/gemini/')) {
         if (geminiProbeCalled) {
-          return { ok: false, status: 503, json: async () => ({}) }
+          return Response.json({}, { status: 503 })
         }
-        return { ok: true, json: async () => ({ status: status(900, 90) }) }
+        return Response.json({ status: status(900, 90) })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
 
     render(<Overview />)
@@ -634,14 +611,14 @@ describe('Overview status freshness and silent engine expiration', () => {
   it('does not treat another fund update as fresh evidence for a cached silent fund', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let geminiReads = 0
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: exchangeList }) }
-      if (url.includes('/coinbase/')) return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/exchanges') return Response.json({ exchanges: exchangeList })
+      if (url.includes('/coinbase/')) return Response.json({ status: status(100, 7) })
       if (url.includes('/gemini/')) {
-        if (++geminiReads > 1) return { ok: false, status: 503, json: async () => ({}) }
-        return { ok: true, json: async () => ({ status: status(900, 90) }) }
+        if (++geminiReads > 1) return Response.json({}, { status: 503 })
+        return Response.json({ status: status(900, 90) })
       }
-      return { ok: true, json: async () => ({}) }
+      return Response.json({})
     })
     render(<Overview />)
     await screen.findByText('$1,000.00')
@@ -662,11 +639,11 @@ describe('Overview status freshness and silent engine expiration', () => {
 
 it('renders and totals the ready fund while another status read is pending', async () => {
   let resolveSlow
-  fetch.mockImplementation(async url => {
+  replyToApi.mockImplementation(async url => {
     if (url.includes('/gemini/')) {
       return new Promise(resolve => { resolveSlow = resolve })
     }
-    return { ok: true, json: async () => ({ status: status(100, 7) }) }
+    return Response.json({ status: status(100, 7) })
   })
 
   render(<Overview funds={exchangeList} fundsLoaded refreshFunds={vi.fn()} />)
@@ -676,7 +653,7 @@ it('renders and totals the ready fund while another status read is pending', asy
   expect(within(screen.getByText('Capital').parentElement).getByText('$100.00')).toBeTruthy()
   expect(fetch.mock.calls.some(([url]) => url === '/api/exchanges')).toBe(false)
 
-  await act(async () => resolveSlow({ ok: true, json: async () => ({ status: status(900, 90) }) }))
+  await act(async () => resolveSlow(Response.json({ status: status(900, 90) })))
   expect(screen.queryByText('Loading status…')).toBeNull()
   expect(within(screen.getByText('Capital').parentElement).getByText('$1,000.00')).toBeTruthy()
 })

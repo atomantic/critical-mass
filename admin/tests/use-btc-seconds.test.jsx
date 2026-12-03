@@ -1,21 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import useBtcSeconds from '../src/hooks/useBtcSeconds'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  const rooms = []
-  return {
-    rooms,
-    on: (event, handler) => { if (!handlers.has(event)) handlers.set(event, new Set()); handlers.get(event).add(handler) },
-    off: (event, handler) => handlers.get(event)?.delete(handler),
-    subscribe: (room) => rooms.push(room),
-    unsubscribe: (room) => rooms.splice(rooms.indexOf(room), 1),
-    fire: (event, payload) => [...(handlers.get(event) || [])].forEach(handler => handler(payload)),
-    count: (event) => handlers.get(event)?.size ?? 0,
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+const listenerCount = event => getRealtimeClient().listeners(event).length
 
 const api = vi.hoisted(() => ({ calls: [] }))
 vi.mock('../src/utils/apiClient', () => ({
@@ -29,7 +20,7 @@ const T0 = 1_800_000_000_000
 const bar = (sec, close) => ({ t: T0 + sec * 1000, open: close, high: close, low: close, close, buyVolume: 1, sellVolume: 0, trades: 1 })
 const status = (over = {}) => ({ running: true, now: T0, coinbase: { connected: true, lastEventAt: T0 - 400 }, index: { connected: true, lastEventAt: T0 - 900 }, ...over })
 const reply = (i, data) => act(async () => { api.calls[i].resolve({ ok: true, data: { success: true, bars: [], index: [], status: status(), ...data } }) })
-const push = (data) => act(async () => { socket.fire('btc-feed:update', { bars: [], index: [], status: status(), ...data }) })
+const push = (data) => act(async () => { socket.emit('btc-feed:update', { bars: [], index: [], status: status(), ...data }) })
 
 beforeEach(() => {
   api.calls.length = 0
@@ -126,7 +117,7 @@ it('retries a failed read and stops retrying after unmount', async () => {
 it('re-reads after a realtime reconnect', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))
   await reply(0, { bars: [bar(-10, 100)] })
-  await act(async () => { socket.fire('connect') })
+  await act(async () => { socket.reconnect() })
   expect(api.calls).toHaveLength(2)
   await reply(1, { bars: [bar(-10, 100), bar(-5, 103)] })
   expect(result.current.bars.map(b => b.close)).toEqual([100, 103])
@@ -136,7 +127,7 @@ it('lets a reconnect read replace earlier values while keeping updates that over
   const { result } = renderHook(() => useBtcSeconds(300))
   await reply(0)
   await push({ bars: [bar(-1, 101)], index: [{ t: T0 - 1000, value: 99 }] })
-  await act(async () => { socket.fire('connect') })
+  await act(async () => { socket.reconnect() })
   await push({ bars: [bar(0, 111)], index: [{ t: T0, value: 109 }] })
   await reply(1, {
     bars: [bar(-1, 104), bar(0, 107)],
@@ -165,11 +156,11 @@ it('drops bars that have left the range', async () => {
 it('reports a failed read and keeps existing bars', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))
   await reply(0, { bars: [bar(0, 5)] })
-  await act(async () => { socket.fire('connect') })
+  await act(async () => { socket.reconnect() })
   await act(async () => { api.calls[1].resolve({ ok: false, data: null, error: 'gateway down' }) })
   expect(result.current.error).toBe('gateway down')
   expect(result.current.bars).toHaveLength(1)
-  await act(async () => { socket.fire('connect') })
+  await act(async () => { socket.reconnect() })
   await reply(2, { bars: [bar(0, 5)] })
   expect(result.current.error).toBe(null)
 })
@@ -177,7 +168,7 @@ it('reports a failed read and keeps existing bars', async () => {
 it('keeps updates buffered by a read that a failed reconnect read overtook', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))
   await push({ bars: [bar(0, 200)] })
-  await act(async () => { socket.fire('connect') })
+  await act(async () => { socket.reconnect() })
   await act(async () => { api.calls[1].resolve({ ok: false, data: null, error: 'gateway down' }) })
   expect(result.current.bars.map(b => b.close)).toEqual([200])
 })
@@ -185,16 +176,16 @@ it('keeps updates buffered by a read that a failed reconnect read overtook', asy
 it('ignores a malformed update', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))
   await reply(0, { bars: [bar(0, 5)] })
-  await act(async () => { socket.fire('btc-feed:update', undefined); socket.fire('btc-feed:update', {}) })
+  await act(async () => { socket.emit('btc-feed:update', undefined); socket.emit('btc-feed:update', {}) })
   expect(result.current.bars).toHaveLength(1)
 })
 
 it('releases the room and every listener on unmount', async () => {
   const { unmount } = renderHook(() => useBtcSeconds(300))
-  expect(socket.rooms).toEqual(['btc-feed'])
+  expect(socket.rooms).toEqual(new Set(['btc-feed']))
   unmount()
-  expect(socket.rooms).toEqual([])
-  expect(socket.count('btc-feed:update') + socket.count('connect')).toBe(0)
+  expect(socket.rooms.size).toBe(0)
+  expect(listenerCount('btc-feed:update') + listenerCount('connect')).toBe(0)
 })
 
 it('pauses clock-only updates while hidden and reconciles the age on return', async () => {

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import AIProviders from '../src/components/ai/Providers'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -10,15 +11,19 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 // jsdom does not implement opening native modal dialogs.
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
-const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+const reply = (status, body) => jsonReply(body, status)
 const providers = { providers: [{ id: 'p1', name: 'Example API', type: 'api', enabled: true, endpoint: 'https://api.example.com' }], activeProvider: 'p1' }
 
-const stubProviders = (write) => vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+const stubProviders = (write) => mockApi([
+  'GET /api/providers',
+  'GET /api/runs?limit=20',
+  'PUT /api/providers/p1',
+], async (url, init = {}) => {
   if (init.method && init.method !== 'GET') return write(url, init)
   if (url === '/api/providers') return reply(200, providers)
   if (url === '/api/runs?limit=20') return reply(200, { runs: [] })
   return reply(200, {})
-}))
+})
 
 it('joins validation errors when a provider write is rejected', async () => {
   stubProviders(() => reply(400, { errors: ['endpoint is required', 'timeout must be positive'] }))
@@ -35,7 +40,7 @@ it('says a provider write may have been applied when the reply never arrived', a
 })
 
 it('accepts a provider write that answers without a body', async () => {
-  stubProviders(() => ({ ok: true, status: 204, json: async () => { throw new SyntaxError('Unexpected end of JSON input') } }))
+  stubProviders(() => new Response(null, { status: 204 }))
   render(<AIProviders />)
   fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/providers/p1', expect.objectContaining({ method: 'PUT' })))
@@ -43,12 +48,16 @@ it('accepts a provider write that answers without a body', async () => {
 })
 
 it('reads a finished run that recorded success:false as done, not unavailable', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+  mockApi([
+    'GET /api/providers',
+    'GET /api/runs/r1',
+    'GET /api/runs?limit=20',
+  ], async (url, init = {}) => {
     if (url === '/api/providers') return reply(200, providers)
     if (url === '/api/runs?limit=20') return reply(200, { runs: [{ id: 'r1', providerId: 'p1', prompt: 'x', startTime: '2026-10-10T00:00:00.000Z' }] })
     if (url === '/api/runs/r1') return reply(200, { id: 'r1', success: false, endTime: '2026-10-10T00:01:00.000Z' })
     return reply(200, {})
-  }))
+  })
   render(<AIProviders />)
   await screen.findByText('Example API')
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/runs/r1', expect.anything()))
@@ -61,7 +70,13 @@ it('deletes individual finished runs and confirms clearing history while leaving
   const older = { ...finished, id: 'older', prompt: 'Another saved prompt' }
   const active = { id: 'live', prompt: 'Live prompt', startTime: now, isActive: true }
   let runs = [finished, older, active]
-  vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+  mockApi([
+    'DELETE /api/runs/finished',
+    'DELETE /api/runs?filter=all',
+    'GET /api/providers',
+    'GET /api/runs/live',
+    'GET /api/runs?limit=20',
+  ], async (url, init = {}) => {
     if (url === '/api/providers') return reply(200, providers)
     if (url === '/api/runs?limit=20') return reply(200, { runs })
     if (url === '/api/runs/live') return reply(200, active)
@@ -74,7 +89,7 @@ it('deletes individual finished runs and confirms clearing history while leaving
       return reply(200, { deletedCount: 1 })
     }
     return reply(404, { error: 'Not found' })
-  }))
+  })
 
   render(<AIProviders />)
   await screen.findByText('First saved prompt')

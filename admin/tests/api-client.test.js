@@ -2,68 +2,68 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createRequestOwner } from '../src/utils/requestOwner.mjs'
 import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure } from '../src/utils/apiClient'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-const reply = (status, body) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  json: async () => (typeof body === 'string' ? JSON.parse(body) : body),
-})
+const reply = (status, body) => typeof body === 'string'
+  ? new Response(body, { status, headers: { 'Content-Type': 'text/html' } })
+  : jsonReply(body, status)
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('apiClient', () => {
-  it('treats a status-less ok response as HTTP 200', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 1 }) }))
+  it('reports the default status of a successful Response as HTTP 200', async () => {
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(Response.json({ price: 1 })))
     expect(await apiGet('/api/x')).toMatchObject({ ok: true, status: 200, data: { price: 1 }, error: null })
   })
 
   it('returns parsed data on success', async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply(200, { price: 5 }))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/x'], fetchMock)
     expect(await apiGet('/api/x')).toEqual({ ok: true, status: 200, data: { price: 5 }, error: null })
     expect(fetchMock).toHaveBeenCalledWith('/api/x', { method: 'GET', signal: undefined })
   })
 
   it('sends JSON bodies with a content-type header', async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply(200, { success: true }))
-    vi.stubGlobal('fetch', fetchMock)
+    const api = mockApi(['POST /api/x'], fetchMock)
     await apiPost('/api/x', { a: 1 })
     expect(fetchMock).toHaveBeenCalledWith('/api/x', {
       method: 'POST', signal: undefined, headers: { 'Content-Type': 'application/json' }, body: '{"a":1}',
     })
+    expect(await api.calls[0].json()).toEqual({ a: 1 })
   })
 
   it('surfaces the server reason for an HTTP failure', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(400, { success: false, error: 'bad pair' })))
+    mockApi(['POST /api/x'], vi.fn().mockResolvedValue(reply(400, { success: false, error: 'bad pair' })))
     expect(await apiPost('/api/x', {})).toMatchObject({ ok: false, status: 400, error: 'bad pair' })
   })
 
   it('treats a 2xx success:false body as a failure', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, { success: false, message: 'engine busy' })))
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(200, { success: false, message: 'engine busy' })))
     expect(await apiGet('/api/x')).toMatchObject({ ok: false, status: 200, error: 'engine busy' })
   })
 
   it('does not throw on a non-JSON 5xx body', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(502, '<html>Bad gateway</html>')))
+    mockApi(['DELETE /api/x'], vi.fn().mockResolvedValue(reply(502, '<html>Bad gateway</html>')))
     const result = await apiDelete('/api/x')
     expect(result).toMatchObject({ ok: false, status: 502, data: null })
     expect(result.error).toContain('HTTP 502')
   })
 
   it('treats a 200 non-JSON body as a failure unless an empty reply is allowed', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, '<html>proxy</html>')))
+    mockApi(['DELETE /api/x', 'GET /api/x'], () => reply(200, '<html>proxy</html>'))
     expect(await apiGet('/api/x')).toMatchObject({ ok: false, status: 200, data: null })
     expect(await apiDelete('/api/x', { allowEmpty: true })).toMatchObject({ ok: true, data: null, error: null })
   })
 
   it('reports a network error as a failed result', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    mockApi(['GET /api/x'], vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
     expect(await apiGet('/api/x')).toEqual({ ok: false, status: 0, data: null, error: 'Failed to fetch' })
   })
 
   it('rethrows an abort', async () => {
     const abort = Object.assign(new Error('aborted'), { name: 'AbortError' })
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort))
+    mockApi(['GET /api/x'], vi.fn().mockRejectedValue(abort))
     await expect(apiGet('/api/x')).rejects.toBe(abort)
   })
 })
@@ -86,7 +86,7 @@ describe('describeMutationFailure', () => {
 
 describe('onUnauthorized', () => {
   it('notifies subscribers of a 401 from apiGet and still returns the failure', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(401, { error: 'Sign in required' })))
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(401, { error: 'Sign in required' })))
     const handler = vi.fn()
     const off = onUnauthorized(handler)
     expect(await apiGet('/api/x')).toMatchObject({ ok: false, status: 401, error: 'Sign in required' })
@@ -95,8 +95,8 @@ describe('onUnauthorized', () => {
   })
 
   it('notifies on a 401 read through apiFetch and returns the raw response', async () => {
-    const raw = reply(401, {})
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(raw))
+    const raw = Response.json({}, { status: 401 })
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(raw))
     const handler = vi.fn()
     const off = onUnauthorized(handler)
     expect(await apiFetch('/api/x')).toBe(raw)
@@ -107,10 +107,10 @@ describe('onUnauthorized', () => {
   it('stays quiet for other failures and after unsubscribing', async () => {
     const handler = vi.fn()
     const off = onUnauthorized(handler)
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(403, { error: 'no' })))
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(403, { error: 'no' })))
     await apiGet('/api/x')
     off()
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(401, {})))
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(401, {})))
     await apiGet('/api/x')
     expect(handler).not.toHaveBeenCalled()
   })
@@ -119,20 +119,20 @@ describe('onUnauthorized', () => {
 describe('request options', () => {
   it('merges custom headers with the JSON content type', async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply(200, { ok: 1 }))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['POST /api/x'], fetchMock)
     await apiPost('/api/x', { a: 1 }, { headers: { 'X-Operator-Bootstrap': 's' } })
     expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-Operator-Bootstrap': 's', 'Content-Type': 'application/json' })
   })
 
   it('reads a plain-text body as a string with asText', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'saved prompt' }))
+    mockApi(['GET /api/p'], new Response('saved prompt'))
     expect(await apiGet('/api/p', { asText: true })).toMatchObject({ ok: true, data: 'saved prompt' })
   })
 })
 
 describe('run lifecycle transport', () => {
   it('reports a 401 from the run poller through onUnauthorized', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(401, {})))
+    mockApi(['GET /api/runs/r1', 'POST /api/runs/r1/stop'], vi.fn().mockResolvedValue(reply(401, {})))
     const { createRunLifecycle } = await import('../src/utils/runLifecycle.mjs')
     const handler = vi.fn()
     const off = onUnauthorized(handler)
@@ -145,7 +145,7 @@ describe('run lifecycle transport', () => {
 
 describe('createRequestOwner default transport', () => {
   it('exposes the reason for the current failed read', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(503, { success: false, error: 'Engine queue full' })))
+    mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(503, { success: false, error: 'Engine queue full' })))
     const owner = createRequestOwner()
     expect(await owner.read('/api/x')).toMatchObject({
       owned: true, ok: false, status: 503, data: null, error: 'Engine queue full', token: 1,

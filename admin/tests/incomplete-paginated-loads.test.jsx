@@ -6,14 +6,15 @@ import AlertBanner from '../src/components/sentinel/AlertBanner'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import { completePagedItems } from '../src/utils/pagedList.mjs'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useSentinelSocket', () => ({ default: () => ({ connected: true }) }))
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-const ok = data => ({ ok: true, status: 200, json: async () => data })
-const unavailable = { ok: false, status: 503, json: async () => ({}) }
+const ok = data => Response.json(data)
+const unavailable = Response.json({}, { status: 503 })
 const page = (items, total = items.length, summary) => ({ success: true, items, total, summary })
 const alert = (id, severity = 'info') => ({ id, severity, title: `Synthetic alert ${id}` })
 const first500 = Array.from({ length: 500 }, (_, i) => alert(i))
@@ -22,13 +23,13 @@ const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmo
 
 it.each(['503', 'network', 'malformed', 'unreadable', 'empty'])('rejects an incomplete collection after a later-page %s and recovers', async failure => {
   let down = true
-  vi.stubGlobal('fetch', vi.fn(async () => {
+  mockApi(['GET /api/sentinel/alerts?offset=500'], async () => {
     if (!down) return ok(page([critical]))
     if (failure === 'network') throw new Error('offline')
     if (failure === 'malformed') return ok({ items: {} })
-    if (failure === 'unreadable') return { ok: true, json: async () => { throw new Error('invalid json') } }
+    if (failure === 'unreadable') return new Response('Invalid JSON')
     return failure === 'empty' ? ok(page([])) : unavailable
-  }))
+  })
   await expect(completePagedItems('/api/sentinel/alerts', page(first500, 501))).rejects.toThrow()
   down = false
   await expect(completePagedItems('/api/sentinel/alerts', page(first500, 501))).resolves.toHaveLength(501)
@@ -37,11 +38,15 @@ it.each(['503', 'network', 'malformed', 'unreadable', 'empty'])('rejects an inco
 
 it('keeps a visible global warning for the 501st active alert when its page fails, then recovers on Retry', async () => {
   let down = true
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?offset=500',
+    'GET /api/sentinel/status',
+  ], async url => {
     if (url.endsWith('/status')) return ok({ criticalAlerts: 1, warningAlerts: 0 })
     if (url.includes('offset=500')) return down ? unavailable : ok(page([critical]))
     return ok(page(first500, 501))
-  }))
+  })
   render(<AlertBanner />)
   const loadError = await screen.findByText('Sentinel alerts unavailable.')
   expect(loadError.closest('[role="alert"]')).toBeTruthy()
@@ -55,11 +60,16 @@ it('keeps a visible global warning for the 501st active alert when its page fail
 
 it('retains matching Sentinel data on later-page failure, blocks Clear-all, and retries the full collection', async () => {
   let mode = 'initial'
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?offset=500',
+    'GET /api/sentinel/status',
+    'POST /api/sentinel/poll',
+  ], async url => {
     if (url.endsWith('/status')) return ok({ config: { feeds: [] } })
     if (url.includes('offset=500')) return mode === 'down' ? unavailable : ok(page([critical]))
     return ok(mode === 'initial' ? page([alert('saved', 'critical')]) : page(first500, 501))
-  }))
+  })
   render(<SentinelDashboard />)
   await screen.findByText('Synthetic alert saved')
   mode = 'down'
@@ -81,9 +91,9 @@ it('retains matching Sentinel data on later-page failure, blocks Clear-all, and 
 
 it('initial incomplete trade history is an error, and retry adopts all rows and their matching summary', async () => {
   let down = true
-  vi.stubGlobal('fetch', vi.fn(async url => url.includes('offset=1')
+  mockApi(['GET /api/updown/trades', 'GET /api/updown/trades?offset=1'], async url => url.includes('offset=1')
     ? down ? unavailable : ok(page([trade(2, 'Second trade')]))
-    : ok(page([trade(1, 'First trade')], 2, { count: 2, wins: 2 }))))
+    : ok(page([trade(1, 'First trade')], 2, { count: 2, wins: 2 })))
   render(<TradeHistory />)
   await screen.findByRole('alert')
   expect(screen.queryByText('Note: First trade')).toBeNull()
@@ -98,13 +108,17 @@ it('initial incomplete trade history is an error, and retry adopts all rows and 
 
 it('trade refresh failure preserves its previous table and summary until a complete retry', async () => {
   let reads = 0, down = true
-  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+  mockApi([
+    'GET /api/updown/trades',
+    'GET /api/updown/trades?offset=1',
+    'POST /api/updown/trades',
+  ], async (url, options) => {
     if (options?.method === 'POST') return ok({ success: true })
     if (url.includes('offset=1')) return down ? unavailable : ok(page([trade(3, 'Later trade')]))
     reads += 1
     return ok(reads === 1 ? page([trade(1, 'Saved snapshot')], 1, { count: 1, wins: 1 })
       : page([trade(2, 'Replacement snapshot')], 2, { count: 2, wins: 2 }))
-  }))
+  })
   render(<TradeHistory />)
   await screen.findByText('Note: Saved snapshot')
   fireEvent.click(screen.getByRole('button', { name: /Add Trade/ }))

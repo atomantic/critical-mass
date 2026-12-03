@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render as renderComponent, screen, waitFor, wi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ContractSetup from '../src/components/updown/ContractSetup'
 import { BrowserRouter } from '../src/lib/router'
+import { mockApi } from './fixtures/vitestApi'
 
 const render = (component) => renderComponent(component, { wrapper: BrowserRouter })
 
@@ -20,20 +21,14 @@ describe('ContractSetup screenshot request ownership', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it('links to AI Providers when no providers are enabled', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ success: true, providers: [] }),
-    })))
+    mockApi(['GET /api/updown/providers'], async () => Response.json({ success: true, providers: [] }))
     render(<ContractSetup />)
     const link = await screen.findByRole('link', { name: 'AI Providers' })
     expect(link.getAttribute('href')).toBe('/ai')
   })
 
   it('delegates native keyboard activation of the upload button to the hidden file input', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }),
-    })))
+    mockApi(['GET /api/updown/providers'], async () => Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }))
     render(<ContractSetup />)
     const model = screen.getByRole('combobox', { name: 'AI Model' })
     await within(model).findByRole('option', { name: 'model-a' })
@@ -55,10 +50,7 @@ describe('ContractSetup screenshot request ownership', () => {
   })
 
   it('announces screenshot validation errors as alerts', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }),
-    })))
+    mockApi(['GET /api/updown/providers'], async () => Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }))
     render(<ContractSetup />)
     await screen.findByRole('option', { name: 'model-a' })
     fireEvent.change(document.querySelector('input[type="file"]'), {
@@ -69,12 +61,12 @@ describe('ContractSetup screenshot request ownership', () => {
 
   it('lets only the latest overlapping analysis set preview and busy state', async () => {
     const requests = []
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      if (url === '/api/updown/providers') return Promise.resolve({ ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }) })
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
+      if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }))
       const pending = deferred()
       requests.push({ ...pending, signal: options.signal })
       return pending.promise
-    }))
+    })
     render(<ContractSetup />)
     const upload = screen.getByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     const [status] = screen.getAllByRole('status')
@@ -89,10 +81,10 @@ describe('ContractSetup screenshot request ownership', () => {
     expect(requests).toHaveLength(2)
     expect(requests[0].signal.aborted).toBe(true)
 
-    requests[0].resolve({ ok: true, json: async () => ({ success: true, extracted: { target: 111 } }) })
+    requests[0].resolve(Response.json({ success: true, extracted: { target: 111 } }))
     expect(status.textContent).toBe('Analyzing screenshot...')
     expect(screen.queryByText('$111')).toBeNull()
-    requests[1].resolve({ ok: true, json: async () => ({ success: true, extracted: { target: 222 } }) })
+    requests[1].resolve(Response.json({ success: true, extracted: { target: 222 } }))
     await screen.findByText('$222')
     await waitFor(() => expect(screen.getByText('$222')).toBeTruthy())
     expect(screen.queryByText('$111')).toBeNull()
@@ -102,22 +94,22 @@ describe('ContractSetup screenshot request ownership', () => {
 
   it('keeps the newer preview when its older predecessor resolves late', async () => {
     const requests = []
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      if (url === '/api/updown/providers') return Promise.resolve({ ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }) })
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
+      if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }))
       const pending = deferred()
       requests.push({ ...pending, signal: options.signal })
       return pending.promise
-    }))
+    })
     render(<ContractSetup />)
     const input = document.querySelector('input[type="file"]')
     const file = name => new File([name], `${name}.png`, { type: 'image/png' })
     fireEvent.change(input, { target: { files: [file('first')] } })
     fireEvent.change(input, { target: { files: [file('second')] } })
 
-    requests[1].resolve({ ok: true, json: async () => ({ success: true, extracted: { target: 222 } }) })
+    requests[1].resolve(Response.json({ success: true, extracted: { target: 222 } }))
     await screen.findByText('$222')
     await act(async () => {
-      requests[0].resolve({ ok: true, json: async () => ({ success: true, extracted: { target: 111 } }) })
+      requests[0].resolve(Response.json({ success: true, extracted: { target: 111 } }))
       await requests[0].promise
     })
     await waitFor(() => expect(screen.getByText('$222')).toBeTruthy())
@@ -130,11 +122,8 @@ describe('ContractSetup screenshot request ownership', () => {
     const bitmap = { width: 8, height: 12, close: vi.fn() }
     const drawImage = vi.fn()
     const createImageBitmap = vi.fn().mockResolvedValue(bitmap)
-    const fetch = vi.fn(async (url) => ({
-      ok: true,
-      json: async () => url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } },
-    }))
-    vi.stubGlobal('fetch', fetch)
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } }))
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
     vi.stubGlobal('createImageBitmap', createImageBitmap)
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage })
     const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (callback, type) {
@@ -160,11 +149,8 @@ describe('ContractSetup screenshot request ownership', () => {
   it('uploads the original file for server-side stripping if bitmap decoding fails', async () => {
     const file = new File(['fallback'], 'image.png', { type: 'image/png' })
     vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('unavailable')))
-    const fetch = vi.fn(async (url) => ({
-      ok: true,
-      json: async () => url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } },
-    }))
-    vi.stubGlobal('fetch', fetch)
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } }))
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
     render(<ContractSetup />)
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
     await screen.findByText('$222')
@@ -174,11 +160,11 @@ describe('ContractSetup screenshot request ownership', () => {
   it('aborts a pending analysis when provider context changes', async () => {
     const pending = deferred()
     let requestSignal
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      if (url === '/api/updown/providers') return Promise.resolve({ ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }, { id: 'provider-b', models: ['model-b'] }] }) })
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
+      if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }, { id: 'provider-b', models: ['model-b'] }] }))
       requestSignal = options.signal
       return pending.promise
-    }))
+    })
     render(<ContractSetup />)
     const input = document.querySelector('input[type="file"]')
     fireEvent.change(input, { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
@@ -186,7 +172,7 @@ describe('ContractSetup screenshot request ownership', () => {
     fireEvent.change(screen.getByLabelText('AI Provider'), { target: { value: 'provider-b' } })
     await waitFor(() => expect(requestSignal.aborted).toBe(true))
     await act(async () => {
-      pending.resolve({ ok: true, json: async () => ({ success: true, extracted: { target: 111 } }) })
+      pending.resolve(Response.json({ success: true, extracted: { target: 111 } }))
       await pending.promise
     })
     expect(screen.queryByText('$111')).toBeNull()
@@ -194,11 +180,11 @@ describe('ContractSetup screenshot request ownership', () => {
 
   it('aborts a pending analysis when the component unmounts', async () => {
     let requestSignal
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      if (url === '/api/updown/providers') return Promise.resolve({ ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }) })
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
+      if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }))
       requestSignal = options.signal
       return new Promise(() => {})
-    }))
+    })
     const { unmount } = render(<ContractSetup />)
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await waitFor(() => expect(requestSignal).toBeTruthy())
@@ -214,19 +200,19 @@ afterEach(() => {
 
 function mockFetchForSave(saveResponse) {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-  vi.stubGlobal('fetch', vi.fn((url, options) => {
+  mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], (url, options) => {
     if (url === '/api/updown/providers') {
-      return Promise.resolve({ ok: true, json: async () => ({ success: true, providers: [] }) })
+      return Promise.resolve(Response.json({ success: true, providers: [] }))
     }
     return saveResponse(url, options)
-  }))
+  })
 }
 
 describe('ContractSetup save feedback', () => {
   it('keeps a second save\'s "Saved" for its full two seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      mockFetchForSave(() => Promise.resolve({ ok: true, json: async () => ({ success: true }) }))
+      mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
       render(<ContractSetup />)
       const save = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save Contract|Saved/ })) })
 
@@ -243,10 +229,7 @@ describe('ContractSetup save feedback', () => {
   })
 
   it('shows the server validation error and re-enables Save', async () => {
-    mockFetchForSave(() => Promise.resolve({
-      ok: false,
-      json: async () => ({ error: 'stop must be a positive number' }),
-    }))
+    mockFetchForSave(() => Promise.resolve(Response.json({ error: 'stop must be a positive number' }, { status: 500 })))
     render(<ContractSetup />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
@@ -266,7 +249,7 @@ describe('ContractSetup save feedback', () => {
   })
 
   it('keeps the Saved confirmation on success', async () => {
-    mockFetchForSave(() => Promise.resolve({ ok: true, json: async () => ({ success: true }) }))
+    mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
     render(<ContractSetup />)
     const status = screen.getAllByRole('status').at(-1)
     expect(status.getAttribute('aria-live')).toBe('polite')
@@ -284,11 +267,11 @@ describe('ContractSetup failure recovery', () => {
   it('reports a failed AI provider list with Retry instead of an empty dropdown', async () => {
     let down = true
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
+    mockApi(['GET /api/updown/providers'], async (url) => {
       if (url !== '/api/updown/providers') throw new Error(`unexpected ${url}`)
-      if (down) return { ok: false, status: 502, json: async () => { throw new Error('not json') } }
-      return { ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', name: 'Provider A', models: ['model-a'] }] }) }
-    }))
+      if (down) return new Response('Invalid JSON', { status: 502 })
+      return Response.json({ success: true, providers: [{ id: 'provider-a', name: 'Provider A', models: ['model-a'] }] })
+    })
     render(<ContractSetup />)
 
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load AI providers (The server rejected the request (HTTP 502)')
@@ -301,12 +284,17 @@ describe('ContractSetup failure recovery', () => {
   it('re-enables Save and explains the unsaved form when Apply cannot reach the server', async () => {
     const values = new Map([['updown-screenshot-provider', 'provider-a']])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }) }
-      if (url.startsWith('/api/updown/screenshot')) return { ok: true, json: async () => ({ success: true, extracted: { screenType: 'select', target: 70000, stop: 65000, range: 500, direction: 'Up' } }) }
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/app-quotes',
+      'POST /api/updown/screenshot?providerId=provider-a',
+      'PUT /api/updown/contract',
+    ], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url.startsWith('/api/updown/screenshot')) return Response.json({ success: true, extracted: { screenType: 'select', target: 70000, stop: 65000, range: 500, direction: 'Up' } })
       if (url === '/api/updown/contract') throw new Error('gateway unavailable')
       throw new Error(`unexpected ${url}`)
-    }))
+    })
     render(<ContractSetup />)
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     fireEvent.click(await screen.findByRole('button', { name: 'Apply' }))
@@ -355,7 +343,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     // Resolve the held save
     await act(async () => {
-      put.resolve({ ok: true, json: async () => ({ success: true }) })
+      put.resolve(Response.json({ success: true }))
       await put.promise
     })
 
@@ -382,7 +370,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
   it('preserves edits made after successful save but before the next status poll', async () => {
     mockFetchForSave((url) => {
-      if (url === '/api/updown/contract') return Promise.resolve({ ok: true, json: async () => ({ success: true }) })
+      if (url === '/api/updown/contract') return Promise.resolve(Response.json({ success: true }))
       throw new Error(`unexpected ${url}`)
     })
 
@@ -427,7 +415,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     // Resolve PUT
     await act(async () => {
-      put.resolve({ ok: true, json: async () => ({ success: true }) })
+      put.resolve(Response.json({ success: true }))
       await put.promise
     })
 
@@ -488,7 +476,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     // Save fails
     await act(async () => {
-      put.resolve({ ok: false, status: 500, json: async () => ({ error: 'database down' }) })
+      put.resolve(Response.json({ error: 'database down' }, { status: 500 }))
       await put.promise
     })
 
@@ -507,15 +495,20 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     const put = deferred()
     const putCalls = []
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }) }
-      if (url.startsWith('/api/updown/screenshot')) return { ok: true, json: async () => ({ success: true, extracted: { screenType: 'select', target: 80000, stop: 75000, range: 500, direction: 'Up' } }) }
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/app-quotes',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+      'PUT /api/updown/contract',
+    ], async (url, options) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url.startsWith('/api/updown/screenshot')) return Response.json({ success: true, extracted: { screenType: 'select', target: 80000, stop: 75000, range: 500, direction: 'Up' } })
       if (url === '/api/updown/contract') {
         putCalls.push(options)
         return put.promise
       }
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     render(<ContractSetup initialContract={{ target: 100000 }} />)
 
@@ -539,14 +532,14 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     // Resolve Save
     await act(async () => {
-      put.resolve({ ok: true, json: async () => ({ success: true }) })
+      put.resolve(Response.json({ success: true }))
       await put.promise
     })
   })
 
   it('ignores a stale pre-save status readback after save succeeds on a pristine form', async () => {
     mockFetchForSave((url) => {
-      if (url === '/api/updown/contract') return Promise.resolve({ ok: true, json: async () => ({ success: true }) })
+      if (url === '/api/updown/contract') return Promise.resolve(Response.json({ success: true }))
       throw new Error(`unexpected ${url}`)
     })
 
@@ -585,15 +578,19 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
 
     let submittedBody = null
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }) }
-      if (url.startsWith('/api/updown/screenshot')) return { ok: true, json: async () => ({ success: true, extracted: { screenType: 'select', target: 0, stop: 0, range: 500, direction: 'Down' } }) }
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+      'PUT /api/updown/contract',
+    ], async (url, options) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url.startsWith('/api/updown/screenshot')) return Response.json({ success: true, extracted: { screenType: 'select', target: 0, stop: 0, range: 500, direction: 'Down' } })
       if (url === '/api/updown/contract') {
         submittedBody = JSON.parse(options.body)
-        return { ok: true, json: async () => ({ success: true }) }
+        return Response.json({ success: true })
       }
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
 
@@ -611,11 +608,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('matches canonical numeric representation between form draft and server readback', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '' }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -638,11 +635,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('reconciles superseding server update before polling observes the saved value', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '' }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -661,11 +658,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('rejects delayed poll containing intervening server value observed while dirty', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '' }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -699,11 +696,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('rejects multiple stale readbacks of old value after a successful save until acknowledgement', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '' }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -731,11 +728,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('adopts an external restoration of the pre-save value immediately when revision metadata is present', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '', version: 1 }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -753,10 +750,10 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('advances confirmed revision on unchanged values so older delayed responses are rejected', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
+    mockApi(['GET /api/updown/providers'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     // Value A / revision 1
     const { rerender } = render(<ContractSetup initialContract={{ target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '', version: 1 }} />)
@@ -772,11 +769,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('adopts an external restoration of pre-save value after save is acknowledged', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     const initial = { target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '' }
     const { rerender } = render(<ContractSetup initialContract={initial} />)
@@ -796,11 +793,11 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('preserves stale-response protection across subsequent server updates using revisions', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/updown/providers') return { ok: true, json: async () => ({ success: true, providers: [] }) }
-      if (url === '/api/updown/contract') return { ok: true, json: async () => ({ success: true }) }
+    mockApi(['GET /api/updown/providers', 'PUT /api/updown/contract'], async (url) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [] })
+      if (url === '/api/updown/contract') return Response.json({ success: true })
       throw new Error(`unexpected ${url}`)
-    }))
+    })
 
     // Start with 100000 / revision 1
     const { rerender } = render(<ContractSetup initialContract={{ target: 100000, stop: 95000, range: 500, direction: 'up', expiry: '', version: 1 }} />)
@@ -829,11 +826,15 @@ describe('ContractSetup app quote', () => {
 
   const upload = async (extracted) => {
     const posts = []
-    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
-      if (url === '/api/updown/providers') return { ok: true, status: 200, json: async () => ({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] }) }
-      if (url === '/api/updown/app-quotes') { posts.push(JSON.parse(options.body)); return { ok: true, status: 200, json: async () => ({ success: true, quote: { halfSpread: 49 } }) } }
-      return { ok: true, status: 200, json: async () => ({ success: true, extracted }) }
-    }))
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/app-quotes',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+    ], async (url, options = {}) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url === '/api/updown/app-quotes') { posts.push(JSON.parse(options.body)); return Response.json({ success: true, quote: { halfSpread: 49 } }) }
+      return Response.json({ success: true, extracted })
+    })
     render(<ContractSetup />)
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await screen.findByText('Extracted Values')

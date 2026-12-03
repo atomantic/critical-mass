@@ -10,6 +10,7 @@ import SignalAnnotationRenderer from '../src/components/charts/SignalAnnotationR
 import { _roots } from '@react-three/fiber'
 import CelestialVisualization from '../src/components/celestial/CelestialVisualization'
 import { TIER_ORDER } from '../src/components/celestial/celestialConstants'
+import { mockApi } from './fixtures/mockApi'
 
 // Pause motion so previews mount in the supported static state (also what a reduced-motion operator gets).
 window.localStorage.setItem('celestial-motion-paused', 'true')
@@ -30,10 +31,7 @@ const candles = Array.from({ length: 180 }, (_, i) => ({
   timestamp: now - (179 - i) * 60000,
   open: 50000 + i * 5, close: 50002 + i * 5, high: 50010 + i * 5, low: 49990 + i * 5, volume: 10,
 }))
-window.fetch = async url => {
-  if (url === '/api/candles/coinbase') return { ok: true, json: async () => ({ candles: { '1m': candles } }) }
-  throw new Error('Unexpected synthetic fixture request')
-}
+mockApi({ 'GET /api/candles/coinbase': { candles: { '1m': candles } } })
 const annotations = [{ timestamp: candles.at(-10).timestamp, type: 'OPEN' }]
 const data = [0, 1, 2, 3].map(chartIndex => ({
   chartIndex, label: '12:00', price: 105 + chartIndex,

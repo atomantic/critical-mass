@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { deriveFillMarker } from '../src/utils/regimeFillMarker.mjs'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
+import { mockApi } from './fixtures/vitestApi'
 
 const fixture = vi.hoisted(() => ({ initializeFromCache: vi.fn(), status: null, statusSeq: null, connected: false }))
 vi.mock('../src/hooks/useTradeEvents', () => ({
@@ -37,10 +38,16 @@ afterEach(() => {
 it('renders the regime charts after the initial loading transition', async () => {
   let releaseFetch
   const responseReady = new Promise(resolve => { releaseFetch = resolve })
-  vi.stubGlobal('fetch', vi.fn(async () => {
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async () => {
     await responseReady
-    return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-  }))
+    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+  })
   render(<RenderBoundary><ChartsRegime exchange="coinbase" pair="BTC-USDC" /></RenderBoundary>)
   expect(screen.getByText('Loading regime charts...')).toBeTruthy()
   releaseFetch()
@@ -50,9 +57,15 @@ it('renders the regime charts after the initial loading transition', async () =>
 })
 
 it('shows a retryable error instead of stopped and zero-fill data when status fails', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => url.includes('/regime/status')
-    ? { ok: false, status: 504, json: async () => ({}) }
-    : { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }))
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => url.includes('/regime/status')
+    ? Response.json({}, { status: 504 })
+    : Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }))
   render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
   expect(await screen.findByText('Error: Status fetch failed: HTTP 504')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
@@ -61,9 +74,15 @@ it('shows a retryable error instead of stopped and zero-fill data when status fa
 })
 
 it.each(['/regime/status', '/regime/config', '/regime/fills/cycles'])('blocks the page when required read %s fails', async failedPath => {
-  vi.stubGlobal('fetch', vi.fn(async url => url.includes(failedPath)
-    ? { ok: false, status: 503, json: async () => ({}) }
-    : { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [] }) }))
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => url.includes(failedPath)
+    ? Response.json({}, { status: 503 })
+    : Response.json({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [] }))
   render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy()
   expect(screen.queryByText('Price chart')).toBeNull()
@@ -73,9 +92,15 @@ it.each(['/regime/status', '/regime/config', '/regime/fills/cycles'])('blocks th
 it('retries a network failure and displays the successful snapshot', async () => {
   const fetchMock = vi.fn(async url => {
     if (fetchMock.mock.calls.filter(([called]) => called.includes('/regime/status')).length === 1) throw new Error('offline')
-    return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
+    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
   })
-  vi.stubGlobal('fetch', fetchMock)
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], fetchMock)
   render(<ChartsRegime pair="BTC-USDC" />)
   fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -84,10 +109,16 @@ it('retries a network failure and displays the successful snapshot', async () =>
 it('keeps the last snapshot and marks it stale after a later required read fails', async () => {
   const fetchMock = vi.fn(async url => {
     const statusReads = fetchMock.mock.calls.filter(([called]) => called.includes('/regime/status')).length
-    if (url.includes('/regime/status') && statusReads > 1) return { ok: false, status: 504, json: async () => ({}) }
-    return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] }) }
+    if (url.includes('/regime/status') && statusReads > 1) return Response.json({}, { status: 504 })
+    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] })
   })
-  vi.stubGlobal('fetch', fetchMock)
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], fetchMock)
   render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByText('Price chart')).toBeTruthy()
   expect(screen.getByText('Total Entries').previousElementSibling.textContent).toBe('7')
@@ -101,9 +132,15 @@ it('keeps the last snapshot and marks it stale after a later required read fails
 })
 
 it('reports optional candle and cache failures while retaining the dashboard', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => url.includes('/candles') || url.includes('/chart-data')
-    ? { ok: false, status: 503, json: async () => ({}) }
-    : { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }))
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => url.includes('/candles') || url.includes('/chart-data')
+    ? Response.json({}, { status: 503 })
+    : Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }))
   render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByText('Price history unavailable.')).toBeTruthy()
   expect(screen.getByText('Price chart')).toBeTruthy()
@@ -146,17 +183,23 @@ describe('live fill marker refreshes', () => {
     let fillsCount = 1
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 3, realizedPnL: 10 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 3, realizedPnL: 10 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return { ok: true, json: async () => ({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] }) }
+        return Response.json({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -188,17 +231,23 @@ describe('live fill marker refreshes', () => {
   it('does not refetch fills when unrelated status fields change', async () => {
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 2, cycleBuys: 3, realizedPnL: 25 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 2, cycleBuys: 3, realizedPnL: 25 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return { ok: true, json: async () => ({ buyCount: 3, sellCount: 2, pnlPoints: [] }) }
+        return Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     fixture.status = {
       isRunning: true,
@@ -232,17 +281,23 @@ describe('live fill marker refreshes', () => {
     let fillsCount = 1
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 1, realizedPnL: 10 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 1, realizedPnL: 10 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return { ok: true, json: async () => ({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] }) }
+        return Response.json({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -287,16 +342,16 @@ describe('live fill marker refreshes', () => {
     let fillsCalls = 0
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 3, realizedPnL: 10 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 3, realizedPnL: 10 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
         if (fillsCalls === 1) {
           // initial snapshot
-          return { ok: true, json: async () => ({ buyCount: 3, sellCount: 1, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }] }) }
+          return Response.json({ buyCount: 3, sellCount: 1, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }] })
         }
         if (fillsCalls === 2) {
           // hold second call
@@ -305,11 +360,17 @@ describe('live fill marker refreshes', () => {
           })
         }
         // third call (trailing read)
-        return { ok: true, json: async () => ({ buyCount: 5, sellCount: 4, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 2000, pnl: 40, cumulative: 50 }] }) }
+        return Response.json({ buyCount: 5, sellCount: 4, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 2000, pnl: 40, cumulative: 50 }] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -357,10 +418,7 @@ describe('live fill marker refreshes', () => {
 
     // 4. Release older response for read 2
     await act(async () => {
-      fillsResolve({
-        ok: true,
-        json: async () => ({ buyCount: 3, sellCount: 2, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 1500, pnl: 10, cumulative: 20 }] }),
-      })
+      fillsResolve(Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 1500, pnl: 10, cumulative: 20 }] }))
     })
 
     // Read 3 (trailing read) must have fired automatically and settled
@@ -382,7 +440,7 @@ describe('live fill marker refreshes', () => {
         })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
@@ -391,11 +449,17 @@ describe('live fill marker refreshes', () => {
           return new Promise(resolve => { releaseFills = resolve })
         }
         // trailing fills
-        return { ok: true, json: async () => ({ buyCount: 3, sellCount: 2, pnlPoints: [] }) }
+        return Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(screen.getByText('Loading regime charts...')).toBeTruthy()
@@ -417,11 +481,8 @@ describe('live fill marker refreshes', () => {
 
     // Finish the older HTTP status and the older fills page.
     await act(async () => {
-      releaseFills({ ok: true, json: async () => ({ buyCount: 2, sellCount: 1, pnlPoints: [] }) })
-      statusResolve({
-        ok: true,
-        json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }),
-      })
+      releaseFills(Response.json({ buyCount: 2, sellCount: 1, pnlPoints: [] }))
+      statusResolve(Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }))
     })
 
     // Full page read finishes, trailing fills read fires
@@ -437,21 +498,27 @@ describe('live fill marker refreshes', () => {
     let statusPosition = { cyclesCompleted: 1, cycleBuys: 4, realizedPnL: 10 }
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: statusPosition } }) }
+        return Response.json({ status: { isRunning: true, position: statusPosition } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
         if (fillsFails) {
-          return { ok: false, status: 503, json: async () => ({}) }
+          return Response.json({}, { status: 503 })
         }
-        return { ok: true, json: async () => ({ buyCount: 4, sellCount: fillsCalls === 1 ? 1 : 2, pnlPoints: [] }) }
+        return Response.json({ buyCount: 4, sellCount: fillsCalls === 1 ? 1 : 2, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -494,23 +561,29 @@ describe('live fill marker refreshes', () => {
     let fillsCalls = 0
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
         if (fillsCalls === 1) {
-          return { ok: true, json: async () => ({ buyCount: 2, sellCount: 1, pnlPoints: [] }) }
+          return Response.json({ buyCount: 2, sellCount: 1, pnlPoints: [] })
         }
         return new Promise(resolve => {
           fillsResolve = resolve
         })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender, unmount } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -543,7 +616,7 @@ describe('live fill marker refreshes', () => {
 
     // Release held read
     await act(async () => {
-      fillsResolve({ ok: true, json: async () => ({ buyCount: 2, sellCount: 2, pnlPoints: [] }) })
+      fillsResolve(Response.json({ buyCount: 2, sellCount: 2, pnlPoints: [] }))
     })
 
     // Trailing read must NOT be executed after unmount
@@ -555,18 +628,24 @@ describe('live fill marker refreshes', () => {
     let currentCycles = 1
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: currentCycles, cycleBuys: 2, realizedPnL: 10 * currentCycles } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: currentCycles, cycleBuys: 2, realizedPnL: 10 * currentCycles } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return { ok: true, json: async () => ({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] }) }
+        return Response.json({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     fixture.status = null // WebSocket disconnected
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
@@ -596,18 +675,29 @@ describe('live fill marker refreshes', () => {
     let fillsCalls = 0
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return { ok: true, json: async () => ({ buyCount: 2, sellCount: fillsCalls, pnlPoints: [] }) }
+        return Response.json({ buyCount: 2, sellCount: fillsCalls, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/candles?pair=ETH-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/chart-data?pair=ETH-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=ETH-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=ETH-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -641,18 +731,24 @@ describe('live fill marker refreshes', () => {
     let currentCycles = 1
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: currentCycles, cycleBuys: 2, realizedPnL: 10 * currentCycles } } }) }
+        return Response.json({ status: { isRunning: true, position: { cyclesCompleted: currentCycles, cycleBuys: 2, realizedPnL: 10 * currentCycles } } })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return { ok: true, json: async () => ({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] }) }
+        return Response.json({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] })
       }
-      return { ok: true, json: async () => ({ candles: [] }) }
+      return Response.json({ candles: [] })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -694,14 +790,20 @@ describe('live fill marker refreshes', () => {
 describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
   it('accepts a newer HTTP stopped/offline status after an older socket running status', async () => {
     let currentHttpStatus = { isRunning: true }
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: currentHttpStatus }) }
+        return Response.json({ status: currentHttpStatus })
       }
-      if (url.includes('/regime/config')) return { ok: true, json: async () => ({ config: {} }) }
-      if (url.includes('/regime/fills/cycles')) return { ok: true, json: async () => ({ buyCount: 0, sellCount: 0, pnlPoints: [] }) }
-      return { ok: true, json: async () => ({ candles: [] }) }
-    }))
+      if (url.includes('/regime/config')) return Response.json({ config: {} })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      return Response.json({ candles: [] })
+    })
 
     // Starts with running socket status
     fixture.status = { isRunning: true }
@@ -721,16 +823,22 @@ describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
 
   it('keeps a socket event delivered during an HTTP read over that delayed read', async () => {
     let resolveHttpStatus
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         return new Promise(resolve => {
-          resolveHttpStatus = () => resolve({ ok: true, json: async () => ({ status: { isRunning: true } }) })
+          resolveHttpStatus = () => resolve(Response.json({ status: { isRunning: true } }))
         })
       }
-      if (url.includes('/regime/config')) return { ok: true, json: async () => ({ config: {} }) }
-      if (url.includes('/regime/fills/cycles')) return { ok: true, json: async () => ({ buyCount: 0, sellCount: 0, pnlPoints: [] }) }
-      return { ok: true, json: async () => ({ candles: [] }) }
-    }))
+      if (url.includes('/regime/config')) return Response.json({ config: {} })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      return Response.json({ candles: [] })
+    })
 
     fixture.status = null
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -751,14 +859,20 @@ describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
 
   it('allows a newer HTTP read to overwrite an older socket event (reverse ordering)', async () => {
     let currentHttpStatus = { isRunning: false }
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
-        return { ok: true, json: async () => ({ status: currentHttpStatus }) }
+        return Response.json({ status: currentHttpStatus })
       }
-      if (url.includes('/regime/config')) return { ok: true, json: async () => ({ config: {} }) }
-      if (url.includes('/regime/fills/cycles')) return { ok: true, json: async () => ({ buyCount: 0, sellCount: 0, pnlPoints: [] }) }
-      return { ok: true, json: async () => ({ candles: [] }) }
-    }))
+      if (url.includes('/regime/config')) return Response.json({ config: {} })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      return Response.json({ candles: [] })
+    })
 
     fixture.status = { isRunning: false }
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -779,16 +893,22 @@ describe('ChartsRegime silent engine status expiration', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
     let releaseProbe
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
         if (statusCalls > 1) {
           return new Promise(resolve => { releaseProbe = resolve })
         }
-        return { ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) }
+        return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -806,7 +926,7 @@ describe('ChartsRegime silent engine status expiration', () => {
 
     // Probe resolves with running status -> recovers
     await act(async () => {
-      releaseProbe({ ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) })
+      releaseProbe(Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } }))
     })
     expect(await screen.findByText('Price chart')).toBeTruthy()
   })
@@ -814,17 +934,23 @@ describe('ChartsRegime silent engine status expiration', () => {
   it('a stopped status keeps the empty-chart state', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
         if (statusCalls > 1) {
           // Probe returns stopped status
-          return { ok: true, json: async () => ({ status: { isRunning: false, health: { mode: 'STOPPED' } } }) }
+          return Response.json({ status: { isRunning: false, health: { mode: 'STOPPED' } } })
         }
-        return { ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) }
+        return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -842,16 +968,22 @@ describe('ChartsRegime silent engine status expiration', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
     let failProbe = true
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
         if (statusCalls > 1 && failProbe) {
-          return { ok: false, status: 504, json: async () => ({ error: 'Gateway timeout' }) }
+          return Response.json({ error: 'Gateway timeout' }, { status: 504 })
         }
-        return { ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) }
+        return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 5, sellCount: 2, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 5, sellCount: 2, pnlPoints: [], candles: [] })
+    })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -880,16 +1012,22 @@ describe('ChartsRegime silent engine status expiration', () => {
   it('fresh socket events recover the fund without remounting', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
         if (statusCalls > 1) {
-          return { ok: false, status: 504, json: async () => ({ error: 'Gateway timeout' }) }
+          return Response.json({ error: 'Gateway timeout' }, { status: 504 })
         }
-        return { ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) }
+        return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    })
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
@@ -910,13 +1048,19 @@ describe('ChartsRegime silent engine status expiration', () => {
   it('stopped snapshots do not repeatedly probe', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
-        return { ok: true, json: async () => ({ status: { isRunning: false, health: { mode: 'STOPPED' } } }) }
+        return Response.json({ status: { isRunning: false, health: { mode: 'STOPPED' } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    })
 
     const { unmount } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('No chart data available')).toBeTruthy()
@@ -939,13 +1083,19 @@ describe('ChartsRegime silent engine status expiration', () => {
   it('unmounting a running fund cancels the active freshness watchdog', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let statusCalls = 0
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], async url => {
       if (url.includes('/regime/status')) {
         statusCalls++
-        return { ok: true, json: async () => ({ status: { isRunning: true, market: { lastPrice: 50000 } } }) }
+        return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return { ok: true, json: async () => ({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
-    }))
+      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    })
     const { unmount } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
     expect(statusCalls).toBe(1)

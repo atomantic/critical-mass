@@ -1,30 +1,27 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
-const handlers = new Map()
-const socket = {
-  on: (e, h) => { if (!handlers.has(e)) handlers.set(e, new Set()); handlers.get(e).add(h) },
-  off: (e, h) => handlers.get(e)?.delete(h),
-}
-const emit = (e, d) => [...(handlers.get(e) || [])].forEach(h => h(d))
+let socket
+const emit = (event, payload) => socket.emit(event, payload)
 
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
 vi.mock('../src/components/useToast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 
 import Optimizer from '../src/components/Optimizer'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 const LOST = /Lost contact with the optimizer run/
 
 async function startRun() {
-  vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+  mockApi(['GET /api/coinbase/optimizer/cache?pair=BTC-USD', 'POST /api/coinbase/optimizer/run?pair=BTC-USD'], async (url, opts) => {
     if (opts?.method === 'POST') {
       const { runId } = JSON.parse(opts.body)
-      return { ok: true, status: 200, json: async () => ({ success: true, streaming: true, runId }) }
+      return Response.json({ success: true, streaming: true, runId })
     }
-    return { status: 200, ok: true, json: async () => ({ success: false }) }
-  }))
+    return Response.json({ success: false })
+  })
   render(<Optimizer exchange="coinbase" pair="BTC-USD" />)
   await act(async () => {})
   const btn = screen.getByRole('button', { name: /^Run \d+ Test/ })
@@ -32,12 +29,17 @@ async function startRun() {
   expect(screen.getAllByText('Running...').length).toBeGreaterThan(0)
 }
 
-beforeEach(() => { handlers.clear(); vi.useFakeTimers({ shouldAdvanceTime: true }) })
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  socket = fakeRealtime({ shared: true, startConnected: true })
+  // Keep transport liveness independent of the optimizer progress deadline.
+  socket.latest().accept({ pingInterval: 1_000_000 })
+})
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('re-enables controls and shows the message when the socket disconnects mid-run', async () => {
   await startRun()
-  await act(async () => { emit('disconnect') })
+  await act(async () => { socket.latest().fail() })
   expect(screen.getByText(LOST)).toBeTruthy()
   expect(screen.queryByText('Running...')).toBeNull()
 })
@@ -57,7 +59,7 @@ it('a normal optimizer:complete settles the run without the lost-contact message
   await startRun()
   const runId = JSON.parse(fetch.mock.calls.find(c => c[1]?.method === 'POST')[1].body).runId
   await act(async () => { emit('optimizer:complete', { exchange: 'coinbase', pair: 'BTC-USD', runId, totalCombinations: 1, duration: 1000, config: { intervals: ['1hour'], markups: [4], periods: ['30D'] }, topResults: [], bestResult: { metrics: { totalValue: 12345, roi: 5, fillRate: 50 }, params: { intervalType: '1hour', intervalBuyAmount: 50, sellMarkupPercent: 4, holdbackPercent: 0, period: '30D' } } }) })
-  await act(async () => { vi.advanceTimersByTime(300_000); emit('disconnect') })
+  await act(async () => { vi.advanceTimersByTime(300_000); socket.latest().fail() })
   expect(screen.queryByText(LOST)).toBeNull()
   expect(screen.queryByText('Running...')).toBeNull()
 })
@@ -70,11 +72,11 @@ it('confirms applying the tested allocation and refreshes the fund after one wri
     topResults: [], bestResult: { metrics: { totalValue: 6000, roi: 20, fillRate: 50 }, params },
   }
   let finish
-  const ok = body => ({ status: 200, ok: true, json: async () => body })
+  const ok = body => Response.json(body)
   const request = vi.fn(async (url, options) => options?.method === 'PUT'
     ? new Promise(resolve => { finish = () => resolve(ok({ success: true })) })
     : ok(results))
-  vi.stubGlobal('fetch', request)
+  mockApi(['GET /api/coinbase/optimizer/cache?pair=BTC-USD', 'PUT /api/coinbase/config?pair=BTC-USD'], request)
   const onApply = vi.fn()
   render(<Optimizer exchange="coinbase" pair="BTC-USD" onApply={onApply} />)
   const apply = await screen.findByRole('button', { name: 'Apply Best Settings to Config' })

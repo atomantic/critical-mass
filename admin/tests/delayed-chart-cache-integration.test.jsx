@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import ChartsRegime from '../src/components/ChartsRegime'
+import { mockApi } from './fixtures/vitestApi'
 
 const socketFixture = vi.hoisted(() => ({
   status: null,
@@ -69,27 +70,29 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
         return chartDataPromise
       }
       if (url.includes('/regime/status')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
+        return Response.json({
             success: true,
             status: { isRunning: true, market: { lastPrice: 100 }, regime: { mode: 'HARVEST' } },
-          }),
-        }
+          })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, status: 200, json: async () => ({ success: true, config: {} }) }
+        return Response.json({ success: true, config: {} })
       }
       if (url.includes('/regime/fills')) {
-        return { ok: true, status: 200, json: async () => ({ success: true, detailFills: [], fillCount: 0 }) }
+        return Response.json({ success: true, detailFills: [], fillCount: 0 })
       }
       if (url.includes('/presets/')) {
-        return { ok: true, status: 200, json: async () => ({ success: true, presets: {} }) }
+        return Response.json({ success: true, presets: {} })
       }
-      return { ok: true, status: 200, json: async () => ({}) }
+      return Response.json({})
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], fetchMock)
 
     const now = Date.now()
 
@@ -111,10 +114,7 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
 
     // Now resolve delayed chart-data with older cache (price 100, HARVEST)
     await act(async () => {
-      resolveChartData({
-        ok: true,
-        status: 200,
-        json: async () => ({
+      resolveChartData(Response.json({
           success: true,
           data: {
             priceHistory: [
@@ -127,8 +127,7 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
               { timestamp: now - 10000, mode: 'HARVEST', since: now - 10000 },
             ],
           },
-        }),
-      })
+        }))
     })
 
     await waitFor(() => expect(result.current.loading).toBe(false))
@@ -163,26 +162,28 @@ describe('Delayed chart cache integration with ChartsRegime', () => {
         return chartDataPromise
       }
       if (url.includes('/regime/status')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
+        return Response.json({
             status: { isRunning: true, market: { lastPrice: 100 }, regime: { mode: 'HARVEST' } },
-          }),
-        }
+          })
       }
       if (url.includes('/regime/config')) {
-        return { ok: true, status: 200, json: async () => ({ config: {} }) }
+        return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return { ok: true, status: 200, json: async () => ({ buyCount: 0, sellCount: 0, pnlPoints: [] }) }
+        return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
       }
       if (url.includes('/candles')) {
-        return { ok: true, status: 200, json: async () => ({ candles: [] }) }
+        return Response.json({ candles: [] })
       }
-      return { ok: true, status: 200, json: async () => ({}) }
+      return Response.json({})
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    ], fetchMock)
 
     // Initial render
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -201,10 +202,7 @@ describe('Delayed chart cache integration with ChartsRegime', () => {
 
     // Now resolve delayed chart data with older cache (100 / HARVEST)
     await act(async () => {
-      resolveChartData({
-        ok: true,
-        status: 200,
-        json: async () => ({
+      resolveChartData(Response.json({
           success: true,
           data: {
             priceHistory: [
@@ -217,8 +215,7 @@ describe('Delayed chart cache integration with ChartsRegime', () => {
               { timestamp: now - 10000, mode: 'HARVEST', since: now - 10000 },
             ],
           },
-        }),
-      })
+        }))
     })
 
     expect(await screen.findByText('Current Price:')).toBeTruthy()

@@ -1,30 +1,21 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { Profiler } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRealtimeConnection } from '../src/hooks/useTradeEvents'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const socket = vi.hoisted(() => ({
-  connected: true,
-  handlers: new Map(),
-  on: vi.fn((event, handler) => {
-    const listeners = socket.handlers.get(event) || new Set()
-    listeners.add(handler)
-    socket.handlers.set(event, listeners)
-  }),
-  off: vi.fn((event, handler) => socket.handlers.get(event)?.delete(handler)),
-  emit(event, payload) {
-    for (const handler of socket.handlers.get(event) || []) handler(payload)
-  },
-}))
-
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
-
-afterEach(() => {
-  cleanup()
-  socket.handlers.clear()
-  socket.on.mockClear()
-  socket.off.mockClear()
+let socket
+let client
+let on
+let off
+beforeEach(() => {
+  socket = fakeRealtime({ shared: true, startConnected: true })
+  client = getRealtimeClient()
+  on = vi.spyOn(client, 'on')
+  off = vi.spyOn(client, 'off')
 })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('useRealtimeConnection', () => {
   it('tracks connection changes without subscribing to status events', () => {
@@ -37,7 +28,8 @@ describe('useRealtimeConnection', () => {
 
     const { container, unmount } = render(<Shell />)
     expect(container.textContent).toBe('Live')
-    expect(socket.handlers.get('regime:status')).toBeUndefined()
+    expect(client.listeners('regime:status')).toHaveLength(0)
+    expect(on.mock.calls.map(([event]) => event)).toEqual(['connect', 'disconnect'])
 
     const initialRenders = renders
     act(() => {
@@ -45,15 +37,15 @@ describe('useRealtimeConnection', () => {
     })
     expect(renders).toBe(initialRenders)
 
-    act(() => socket.emit('disconnect'))
+    act(() => socket.latest().fail())
     expect(container.textContent).toBe('Offline')
-    act(() => socket.emit('connect'))
+    act(() => socket.reconnect())
     expect(container.textContent).toBe('Live')
 
     unmount()
-    expect(socket.handlers.get('connect').size).toBe(0)
-    expect(socket.handlers.get('disconnect').size).toBe(0)
-    expect(socket.off.mock.calls.map(([event]) => event)).toEqual(['connect', 'disconnect'])
+    expect(client.listeners('connect').length).toBe(0)
+    expect(client.listeners('disconnect').length).toBe(0)
+    expect(off.mock.calls.map(([event]) => event)).toEqual(['connect', 'disconnect'])
   })
 
   it('keeps root commits unchanged during a timed synthetic status stream', async () => {

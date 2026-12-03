@@ -3,19 +3,20 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TradeHistory from '../src/components/updown/TradeHistory'
+import { mockApi } from './fixtures/vitestApi'
 
 // Replaces the 'binds every form and row control to mutation busy state'
 // source-text test in tests/updown-trade-actions.test.js.
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-const ok = data => ({ ok: true, status: 200, json: async () => data })
+const ok = data => Response.json(data)
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test', direction: 'up' }
 
 it('every form and row control is disabled while a trade mutation is pending, and re-enabled afterwards', async () => {
   let release
   const gate = new Promise(resolve => { release = resolve })
-  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => options.method === 'POST'
+  mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (url, options = {}) => options.method === 'POST'
     ? gate
-    : ok({ success: true, items: [trade], total: 1, summary: { count: 1, wins: 1 } })))
+    : ok({ success: true, items: [trade], total: 1, summary: { count: 1, wins: 1 } }))
   const { container } = render(<TradeHistory />)
   await screen.findByRole('button', { name: /Edit trade/ })
   fireEvent.click(screen.getByRole('button', { name: /Add Trade/ }))
@@ -36,7 +37,7 @@ it('saves app-imported trade metadata without sending the read-only amounts', as
   const fetchTrade = vi.fn(async (_url, options = {}) => options.method === 'PUT'
     ? ok({ success: true })
     : ok({ success: true, items: [{ ...trade, source: 'app-order-history' }], total: 1 }))
-  vi.stubGlobal('fetch', fetchTrade)
+  mockApi(['GET /api/updown/trades', 'PUT /api/updown/trades/7'], fetchTrade)
   render(<TradeHistory />)
 
   fireEvent.click(await screen.findByRole('button', { name: /Edit trade/ }))
@@ -67,7 +68,7 @@ it('saves app-imported trade metadata without sending the read-only amounts', as
 })
 
 it('keeps manual amounts editable and switches from edit to a blank new trade', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ok({ success: true, items: [trade], total: 1 })))
+  mockApi(['GET /api/updown/trades'], async () => ok({ success: true, items: [trade], total: 1 }))
   render(<TradeHistory />)
 
   fireEvent.click(await screen.findByRole('button', { name: /Edit trade/ }))

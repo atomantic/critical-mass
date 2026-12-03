@@ -1,21 +1,13 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
 import { apiGet } from '../src/utils/apiClient'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Alerts refresh on `sentinel:*` socket events, driven through this fake client.
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    on: (event, handler) => { handlers.set(event, [...(handlers.get(event) || []), handler]) },
-    off: (event, handler) => { handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)) },
-    subscribe: () => {},
-    unsubscribe: () => {},
-    fire: (event, payload) => (handlers.get(event) || []).forEach(h => h(payload)),
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn() }))
 
@@ -34,7 +26,7 @@ function setAlerts(next) {
 
 async function refreshAgain() {
   await act(async () => {
-    socket.fire('sentinel:status', {})
+    socket.emit('sentinel:status', {})
     await vi.advanceTimersByTimeAsync(3000)
   })
 }
@@ -151,7 +143,7 @@ it('re-reads once more when a change arrives while a read is in flight', async (
   })
   render(<AlertBanner />)
   await act(async () => {
-    socket.fire('sentinel:alert', { id: 'c1' })
+    socket.emit('sentinel:alert', { id: 'c1' })
     await vi.advanceTimersByTimeAsync(3000)
   })
   expect(reads).toHaveLength(1)
@@ -169,11 +161,11 @@ it('coalesces repeated status frames into a single trailing read after three sec
   setAlerts([{ id: 'w1', title: 'Slow feed', severity: 'warning' }])
 
   await act(async () => {
-    socket.fire('sentinel:status', {})
+    socket.emit('sentinel:status', {})
     await vi.advanceTimersByTimeAsync(1000)
-    socket.fire('sentinel:status', {})
+    socket.emit('sentinel:status', {})
     await vi.advanceTimersByTimeAsync(1999)
-    socket.fire('sentinel:status', {})
+    socket.emit('sentinel:status', {})
   })
   expect(apiGet).toHaveBeenCalledTimes(1)
 

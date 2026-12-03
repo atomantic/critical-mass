@@ -7,6 +7,7 @@ import ConfigEditor from '../src/components/ConfigEditor'
 import { REGIME_DEFAULTS, REGIME_FIELD_RULES } from '../../shared/regime-fields.mjs'
 import { CONFIG_FIELD_LABELS } from '../src/utils/configSaveError.mjs'
 import { DISCLOSURE_CARD_FIELDS } from '../src/utils/regimeCardState.mjs'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../../shared/regime-fields.mjs', async importOriginal => {
   const actual = await importOriginal()
@@ -21,10 +22,8 @@ const { validateConfigUpdate } = createRequire(import.meta.url)('../../src/schem
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('renders, validates and saves a new card field from its declaration alone', async () => {
-  const fetchMock = vi.fn(async (url, options) => ({
-    ok: true, status: 200, json: async () => options.method === 'PUT' ? {} : { presets: {} },
-  }))
-  vi.stubGlobal('fetch', fetchMock)
+  const fetchMock = vi.fn(async (url, options) => Response.json(options.method === 'PUT' ? {} : { presets: {} }))
+  mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], fetchMock)
   render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} regimeDefaults={REGIME_DEFAULTS} strategy="regime" />)
   const card = screen.getByText('Safety & Tail Events').closest('details')
   fireEvent.click(card.querySelector('summary'))

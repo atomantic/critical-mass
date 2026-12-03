@@ -8,6 +8,7 @@ import BTCPriceChart from '../src/components/charts/BTCPriceChart'
 import Backtest from '../src/components/Backtest'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import PriceChart from '../src/components/updown/PriceChart'
+import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 
 const candles = vi.hoisted(() => ({ chartData: [] }))
 vi.mock('../src/hooks/useCandleData', () => ({
@@ -204,7 +205,7 @@ const backtestResult = {
 describe('Backtest portfolio chart', () => {
   it('stacks balances, labels both axes and shows the hovered snapshot', async () => {
     stubBox(600, 320)
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => backtestResult })))
+    mockApi(['POST /api/coinbase/backtest/run?pair=BTC-USDC'], async () => Response.json(backtestResult))
     const { container } = render(<Backtest pair="BTC-USDC" summary={{ config: { productId: 'BTC-USDC', totalAllocation: 10000 } }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Run Backtest' }))
     await screen.findByText('Portfolio Composition Over Time')
@@ -240,7 +241,7 @@ describe('ScorecardAnalysis charts', () => {
         '15m': { correct: 0, total: 0, accuracy: null },
       } },
     }
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => analysis })))
+    mockApi([scorecardRoute(7), scorecardRoute(3)], async () => Response.json(analysis))
     render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
 
     expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['Scorecard Analysis'])
@@ -281,7 +282,7 @@ describe('ScorecardAnalysis charts', () => {
       ],
       failurePatterns: [],
     }
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => analysis })))
+    mockApi([scorecardRoute(7)], async () => Response.json(analysis))
     const { container } = render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
     await screen.findByText('Accuracy Over Time')
     await waitFor(() => expect(container.querySelectorAll('svg.cartesian-chart')).toHaveLength(3))

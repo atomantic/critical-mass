@@ -7,6 +7,7 @@ import Dashboard from '../src/components/Dashboard'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
+import { mockApi } from './fixtures/vitestApi'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
@@ -26,11 +27,11 @@ it('gives the AuthDeniedBanner Resume button a touch-sized target', () => {
 })
 
 it('gives the DCA export dialog confirm/cancel buttons a touch-sized target', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => (url.includes('convert-dca') ? { merge: false, pending: 2, pendingBaseQty: 0.5, pendingCostBasis: 1000, existingBodies: 0 } : url.includes('regime/status') ? { running: false } : {}),
-  })))
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/status?pair=BTC-USDC',
+    'POST /api/coinbase/regime/convert-dca?pair=BTC-USDC',
+  ], async (url) => Response.json(url.includes('convert-dca') ? { merge: false, pending: 2, pendingBaseQty: 0.5, pendingCostBasis: 1000, existingBodies: 0 } : url.includes('regime/status') ? { running: false } : {}))
   const summary = {
     config: { productId: 'BTC-USDC' },
     state: { assetReserves: 0, outstandingOrdersAsset: 0, orders: [{ orderId: 'o1', status: 'pending', createdAt: '2026-09-01T00:00:00Z', buyPrice: 1, sellPrice: 2, sellQuantity: 1 }] },

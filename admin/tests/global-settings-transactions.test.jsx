@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import BackupRestore from '../src/components/BackupRestore'
 import NotificationsConfig from '../src/components/NotificationsConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
 afterEach(cleanup)

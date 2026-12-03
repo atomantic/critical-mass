@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import CostBasisRegime from '../src/components/CostBasisRegime'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const { createTransactionsReadView } = createRequire(import.meta.url)('../../src/transactions-regime-query')
@@ -53,9 +53,9 @@ function fixture() {
       await vi.advanceTimersByTimeAsync(2000)
     })
   }
-  async function respond({ aggregate = empty, price = 100, failure } = {}) {
+  async function respond({ aggregate = empty, price, failure } = {}) {
     await act(async () => {
-      updatePrice(price)
+      if (price !== undefined) updatePrice(price)
       for (const gate of pending.splice(0)) {
         const endpoint = isFill(gate.request) ? 'fills' : 'config'
         if (failure?.endpoint === endpoint) {

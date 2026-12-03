@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -14,7 +15,7 @@ const initialPresets = {
   maximum: { kFactor: 1.4 },
 }
 const config = { productId: 'BTC-USD', regime: { enabled: false, minOrderSizeUsdc: 5 } }
-const response = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+const response = (status, body) => jsonReply(body, status)
 const deferred = () => {
   let resolve
   const promise = new Promise(r => { resolve = r })
@@ -34,7 +35,11 @@ describe('ConfigEditor preset save lifecycle', () => {
       if (options.method === 'PUT') return response(200, { config })
       return response(200, {})
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/presets/aggressiveness',
+      'PUT /api/coinbase/config',
+      'PUT /api/presets/aggressiveness',
+    ], fetchMock)
     render(<ConfigEditor config={config} strategy="regime" />)
 
     await screen.findByRole('button', { name: /Conservative/ })
@@ -76,14 +81,14 @@ describe('ConfigEditor preset save lifecycle', () => {
   it('preserves a rejected draft, leaves it dirty, and allows retry after pending ends', async () => {
     const save = deferred()
     let requests = 0
-    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/presets/aggressiveness'], async (url, options = {}) => {
       if (String(url).includes('/presets/aggressiveness') && options.method === 'GET') return response(200, { presets: initialPresets })
       if (String(url).includes('/presets/aggressiveness')) {
         requests += 1
         return requests === 1 ? save.promise : response(200, { presets: { ...initialPresets, conservative: { kFactor: 1.1 } } })
       }
       return response(200, {})
-    }))
+    })
     render(<ConfigEditor config={config} strategy="regime" />)
 
     await screen.findByRole('button', { name: /Conservative/ })

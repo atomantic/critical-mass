@@ -1,11 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ on: () => {}, off: () => {}, subscribe: () => {}, unsubscribe: () => {} }),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 vi.mock('../src/utils/apiClient', () => ({
   apiGet: vi.fn(async (url) => url.endsWith('/status')

@@ -5,6 +5,8 @@ import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 // Warm the real lazy route before testing its requests and rendered values.
 import '../src/components/ConfigEditor'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // The shell must read fund data only on fund routes, once the fund list names
 // the fund. Global pages are stubbed: only the shell's own requests matter.
@@ -13,18 +15,8 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
   useRealtimeConnection: () => true,
   useRegimeEvents: () => ({ connected: true }),
 }))
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    handlers,
-    subscribe: () => {},
-    unsubscribe: () => {},
-    on: (event, handler) => { handlers.set(event, [...(handlers.get(event) || []), handler]) },
-    off: (event, handler) => { handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)) },
-    fire: (event, payload) => (handlers.get(event) || []).forEach(h => h(payload)),
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/Overview', () => ({ default: () => <div>Overview page</div> }))
 vi.mock('../src/components/NotificationsConfig', () => ({ default: () => <div>Notifications page</div> }))
 vi.mock('../src/components/BackupRestore', () => ({ default: () => <div>Backups page</div> }))
@@ -52,21 +44,28 @@ vi.mock('../src/components/RegimeDashboard', async () => {
 vi.mock('../src/components/Dashboard', () => ({ default: ({ summary }) => <div>DCA dashboard {summary?.marker}</div> }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 
-const response = (data, ok = true, status = ok ? 200 : 400) => ({ ok, status, json: async () => data })
+const response = (data, ok = true, status = ok ? 200 : 400) => jsonReply(data, status)
 const regimeFund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime', regimeEnabled: true })
 let exchangesPayload
 let urls
 
+let replyToApi
 beforeEach(() => {
   urls = []
   exchangesPayload = { exchanges: [regimeFund('coinbase')] }
-  vi.stubGlobal('fetch', vi.fn((url) => {
-    urls.push(url)
-    if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
-    if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
-    if (url.includes('/summary')) return Promise.resolve(response({ marker: 'summary', config: { productId: 'BTC-USDC', regime: { enabled: true, baseSizeUsdc: 111 } } }))
-    return Promise.resolve(response({}))
-  }))
+  replyToApi = vi.fn((url) => {
+      urls.push(url)
+      if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
+      if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
+      if (url.includes('/summary')) return Promise.resolve(response({ marker: 'summary', config: { productId: 'BTC-USDC', regime: { enabled: true, baseSizeUsdc: 111 } } }))
+      return Promise.resolve(response({}))
+    })
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/exchanges',
+    'GET /api/presets/aggressiveness',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -108,7 +107,7 @@ for (const path of ['/', '/backups', '/notifications', '/systems']) {
 
 it('does not render global pages behind a pending fund request', async () => {
   // A fund read that never settles must not hold a global page.
-  fetch.mockImplementation((url) => {
+  replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
     return new Promise(() => {})
@@ -128,7 +127,7 @@ it('reads nothing for a fund the list does not name and says so', async () => {
 it('reads nothing on a fund route until the fund list has loaded', async () => {
   let release
   const gate = new Promise(resolve => { release = resolve })
-  fetch.mockImplementation((url) => {
+  replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return gate.then(() => response(exchangesPayload))
     return Promise.resolve(response({ status: { isRunning: false, lifecycle: { lifecycle: 'active' } }, config: {} }))
@@ -147,7 +146,7 @@ it('keeps the regime summary off the dashboard, reads it for Config, and never r
   await screen.findByRole('button', { name: 'Start', exact: true })
   expect(urls.some(url => url.includes('/summary'))).toBe(false)
   // A pushed event for the fund must not trigger summary reads off the Config tab.
-  await act(async () => socket.fire('trade:event', { exchange: 'coinbase', pair: 'BTC-USDC' }))
+  await act(async () => socket.emit('trade:event', { exchange: 'coinbase', pair: 'BTC-USDC' }))
   expect(urls.some(url => url.includes('/summary'))).toBe(false)
 
   fireEvent.click(screen.getByRole('link', { name: 'Config' }))
@@ -170,7 +169,7 @@ it('keeps the realtime summary refresh for DCA funds', async () => {
 })
 
 it('drops fund banners, sub-nav and status when navigating from a fund to a global page', async () => {
-  fetch.mockImplementation((url) => {
+  replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
     if (url.includes('/regime/status')) return Promise.resolve(response({}, false, 502))
@@ -187,7 +186,7 @@ it('drops fund banners, sub-nav and status when navigating from a fund to a glob
 
 it('discards a status read that was in flight when the operator left the fund for a global page', async () => {
   let resolveStatus
-  fetch.mockImplementation((url) => {
+  replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
     if (url.includes('/regime/status')) return new Promise(resolve => { resolveStatus = () => resolve(response({ status: { isRunning: true, lifecycle: { lifecycle: 'active' } } })) })
@@ -199,7 +198,7 @@ it('discards a status read that was in flight when the operator left the fund fo
   await screen.findByText('Backups page')
   await act(async () => resolveStatus())
   // Back on the fund, the fresh read (not the stale one) decides the header.
-  fetch.mockImplementation((url) => {
+  replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))

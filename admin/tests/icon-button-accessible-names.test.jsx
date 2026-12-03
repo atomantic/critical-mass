@@ -4,6 +4,7 @@ import { BrowserRouter } from '../src/lib/router'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useToast } from '../src/components/useToast'
+import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -17,7 +18,7 @@ const analysis = {
 }
 
 it('gives the Scorecard Analysis refresh button an accessible name', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => analysis })))
+  mockApi([scorecardRoute(7)], async () => Response.json(analysis))
   render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
   const refresh = await screen.findByRole('button', { name: 'Refresh scorecard analysis' })
   await waitFor(() => expect(refresh.disabled).toBe(false))

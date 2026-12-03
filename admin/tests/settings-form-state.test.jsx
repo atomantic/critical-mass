@@ -7,6 +7,7 @@ import NotificationsConfig from '../src/components/NotificationsConfig'
 import BackupRestore from '../src/components/BackupRestore'
 import { BrowserRouter, Link } from '../src/lib/router'
 import AIProviders from '../src/components/ai/Providers'
+import { mockApi } from './fixtures/vitestApi'
 
 
 // jsdom does not implement <dialog> modality; the provider form relies on it.
@@ -15,11 +16,11 @@ HTMLDialogElement.prototype.close = function () { this.open = false; this.dispat
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const ok = body => ({ ok: true, status: 200, json: async () => body })
+const ok = body => Response.json(body)
 
 describe('KeysConfig Test Connection', () => {
   it('waits for typed keys to be saved instead of vouching for the stored ones', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok({ configured: true, fields: {} })))
+    mockApi(['GET /api/gemini/keys'], async () => ok({ configured: true, fields: {} }))
     render(<KeysConfig exchange="gemini" funds={[]} />)
     const test = await screen.findByRole('button', { name: 'Test Connection' })
     expect(test.disabled).toBe(false)
@@ -31,9 +32,9 @@ describe('KeysConfig Test Connection', () => {
 
   it('drops a result that lands after the keys on screen changed', async () => {
     let finishTest
-    vi.stubGlobal('fetch', vi.fn(url => url.endsWith('/test-connection')
+    mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], url => url.endsWith('/test-connection')
       ? new Promise(resolve => { finishTest = () => resolve(ok({ success: true, balance: { available: 1 } })) })
-      : Promise.resolve(ok({ configured: true, fields: {} }))))
+      : Promise.resolve(ok({ configured: true, fields: {} })))
     render(<KeysConfig exchange="gemini" funds={[]} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Test Connection' }))
     await waitFor(() => expect(finishTest).toBeTypeOf('function'))
@@ -64,7 +65,14 @@ describe('KeysConfig Test Connection', () => {
       }
       return Promise.resolve(ok({ configured: true, fields: { apiKey: true } }))
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/coinbase/keys',
+      'GET /api/cryptocom/keys',
+      'GET /api/gemini/keys',
+      'PUT /api/coinbase/keys',
+      'PUT /api/cryptocom/keys',
+      'PUT /api/gemini/keys',
+    ], fetchMock)
     render(<KeysConfig exchange={exchange} funds={[]} />)
     await screen.findByRole('button', { name: 'Test Connection' })
     if (exchange === 'coinbase') fireEvent.click(screen.getByRole('button', { name: 'Show Secrets' }))
@@ -97,7 +105,7 @@ describe('KeysConfig Test Connection', () => {
   })
 
   it('redacts the Coinbase PEM draft while keeping it available for editing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok({ configured: false, fields: {} })))
+    mockApi(['GET /api/coinbase/keys'], async () => ok({ configured: false, fields: {} }))
     render(<KeysConfig exchange="coinbase" />)
     const key = await screen.findByLabelText('Private Key')
     expect(key.readOnly).toBe(true)
@@ -114,9 +122,9 @@ describe('KeysConfig Test Connection', () => {
   })
 
   it('retains credentials and allows retry when save fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (_url, options) => options?.method === 'PUT'
-      ? { ok: false, status: 400, json: async () => ({ error: 'Rejected' }) }
-      : ok({ configured: false, fields: {} })))
+    mockApi(['GET /api/gemini/keys', 'PUT /api/gemini/keys'], async (_url, options) => options?.method === 'PUT'
+      ? Response.json({ error: 'Rejected' }, { status: 400 })
+      : ok({ configured: false, fields: {} }))
     render(<KeysConfig exchange="gemini" funds={[]} />)
     await screen.findByRole('button', { name: 'Test Connection' })
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'retry-key' } })
@@ -141,7 +149,7 @@ describe('NotificationsConfig', () => {
   })
 
   it('lets operators clear and replace an hour without resetting the saved value', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok(savedConfig())))
+    mockApi(['GET /api/notifications/config', 'GET /api/notifications/stats'], async () => ok(savedConfig()))
     render(<NotificationsConfig />)
     const hour = await screen.findByRole('spinbutton', { name: 'Daily Summary Hour' })
     fireEvent.change(hour, { target: { value: '' } })
@@ -156,13 +164,17 @@ describe('NotificationsConfig', () => {
   })
 
   it('keeps the configured-token hint after a rejected save and blocks Send Test on unsaved edits', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    mockApi([
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+      'PUT /api/notifications/config',
+    ], async (url, options) => {
       if (url === '/api/notifications/config' && options?.method === 'PUT') {
-        return { ok: false, status: 400, json: async () => ({ errors: ['chatId is invalid'] }) }
+        return Response.json({ errors: ['chatId is invalid'] }, { status: 400 })
       }
       if (url === '/api/notifications/config') return ok(savedConfig())
       return ok({ isRunning: true })
-    }))
+    })
     render(<NotificationsConfig />)
     expect(await screen.findByText('Token configured (masked). Enter a new value to change.')).toBeTruthy()
     const sendTest = screen.getByRole('button', { name: 'Send Test' })
@@ -184,7 +196,11 @@ describe('NotificationsConfig', () => {
       if (options?.method === 'PUT') return ok({ success: true })
       return ok(url === '/api/notifications/config' ? config : { isRunning: true })
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+      'PUT /api/notifications/config',
+    ], fetchMock)
     render(<NotificationsConfig />)
 
     const buyFilled = await screen.findByRole('checkbox', { name: 'Buy Filled' })
@@ -199,13 +215,17 @@ describe('NotificationsConfig', () => {
   })
 
   it('shows error when Send Test returns HTTP 200 with success: false', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    mockApi([
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+      'POST /api/notifications/test',
+    ], async (url, options) => {
       if (url === '/api/notifications/test' && options?.method === 'POST') {
-        return { ok: true, status: 200, json: async () => ({ success: false, error: 'Telegram bot blocked by user' }) }
+        return Response.json({ success: false, error: 'Telegram bot blocked by user' })
       }
       if (url === '/api/notifications/config') return ok(savedConfig())
       return ok({ isRunning: true })
-    }))
+    })
     render(<NotificationsConfig />)
     const sendTest = await screen.findByRole('button', { name: 'Send Test' })
     expect(sendTest.disabled).toBe(false)
@@ -220,7 +240,11 @@ describe('settings navigation guard', () => {
     [NotificationsConfig, '/api/notifications/config', { telegram: { chatId: '123' }, quietHours: { enabled: false }, events: {} }, 'Chat ID', '456', '123'],
     [BackupRestore, '/api/backups', { config: { maxBackups: 7 }, backups: [], fundStateBackups: [] }, 'Max Backups', '9', '7'],
   ])('guards edits and lets the operator discard from %s', async (Page, endpoint, settings, label, edit, saved) => {
-    vi.stubGlobal('fetch', vi.fn(async url => ok(url === endpoint ? settings : {})))
+    mockApi([
+      'GET /api/backups',
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+    ], async url => ok(url === endpoint ? settings : {}))
     render(<BrowserRouter><Link to="/other-settings">Other settings</Link><Page /></BrowserRouter>)
 
     const field = await screen.findByLabelText(label)
@@ -240,10 +264,10 @@ describe('settings navigation guard', () => {
 
 describe('AI provider form', () => {
   it('keeps the same model-tier input while typing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi(['GET /api/providers', 'GET /api/runs?limit=20'], async url => {
       if (url === '/api/providers') return ok({ providers: [], activeProvider: null })
       return ok({ runs: [] })
-    }))
+    })
     render(<AIProviders />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
 

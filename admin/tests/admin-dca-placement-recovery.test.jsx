@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import DcaPlacementRecovery from '../src/components/DcaPlacementRecovery'
 import DcaPendingBuyRecovery from '../src/components/DcaPendingBuyRecovery'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts as render } from './renderWithToasts'
 

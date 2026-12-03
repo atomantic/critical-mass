@@ -2,6 +2,7 @@ import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
+import { mockApi } from './fixtures/vitestApi'
 
 // Replaces the source-text 'Wiring' asserts at the end of
 // tests/open-order-relations.test.js: Open Orders is fed the UNFILTERED fill
@@ -29,11 +30,17 @@ it('keeps an older cycle\'s buy linked to its open TP when Filled Orders is narr
     pendingOrders: [{ orderId: 'tp-old', type: 'take_profit', status: 'open', size: 1, price: 120, placedAt: Date.now() - 1000 }],
   }
   const fills = [buy('old-buy', { cycleId: 'cycle-1', sellOrderId: 'tp-old' }), buy('new-buy', { cycleId: 'cycle-2' })]
-  vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, json: async () =>
-    url.includes('/regime/status') ? { status: fixture.status }
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async url => Response.json(url.includes('/regime/status') ? { status: fixture.status }
     : url.includes('/regime/config') ? { config: { productId: 'BTC-USDC' } }
     : url.includes('/regime/fills') ? { detailFills: fills, fillCount: 2, fillCycleGroups: [], latestCycleId: 'cycle-2' }
-    : {} })))
+    : {}))
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
 
   const toggle = await screen.findByRole('button', { name: 'All Cycles' })

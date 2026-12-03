@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import GatewayAccess from '../src/components/GatewayAccess'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 
@@ -17,15 +18,15 @@ describe('GatewayAccess', () => {
     let resolveSession
     const fetch = vi.fn()
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSession = resolve }))
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ required: true }) })
-    vi.stubGlobal('fetch', fetch)
+      .mockResolvedValueOnce(Response.json({ required: true }))
+    mockApi(['GET /api/auth/session'], fetch)
 
     render(<GatewayAccess />)
     expect(screen.getByRole('link', { name: 'Celestial visualization showcase' }).getAttribute('href')).toBe('/systems')
     expect(screen.getByRole('status').textContent).toBe('Checking…')
     expect(screen.queryByLabelText('Current password')).toBeNull()
 
-    resolveSession({ ok: false, status: 500, json: async () => ({}) })
+    resolveSession(Response.json({}, { status: 500 }))
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByLabelText('Current password')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -38,9 +39,9 @@ describe('GatewayAccess', () => {
 
   it('sends the current password for changes and omits the reset control', async () => {
     const fetch = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ required: true }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
-    vi.stubGlobal('fetch', fetch)
+      .mockResolvedValueOnce(Response.json({ required: true }))
+      .mockResolvedValueOnce(Response.json({}))
+    mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetch)
 
     render(<GatewayAccess />)
     await screen.findByLabelText('Current password')

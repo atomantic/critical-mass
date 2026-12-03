@@ -4,6 +4,7 @@ const it = (name, fn) => baseIt(name, fn, 30000)
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
@@ -14,19 +15,26 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
-const response = (data, ok = true, status = ok ? 200 : 502) => ({ ok, status, json: async () => data })
+const response = (data, ok = true, status = ok ? 200 : 502) => jsonReply(data, status)
 const fund = (name) => ({ name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime', regimeEnabled: true })
 let exchangesHandler, created
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   created = false
-  vi.stubGlobal('fetch', vi.fn((url, options) => {
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/exchanges',
+    'GET /api/presets/aggressiveness',
+    'GET /api/sentinel/status',
+    'POST /api/coinbase/funds',
+  ], (url, options) => {
     if (url === '/api/exchanges') return Promise.resolve(exchangesHandler())
     if (options?.method === 'POST' && url === '/api/coinbase/funds') { created = true; return Promise.resolve(response({ success: true })) }
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
     return Promise.resolve(response({ config: { productId: 'BTC-USDC', regime: { enabled: true } } }))
-  }))
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 

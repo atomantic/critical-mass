@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import Backtest from '../src/components/Backtest'
+import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => {
   cleanup()
@@ -13,7 +14,7 @@ const fund = (productId, holdbackPercent) => ({
 
 it('loads and submits zero holdback', () => {
   const fetch = vi.fn(() => new Promise(() => {}))
-  vi.stubGlobal('fetch', fetch)
+  mockApi(['POST /api/coinbase/backtest/run?pair=BTC-USDC'], fetch)
   render(<Backtest exchange="coinbase" pair="BTC-USDC" summary={fund('BTC-USDC', 0)} />)
 
   expect(screen.getByLabelText('Holdback (%)').value).toBe('0')
@@ -24,7 +25,7 @@ it('loads and submits zero holdback', () => {
 it('aborts the old fund and ignores its late response while the new fund runs', async () => {
   const pending = []
   const fetch = vi.fn((_url, { signal }) => new Promise(resolve => pending.push({ signal, resolve })))
-  vi.stubGlobal('fetch', fetch)
+  mockApi(['POST /api/coinbase/backtest/run?pair=BTC-USDC', 'POST /api/coinbase/backtest/run?pair=ETH-USDC'], fetch)
   const { rerender, unmount } = render(
     <Backtest exchange="coinbase" pair="BTC-USDC" summary={fund('BTC-USDC', 5)} />,
   )
@@ -40,7 +41,7 @@ it('aborts the old fund and ignores its late response while the new fund runs', 
   expect(JSON.parse(fetch.mock.calls[1][1].body).productId).toBe('ETH-USDC')
 
   await act(async () => {
-    pending[0].resolve({ ok: false, status: 400, json: async () => ({ error: 'Old fund failure' }) })
+    pending[0].resolve(Response.json({ error: 'Old fund failure' }, { status: 400 }))
   })
   expect(screen.queryByText(/Old fund failure/)).toBeNull()
   expect(screen.getByRole('button', { name: 'Running Backtest...' }).disabled).toBe(true)

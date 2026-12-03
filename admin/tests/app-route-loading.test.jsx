@@ -5,6 +5,8 @@ import App from '../src/App'
 import OperatorLogin from '../src/components/OperatorLogin'
 import { BrowserRouter } from '../src/lib/router'
 import { preloadInitialRoute } from '../src/routeChunks'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Route-level behaviour of the code-split shell: a shared loading announcement,
 // chunk-failure recovery, and per-fund remounts of lazily loaded fund pages.
@@ -13,10 +15,7 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
   useRealtimeConnection: () => true,
   useRegimeEvents: () => ({ connected: true }),
 }))
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ subscribe() {}, unsubscribe() {}, on() {}, off() {} }),
-  pauseRealtimeClient: vi.fn(),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 const mocks = vi.hoisted(() => ({ overview: { mode: 'ok' }, mounts: [], loadLogViewer: vi.fn() }))
 vi.mock('../src/components/LogViewer', () => {
@@ -39,17 +38,21 @@ vi.mock('../src/components/RegimeDashboard', async () => {
   return { default: RegimeDashboard }
 })
 
-const response = (data) => ({ ok: true, status: 200, json: async () => data })
+const response = (data) => Response.json(data)
 const fund = (name, pair) => ({ name, pair, productId: pair, strategy: 'regime', regimeEnabled: true })
 
 beforeEach(() => {
   mocks.overview.mode = 'ok'
   mocks.mounts.length = 0
-  vi.stubGlobal('fetch', vi.fn((url) => {
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/exchanges',
+  ], (url) => {
     if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: [fund('coinbase', 'BTC-USDC'), fund('coinbase', 'ETH-USDC')] }))
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
     return Promise.resolve(response({}))
-  }))
+  })
 })
 afterEach(() => {
   cleanup()
@@ -74,7 +77,7 @@ it('announces route loading through a polite status region until the lazy page a
 it('starts fetching a known route while the session check gates its UI and data', async () => {
   window.history.replaceState({}, '', '/gateway/logs')
   const probe = Promise.withResolvers()
-  vi.stubGlobal('fetch', vi.fn(() => probe.promise))
+  mockApi(['GET /api/auth/session'], () => probe.promise)
 
   preloadInitialRoute(window.location.pathname)
   render(<OperatorLogin><BrowserRouter><App /></BrowserRouter></OperatorLogin>)

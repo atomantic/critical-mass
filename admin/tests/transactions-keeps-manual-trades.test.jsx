@@ -2,13 +2,21 @@ import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const ok = body => ({ ok: true, status: 200, json: async () => body })
+const ok = body => Response.json(body)
 
 it('keeps the Manual Trades panel and its input across a fills filter change', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=buy&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
     if (url.includes('/regime/fills')) {
       return ok({
         revision: 'r1',
@@ -22,7 +30,7 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
     if (url.includes('/regime/open-orders')) return ok({ orders: [] })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
     return ok({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
 
   fireEvent.click(await screen.findByRole('button', { name: /Manual Trades/ }))

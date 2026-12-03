@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import Dashboard from '../src/components/Dashboard'
 import ManualTrades from '../src/components/ManualTrades'
 import { ToastProvider } from '../src/components/ui/Toast'
+import { mockApi } from './fixtures/vitestApi'
 
 // jsdom does not implement <dialog> modality.
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
@@ -21,11 +22,11 @@ const summary = {
 const preview = { merge: false, pending: 2, pendingBaseQty: 0.5, pendingCostBasis: 1000, existingBodies: 0 }
 
 it('renders the DCA Export to Regime confirmation through the shared modal dialog', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => (url.includes('convert-dca') ? preview : url.includes('regime/status') ? { running: false } : {}),
-  })))
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/status?pair=BTC-USDC',
+    'POST /api/coinbase/regime/convert-dca?pair=BTC-USDC',
+  ], async (url) => Response.json(url.includes('convert-dca') ? preview : url.includes('regime/status') ? { running: false } : {}))
   render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
 
@@ -44,16 +45,20 @@ it('keeps the DCA export dialog open while the export is in flight and sends the
   let release
   const gate = new Promise(resolve => { release = resolve })
   const exportBodies = []
-  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/status?pair=BTC-USDC',
+    'POST /api/coinbase/regime/convert-dca?pair=BTC-USDC',
+  ], async (url, options = {}) => {
     if (url.includes('convert-dca')) {
       const body = JSON.parse(options.body)
-      if (body.preview) return { ok: true, status: 200, json: async () => preview }
+      if (body.preview) return Response.json(preview)
       exportBodies.push(body)
       await gate
-      return { ok: true, status: 200, json: async () => ({ summary: { pendingOrders: 2 } }) }
+      return Response.json({ summary: { pendingOrders: 2 } })
     }
-    return { ok: true, status: 200, json: async () => (url.includes('regime/status') ? { running: false } : {}) }
-  }))
+    return Response.json(url.includes('regime/status') ? { running: false } : {})
+  })
   render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
   const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
@@ -74,12 +79,9 @@ it('keeps the DCA export dialog open while the export is in flight and sends the
 })
 
 it('gives the unmatched-order Import and Dismiss actions a touch-sized target', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => ({
-    ok: true,
-    json: async () => url.includes('/manual-trades')
+  mockApi(['GET /api/cryptocom/regime/manual-trades?pair=CRO_USD', 'POST /api/cryptocom/regime/unaccounted-fills?pair=CRO_USD'], async url => Response.json(url.includes('/manual-trades')
       ? { success: true, trades: [] }
-      : { success: true, pending: false, unaccountedOrders: [{ orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1, avgPrice: 2, totalUsdc: 2, time: '2026-09-01T12:00:00Z' }] },
-  })))
+      : { success: true, pending: false, unaccountedOrders: [{ orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1, avgPrice: 2, totalUsdc: 2, time: '2026-09-01T12:00:00Z' }] }))
   render(<ManualTrades exchange="cryptocom" pair="CRO_USD" />)
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })

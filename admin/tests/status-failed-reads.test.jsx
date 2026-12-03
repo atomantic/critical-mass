@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { BrowserRouter } from '../src/lib/router'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useSentinelSocket.js', () => ({
   default: () => ({ connected: true, latestAlert: null }),
@@ -15,8 +16,8 @@ vi.mock('../src/components/updown/PriceChart', () => ({ default: () => null }))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const ok = body => ({ ok: true, status: 200, json: async () => body })
-const unavailable = error => ({ ok: false, status: 503, json: async () => ({ success: false, error }) })
+const ok = body => Response.json(body)
+const unavailable = error => Response.json({ success: false, error }, { status: 503 })
 
 const sentinelStatus = {
   running: true,
@@ -27,11 +28,11 @@ const sentinelStatus = {
 describe('Sentinel dashboard failed reads', () => {
   it('reports a failed status read instead of a disabled service and blocks Add Feed from replacing the saved list', async () => {
     let down = true
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
+    mockApi(['GET /api/sentinel/alerts', 'GET /api/sentinel/status'], async (url) => {
       if (url === '/api/sentinel/status') return down ? unavailable('Sentinel status store is unavailable') : ok(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [] })
       return ok({})
-    }))
+    })
     render(<SentinelDashboard />)
 
     expect(await screen.findByText('Sentinel status store is unavailable')).toBeTruthy()
@@ -49,11 +50,11 @@ describe('Sentinel dashboard failed reads', () => {
   })
 
   it('reports a failed alerts read instead of "No alerts yet"', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
+    mockApi(['GET /api/sentinel/alerts', 'GET /api/sentinel/status'], async (url) => {
       if (url === '/api/sentinel/status') return ok(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return unavailable('Alerts store is unavailable')
       return ok({})
-    }))
+    })
     render(<SentinelDashboard />)
 
     expect(await screen.findByText('Alerts store is unavailable')).toBeTruthy()
@@ -62,7 +63,11 @@ describe('Sentinel dashboard failed reads', () => {
 
   it('keeps the selected filter when an older alerts response lands last', async () => {
     let releaseAll
-    vi.stubGlobal('fetch', vi.fn((url) => {
+    mockApi([
+      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?severity=critical',
+      'GET /api/sentinel/status',
+    ], (url) => {
       if (url === '/api/sentinel/status') return Promise.resolve(ok(sentinelStatus))
       if (url === '/api/sentinel/alerts') {
         return new Promise(resolve => { releaseAll = () => resolve(ok({ items: [{ id: 'a', severity: 'info', title: 'Info alert' }] })) })
@@ -71,7 +76,7 @@ describe('Sentinel dashboard failed reads', () => {
         return Promise.resolve(ok({ items: [{ id: 'c', severity: 'critical', title: 'Critical alert' }] }))
       }
       return Promise.resolve(ok({}))
-    }))
+    })
     render(<SentinelDashboard />)
     await waitFor(() => expect(releaseAll).toBeTypeOf('function'))
 
@@ -88,7 +93,15 @@ describe('UpDown dashboard failed status read', () => {
   it('shows an error with Retry instead of a stopped engine and empty contract', async () => {
     let down = true
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
+    mockApi([
+      'GET /api/btc-feed/seconds?seconds=300',
+      'GET /api/updown/config',
+      'GET /api/updown/providers',
+      'GET /api/updown/signals',
+      'GET /api/updown/status',
+      'GET /api/updown/trades',
+      'GET /api/updown/up-dip',
+    ], async (url) => {
       if (url === '/api/updown/status') {
         return down ? unavailable('UpDown engine is restarting') : ok({ success: true, running: true, contract: { target: 70000, stop: 65000, range: 500, direction: 'up' }, position: null })
       }
@@ -96,7 +109,7 @@ describe('UpDown dashboard failed status read', () => {
       if (url === '/api/updown/signals') return ok({ signals: [] })
       if (url === '/api/updown/providers') return ok({ success: true, providers: [] })
       return ok({})
-    }))
+    })
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
 
     expect((await screen.findByRole('alert')).textContent).toContain('UpDown engine is restarting')
