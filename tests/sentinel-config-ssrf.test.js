@@ -9,6 +9,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const registerSentinelRoutes = require('../src/routes/sentinel-routes');
+const { createSentinelService } = require('../src/sentinel/sentinel-service');
+const os = require('node:os');
 
 const createFakeApp = () => {
   const handlers = {};
@@ -25,18 +27,17 @@ const createRes = () => ({
 
 const setup = () => {
   let updatedWith = null;
-  let started = false;
+  let applied = false;
   const app = createFakeApp();
   registerSentinelRoutes(app, {
     sentinelService: {
       getStatus: () => ({}),
-      stop: () => { started = false; },
-      start: () => { started = true; },
+      applyConfig: () => { applied = true; },
     },
     getSentinelConfig: () => ({ feeds: [] }),
     updateSentinelConfig: (updates) => { updatedWith = updates; },
   });
-  return { app, getUpdatedWith: () => updatedWith, wasStarted: () => started };
+  return { app, getUpdatedWith: () => updatedWith, wasApplied: () => applied };
 };
 
 const invoke = async (app, body) => {
@@ -87,14 +88,14 @@ describe('PUT /api/sentinel/config rejects unsafe feed URLs (issue #215-A)', () 
   });
 
   it('accepts a config update with safe feed URLs and persists it', async () => {
-    const { app, getUpdatedWith, wasStarted } = setup();
+    const { app, getUpdatedWith, wasApplied } = setup();
     const res = await invoke(app, { feeds: [{ name: 'ok', url: 'http://1.1.1.1/rss' }] });
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.success, true);
     assert.deepEqual(res.body.persistence, { configSaved: true, alertStateSaved: true });
     assert.ok(getUpdatedWith(), 'expected updateSentinelConfig to have been called');
     assert.equal(getUpdatedWith().feeds[0].url, 'http://1.1.1.1/rss');
-    assert.equal(wasStarted(), true, 'service should be restarted after a successful config update');
+    assert.equal(wasApplied(), true, 'the service applies the saved configuration');
   });
 
   it('accepts a config update that has no feeds key at all', async () => {
@@ -137,28 +138,58 @@ describe('GET /api/sentinel/status response structure (issue #456)', () => {
   });
 });
 
-describe('PUT /api/sentinel/config when stop() fails to save state (issue #1503)', () => {
-  it('still restarts Sentinel and names the failed state save', async () => {
-    let running = true;
-    let savedConfig = { enabled: true, feeds: [] };
+describe('PUT /api/sentinel/config lifecycle', () => {
+  const setupService = ({ writeJSON = () => {}, fetchAllFeeds = async () => [] } = {}) => {
+    let config = { enabled: true, pollIntervalMs: 60_000, feeds: [] };
+    const service = createSentinelService({ to: () => ({ emit: () => {} }) }, {
+      getSentinelConfig: () => config,
+      readJSON: () => null,
+      writeJSON,
+      fetchAllFeeds,
+      DATA_DIR: os.tmpdir(),
+    });
     const app = createFakeApp();
     registerSentinelRoutes(app, {
-      sentinelService: {
-        getStatus: () => ({}),
-        stop: () => { running = false; throw new Error('ENOSPC disk full'); },
-        start: () => { running = true; },
-      },
-      getSentinelConfig: () => savedConfig,
-      updateSentinelConfig: (updates) => { savedConfig = { ...savedConfig, ...updates }; },
+      // Config saves are delegated to the service; the route cannot call start or stop.
+      sentinelService: { applyConfig: service.applyConfig },
+      getSentinelConfig: () => config,
+      updateSentinelConfig: (updates) => { config = { ...config, ...updates }; },
     });
-    const feeds = [{ name: 'Saved feed', url: 'http://1.1.1.1/rss', enabled: true }];
-    const res = await invoke(app, { feeds, enabled: false });
-    assert.equal(running, true, 'Sentinel must be running after the restart');
+    service.start();
+    return { app, service };
+  };
+
+  it('replaces the running poll interval with the one saved by the route', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    let fetches = 0;
+    const { app, service } = setupService({ fetchAllFeeds: async () => { fetches++; return []; } });
+    t.after(() => service.stop());
+    const res = await invoke(app, { pollIntervalMs: 120_000 });
+    assert.equal(res.statusCode, 200);
+    assert.equal(service.getStatus().running, true);
+    t.mock.timers.tick(5000);
+    assert.equal(fetches, 1, 'runs the initial poll');
+    t.mock.timers.tick(55_000);
+    assert.equal(fetches, 1, 'the original interval was cleared');
+    // Let the initial request settle before driving the new interval.
+    await service.forcePoll();
+    t.mock.timers.tick(60_000);
+    assert.equal(fetches, 2, 'runs on the updated interval');
+  });
+
+  it('still restarts Sentinel and names the failed state save', async (t) => {
+    let failing = true;
+    const { app, service } = setupService({
+      writeJSON: () => { if (failing) throw new Error('ENOSPC disk full'); },
+    });
+    t.after(() => { failing = false; service.stop(); });
+    const res = await invoke(app, { pollIntervalMs: 120_000 });
+    assert.equal(service.getStatus().running, true, 'Sentinel must be running after the restart');
     assert.equal(res.statusCode, 500);
     assert.equal(res.body.success, false);
     assert.match(res.body.error, /saved and Sentinel restarted/);
     assert.match(res.body.error, /alert state could not be written/);
     assert.deepEqual(res.body.persistence, { configSaved: true, alertStateSaved: false });
-    assert.deepEqual(res.body.config, { enabled: false, feeds });
+    assert.deepEqual(res.body.config, { enabled: true, pollIntervalMs: 120_000, feeds: [] });
   });
 });

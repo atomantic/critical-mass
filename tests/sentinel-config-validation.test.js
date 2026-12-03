@@ -30,8 +30,7 @@ const setup = () => {
   registerSentinelRoutes(app, {
     sentinelService: {
       getStatus: () => ({}),
-      stop: () => {},
-      start: () => {},
+      applyConfig: () => {},
     },
     getSentinelConfig: () => ({ feeds: [] }),
     updateSentinelConfig: (updates) => { updatedWith = updates; },

@@ -269,4 +269,83 @@ const pagedEnvelope = (all, paging) => {
   return { success: true, items, total: all.length, limit: paging.limit, offset: paging.offset };
 };
 
-module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };
+/** @typedef {Record<string, import('express').IRouterMatcher<any>>} MonitorRouteRegistrar */
+/** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
+/** @typedef {Pick<ReturnType<typeof import('../poll-monitor').createPollMonitor>, 'getStatus' | 'getAlerts' | 'forcePoll' | 'dismissAlert' | 'clearAlerts' | 'applyConfig'>} MonitorRouteService */
+/**
+ * Register the alert, polling and configuration endpoints shared by the monitors.
+ * @param {MonitorRouteRegistrar} app
+ * @param {string} prefix
+ * @param {MonitorRouteService} monitor
+ * @param {object} options
+ * @param {string} options.name
+ * @param {() => {enabled?: boolean}} options.getConfig
+ * @param {(value: object) => void} options.updateConfig
+ * @param {(body: unknown, logger: ReturnType<typeof createContextLogger>) => MonitorConfigValidation | Promise<MonitorConfigValidation>} options.validateConfig
+ * @param {(query: import('express').Request['query']) => object} options.getAlertFilter
+ * @param {(status: any) => object} [options.getPollResponse]
+ * @param {string} [options.disabledPollError]
+ * @param {string} options.stateSaveError
+ */
+const registerMonitorRoutes = (app, prefix, monitor, {
+  name, getConfig, updateConfig, validateConfig, getAlertFilter,
+  getPollResponse = (status) => status, disabledPollError, stateSaveError,
+}) => {
+  const routeLogger = (path) => createContextLogger({ module: `${name.toLowerCase()}-routes`, route: prefix + path });
+
+  app.get(`${prefix}/status`, (req, res) => {
+    res.json({ success: true, ...monitor.getStatus(), config: getConfig() });
+  });
+
+  app.get(`${prefix}/alerts`, (req, res) => {
+    res.json(pagedEnvelope(monitor.getAlerts(getAlertFilter(req.query)), parsePaging(req.query)));
+  });
+
+  app.post(`${prefix}/poll`, asyncRoute(async (req, res) => {
+    if (disabledPollError && !getConfig().enabled) {
+      return res.status(409).json({ success: false, error: disabledPollError });
+    }
+    routeLogger('/poll').info(`ℹ️ ${name} force poll requested via API`, { action: 'force-poll' });
+    await monitor.forcePoll();
+    res.json({ success: true, ...getPollResponse(monitor.getStatus()) });
+  }));
+
+  app.post(`${prefix}/dismiss/:alertId`, (req, res) => {
+    if (!monitor.dismissAlert(req.params.alertId)) return res.status(404).json({ success: false, error: 'Alert not found' });
+    res.json({ success: true });
+  });
+
+  app.delete(`${prefix}/alerts`, (req, res) => {
+    monitor.clearAlerts();
+    routeLogger('/alerts').info(`ℹ️ ${name} alerts cleared via API`, { action: 'clear-alerts' });
+    res.json({ success: true });
+  });
+
+  app.put(`${prefix}/config`, asyncRoute(async (req, res) => {
+    const logger = routeLogger('/config');
+    const validation = await validateConfig(req.body, logger);
+    if ('errors' in validation) return sendValidationErrors(res, validation.errors);
+    if ('error' in validation) return res.status(400).json({ success: false, error: validation.error });
+
+    const { value } = validation;
+    updateConfig(value);
+    try {
+      monitor.applyConfig();
+    } catch (err) {
+      logger.error(`❌ ${name} alert state could not be saved during restart: ${err.message}`, {
+        action: 'update-config', error: err.message,
+      });
+      return res.status(500).json({
+        success: false,
+        config: getConfig(),
+        persistence: { configSaved: true, alertStateSaved: false },
+        error: `${stateSaveError}: ${err.message}`,
+      });
+    }
+
+    logger.info(`ℹ️ ${name} config updated via API`, { action: 'update-config', keys: Object.keys(value) });
+    res.json({ success: true, config: getConfig(), persistence: { configSaved: true, alertStateSaved: true } });
+  }));
+};
+
+module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse, registerMonitorRoutes };

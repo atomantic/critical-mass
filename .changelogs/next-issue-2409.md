@@ -1,0 +1,1 @@
+- Arbitrage runs one follow-up when a poll is requested during an active poll. Sentinel applies saved polling settings through the shared monitor service.

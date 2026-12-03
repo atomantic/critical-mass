@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const { planVenue, analyzeVenue } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');
 const { createContextLogger } = require('../logger');
-const { quarantineIfUnreadable } = require('../state-file-quarantine');
+const { createPollMonitor } = require('../poll-monitor');
 const { tradeEvents } = require('../trade-events');
 
 const arbitrageLogger = createContextLogger({ module: 'arbitrage-service' });
@@ -46,15 +46,14 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
 /**
  * @param {Object} io - realtime bus (src/realtime-bus.js)
  * @param {Object} deps
- * @param {Function} deps.readJSON
- * @param {Function} deps.writeJSON
+ * @param {import('../poll-monitor').MonitorOptions['readJSON']} deps.readJSON
+ * @param {import('../poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON
  * @param {string} deps.DATA_DIR
- * @param {Function} deps.getArbitrageConfig
+ * @param {() => import('../poll-monitor').MonitorConfig} deps.getArbitrageConfig
  * @param {Record<string, any>} [deps.sources] - venue sources override for tests
  * @param {Function} [deps.fetchReferenceFx] - reference FX override for tests
  * @param {(ms: number) => Promise<void>} [deps.sleep] - request spacing override for tests
  * @param {() => number} [deps.now]
- * @returns {Object}
  */
 const createArbitrageService = (io, deps) => {
   const {
@@ -65,20 +64,6 @@ const createArbitrageService = (io, deps) => {
   } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
-  /** @type {NodeJS.Timeout|null} */
-  let pollTimer = null;
-  /** @type {NodeJS.Timeout|null} */
-  let initialPollTimeout = null;
-  let running = false;
-  let lifecycleGeneration = 0;
-  /** @type {Promise<void>|null} */
-  let activePoll = null;
-
-  /** @type {Array<Object>} */
-  let alerts = [];
-  let pollCount = 0;
-  let errorCount = 0;
-  let lastPollAt = null;
   let lastPollDurationMs = null;
 
   /** @type {Map<string, { markets: any[], fetchedAt: number }>} */
@@ -102,31 +87,15 @@ const createArbitrageService = (io, deps) => {
   /** @type {Map<string, { hits: number, misses: number }>} */
   const conditions = new Map();
 
-  const loadState = () => {
-    quarantineIfUnreadable(stateFilePath, arbitrageLogger);
-    const saved = readJSON(stateFilePath, null);
-    alerts = Array.isArray(saved?.alerts) ? saved.alerts : [];
-    pollCount = Number(saved?.pollCount) || 0;
-    lastPollAt = saved?.lastPollAt || null;
-    // Streaks are not persisted: after a restart an open episode must be seen
-    // again, or it closes after closeAfterPolls misses.
-    conditions.clear();
+  /** @type {import('../poll-monitor').MonitorOptions['trimAlerts']} */
+  const trimAlerts = (alerts, { maxAlerts }) => {
+    if (!(alerts.length > maxAlerts)) return alerts;
+    // Trim oldest closed episodes first; an open episode is never dropped.
+    const open = alerts.filter((a) => a.status === 'open');
+    const closed = alerts.filter((a) => a.status !== 'open');
+    return [...closed.slice(Math.max(0, closed.length - Math.max(0, maxAlerts - open.length))), ...open]
+      .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
   };
-  loadState();
-
-  const persistState = () => {
-    const { maxAlerts } = getArbitrageConfig();
-    if (alerts.length > maxAlerts) {
-      // Trim oldest closed episodes first; an open episode is never dropped.
-      const open = alerts.filter((a) => a.status === 'open');
-      const closed = alerts.filter((a) => a.status !== 'open');
-      alerts = [...closed.slice(Math.max(0, closed.length - Math.max(0, maxAlerts - open.length))), ...open]
-        .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
-    }
-    writeJSON(stateFilePath, { alerts, pollCount, lastPollAt });
-  };
-
-  const emit = (event, payload) => io.to(ROOM).emit(event, payload);
 
   /** @returns {Promise<void>} */
   const refreshReferenceFx = async (config, isCurrent) => {
@@ -315,7 +284,8 @@ const createArbitrageService = (io, deps) => {
     });
   };
 
-  const closeInactiveAlerts = (config, stopped = !config.enabled) => {
+  /** @param {import('../poll-monitor').AlertContext} context */
+  const closeInactiveAlerts = ({ config, alerts, emitAlert }, stopped = !config.enabled) => {
     const isInactive = (venue) => stopped || !config.venues[venue]?.enabled;
     for (const key of conditions.keys()) {
       if (isInactive(key.split(':')[1])) conditions.delete(key);
@@ -331,7 +301,7 @@ const createArbitrageService = (io, deps) => {
       alert.closedAt = at;
       alert.closeReason = stopped ? 'monitor stopped' : 'venue disabled';
       changed = true;
-      emit('arbitrage:alert', alert);
+      emitAlert(alert);
     }
     return changed;
   };
@@ -340,10 +310,10 @@ const createArbitrageService = (io, deps) => {
    * Advance episode state from this poll's conditions.
    * @param {Array<Object>} found - conditions present this poll
    * @param {Set<string>} observedVenues - venues read successfully this poll
-   * @param {Object} config
+   * @param {import('../poll-monitor').AlertContext} context
    * @returns {boolean} whether alerts changed
    */
-  const applyConditions = (found, observedVenues, config) => {
+  const applyConditions = (found, observedVenues, { config, alerts, emitAlert }) => {
     const at = new Date(now()).toISOString();
     let changed = false;
     const present = new Set();
@@ -381,7 +351,7 @@ const createArbitrageService = (io, deps) => {
         };
         alerts.push(alert);
         changed = true;
-        emit('arbitrage:alert', alert);
+        emitAlert(alert);
         notifyOpened(alert);
         arbitrageLogger.info(`ℹ️ Arbitrage ${alert.type} opened: ${alert.venueLabel} ${alert.pair}`, {
           action: 'alert-open', venue: alert.venue, pair: alert.pair, type: alert.type,
@@ -401,7 +371,7 @@ const createArbitrageService = (io, deps) => {
         open.closedAt = at;
         changed = true;
         notifyClosed(open);
-        emit('arbitrage:alert', open);
+        emitAlert(open);
       }
       if (!open || open.status === 'closed') conditions.delete(key);
     }
@@ -412,125 +382,44 @@ const createArbitrageService = (io, deps) => {
     return changed;
   };
 
-  const runPoll = async (generation, allowStopped) => {
-    const config = getArbitrageConfig();
-    const isCurrent = () => generation === lifecycleGeneration && (running || allowStopped);
-    if (!config.enabled || !isCurrent()) return;
+  /** @param {import('../poll-monitor').PollContext} context */
+  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, pollCount, finishPoll }) => {
     const startedAt = now();
-    try {
-      await refreshReferenceFx(config, isCurrent);
-      if (!isCurrent()) return;
-      const pollSources = getSources(config);
-      const venueIds = VENUE_IDS.filter((id) => config.venues[id]?.enabled);
-      const results = await Promise.all(venueIds.map((id) => pollVenue(id, pollSources[id], config, isCurrent)));
-      if (!isCurrent()) return;
+    await refreshReferenceFx(config, isCurrent);
+    if (!isCurrent()) return;
+    const pollSources = getSources(config);
+    const venueIds = VENUE_IDS.filter((id) => config.venues[id]?.enabled);
+    const results = await Promise.all(venueIds.map((id) => pollVenue(id, pollSources[id], config, isCurrent)));
+    if (!isCurrent()) return;
 
-      const venues = {};
-      const observed = new Set();
-      const found = [];
-      for (const result of results) {
-        venues[result.id] = result;
-        if (!result.ok || !result.analysis) continue;
-        observed.add(result.id);
-        found.push(...conditionsFor(result, config));
-      }
-      snapshot = { at: new Date(now()).toISOString(), venues };
-      const changed = applyConditions(found, observed, config);
-      pollCount++;
-      lastPollAt = snapshot.at;
-      lastPollDurationMs = now() - startedAt;
-      const failed = results.filter((r) => !r.ok);
-      if (failed.length) {
-        arbitrageLogger.warn(`⚠️ Arbitrage poll: ${failed.length}/${results.length} venues unavailable`, {
-          action: 'poll', failed: failed.map((r) => `${r.id}: ${r.error}`),
-        });
-      }
-      if (changed || alerts.some((a) => a.status === 'open') || pollCount % 30 === 1) persistState();
-      emit('arbitrage:status', getStatus());
-    } catch (err) {
-      if (!isCurrent()) return;
-      errorCount++;
-      arbitrageLogger.error(`❌ Arbitrage poll error: ${err.message}`, { action: 'poll', errorCount, error: err.message });
+    const venues = {};
+    const observed = new Set();
+    const found = [];
+    for (const result of results) {
+      venues[result.id] = result;
+      if (!result.ok || !result.analysis) continue;
+      observed.add(result.id);
+      found.push(...conditionsFor(result, config));
     }
-  };
-
-  /** Coalesce overlapping polls (a slow Kraken read can outlast the interval). */
-  const poll = ({ allowStopped = false } = {}) => {
-    if (!running && !allowStopped) return activePoll || Promise.resolve();
-    if (activePoll) return activePoll;
-    const generation = lifecycleGeneration;
-    const tracked = runPoll(generation, allowStopped).finally(() => {
-      if (activePoll === tracked) activePoll = null;
-    });
-    activePoll = tracked;
-    return tracked;
-  };
-
-  const start = () => {
-    const config = getArbitrageConfig();
-    if (running) return;
-    if (closeInactiveAlerts(config)) {
-      try {
-        persistState();
-      } catch (err) {
-        arbitrageLogger.error(`❌ Could not save inactive arbitrage alerts: ${err.message}`, { action: 'start' });
-      }
+    snapshot = { at: new Date(now()).toISOString(), venues };
+    const alerts = getAlertList();
+    const changed = applyConditions(found, observed, { config, alerts, emitAlert });
+    lastPollDurationMs = now() - startedAt;
+    const failed = results.filter((r) => !r.ok);
+    if (failed.length) {
+      arbitrageLogger.warn(`⚠️ Arbitrage poll: ${failed.length}/${results.length} venues unavailable`, {
+        action: 'poll', failed: failed.map((r) => `${r.id}: ${r.error}`),
+      });
     }
-    if (!config.enabled) {
-      arbitrageLogger.info('ℹ️ Arbitrage monitor disabled', { action: 'start', enabled: false });
-      return;
-    }
-    running = true;
-    lifecycleGeneration++;
-    pollTimer = setInterval(() => { poll(); }, config.pollIntervalMs);
-    initialPollTimeout = setTimeout(() => { poll(); }, 5000);
-    arbitrageLogger.info(`ℹ️ Arbitrage monitor started, polling every ${config.pollIntervalMs / 1000}s`, {
-      action: 'start', pollIntervalMs: config.pollIntervalMs,
-    });
+    finishPoll(snapshot.at, changed || alerts.some((a) => a.status === 'open') || pollCount % 30 === 0);
   };
 
-  const pausePolling = () => {
-    running = false;
-    lifecycleGeneration++;
-    activePoll = null;
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    if (initialPollTimeout) { clearTimeout(initialPollTimeout); initialPollTimeout = null; }
-  };
-
-  const stop = ({ preserveAlerts = false } = {}) => {
-    const wasRunning = running;
-    pausePolling();
-    const changed = !preserveAlerts && closeInactiveAlerts(getArbitrageConfig(), true);
-    persistState();
-    if (changed) emit('arbitrage:status', getStatus());
-    if (wasRunning) arbitrageLogger.info('ℹ️ Arbitrage monitor stopped', { action: 'stop' });
-  };
-
-  const applyConfig = () => {
-    const config = getArbitrageConfig();
-    // Cancel the old poll before refreshing market discovery or closing episodes.
-    pausePolling();
-    getSources(config);
-    closeInactiveAlerts(config);
-    try {
-      persistState();
-    } finally {
-      start();
-      emit('arbitrage:status', getStatus());
-    }
-  };
-
-  const getStatus = () => {
-    const config = getArbitrageConfig();
+  const getStatusDetails = (config, alerts) => {
     const venueSources = sources || getSources(config);
     return {
       dashboardVersion: ARBITRAGE_DASHBOARD_VERSION,
-      running,
       enabled: config.enabled,
-      lastPollAt,
       lastPollDurationMs,
-      pollCount,
-      errorCount,
       referenceFx: {
         enabled: config.referenceFx.enabled,
         fetchedAt: referenceFx.fetchedAt ? new Date(referenceFx.fetchedAt).toISOString() : null,
@@ -552,7 +441,6 @@ const createArbitrageService = (io, deps) => {
           failedBooks: v?.failedBooks?.length ?? 0,
         };
       }),
-      totalAlerts: alerts.length,
       openAlerts: alerts.filter((a) => a.status === 'open').length,
       openOpportunities: alerts.filter((a) => a.status === 'open' && a.type === 'opportunity').length,
     };
@@ -572,42 +460,33 @@ const createArbitrageService = (io, deps) => {
     }])),
   });
 
-  /**
-   * Alerts: open first, then newest-opened first.
-   * @param {{ status?: string, type?: string }} [filter]
-   */
-  const getAlerts = (filter = {}) => alerts
-    .filter((a) => (!filter.status || a.status === filter.status) && (!filter.type || a.type === filter.type))
-    .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || Date.parse(b.openedAt) - Date.parse(a.openedAt));
-
-  const dismissAlert = (alertId) => {
-    const alert = alerts.find((a) => a.id === alertId);
-    if (!alert) return false;
-    alert.dismissed = true;
-    persistState();
-    emit('arbitrage:status', getStatus());
-    return true;
-  };
-
-  /** Clear closed episodes; open ones keep tracking. */
-  const clearAlerts = () => {
-    alerts = alerts.filter((a) => a.status === 'open');
-    persistState();
-    emit('arbitrage:status', getStatus());
-  };
-
-  return {
-    start,
-    stop,
-    applyConfig,
-    reloadState: loadState,
-    getStatus,
-    getSnapshot,
-    getAlerts,
-    forcePoll: () => poll({ allowStopped: true }),
-    dismissAlert,
-    clearAlerts,
-  };
+  const monitor = createPollMonitor({
+    name: 'Arbitrage',
+    room: ROOM,
+    io,
+    getConfig: getArbitrageConfig,
+    runPoll,
+    stateFile: stateFilePath,
+    readJSON,
+    writeJSON,
+    queueWhileActive: true,
+    getStatusDetails,
+    // Open episodes first, then newest-opened first.
+    selectAlerts: (alerts, { status, type }) => alerts
+      .filter((a) => (!status || a.status === status) && (!type || a.type === type))
+      .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || Date.parse(b.openedAt) - Date.parse(a.openedAt)),
+    retainOnClear: (alert) => alert.status === 'open',
+    trimAlerts,
+    // A restored open episode is tracked again from the next poll.
+    loadExtraState: () => conditions.clear(),
+    onStart: closeInactiveAlerts,
+    onStop: (context) => closeInactiveAlerts(context, true),
+    onConfigChange: (context) => {
+      getSources(context.config);
+      closeInactiveAlerts(context);
+    },
+  });
+  return { ...monitor, getSnapshot };
 };
 
 module.exports = { createArbitrageService, STATE_FILE };

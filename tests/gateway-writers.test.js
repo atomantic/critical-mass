@@ -36,7 +36,7 @@ it('uses the same seven writers for backup and restore with operation-specific r
   assert.deepEqual(restoreWriters.map(({ name }) => name), names);
 
   const stops = [
-    ['updown', 'stop', undefined], ['sentinel', 'stop', undefined],
+    ['updown', 'stop', undefined], ['sentinel', 'stop', { preserveAlerts: true }],
     ['arbitrage', 'stop', { preserveAlerts: true }], 'paper:stop', 'shadow:stop',
     'history:pause', 'seconds:pause',
   ];
