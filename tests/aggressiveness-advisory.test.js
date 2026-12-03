@@ -1,7 +1,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/aggressiveness-advisory');
-const { validateRegimeConfig, validateNotificationConfigUpdate } = require('../src/config-validator');
+const { validateRegimeConfig } = require('../src/config-validator');
+const { validateConfigUpdate } = require('../src/schema-validate');
+const { NOTIFICATION_CONFIG_SCHEMA } = require('../src/config-settings/notification');
 const { shouldSendEvent } = require('../src/notifier');
 const { NOTIFICATION_DEFAULTS } = require('../src/config-utils');
 
@@ -49,7 +51,7 @@ describe('sustained advisory', () => {
       assert.equal(validateRegimeConfig({ aggressivenessSuggestionHours: value }).valid, false);
     }
     assert.equal(validateRegimeConfig({ aggressivenessSuggestionHours: 0.5 }).valid, true);
-    assert.deepEqual(validateNotificationConfigUpdate({ events: { aggressiveness_suggestion: true } }).errors, []);
+    assert.deepEqual(validateConfigUpdate(NOTIFICATION_CONFIG_SCHEMA, { events: { aggressiveness_suggestion: true } }, { unknown: 'error' }).errors, []);
   });
   it('requires explicit Telegram opt-in and respects quiet hours', () => {
     const config = { ...NOTIFICATION_DEFAULTS, enabled: true, telegram: { botToken: 'test', chatId: 'test' }, events: {} };

@@ -11,7 +11,8 @@ const pathsModule = require('../src/paths');
 const realFs = { ...fs };
 
 const configUtils = require('../src/config-utils');
-const { validateConfigUpdate, EXCHANGE_CONFIG_SCHEMA } = require('../src/config-validator');
+const { validateConfigUpdate } = require('../src/schema-validate');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config-settings/exchange');
 
 const {
   DEFAULTS,

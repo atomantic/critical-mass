@@ -17,7 +17,7 @@ vi.mock('../../shared/regime-fields.mjs', async importOriginal => {
   return { ...actual, REGIME_FIELDS: fields, REGIME_DEFAULTS: defaults, REGIME_FIELD_RULES: rules }
 })
 
-const { validateConfigUpdate } = createRequire(import.meta.url)('../../src/config-validation')
+const { validateConfigUpdate } = createRequire(import.meta.url)('../../src/schema-validate')
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('renders, validates and saves a new card field from its declaration alone', async () => {

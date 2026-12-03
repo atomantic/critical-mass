@@ -27,6 +27,7 @@ const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.jso
 // A coinbase fund whose stored regime block carries three dead keys (mirrors the
 // live coinbase/BTC-USDC config that triggered the bug).
 const BASE_CONFIG = {
+  global: { schedulerInterval: 30000 },
   exchanges: {
     coinbase: {
       pairs: {
@@ -439,6 +440,15 @@ describe('PUT /api/:exchange/config persists consolidation settings (#548)', () 
   };
 
   const reqFor = (body) => ({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body });
+
+  it('rejects a mixed update with an unknown fund field without saving', async () => {
+    const { app, fsMocks } = setup();
+    const before = fsMocks.user();
+    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ enabled: false, unknownKey: true }));
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body.errors, ['unknownKey: unknown field']);
+    assert.deepEqual(fsMocks.user(), before);
+  });
 
   it('saves and a follow-up GET reports both consolidation fields', async () => {
     const { app } = setup();

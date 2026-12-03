@@ -5,15 +5,17 @@
  * back-edge and keep updates on the shared config write lock.
  */
 
+const { isPlainObject } = require('../value-guards');
+
 const UPDOWN_PRICE_SOURCES = Object.freeze(['coinbase', 'cryptocom']);
 const UPDOWN_DEFAULTS = Object.freeze({ priceSource: 'coinbase' });
+const UPDOWN_CONFIG_SCHEMA = {
+  priceSource: { type: 'string', enum: UPDOWN_PRICE_SOURCES, required: true },
+};
 
 /**
  * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any }} deps
  */
-/** @param {unknown} v @returns {v is Record<string, any>} */
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
 const createUpDownSettings = ({ loadConfig, mutateConfig }) => {
   /**
    * A missing block or key means the default. A present but invalid value
@@ -46,4 +48,4 @@ const createUpDownSettings = ({ loadConfig, mutateConfig }) => {
   return { getUpDownConfig, setUpDownPriceSource };
 };
 
-module.exports = { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS };
+module.exports = { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS, UPDOWN_CONFIG_SCHEMA };

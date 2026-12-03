@@ -7,7 +7,7 @@
  * `pruneBackups`'s raw slice (`0`/`null` deletes every stored archive). This
  * asserts the route now validates via BACKUP_CONFIG_SCHEMA like every sibling
  * settings route, rejects out-of-range/wrong-type input with 400 and leaves
- * the stored config untouched, drops unknown keys, and that a valid PUT still
+ * the stored config untouched, rejects unknown keys, and that a valid PUT still
  * round-trips against GET.
  */
 const { describe, it, afterEach, mock } = require('node:test');
@@ -130,13 +130,14 @@ describe('PUT /api/backups/config', () => {
     });
   }
 
-  it('drops an unknown key instead of persisting it', async () => {
-    const { app } = setup();
+  it('rejects a mixed update with an unknown key and leaves config unchanged', async () => {
+    const { app, getRescheduleCalls } = setup();
+    const before = configUtils.getBackupConfig();
     const res = await putConfig(app, { maxBackups: 3, unknownKey: 'sneaky' });
-    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.equal(res.body.config.maxBackups, 3);
-    assert.equal(res.body.config.unknownKey, undefined);
-    assert.equal(configUtils.getBackupConfig().unknownKey, undefined);
+    assert.equal(res.statusCode, 400, JSON.stringify(res.body));
+    assert.deepEqual(res.body.errors, ['unknownKey: unknown field']);
+    assert.deepEqual(configUtils.getBackupConfig(), before);
+    assert.equal(getRescheduleCalls(), 0);
   });
 
   it('accepts a valid update, persists it, reschedules the timer, and round-trips against GET', async () => {

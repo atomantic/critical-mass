@@ -651,7 +651,7 @@ const { getNotificationConfig, updateNotificationConfig } = createNotificationSe
 const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressivenessSettings({
   loadConfig, mutateConfig, computeDiff, configLogger, validateRegimeConfig,
 });
-const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig, globalDefaults: GLOBAL_DEFAULTS });
+const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig });
 const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({ loadConfig, mutateConfig });
 const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({ loadConfig, mutateConfig });
 const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ loadConfig, mutateConfig });

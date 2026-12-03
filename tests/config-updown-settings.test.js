@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 
 const { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS } = require('../src/config-settings/updown');
 const { GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG, getUpDownConfig, setUpDownPriceSource } = require('../src/config-utils');
-const { validateConfigUpdate } = require('../src/config-validation');
-const { UPDOWN_CONFIG_SCHEMA } = require('../src/config-validator');
+const { validateConfigUpdate } = require('../src/schema-validate');
+const { UPDOWN_CONFIG_SCHEMA } = require('../src/config-settings/updown');
 
 const make = (global) => {
   const config = { global };

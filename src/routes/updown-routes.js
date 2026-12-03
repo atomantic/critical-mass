@@ -9,10 +9,10 @@
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { createContextLogger } = require('../logger');
-const { parsePaging, pagedEnvelope } = require('./route-utils');
+const { parsePaging, pagedEnvelope, sendValidationErrors } = require('./route-utils');
 const { readLastArchive } = require('../updown/source-switch');
-const { validateConfigUpdate } = require('../config-validation');
-const { UPDOWN_CONFIG_SCHEMA } = require('../config-validator');
+const { validateConfigUpdate } = require('../schema-validate');
+const { UPDOWN_CONFIG_SCHEMA } = require('../config-settings/updown');
 const { stripImageMetadata } = require('../updown/image-metadata');
 const { parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision-client');
 const {
@@ -361,28 +361,19 @@ module.exports = (app, deps) => {
   // Switching archives the paper history and restarts UpDown on the new source.
   app.put('/api/updown/config', async (req, res) => {
     const logger = updownRouteLogger('/api/updown/config');
-    const body = req.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return res.status(400).json({ success: false, error: 'Request body must be a JSON object' });
-    }
-    const unknown = Object.keys(body).filter(key => !Object.hasOwn(UPDOWN_CONFIG_SCHEMA, key));
-    if (unknown.length > 0 || !Object.hasOwn(body, 'priceSource')) {
-      return res.status(400).json({ success: false, error: `Only priceSource can be set${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}` });
-    }
-    const { errors } = validateConfigUpdate(UPDOWN_CONFIG_SCHEMA, body);
-    if (errors.length > 0) {
-      return res.status(400).json({ success: false, error: errors.join('; '), errors });
-    }
+    const { value, errors } = validateConfigUpdate(UPDOWN_CONFIG_SCHEMA, req.body, { unknown: 'error' });
+    if (errors.length > 0) return sendValidationErrors(res, errors);
+
     try {
-      const { archiveDir, summary } = await updownService.switchPriceSource(body.priceSource);
-      res.json({ success: true, priceSource: body.priceSource, archiveDir, summary });
+      const { archiveDir, summary } = await updownService.switchPriceSource(value.priceSource);
+      res.json({ success: true, priceSource: value.priceSource, archiveDir, summary });
     } catch (err) {
       const status = SWITCH_REFUSAL_STATUS[err?.code] ?? 500;
       if (status !== 500) return res.status(status).json({ success: false, error: err.message, code: err.code });
       const current = updownService.getStatus().priceSource ?? 'the previous source';
-      logger.error(`❌ 📊 UpDown price source switch failed to=${body.priceSource} err=${err.message}`, {
+      logger.error(`❌ 📊 UpDown price source switch failed to=${value.priceSource} err=${err.message}`, {
         action: 'switch-source',
-        to: body.priceSource,
+        to: value.priceSource,
         error: err.message,
       });
       res.status(500).json({ success: false, error: `Price source switch failed; ${current} is still active: ${err.message}` });

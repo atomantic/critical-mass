@@ -38,6 +38,30 @@ const NOTIFICATION_DEFAULTS = {
   quietHours: { enabled: false, start: 23, end: 7 },
 };
 
+const hour = { type: 'number', min: 0, max: 23, integer: true };
+const NOTIFICATION_CONFIG_SCHEMA = {
+  enabled: { type: 'boolean' },
+  dailySummaryHour: hour,
+  rateLimitMs: { type: 'number', min: 1000, max: 300000, integer: true },
+  // Recognize read-only GET metadata for clients that round-trip their config.
+  timezone: {},
+  telegram: {
+    type: 'object',
+    fields: {
+      botToken: { type: 'string', maxLength: 200 },
+      chatId: { type: 'string', maxLength: 200 },
+    },
+  },
+  events: {
+    type: 'object',
+    fields: Object.fromEntries(Object.keys(NOTIFICATION_DEFAULTS.events).map(key => [key, { type: 'boolean' }])),
+  },
+  quietHours: {
+    type: 'object',
+    fields: { enabled: { type: 'boolean' }, start: hour, end: hour },
+  },
+};
+
 /** Create the settings service using the facade-owned config operations. */
 const createNotificationSettings = ({ loadConfig, mutateConfig }) => {
   /**
@@ -83,4 +107,4 @@ const createNotificationSettings = ({ loadConfig, mutateConfig }) => {
   return { getNotificationConfig, updateNotificationConfig };
 };
 
-module.exports = { createNotificationSettings, NOTIFICATION_DEFAULTS };
+module.exports = { createNotificationSettings, NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA };

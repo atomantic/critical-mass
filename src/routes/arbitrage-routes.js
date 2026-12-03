@@ -7,7 +7,8 @@
  */
 
 const { registerMonitorRoutes } = require('./route-utils');
-const { validateArbitrageConfigUpdate } = require('../config-settings/arbitrage');
+const { validateConfigUpdate } = require('../schema-validate');
+const { ARBITRAGE_CONFIG_SCHEMA } = require('../config-settings/arbitrage');
 
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app
@@ -19,9 +20,10 @@ module.exports = (app, { arbitrageService, getArbitrageConfig, updateArbitrageCo
     getConfig: getArbitrageConfig,
     updateConfig: updateArbitrageConfig,
     validateConfig: (body) => {
-      const { value, errors } = validateArbitrageConfigUpdate(body);
+      const { value, errors } = validateConfigUpdate(ARBITRAGE_CONFIG_SCHEMA, body, { unknown: 'error' });
       if (errors.length) return { errors };
       if (!Object.keys(value).length) return { error: 'No settings to update' };
+      if (value.quoteCurrencies) value.quoteCurrencies = [...new Set(value.quoteCurrencies)];
       return { value };
     },
     getAlertFilter: ({ status, type }) => ({

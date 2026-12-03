@@ -7,10 +7,18 @@ const {
   getRegimeConfig, getFundConfig, updateFundConfig, productIdMatchesPair,
 } = require('../config-utils');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
+const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
+const { validateConfigUpdate } = require('../schema-validate');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../config-settings/exchange');
 
 // These fields belong to the fund block, but are also part of the engine view.
 const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
+const REGIME_ROUTE_SCHEMA = {
+  ...REGIME_FIELD_RULES,
+  dryRun: EXCHANGE_CONFIG_SCHEMA.dryRun,
+  productId: EXCHANGE_CONFIG_SCHEMA.productId,
+};
 
 const buildClientConfig = (exchange, pair) => {
   const config = { ...getRegimeConfig(exchange, pair) };
@@ -29,6 +37,14 @@ const prepareConfigUpdate = ({
   onDroppedKeys = (/** @type {string[]} */ _keys) => {},
   onProductMismatch = (/** @type {{productId: string, pairBase?: string, incomingBase?: string}} */ _mismatch) => {},
 }) => {
+  if (!fullConfig) {
+    const { value, errors } = validateConfigUpdate(REGIME_ROUTE_SCHEMA, updates);
+    if (errors.length > 0) return { valid: false, errors };
+    const ignored = Object.keys(updates).filter(key => !Object.hasOwn(value, key));
+    if (ignored.length) onDroppedKeys(ignored);
+    updates = value;
+  }
+
   const fundUpdates = {};
   const rawRegimeUpdates = fullConfig ? rawRegime : {};
   for (const [key, value] of Object.entries(updates)) {
@@ -55,21 +71,14 @@ const prepareConfigUpdate = ({
   }
 
   let regimeUpdates = {};
-  let droppedKeys = [];
   if (!fullConfig || rawRegime !== undefined) {
     const result = validateAndSanitizeRegimeConfig(rawRegimeUpdates, getRegimeConfig(exchange, pair));
-    droppedKeys = result.droppedKeys;
-    // Regime saves log dropped keys even if another known value is invalid.
-    if (!fullConfig && droppedKeys.length) onDroppedKeys(droppedKeys);
     if (result.valid === false) return { valid: false, errors: result.errors };
     regimeUpdates = result.value;
-    if (fullConfig && droppedKeys.length) onDroppedKeys(droppedKeys);
+    if (fullConfig && result.droppedKeys.length) onDroppedKeys(result.droppedKeys);
   }
 
   if (!fullConfig) {
-    if ('dryRun' in fundUpdates && typeof fundUpdates.dryRun !== 'boolean') {
-      return { valid: false, errors: ['dryRun must be a boolean'] };
-    }
     const errors = validateProduct();
     if (errors.length) return { valid: false, errors };
   }
@@ -78,7 +87,7 @@ const prepareConfigUpdate = ({
   for (const field of FUND_LEVEL_FIELDS) {
     if (field in fundUpdates) engineUpdates[field] = fundUpdates[field];
   }
-  return { valid: true, errors: [], fullConfig, fundUpdates, regimeUpdates, droppedKeys, engineUpdates };
+  return { valid: true, errors: [], fullConfig, fundUpdates, regimeUpdates, engineUpdates };
 };
 
 /**

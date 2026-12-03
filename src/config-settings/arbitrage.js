@@ -65,6 +65,37 @@ const ARBITRAGE_NUMERIC_BOUNDS = {
   bookDepth: [5, 200, true],
 };
 
+const currencyCode = /^[A-Z]{2,6}$/;
+const takerFeeBounds = { min: 0, max: 1000 };
+const venueRule = {
+  type: 'object',
+  fields: {
+    enabled: { type: 'boolean' },
+    takerFeeBps: { type: 'number', ...takerFeeBounds },
+  },
+};
+const ARBITRAGE_CONFIG_SCHEMA = {
+  enabled: { type: 'boolean' },
+  ...Object.fromEntries(Object.entries(ARBITRAGE_NUMERIC_BOUNDS).map(([key, [min, max, integer]]) => [
+    key, { type: 'number', min, max, integer },
+  ])),
+  quoteCurrencies: {
+    type: 'array', minLength: 1, maxLength: 40,
+    of: { type: 'string', pattern: currencyCode },
+  },
+  referenceFx: {
+    type: 'object',
+    fields: {
+      enabled: { type: 'boolean' },
+      refreshMs: { type: 'number', min: 60_000, max: 86_400_000, integer: true },
+    },
+  },
+  venues: {
+    type: 'object',
+    fields: Object.fromEntries(ARBITRAGE_VENUE_IDS.map(id => [id, venueRule])),
+  },
+};
+
 const inBounds = (value, [min, max, integer]) => Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
 
 /** Create the settings service using the facade-owned config operations. */
@@ -81,7 +112,7 @@ const createArbitrageSettings = ({ loadConfig, mutateConfig }) => {
     for (const id of ARBITRAGE_VENUE_IDS) {
       const merged = { ...ARBITRAGE_DEFAULTS.venues[id], ...(saved.venues?.[id] || {}) };
       if (typeof merged.enabled !== 'boolean') merged.enabled = ARBITRAGE_DEFAULTS.venues[id].enabled;
-      if (!inBounds(merged.takerFeeBps, [0, 1000, false])) merged.takerFeeBps = ARBITRAGE_DEFAULTS.venues[id].takerFeeBps;
+      if (!inBounds(merged.takerFeeBps, [takerFeeBounds.min, takerFeeBounds.max, false])) merged.takerFeeBps = ARBITRAGE_DEFAULTS.venues[id].takerFeeBps;
       venues[id] = merged;
     }
     const result = {
@@ -94,8 +125,8 @@ const createArbitrageSettings = ({ loadConfig, mutateConfig }) => {
       if (!inBounds(result[key], bounds)) result[key] = ARBITRAGE_DEFAULTS[key];
     }
     if (typeof result.enabled !== 'boolean') result.enabled = ARBITRAGE_DEFAULTS.enabled;
-    if (typeof result.homeCurrency !== 'string' || !/^[A-Z]{2,6}$/.test(result.homeCurrency)) result.homeCurrency = ARBITRAGE_DEFAULTS.homeCurrency;
-    if (!Array.isArray(result.quoteCurrencies) || !result.quoteCurrencies.every((c) => typeof c === 'string' && /^[A-Z]{2,6}$/.test(c))) {
+    if (typeof result.homeCurrency !== 'string' || !currencyCode.test(result.homeCurrency)) result.homeCurrency = ARBITRAGE_DEFAULTS.homeCurrency;
+    if (!Array.isArray(result.quoteCurrencies) || !result.quoteCurrencies.every((c) => typeof c === 'string' && currencyCode.test(c))) {
       result.quoteCurrencies = ARBITRAGE_DEFAULTS.quoteCurrencies;
     }
     return result;
@@ -124,63 +155,9 @@ const createArbitrageSettings = ({ loadConfig, mutateConfig }) => {
   return { getArbitrageConfig, updateArbitrageConfig };
 };
 
-/**
- * Validate a `PUT /api/arbitrage/config` body. Returns the accepted subset and
- * every error; unknown keys are errors rather than silently dropped.
- * @param {unknown} body
- * @returns {{ value: Object, errors: string[] }}
- */
-const validateArbitrageConfigUpdate = (body) => {
-  const errors = [];
-  /** @type {Record<string, any>} */
-  const value = {};
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { value, errors: ['Request body must be a JSON object'] };
-  for (const [key, raw] of Object.entries(body)) {
-    if (key === 'enabled') {
-      if (typeof raw !== 'boolean') errors.push('enabled: expected boolean');
-      else value.enabled = raw;
-    } else if (Object.prototype.hasOwnProperty.call(ARBITRAGE_NUMERIC_BOUNDS, key)) {
-      const bounds = ARBITRAGE_NUMERIC_BOUNDS[key];
-      if (!inBounds(raw, bounds)) errors.push(`${key}: must be ${bounds[2] ? 'an integer' : 'a number'} between ${bounds[0]} and ${bounds[1]}`);
-      else value[key] = raw;
-    } else if (key === 'quoteCurrencies') {
-      if (!Array.isArray(raw) || raw.length === 0 || raw.length > 40 || !raw.every((c) => typeof c === 'string' && /^[A-Z]{2,6}$/.test(c))) {
-        errors.push('quoteCurrencies: must be 1-40 upper-case currency codes');
-      } else value.quoteCurrencies = [...new Set(raw)];
-    } else if (key === 'referenceFx') {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { errors.push('referenceFx: must be an object'); continue; }
-      const fx = {};
-      for (const [fxKey, fxValue] of Object.entries(raw)) {
-        if (fxKey === 'enabled' && typeof fxValue === 'boolean') fx.enabled = fxValue;
-        else if (fxKey === 'refreshMs' && inBounds(fxValue, [60_000, 86_400_000, true])) fx.refreshMs = fxValue;
-        else errors.push(`referenceFx.${fxKey}: invalid`);
-      }
-      value.referenceFx = fx;
-    } else if (key === 'venues') {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { errors.push('venues: must be an object'); continue; }
-      const venues = {};
-      for (const [id, patch] of Object.entries(raw)) {
-        if (!ARBITRAGE_VENUE_IDS.includes(id)) { errors.push(`venues.${id}: unknown venue`); continue; }
-        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) { errors.push(`venues.${id}: must be an object`); continue; }
-        const venue = {};
-        for (const [venueKey, venueValue] of Object.entries(patch)) {
-          if (venueKey === 'enabled' && typeof venueValue === 'boolean') venue.enabled = venueValue;
-          else if (venueKey === 'takerFeeBps' && inBounds(venueValue, [0, 1000, false])) venue.takerFeeBps = venueValue;
-          else errors.push(`venues.${id}.${venueKey}: invalid`);
-        }
-        venues[id] = venue;
-      }
-      value.venues = venues;
-    } else {
-      errors.push(`${key}: unknown setting`);
-    }
-  }
-  return { value, errors };
-};
-
 module.exports = {
   createArbitrageSettings,
-  validateArbitrageConfigUpdate,
+  ARBITRAGE_CONFIG_SCHEMA,
   ARBITRAGE_DEFAULTS,
   ARBITRAGE_VENUE_IDS,
   ARBITRAGE_NUMERIC_BOUNDS,

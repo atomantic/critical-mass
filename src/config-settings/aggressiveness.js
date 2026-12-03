@@ -5,7 +5,12 @@
  * back-edge and keep every settings update on the shared config write lock.
  */
 
-const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_FIELD_RULES } = require('../regime-preset-contract');
+const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('../regime-preset-contract');
+
+const AGGRESSIVENESS_SCHEMA = { ...PRESET_FIELD_RULES, ...LEGACY_PRESET_FIELD_RULES };
+const PRESETS_CONFIG_SCHEMA = Object.fromEntries(
+  Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS).map(level => [level, { type: 'object', fields: AGGRESSIVENESS_SCHEMA }])
+);
 
 class PresetValidationError extends Error {
   /** @param {string[]} errors */
@@ -101,4 +106,4 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, computeDiff, c
   return { getAggressivenessPresets, updateAggressivenessPresets };
 };
 
-module.exports = { createAggressivenessSettings, PresetValidationError };
+module.exports = { createAggressivenessSettings, PresetValidationError, PRESETS_CONFIG_SCHEMA };

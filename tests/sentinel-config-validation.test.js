@@ -109,6 +109,18 @@ describe('PUT /api/sentinel/config value-validates every key (issue #687)', () =
     assert.equal(getUpdatedWith(), null);
   });
 
+  it('rejects unknown fields at the root and inside feed entries before a write', async () => {
+    const { app, getUpdatedWith } = setup();
+    const res = await invoke(app, {
+      enabled: true,
+      unknownKey: true,
+      feeds: [{ name: 'Example', url: 'https://example.test/feed', typo: true }],
+    });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body.errors, ['unknownKey: unknown field', 'feeds[0].typo: unknown field']);
+    assert.equal(getUpdatedWith(), null);
+  });
+
   it('accepts a fully valid body and still persists it', async () => {
     const { app, getUpdatedWith } = setup();
     const res = await invoke(app, {
