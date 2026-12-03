@@ -65,8 +65,8 @@ describe('optimizer route event scoping', () => {
         json(body) { responses.push(body); return this; },
       },
     );
-    invoke('coinbase', 'BTC-USDC', 'BTC-USDC', 'client_run_123');
-    invoke('gemini', 'BTCUSD', 'BTCUSD');
+    await invoke('coinbase', 'BTC-USDC', 'BTC-USDC', 'client_run_123');
+    await invoke('gemini', 'BTCUSD', 'BTCUSD');
 
     assert.equal(responses.length, 2);
     assert.equal(responses[0].runId, 'client_run_123');
@@ -119,7 +119,7 @@ describe('optimizer route event scoping', () => {
     };
 
     const optimizerRes = response();
-    optimizerHandler(request, optimizerRes);
+    await optimizerHandler(request, optimizerRes);
     assert.equal(optimizerRes.statusCode, 400);
     assert.match(optimizerRes.body.error, /selected fund/);
 
@@ -129,7 +129,7 @@ describe('optimizer route event scoping', () => {
     assert.match(backtestRes.body.error, /selected fund/);
   });
 
-  it('rejects a traversal pair before optimizer work is queued', () => {
+  it('rejects a traversal pair before optimizer work is queued', async () => {
     const pendingBefore = pending.length;
     let optimizerHandler;
     registerBacktestRoutes({
@@ -145,7 +145,7 @@ describe('optimizer route event scoping', () => {
       json(body) { this.body = body; return this; },
     };
 
-    optimizerHandler({
+    await optimizerHandler({
       params: { exchange: 'coinbase' }, query: { pair: '../keys' }, body: {},
     }, res);
     assert.equal(res.statusCode, 400);
@@ -172,26 +172,26 @@ describe('optimizer route event scoping', () => {
     const request = (body) => ({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body });
 
     const malformed = response();
-    optimizerHandler(request({ intervals: ['daily', 'daily'] }), malformed);
+    await optimizerHandler(request({ intervals: ['daily', 'daily'] }), malformed);
     assert.equal(malformed.statusCode, 400);
     assert.equal(malformed.body.code, 'INVALID_SIMULATION_REQUEST');
     assert.equal(pending.length, 0);
 
     const started = response();
-    optimizerHandler(request({ intervals: ['daily'], markups: [2], periods: ['30D'] }), started);
+    await optimizerHandler(request({ intervals: ['daily'], markups: [2], periods: ['30D'] }), started);
     assert.equal(started.body.success, true);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(pending.length, 1);
 
     const duplicate = response();
-    optimizerHandler(request({ intervals: ['daily'], markups: [2], periods: ['30D'] }), duplicate);
+    await optimizerHandler(request({ intervals: ['daily'], markups: [2], periods: ['30D'] }), duplicate);
     assert.equal(duplicate.statusCode, 409);
     assert.equal(duplicate.body.code, 'SIMULATION_ALREADY_RUNNING');
     pending[0].resolve(resultFor('BTC-USDC', 101));
     await new Promise(resolve => setImmediate(resolve));
   });
 
-  it('ignores cache entries from the old simulation model or a previous fund rate', () => {
+  it('ignores cache entries from the old simulation model or a previous fund rate', async () => {
     let cacheHandler;
     let entry;
     registerBacktestRoutes({
@@ -204,18 +204,18 @@ describe('optimizer route event scoping', () => {
     });
     const request = { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' } };
     const current = { version: OPTIMIZER_CACHE_VERSION, cached: false, config: resolveOptimizerFees() };
-    const read = (cache) => {
+    const read = async (cache) => {
       entry = cache;
       let result;
-      cacheHandler(request, { json(body) { result = body; } });
+      await cacheHandler(request, { json(body) { result = body; } });
       return result.cached;
     };
-    assert.equal(read(current), true);
-    assert.equal(read({ ...current, version: undefined }), false);
-    assert.equal(read({ ...current, config: { ...current.config, feePercent: 0.25 } }), false);
+    assert.equal(await read(current), true);
+    assert.equal(await read({ ...current, version: undefined }), false);
+    assert.equal(await read({ ...current, config: { ...current.config, feePercent: 0.25 } }), false);
   });
 
-  it('reuses a current cache whose unused buy amounts were persisted', () => {
+  it('reuses a current cache whose unused buy amounts were persisted', async () => {
     pending.length = 0;
     let optimizerHandler;
     registerBacktestRoutes({
@@ -242,7 +242,7 @@ describe('optimizer route event scoping', () => {
       status(code) { this.statusCode = code; return this; },
       json(body) { this.body = body; return this; },
     };
-    optimizerHandler({
+    await optimizerHandler({
       params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
       body: { intervals: ['daily'], markups: [2], periods: ['30D'], buyAmounts: { daily: 500 } },
     }, res);

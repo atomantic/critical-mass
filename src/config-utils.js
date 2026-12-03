@@ -225,21 +225,15 @@ const getFundStateConflict = (exchange, pair) => {
 
 /**
  * Resolve a requested pair to the exact configured fund key for an exchange.
- * A missing pair keeps the legacy default-fund behavior; supplied pairs must
- * be strings in a supported exchange format and name an existing fund.
+ * The pair must be supplied in a supported format and name an existing fund.
  *
  * @param {string} exchange
  * @param {unknown} pair
  * @returns {{ pair: string | null, error: string | null }}
  */
 const resolveConfiguredPair = (exchange, pair) => {
-  const configuredFunds = getFundsForExchange(exchange);
   if (pair === undefined || pair === null || pair === '') {
-    const defaultPair = getDefaultPair(exchange);
-    if (!defaultPair || !configuredFunds.includes(defaultPair)) {
-      return { pair: null, error: `No configured fund for exchange: ${exchange}` };
-    }
-    return { pair: defaultPair, error: null };
+    return { pair: null, error: 'pair is required' };
   }
 
   if (typeof pair !== 'string' || !PAIR_RE.test(pair)) {
@@ -247,7 +241,7 @@ const resolveConfiguredPair = (exchange, pair) => {
   }
 
   const normalized = pair.toUpperCase();
-  const configuredPair = configuredFunds.find((fund) => fund.toUpperCase() === normalized);
+  const configuredPair = getFundsForExchange(exchange).find((fund) => fund.toUpperCase() === normalized);
   if (!configuredPair) {
     return { pair: null, error: `Unknown configured fund for ${exchange}: ${normalized}` };
   }
@@ -640,7 +634,7 @@ const getRegimeConfig = (exchange, pair) => {
  * === 'string'` overload let an unresolved `pair` (e.g. `undefined`) silently
  * fall through to the legacy 2-arg interpretation, which read `updates` from
  * the wrong argument and wrote to the wrong fund. Every current caller
- * already resolves `pair` first (`resolvePairParam`/`resolveConfiguredPair`),
+ * already resolves `pair` first (`fundRoute` or `resolveConfiguredPair`),
  * so this only turns a latent trap for a future caller into an immediate
  * `TypeError`. Use `updateExchangeRegimeConfig` for the legacy default-fund
  * form.

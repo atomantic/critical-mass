@@ -727,6 +727,7 @@ describe('trade endpoints distinguish pending recovery from rejection (issue #96
     try {
       const res = await invoke(app, 'POST /api/:exchange/trade', {
         params: { exchange: EXCHANGE },
+        query: { pair: PAIR },
       });
       assert.equal(res.statusCode, 202);
       assert.equal(res.body.status, 'buy_fill_pending');
@@ -742,6 +743,7 @@ describe('trade endpoints distinguish pending recovery from rejection (issue #96
     try {
       const res = await invoke(app, 'POST /api/:exchange/trade', {
         params: { exchange: EXCHANGE },
+        query: { pair: PAIR },
       });
       assert.equal(res.statusCode, 200);
     } finally {

@@ -10,7 +10,6 @@ const placementIntents = require('../src/placement-intent-storage');
 const manager = require('../src/order-manager');
 const conversion = require('../src/dca-conversion-transaction');
 const logger = require('../src/logger');
-const routeUtils = require('../src/routes/route-utils');
 const { getPendingWrites } = require('../src/pending-writes');
 
 const EXCHANGE = 'coinbase';
@@ -27,7 +26,7 @@ beforeEach(() => {
   mock.method(config, 'getExchangeConfig', () => fund);
   mock.method(config, 'getDefaultPair', () => PAIR);
   mock.method(config, 'getGlobalConfig', () => ({ simpleDcaEnabled: true }));
-  mock.method(routeUtils, 'resolvePairParam', () => ({ pair: PAIR, error: null }));
+  mock.method(config, 'resolveConfiguredPair', () => ({ pair: PAIR, error: null }));
   mock.method(adapters, 'getAdapter', () => ({ getCurrentPrice: async () => 100 }));
   mock.method(conversion, 'hasPendingDcaImport', () => false);
   mock.method(logger, 'logSellOrder', () => {});

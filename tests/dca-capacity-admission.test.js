@@ -10,7 +10,6 @@ const placementIntents = require('../src/placement-intent-storage');
 const manager = require('../src/order-manager');
 const conversion = require('../src/dca-conversion-transaction');
 const logger = require('../src/logger');
-const routeUtils = require('../src/routes/route-utils');
 const { getPendingWrites } = require('../src/pending-writes');
 
 const EXCHANGE = 'coinbase';
@@ -50,8 +49,8 @@ describe('DCA operation capacity and admission bounds (issue #1814)', () => {
     mock.method(config, 'getExchangeConfig', () => fund);
     mock.method(config, 'getDefaultPair', () => PAIR);
     mock.method(config, 'getGlobalConfig', () => ({ simpleDcaEnabled: true }));
-    mock.method(routeUtils, 'resolvePairParam', (req) => ({
-      pair: req.query?.pair || req.params?.pair || PAIR,
+    mock.method(config, 'resolveConfiguredPair', (_exchange, pair) => ({
+      pair,
       error: null,
     }));
     mock.method(adapters, 'getAdapter', () => ({

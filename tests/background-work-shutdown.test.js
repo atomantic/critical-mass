@@ -228,14 +228,14 @@ describe('optimizer runs are owned by the gateway shutdown drain', () => {
       simulationCoordinator: new SimulationRunCoordinator(),
       trackBackgroundWork: gateway.track,
     });
-    const start = () => {
+    const start = async () => {
       const res = {
         statusCode: 200,
         body: null,
         status(code) { this.statusCode = code; return this; },
         json(body) { this.body = body; return this; },
       };
-      optimizerHandler({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body: { forceRefresh: true } }, res);
+      await optimizerHandler({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body: { forceRefresh: true } }, res);
       return res;
     };
     return { gateway, calls, start };
@@ -243,7 +243,7 @@ describe('optimizer runs are owned by the gateway shutdown drain', () => {
 
   it('publishes cache and completion before listener closure and successful exit', async () => {
     const { gateway, calls, start } = setup();
-    const response = start();
+    const response = await start();
     assert.equal(response.body.streaming, true);
     await settle();
     assert.equal(pendingOptimizers.length, 1);
@@ -261,7 +261,7 @@ describe('optimizer runs are owned by the gateway shutdown drain', () => {
 
   it('settles the owner on failure and still emits the existing error event', async () => {
     const { gateway, calls, start } = setup();
-    start();
+    await start();
     await settle();
 
     const shutdown = gateway.shutdown('SIGTERM');
@@ -272,7 +272,7 @@ describe('optimizer runs are owned by the gateway shutdown drain', () => {
 
   it('exits nonzero at the deadline when the job never finishes', async () => {
     const { gateway, calls, start } = setup({ timeoutMs: 50 });
-    start();
+    await start();
     await settle();
 
     assert.equal(await gateway.shutdown('SIGTERM'), 1);

@@ -29,7 +29,7 @@ const { shouldAutoResumeRegime, readBooleanFlag } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate, validateAndSanitizeRegimeConfig, EXCHANGE_CONFIG_SCHEMA } = require('../config-validator');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { resolvePairParam, createIPCResolver, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse, sendValidationErrors } = require('./route-utils');
+const { fundRoute, createIPCResolver, tradeResultStatusCode, sendValidationErrors } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -51,7 +51,6 @@ const RETRY_FAILED_SELL_STATUS = Object.freeze({
   not_failed: 409,
   placement_unresolved: 409,
   sell_rejected: 502,
-  'dca-busy': 503,
 });
 
 /**
@@ -262,7 +261,7 @@ module.exports = (app, deps) => {
     if (lifecycle !== 'closed') {
       return res.status(400).json({
         success: false,
-        error: `Refusing to remove fund: lifecycle is '${lifecycle}'. Close the fund first via POST /api/${exchange}/regime/close, then wait for it to drain.`,
+        error: `Refusing to remove fund: lifecycle is '${lifecycle}'. Close the fund first via POST /api/${exchange}/regime/close?pair=${encodeURIComponent(pair)}, then wait for it to drain.`,
       });
     }
     if (shouldAutoResumeRegime(exchange, pair)) {
@@ -285,22 +284,20 @@ module.exports = (app, deps) => {
     }
   });
 
-  // Get config for an exchange/fund (?pair= optional)
-  app.get('/api/:exchange/config', (req, res, next) => {
-    const { exchange } = req.params;
-    // Keep the reserved backup namespace out of exchange config routing.
-    if (exchange.toLowerCase() === 'backups') return next();
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-    const config = getFundConfig(exchange, pair);
-    res.json(config);
+  const readFundConfig = fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
+    res.json(getFundConfig(exchange, pair));
   });
 
-  // Update config for an exchange/fund (?pair= optional)
-  app.put('/api/:exchange/config', async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error: pairError } = resolvePairParam(req);
-    if (pairError) return res.status(400).json({ success: false, error: pairError });
+  // Get config for an exchange/fund. Keep the reserved backup namespace out of exchange config routing.
+  app.get('/api/:exchange/config', (req, res, next) => {
+    if (req.params.exchange.toLowerCase() === 'backups') return next();
+    return readFundConfig(req, res, next);
+  });
+
+  // Update config for an exchange/fund
+  app.put('/api/:exchange/config', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const logger = exchangeLogger(exchange, pair, '/api/:exchange/config');
     const { value: updates, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, req.body);
     if (errors.length > 0) return sendValidationErrors(res, errors);
@@ -343,13 +340,11 @@ module.exports = (app, deps) => {
     }
 
     res.json({ success: true, persisted: true, applied: true, config: getFundConfig(exchange, pair) });
-  });
+  }));
 
-  // Toggle enabled/dryRun for an exchange/fund (?pair= optional)
-  app.patch('/api/:exchange/config', async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  // Toggle enabled/dryRun for an exchange/fund
+  app.patch('/api/:exchange/config', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const body = req.body || {};
     const enabledFlag = readBooleanFlag(body, 'enabled', undefined);
     if (enabledFlag.error) return res.status(400).json({ success: false, error: enabledFlag.error });
@@ -408,42 +403,34 @@ module.exports = (app, deps) => {
     }
 
     res.json({ success: true, persisted: true, applied, restartRequired, config: getFundConfig(exchange, pair) });
-  });
+  }));
 
-  // Get state for an exchange/fund (?pair= optional)
-  app.get('/api/:exchange/state', (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  // Get state for an exchange/fund
+  app.get('/api/:exchange/state', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
     const config = getFundConfig(exchange, pair);
     const state = dcaState.loadState(config, exchange, pair);
     res.json(state);
-  });
+  }));
 
   // Get live status for an exchange
-  app.get('/api/:exchange/status', async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  app.get('/api/:exchange/status', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     res.json(await buildFundStatus(exchange, pair, '/api/:exchange/status', 'exchange-routes'));
-  });
+  }));
 
-  // Get summary for an exchange/fund (?pair= optional).
+  // Get summary for an exchange/fund.
   // Match App.jsx's strategy selection. With Simple DCA disabled, keep using
   // regime data even when the config still carries a legacy DCA strategy.
-  app.get('/api/:exchange/summary', (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  app.get('/api/:exchange/summary', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
 
     res.json(buildActiveFundSummary(exchange, pair));
-  });
+  }));
 
   // Get candles for an exchange/fund (for charts)
-  app.get('/api/:exchange/candles', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  app.get('/api/:exchange/candles', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
 
     const granularitySeconds = {
       'ONE_MINUTE': 60, 'FIVE_MINUTE': 300, 'FIFTEEN_MINUTE': 900,
@@ -451,10 +438,10 @@ module.exports = (app, deps) => {
     };
 
     const granularity = req.query.granularity || 'ONE_MINUTE';
-    const limitParam = req.query.limit ? parseInt(req.query.limit, 10) : 60;
+    const limitParam = req.query.limit ? parseInt(String(req.query.limit), 10) : 60;
 
     // Validate granularity against valid keys
-    if (!(granularity in granularitySeconds)) {
+    if (typeof granularity !== 'string' || !Object.hasOwn(granularitySeconds, granularity)) {
       return res.status(400).json({ success: false, error: `granularity must be one of: ${Object.keys(granularitySeconds).join(', ')}` });
     }
 
@@ -481,79 +468,49 @@ module.exports = (app, deps) => {
   }));
 
   // Sync pending orders for an exchange/fund
-  app.post('/api/:exchange/sync', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  app.post('/api/:exchange/sync', fundRoute(async (req, res, replyDca) => {
+    const { exchange, pair } = req.fund;
 
-    if (!getGlobalConfig().simpleDcaEnabled) {
-      return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-    }
-
-    const syncResult = await syncFundOrders(exchange, pair);
-    if (isDcaBusy(syncResult)) {
-      return sendDcaBusyResponse(res, syncResult);
-    }
-    const { filledOrders } = syncResult;
-
-    res.json({
+    const result = await syncFundOrders(exchange, pair);
+    return replyDca(result, () => res.json({
       success: true,
       exchange,
       pair,
-      filledOrders: filledOrders.length,
+      filledOrders: result.filledOrders.length,
       lastSyncTime: new Date().toISOString(),
-    });
-  }));
+    }));
+  }, { requireSimpleDca: true }));
 
   // Trigger trade for an exchange/fund
-  app.post('/api/:exchange/trade', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-
-    if (!getGlobalConfig().simpleDcaEnabled) {
-      return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-    }
+  app.post('/api/:exchange/trade', fundRoute(async (req, res, replyDca) => {
+    const { exchange, pair } = req.fund;
 
     exchangeLogger(exchange, pair, '/api/:exchange/trade').info(`ℹ️ [${exchange}/${pair}] Manual trade triggered via API`, { action: 'manual-trade' });
 
     const result = await runIntervalCycle(exchange, pair);
-    if (isDcaBusy(result)) {
-      return sendDcaBusyResponse(res, result);
-    }
-    res.status(tradeResultStatusCode(result)).json({ exchange, pair, ...result, triggeredAt: new Date().toISOString(), trigger: 'manual' });
-  }));
+    return replyDca(result, () => res.status(tradeResultStatusCode(result)).json({
+      exchange, pair, ...result, triggeredAt: new Date().toISOString(), trigger: 'manual',
+    }));
+  }, { requireSimpleDca: true }));
 
   // Recover an accepted buy by identity. Unlike /trade this cannot buy for a
   // new interval when the original order settles (including zero-fill cancel).
-  app.post('/api/:exchange/resume-pending-buy', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-    if (!getGlobalConfig().simpleDcaEnabled) {
-      return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-    }
+  app.post('/api/:exchange/resume-pending-buy', fundRoute(async (req, res, replyDca) => {
+    const { exchange, pair } = req.fund;
     const { orderId } = req.body || {};
     if (typeof orderId !== 'string' || !orderId.trim() || orderId.length > 200) {
       return res.status(400).json({ success: false, error: 'A pending buy order id is required (at most 200 characters).' });
     }
     const result = await resumePendingBuy(exchange, pair, orderId);
-    if (isDcaBusy(result)) {
-      return sendDcaBusyResponse(res, result);
-    }
-    const status = result.status === 'buy_fill_pending' ? 202 : result.success ? 200 : 409;
-    res.status(status).json({ exchange, pair, ...result });
-  }));
+    return replyDca(result, () => {
+      const status = result.status === 'buy_fill_pending' ? 202 : result.success ? 200 : 409;
+      res.status(status).json({ exchange, pair, ...result });
+    });
+  }, { requireSimpleDca: true }));
 
   // Consolidate pending orders for an exchange/fund
-  app.post('/api/:exchange/consolidate', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-
-    if (!getGlobalConfig().simpleDcaEnabled) {
-      return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-    }
+  app.post('/api/:exchange/consolidate', fundRoute(async (req, res, replyDca) => {
+    const { exchange, pair } = req.fund;
 
     const { orderIds } = req.body || {};
     if (orderIds !== undefined) {
@@ -586,24 +543,19 @@ module.exports = (app, deps) => {
     }
 
     const result = await executeConsolidation(exchange, pair, orderIds);
-    if (isDcaBusy(result)) {
-      return sendDcaBusyResponse(res, result);
-    }
-    res.json({
+    return replyDca(result, () => res.json({
       exchange,
       pair,
       ...result,
       triggeredAt: new Date().toISOString(),
       trigger: 'manual',
-    });
-  }));
+    }));
+  }, { requireSimpleDca: true }));
 
   // Operator reconcile of an unresolved DCA placement intent. While one exists
   // the interval cycle refuses to place, across restarts (#472).
-  app.post('/api/:exchange/reconcile-placement-intent', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
+  app.post('/api/:exchange/reconcile-placement-intent', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const { intentId, action } = req.body || {};
     if (!intentId || typeof intentId !== 'string') {
       return res.status(400).json({ success: false, error: 'intentId is required' });
@@ -626,14 +578,8 @@ module.exports = (app, deps) => {
   // booked (issue #1035). Covers that original buy only — no new buy, no
   // re-booking, no interval change — and refuses while any earlier placement
   // outcome on the fund is unknown.
-  app.post('/api/:exchange/retry-failed-sell', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const { pair, error } = resolvePairParam(req);
-    if (error) return res.status(400).json({ success: false, error });
-
-    if (!getGlobalConfig().simpleDcaEnabled) {
-      return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-    }
+  app.post('/api/:exchange/retry-failed-sell', fundRoute(async (req, res, replyDca) => {
+    const { exchange, pair } = req.fund;
 
     const { buyOrderId } = req.body || {};
     if (!buyOrderId || typeof buyOrderId !== 'string') {
@@ -646,10 +592,8 @@ module.exports = (app, deps) => {
     });
 
     const result = await retryFailedSell(exchange, pair, buyOrderId);
-    if (isDcaBusy(result)) {
-      return sendDcaBusyResponse(res, result);
-    }
-    res.status(result.success ? 200 : (RETRY_FAILED_SELL_STATUS[result.code] ?? 400)).json({ exchange, ...result });
-  }));
+    return replyDca(result, () => res.status(result.success ? 200 : (RETRY_FAILED_SELL_STATUS[result.code] ?? 400))
+      .json({ exchange, ...result }));
+  }, { requireSimpleDca: true }));
 
 };

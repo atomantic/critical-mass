@@ -26,7 +26,7 @@ it('renders the DCA Export to Regime confirmation through the shared modal dialo
     status: 200,
     json: async () => (url.includes('convert-dca') ? preview : url.includes('regime/status') ? { running: false } : {}),
   })))
-  render(<ToastProvider><Dashboard summary={summary} exchange="coinbase" /></ToastProvider>)
+  render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
 
   const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
@@ -54,7 +54,7 @@ it('keeps the DCA export dialog open while the export is in flight and sends the
     }
     return { ok: true, status: 200, json: async () => (url.includes('regime/status') ? { running: false } : {}) }
   }))
-  render(<ToastProvider><Dashboard summary={summary} exchange="coinbase" /></ToastProvider>)
+  render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
   const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Export' }))

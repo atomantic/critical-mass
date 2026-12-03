@@ -64,7 +64,7 @@ it.each(['/regime/status', '/regime/config', '/regime/fills/cycles'])('blocks th
   vi.stubGlobal('fetch', vi.fn(async url => url.includes(failedPath)
     ? { ok: false, status: 503, json: async () => ({}) }
     : { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [] }) }))
-  render(<ChartsRegime />)
+  render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy()
   expect(screen.queryByText('Price chart')).toBeNull()
   expect(screen.queryByText('Total Entries')).toBeNull()
@@ -76,7 +76,7 @@ it('retries a network failure and displays the successful snapshot', async () =>
     return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }
   })
   vi.stubGlobal('fetch', fetchMock)
-  render(<ChartsRegime />)
+  render(<ChartsRegime pair="BTC-USDC" />)
   fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('Price chart')).toBeTruthy()
 })
@@ -88,7 +88,7 @@ it('keeps the last snapshot and marks it stale after a later required read fails
     return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] }) }
   })
   vi.stubGlobal('fetch', fetchMock)
-  render(<ChartsRegime />)
+  render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByText('Price chart')).toBeTruthy()
   expect(screen.getByText('Total Entries').previousElementSibling.textContent).toBe('7')
   expect(screen.getByText('TPs Filled').previousElementSibling.textContent).toBe('3')
@@ -104,7 +104,7 @@ it('reports optional candle and cache failures while retaining the dashboard', a
   vi.stubGlobal('fetch', vi.fn(async url => url.includes('/candles') || url.includes('/chart-data')
     ? { ok: false, status: 503, json: async () => ({}) }
     : { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }) }))
-  render(<ChartsRegime />)
+  render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByText('Price history unavailable.')).toBeTruthy()
   expect(screen.getByText('Price chart')).toBeTruthy()
 })

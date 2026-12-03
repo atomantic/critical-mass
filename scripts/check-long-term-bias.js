@@ -9,7 +9,6 @@
  */
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:5570';
-const EXCHANGES = ['coinbase', 'gemini', 'cryptocom'];
 const JSON_MODE = process.argv.includes('--json');
 
 // ANSI colors (skipped in JSON mode)
@@ -45,36 +44,41 @@ const colorForHealth = (health) => {
   }
 };
 
-const fetchExchange = async (exchange) => {
+const fetchFund = async ({ exchange, pair }) => {
   try {
     // /regime/status carries the live macro + bias state.
     // /regime/config carries productId + aggressiveness, which the status
     // endpoint intentionally omits to keep the payload small.
+    const query = new URLSearchParams({ pair });
     const [statusRes, configRes] = await Promise.all([
-      fetch(`${GATEWAY_URL}/api/${exchange}/regime/status`),
-      fetch(`${GATEWAY_URL}/api/${exchange}/regime/config`),
+      fetch(`${GATEWAY_URL}/api/${exchange}/regime/status?${query}`),
+      fetch(`${GATEWAY_URL}/api/${exchange}/regime/config?${query}`),
     ]);
-    if (!statusRes.ok) return { exchange, error: `status HTTP ${statusRes.status}` };
+    if (!statusRes.ok) return { exchange, pair, error: `status HTTP ${statusRes.status}` };
     const statusJson = await statusRes.json();
-    if (!statusJson.success) return { exchange, error: statusJson.error || 'status error' };
+    if (!statusJson.success) return { exchange, pair, error: statusJson.error || 'status error' };
     const configJson = configRes.ok ? await configRes.json().catch(() => ({})) : {};
     const cfg = configJson.config || configJson;
     const macro = statusJson.status?.macro;
-    if (!macro) return { exchange, error: 'no macro state' };
+    if (!macro) return { exchange, pair, error: 'no macro state' };
     return {
       exchange,
+      pair,
       status: statusJson.status,
       macro,
       productId: cfg.productId || '?',
       aggressiveness: cfg.aggressiveness || null,
     };
   } catch (err) {
-    return { exchange, error: err.message };
+    return { exchange, pair, error: err.message };
   }
 };
 
 const main = async () => {
-  const results = await Promise.all(EXCHANGES.map(fetchExchange));
+  const response = await fetch(`${GATEWAY_URL}/api/exchanges`);
+  if (!response.ok) throw new Error(`Could not load funds: HTTP ${response.status}`);
+  const { exchanges: funds } = await response.json();
+  const results = await Promise.all(funds.map(fetchFund));
 
   if (JSON_MODE) {
     console.log(JSON.stringify(results, null, 2));
@@ -101,13 +105,13 @@ const main = async () => {
 
   for (const r of results) {
     if (r.error) {
-      console.log(`${c.red}${r.exchange.padEnd(11)}error: ${r.error}${c.reset}`);
+      console.log(`${c.red}${r.exchange.padEnd(11)}${r.pair.padEnd(13)}error: ${r.error}${c.reset}`);
       continue;
     }
 
     const bias = r.macro.longTermBias;
     if (!bias) {
-      console.log(`${c.gray}${r.exchange.padEnd(11)}(no longTermBias data — engine may be on old code)${c.reset}`);
+      console.log(`${c.gray}${r.exchange.padEnd(11)}${r.pair.padEnd(13)}(no longTermBias data — engine may be on old code)${c.reset}`);
       continue;
     }
 

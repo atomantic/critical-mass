@@ -11,7 +11,7 @@
  *
  * These tests drive the real route handlers with a stubbed dca-engine and pin
  * the wiring: the validated pair is forwarded, it is echoed back, and omitting
- * it still resolves to the default fund for single-fund installs.
+ * it rejects the request before attempting any work.
  *
  * Config I/O is mocked with the same two-file fs seam used by
  * tests/exchange-routes-lifecycle.test.js.
@@ -77,7 +77,7 @@ const createRes = () => ({
 
 const invoke = async (app, key, req = {}) => {
   const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
+  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res, (err) => { throw err; });
   return res;
 };
 
@@ -285,11 +285,12 @@ describe('POST /api/:exchange/trade fund routing (issue #546)', () => {
     assert.equal(res.body.trigger, 'manual');
   });
 
-  it('falls back to the default fund when no pair is given', async () => {
+  it('refuses to change either fund when no pair is given', async () => {
     const res = await invoke(app, 'POST /api/:exchange/trade', { params: { exchange: 'coinbase' } });
 
-    assert.equal(engineCalls[0].pair, DEFAULT_PAIR);
-    assert.equal(res.body.pair, DEFAULT_PAIR);
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body, { success: false, error: 'pair is required' });
+    assert.deepEqual(engineCalls, []);
   });
 
   it('rejects an unknown fund before anything is placed', async () => {
@@ -365,7 +366,7 @@ describe('POST /api/:exchange/consolidate fund routing (issue #546)', () => {
     assert.deepEqual(engineCalls, [], 'no fund may have its resting orders cancelled');
   });
 
-  it('falls back to the default fund when no pair is given', async () => {
+  it('refuses to change either fund when no pair is given', async () => {
     seedPendingOrders(DEFAULT_PAIR, 2);
 
     const res = await invoke(app, 'POST /api/:exchange/consolidate', {
@@ -373,8 +374,9 @@ describe('POST /api/:exchange/consolidate fund routing (issue #546)', () => {
       body: {},
     });
 
-    assert.equal(engineCalls[0].pair, DEFAULT_PAIR);
-    assert.equal(res.body.pair, DEFAULT_PAIR);
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body, { success: false, error: 'pair is required' });
+    assert.deepEqual(engineCalls, []);
   });
 });
 
@@ -385,6 +387,7 @@ describe('POST /api/:exchange/consolidate simpleDcaEnabled + orderIds validation
     try {
       const res = await invoke(app, 'POST /api/:exchange/consolidate', {
         params: { exchange: 'coinbase' },
+        query: { pair: DEFAULT_PAIR },
         body: {},
       });
 
@@ -402,6 +405,7 @@ describe('POST /api/:exchange/consolidate simpleDcaEnabled + orderIds validation
 
     const res = await invoke(app, 'POST /api/:exchange/consolidate', {
       params: { exchange: 'coinbase' },
+      query: { pair: DEFAULT_PAIR },
       body: { orderIds: 'abc' },
     });
 
@@ -416,6 +420,7 @@ describe('POST /api/:exchange/consolidate simpleDcaEnabled + orderIds validation
 
     const res = await invoke(app, 'POST /api/:exchange/consolidate', {
       params: { exchange: 'coinbase' },
+      query: { pair: DEFAULT_PAIR },
       body: { orderIds: [`sell-${DEFAULT_PAIR}-0`, `sell-${DEFAULT_PAIR}-1`] },
     });
 
@@ -455,7 +460,7 @@ describe('POST /api/:exchange/reconcile-placement-intent fund routing (issue #54
 });
 
 describe('POST /api/:exchange/retry-failed-sell (issue #1035)', () => {
-  const retry = (req) => invoke(app, 'POST /api/:exchange/retry-failed-sell', { params: { exchange: 'coinbase' }, ...req });
+  const retry = (req) => invoke(app, 'POST /api/:exchange/retry-failed-sell', { params: { exchange: 'coinbase' }, query: { pair: DEFAULT_PAIR }, ...req });
 
   it('forwards the validated fund and buy id, and echoes the fund back', async () => {
     const res = await retry({ query: { pair: OTHER_PAIR }, body: { buyOrderId: 'buy-7' } });

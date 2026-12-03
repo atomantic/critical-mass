@@ -32,7 +32,7 @@ describe('DCA unavailable price', () => {
     vi.stubGlobal('fetch', vi.fn(async () => good
       ? ok({ currentPrice: 60000 })
       : ok({ currentPrice: 0, apiError: 'Exchange down' })))
-    render(<CostBasisDCA summary={summary} />)
+    render(<CostBasisDCA pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Exchange down')
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3)
     expect(document.body.textContent).not.toContain('-100')
@@ -45,7 +45,7 @@ describe('DCA unavailable price', () => {
   it('Cost Basis reports a non-ok status read', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })))
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    render(<CostBasisDCA summary={summary} />)
+    render(<CostBasisDCA pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('500')
     expect(document.body.textContent).not.toContain('-100')
   })
@@ -55,7 +55,7 @@ describe('DCA unavailable price', () => {
     vi.stubGlobal('fetch', vi.fn(async () => good
       ? ok({ currentPrice: 60000 })
       : ok({ currentPrice: 0, apiError: 'Exchange down' })))
-    render(<Dashboard summary={summary} />)
+    render(<Dashboard pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Exchange down')
     expect(document.body.textContent).not.toContain('-100')
     const label = screen.getByText('Float P&L')
@@ -77,7 +77,7 @@ const holdingCases = [100, null].flatMap(price =>
 describe('DCA Dashboard holdings availability matrix', () => {
   it.each(holdingCases)('price=$price basis=$hasCostBasis realized=$realizedProfit reserves=$reserves', async ({ price, hasCostBasis, realizedProfit, reserves }) => {
     vi.stubGlobal('fetch', vi.fn(async () => ok({ currentPrice: price, apiError: price ? null : 'Price unavailable' })))
-    render(<Dashboard summary={{
+    render(<Dashboard pair="BTC-USDC" summary={{
       ...summary,
       state: { ...summary.state, assetReserves: reserves },
       stats: { ...summary.stats, realizedProfit },
