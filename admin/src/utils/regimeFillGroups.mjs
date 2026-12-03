@@ -81,7 +81,7 @@ export function deriveRegimeFillGroups(filteredFills) {
   return { sellGroups, orphanCandidates, ...summarizeRegimeFillGroups(sellGroups) }
 }
 
-export function summarizeRegimeFillGroups(sellGroups) {
+function summarizeRegimeFillGroups(sellGroups) {
   const cycleMap = new Map()
   sellGroups.forEach(group => {
     const cid = group.sell.cycleId || 'unknown'

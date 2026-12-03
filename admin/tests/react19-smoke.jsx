@@ -106,8 +106,8 @@ function Fixture() {
     {/* The fixture ships without Tailwind; these are the only utilities the DCA svg needs. */}
     <style>{'.w-full{width:100%}.h-full{height:100%}'}</style>
     <div id="area" style={{ height: 160 }}><AreaChart data={balances} title="Smoke" /></div>
-    <div id="btc"><BTCPriceChart exchange="coinbase" chartType="heikinAshi"
-      showIntervalSelector defaultInterval="1m" defaultRange="3h"
+    <div id="btc"><BTCPriceChart exchange="coinbase"
+      defaultInterval="1m" defaultRange="3h"
       overlays={['atomoku']} signalAnnotations={annotations} /></div>
     <CelestialVisualization celestial={celestial} maxUsdcDeployed={10000} />
     {/* Overview-card (379px) and 390px-viewport (326px) previews of the tier-valid system. */}

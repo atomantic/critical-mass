@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   computeAtomoku,
   computeBollingerSeries,
@@ -11,93 +11,78 @@ import { createSharedGet } from '../utils/sharedGet'
 import computeHeikinAshi from '../utils/computeHeikinAshi'
 import { createCandleLabelCache } from '../utils/candleLabels.mjs'
 
-/**
- * Default view configurations for BTC price charts.
- * Each view maps server candle timeframes to bucket sizes and display limits.
- */
-export const DEFAULT_VIEWS = {
-  '1h':  { bucketMs: 60_000,    maxBuckets: 60,  indicatorTf: '1m',  candleTf: '1m',  label: '1H' },
-  '6h':  { bucketMs: 300_000,   maxBuckets: 72,  indicatorTf: '5m',  candleTf: '5m',  label: '6H' },
-  '1d':  { bucketMs: 900_000,   maxBuckets: 96,  indicatorTf: '15m', candleTf: '15m', label: '1D' },
-  '7d':  { bucketMs: 3_600_000, maxBuckets: 168, indicatorTf: '1h',  candleTf: '1h',  label: '7D' },
-}
-
-/**
- * Bar interval definitions for the decoupled interval/range mode.
- */
-export const BAR_INTERVALS = {
-  '1m':  { intervalMs: 60_000,    candleTf: '1m',  label: '1m' },
-  '3m':  { intervalMs: 180_000,   candleTf: '3m',  label: '3m' },
-  '5m':  { intervalMs: 300_000,   candleTf: '5m',  label: '5m' },
-  '15m': { intervalMs: 900_000,   candleTf: '15m', label: '15m' },
-  '1h':  { intervalMs: 3_600_000, candleTf: '1h',  label: '1h' },
-  '10m': { intervalMs: 600_000,     candleTf: '10m', label: '10m' },
-  '30m': { intervalMs: 1_800_000,   candleTf: '30m', label: '30m' },
-  '2h':  { intervalMs: 7_200_000,   candleTf: '2h',  label: '2h' },
-  '4h':  { intervalMs: 14_400_000,  candleTf: '4h',  label: '4h' },
-  '1d':  { intervalMs: 86_400_000,  candleTf: '1d',  label: '1D' },
-  '1w':  { intervalMs: 604_800_000, candleTf: '1w',  label: '1W' },
+const BAR_INTERVAL_MS = {
+  '1m': 60_000,
+  '3m': 180_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '1h': 3_600_000,
+  '10m': 600_000,
+  '30m': 1_800_000,
+  '2h': 7_200_000,
+  '4h': 14_400_000,
+  '1d': 86_400_000,
+  '1w': 604_800_000,
 }
 
 /**
  * Valid time ranges per bar interval, derived from server ring buffer limits.
- * Each range: { rangeMs, maxBuckets, label }
  */
-export const TIME_RANGES_BY_INTERVAL = {
+const TIME_RANGES_BY_INTERVAL = {
   '1m':  [
-    { key: '30m', rangeMs: 30 * 60_000,     maxBuckets: 30,  label: '30m' },
-    { key: '1h',  rangeMs: 60 * 60_000,     maxBuckets: 60,  label: '1H' },
-    { key: '3h',  rangeMs: 180 * 60_000,    maxBuckets: 180, label: '3H' },
+    { key: '30m', maxBuckets: 30 },
+    { key: '1h', maxBuckets: 60 },
+    { key: '3h', maxBuckets: 180 },
   ],
   '3m':  [
-    { key: '1h',  rangeMs: 60 * 60_000,     maxBuckets: 20,  label: '1H' },
-    { key: '3h',  rangeMs: 180 * 60_000,    maxBuckets: 60,  label: '3H' },
-    { key: '8h',  rangeMs: 480 * 60_000,    maxBuckets: 160, label: '8H' },
+    { key: '1h', maxBuckets: 20 },
+    { key: '3h', maxBuckets: 60 },
+    { key: '8h', maxBuckets: 160 },
   ],
   '5m':  [
-    { key: '1h',  rangeMs: 60 * 60_000,     maxBuckets: 12,  label: '1H' },
-    { key: '6h',  rangeMs: 360 * 60_000,    maxBuckets: 72,  label: '6H' },
-    { key: '15h', rangeMs: 900 * 60_000,    maxBuckets: 180, label: '15H' },
+    { key: '1h', maxBuckets: 12 },
+    { key: '6h', maxBuckets: 72 },
+    { key: '15h', maxBuckets: 180 },
   ],
   '15m': [
-    { key: '6h',  rangeMs: 360 * 60_000,    maxBuckets: 24,  label: '6H' },
-    { key: '1d',  rangeMs: 1440 * 60_000,   maxBuckets: 96,  label: '1D' },
-    { key: '2d',  rangeMs: 2700 * 60_000,   maxBuckets: 180, label: '2D' },
+    { key: '6h', maxBuckets: 24 },
+    { key: '1d', maxBuckets: 96 },
+    { key: '2d', maxBuckets: 180 },
   ],
   '1h':  [
-    { key: '1d',  rangeMs: 1440 * 60_000,   maxBuckets: 24,  label: '1D' },
-    { key: '3d',  rangeMs: 4320 * 60_000,   maxBuckets: 72,  label: '3D' },
-    { key: '7d',  rangeMs: 10080 * 60_000,  maxBuckets: 168, label: '7D' },
+    { key: '1d', maxBuckets: 24 },
+    { key: '3d', maxBuckets: 72 },
+    { key: '7d', maxBuckets: 168 },
   ],
   '10m': [
-    { key: '3h',  rangeMs: 180 * 60_000,   maxBuckets: 18,  label: '3H' },
-    { key: '12h', rangeMs: 720 * 60_000,   maxBuckets: 72,  label: '12H' },
-    { key: '1d',  rangeMs: 1440 * 60_000,  maxBuckets: 144, label: '1D' },
+    { key: '3h', maxBuckets: 18 },
+    { key: '12h', maxBuckets: 72 },
+    { key: '1d', maxBuckets: 144 },
   ],
   '30m': [
-    { key: '6h',  rangeMs: 360 * 60_000,   maxBuckets: 12,  label: '6H' },
-    { key: '1d',  rangeMs: 1440 * 60_000,  maxBuckets: 48,  label: '1D' },
-    { key: '2d',  rangeMs: 2880 * 60_000,  maxBuckets: 96,  label: '2D' },
+    { key: '6h', maxBuckets: 12 },
+    { key: '1d', maxBuckets: 48 },
+    { key: '2d', maxBuckets: 96 },
   ],
   '2h': [
-    { key: '1d',  rangeMs: 1440 * 60_000,  maxBuckets: 12,  label: '1D' },
-    { key: '3d',  rangeMs: 4320 * 60_000,  maxBuckets: 36,  label: '3D' },
-    { key: '7d',  rangeMs: 10080 * 60_000, maxBuckets: 84,  label: '7D' },
+    { key: '1d', maxBuckets: 12 },
+    { key: '3d', maxBuckets: 36 },
+    { key: '7d', maxBuckets: 84 },
   ],
   '4h': [
-    { key: '3d',  rangeMs: 4320 * 60_000,  maxBuckets: 18,  label: '3D' },
-    { key: '7d',  rangeMs: 10080 * 60_000, maxBuckets: 42,  label: '7D' },
-    { key: '10d', rangeMs: 14400 * 60_000, maxBuckets: 60,  label: '10D' },
+    { key: '3d', maxBuckets: 18 },
+    { key: '7d', maxBuckets: 42 },
+    { key: '10d', maxBuckets: 60 },
   ],
   '1d': [
-    { key: '7d',  rangeMs: 10080 * 60_000, maxBuckets: 7,   label: '7D' },
-    { key: '30d', rangeMs: 43200 * 60_000, maxBuckets: 30,  label: '30D' },
-    { key: '60d', rangeMs: 86400 * 60_000, maxBuckets: 60,  label: '60D' },
+    { key: '7d', maxBuckets: 7 },
+    { key: '30d', maxBuckets: 30 },
+    { key: '60d', maxBuckets: 60 },
   ],
   '1w': [
-    { key: '12w', rangeMs: 12 * 604_800_000, maxBuckets: 12,  label: '12W' },
-    { key: '26w', rangeMs: 26 * 604_800_000, maxBuckets: 26,  label: '26W' },
-    { key: '52w', rangeMs: 52 * 604_800_000, maxBuckets: 52,  label: '1Y' },
+    { key: '12w', maxBuckets: 12 },
+    { key: '26w', maxBuckets: 26 },
+    { key: '52w', maxBuckets: 52 },
   ],
 }
 
@@ -161,37 +146,15 @@ const resetBucketIndicators = (bucket) => {
   bucket.atomokuLagging = null
 }
 
-/**
- * Prune source candles and display buckets using ratio-scaled retention limit.
- * Accounts for all configured/supported views sharing the timeframe to prevent
- * losing history when switching between aggregations.
- */
-const pruneRetention = (sourceMap, displayMap, bucketMs, sourceCandleMs, maxBuckets, views, candleTf) => {
-  const currentRatio = Math.max(1, Math.ceil(bucketMs / (sourceCandleMs || bucketMs)))
-  let maxRequiredSource = (maxBuckets || 60) * currentRatio
-
-  if (views) {
-    for (const v of Object.values(views)) {
-      if (v && (!v.candleTf || v.candleTf === candleTf)) {
-        const vRatio = Math.max(1, Math.ceil((v.bucketMs || 60_000) / (sourceCandleMs || 60_000)))
-        const vBuckets = v.maxBuckets || 60
-        const needed = vBuckets * vRatio
-        if (needed > maxRequiredSource) maxRequiredSource = needed
-      }
-    }
-  }
-
-  // Support typical aggregated view depths up to 300 buckets (e.g. 300 * 5 = 1500)
-  maxRequiredSource = Math.max(maxRequiredSource, 1500)
-
-  const indicatorLookback = 100 * currentRatio
-  const sourceLimit = Math.max(1500, Math.ceil((maxRequiredSource + indicatorLookback) * 1.5))
+// Retain enough candles to reproject display limits and compute indicators.
+const pruneRetention = (sourceMap, displayMap, maxBuckets) => {
+  const sourceLimit = Math.ceil((Math.max(maxBuckets, 1500) + 100) * 1.5)
   if (sourceMap && sourceMap.size > sourceLimit) {
     const sortedKeys = [...sourceMap.keys()].sort((a, b) => a - b)
     const toDelete = sortedKeys.slice(0, sortedKeys.length - sourceLimit)
     for (const k of toDelete) sourceMap.delete(k)
   }
-  const displayLimit = Math.max(1000, Math.ceil(((maxBuckets || 60) + 100) * 1.5))
+  const displayLimit = Math.max(1000, Math.ceil((maxBuckets + 100) * 1.5))
   if (displayMap && displayMap.size > displayLimit) {
     const sortedKeys = [...displayMap.keys()].sort((a, b) => a - b)
     const toDelete = sortedKeys.slice(0, sortedKeys.length - displayLimit)
@@ -199,29 +162,6 @@ const pruneRetention = (sourceMap, displayMap, bucketMs, sourceCandleMs, maxBuck
   }
 }
 
-/**
- * Shared hook for candle data management.
- * Fetches from /api/candles/:exchange (or options.historyUrl), accumulates live ticks into buckets,
- * syncs to React state on a 5s interval.
- *
- * Two modes:
- * - Legacy mode (options.views provided): coupled view presets, no HA
- * - Interval/range mode (no options.views): decoupled selectors with HA computation
- *
- * @param {string} exchange - 'cryptocom' | 'coinbase'
- * @param {number | null | undefined} tickPrice - live price from socket
- * @param {number | null | undefined} tickTimestamp - live tick timestamp
- * @param {Object} [options]
- * @param {Object} [options.views] - custom VIEWS config (legacy mode)
- * @param {string} [options.defaultView] - initial view key (defaults to '1d')
- * @param {string} [options.defaultInterval] - initial bar interval for interval/range mode
- * @param {string} [options.defaultRange] - initial time range for interval/range mode
- * @param {number} [options.maxBucketsOverride] - override maxBuckets (candle count) for display
- * @param {string} [options.historyUrl] - history endpoint in place of /api/candles/:exchange; its
- *   `overlay.closes[tf]` is returned as overlayCloses and its `source` as historySource
- * @param {string} [options.expectedSource] - the venue the history must be on: a reply on another
- *   venue (a switch raced the load) is fetched once more, then shown as an error and not drawn
- */
 /**
  * Merge signal change annotations into bucket map by matching timestamps to nearest bucket key.
  */
@@ -266,58 +206,24 @@ const applySignalAnnotations = (map, annotations, bucketMs) => {
   }
 }
 
-export default function useCandleData(exchange, tickPrice, tickTimestamp, options = {}) {
-  const legacyMode = !!options.views || !options.defaultInterval
-
-  // --- Legacy mode state ---
-  const viewsRef = useRef(options.views || DEFAULT_VIEWS)
-  const views = viewsRef.current
-  const viewKeys = useMemo(() => Object.keys(views), [views])
-  const [view, setView] = useState(options.defaultView || '1d')
-
-  // --- Interval/range mode state ---
-  const [interval, setIntervalState] = useState(options.defaultInterval || '5m')
-  const [timeRange, setTimeRange] = useState(() => {
-    const defaultInt = options.defaultInterval || '5m'
-    const ranges = TIME_RANGES_BY_INTERVAL[defaultInt]
-    if (options.defaultRange) {
-      const match = ranges?.find(r => r.key === options.defaultRange)
-      if (match) return options.defaultRange
-    }
-    return ranges?.[1]?.key || ranges?.[0]?.key || '6h'
-  })
-
-  // When interval changes, auto-adjust timeRange to the middle range
-  const setInterval = useCallback((newInterval) => {
-    setIntervalState(newInterval)
-    const ranges = TIME_RANGES_BY_INTERVAL[newInterval]
-    if (ranges?.length) {
-      setTimeRange(ranges[Math.min(1, ranges.length - 1)].key)
-    }
-  }, [])
-
-  const availableRanges = useMemo(
-    () => TIME_RANGES_BY_INTERVAL[interval] || [],
-    [interval]
-  )
-
-  // Derive bucketMs / maxBuckets / candleTf from either mode
-  const { bucketMs, maxBuckets, candleTf, indicatorTf } = useMemo(() => {
-    if (legacyMode) {
-      const vc = views[view] || views[viewKeys[0]]
-      if (options.maxBucketsOverride) return { ...vc, maxBuckets: options.maxBucketsOverride }
-      return vc
-    }
-    const barCfg = BAR_INTERVALS[interval] || BAR_INTERVALS['5m']
-    const ranges = TIME_RANGES_BY_INTERVAL[interval] || TIME_RANGES_BY_INTERVAL['5m']
-    const rangeCfg = ranges.find(r => r.key === timeRange) || ranges[0]
-    return {
-      bucketMs: barCfg.intervalMs,
-      maxBuckets: options.maxBucketsOverride || rangeCfg?.maxBuckets || 60,
-      candleTf: barCfg.candleTf,
-      indicatorTf: barCfg.candleTf,
-    }
-  }, [legacyMode, views, view, viewKeys, interval, timeRange, options.maxBucketsOverride])
+/**
+ * Fetch candle history, merge subscribed live ticks, and project Heikin Ashi buckets.
+ *
+ * @param {string} exchange - Exchange for the default history endpoint
+ * @param {Object} [options]
+ * @param {string} [options.defaultInterval] - Candle interval
+ * @param {string} [options.defaultRange] - Time range at that interval
+ * @param {(listener: Function) => Function} [options.subscribeTicks] - Subscribe to live ticks and return an unsubscribe function
+ * @param {number} [options.maxBucketsOverride] - Explicit candle count
+ * @param {string} [options.historyUrl] - History endpoint in place of /api/candles/:exchange
+ * @param {string} [options.expectedSource] - Refetch once if history arrives from another venue
+ */
+export default function useCandleData(exchange, options = {}) {
+  const candleTf = Object.hasOwn(BAR_INTERVAL_MS, options.defaultInterval) ? options.defaultInterval : '5m'
+  const bucketMs = BAR_INTERVAL_MS[candleTf]
+  const ranges = TIME_RANGES_BY_INTERVAL[candleTf]
+  const range = ranges.find(item => item.key === options.defaultRange) ?? ranges[1] ?? ranges[0]
+  const maxBuckets = options.maxBucketsOverride || range.maxBuckets
 
   const [chartData, setChartData] = useState([])
   const [isLoading, setIsLoading] = useState(true)
@@ -347,12 +253,6 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
     return Date.now()
   }, [])
 
-  const viewConfig = legacyMode ? (views[view] || views[viewKeys[0]]) : {
-    bucketMs, maxBuckets, candleTf, indicatorTf,
-  }
-
-  const sourceCandleMs = BAR_INTERVALS[candleTf]?.intervalMs || bucketMs
-
   // Signal annotations ref (updated from outside via options)
   const signalAnnotationsRef = useRef(options.signalAnnotations || null)
   signalAnnotationsRef.current = options.signalAnnotations || null
@@ -376,7 +276,6 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
    * Compute HA values on sorted bucket array and write them back into the map.
    */
   const applyHeikinAshi = useCallback((map, sortedKeys) => {
-    if (legacyMode) return
     const sortedBuckets = sortedKeys.map(k => map.get(k))
     const ha = computeHeikinAshi(sortedBuckets)
     for (let i = 0; i < sortedKeys.length; i++) {
@@ -394,7 +293,7 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
     } else if (ha.length === 1) {
       lastHARef.current = ha[0]
     }
-  }, [legacyMode])
+  }, [])
 
   const maxBucketsRef = useRef(maxBuckets)
   maxBucketsRef.current = maxBuckets
@@ -534,7 +433,7 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
     const batchAggregated = new Map()
     for (const c of candles) {
       const ts = c.timestamp != null ? c.timestamp : (c.time < 1e11 ? c.time * 1000 : c.time)
-      const sourceKey = Math.floor(ts / sourceCandleMs) * sourceCandleMs
+      const sourceKey = Math.floor(ts / bucketMs) * bucketMs
       const vol = c.volume || 0
       const b = batchAggregated.get(sourceKey)
       if (b) {
@@ -567,7 +466,7 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
         // Replace historical volume on refresh to avoid double counting
         existing.volume = b.volume
 
-        const candleEndTime = sourceKey + sourceCandleMs
+        const candleEndTime = sourceKey + bucketMs
         const isCandleCompleted = now >= candleEndTime
         const requestStartedAfterCandleEnd = requestTime != null && requestTime >= candleEndTime
         const isResponseAuthoritative = requestStartedAfterCandleEnd && fetchSeq != null && (existing.lastTickSeq == null || fetchSeq > existing.lastTickSeq)
@@ -591,12 +490,11 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
       }
     }
 
-    // Bounded retention policy for source candles scaled by display-to-source interval ratio and indicator history
-    pruneRetention(sourceMap, null, bucketMs, sourceCandleMs, maxBucketsRef.current, views, candleTf)
+    pruneRetention(sourceMap, null, maxBucketsRef.current)
 
     // Project onto display buckets and compute indicators
     updateFromSourceCandles()
-  }, [bucketMs, candleTf, getNow, sourceCandleMs, updateFromSourceCandles, views])
+  }, [bucketMs, getNow, updateFromSourceCandles])
 
   const syncChartRef = useRef(syncChart)
   syncChartRef.current = syncChart
@@ -721,13 +619,12 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
       for (const k of sortedKeys.slice(0, sortedKeys.length - 5000)) liveMap.delete(k)
     }
 
-    const sourceKey = Math.floor(now / sourceCandleMs) * sourceCandleMs
     const bKey = Math.floor(now / bucketMs) * bucketMs
     const sourceMap = sourceCandlesMapRef.current
     const map = bucketsRef.current
 
     // Update source candle
-    const sc = sourceMap.get(sourceKey)
+    const sc = sourceMap.get(bKey)
     if (sc) {
       sc.close = tickPrice
       sc.hasLiveTicks = true
@@ -735,8 +632,8 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
       if (tickPrice > sc.high) sc.high = tickPrice
       if (tickPrice < sc.low) sc.low = tickPrice
     } else {
-      sourceMap.set(sourceKey, {
-        timestamp: sourceKey,
+      sourceMap.set(bKey, {
+        timestamp: bKey,
         open: tickPrice,
         high: tickPrice,
         low: tickPrice,
@@ -760,26 +657,18 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
       map.set(bKey, nb)
     }
 
-    // Live HA update for current bucket
-    if (!legacyMode) {
-      const current = map.get(bKey)
-      if (current) {
-        const prev = lastHARef.current
-        const o = current.open
-        const h = current.high
-        const l = current.low
-        const c = current.price
-        const haClose = (o + h + l + c) / 4
-        const haOpen = prev ? (prev.haOpen + prev.haClose) / 2 : (o + c) / 2
-        current.haOpen = haOpen
-        current.haClose = haClose
-        current.haHigh = Math.max(h, haOpen, haClose)
-        current.haLow = Math.min(l, haOpen, haClose)
-      }
-    }
+    // Live HA update for the current bucket.
+    const current = map.get(bKey)
+    const prev = lastHARef.current
+    const { open, high, low, price } = current
+    const haClose = (open + high + low + price) / 4
+    const haOpen = prev ? (prev.haOpen + prev.haClose) / 2 : (open + price) / 2
+    current.haOpen = haOpen
+    current.haClose = haClose
+    current.haHigh = Math.max(high, haOpen, haClose)
+    current.haLow = Math.min(low, haOpen, haClose)
 
-    // Bounded retention policy scaled by display-to-source interval ratio
-    pruneRetention(sourceMap, map, bucketMs, sourceCandleMs, maxBucketsRef.current, views, candleTf)
+    pruneRetention(sourceMap, map, maxBucketsRef.current)
 
     // Immediate sync when a new bucket opens
     if (lastBucketKeyRef.current != null && lastBucketKeyRef.current !== bKey) {
@@ -795,18 +684,14 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
       syncChart()
     }
     lastBucketKeyRef.current = bKey
-  }, [sourceCandleMs, bucketMs, legacyMode, syncChart, updateFromSourceCandles, views, candleTf, seriesKey])
+  }, [bucketMs, syncChart, updateFromSourceCandles, seriesKey])
 
   const { subscribeTicks } = options
-  useEffect(() => {
-    observeTick(tickPrice, tickTimestamp)
-  }, [observeTick, tickPrice, tickTimestamp])
   useEffect(() => subscribeTicks?.(tick => observeTick(tick.price, tick.timestamp)), [observeTick, subscribeTicks])
 
   useEffect(() => () => labelCacheRef.current.clear(), [])
 
   // Periodic sync (renders chart at most every 5s)
-  // NOTE: must use window.setInterval to avoid the custom setInterval (line ~187) shadowing
   useEffect(() => {
     let timer
     const onVisibility = () => {
@@ -827,19 +712,10 @@ export default function useCandleData(exchange, tickPrice, tickTimestamp, option
     chartData,
     overlayCloses,
     historySource,
-    view,
-    setView,
     isLoading,
     error,
     retry,
-    viewConfig,
-    views,
-    // Interval/range mode returns
-    interval,
-    setInterval,
-    timeRange,
-    setTimeRange,
-    availableRanges,
+    bucketMs,
   }
 }
 
