@@ -2,6 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
+const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
 
 const { sanitizeExtractedFields } = registerUpdownRoutes;
@@ -20,10 +21,15 @@ const analyze = async content => {
     updownService: {},
     candleCache: { getAllCandles: () => [] },
     DATA_DIR: '/synthetic-unused',
-    readJSON: () => ({ providers: { fixture: {
-      type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
-    } } }),
-    fetchImpl: async () => createResponse(content),
+    providers: {
+      ...createProviderStore({
+        dataDir: '/synthetic-unused',
+        fetchImpl: async () => createResponse(content),
+      }),
+      get: (id) => id === 'fixture' ? {
+        type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
+      } : null,
+    },
   });
   const req = {
     query: { providerId: 'fixture' },

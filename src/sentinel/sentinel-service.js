@@ -53,12 +53,14 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {string} deps.DATA_DIR - Data directory path
  * @param {() => import('../poll-monitor').MonitorConfig} deps.getSentinelConfig - Get sentinel config
  * @param {Function} [deps.fetchAllFeeds] - Feed fetcher override for tests
+ * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} deps.providers - Shared AI provider store
  * @param {Function} [deps.classifyByAI] - AI classifier override for tests
  * @param {number} [deps.aiClassifyDeadlineMs] - Per-poll AI classification deadline override for tests
  */
 const createSentinelService = (io, deps) => {
   const { readJSON, writeJSON, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
-    classifyByAI: classifyAI = classifyByAI, aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
+    providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal),
+    aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
   /** @type {Map<string, {ts: number, source: string|null}>} digested guid -> metadata */

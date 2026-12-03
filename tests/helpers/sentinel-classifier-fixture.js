@@ -1,8 +1,9 @@
 // @ts-check
-const { readFileSync } = require('node:fs');
+const fs = require('node:fs');
+const { readFileSync } = fs;
 const path = require('node:path');
 const vm = require('node:vm');
-const aiSecurity = require('../../src/ai-security');
+const { createProviderStore } = require('../../src/ai/provider-store');
 const feedPoller = require('../../src/sentinel/feed-poller');
 
 const sourcePath = path.join(__dirname, '../../src/sentinel/classifier.js');
@@ -19,6 +20,29 @@ const loadClassifier = (options = {}) => {
   let now = 1_000_000;
   let dispatches = 0;
   let providers = { test: { enabled: true, type: 'api', endpoint: 'https://provider.example', defaultModel: 'test' } };
+  const storeModule = { exports: {} };
+  const storePath = require.resolve('../../src/ai/provider-store');
+  vm.runInNewContext(readFileSync(storePath, 'utf8'), {
+    module: storeModule,
+    __dirname: path.dirname(storePath),
+    JSON,
+    AbortController, AbortSignal, setTimeout, clearTimeout,
+    require: (name) => name === 'fs' ? {
+      promises: {
+        readFile: async () => {
+          await options.beforeRead?.();
+          return options.providersContent ?? JSON.stringify({ providers, activeProvider: options.activeProvider });
+        },
+      },
+    } : require(require.resolve(name, { paths: [path.dirname(storePath)] })),
+  }, { filename: storePath });
+  const providersStore = /** @type {{ createProviderStore: typeof createProviderStore }} */ (storeModule.exports).createProviderStore({
+    dataDir: '/synthetic-data',
+    fetchImpl: async (url, request) => {
+      dispatches++;
+      return options.fetch ? options.fetch(url, request) : successfulResponse();
+    },
+  });
   const module = { exports: {} };
   vm.runInNewContext(source, {
     module,
@@ -29,30 +53,18 @@ const loadClassifier = (options = {}) => {
     JSON,
     AbortController, AbortSignal, setTimeout, clearTimeout,
     require: (name) => {
-      if (name === 'path') return path;
-      if (name === 'fs/promises') return {
-        readFile: async () => {
-          await options.beforeRead?.();
-          return options.providersContent ?? JSON.stringify({ providers, activeProvider: options.activeProvider });
-        },
-      };
       if (name === '../logger') return { createContextLogger: () => ({ warn: options.warn ?? (() => {}) }) };
       if (name === '../config-utils') return { SENTINEL_DEFAULTS: { keywords } };
-      if (name === '../json-diagnostics') return require('../../src/json-diagnostics');
-      if (name === '../paths') return { DATA_DIR: '/synthetic-data' };
       if (name === './feed-poller') return feedPoller;
-      if (name === '../ai-security') return {
-        ...aiSecurity,
-        createProviderFetch: () => aiSecurity.createProviderFetch(async (url, request) => {
-          dispatches++;
-          return options.fetch ? options.fetch(url, request) : successfulResponse();
-        }),
-      };
+      if (name === '../ai-security') return require('../../src/ai-security');
       throw new Error('Unexpected dependency: ' + name);
     },
   }, { filename: sourcePath });
   return {
-    classifier: module.exports,
+    classifier: {
+      ...module.exports,
+      classifyByAI: (item, config, signal) => module.exports.classifyByAI(providersStore, item, config, signal),
+    },
     dispatchCount: () => dispatches,
     advance: (ms) => { now += ms; },
     setProviders: (value) => { providers = value; },

@@ -15,6 +15,7 @@ const path = require('node:path');
 const mountAiRoutes = require('../src/routes/ai-routes');
 const { errorMiddleware } = require('../src/error-middleware');
 const { createProviderStore } = require('../src/ai/provider-store');
+const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
 const { createRunRecorder } = require('../src/ai/run-recorder');
 const { MAX_RESPONSE_BYTES, REDACTED } = require('../src/ai-security');
 
@@ -40,7 +41,7 @@ const waitFor = async (predicate, label) => {
 describe('owned AI provider and run routes', () => {
   /** @type {Record<string, (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void>} */
   let providerBehavior = {};
-  /** @type {{ url?: string, auth?: string, body?: any }[]} */
+  /** @type {{ url?: string, method?: string, auth?: string, body?: any }[]} */
   let providerRequests = [];
   let provider, gateway, dataDir, base;
   let providerFetch;
@@ -74,7 +75,7 @@ describe('owned AI provider and run routes', () => {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
-        providerRequests.push({ url: req.url, auth: req.headers.authorization, body: body ? JSON.parse(body) : undefined });
+        providerRequests.push({ url: req.url, method: req.method, auth: req.headers.authorization, body: body ? JSON.parse(body) : undefined });
         const behavior = providerBehavior[req.url || ''];
         if (behavior) return behavior(req, res, body);
         res.writeHead(404).end('{}');
@@ -83,9 +84,11 @@ describe('owned AI provider and run routes', () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-routes-'));
     const app = express();
     app.use(express.json());
-    mountAiRoutes(/** @type {any} */ (app), { DATA_DIR: dataDir }, { maxConcurrentRuns: 1, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
+    const providers = createProviderStore({ dataDir, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
+    mountAiRoutes(/** @type {any} */ (app), { DATA_DIR: dataDir, providers }, { maxConcurrentRuns: 1 });
+    require('../src/routes/updown-routes')(app, { DATA_DIR: dataDir, providers, updownService: {} });
     const parallel = express.Router();
-    mountAiRoutes(/** @type {any} */ (parallel), { DATA_DIR: dataDir }, { maxConcurrentRuns: 2, maxRuns: 3 });
+    mountAiRoutes(/** @type {any} */ (parallel), { DATA_DIR: dataDir, providers }, { maxConcurrentRuns: 2, maxRuns: 3 });
     app.use('/parallel', parallel);
     app.use(errorMiddleware);
     gateway = await listen(app);
@@ -109,7 +112,8 @@ describe('owned AI provider and run routes', () => {
     const missingProvider = await api('/api/providers/does-not-exist/test', { method: 'POST' });
     assert.equal(missingProvider.status, 404);
     assert.equal(missingProvider.json.success, false);
-    assert.equal(typeof missingProvider.json.error, 'string');
+    assert.equal(missingProvider.json.error, 'Provider not found');
+    assert.deepEqual(providerRequests, []);
 
     const missingRun = await api('/api/runs/0123456789abcdef0123456789abcdef');
     assert.equal(missingRun.status, 404);
@@ -170,6 +174,29 @@ describe('owned AI provider and run routes', () => {
     assert.deepEqual(res.json, { activeProvider: null, providers: [] });
     assert.equal(fs.existsSync(path.join(dataDir, 'providers.json')), false);
     assert.equal((await api('/api/providers/active')).json, null);
+  });
+
+  it('uses the same provider store for UpDown without exposing provider credentials', async () => {
+    assert.deepEqual((await api('/api/updown/providers')).json, { success: true, providers: [] });
+    const missing = await fetch(`${base}/api/updown/screenshot?providerId=fixture`, {
+      method: 'POST', headers: { 'Content-Type': 'image/png' }, body: screenshotPng,
+    });
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), { success: false, error: 'Provider "fixture" not found' });
+    assert.deepEqual(providerRequests, []);
+
+    await api('/api/providers', { method: 'POST', body: apiProvider() });
+    const { providers } = readProvidersFile();
+    writeProvidersFile({ providers: {
+      ...providers,
+      legacy: { ...providers.fixture, id: undefined, name: undefined },
+      disabled: { ...providers.fixture, enabled: false },
+      cli: { type: 'cli', enabled: true },
+    } });
+    assert.deepEqual((await api('/api/updown/providers')).json, { success: true, providers: [
+      { id: 'fixture', name: 'Fixture', models: ['m1'], defaultModel: 'm1' },
+      { id: 'legacy', name: 'legacy', models: ['m1'], defaultModel: 'm1' },
+    ] });
   });
 
   it('creates, redacts, updates, activates and deletes API providers', async () => {
@@ -296,7 +323,7 @@ describe('owned AI provider and run routes', () => {
     const tested = await api('/api/providers/MiXeD/TeSt', { method: 'POST' });
     assert.equal(tested.status, 200);
     assert.deepEqual(tested.json, { success: true, endpoint: `${provider.origin}/v1`, models: ['a', 'b'] });
-    assert.equal(providerRequests[0].auth, 'Bearer sk-fixture');
+    assert.deepEqual(providerRequests[0], { url: '/v1/models', method: 'GET', auth: 'Bearer sk-fixture', body: undefined });
 
     const refreshed = await api('/api/providers/MiXeD/refresh-models/', { method: 'POST' });
     assert.equal(refreshed.status, 200);

@@ -2,6 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { stripImageMetadata } = require('../src/updown/image-metadata');
+const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
 const { screenshotPng, pngChunk } = require('./helpers/screenshot-image-fixtures');
 const { createFakeApp, createRes } = require('./helpers/route-harness');
@@ -118,12 +119,17 @@ async function analyze(image, type) {
   registerUpdownRoutes(app, {
     updownService: {},
     DATA_DIR: '/synthetic-unused',
-    readJSON: () => ({ providers: { fixture: {
-      type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
-    } } }),
-    fetchImpl: async (_url, options) => {
-      outbound.push(JSON.parse(options.body).messages[0].content.find(item => item.type === 'image_url').image_url.url);
-      return Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] });
+    providers: {
+      ...createProviderStore({
+        dataDir: '/synthetic-unused',
+        fetchImpl: async (_url, options) => {
+          outbound.push(JSON.parse(options.body).messages[0].content.find(item => item.type === 'image_url').image_url.url);
+          return Response.json({ choices: [{ message: { content: '{"screenType":"select"}' } }] });
+        },
+      }),
+      get: (id) => id === 'fixture' ? {
+        type: 'api', enabled: true, endpoint: 'https://vision.example.test/v1', defaultModel: 'fixture',
+      } : null,
     },
   });
   const req = {

@@ -66,6 +66,7 @@ const { JOURNAL_WRITE_LABEL: SCORECARD_JOURNAL_WRITE_LABEL } = require('./src/up
 const { createCandleCache } = require('./src/candle-cache');
 const { createBtcFeedService } = require('./src/btc-feed/btc-feed-service');
 const { acceptsBtcTick } = require('./src/btc-tick-filter');
+const { createProviderStore } = require('./src/ai/provider-store');
 const { createSentinelService } = require('./src/sentinel/sentinel-service');
 const { getSentinelConfig, updateSentinelConfig, getArbitrageConfig, updateArbitrageConfig } = require('./src/config-utils');
 const { createArbitrageService } = require('./src/arbitrage/arbitrage-service');
@@ -470,7 +471,8 @@ ipcEventListeners.push((name, msg) => {
 
 // ============ Sentinel Service ============
 
-const sentinelService = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, getSentinelConfig });
+const providers = createProviderStore({ dataDir: DATA_DIR });
+const sentinelService = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, getSentinelConfig, providers });
 
 // ============ Cross-pair Arbitrage Monitor ============
 // Public order books only; alerts, never orders.
@@ -484,7 +486,7 @@ const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCo
 
 require('./src/routes/sentinel-routes')(routes, { ...sharedDeps, sentinelService, getSentinelConfig, updateSentinelConfig });
 require('./src/routes/arbitrage-routes')(routes, { arbitrageService, getArbitrageConfig, updateArbitrageConfig });
-require('./src/routes/ai-routes')(routes, sharedDeps);
+require('./src/routes/ai-routes')(routes, { ...sharedDeps, providers });
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
   getGatewayWriters: () => createGatewayWriters(gatewayServices, { reloadOnResume: true }),
@@ -492,7 +494,7 @@ require('./src/routes/settings-routes')(routes, {
 });
 require('./src/routes/candle-routes')(routes, { candleCache });
 require('./src/routes/btc-feed-routes')(routes, { btcFeedService });
-require('./src/routes/updown-routes')(routes, { ...sharedDeps, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, upDipCandles });
+require('./src/routes/updown-routes')(routes, { ...sharedDeps, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, upDipCandles });
 require('./src/routes/exchange-routes')(routes, sharedDeps);
 require('./src/routes/regime-routes')(routes, sharedDeps);
 require('./src/routes/keys-routes')(routes, sharedDeps);

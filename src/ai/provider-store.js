@@ -2,13 +2,11 @@
 /**
  * AI provider store — data/providers.json.
  *
- * Owns the API-provider subset the admin Providers page uses: CRUD, the
- * active provider, sample providers, a connectivity test and model refresh.
+ * Owns provider records, selection, connectivity checks and chat requests.
  * OpenAI-compatible API providers use their saved HTTP(S) endpoints. Legacy
  * CLI records already in the file are still listed so they can be deleted.
  *
- * File shape (kept compatible with the former portos-ai-toolkit store, which
- * Sentinel and UpDown also read directly):
+ * File shape (kept compatible with the former portos-ai-toolkit store):
  *   { "activeProvider": "<id>" | null, "providers": { "<id>": Provider } }
  */
 
@@ -17,7 +15,7 @@ const path = require('path');
 const { atomicWriteSync } = require('../durable-write');
 const { jsonReadError } = require('../json-diagnostics');
 const { httpError } = require('../routes/route-utils');
-const { createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
+const { AiEndpointError, createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
 const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -25,6 +23,19 @@ const MODEL_FIELDS = ['defaultModel', 'lightModel', 'mediumModel', 'heavyModel']
 const API_PROVIDER_FIELDS = ['type', 'name', 'endpoint', 'apiKey', 'models', ...MODEL_FIELDS, 'timeout', 'enabled'];
 const DEFAULT_TIMEOUT_MS = 300000;
 const PROBE_TIMEOUT_MS = 15000;
+const PROVIDERS_FILE = 'providers.json';
+
+const parseProviders = (content) => {
+  const data = JSON.parse(content);
+  return { activeProvider: data?.activeProvider ?? null, providers: data?.providers && typeof data.providers === 'object' ? data.providers : {} };
+};
+const emptyProviders = () => ({ activeProvider: null, providers: {} });
+
+/**
+ * @typedef {{ provider: any, model: string | null | undefined, messages: object[], signal?: AbortSignal }} ChatRequest
+ * @typedef {{ ok: true, status: number, content: string, error: null }
+ *   | { ok: false, status: number | null, content: null, error: string, kind: 'config' | 'http' | 'endpoint' | 'request' }} ChatResult
+ */
 
 /**
  * Validate and normalize the client-editable provider fields. Unknown keys are
@@ -72,21 +83,18 @@ const pickProviderFields = (body) => {
  * @param {{ dataDir: string, fetchImpl?: typeof fetch, samplesFile?: string }} options
  */
 const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES_FILE }) => {
-  const providersPath = path.join(dataDir, 'providers.json');
+  const providersPath = path.join(dataDir, PROVIDERS_FILE);
   const fetchProvider = createProviderFetch(fetchImpl);
 
-  // Reads and writes are synchronous, so a read-modify-write never interleaves
-  // with another request. A corrupt file throws instead of reading as empty,
-  // which would let the next write discard every stored provider.
+  // Mutations use synchronous reads and writes so their read-modify-write
+  // steps never interleave. A corrupt file throws to protect saved providers.
   const load = () => {
-    if (!fs.existsSync(providersPath)) return { activeProvider: null, providers: {} };
-    let data;
     try {
-      data = JSON.parse(fs.readFileSync(providersPath, 'utf8'));
+      return parseProviders(fs.readFileSync(providersPath, 'utf8'));
     } catch (error) {
-      throw jsonReadError(error, 'providers.json');
+      if (error.code === 'ENOENT') return emptyProviders();
+      throw jsonReadError(error, PROVIDERS_FILE);
     }
-    return { activeProvider: data?.activeProvider ?? null, providers: data?.providers && typeof data.providers === 'object' ? data.providers : {} };
   };
   const save = (data) => {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -111,6 +119,17 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
 
   const authHeaders = (provider) => (provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {});
 
+  /** @param {ChatRequest} request @param {boolean} stream */
+  const requestChat = ({ provider, model, messages, signal }, stream) => fetchProvider(`${provider.endpoint}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(provider) },
+    signal,
+    body: JSON.stringify({ model, messages, stream }),
+  });
+
+  /** @param {Response} response */
+  const readChatError = async (response, provider) => scrubSecretText(await response.text(), [provider.apiKey]);
+
   const fetchModels = async (provider) => {
     const response = await fetchProvider(`${provider.endpoint}/models`, {
       headers: authHeaders(provider),
@@ -132,9 +151,13 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   };
 
   return {
-    list() {
+    list({ withStoredIds = false } = {}) {
       const data = load();
-      return { activeProvider: data.activeProvider, providers: Object.values(data.providers) };
+      const providers = withStoredIds
+        // Older records may omit their ID or disagree with their lookup key.
+        ? Object.entries(data.providers).map(([id, provider]) => ({ ...provider, id }))
+        : Object.values(data.providers);
+      return { activeProvider: data.activeProvider, providers };
     },
 
     get(id) {
@@ -144,6 +167,75 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     getActive() {
       const data = load();
       return find(data, data.activeProvider);
+    },
+
+    /** Resolve the preferred enabled API provider without blocking the poll loop. */
+    async resolveActive(signal) {
+      let data;
+      try {
+        data = parseProviders(await fs.promises.readFile(providersPath, { encoding: 'utf8', signal }));
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error.code === 'ENOENT') return null;
+        throw jsonReadError(error, PROVIDERS_FILE);
+      }
+      signal?.throwIfAborted();
+      const isEnabledApi = (provider) => provider?.enabled && provider.type === 'api';
+      const active = find(data, data.activeProvider);
+      const provider = isEnabledApi(active) ? active : Object.values(data.providers).find(isEnabledApi);
+      if (!provider) return null;
+      const error = validateProvider(provider);
+      if (error) throw new Error(error);
+      return provider;
+    },
+
+    /**
+     * @param {ChatRequest & { timeoutMs?: number, readErrorBody?: boolean }} request
+     * @returns {Promise<ChatResult>}
+     */
+    async chat({ provider, model, messages, timeoutMs = DEFAULT_TIMEOUT_MS, signal, readErrorBody = true }) {
+      const configError = provider ? validateProvider(provider) : 'No enabled API provider is configured';
+      if (configError) return { ok: false, status: null, content: null, error: configError, kind: 'config' };
+
+      const controller = new AbortController();
+      const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let status = null;
+      try {
+        const response = await requestChat({ provider, model, messages, signal: requestSignal }, false);
+        status = response.status;
+        if (!response.ok) {
+          let error = '';
+          if (readErrorBody) error = await readChatError(response, provider).catch(() => '');
+          else await response.body?.cancel();
+          return { ok: false, status, content: null, error, kind: 'http' };
+        }
+        const body = await response.json();
+        requestSignal.throwIfAborted();
+        const content = body?.choices?.[0]?.message?.content;
+        return { ok: true, status, content: typeof content === 'string' ? content : '', error: null };
+      } catch (error) {
+        return {
+          ok: false, status, content: null,
+          error: scrubSecretText(error?.message, [provider.apiKey]),
+          kind: error instanceof AiEndpointError ? 'endpoint' : 'request',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    /** The recorder consumes the stream and owns its stop signal. @param {ChatRequest} request */
+    async streamChat(request) {
+      const { provider } = request;
+      const configError = validateProvider(provider);
+      if (configError) throw new Error(configError);
+      const response = await requestChat(request, true);
+      if (!response.ok) {
+        const body = (await readChatError(response, provider)).replace(/\s+/g, ' ').trim().slice(0, 300);
+        throw new Error(`API error: HTTP ${response.status}${body ? ` — ${body}` : ''}`);
+      }
+      return response;
     },
 
     setActive(id) {
@@ -243,8 +335,6 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
 
     /** Contact-eligible provider for a run (404/400 otherwise). */
     requireUsable,
-    authHeaders,
-    fetchProvider,
   };
 };
 

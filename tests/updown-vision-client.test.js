@@ -5,6 +5,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { createProviderStore } = require('../src/ai/provider-store');
 
 const {
   createVisionClient,
@@ -28,13 +29,14 @@ const okResponse = (content) => Response.json({ choices: [{ message: { content }
 
 const makeClient = ({ fetchImpl } = {}) => {
   const fetchCalls = [];
-  const client = createVisionClient({
+  const providers = createProviderStore({
+    dataDir: '/synthetic-unused',
     fetchImpl: async (url, opts) => {
       fetchCalls.push({ url, opts });
       return fetchImpl ? fetchImpl(url, opts) : okResponse('{"screenType":"select"}');
     },
   });
-  return { client, fetchCalls };
+  return { client: createVisionClient({ providers }), fetchCalls };
 };
 
 const baseArgs = (logger) => ({
@@ -127,10 +129,14 @@ describe('createVisionClient.analyzeScreenshot', () => {
     assert.equal(opts.redirect, 'manual');
     assert.equal(opts.headers.Authorization, 'Bearer sk-test');
     const body = JSON.parse(opts.body);
-    assert.equal(body.model, 'vision-1');
-    assert.equal(body.stream, false);
-    assert.equal(body.messages[0].content[0].image_url.url, `data:image/png;base64,${Buffer.from('imgbytes').toString('base64')}`);
-    assert.equal(body.messages[0].content[1].text, VISION_PROMPT);
+    assert.deepEqual(body, {
+      model: 'vision-1',
+      stream: false,
+      messages: [{ role: 'user', content: [
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from('imgbytes').toString('base64')}` } },
+        { type: 'text', text: VISION_PROMPT },
+      ] }],
+    });
   });
 
   it('omits Authorization when the provider has no apiKey', async () => {

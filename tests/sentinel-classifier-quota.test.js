@@ -9,10 +9,10 @@ const aiConfig = { enabled: true, maxPerHour: 10 };
 
 describe('Sentinel AI provider selection and cancellation', () => {
   it('limits the title submitted to the provider while preserving classification', async () => {
-    let prompt;
+    let body;
     const fixture = loadClassifier({
       fetch: (_url, request) => {
-        prompt = JSON.parse(request.body).messages[0].content;
+        body = JSON.parse(request.body);
         return successfulResponse();
       },
     });
@@ -20,6 +20,8 @@ describe('Sentinel AI provider selection and cancellation', () => {
     const result = await fixture.classifier.classifyByAI({ ...item, title: `${title}discarded` }, aiConfig);
 
     assert.equal(result?.severity, 'critical');
+    const [{ content: prompt }] = body.messages;
+    assert.deepEqual(body, { model: 'test', messages: [{ role: 'user', content: prompt }], stream: false });
     assert.ok(prompt.includes(`\nTitle: ${title}\nDescription: ${item.description}\n`));
   });
 
