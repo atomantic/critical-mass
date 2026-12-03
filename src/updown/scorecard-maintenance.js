@@ -9,17 +9,16 @@ const scorecardLog = createContextLogger({ component: 'scorecard-maintenance' })
 
 const lockPath = (directory) => path.join(directory, '.maintenance-lock')
 
-// A lock is reclaimed only when its owner.json is readable, names a pid on this
-// host, that pid is provably gone (ESRCH), and the lock is past a short grace
-// period. Anything else (live owner, EPERM, unreadable or malformed metadata,
-// another host) is treated as held: a paused writer may still own the lock.
+// A lock is reclaimed only when its owner.json is readable, names a PID
+// that is provably gone (ESRCH) and the lock is past a short grace period.
+// Live or unverified owners are treated as held because a paused writer may
+// still own the lock.
 const STALE_LOCK_GRACE_MS = 5_000
 
 const acquireScorecardLock = (directory) => {
   const lock = lockPath(directory)
   return tryOwnerDirectoryLock(lock, {
     graceMs: STALE_LOCK_GRACE_MS,
-    allowMissingHost: true,
     metadata: { startedAt: new Date().toISOString() },
     reclaimed: (pid) => scorecardLog.warn(`Reclaimed stale scorecard maintenance lock ${lock} from dead pid ${pid}`),
   })
@@ -61,7 +60,7 @@ const withScorecardLock = async (directory, operation, { timeoutMs = DEFAULT_LOC
     },
   })
   if (!release) {
-    throw Object.assign(new Error(`Scorecard maintenance lock ${lockPath(directory)} still held after ${Math.round(timeoutMs / 1000)}s (${describeLockOwner(directory)}); if no replay is running, clear it per docs/scorecard-backfill.md`), { code: 'SCORECARD_LOCK_BUSY' })
+    throw Object.assign(new Error(`Scorecard maintenance lock ${lockPath(directory)} still held after ${Math.round(timeoutMs / 1000)}s (${describeLockOwner(directory)}); see docs/scorecard-backfill.md for recovery`), { code: 'SCORECARD_LOCK_BUSY' })
   }
   try {
     return await operation()

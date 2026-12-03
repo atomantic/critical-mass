@@ -285,8 +285,8 @@ describe('dead-owner maintenance lock reclaim', () => {
     return directory;
   };
 
-  it('reclaims a lock owned by a dead process', (t) => {
-    const directory = lockWith(t, JSON.stringify({ pid: deadPid(), host: os.hostname() }));
+  it('reclaims a lock owned by a dead process from another hostname', (t) => {
+    const directory = lockWith(t, JSON.stringify({ pid: deadPid(), host: 'old-container' }));
     t.mock.method(console, 'warn', () => {});
     const release = acquireScorecardLock(directory);
     assert.equal(typeof release, 'function');
@@ -308,11 +308,9 @@ describe('dead-owner maintenance lock reclaim', () => {
     assert.equal(fs.existsSync(lockPath(directory)), true);
   });
 
-  it('keeps a dead owner\'s lock inside the grace period or on another host', (t) => {
+  it('keeps a dead owner\'s lock inside the grace period', (t) => {
     const fresh = lockWith(t, JSON.stringify({ pid: deadPid(), host: os.hostname() }), 0);
     assert.equal(acquireScorecardLock(fresh), null);
-    const foreign = lockWith(t, JSON.stringify({ pid: deadPid(), host: 'some-other-host' }));
-    assert.equal(acquireScorecardLock(foreign), null);
   });
 });
 

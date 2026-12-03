@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { createServer } = require('node:net');
 const exchanges = require('../src/exchanges');
+const { sweepLocksAtColdStart } = require('../src/file-lock');
 
 const ROOT = path.resolve(__dirname, '..');
 const GATEWAY = 'critical-mass';
@@ -97,6 +98,8 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
   if (action === 'stop') return;
   for (const port of requiredPorts) await probe(port);
   if (stopped.length) pm2(['delete', ...stopped]);
+
+  sweepLocksAtColdStart(require('../src/paths').resolveDataDir());
 
   // Recreate rather than restart so edited .env values replace PM2's old env.
   pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);

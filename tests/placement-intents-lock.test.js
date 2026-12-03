@@ -63,10 +63,10 @@ describe('placement intents cross-process lock', () => {
     assert.equal(fs.existsSync(`${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`), false);
   });
 
-  it('reclaims a lock left by a dead process', () => {
+  it('reclaims a lock left by a dead process from another hostname', () => {
     const lock = `${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`;
     fs.mkdirSync(lock, { recursive: true });
-    fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: 2 ** 22 - 1, host: os.hostname() }));
+    fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: 2 ** 22 - 1, host: 'old-container' }));
     const old = new Date(Date.now() - 5000);
     fs.utimesSync(lock, old, old);
 
