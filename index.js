@@ -53,6 +53,7 @@ const main = async () => {
   // restore recovery at boot), so the CLI stands in for it only while it is
   // down, and holds its listen addresses so it cannot start mid-command.
   if (command === 'run' || command === 'status') {
+    require('./src/data-writer-fence').holdDataWriterUntilExit();
     const gateway = await checkGatewayStopped();
     if (!gateway.safe) {
       console.log(`Refusing to ${command}: ${gateway.reason}. Use the dashboard, or stop the stack first (npm run pm2:stop).`);

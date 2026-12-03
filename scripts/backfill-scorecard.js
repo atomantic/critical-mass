@@ -149,6 +149,7 @@ const getArg = (name, def) => {
 }
 
 const main = () => {
+  if (args.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit()
   if (runGuarded(() => assertBackfillSource(args.includes('--apply')))) process.exit(1)
   console.log('📊 Backfill Scorecard — Loading candle data...')
 

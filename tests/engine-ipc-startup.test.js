@@ -74,6 +74,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   const makeRunningReadView = require('../src/transactions-regime-query').createTransactionsReadView(() => pageRows, () => 'running');
   const dependencies = {
     '../src/runtime-env': { loadRuntimeEnv: () => {} },
+    '../src/data-writer-fence': { holdDataWriterUntilExit: () => {} },
     path,
     '../src/logger': { createContextLogger: () => logger },
     '../src/config-utils': {
