@@ -25,7 +25,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   for (const name of ['NotificationsConfig', 'BackupRestore']) {
-    const bundle = await rolldown({ input: path.join(import.meta.dirname, `../src/components/${name}.jsx`), external: () => true, transform: { jsx: 'react' } })
+    const bundle = await rolldown({ input: path.join(import.meta.dirname, `../src/components/${name}.jsx`), external: id => !/\b(?:useDraftConfig|SaveBar)(?:\.jsx?)?$/.test(id), transform: { jsx: 'react' } })
     try { compiled.set(name, (await bundle.generate({ format: 'cjs' })).output[0].code) }
     finally { await bundle.close() }
   }
@@ -35,17 +35,26 @@ beforeAll(async () => {
 // ownership and network IO replaced. Deferred responses cover ordering, rather
 // than asserting against source text. All mutations remain inside this fixture.
 function createView(name) {
-  const values = [], effects = [], requests = [], queued = [], notices = []
-  let index = 0, mounted = false
+  const values = [], effects = [], layouts = [], requests = [], queued = [], notices = []
+  let index = 0, mounted = false, rerender = false
   const slot = initial => {
     const key = index++
     if (!(key in values)) values[key] = typeof initial === 'function' ? initial() : initial
     return key
   }
   const hooks = { ...React,
-    useState(initial) { const key = slot(initial); return [values[key], value => { values[key] = typeof value === 'function' ? value(values[key]) : value }] },
+    useState(initial) {
+      const key = slot(initial)
+      return [values[key], value => {
+        const next = typeof value === 'function' ? value(values[key]) : value
+        rerender ||= !Object.is(next, values[key])
+        values[key] = next
+      }]
+    },
     useRef(initial) { return values[slot(() => ({ current: initial }))] },
     useEffect(effect) { if (!mounted) effects.push(effect) },
+    useLayoutEffect(effect) { layouts.push(effect) },
+    useCallback(fn) { return fn },
   }
   const fetch = async (url, options = {}) => {
     const method = options.method || 'GET'
@@ -99,17 +108,28 @@ function createView(name) {
         }
       }
       if (name === '../hooks/useRealtimeRefresh') return asHookModule(() => {})
-      if (name === './config/ConfigFormControls') return { DurationInput: 'duration-input' }
+      if (name === './ui/FormControls') return { DurationInput: 'duration-input', FormInput: 'form-input', FormSelect: 'form-select' }
+      if (name === '../lib/routerContext') return { useUnsavedChanges() {} }
       if (name === './ModalDialog') return ({ children }) => children
       if (name === './ui/ConfirmDialog') return ConfirmDialogFixture
-      if (name === './ui/Button') return 'button'
+      if (name === './ui/Button' || name === './Button') return 'button'
       if (name === './ui/NumberInput') return 'number-input'
-      if (name === './useToast') return { useNotify: () => (type, message) => { notices.push({ type, message }); return null }, useToast: () => ({ addToast: () => null, removeToast() {} }) }
+      if (name === './useToast' || name === '../components/useToast') return { useNotify: () => (type, message) => { notices.push({ type, message }); return null }, useToast: () => ({ addToast: () => null, removeToast() {} }) }
       throw new Error(`Unexpected fixture import ${name}`)
     },
   })
   vm.runInContext(compiled.get(name), context)
-  const render = () => { index = 0; const tree = context.module.exports(); mounted = true; return tree }
+  const render = () => {
+    let tree
+    do {
+      rerender = false
+      index = 0
+      tree = context.module.exports()
+      mounted = true
+      layouts.splice(0).forEach(effect => effect())
+    } while (rerender)
+    return tree
+  }
   return { render, requests, notices,
     // Page text plus toasts: action results are toasts now, the rest stays inline.
     shown() { return text(render()) + '\n' + notices.map(n => n.message).join('\n') },
@@ -117,8 +137,11 @@ function createView(name) {
     async mount() { render(); effects.forEach(effect => effect()); await flush(); return render() },
   }
 }
-function elements(tree) { tree = expand(tree); return Array.isArray(tree) ? tree.flatMap(elements) : React.isValidElement(tree) ? [tree, ...elements(tree.props.children)] : [] }
-function text(tree) { tree = expand(tree); return Array.isArray(tree) ? tree.map(text).join('') : React.isValidElement(tree) ? text(tree.props.children) : typeof tree === 'string' ? tree : '' }
+function expandForm(tree) {
+  return React.isValidElement(tree) && tree.type.name === 'SaveBar' ? tree.type(tree.props) : expand(tree)
+}
+function elements(tree) { tree = expandForm(tree); return Array.isArray(tree) ? tree.flatMap(elements) : React.isValidElement(tree) ? [tree, ...elements(tree.props.children)] : [] }
+function text(tree) { tree = expandForm(tree); return Array.isArray(tree) ? tree.map(text).join('') : React.isValidElement(tree) ? text(tree.props.children) : typeof tree === 'string' ? tree : '' }
 function find(tree, predicate) { const node = elements(tree).find(predicate); assert.ok(node, 'expected rendered control'); return node }
 const field = (tree, id) => find(tree, node => id === 'batch-window'
   ? node.type === 'duration-input' && node.props.label === 'Batch Window'
@@ -127,7 +150,7 @@ const button = (tree, label) => find(tree, node => node.type === 'button' && tex
 const locked = tree => find(tree, node => node.type === 'fieldset').props.disabled
 const edit = (view, id, value) => {
   const input = field(view.render(), id)
-  input.props.onChange((input.type === 'number-input' || input.type === 'duration-input') ? Number(value) : { target: { value } })
+  input.props.onChange(input.props.type === 'number' || input.type === 'duration-input' ? Number(value) : value)
 }
 
 for (const [name, url, fieldId, saveLabel] of [
@@ -194,7 +217,7 @@ describe('notification reconciliation and token ownership', () => {
     assert.equal(field(view.render(), 'bot-token').props.value, '')
     assert.equal(field(view.render(), 'bot-token').props.placeholder, '••••••••')
     assert.equal(locked(view.render()), false)
-    assert.ok(view.shown().includes('Notification settings saved!'))
+    assert.ok(view.shown().includes('Settings saved.'))
     assert.ok(text(view.render()).includes('Settings may be out of date: Failed to load notifications config (HTTP 503)'))
     // A later read cannot replace a draft edited during that read.
     const read = deferred()
@@ -238,7 +261,7 @@ describe('notification reconciliation and token ownership', () => {
     read.reject(new Error('Synthetic refresh failure'))
     await pending
     assert.equal(locked(view.render()), false)
-    assert.ok(view.shown().includes('Notification settings saved!'))
+    assert.ok(view.shown().includes('Settings saved.'))
     assert.ok(text(view.render()).includes('Settings may be out of date: Synthetic refresh failure'))
   })
 })
@@ -304,7 +327,7 @@ describe('backup list refreshes', () => {
     await flush()
     assert.equal(field(view.render(), 'backup-max-count').props.value, 9)
     assert.ok(text(view.render()).includes('fixture.zip'))
-    assert.ok(view.shown().includes('Backup settings saved!'))
+    assert.ok(view.shown().includes('Settings saved.'))
   })
 
   it('keeps unsaved retention while deleting a backup refreshes the archive list', async () => {

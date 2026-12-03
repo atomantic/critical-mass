@@ -1,6 +1,6 @@
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { DurationInput } from '../config/ConfigFormControls'
+import { DurationInput } from '../ui/FormControls'
 import DestructiveConfirmation from '../DestructiveConfirmation'
 import useSentinelSocket from '../../hooks/useSentinelSocket'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'

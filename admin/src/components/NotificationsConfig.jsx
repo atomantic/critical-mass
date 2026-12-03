@@ -1,5 +1,6 @@
-import { DurationInput } from './config/ConfigFormControls'
-import NumberInput from './ui/NumberInput'
+import { DurationInput, FormInput } from './ui/FormControls'
+import SaveBar from './ui/SaveBar'
+import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
@@ -36,64 +37,38 @@ const EVENT_GROUPS = {
 }
 
 function NotificationsConfig() {
-  const [config, setConfig] = useState(null)
-  const [rawToken, setRawToken] = useState('')
+  const [savedConfig, setSavedConfig] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const notify = useNotify()
   const [stats, setStats] = useState(null)
   const [refreshError, setRefreshError] = useState(null)
 
-  const pendingSave = useRef(false)
   const configRequest = useRef(0)
-  const draftVersion = useRef(0)
-  const dirty = useRef(false)
   const statsRequest = useRef(0)
-  // Rendered mirror of `dirty`: Send Test uses the saved settings, so it must
-  // not run (and report success) while unsaved edits are on screen.
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
 
-  const updateConfig = update => {
-    if (pendingSave.current) return
-    dirty.current = true
-    setHasUnsavedChanges(true)
-    draftVersion.current += 1
-    setConfig(update)
-  }
-  const updateToken = token => {
-    if (pendingSave.current) return
-    dirty.current = true
-    setHasUnsavedChanges(true)
-    draftVersion.current += 1
-    setRawToken(token)
-  }
-
-  // `silent` refreshes follow a successful write: they must never swap the page
-  // for the loading/error gate (which would unmount the page mid-save).
-  const fetchConfig = async ({ silent = false, saved = false } = {}) => {
-    if (pendingSave.current && !saved) return
+  // A silent refresh leaves the controls on screen. A write invalidates any
+  // config read started before it, and supplies its own readback on success.
+  const fetchConfig = async ({ silent = false } = {}) => {
     const request = ++configRequest.current
-    const version = draftVersion.current
     const current = () => request === configRequest.current
     if (!silent) {
       setLoading(true)
       setError(null)
     }
-    const fail = text => {
-      if (current()) (silent ? setRefreshError : setError)(text)
-    }
     const result = await apiGet('/api/notifications/config')
-    if (current()) {
-      if (result.ok) {
-        if (!dirty.current && version === draftVersion.current) setConfig(result.data)
-        setRefreshError(null)
-      } else {
-        fail(result.status === 0 ? result.error : `Failed to load notifications config (HTTP ${result.status})`)
-      }
+    if (!current()) return null
+    if (!silent) setLoading(false)
+    if (result.ok) {
+      const config = { ...result.data, rawToken: '' }
+      setSavedConfig(config)
+      setRefreshError(null)
+      return config
     }
-    if (!silent && current()) setLoading(false)
+    const fail = silent ? setRefreshError : setError
+    fail(result.status === 0 ? result.error : `Failed to load notifications config (HTTP ${result.status})`)
+    return null
   }
 
   const fetchStats = async () => {
@@ -117,47 +92,30 @@ function NotificationsConfig() {
     onRefresh: fetchStats,
   })
 
-  const handleSave = async () => {
-    if (pendingSave.current) return
-    pendingSave.current = true
-    configRequest.current += 1 // Invalidate reads started before this write.
-    setSaving(true)
+  const saveConfig = async ({ rawToken, ...config }) => {
+    configRequest.current += 1
+    const { depth_pause, entry_filled, ...events } = config.events || {}
+    const { botToken: _maskedToken, ...telegram } = config.telegram || {}
+    const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
+    const result = await apiPut('/api/notifications/config', payload, { allowEmpty: true })
+    if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
 
-    const { depth_pause, entry_filled, ...editableEvents } = config.events || {}
-    const payload = { ...config, events: editableEvents }
-    // Only send token if user entered a new one
-    if (rawToken) {
-      payload.telegram = { ...payload.telegram, botToken: rawToken }
-    } else {
-      // Don't send the masked token back. Copy rather than delete: payload's
-      // telegram object is the one held in state, and deleting from it erased
-      // the "token configured" hint after a failed save.
-      const { botToken: _maskedToken, ...telegram } = payload.telegram || {}
-      payload.telegram = telegram
+    const readback = await fetchConfig({ silent: true })
+    fetchStats()
+    if (readback) return readback
+    // The write succeeded. Clear the secret and keep the configured hint
+    // visible even if the masked readback is temporarily unavailable.
+    const confirmed = {
+      ...config,
+      rawToken: '',
+      telegram: rawToken ? { ...config.telegram, botToken: '••••••••' } : config.telegram,
     }
-
-    try {
-      const result = await apiPut('/api/notifications/config', payload, { allowEmpty: true })
-
-      if (result.ok) {
-        notify('success', 'Notification settings saved!')
-        dirty.current = false
-        setHasUnsavedChanges(false)
-        if (rawToken) {
-          // The write succeeded even if the masked readback later fails.
-          setConfig(prev => ({ ...prev, telegram: { ...prev.telegram, botToken: '••••••••' } }))
-          setRawToken('')
-        }
-        await fetchConfig({ silent: true, saved: true })
-        fetchStats()
-      } else {
-        notify('error', describeMutationFailure(result, 'Failed to save settings'))
-      }
-    } finally {
-      pendingSave.current = false
-      setSaving(false)
-    }
+    setSavedConfig(confirmed)
+    return confirmed
   }
+
+  const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const rawToken = config?.rawToken || ''
 
   const handleTest = async () => {
     setTesting(true)
@@ -175,10 +133,7 @@ function NotificationsConfig() {
   }
 
   const updateEvent = (key, value) => {
-    updateConfig(prev => ({
-      ...prev,
-      events: { ...prev.events, [key]: value },
-    }))
+    setField('events', prev => ({ ...prev, [key]: value }))
   }
 
   if (error) {
@@ -223,22 +178,16 @@ function NotificationsConfig() {
             </span>
           )}
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={handleTest}
-            disabled={testing || hasUnsavedChanges || !config.telegram.chatId}
-            title={hasUnsavedChanges ? 'Save your changes first — the test uses the saved settings' : undefined}
+            disabled={testing || dirty || saving || !config.telegram.chatId}
+            title={dirty ? 'Save your changes first — the test uses the saved settings' : undefined}
             variant="secondary" size="md" className="font-medium"
           >
             {testing ? 'Sending...' : 'Send Test'}
           </Button>
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            variant="primary" size="md" className="font-medium"
-          >
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
+          <SaveBar dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveWhenClean />
         </div>
       </div>
 
@@ -292,7 +241,7 @@ function NotificationsConfig() {
                   id="enable-notifications"
                   type="checkbox"
                   checked={config.enabled}
-                  onChange={e => updateConfig(prev => ({ ...prev, enabled: e.target.checked }))}
+                  onChange={e => setField('enabled', e.target.checked)}
                   className="sr-only peer"
                 />
                 <div className="w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
@@ -308,33 +257,25 @@ function NotificationsConfig() {
 
             <div className="space-y-4">
               <div>
-                <label htmlFor="bot-token" className="block text-sm font-medium text-gray-300 mb-1">Bot Token</label>
-                <input
+                <FormInput
+                  label="Bot Token"
+                  density="standard"
                   id="bot-token"
                   type="password"
-                  value={rawToken || ''}
-                  onChange={e => updateToken(e.target.value)}
+                  value={rawToken}
+                  onChange={value => setField('rawToken', value)}
                   placeholder={config.telegram.botToken || 'Enter bot token from @BotFather'}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                />
-                {config.telegram.botToken && !rawToken && (
-                  <p className="mt-1 text-xs text-gray-400">Token configured (masked). Enter a new value to change.</p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="chat-id" className="block text-sm font-medium text-gray-300 mb-1">Chat ID</label>
-                <input
-                  id="chat-id"
-                  type="text"
-                  value={config.telegram.chatId || ''}
-                  onChange={e => updateConfig(prev => ({
-                    ...prev,
-                    telegram: { ...prev.telegram, chatId: e.target.value },
-                  }))}
-                  placeholder="Your Telegram chat ID"
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
+                  hint={config.telegram.botToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
                 />
               </div>
+              <FormInput
+                id="chat-id"
+                label="Chat ID"
+                density="standard"
+                value={config.telegram.chatId}
+                onChange={chatId => setField('telegram', prev => ({ ...prev, chatId }))}
+                placeholder="Your Telegram chat ID"
+              />
             </div>
           </div>
 
@@ -347,20 +288,19 @@ function NotificationsConfig() {
                   label="Batch Window"
                   hint="Batch rapid events over 1 second to 5 minutes"
                   value={config.rateLimitMs}
-                  onChange={rateLimitMs => updateConfig(prev => ({ ...prev, rateLimitMs }))}
+                  onChange={value => setField('rateLimitMs', value)}
                 />
-                <div>
-                  <label htmlFor="daily-summary-hour" className="block text-sm font-medium text-gray-300 mb-1">Daily Summary Hour</label>
-                  <NumberInput
-                    id="daily-summary-hour"
-                    value={config.dailySummaryHour}
-                    onChange={value => updateConfig(prev => ({ ...prev, dailySummaryHour: Math.trunc(value) }))}
-                    min={0}
-                    max={23}
-                    className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                  />
-                  <p className="mt-1 text-xs text-gray-400">Hour (0-23) for daily summary (server time, {config.timezone || 'timezone unavailable'})</p>
-                </div>
+                <FormInput
+                  id="daily-summary-hour"
+                  label="Daily Summary Hour"
+                  density="standard"
+                  type="number"
+                  value={config.dailySummaryHour}
+                  onChange={value => setField('dailySummaryHour', Math.trunc(value))}
+                  min={0}
+                  max={23}
+                  hint={`Hour (0-23) for daily summary (server time, ${config.timezone || 'timezone unavailable'})`}
+                />
               </div>
 
               {/* Quiet hours */}
@@ -371,10 +311,7 @@ function NotificationsConfig() {
                       id="quiet-hours-enabled"
                       type="checkbox"
                       checked={config.quietHours.enabled}
-                      onChange={e => updateConfig(prev => ({
-                        ...prev,
-                        quietHours: { ...prev.quietHours, enabled: e.target.checked },
-                      }))}
+                      onChange={e => setField('quietHours', prev => ({ ...prev, enabled: e.target.checked }))}
                       className="sr-only peer"
                     />
                     <div className="w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
@@ -385,34 +322,26 @@ function NotificationsConfig() {
                 <p className="mb-3 text-xs text-gray-400">Start and end hours use server time ({config.timezone || 'timezone unavailable'}).</p>
                 {config.quietHours.enabled && (
                   <div className="grid grid-cols-2 gap-4 ml-14">
-                    <div>
-                      <label htmlFor="quiet-hours-start" className="block text-sm text-gray-400 mb-1">Start Hour</label>
-                      <NumberInput
-                        id="quiet-hours-start"
-                        value={config.quietHours.start}
-                        onChange={value => updateConfig(prev => ({
-                          ...prev,
-                          quietHours: { ...prev.quietHours, start: Math.trunc(value) },
-                        }))}
-                        min={0}
-                        max={23}
-                        className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="quiet-hours-end" className="block text-sm text-gray-400 mb-1">End Hour</label>
-                      <NumberInput
-                        id="quiet-hours-end"
-                        value={config.quietHours.end}
-                        onChange={value => updateConfig(prev => ({
-                          ...prev,
-                          quietHours: { ...prev.quietHours, end: Math.trunc(value) },
-                        }))}
-                        min={0}
-                        max={23}
-                        className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                      />
-                    </div>
+                    <FormInput
+                      id="quiet-hours-start"
+                      label="Start Hour"
+                      density="standard"
+                      type="number"
+                      value={config.quietHours.start}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, start: Math.trunc(value) }))}
+                      min={0}
+                      max={23}
+                    />
+                    <FormInput
+                      id="quiet-hours-end"
+                      label="End Hour"
+                      density="standard"
+                      type="number"
+                      value={config.quietHours.end}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, end: Math.trunc(value) }))}
+                      min={0}
+                      max={23}
+                    />
                   </div>
                 )}
               </div>

@@ -16,24 +16,32 @@ beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   for (const name of ['ConfigEditor', 'NotificationsConfig']) {
     const bundle = await rolldown({ input: path.join(import.meta.dirname, `../src/components/${name}.jsx`),
-      external: id => id === 'react' || id === '../utils/productId.mjs' || id === './useToast' || id === './ui/Button' || id === '../hooks/useRealtimeRefresh' || id === '../lib/routerContext', transform: { jsx: 'react' } })
+      external: id => id === 'react' || id === '../utils/productId.mjs' || (id === './useToast' || id === '../components/useToast') || (id === './ui/Button' || id === './Button') || id === '../hooks/useRealtimeRefresh' || id === '../lib/routerContext', transform: { jsx: 'react' } })
     try { compiled.set(name, (await bundle.generate({ format: 'cjs' })).output[0].code) }
     finally { await bundle.close() }
   }
 })
 
 function view(name, props = {}, notificationConfig = {}) {
-  const state = [], effects = [], requests = []
-  let index = 0, mounted = false
+  const state = [], effects = [], layouts = [], requests = []
+  let index = 0, mounted = false, rerender = false
   const slot = initial => {
     const key = index++
     if (!(key in state)) state[key] = typeof initial === 'function' ? initial() : initial
     return key
   }
   const hooks = { ...React,
-    useState(initial) { const key = slot(initial); return [state[key], value => { state[key] = typeof value === 'function' ? value(state[key]) : value }] },
+    useState(initial) {
+      const key = slot(initial)
+      return [state[key], value => {
+        const next = typeof value === 'function' ? value(state[key]) : value
+        rerender ||= !Object.is(next, state[key])
+        state[key] = next
+      }]
+    },
     useRef(initial) { return state[slot(() => ({ current: initial }))] },
     useEffect(effect) { if (!mounted) effects.push(effect) },
+    useLayoutEffect(effect) { layouts.push(effect) },
     useCallback(fn) { return fn },
   }
   const exports = {}
@@ -46,22 +54,32 @@ function view(name, props = {}, notificationConfig = {}) {
     require: id => {
       if (id === 'react') return hooks
       if (id === '../utils/productId.mjs') return { getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }
-      if (id === './ui/Button') return 'button'
+      if ((id === './ui/Button' || id === './Button')) return 'button'
       if (id === '../hooks/useRealtimeRefresh') return asHookModule(() => {})
       if (id === '../lib/routerContext') return { useUnsavedChanges() {} }
-      if (id === './useToast') return { useNotify: () => () => null, useToast: () => ({ addToast: () => null, removeToast() {} }) }
+      if ((id === './useToast' || id === '../components/useToast')) return { useNotify: () => () => null, useToast: () => ({ addToast: () => null, removeToast() {} }) }
       throw new Error(`Unexpected fixture import: ${id}`)
     },
   })
   vm.runInContext(compiled.get(name), context)
   const component = context.module.exports.default || context.module.exports
-  const render = () => { index = 0; const tree = component(props); mounted = true; return tree }
+  const render = () => {
+    let tree
+    do {
+      rerender = false
+      index = 0
+      tree = component(props)
+      mounted = true
+      layouts.splice(0).forEach(effect => effect())
+    } while (rerender)
+    return tree
+  }
   return { render, requests, async mount() { render(); effects.forEach(effect => effect()); await flush(); return render() } }
 }
 // Expand the card and regime field components to reach the same public input callbacks as the editor.
 const children = tree => {
   const { type, props } = tree
-  if (typeof type === 'function' && (type.name === 'RegimeField' || /Card$/.test(type.name) && type.name !== 'SectionCard')) {
+  if (typeof type === 'function' && (type.name === 'RegimeField' || type.name === 'SaveBar' || /Card$/.test(type.name) && type.name !== 'SectionCard')) {
     return type(props)
   }
   return props.children

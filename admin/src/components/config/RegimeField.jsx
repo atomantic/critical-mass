@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { DurationInput, FormInput, FormSelect } from './ConfigFormControls'
+import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
 import ToggleSwitch from '../ToggleSwitch'
 
 // Existing hints can explain a bound in context. Other numeric fields get a

@@ -1,5 +1,6 @@
 import NumberInput from './ui/NumberInput'
-import { FormInput, FormSelect, SectionCard } from './config/ConfigFormControls'
+import { FormInput, FormSelect } from './ui/FormControls'
+import { SectionCard } from './config/ConfigFormControls'
 import RegimeField from './config/RegimeField'
 import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'

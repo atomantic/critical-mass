@@ -1,0 +1,1 @@
+- Notifications and Backup Settings now show unsaved edits, offer Discard, and warn before leaving an edited form. Both display consistent save confirmation and keep pending edits when a save fails.

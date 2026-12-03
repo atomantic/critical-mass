@@ -4,6 +4,8 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import KeysConfig from '../src/components/KeysConfig'
 import NotificationsConfig from '../src/components/NotificationsConfig'
+import BackupRestore from '../src/components/BackupRestore'
+import { BrowserRouter, Link } from '../src/lib/router'
 import AIProviders from '../src/components/ai/Providers'
 
 
@@ -191,7 +193,7 @@ describe('NotificationsConfig', () => {
     fireEvent.click(buyFilled)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect(await screen.findByText('Notification settings saved!')).toBeTruthy()
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
     const [, request] = fetchMock.mock.calls.find(([url, options]) => url === '/api/notifications/config' && options?.method === 'PUT')
     expect(JSON.parse(request.body).events).toEqual({ buy_filled: false })
   })
@@ -210,6 +212,29 @@ describe('NotificationsConfig', () => {
 
     fireEvent.click(sendTest)
     expect(await screen.findByText('Test failed: Telegram bot blocked by user')).toBeTruthy()
+  })
+})
+
+describe('settings navigation guard', () => {
+  it.each([
+    [NotificationsConfig, '/api/notifications/config', { telegram: { chatId: '123' }, quietHours: { enabled: false }, events: {} }, 'Chat ID', '456', '123'],
+    [BackupRestore, '/api/backups', { config: { maxBackups: 7 }, backups: [], fundStateBackups: [] }, 'Max Backups', '9', '7'],
+  ])('guards edits and lets the operator discard from %s', async (Page, endpoint, settings, label, edit, saved) => {
+    vi.stubGlobal('fetch', vi.fn(async url => ok(url === endpoint ? settings : {})))
+    render(<BrowserRouter><Link to="/other-settings">Other settings</Link><Page /></BrowserRouter>)
+
+    const field = await screen.findByLabelText(label)
+    fireEvent.change(field, { target: { value: edit } })
+    fireEvent.blur(field)
+    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', { name: 'Other settings' }))
+    expect(await screen.findByText('Discard Unsaved Changes?')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+    expect(field.value).toBe(edit)
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }))
+    expect(field.value).toBe(saved)
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 })
 

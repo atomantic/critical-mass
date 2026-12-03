@@ -5,7 +5,7 @@ import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
-import { DurationInput } from '../src/components/config/ConfigFormControls'
+import { DurationInput } from '../src/components/ui/FormControls'
 import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from '../src/utils/regimeCardState.mjs'
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
 
