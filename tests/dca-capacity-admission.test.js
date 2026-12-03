@@ -384,7 +384,7 @@ describe('DCA operation capacity and admission bounds (issue #1814)', () => {
     assert.equal(durable.orders.find((o) => o.buyOrderId === 'other-buy').status, 'filled');
   });
 
-  it('scheduled capacity refusal remains eligible for within-interval retry without recording a buy or spent interval', async () => {
+  it('scheduled capacity refusal remains eligible for within-interval retry without recording a buy or spent interval', async (t) => {
     const source = fs.readFileSync(require.resolve('../server'), 'utf8');
     const scheduler = source.slice(
       source.indexOf('const schedulerState = {}'),
@@ -396,7 +396,10 @@ describe('DCA operation capacity and admission bounds (issue #1814)', () => {
     const intervalUtils = require('../src/interval-utils');
 
     const { DcaBusyError } = engine;
-    const now = Date.now();
+    // Leave room in the daily interval for the retry, using one clock in
+    // both the VM scheduler and the imported interval helpers.
+    const now = Date.UTC(2026, 0, 2, 12);
+    t.mock.timers.enable({ apis: ['Date'], now });
     const key = `${EXCHANGE}/${PAIR}`;
 
     const context = vm.createContext({
@@ -411,19 +414,17 @@ describe('DCA operation capacity and admission bounds (issue #1814)', () => {
       normalizeConfig: (c) => c,
       fundKey: () => key,
       fundLabel: () => key,
-      hasRunThisInterval: (lastRunId, intervalType) => intervalUtils.hasRunThisInterval(lastRunId, intervalType),
+      hasRunThisInterval: intervalUtils.hasRunThisInterval,
       formatInterval: (t) => t,
-      getRunIdentifier: (t) => intervalUtils.getRunIdentifier(t, now),
-      getNextExecutionTime: (t) => intervalUtils.getNextExecutionTime(t, now),
-      planScheduledRetry: (entry, opts) => intervalUtils.planScheduledRetry(entry, opts),
+      getRunIdentifier: intervalUtils.getRunIdentifier,
+      getNextExecutionTime: intervalUtils.getNextExecutionTime,
+      planScheduledRetry: intervalUtils.planScheduledRetry,
       runIntervalCycle: () => Promise.reject(new DcaBusyError('DCA busy', { exchange: EXCHANGE, pair: PAIR })),
       log: (level, msg) => logs.push({ level, msg }),
       tradeEvents: {
         error: (exchange, msg, meta) => events.push({ exchange, msg, meta }),
       },
-      Date: class extends Date {
-        static now() { return now; }
-      },
+      Date,
     });
 
     vm.runInContext(`${scheduler}\ncheckAndRunIntervalTrade();`, context);

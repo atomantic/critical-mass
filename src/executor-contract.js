@@ -7,6 +7,7 @@
  * src/adapters/base-adapter.js.
  */
 
+// Keep this list aligned with required OrderExecutor properties in types.js.
 const REQUIRED_EXECUTOR_METHODS = [
   'placeEntryBid',
   'placeTakeProfitOrder',

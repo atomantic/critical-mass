@@ -83,6 +83,7 @@ const restQueueTiming = new AsyncLocalStorage();
  *   @returns {Promise<Array<{timestamp: number, open: number, high: number, low: number, close: number, volume: number}>>}
  */
 
+// Keep this list aligned with required ExchangeAdapter properties in types.js.
 const REQUIRED_METHODS = [
   'loadCredentials',
   'getAccountBalance',
