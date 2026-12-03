@@ -65,6 +65,7 @@ run_entrypoint() {
   docker run --rm --network none --user 1000:1000 \
     --mount "type=bind,source=$ENTRYPOINT,target=/docker-entrypoint.sh,readonly" \
     --mount "type=bind,source=$TMP_ROOT/bin,target=/tmp/critical-mass-bin,readonly" \
+    --mount "type=bind,source=$REPO_ROOT/src,target=/app/src,readonly" \
     --mount "type=volume,source=$volume,target=/app,volume-nocopy" \
     -e PATH=/tmp/critical-mass-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     "$@" \

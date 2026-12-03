@@ -8,6 +8,7 @@ const { createServer } = require('node:net');
 const { once } = require('node:events');
 const { main, checkPort } = require('../scripts/pm2-stack');
 const { upgrade } = require('../scripts/upgrade');
+const { DATA_DIR } = require('../src/paths');
 
 const repo = path.resolve(__dirname, '..');
 const commands = require('../package.json').scripts;
@@ -16,6 +17,7 @@ const commands = require('../package.json').scripts;
 const SPAWN_TIMEOUT_MS = 120000;
 const TEST_TIMEOUT_MS = 300000;
 const PORTS = { API: 5570, UI: 5571, COINBASE_IPC: 5572, GEMINI_IPC: 5573, CRYPTOCOM_IPC: 5574 };
+const placementLock = path.join('coinbase', 'BTC-USDC', 'placement-intents.json.lock');
 const names = ['critical-mass', 'critical-mass-coinbase', 'critical-mass-gemini', 'critical-mass-cryptocom', 'critical-mass-ui'];
 
 /**
@@ -74,10 +76,15 @@ async function run(action = 'start', scenario = '', initial = names) {
 async function runReal(t, command = 'start', scenario = '', initial = names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm2-stack-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js']) {
+  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/paths.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
+  const dataDir = path.join(root, 'custom-data');
+  const lock = path.join(dataDir, placementLock);
+  fs.mkdirSync(lock, { recursive: true });
+  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, host: 'old-container' }));
+  fs.writeFileSync(path.join(root, '.env'), `CRITICAL_MASS_DATA_DIR=${dataDir}\n`);
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
   // Include a completely unrelated PM2 workload; it must never be stopped.
@@ -88,6 +95,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
     const fs = require('node:fs');
     const args = process.argv.slice(2).filter(arg => arg !== '--silent');
     const scenario = process.env.SCENARIO;
+    const lock = ${JSON.stringify(lock)};
     const log = 'calls.jsonl';
     fs.appendFileSync(log, JSON.stringify(['pm2', ...args]) + '\\n');
     let state = JSON.parse(fs.readFileSync('state.json'));
@@ -97,6 +105,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
     }
     if (scenario === 'stop-failure' && args[0] === 'stop') process.exit(2);
     if (args[0] === 'stop') {
+      if (!fs.existsSync(lock)) process.exit(3);
       for (const app of state.filter(app => args.slice(1).includes(String(app.pm_id)))) {
         if (scenario === 'gateway-still-running' && app.name === 'critical-mass') continue;
         app.pid = 0; app.pm2_env.status = 'stopped';
@@ -104,6 +113,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
     }
     if (args[0] === 'delete') state = state.filter(app => !args.slice(1).includes(String(app.pm_id)));
     if (args[0] === 'start') {
+      if (fs.existsSync(lock)) process.exit(4);
       if (scenario === 'engine-start-failure') process.exit(2);
       const selected = args[args.indexOf('--only') + 1].split(',');
       for (const name of selected) {
@@ -145,7 +155,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
   });
   const calls = fs.existsSync(path.join(root, 'calls.jsonl'))
     ? fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  return { ...result, calls, state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
+  return { ...result, calls, lock, lockExists: fs.existsSync(lock), state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
 }
 
 test('npm start confirms gateway stop before engines, recreates in dependency order, and saves only this stack', { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -180,7 +190,11 @@ test('each distinct advertised PM2 action uses ordered stop; stop preserves regi
     assert.deepEqual(mutations.slice(0, 2), [['pm2', 'stop', '0'], ['pm2', 'stop', '1', '2', '3', '4']]);
     if (command === 'pm2:stop') {
       assert.equal(mutations.length, 2);
+      assert.equal(result.lockExists, true);
       assert.equal(result.state.filter(app => names.includes(app.name) && app.pm2_env.status === 'stopped').length, 5);
+    } else {
+      assert.equal(result.lockExists, false);
+      assert.ok(result.stdout.includes(`Cleared stale lock at cold start: ${result.lock}`));
     }
   }
 });
@@ -252,13 +266,14 @@ test('the Node port probe detects a live listener and releases an available port
 });
 
 
-function upgradeFixture({ dirty = false, failingCommand, scenario = '' } = {}) {
+function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect = () => {} } = {}) {
   const pm2 = fakeTools(scenario, names);
   const calls = [];
   const logs = [];
   const run = (program, args) => {
     const call = [program, ...args.filter(arg => arg !== '--silent')];
     calls.push(call);
+    inspect(call);
     if (program === 'pm2') return pm2.run(program, args);
     if (call.join(' ') === failingCommand) return { status: 1, stdout: '' };
     return { status: 0, stdout: dirty && args[0] === 'status' ? ' M package.json\n' : '' };
@@ -271,9 +286,18 @@ function upgradeFixture({ dirty = false, failingCommand, scenario = '' } = {}) {
   };
 }
 
-test('npm upgrade checks the branch, drains and rebuilds the stack, then reports the running version', async () => {
+test('npm upgrade checks the branch, drains and rebuilds the stack, then reports the running version', async t => {
   assert.equal(commands.upgrade, 'node scripts/upgrade.js');
-  const fixture = upgradeFixture();
+  const lock = path.join(DATA_DIR, placementLock);
+  fs.mkdirSync(lock, { recursive: true });
+  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, host: 'old-container' }));
+  t.after(() => fs.rmSync(lock, { recursive: true, force: true }));
+  const fixture = upgradeFixture({
+    inspect: ([program, action]) => {
+      if (program === 'npm' && action === 'run') assert.equal(fs.existsSync(lock), true);
+      if (program === 'pm2' && action === 'start') assert.equal(fs.existsSync(lock), false);
+    },
+  });
   await fixture.run();
   assert.deepEqual(fixture.calls.filter(call => call[1] !== 'jlist'), [
     ['git', 'status', '--porcelain', '--untracked-files=no'],

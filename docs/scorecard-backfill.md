@@ -60,12 +60,10 @@ These backup and manifest files are not daily journals and are not automatically
 pruned; retain them until the replay has been checked.
 
 An interrupted process can leave `.maintenance-lock/` and hidden staging files.
-A lock whose `owner.json` names a dead process on this host (older than 5s) is
-reclaimed automatically and logged. Locks with a live, foreign-host or unreadable
-owner are never stolen; the gateway logs the lock path and owner
-when a journal write or prune gives up waiting. Stop every UpDown process and replay
-process, inspect the lock's `owner.json`, then remove the stale lock directory
-and obsolete `*.tmp` files before restarting or resuming. A lock without owner
-metadata must also be treated as occupied. Never clear it while a writer may
-still be running. Malformed daily history fails closed; repair or restore it
-while all engines are stopped before retrying.
+During normal operation, a lock older than 5 seconds is reclaimed and logged
+when its recorded PID is no longer running. The gateway logs the lock path and
+owner when a journal write or prune gives up waiting. After all writers and replay
+processes have stopped, a full native or Docker start clears the lock. Inspect
+any staging files left by an interrupted replay before resuming it. Malformed
+daily history blocks replay. Repair or restore it while all engines are stopped
+before retrying.

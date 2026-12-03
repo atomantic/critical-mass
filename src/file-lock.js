@@ -127,6 +127,31 @@ const waitForLockAsync = async (acquire, { waitMs, pollMs, beforeWait, now = Dat
   }
 };
 
+/** Remove abandoned writer locks only when the entire stack is stopped.
+ * @param {string} dataDir
+ */
+const sweepLocksAtColdStart = (dataDir) => {
+  const scorecardDir = path.join(dataDir, 'updown', 'scorecard');
+  const isLockArtifact = (name, lock) => name === lock || name === `${lock}.reclaim` || name.startsWith(`${lock}.new-`);
+
+  const sweep = (directory) => {
+    for (const entry of readIfPresent(() => fs.readdirSync(directory, { withFileTypes: true })) ?? []) {
+      const target = path.join(directory, entry.name);
+      const isWriterLock = isLockArtifact(entry.name, 'placement-intents.json.lock')
+        || (directory === scorecardDir && isLockArtifact(entry.name, '.maintenance-lock'))
+        || (directory === dataDir && isLockArtifact(entry.name, '.config-write.lock'));
+      if (isWriterLock) {
+        fs.rmSync(target, { recursive: true, force: true });
+        console.log(`Cleared stale lock at cold start: ${target}`);
+      } else if (entry.isDirectory()) {
+        sweep(target);
+      }
+    }
+  };
+
+  sweep(dataDir);
+};
+
 /** @template T @param {string} directory @param {WaitOptions} options @param {() => T} operation @param {() => Error} busy */
 const withUnreclaimedLock = (directory, options, operation, busy) => {
   fs.mkdirSync(path.dirname(directory), { recursive: true });
@@ -154,11 +179,11 @@ const readOwner = (file) => parseOwner(readIfPresent(() => fs.readFileSync(file,
  * inside it before removing the directory. Only a dead owner or a configured
  * legacy ownerless directory can be removed from that path.
  * @param {string} lockPath
- * @param {{metadata?: object, graceMs?: number, ownerlessMs?: number, allowMissingHost?: boolean, reclaimed?: (pid: number) => void, bestEffortRelease?: boolean}} options
+ * @param {{metadata?: object, graceMs?: number, ownerlessMs?: number, reclaimed?: (pid: number) => void, bestEffortRelease?: boolean}} options
  * @returns {(() => void)|null}
  */
 const tryOwnerDirectoryLock = (lockPath, {
-  metadata = {}, graceMs = 0, ownerlessMs, allowMissingHost = false, reclaimed, bestEffortRelease = false,
+  metadata = {}, graceMs = 0, ownerlessMs, reclaimed, bestEffortRelease = false,
 }) => {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const token = randomUUID();
@@ -205,8 +230,7 @@ const tryOwnerDirectoryLock = (lockPath, {
       if (previous === null) {
         return ownerlessMs !== undefined && age > ownerlessMs ? { empty: false, pid: null } : null;
       }
-      const local = previous.host === owner.host || (allowMissingHost && previous.host === undefined);
-      return local && age >= graceMs && isDeadPid(previous.pid) ? { empty: false, pid: previous.pid } : null;
+      return age >= graceMs && isDeadPid(previous.pid) ? { empty: false, pid: previous.pid } : null;
     } catch { return null; }
   };
 
@@ -307,6 +331,6 @@ const releaseOwnerFileLock = (lock) => {
 };
 
 module.exports = {
-  acquireIdentityLock, waitForLock, waitForLockAsync, withUnreclaimedLock,
+  acquireIdentityLock, waitForLock, waitForLockAsync, withUnreclaimedLock, sweepLocksAtColdStart,
   tryOwnerDirectoryLock, readOwner, acquireOwnerFileLock, breakFileLock, fileLockIsHeld, releaseOwnerFileLock,
 };

@@ -1,0 +1,1 @@
+- Clear stale placement-intent, scorecard, and config write locks at full native and Docker startup so a crash does not require manual lock removal.
