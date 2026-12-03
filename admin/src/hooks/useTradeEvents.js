@@ -12,10 +12,13 @@ const statusRoom = (exchange, pair) => exchange && pair
 // Maximum events to keep in history
 const MAX_EVENTS = 50
 
-export function useTradeEvents(exchange = null) {
+// onEvent runs synchronously for every matching event, so a consumer never
+// misses one that arrives in the same tick as another.
+export function useTradeEvents(exchange = null, { onEvent } = {}) {
   const [events, setEvents] = useState([])
   const connected = useRealtimeConnection()
-  const [latestEvent, setLatestEvent] = useState(null)
+  const onEventRef = useRef(onEvent)
+  useLayoutEffect(() => { onEventRef.current = onEvent }, [onEvent])
 
   useEffect(() => {
     const socket = getRealtimeClient()
@@ -24,7 +27,7 @@ export function useTradeEvents(exchange = null) {
       // Filter by exchange if specified
       if (exchange && event.exchange !== exchange) return
 
-      setLatestEvent(event)
+      onEventRef.current?.(event)
       setEvents((prev) => {
         const updated = [event, ...prev]
         return updated.slice(0, MAX_EVENTS)
@@ -41,12 +44,10 @@ export function useTradeEvents(exchange = null) {
 
   const clearEvents = useCallback(() => {
     setEvents([])
-    setLatestEvent(null)
   }, [])
 
   return {
     events,
-    latestEvent,
     connected,
     clearEvents,
   }

@@ -186,6 +186,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               pairQuery={pairQuery}
               fetchConfig={fetchConfig}
               fetchStatus={fetchStatus}
+              fetchFills={fetchFills}
               addToast={addToast}
             />
 
