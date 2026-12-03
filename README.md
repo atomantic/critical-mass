@@ -209,6 +209,14 @@ false for a regime-only installation. Review every enabled DCA fund's budget
 and `dryRun` setting before enabling it; the switch applies across exchanges.
 Restart the gateway after editing the base configuration.
 
+**Simple DCA is deprecated.** Scheduled DCA, Backtest, Optimizer and the legacy
+CLI continue to work during this release. Before upgrading past it, check the
+gateway startup log for legacy funds and locally tracked orders. Verify actual
+open orders in each exchange, resolve any pending DCA buy, and review the
+**Convert DCA** action before moving a fund to Regime. The startup inventory
+does not query the exchange or change fund state; it does not replace checking
+the exchange. The converter remains available.
+
 ### Configuration Options
 
 **DCA Settings:**
