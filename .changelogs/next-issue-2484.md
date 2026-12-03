@@ -1,0 +1,1 @@
+- The admin dashboard build always ships the production React bundle, even when the shell that runs it has `NODE_ENV=development` set.
