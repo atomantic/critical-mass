@@ -15,6 +15,11 @@ vi.mock('../src/lib/realtime', () => ({
   }),
 }))
 
+vi.mock('@react-three/fiber', async (importOriginal) => ({
+  ...await importOriginal(),
+  Canvas: () => null,
+}))
+
 const regimePair = 'BTC-USDC'
 const dcaPair = 'ETH-USDC'
 const root = '/api/coinbase'
@@ -40,6 +45,9 @@ beforeEach(() => {
     const pair = url.searchParams.get('pair')
     if (pathname === '/api/exchanges') return reply({ exchanges: funds, simpleDcaEnabled: true })
     if (pathname === '/api/presets/aggressiveness') return reply({ presets: {} })
+    if (pathname === '/api/notifications/config') return reply({ telegram: {}, rateLimitMs: 5000, quietHours: { enabled: false }, events: {} })
+    if (pathname === '/api/notifications/stats') return reply(null)
+    if (pathname === '/api/updown/status') return reply({ running: false, priceSource: 'coinbase' })
     if (!pathname.startsWith(`${root}/`)) return reply({})
     requests.push({ path, pair, method: options?.method ?? 'GET' })
     if (fundPaths.test(path) && (
@@ -76,6 +84,25 @@ function mount(path) {
   render(<BrowserRouter><App /></BrowserRouter>)
 }
 
+it.each([
+  ['/', 'Funds'],
+  ['/notifications', 'Telegram Notifications'],
+  ['/backups', 'Backups'],
+  ['/systems', 'Celestial Body Showcase'],
+  ['/ai', 'AI Providers'],
+  ['/updown/analysis', 'Scorecard Analysis'],
+  ['/updown', 'UpDown BTC Perp Longs'],
+  ['/sentinel', 'News Sentinel'],
+  ['/arbitrage', 'Arbitrage Monitor'],
+  ['/gateway', 'Gateway access'],
+  ['/gateway/logs', 'Gateway Logs'],
+])('renders one shared page heading at %s', async (url, title) => {
+  mount(url)
+  const heading = await screen.findByRole('heading', { level: 1, name: title })
+  expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
+  expect(heading.classList.contains('text-2xl')).toBe(true)
+})
+
 it('requires a nonempty pair when building a fund query', () => {
   expect(() => pairQuery(undefined)).toThrow('pair is required')
   expect(() => pairQuery('')).toThrow('pair is required')
@@ -110,7 +137,10 @@ it.each([
   selectedPair = pair
   mount(`/coinbase/${pair}${tab}`)
   await screen.findByText(visible, {}, { timeout: 5000 })
-  if (action) fireEvent.click(screen.getByRole('button', { name: action }))
+  const headings = screen.getAllByRole('heading', { level: 1 })
+  expect(headings).toHaveLength(1)
+  expect(headings[0].classList.contains('text-2xl')).toBe(true)
+  if (action) fireEvent.click(await screen.findByRole('button', { name: action }))
   if (endpoint) {
     await waitFor(() => expect(requests).toContainEqual({
       path: endpoint, pair: endpoint === '/keys' ? null : pair, method: action ? 'POST' : 'GET',

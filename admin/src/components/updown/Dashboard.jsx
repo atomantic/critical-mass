@@ -1,5 +1,8 @@
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import PageHeader from '../ui/PageHeader'
+import ServiceStatusBar from '../ui/ServiceStatusBar'
+import useServiceAction from '../../hooks/useServiceAction'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Link } from '../../lib/router'
@@ -42,8 +45,6 @@ export default function UpDownDashboard() {
   const [status, setStatus] = useState(null)
   const upDip = useUpDip(Boolean(status))
   const [loading, setLoading] = useState(true)
-  const [starting, setStarting] = useState(false)
-  const [stopping, setStopping] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [restartError, setRestartError] = useState('')
@@ -137,35 +138,18 @@ export default function UpDownDashboard() {
     }
   }, [signal, audioEnabled])
 
-  const handleStart = async () => {
-    setStarting(true)
-    // Any status read started before this action describes the pre-action
-    // service; drop it so only the post-action refresh may commit (#508).
+  const { run: runServiceAction, busy: serviceBusy } = useServiceAction(async action => {
+    // A pre-action status read must not overwrite the post-action state (#508).
     statusOwner.invalidate()
+    const failure = `Failed to ${action}`
     try {
-      const res = await apiPost('/api/updown/start')
-      if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to start'))
+      const result = await apiPost(`/api/updown/${action}`)
+      if (!result.ok) throw new Error(describeMutationFailure(result, failure))
       await fetchStatus()
-    } catch (err) {
-      notify('error', err.message || 'Failed to start')
-    } finally {
-      setStarting(false)
+    } catch (error) {
+      notify('error', error.message || failure)
     }
-  }
-
-  const handleStop = async () => {
-    setStopping(true)
-    statusOwner.invalidate()
-    try {
-      const res = await apiPost('/api/updown/stop')
-      if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to stop'))
-      await fetchStatus()
-    } catch (err) {
-      notify('error', err.message || 'Failed to stop')
-    } finally {
-      setStopping(false)
-    }
-  }
+  })
 
   const handleRestart = async () => {
     setRestartError('')
@@ -217,6 +201,7 @@ export default function UpDownDashboard() {
   // A source hold keeps UpDown from cycling however fresh the price is.
   const sourceHeld = status?.pauseReason === 'source-mismatch' || status?.pauseReason === 'setting-unreadable'
   const dataLive = connected && isRunning && priceFresh && !sourceHeld
+  const dataHealth = !connected ? 'Socket offline' : !isRunning ? 'Engine stopped' : sourceHeld ? 'Paused: price source' : !priceFresh ? 'Price stale' : 'Data live'
   const liveIndicators = isRunning && priceFresh ? rawIndicators : null
   // A tick can predate a saved contract or position, even when its price is
   // still fresh. Do not let its old countdown or P&L override the new status.
@@ -237,10 +222,10 @@ export default function UpDownDashboard() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
+      <div className="space-y-4">
         {fillLiveRegion}
-        <h1 className="sr-only">UpDown BTC Perp Longs</h1>
-        <div className="text-gray-400">Loading UpDown dashboard...</div>
+        <PageHeader title="UpDown BTC Perp Longs" />
+        <div className="flex items-center justify-center h-64 text-gray-400">Loading UpDown dashboard...</div>
       </div>
     )
   }
@@ -251,7 +236,7 @@ export default function UpDownDashboard() {
     return (
       <div className="bg-gray-800 rounded-lg p-8 text-center space-y-3">
         {fillLiveRegion}
-        <h1 className="text-lg font-bold">UpDown BTC Perp Longs</h1>
+        <PageHeader title="UpDown BTC Perp Longs" className="justify-center" />
         <div role="alert" className="text-red-400">{statusError || 'Could not load UpDown status.'}</div>
         <Button onClick={fetchStatus} variant="secondary" size="md" touchTarget="always">
           Retry
@@ -275,22 +260,20 @@ export default function UpDownDashboard() {
       {/* Top Bar */}
       <div className="bg-gray-800 rounded-lg p-4">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div>
-              <h1 className="text-lg font-bold">UpDown BTC Perp Longs</h1>
-              <div className="text-xs text-gray-400">
-                Open / Add / Hold / Close — 0.01 BTC perpetual contract per Open or Add
-              </div>
-            </div>
-            <Link
-              to="/updown/analysis"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-2.5 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs text-gray-300 hover:text-white transition-colors"
-              title="Scorecard Analysis"
-            >
-              <BarChart3 size={14} />
-              <span className="sr-only sm:not-sr-only">Analysis</span>
-            </Link>
-          </div>
+          <PageHeader
+            title="UpDown BTC Perp Longs"
+            description="Open / Add / Hold / Close — 0.01 BTC perpetual contract per Open or Add"
+            actions={
+              <Link
+                to="/updown/analysis"
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-2.5 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs text-gray-300 hover:text-white transition-colors"
+                title="Scorecard Analysis"
+              >
+                <BarChart3 size={14} />
+                <span className="sr-only sm:not-sr-only">Analysis</span>
+              </Link>
+            }
+          />
 
           <div className="flex items-center gap-3 flex-wrap">
             {/* BTC Price */}
@@ -305,57 +288,55 @@ export default function UpDownDashboard() {
               </span>
             )}
 
-            {/* Data health indicator */}
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className={`w-2 h-2 rounded-full ${dataLive ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
-              <span className={dataLive ? 'text-green-400' : 'text-red-400'}>
-                {!connected ? 'Socket offline' : !isRunning ? 'Engine stopped' : sourceHeld ? 'Paused: price source' : !priceFresh ? 'Price stale' : 'Data live'}
-              </span>
-            </div>
+            <ServiceStatusBar
+              connectionState={dataLive ? 'live' : 'offline'}
+              connectionLabel={dataHealth}
+              actions={<>
+                {/* Audio toggle */}
+                <Button
+                  onClick={() => setAudioEnabled(!audioEnabled)}
+                  variant={audioEnabled ? 'primary' : 'secondary'} size="icon" touchTarget="always" className="shrink-0"
+                  title={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
+                  aria-label={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
+                >
+                  {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                </Button>
 
-            {/* Audio toggle */}
-            <Button
-              onClick={() => setAudioEnabled(!audioEnabled)}
-              variant={audioEnabled ? 'primary' : 'secondary'} size="icon" touchTarget="always" className="shrink-0"
-              title={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-              aria-label={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-            >
-              {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            </Button>
+                {/* Restart server */}
+                <Button
+                  onClick={() => {
+                    setRestartError('')
+                    setConfirmRestart(true)
+                  }}
+                  variant="secondary" size="icon" touchTarget="always" className="shrink-0"
+                  title="Restart server (pm2)"
+                  aria-label="Restart server"
+                >
+                  <RotateCcw size={14} />
+                </Button>
 
-            {/* Restart server */}
-            <Button
-              onClick={() => {
-                setRestartError('')
-                setConfirmRestart(true)
-              }}
-              variant="secondary" size="icon" touchTarget="always" className="shrink-0"
-              title="Restart server (pm2)"
-              aria-label="Restart server"
-            >
-              <RotateCcw size={14} />
-            </Button>
-
-            {/* Start/Stop */}
-            {isRunning ? (
-              <Button
-                onClick={handleStop}
-                disabled={stopping}
-                variant="destructive" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
-              >
-                <Square size={14} />
-                {stopping ? '...' : 'Stop'}
-              </Button>
-            ) : (
-              <Button
-                onClick={handleStart}
-                disabled={starting}
-                variant="success" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
-              >
-                <Play size={14} />
-                {starting ? '...' : 'Start'}
-              </Button>
-            )}
+                {/* Start/Stop */}
+                {isRunning ? (
+                  <Button
+                    onClick={() => runServiceAction('stop')}
+                    disabled={serviceBusy}
+                    variant="destructive" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
+                  >
+                    <Square size={14} />
+                    {serviceBusy ? '...' : 'Stop'}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => runServiceAction('start')}
+                    disabled={serviceBusy}
+                    variant="success" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
+                  >
+                    <Play size={14} />
+                    {serviceBusy ? '...' : 'Start'}
+                  </Button>
+                )}
+              </>}
+            />
           </div>
         </div>
       </div>

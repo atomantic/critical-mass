@@ -7,6 +7,7 @@ import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
 import Button from './components/ui/Button'
+import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
 import {
@@ -23,6 +24,16 @@ import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 import { getBaseCurrency, getQuoteCurrency } from './utils/productId.mjs'
 
+const fundPageTitles = [
+  [routePaths.fund, 'Fund Dashboard'],
+  [routePaths.costBasis, 'Cost Basis'],
+  [routePaths.transactions, 'Transactions'],
+  [routePaths.charts, 'Charts'],
+  [routePaths.config, 'Configuration'],
+  [routePaths.backtest, 'Backtest'],
+  [routePaths.logs, 'Engine Logs'],
+]
+
 const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
   { path: routePaths.notifications, Page: NotificationsConfig },
@@ -34,7 +45,7 @@ const globalRoutes = [
   { path: routePaths.sentinel, Page: SentinelDashboard },
   { path: routePaths.arbitrage, Page: ArbitrageDashboard },
   { path: routePaths.gateway, Page: GatewayAccess },
-  { path: routePaths.gatewayLogs, Page: LogViewer, props: { processName: 'critical-mass' } },
+  { path: routePaths.gatewayLogs, Page: LogViewer, props: { processName: 'critical-mass' }, title: 'Gateway Logs' },
 ]
 
 class RouteErrorBoundary extends Component {
@@ -49,7 +60,9 @@ class RouteErrorBoundary extends Component {
 
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
-        <p className="text-gray-300">This page could not be loaded.</p>
+        {this.props.hasPageHeader
+          ? <p className="text-gray-300">This page could not be loaded.</p>
+          : <PageHeader title="This page could not be loaded." />}
         <Button className="font-medium" onClick={() => window.location.reload()}>
           Reload page
         </Button>
@@ -58,10 +71,10 @@ class RouteErrorBoundary extends Component {
   }
 }
 
-function RouteLoadingFallback() {
+function RouteLoadingFallback({ hasPageHeader = false }) {
   return (
     <div className="flex items-center justify-center h-64" role="status" aria-live="polite">
-      <div className="text-gray-400">Loading...</div>
+      {hasPageHeader ? <div className="text-gray-400">Loading...</div> : <PageHeader title="Loading..." />}
     </div>
   )
 }
@@ -130,6 +143,11 @@ function AppContent() {
     location, navigate, addToast,
     isGlobalRoute: globalRoutes.some(({ path }) => matchPath(path, location.pathname)),
   })
+
+  const fundTitle = isFundRoute && fundPageTitles.find(([path]) =>
+    (path !== routePaths.backtest || (simpleDcaEnabled && currentStrategy !== 'regime')) &&
+    matchPath(path, location.pathname),
+  )?.[1]
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
   const openAddFund = () => setAddFundDialogOpen(true)
@@ -229,6 +247,7 @@ function AppContent() {
 
         {/* Main Content */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-6 focus:outline-hidden">
+          {fundTitle && <PageHeader title={fundTitle} className="mb-4" />}
           {pollRegime && statusError && (
             <RetryBanner message={statusError} onRetry={fetchRegimeStatus} retryLabel="Retry engine status" />
           )}
@@ -237,9 +256,10 @@ function AppContent() {
           )}
 
           {awaitingFundList || (summaryWanted && loading && !summary && !isActiveTab('/config')) ? (
-            <RouteLoadingFallback />
+            <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
             <div role="alert" className="text-sm text-gray-300 space-y-3">
+              {!fundTitle && <PageHeader title="Fund unavailable" />}
               <p>
                 No configured fund matches <span className="font-mono text-yellow-400">{urlExchange}/{urlPair}</span>.
               </p>
@@ -248,12 +268,19 @@ function AppContent() {
                 <Link to="/" className="text-blue-400 hover:text-blue-300 underline">Back to Overview</Link>
               </div>
             </div>
-          ) : isFundRoute && fundsUnavailable ? null : (
-            <RouteErrorBoundary key={location.pathname}>
-              <Suspense fallback={<RouteLoadingFallback />}>
+          ) : isFundRoute && fundsUnavailable ? (
+            !fundTitle && <PageHeader title="Fund unavailable" />
+          ) : (
+            <RouteErrorBoundary key={location.pathname} hasPageHeader={Boolean(fundTitle)}>
+              <Suspense fallback={<RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />}>
                 <Routes>
-                  {globalRoutes.map(({ path, Page, props, render }) => (
-                    <Route key={path} path={path} element={Page ? <Page {...props} /> : render({
+                  {globalRoutes.map(({ path, Page, props, render, title }) => (
+                    <Route key={path} path={path} element={Page ? (
+                      <>
+                        {title && <PageHeader title={title} className="mb-4" />}
+                        <Page {...props} />
+                      </>
+                    ) : render({
                       onAddFund: openAddFund,
                       funds: exchanges,
                       fundsLoaded: exchangesLoaded,
@@ -307,7 +334,10 @@ function AppContent() {
                   {urlExchange && !urlPair && (
                     <Route path="/:exchange" element={
                       fundsUnavailable ? (
-                        <RetryBanner message={exchangesError} onRetry={retryExchanges} retryLabel="Retry fund list" />
+                        <>
+                          <PageHeader title="Funds" className="mb-4" />
+                          <RetryBanner message={exchangesError} onRetry={retryExchanges} retryLabel="Retry fund list" />
+                        </>
                       ) : !exchangesLoaded ? (
                         <RouteLoadingFallback />
                       ) : (

@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useRef } from 'react'
@@ -229,8 +230,11 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-32">
-        <div className="text-gray-400">Loading keys...</div>
+      <div className="max-w-2xl">
+        <PageHeader title={config.title} />
+        <div className="flex items-center justify-center h-32">
+          <div className="text-gray-400">Loading keys...</div>
+        </div>
       </div>
     )
   }
@@ -256,19 +260,16 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       </div>
 
       <div className="bg-gray-800 rounded-lg p-6">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-semibold">{config.title}</h2>
-            {configured ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
-                Configured
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-700 border border-gray-600 text-gray-300">
-                Not configured
-              </span>
-            )}
-          </div>
+        <PageHeader title={config.title} className="mb-4" actions={<>
+          {configured ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
+              Configured
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-700 border border-gray-600 text-gray-300">
+              Not configured
+            </span>
+          )}
           <Button
             onClick={() => setShowSecrets(!showSecrets)}
             variant="quiet" size="bare" className="gap-1"
@@ -290,7 +291,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               </>
             )}
           </Button>
-        </div>
+        </>} />
 
         {config.notice && (
           <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">

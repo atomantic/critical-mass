@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
@@ -139,37 +140,43 @@ function NotificationsConfig() {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-32">
-        <div className="max-w-sm text-center">
-          <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
-            {error}
+      <>
+        <PageHeader title="Telegram Notifications" />
+        <div className="flex items-center justify-center h-32">
+          <div className="max-w-sm text-center">
+            <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
+              {error}
+            </div>
+            <Button
+              onClick={() => fetchConfig()}
+              disabled={loading}
+              variant="primary" size="md" className="font-medium"
+            >
+              {loading ? 'Retrying...' : 'Retry'}
+            </Button>
           </div>
-          <Button
-            onClick={() => fetchConfig()}
-            disabled={loading}
-            variant="primary" size="md" className="font-medium"
-          >
-            {loading ? 'Retrying...' : 'Retry'}
-          </Button>
         </div>
-      </div>
+      </>
     )
   }
 
   if (loading || !config) {
     return (
-      <div className="flex items-center justify-center h-32">
-        <div className="text-gray-400">Loading...</div>
-      </div>
+      <>
+        <PageHeader title="Telegram Notifications" />
+        <div className="flex items-center justify-center h-32">
+          <div className="text-gray-400">Loading...</div>
+        </div>
+      </>
     )
   }
 
   return (
     <div className="space-y-6">
       {/* Status banner + actions */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-semibold">Telegram Notifications</h1>
+      <PageHeader
+        title="Telegram Notifications"
+        actions={<>
           {stats && (
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
               stats.isRunning ? 'bg-green-900/50 text-green-300 border border-green-700/50' : 'bg-gray-700 text-gray-400 border border-gray-600/50'
@@ -178,8 +185,6 @@ function NotificationsConfig() {
               {stats.isRunning ? 'Running' : 'Stopped'}
             </span>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={handleTest}
             disabled={testing || dirty || saving || !config.telegram.chatId}
@@ -189,8 +194,8 @@ function NotificationsConfig() {
             {testing ? 'Sending...' : 'Send Test'}
           </Button>
           <SaveBar dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveWhenClean />
-        </div>
-      </div>
+        </>}
+      />
 
       {refreshError && (
         <div className="p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">

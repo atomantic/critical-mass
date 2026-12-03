@@ -55,6 +55,7 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
       if (name === 'react') return hooks
       if (name === '../ui/touchTarget') return { TOUCH_TARGET: 'min-h-11' }
       if (name === '../ui/ModalDialog') return { default: ({ children }) => children }
+      if (name === '../ui/PageHeader') return 'header'
       if (name === '../ui/Button') return 'button'
       if (name === '../useToast') return { useNotify: () => () => {} }
       if (name === '../ui/DestructiveConfirmation') return { default: ({ children }) => children }
@@ -87,7 +88,7 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
 
 function elements(tree) {
   if (Array.isArray(tree)) return tree.flatMap(elements)
-  return React.isValidElement(tree) ? [tree, ...elements(tree.props.children)] : []
+  return React.isValidElement(tree) ? [tree, ...elements(tree.props.children), ...elements(tree.props.actions)] : []
 }
 function text(tree) {
   if (Array.isArray(tree)) return tree.map(text).join('')

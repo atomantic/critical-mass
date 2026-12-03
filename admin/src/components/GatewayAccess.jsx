@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import { useEffect, useState } from 'react'
 import { Link } from '../lib/router'
@@ -60,14 +61,14 @@ export default function GatewayAccess() {
   return (
     <div className="space-y-4">
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <div className="flex items-center gap-2 mb-1">
-          <KeyRound size={16} className="text-blue-400" />
-          <h2 className="text-lg font-bold">Gateway access</h2>
-        </div>
-        <p className="text-sm text-gray-400">
-          Gateway APIs always require operator authentication. The password is stored as a hash in <code className="text-gray-300">data/operator-auth.json</code>, not as an environment variable.
-          {' '}Authenticated browsers stay signed in for 30 days after each visit.
-        </p>
+        <PageHeader
+          className="mb-1"
+          title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
+          description={<>
+            Gateway APIs always require operator authentication. The password is stored as a hash in <code className="text-gray-300">data/operator-auth.json</code>, not as an environment variable.
+            {' '}Authenticated browsers stay signed in for 30 days after each visit.
+          </>}
+        />
         <Link to="/systems" className="mt-2 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
           Celestial visualization showcase
         </Link>
@@ -75,7 +76,7 @@ export default function GatewayAccess() {
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold">Operator password</h3>
+          <h2 className="text-sm font-semibold">Operator password</h2>
           {required === null
             ? <span className="text-xs font-mono text-gray-400" role="status">Checking…</span>
             : <span className="text-xs font-mono text-green-400">Password set</span>}

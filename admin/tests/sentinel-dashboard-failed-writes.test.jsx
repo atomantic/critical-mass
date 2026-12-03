@@ -315,3 +315,30 @@ describe('Sentinel configuration partial persistence', () => {
     expect(writes[1].feeds.map(feed => feed.name)).toEqual(['Market News', 'Feed A', 'Feed B'])
   })
 })
+
+it.each([
+  ['start', false, 'Start', 'Stop'],
+  ['stop', true, 'Stop', 'Start'],
+])('disables Sentinel %s until the request completes', async (action, initialRunning, label, nextLabel) => {
+  const pending = Promise.withResolvers()
+  const actionUrl = `/api/sentinel/${action}`
+  let running = initialRunning
+  fetch.mockImplementation(async url => {
+    if (url === actionUrl) return pending.promise
+    if (url === '/api/sentinel/status') return success({ ...sentinelStatus, running })
+    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+    return success()
+  })
+
+  await renderDashboard()
+  const button = screen.getByRole('button', { name: label, exact: true })
+  expect(button.disabled).toBe(false)
+  fireEvent.click(button)
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(fetch.mock.calls.filter(([url]) => url === actionUrl)).toHaveLength(1)
+
+  running = !initialRunning
+  await act(async () => { pending.resolve(success()) })
+  expect(screen.getByRole('button', { name: nextLabel, exact: true }).disabled).toBe(false)
+})

@@ -1,6 +1,9 @@
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import PageHeader from '../ui/PageHeader'
+import ServiceStatusBar from '../ui/ServiceStatusBar'
+import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { DurationInput, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -317,17 +320,16 @@ export default function SentinelDashboard() {
     }
   }
 
-  const handleToggleEnabled = async () => {
-    await saveConfig({ enabled: !status?.config?.enabled })
-  }
-
-  const handleStart = async () => {
+  const { run: toggleEnabled, busy: toggling } = useServiceAction(
+    () => saveConfig({ enabled: !status?.config?.enabled }),
+  )
+  const { run: handleStart, busy: starting } = useServiceAction(async () => {
     if (await request('Could not start Sentinel', () => apiPost('/api/sentinel/start'))) await fetchStatus()
-  }
-
-  const handleStop = async () => {
+  })
+  const { run: handleStop, busy: stopping } = useServiceAction(async () => {
     if (await request('Could not stop Sentinel', () => apiPost('/api/sentinel/stop'))) await fetchStatus()
-  }
+  })
+  const serviceBusy = starting || stopping || toggling
 
   const updateFeeds = (feeds, options) => saveConfig({ feeds }, options)
 
@@ -369,7 +371,7 @@ export default function SentinelDashboard() {
   }
 
   const serviceEnabled = !!status?.config?.enabled
-  const stateLabel = !status
+  const stateLabel = starting ? 'Starting' : !status
     ? (statusError ? 'Status unavailable' : 'Loading...')
     : !serviceEnabled
     ? 'Disabled'
@@ -389,26 +391,46 @@ export default function SentinelDashboard() {
           {confirmation.kind === 'feed' ? `The saved feed ${confirmation.feed.name} (${confirmation.feed.url}) will be removed. This cannot be undone.` : `${plural(confirmation.count, 'alert')} will be permanently deleted, including ${confirmation.active} undismissed. This cannot be undone.`}
         </DestructiveConfirmation>
       )}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-white">News Sentinel</h1>
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500' : 'bg-red-500'}`} />
-          <span className={`text-xs ${connected ? 'text-green-400' : 'text-red-400'}`}>
-            {connected ? 'Live' : 'Offline'}
-          </span>
-        </div>
-      </div>
+      <PageHeader title="News Sentinel" />
 
       {/* Status + Controls */}
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full ${status?.running ? 'bg-green-500 animate-pulse' : 'bg-gray-500'}`} />
-            <span className={status?.running ? 'text-green-400' : 'text-gray-400'}>
-              {stateLabel}
-            </span>
-          </div>
-
+        <ServiceStatusBar
+          serviceState={starting ? 'starting' : status?.running ? 'running' : 'stopped'}
+          serviceLabel={stateLabel}
+          connectionState={connected ? 'live' : 'offline'}
+          actionsClassName="ml-auto"
+          actions={<>
+            {status?.running ? (
+              <Button onClick={handleStop} disabled={serviceBusy} variant="destructive" size="compact" touchTarget="always" className="shrink-0">
+                Stop
+              </Button>
+            ) : (
+              <Button
+                onClick={handleStart}
+                disabled={!serviceEnabled || serviceBusy}
+                title={serviceEnabled ? undefined : 'Enable the service first'}
+                variant="success" size="compact" touchTarget="always" className="shrink-0"
+              >
+                Start
+              </Button>
+            )}
+            <Button
+              onClick={handleForcePoll}
+              disabled={polling}
+              variant="primary" size="compact" touchTarget="always" className="shrink-0"
+            >
+              {polling ? 'Polling...' : 'Force Poll'}
+            </Button>
+            <Button
+              onClick={toggleEnabled}
+              disabled={!status?.config || configWriteBlocked || serviceBusy}
+              variant={status?.config?.enabled ? 'warning' : 'secondary'} size="compact" touchTarget="always" className="shrink-0"
+            >
+              {serviceEnabled ? 'Disable service' : 'Enable service'}
+            </Button>
+          </>}
+        >
           {status && (
             <div className="text-sm text-gray-400 space-x-4">
               <span>Polls: {status.pollCount || 0}</span>
@@ -424,38 +446,7 @@ export default function SentinelDashboard() {
               {status.feedState === 'unavailable' ? 'Feeds unavailable' : 'Feeds degraded'}: {status.failedFeeds}/{status.enabledFeeds} failed
             </span>
           )}
-
-          <div className="ml-auto flex flex-wrap gap-2">
-            {status?.running ? (
-              <Button onClick={handleStop} variant="destructive" size="compact" touchTarget="always" className="shrink-0">
-                Stop
-              </Button>
-            ) : (
-              <Button
-                onClick={handleStart}
-                disabled={!serviceEnabled}
-                title={serviceEnabled ? undefined : 'Enable the service first'}
-                variant="success" size="compact" touchTarget="always" className="shrink-0"
-              >
-                Start
-              </Button>
-            )}
-            <Button
-              onClick={handleForcePoll}
-              disabled={polling}
-              variant="primary" size="compact" touchTarget="always" className="shrink-0"
-            >
-              {polling ? 'Polling...' : 'Force Poll'}
-            </Button>
-            <Button
-              onClick={handleToggleEnabled}
-              disabled={!status?.config || configWriteBlocked}
-              variant={status?.config?.enabled ? 'warning' : 'secondary'} size="compact" touchTarget="always" className="shrink-0"
-            >
-              {serviceEnabled ? 'Disable service' : 'Enable service'}
-            </Button>
-          </div>
-        </div>
+        </ServiceStatusBar>
         {statusError && (
           <div role="alert" className="mt-3 flex items-center justify-between gap-2 text-sm text-red-400">
             <span>{status ? `${statusError} Showing the last loaded status.` : statusError}</span>

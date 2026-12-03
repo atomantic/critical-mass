@@ -1,3 +1,4 @@
+import PageHeader from '../ui/PageHeader'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useRef, useId } from 'react'
@@ -306,9 +307,7 @@ export default function AIProviders() {
           {`This removes ${deleteProvider.name} and its saved API key from Critical Mass. Features that use it (Sentinel AI classification, prompt runs) stop until another provider is set up. This can't be undone.`}
         </DestructiveConfirmation>
       )}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-white">AI Providers</h1>
-        <div className="flex flex-wrap gap-2">
+      <PageHeader title="AI Providers" actions={<>
           <Button variant="secondary" onClick={handleLoadSamples}>
             {loadingSamples ? 'Loading...' : 'Load Samples'}
           </Button>
@@ -318,8 +317,7 @@ export default function AIProviders() {
           <Button variant="secondary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
             Add Provider
           </Button>
-        </div>
-      </div>
+      </>} />
 
 
       {/* Prompt Runner */}

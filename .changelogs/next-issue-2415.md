@@ -1,1 +1,2 @@
 - Prepare the admin screens for consistent page titles, service indicators, and loading and retry controls.
+- Give each admin page a consistent title and unify the live indicators for Regime, UpDown, Sentinel, and Arbitrage. Service controls stay disabled while their requests are in flight.

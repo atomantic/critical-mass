@@ -88,7 +88,7 @@ function view(name, props = {}, notificationConfig = {}) {
 // Expand the card and regime field components to reach the same public input callbacks as the editor.
 const children = tree => {
   const { type, props } = tree
-  if (typeof type === 'function' && (type.name === 'RegimeField' || type.name === 'SaveBar' || /Card$/.test(type.name) && type.name !== 'SectionCard')) {
+  if (typeof type === 'function' && (['RegimeField', 'SaveBar', 'PageHeader'].includes(type.name) || /Card$/.test(type.name) && type.name !== 'SectionCard')) {
     return type(props)
   }
   return props.children

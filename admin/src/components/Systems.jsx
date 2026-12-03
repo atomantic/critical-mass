@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
@@ -147,14 +148,11 @@ const Systems = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-white mb-1">Celestial Body Showcase</h2>
-        <p className="text-gray-400 text-sm">
-          {selectedBody
-            ? 'Drag to orbit the selected body. Choose a camera view to return to the full system.'
-            : 'Full hierarchical system with every body type at scale. Drag to orbit, scroll to zoom, right-click to pan.'}
-        </p>
-      </div>
+      <PageHeader title="Celestial Body Showcase" description={
+        selectedBody
+          ? 'Drag to orbit the selected body. Choose a camera view to return to the full system.'
+          : 'Full hierarchical system with every body type at scale. Drag to orbit, scroll to zoom, right-click to pan.'
+      } />
 
       <div className="flex items-center gap-2">
         <span className="text-gray-400 text-xs uppercase tracking-wider mr-1">View:</span>

@@ -1,3 +1,4 @@
+import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useId } from 'react'
 import { Link } from '../../lib/router'
@@ -107,43 +108,42 @@ export default function ScorecardAnalysis() {
     <div className="space-y-4">
       {/* Header */}
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/updown"
-              aria-label="Back to UpDown dashboard"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-gray-400 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 transition-colors"
-            >
-              <ArrowLeft size={18} />
-            </Link>
-            <div>
-              <h1 className="text-lg font-bold">Scorecard Analysis</h1>
-              <div className="text-xs text-gray-400">Perp-long paper book + directional accuracy</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <div role="group" aria-labelledby={rangeId} className="flex items-center gap-2">
-              <span id={rangeId} className="sr-only">Analysis date range</span>
-              {RANGES.map(r => (
-                <Button
-                  key={r.days}
-                  onClick={() => setRange(r.days)}
-                  aria-pressed={range === r.days}
-                  variant={range === r.days ? 'primary' : 'secondary'} size="compact-xs" className="font-medium"
-                >
-                  {r.label}
-                </Button>
-              ))}
-            </div>
-            <Button
-              onClick={fetchData}
-              disabled={loading}
-              aria-label="Refresh scorecard analysis"
-              variant="secondary" size="icon"
-            >
-              <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
-            </Button>
-          </div>
+        <div className="flex items-start gap-3">
+          <Link
+            to="/updown"
+            aria-label="Back to UpDown dashboard"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-gray-400 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 transition-colors"
+          >
+            <ArrowLeft size={18} />
+          </Link>
+          <PageHeader
+            className="flex-1"
+            title="Scorecard Analysis"
+            description="Perp-long paper book + directional accuracy"
+            actions={<>
+              <div role="group" aria-labelledby={rangeId} className="flex items-center gap-2">
+                <span id={rangeId} className="sr-only">Analysis date range</span>
+                {RANGES.map(r => (
+                  <Button
+                    key={r.days}
+                    onClick={() => setRange(r.days)}
+                    aria-pressed={range === r.days}
+                    variant={range === r.days ? 'primary' : 'secondary'} size="compact-xs" className="font-medium"
+                  >
+                    {r.label}
+                  </Button>
+                ))}
+              </div>
+              <Button
+                onClick={fetchData}
+                disabled={loading}
+                aria-label="Refresh scorecard analysis"
+                variant="secondary" size="icon"
+              >
+                <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
+              </Button>
+            </>}
+          />
         </div>
       </div>
 

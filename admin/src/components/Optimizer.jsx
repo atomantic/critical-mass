@@ -1,3 +1,4 @@
+import PageHeader from './ui/PageHeader'
 import NumberInput from './ui/NumberInput'
 import { useState, useEffect, useRef } from 'react'
 import { useToast } from './useToast'
@@ -308,9 +309,12 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
 
   if (initialLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading...</div>
-      </div>
+      <>
+        <PageHeader title="DCA Parameter Optimizer" />
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading...</div>
+        </div>
+      </>
     )
   }
 
@@ -331,12 +335,11 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
       )}
       {/* Configuration Panel */}
       <div className="bg-gray-800 rounded-lg p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-semibold">DCA Parameter Optimizer</h2>
+        <PageHeader title="DCA Parameter Optimizer" className="mb-4" actions={
           <Button variant="link" size="sm" onClick={() => setShowConfig(!showConfig)}>
             {showConfig ? 'Hide Configuration' : 'Show Configuration'}
           </Button>
-        </div>
+        } />
 
         <p className="text-gray-400 text-sm mb-4">
           Test {plural(totalCombinations, 'parameter combination')}
