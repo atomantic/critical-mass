@@ -1,0 +1,1 @@
+- Admin build (`npm run build`) now forces `NODE_ENV=production` so callers with `NODE_ENV=development` in their shell environment always produce a production React bundle. (#2484)
