@@ -22,6 +22,8 @@ const source = fs.readFileSync(require.resolve('../server'), 'utf8');
 const startBlock = source.slice(source.indexOf('// ============ Start Server'), source.indexOf('// ============ Graceful Shutdown'));
 assert.ok(startBlock.includes('bindGatewayListeners('), 'server.js start block must bind through bindGatewayListeners');
 
+const authBlock = source.slice(source.indexOf('const TRUST_LOOPBACK_BOOTSTRAP'), source.indexOf('// Exact credentialed CORS'));
+
 const deferred = () => {
   let resolve; let reject;
   const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
@@ -36,18 +38,33 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
   const exits = [];
   const bindArgs = [];
   const watchArgs = [];
+  const scans = [];
+  let hasPassword = allowRemote;
+  let passwordChanged;
   const recorder = (name) => () => { started.push(name); };
   const context = vm.createContext({
     require: (name) => (name === './package.json' ? { version: '0.0.0-test' } : assert.fail(`unexpected require ${name}`)),
     process: { exit: (code) => exits.push(code), env: { HOST: host } },
-    ALLOW_REMOTE_LISTEN: allowRemote,
-    watchTailscaleListeners: (args) => { watchArgs.push(args); return { stop: () => {} }; },
+    DATA_DIR: '/synthetic-data', path: require('node:path'),
+    readJSON: () => null, writeJSON: () => {},
+    createOperatorAuth: (options) => {
+      passwordChanged = options.onPasswordChanged;
+      return { hasPassword: () => hasPassword, hasRemoteBootstrap: () => false };
+    },
+    resolveListenHosts: () => ['127.0.0.1'],
+    watchTailscaleListeners: (args) => {
+      watchArgs.push(args);
+      return {
+        scan: async () => { if (!args.isStopping()) scans.push('scan'); },
+        stop: () => {},
+      };
+    },
     log: (level, message) => logs.push(`${level} ${message}`),
     gatewayShutdown: { isStopping: () => stopping, track: (p) => p },
     bindGatewayListeners: (args) => { bindArgs.push(args); return bind.promise; },
-    LISTEN_HOSTS: ['127.0.0.1'], PORT: 5570,
+    PORT: 5570,
     server: { name: 'primary' }, app: {}, http: { createServer: () => ({ name: 'extra' }) },
-    io: { attach: recorder('io.attach') },
+    io: { attach: recorder('io.attach'), disconnectSockets: recorder('io.disconnectSockets') },
     getEnabledExchanges: () => [], getConfiguredExchanges: () => ['fake'], getEnabledFunds: () => [],
     normalizeConfig: (c) => c, getFundConfig: () => ({}), formatInterval: () => '', getTimeUntilNext: () => ({ formatted: '' }), fundLabel: () => '',
     notifier: { start: recorder('notifier.start') },
@@ -74,8 +91,8 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
       },
     }),
   });
-  vm.runInContext(`let tailscaleWatcher = null;\n${startBlock}`, context);
-  return { bind, started, logs, exits, bindArgs, watchArgs, context };
+  vm.runInContext(`let tailscaleWatcher = null;\n${authBlock}\n${startBlock}`, context);
+  return { bind, started, logs, exits, bindArgs, watchArgs, scans, enroll: () => { hasPassword = true; passwordChanged(); } };
 };
 
 describe('gateway startup order', () => {
@@ -146,13 +163,36 @@ describe('gateway startup order', () => {
       assert.equal(watchArgs[0].port, 5570);
     });
 
-    it('never starts for an explicit HOST or the loopback-only bootstrap mode', async () => {
-      for (const opts of [{ host: '127.0.0.1,100.64.0.9' }, { host: '0.0.0.0' }, { allowRemote: false }]) {
-        const { bind, watchArgs } = runStartBlock(opts);
+    it('keeps explicit HOST unchanged after password enrollment', async () => {
+      for (const host of ['127.0.0.1,100.64.0.9', '0.0.0.0']) {
+        const { bind, watchArgs, scans, enroll } = runStartBlock({ host, allowRemote: false });
         bind.resolve([]);
         await settle();
-        assert.deepEqual(watchArgs, [], JSON.stringify(opts));
+        enroll();
+        assert.deepEqual(watchArgs, []);
+        assert.deepEqual(scans, []);
       }
+    });
+
+    it('gates periodic scans before enrollment and scans immediately after password persistence', async () => {
+      const { bind, watchArgs, scans, enroll } = runStartBlock({ allowRemote: false });
+      bind.resolve([]);
+      await settle();
+      assert.equal(watchArgs.length, 1);
+      assert.equal(watchArgs[0].isStopping(), true);
+      assert.deepEqual(scans, []);
+      enroll();
+      assert.equal(watchArgs[0].isStopping(), false);
+      assert.deepEqual(scans, ['scan']);
+    });
+
+    it('scans after startup if enrollment completed while the loopback binds were pending', async () => {
+      const { bind, scans, enroll } = runStartBlock({ allowRemote: false });
+      enroll();
+      assert.deepEqual(scans, []);
+      bind.resolve([]);
+      await settle();
+      assert.deepEqual(scans, ['scan']);
     });
   });
 });
