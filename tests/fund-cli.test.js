@@ -89,19 +89,11 @@ describe('fund repair apply preparation', () => {
     flag(root, true);
     const ledger = path.join(root, 'fill-ledger.json');
     fs.writeFileSync(ledger, 'invalid JSON proves guard precedes snapshot read');
-    const result = run(root, ['--pair', 'CRO_USD', '--apply'], require.resolve('../scripts/cryptocom-flag-orphan-sells'));
+    const result = run(root, ['cryptocom', 'CRO_USD', '--apply'], require.resolve('../scripts/backfill-missing-fills'));
     assert.equal(result.status, 1);
     assert.match(result.stderr, /REFUSING.*cryptocom\/CRO_USD.*RUNNING/);
     assert.deepEqual(backups(root), []);
     assert.equal(fs.readFileSync(ledger, 'utf8'), 'invalid JSON proves guard precedes snapshot read');
-  });
-
-  it('requires incident tools to explicitly select their specific fund', () => {
-    const root = fixture();
-    const result = run(root, ['--pair', 'OTHER', '--apply'], require.resolve('../scripts/cryptocom-flag-orphan-sells'));
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Usage:/);
-    assert.deepEqual(backups(root), []);
   });
 
   for (const name of ['adopt-untracked-asset', 'backfill-missing-fills']) {
