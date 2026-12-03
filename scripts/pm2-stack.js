@@ -47,18 +47,25 @@ function createStack(run) {
     return owned;
   }
 
+  const isRunning = app => app.pm2_env?.status !== 'stopped' || app.pid !== 0;
+
+  function assertStopped(names, expected = []) {
+    const observed = processes().filter(app => names.includes(app.name));
+    if (observed.some(isRunning) || expected.some(target => !observed.some(app => app.pm_id === target.pm_id && app.name === target.name))) {
+      throw new Error('PM2 did not confirm Critical Mass stopped; stack operation stopped.');
+    }
+  }
+
   function stopGroup(names) {
     const targets = processes().filter(app => names.includes(app.name));
     if (!targets.length) return [];
-    const ids = targets.map(app => String(app.pm_id));
-    const isRunning = app => app.pm2_env?.status !== 'stopped' || app.pid !== 0;
     const toStop = targets.filter(isRunning).map(app => String(app.pm_id));
-    if (!toStop.length) return ids;
+    if (!toStop.length) return targets;
     pm2(['stop', ...toStop]);
-    if (processes().some(app => ids.includes(String(app.pm_id)) && isRunning(app))) {
-      throw new Error('PM2 did not confirm Critical Mass stopped; dependent processes were left untouched.');
-    }
-    return ids;
+    // Stop preserves registrations. A vanished ID or a writer relaunched under
+    // a new ID is not evidence that the original process drained.
+    assertStopped(names, targets);
+    return targets;
   }
 
   function confirmOnline(names) {
@@ -68,7 +75,7 @@ function createStack(run) {
     }
   }
 
-  return { pm2, stopGroup, confirmOnline };
+  return { pm2, stopGroup, assertStopped, confirmOnline };
 }
 
 /** @param {number} port */
@@ -85,7 +92,7 @@ function checkPort(port) {
  */
 async function main(action = 'start', { run = spawnSync, ports, probe = checkPort } = {}) {
   if (!['start', 'stop'].includes(action)) throw new Error('Usage: node scripts/pm2-stack.js [start|stop]');
-  const { pm2, stopGroup, confirmOnline } = createStack(run);
+  const { pm2, stopGroup, assertStopped, confirmOnline } = createStack(run);
   // A stop needs the same environment as startup, but does not need the port configuration.
   if (action === 'stop' && ports === undefined) require('../src/runtime-env').loadRuntimeEnv();
   const { UI: devPort, ...productionPorts } = ports ?? (action === 'start' ? require('../ecosystem.config.cjs').PORTS : {});
@@ -95,9 +102,17 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
   }
 
   const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
-  if (action === 'stop') return;
+  if (action === 'stop') {
+    assertStopped(NAMES, stopped);
+    return;
+  }
   for (const port of requiredPorts) await probe(port);
-  if (stopped.length) pm2(['delete', ...stopped]);
+  assertStopped(NAMES, stopped);
+  if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
+
+  // This confirms this PM2 daemon's state only. It is not a lifetime
+  // data-directory fence for an offline restore or a second supervisor.
+  assertStopped(NAMES);
 
   sweepLocksAtColdStart(require('../src/paths').resolveDataDir());
 

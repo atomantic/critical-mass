@@ -36,12 +36,27 @@ function fakeTools(scenario, initial) {
     if (args[0] === 'jlist') return exit(0, scenario === 'bad-inventory' ? 'secret-fixture-value\n' : `${JSON.stringify(state)}\n`);
     if (scenario === 'stop-failure' && args[0] === 'stop') return exit(2);
     if (args[0] === 'stop') {
+      const gatewayId = state.find(app => app.name === names[0])?.pm_id;
+      if (args.includes(String(gatewayId)) && scenario === 'gateway-vanished') {
+        state = state.filter(app => app.pm_id !== gatewayId);
+      }
+      if (args.includes(String(gatewayId)) && scenario === 'gateway-replaced') {
+        state.push({ name: names[0], pm_id: 998, pid: 1098, pm2_env: { status: 'online' } });
+      }
+      if (!args.includes(String(gatewayId)) && scenario === 'gateway-relaunched-after-drain') {
+        state.push({ name: names[0], pm_id: 999, pid: 1099, pm2_env: { status: 'online' } });
+      }
       for (const app of state.filter(app => args.slice(1).includes(String(app.pm_id)))) {
         if (scenario === 'gateway-still-running' && app.name === 'critical-mass') continue;
         app.pid = 0; app.pm2_env.status = 'stopped';
       }
     }
-    if (args[0] === 'delete') state = state.filter(app => !args.slice(1).includes(String(app.pm_id)));
+    if (args[0] === 'delete') {
+      state = state.filter(app => !args.slice(1).includes(String(app.pm_id)));
+      if (scenario === 'writer-appears-after-delete') {
+        state.push({ name: names[1], pm_id: 999, pid: 1099, pm2_env: { status: 'online' } });
+      }
+    }
     if (args[0] === 'start') {
       if (scenario === 'engine-start-failure') return exit(2);
       for (const name of args[args.indexOf('--only') + 1].split(',')) {
@@ -210,12 +225,28 @@ test('npm scripts map to the stack script actions and the in-process runner sees
 });
 
 test('failed or unconfirmed gateway stop leaves engines running and never deletes or starts', { timeout: TEST_TIMEOUT_MS }, async () => {
-  for (const scenario of ['stop-failure', 'gateway-still-running']) {
+  for (const scenario of ['stop-failure', 'gateway-still-running', 'gateway-vanished', 'gateway-replaced']) {
     const result = await run('start', scenario);
     assert.equal(result.status, 1, result.stderr);
     assert.deepEqual(result.calls.filter(call => call[0] === 'pm2' && call[1] !== 'jlist'), [['pm2', 'stop', '0']]);
     assert.ok(result.state.filter(app => names.slice(1, 4).includes(app.name)).every(app => app.pid > 0));
   }
+});
+
+test('does not delete registrations or restart when a gateway appears during the engine drain', async () => {
+  for (const operation of ['start', 'stop']) {
+    const result = await run(operation, 'gateway-relaunched-after-drain');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /did not confirm Critical Mass stopped/);
+    assert.equal(result.calls.some(call => ['delete', 'start', 'save'].includes(call[1])), false);
+  }
+});
+
+test('does not cold-start if a writer appears after deleting stopped registrations', async () => {
+  const result = await run('start', 'writer-appears-after-delete');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /did not confirm Critical Mass stopped/);
+  assert.equal(result.calls.some(call => ['start', 'save'].includes(call[1])), false);
 });
 
 test('unreadable inventory and invalid port configuration fail before any process mutation', { timeout: TEST_TIMEOUT_MS }, async () => {
