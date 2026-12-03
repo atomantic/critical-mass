@@ -73,7 +73,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
     session.controller = controller
     let readSucceeded = false
     try {
-      const candlesQuery = pair ? `?granularity=ONE_MINUTE&limit=60&pair=${encodeURIComponent(pair)}` : '?granularity=ONE_MINUTE&limit=60'
+      const candlesQuery = `${pairQuery}&granularity=ONE_MINUTE&limit=60`
       const read = async (url, name) => {
         const result = await apiGet(url, { signal: controller.signal })
         if (!result.ok) throw new Error(result.status ? `${name} fetch failed: HTTP ${result.status}` : result.error)
@@ -134,7 +134,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
         fetchFillsRef.current?.()
       }
     }
-  }, [exchange, pair, pairQuery, initializeFromCache])
+  }, [exchange, pairQuery, initializeFromCache])
 
   const fetchFills = useCallback(async () => {
     const session = readState.current

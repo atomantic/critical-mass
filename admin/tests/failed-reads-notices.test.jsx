@@ -122,7 +122,7 @@ it('dca dashboard says regime status is unavailable, keeps Export hidden and rec
     state: { orders: [{ id: 'o1', status: 'pending', buyPrice: 1, sellPrice: 2, amount: 1, createdAt: 1 }] },
     stats: { pendingOrders: 1 }, costBasis: null, nextTrade: null,
   }
-  render(<Dashboard summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
+  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
   expect(await screen.findByText(/Regime status unavailable/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Export to Regime' })).toBeNull()
   down = false

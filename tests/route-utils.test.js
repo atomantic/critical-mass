@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fundPaths = require('../src/fund-paths');
-const { resolvePairParam, getIPC, getSafeIPC, withConfiguredPair } = require('../src/routes/route-utils');
+const { fundRoute, getIPC, getSafeIPC } = require('../src/routes/route-utils');
 
 describe('getIPC', () => {
   it('returns only the exact exchange client', () => {
@@ -42,39 +42,56 @@ describe('getSafeIPC', () => {
 });
 
 describe('configured pair boundary', () => {
-  it('rejects traversal, absolute paths, arrays, and unknown but well-formed pairs', () => {
-    const makeRequest = (pair) => ({ params: { exchange: 'coinbase' }, query: { pair } });
+  it('validates exchange and pair before invoking the handler with the configured identity', async () => {
+    const calls = [];
+    const handler = fundRoute((req, res) => {
+      calls.push(req.fund);
+      return res.json(req.fund);
+    });
+    const invoke = async (exchange, pair) => {
+      const res = {
+        statusCode: 200,
+        body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+      };
+      await handler({ params: { exchange }, query: { pair } }, res, (error) => { throw error; });
+      return res;
+    };
 
-    assert.equal(resolvePairParam(makeRequest('../keys')).pair, null);
-    assert.equal(resolvePairParam(makeRequest('%2e%2e%2fkeys')).pair, null);
-    assert.equal(resolvePairParam(makeRequest('/tmp/keys')).pair, null);
-    assert.equal(resolvePairParam(makeRequest(['BTC-USDC'])).pair, null);
-    assert.equal(resolvePairParam(makeRequest('ETH-USDC')).pair, null);
+    for (const pair of [undefined, '']) {
+      const { statusCode, body } = await invoke('coinbase', pair);
+      assert.equal(statusCode, 400);
+      assert.equal(body.error, 'pair is required');
+    }
+    for (const pair of ['../keys', '%2e%2e%2fkeys', '/tmp/keys', ['BTC-USDC'], 'ETH-USDC']) {
+      assert.equal((await invoke('coinbase', pair)).statusCode, 400);
+    }
+    assert.equal((await invoke('unknown', 'BTC-USDC')).statusCode, 400);
+    assert.deepEqual(calls, []);
+
+    const valid = await invoke('coinbase', 'btc-usdc');
+    assert.equal(valid.statusCode, 200);
+    assert.deepEqual(valid.body, { exchange: 'coinbase', pair: 'BTC-USDC' });
+    assert.deepEqual(calls, [valid.body]);
   });
 
-  it('uses the configured pair and blocks invalid HTTP requests before their handler runs', () => {
-    let calls = 0;
-    const handler = withConfiguredPair((req, res) => {
-      calls += 1;
-      res.json({ pair: req.fundPair });
-    });
-    const response = () => ({
+  it('maps a resolved DCA admission refusal to 503 without sending the normal reply', async () => {
+    const busy = { code: 'dca-busy', error: 'Queue full', retryAfter: 2 };
+    const handler = fundRoute((_req, _res, replyDca) => replyDca(busy, () => assert.fail('sent normal reply')));
+    const headers = {};
+    const res = {
       statusCode: 200,
       body: null,
+      set(key, value) { headers[key] = value; },
       status(code) { this.statusCode = code; return this; },
       json(body) { this.body = body; return this; },
-    });
+    };
+    await handler({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' } }, res, (error) => { throw error; });
 
-    const invalid = response();
-    handler({ params: { exchange: 'coinbase' }, query: { pair: '../keys' } }, invalid);
-    assert.equal(invalid.statusCode, 400);
-    assert.equal(calls, 0);
-
-    const valid = response();
-    handler({ params: { exchange: 'coinbase' }, query: { pair: 'btc-usdc' } }, valid);
-    assert.equal(valid.statusCode, 200);
-    assert.deepEqual(valid.body, { pair: 'BTC-USDC' });
-    assert.equal(calls, 1);
+    assert.equal(res.statusCode, 503);
+    assert.equal(headers['Retry-After'], '2');
+    assert.deepEqual(res.body, { success: false, ...busy });
   });
 
   it('never resolves or creates a fund directory outside its exchange directory', (t) => {

@@ -10,7 +10,7 @@ const optimizerEngine = require('../optimizer-engine');
 const { formatInterval } = require('../interval-utils');
 const { getFundConfig } = require('../config-utils');
 const { createContextLogger } = require('../logger');
-const { withConfiguredPair, asyncRoute } = require('./route-utils');
+const { fundRoute, asyncRoute } = require('./route-utils');
 const {
   validatePriceQuery,
   validateBacktestInput,
@@ -44,14 +44,6 @@ const backtestLogger = (exchange, pair, route) => createContextLogger({
 module.exports = (app, deps) => {
   const { io, readJSON, writeJSON, DATA_DIR, trackBackgroundWork = () => {}, simulationCoordinator = new SimulationRunCoordinator() } = deps;
 
-  // Reads the pair already validated and attached by withConfiguredPair —
-  // distinct from route-utils' resolvePairParam, which resolves one from
-  // params/query before that validation happens.
-  const getFundPair = (req) => req.fundPair;
-  const registerPairRoute = (method) => (route, handler) => app[method](route, withConfiguredPair(handler));
-  const pairGet = registerPairRoute('get');
-  const pairPost = registerPairRoute('post');
-  const pairDelete = registerPairRoute('delete');
   const getOptimizerCacheFile = (exchange, productId) => {
     const slug = (productId || 'default').toLowerCase().replace(/[^a-z0-9]/g, '-');
     return path.join(DATA_DIR, exchange, `optimizer-cache-${slug}.json`);
@@ -89,9 +81,8 @@ module.exports = (app, deps) => {
   }));
 
   // Run backtest
-  pairPost('/api/:exchange/backtest/run', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.post('/api/:exchange/backtest/run', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const logger = backtestLogger(exchange, pair, '/api/:exchange/backtest/run');
     const body = req.body || {};
     const fundConfig = getFundConfig(exchange, pair);
@@ -143,17 +134,15 @@ module.exports = (app, deps) => {
   }));
 
   // Optimizer cache (per-pair)
-  pairGet('/api/:exchange/optimizer/cache', (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/optimizer/cache', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
     const fundConfig = getFundConfig(exchange, pair);
     const cache = readOptimizerCache(getOptimizerCacheFile(exchange, fundConfig.productId || pair), resolveOptimizerFees(fundConfig));
     res.json(cache ? { ...cache, success: true, cached: true } : { success: true, cached: false });
-  });
+  }));
 
-  pairDelete('/api/:exchange/optimizer/cache', (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.delete('/api/:exchange/optimizer/cache', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
     const fundConfig = getFundConfig(exchange, pair);
     const fs = require('fs');
     const cacheFile = getOptimizerCacheFile(exchange, fundConfig.productId || pair);
@@ -165,11 +154,10 @@ module.exports = (app, deps) => {
       });
     }
     res.json({ success: true, message: 'Cache cleared' });
-  });
+  }));
 
-  pairPost('/api/:exchange/optimizer/run', (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.post('/api/:exchange/optimizer/run', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
     const logger = backtestLogger(exchange, pair, '/api/:exchange/optimizer/run');
     const body = req.body || {};
     const fundConfig = getFundConfig(exchange, pair);
@@ -291,5 +279,5 @@ module.exports = (app, deps) => {
         io.emit('optimizer:error', { error: err.message, runId, exchange, pair });
       });
     trackBackgroundWork(completion);
-  });
+  }));
 };

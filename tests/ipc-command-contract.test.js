@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const express = require('express');
 
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { DEFAULT_TIMEOUT, MSG_TYPE, createMessage, IPC_SECRET_HEADER, getIpcSecret } = require('../src/ipc/ipc-protocol');
@@ -388,16 +389,16 @@ describe('fund targeting from the stop route to the engine lifecycle callback', 
     return { regimeEngines, runningFlags, stops };
   };
 
-  const mountRoute = (client) => {
-    const handlers = {};
-    const app = { get() {}, put() {}, delete() {}, post: (route, handler) => { handlers[route] = handler; } };
-    const ROUTES_PATH = require.resolve('../src/routes/regime-routes');
-    delete require.cache[ROUTES_PATH];
+  const mountRoute = async (client) => {
+    const app = express();
     require('../src/routes/regime-routes')(app, { exchangeIPCMap: { [EXCHANGE]: client } });
-    return async (query) => {
-      const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-      await handlers['/api/:exchange/regime/stop']({ params: { exchange: EXCHANGE }, query, body: {} }, res, (err) => { throw err; });
-      return res;
+    const server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    onCleanup(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve(undefined))));
+    const base = `http://127.0.0.1:${server.address().port}/api/${EXCHANGE}/regime/stop`;
+    return async (query = {}) => {
+      const response = await fetch(`${base}?${new URLSearchParams(query)}`, { method: 'POST' });
+      return { statusCode: response.status, body: await response.json() };
     };
   };
 
@@ -405,7 +406,7 @@ describe('fund targeting from the stop route to the engine lifecycle callback', 
     mockConfigFiles();
     let side;
     const { client } = await connectReal((server) => { side = buildEngineSide(server); });
-    return { ...side, stopRoute: mountRoute(client) };
+    return { ...side, stopRoute: await mountRoute(client) };
   };
 
   it('stops only the requested second fund and leaves the default fund running', async () => {
@@ -422,14 +423,17 @@ describe('fund targeting from the stop route to the engine lifecycle callback', 
     assert.equal(regimeEngines.has(fundKey(EXCHANGE, DEFAULT_FUND)), true);
   });
 
-  it('resolves an absent pair to the default fund and leaves the second fund running', async () => {
+  it('returns 400 for an absent or empty pair and stops neither fund', async () => {
     const { runningFlags, stops, stopRoute } = await setup();
 
-    const res = await stopRoute({});
+    for (const query of [{}, { pair: '' }]) {
+      const res = await stopRoute(query);
+      assert.equal(res.statusCode, 400);
+      assert.deepEqual(res.body, { success: false, error: 'pair is required' });
+    }
 
-    assert.equal(res.body.pair, DEFAULT_FUND);
-    assert.deepEqual(stops, [DEFAULT_FUND]);
-    assert.equal(runningFlags.get(fundKey(EXCHANGE, DEFAULT_FUND)), false);
+    assert.deepEqual(stops, []);
+    assert.equal(runningFlags.get(fundKey(EXCHANGE, DEFAULT_FUND)), true);
     assert.equal(runningFlags.get(fundKey(EXCHANGE, SECOND_FUND)), true);
   });
 });

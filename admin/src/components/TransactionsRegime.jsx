@@ -72,8 +72,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
   }, [exchange, pairQuery, fund])
 
   const fetchData = useCallback(async () => {
-    const query = new URLSearchParams({ paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
-    if (pair) query.set('pair', pair)
+    const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
     if (revision.current) query.set('revision', revision.current)
     const { owned, data } = await reader.read({ exchange, pairQuery, query })
     if (!owned || activeFund.current !== fund) return

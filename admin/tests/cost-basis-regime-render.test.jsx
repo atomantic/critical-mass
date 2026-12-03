@@ -85,7 +85,7 @@ it('prices only the held part of a DCA order after a partial cancelled sale', as
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ currentPrice: 120 }) })))
   const order = { date: '2026-11-01', status: 'sell_failed', assetBought: 1, executedSellQuantity: 0.4,
     costBasis: 100, buyPrice: 100, costPerAsset: 100, holdback: 0.1, sellQuantity: 0.5, sellPrice: 130, netFees: 0 }
-  render(<CostBasisDCA summary={{ config: { productId: 'BTC-USDC' }, costBasis: {
+  render(<CostBasisDCA pair="BTC-USDC" summary={{ config: { productId: 'BTC-USDC' }, costBasis: {
     totalAssetBought: 1, totalCostBasis: 100, avgCostPerAsset: 100, pendingAsset: 0, pendingCostBasis: 0,
     reservesAsset: 0.1, reservesCostBasis: 10, reservesAvgCost: 100, orderBreakdown: [order],
   } }} />)

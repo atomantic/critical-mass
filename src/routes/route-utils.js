@@ -5,7 +5,8 @@
  * Common helpers used across multiple route modules.
  */
 
-const { resolveConfiguredPair } = require('../config-utils');
+const config = require('../config-utils');
+const exchanges = require('../exchanges');
 const { IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { createContextLogger } = require('../logger');
 const { scrubSecretText } = require('../ai-security');
@@ -25,32 +26,6 @@ const httpError = (status, message, headers) => Object.assign(new Error(message)
  */
 const sendValidationErrors = (res, errors) =>
   res.status(400).json({ success: false, error: errors.join('; '), errors });
-
-/**
- * Resolve the trading pair from a request's query string, falling back to the
- * configured exchange default. Callers must handle the returned error before
- * using the pair. Named to be distinct from `req.fundPair` accessors used
- * downstream of `withConfiguredPair` (e.g. regime/backtest routes' local
- * `getFundPair`), which read the already-validated pair off the request
- * instead of resolving one from params/query.
- * @param {import('express').Request} req
- * @returns {{ pair: string | null, error: string | null }}
- */
-const resolvePairParam = (req) => resolveConfiguredPair(req.params.exchange, req.query?.pair);
-
-/**
- * Guard a pair-aware route before it can access config, IPC, or persistence.
- * The canonical pair is attached to the request so every handler forwards the
- * same configured fund identity.
- *
- * @param {(req: import('express').Request, res: import('express').Response, next?: Function) => unknown} handler
- */
-const withConfiguredPair = (handler) => (req, res, next) => {
-  const { pair, error } = resolvePairParam(req);
-  if (error) return res.status(400).json({ success: false, error });
-  req.fundPair = pair;
-  return handler(req, res, next);
-};
 
 /**
  * Look up the IPC client for a given exchange. Throws if not found
@@ -174,21 +149,6 @@ const sendIpcFailure = (res, result) => {
 };
 
 /**
- * Wrap an async route handler so a thrown error or rejected promise is
- * forwarded to Express's error pipeline via `next(err)` — funneled into the
- * JSON error-handling middleware registered in server.js — instead of
- * becoming an unhandled rejection or falling through to Express's built-in
- * HTML error page (issue #530). Express 5 already forwards a rejected
- * handler promise to `next(err)` automatically, but wrapping keeps each
- * route's failure handling explicit at the call site rather than relying
- * solely on that framework behavior.
- * Returns the settled promise (always resolved, never rejected — a thrown
- * error is routed to `next` rather than propagated) so callers that await a
- * handler directly, such as route-level unit tests invoking it with a fake
- * `req`/`res`, still observe completion before making assertions.
- * @param {(req: import('express').Request, res: import('express').Response, next: Function) => unknown} handler
- */
-/**
  * Whether an error or result is a typed DCA admission refusal (issue #1814).
  * @param {unknown} value
  * @returns {boolean}
@@ -218,6 +178,20 @@ const sendDcaBusyResponse = (res, failure) => {
   });
 };
 
+/**
+ * Wrap an async route handler so a thrown error or rejected promise is
+ * forwarded to Express's error pipeline via `next(err)` — funneled into the
+ * JSON error-handling middleware registered in server.js — instead of
+ * becoming an unhandled rejection or falling through to Express's built-in
+ * HTML error page (issue #530). Express 5 already forwards a rejected
+ * handler promise to `next(err)` automatically, but wrapping keeps each
+ * route's failure handling explicit at the call site rather than relying
+ * solely on that framework behavior.
+ * Returns the settled promise (always resolved, never rejected — a thrown
+ * error is routed to `next` rather than propagated) so callers that await a
+ * handler directly, such as route-level unit tests invoking it with a fake
+ * `req`/`res`, still observe completion before making assertions.
+ */
 const asyncRoute = (handler) => (req, res, next) =>
   Promise.resolve()
     .then(() => handler(req, res, next))
@@ -229,18 +203,42 @@ const asyncRoute = (handler) => (req, res, next) =>
     });
 
 /**
+ * @typedef {import('express').Request & {fund: {exchange: string, pair: string}}} FundRequest
+ */
+
+/**
+ * Require a configured fund before a handler can read state or dispatch work.
+ * replyDca preserves each action's response contract for results other than
+ * the shared admission refusal.
+ * @param {(req: FundRequest, res: import('express').Response, replyDca: (result: unknown, reply: () => unknown) => unknown) => unknown} handler
+ * @param {{requireSimpleDca?: boolean}} [options]
+ */
+const fundRoute = (handler, { requireSimpleDca = false } = {}) => asyncRoute((req, res) => {
+  const { exchange } = req.params;
+  if (typeof exchange !== 'string' || !exchanges.some(({ name }) => exchange === name)) {
+    return res.status(400).json({ success: false, error: `Unknown exchange: ${exchange}` });
+  }
+
+  const { pair, error } = config.resolveConfiguredPair(exchange, req.query?.pair);
+  if (pair === null) return res.status(400).json({ success: false, error });
+
+  if (requireSimpleDca && !config.getGlobalConfig().simpleDcaEnabled) {
+    return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
+  }
+
+  const replyDca = (result, reply) => isDcaBusy(result) ? sendDcaBusyResponse(res, result) : reply();
+  return handler(Object.assign(req, { fund: { exchange, pair } }), res, replyDca);
+});
+
+/**
  * HTTP status for a manual DCA trade result. An accepted buy whose fill is
  * still being recovered answers 202 Accepted (the exchange took the order; a
  * retry resumes it and will not buy again), distinct from a definitive
- * rejection, which propagates as an error (issue #963). Capacity refusals
- * map to 503 (issue #1814). Everything else is 200.
- * @param {{status?: string, code?: string}} result - runIntervalCycle result
+ * rejection, which propagates as an error (issue #963). Everything else is 200.
+ * @param {{status?: string}} result - runIntervalCycle result
  * @returns {number} HTTP status code
  */
-const tradeResultStatusCode = (result) => {
-  if (result?.code === 'dca-busy') return 503;
-  return result?.status === 'buy_fill_pending' ? 202 : 200;
-};
+const tradeResultStatusCode = (result) => result?.status === 'buy_fill_pending' ? 202 : 200;
 
 const MAX_PAGE_LIMIT = 500;
 
@@ -271,4 +269,4 @@ const pagedEnvelope = (all, paging) => {
   return { success: true, items, total: all.length, limit: paging.limit, offset: paging.offset };
 };
 
-module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, resolvePairParam, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, withConfiguredPair, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };
+module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse };

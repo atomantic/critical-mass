@@ -14,7 +14,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
 const {
-  createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure, sendValidationErrors,
+  createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure, sendValidationErrors,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
@@ -106,23 +106,8 @@ const validatedPayload = (parse, getPayload = (req) => req.body) => (req) => {
  * @param {{exchangeIPCMap: Object}} deps
  */
 module.exports = (app, deps) => {
-  // Every regime route is fund-scoped. Wrap registrations once so a future
-  // handler cannot accidentally forward an unvalidated query string to IPC,
-  // and so a thrown/rejected handler (e.g. a synchronous state file
-  // error, or an IPC lookup that isn't already funneled through `.catch`)
-  // reaches the JSON error middleware via `next(err)` instead of Express's
-  // built-in HTML error page (issue #530).
-  const originalApp = app;
-  app = Object.create(app);
-  for (const method of ['get', 'post', 'put', 'delete']) {
-    app[method] = (route, handler) => originalApp[method](route, withConfiguredPair(asyncRoute(handler)));
-  }
   const { exchangeIPCMap } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
-  // Reads the pair already validated and attached by withConfiguredPair —
-  // distinct from route-utils' resolvePairParam, which resolves one from
-  // params/query before that validation happens.
-  const getFundPair = (req) => req.fundPair;
 
   /**
    * Build the handler for a route that forwards one request to the engine over
@@ -137,9 +122,8 @@ module.exports = (app, deps) => {
    *   return `rejectRequest(message)` to answer 400 without calling the engine
    * @param {(ctx: {exchange: string, pair: string}, payload: any) => void} [options.onSuccess] - Runs before the reply is sent
    */
-  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess } = {}) => async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess } = {}) => fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const body = payload(req);
     if (body?.[REJECT]) return res.status(400).json({ success: false, error: body[REJECT] });
     const timeoutArgs = timeoutMs === undefined ? [] : [timeoutMs];
@@ -147,20 +131,18 @@ module.exports = (app, deps) => {
     if (!result.success) return sendIpcFailure(res, result);
     if (onSuccess) onSuccess({ exchange, pair }, body);
     res.json(result);
-  };
+  });
 
   // ============ Config (file-based, stays in gateway) ============
 
-  app.get('/api/:exchange/regime/config', (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/config', fundRoute((req, res) => {
+    const { exchange, pair } = req.fund;
     const config = buildClientConfig(exchange, pair);
     res.json({ success: true, exchange, pair, config });
-  });
+  }));
 
-  app.put('/api/:exchange/regime/config', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.put('/api/:exchange/regime/config', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const logger = regimeLogger(exchange, pair, '/api/:exchange/regime/config');
     const rawUpdates = req.body;
     if (typeof rawUpdates !== 'object' || rawUpdates === null || Array.isArray(rawUpdates)) {
@@ -212,13 +194,12 @@ module.exports = (app, deps) => {
     }
 
     res.json({ success: true, persisted: true, applied: true, exchange, pair, config });
-  });
+  }));
 
   // ============ Engine Commands (forwarded via IPC) ============
 
-  app.get('/api/:exchange/regime/status', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/status', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair).catch(engineError);
     if (!result.success) {
       // Only a broken IPC connection warrants a disk snapshot. An untagged
@@ -234,7 +215,7 @@ module.exports = (app, deps) => {
       return sendIpcFailure(res, result);
     }
     res.json(result);
-  });
+  }));
 
   app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
 
@@ -288,9 +269,8 @@ module.exports = (app, deps) => {
   // fund refuses every new placement (across restarts), so this is the only way
   // to release it — deliberately: nothing auto-clears an ambiguous placement on
   // a timer or on an empty lookup.
-  app.post('/api/:exchange/regime/reconcile-placement-intent', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.post('/api/:exchange/regime/reconcile-placement-intent', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const { intentId: rawIntentId, action } = req.body || {};
     const intentId = typeof rawIntentId === 'string' ? rawIntentId.trim() : '';
     if (!intentId) {
@@ -335,7 +315,7 @@ module.exports = (app, deps) => {
       { action: `${action}-placement-intent`, intentId },
     );
     res.json(result);
-  });
+  }));
 
   app.post('/api/:exchange/regime/set-body-tp', proxyRegime(IPC_CHANNELS.REGIME_SET_BODY_TP, {
     timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
@@ -361,44 +341,40 @@ module.exports = (app, deps) => {
 
   // ============ Data Queries (forwarded via IPC) ============
 
-  app.get('/api/:exchange/regime/chart-data', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/chart-data', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_CHART_DATA, {}, exchange, pair).catch(engineError);
     if (result?.success === false) return sendIpcFailure(res, result);
     if (!Array.isArray(result?.priceHistory) || !Array.isArray(result.atrHistory) || !Array.isArray(result.regimeHistory)) {
       return sendIpcFailure(res, { success: false, statusCode: 500, error: 'Invalid chart history response' });
     }
     res.json({ success: true, exchange, pair, data: result });
-  });
+  }));
 
-  app.get('/api/:exchange/regime/fills', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/fills', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const query = parseFillsQuery(req.query);
     if (query.success === false) return res.status(400).json(query);
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_FILLS, query, exchange, pair).catch(engineError);
     if (result.success === false) return sendIpcFailure(res, result);
     res.json({ success: true, exchange, pair, ...result });
-  });
+  }));
 
-  app.get('/api/:exchange/regime/fills/cycles', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/fills/cycles', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const query = parseAggregateQuery(req.query);
     if (query.success === false) return res.status(400).json(query);
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_FILLS_CYCLES, query, exchange, pair).catch(engineError);
     if (result.success === false) return sendIpcFailure(res, result);
     res.json({ success: true, exchange, pair, ...result });
-  });
+  }));
 
-  app.get('/api/:exchange/regime/open-orders', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.get('/api/:exchange/regime/open-orders', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_OPEN_ORDERS, {}, exchange, pair).catch(engineError);
     if (result.success === false) return sendIpcFailure(res, result);
     res.json({ success: true, exchange, pair, ...result });
-  });
+  }));
 
   app.post('/api/:exchange/regime/recalculate', proxyRegime(IPC_CHANNELS.REGIME_RECALCULATE, {
     payload: (req) => {
@@ -410,9 +386,8 @@ module.exports = (app, deps) => {
   // A preview only reads. An import runs under the fund's DCA write lock so
   // no scheduled or manual DCA cycle, sync, consolidation or sell retry is
   // between its own load and save of state.json while the engine rewrites it.
-  app.post('/api/:exchange/regime/convert-dca', async (req, res) => {
-    const { exchange } = req.params;
-    const pair = getFundPair(req);
+  app.post('/api/:exchange/regime/convert-dca', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
     const body = req.body || {};
     const previewFlag = readBooleanFlag(body, 'preview', true);
     if (previewFlag.error) return res.status(400).json({ success: false, error: previewFlag.error });
@@ -435,7 +410,7 @@ module.exports = (app, deps) => {
     }
     if (!result.success) return sendIpcFailure(res, result);
     res.json(result);
-  });
+  }));
 
   // ============ Manual Trade Tracking ============
 

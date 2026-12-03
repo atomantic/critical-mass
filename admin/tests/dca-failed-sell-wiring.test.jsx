@@ -23,18 +23,18 @@ it('feeds failed sells from the live status read, above Pending Orders, and retr
     calls.push({ url, method: options.method, body: options.body })
     const body = url.includes('/retry-failed-sell') ? { message: 'Sell placed' }
       : url.includes('/regime/status') ? { running: false }
-      : url.endsWith('/status') ? { failedSells: [failedSell], placementIntents: [] }
+      : url.endsWith('/status?pair=BTC-USDC') ? { failedSells: [failedSell], placementIntents: [] }
       : {}
     return { ok: true, status: 200, json: async () => body }
   }))
-  render(<ToastProvider><Dashboard summary={summary} exchange="coinbase" /></ToastProvider>)
+  render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
 
   const section = await screen.findByTestId('failed-sell-placements')
   expect(section.textContent).toContain('buy-77')
   const pending = screen.getByRole('heading', { name: /Pending Sell Orders/ })
   expect(section.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-  const statusReads = () => calls.filter(c => c.url.endsWith('/status') && !c.url.includes('regime')).length
+  const statusReads = () => calls.filter(c => c.url.endsWith('/status?pair=BTC-USDC') && !c.url.includes('regime')).length
   const before = statusReads()
   fireEvent.click(screen.getByRole('button', { name: 'Retry sell' }))
   await waitFor(() => expect(calls.some(c => c.url.includes('retry-failed-sell'))).toBe(true))

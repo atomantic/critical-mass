@@ -3,7 +3,7 @@
 // Route-load and idle-network audit (issue #935). See docs/perf-route-audit.md.
 //
 //   node scripts/perf-route-audit.js                 # isolated synthetic fixture (default)
-//   CM_PERF_TOKEN=... node scripts/perf-route-audit.js --base-url http://127.0.0.1:5570
+//   CM_PERF_TOKEN=... node scripts/perf-route-audit.js --base-url http://127.0.0.1:5570 --exchange coinbase --pair BTC-USD
 //
 // Replays the Transactions -> Config navigation at the HTTP/websocket protocol
 // level using the same request shapes and cadence as the admin UI, then
@@ -11,7 +11,7 @@
 
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { createCollector, aggregate, requested, verdict } = require('./lib/perf-metrics');
+const { createCollector, aggregate, redactEndpoint, requested, verdict } = require('./lib/perf-metrics');
 const { startFixture, EXCHANGES } = require('./lib/perf-fixture');
 
 // The admin UI's own realtime client (an ES module), driven over Node's WebSocket.
@@ -80,9 +80,17 @@ const connected = (socket, timeoutMs = 5000) => new Promise((resolve, reject) =>
   socket.on('connect_error', onError);
 });
 
-async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchange = 'coinbase', roomsOf }) {
+async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchange = 'coinbase', pair, roomsOf }) {
   const collector = createCollector();
   const client = createClient(baseUrl, token, collector);
+  if (!pair) {
+    const { body } = await client.get('/api/exchanges');
+    pair = body?.exchanges?.find(fund => fund.exchange === exchange)?.pair;
+    if (!pair) throw new Error(`No configured fund for ${exchange}`);
+  }
+  const pairQuery = `?pair=${encodeURIComponent(pair)}`;
+  const configUrl = `/api/${exchange}/config${pairQuery}`;
+  const configEndpoint = redactEndpoint('GET', configUrl);
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail });
 
@@ -104,18 +112,18 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   client.setPhase('transactions');
   sync([exchange]);
   const t0 = collector.now();
-  const pagedQuery = '/regime/fills?paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc';
+  const pagedQuery = `/regime/fills${pairQuery}&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc`;
   [, first] = await Promise.all([
-    client.get(`/api/${exchange}/config`),
+    client.get(configUrl),
     client.get(`/api/${exchange}${pagedQuery}`),
-    client.get(`/api/${exchange}/regime/status`),
-    client.get(`/api/${exchange}/regime/open-orders`),
+    client.get(`/api/${exchange}/regime/status${pairQuery}`),
+    client.get(`/api/${exchange}/regime/open-orders${pairQuery}`),
   ]);
   timeToUsefulMs = Math.round(collector.now() - t0);
   poll = setInterval(() => {
     client.get(`/api/${exchange}${pagedQuery}`).catch(() => {});
-    client.get(`/api/${exchange}/regime/status`).catch(() => {});
-    client.get(`/api/${exchange}/regime/open-orders`).catch(() => {});
+    client.get(`/api/${exchange}/regime/status${pairQuery}`).catch(() => {});
+    client.get(`/api/${exchange}/regime/open-orders${pairQuery}`).catch(() => {});
   }, pollMs);
   await sleep(pollMs + 300);
   clearInterval(poll); // unmount: Transactions leaves the route
@@ -126,7 +134,7 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   // Phase 2: Config route (no historical fills) then an idle window.
   client.setPhase('config');
   const c0 = collector.now();
-  await client.get(`/api/${exchange}/config`);
+  await client.get(configUrl);
   await sleep(idleMs);
   cfg = aggregate(collector, 'config', collector.now() - c0);
 
@@ -157,8 +165,8 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   check('page response bytes bounded', Object.entries(tx.http).filter(([k]) => /regime\/fills/.test(k)).every(([, v]) => v.maxDecodedBytes <= MAX_PAGE_BYTES));
   check('no overlapping requests per endpoint', [...Object.values(tx.http), ...Object.values(cfg.http)].every(v => v.maxOverlap <= 1));
   check('Config does not hydrate fill history', !requested(cfg, /regime\/fills/));
-  check('Config stable read is not repeated while idle', (cfg.http['GET /api/:exchange/config']?.count ?? 0) === 1);
-  check('no polling left by unmounted Transactions', Object.keys(cfg.http).every(k => /\/config$/.test(k)));
+  check('Config stable read is not repeated while idle', (cfg.http[configEndpoint]?.count ?? 0) === 1);
+  check('no polling left by unmounted Transactions', Object.keys(cfg.http).every(endpoint => endpoint === configEndpoint));
   check('no websocket traffic after consumer unmount', Object.values(cfg.ws).every(w => w.count === 0) || Object.keys(cfg.ws).length === 0);
   return { timeToUsefulMs, transactions: tx, config: cfg, checks };
 }
@@ -182,6 +190,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--idle-seconds') out.idleMs = Number(argv[++i]) * 1000;
     else if (argv[i] === '--poll-seconds') out.pollMs = Number(argv[++i]) * 1000;
     else if (argv[i] === '--exchange') out.exchange = argv[++i];
+    else if (argv[i] === '--pair') out.pair = argv[++i];
     else if (argv[i] === '--json') out.json = true;
   }
   return out;
@@ -203,7 +212,7 @@ async function main(argv = process.argv.slice(2)) {
     const result = await runAudit({
       baseUrl: fixture ? fixture.baseUrl : args.baseUrl,
       token: fixture ? null : process.env.CM_PERF_TOKEN,
-      pollMs: args.pollMs, idleMs: args.idleMs, exchange: args.exchange,
+      pollMs: args.pollMs, idleMs: args.idleMs, exchange: args.exchange, pair: args.pair,
       roomsOf: fixture ? fixture.roomsOf : undefined,
     });
     const reasons = ['protocol-level replay: browser rendering and real engine transport are not exercised'];

@@ -38,7 +38,7 @@ it('gives the DCA export dialog confirm/cancel buttons a touch-sized target', as
     costBasis: {},
     nextTrade: null,
   }
-  render(<ToastProvider><Dashboard summary={summary} exchange="coinbase" /></ToastProvider>)
+  render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
   const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
   expectTouchSized(within(dialog).getByRole('button', { name: 'Cancel' }))

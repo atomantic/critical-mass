@@ -13,6 +13,7 @@ const { createRealtimeBus } = require('../../src/realtime-bus');
 const { createTransactionsReadView } = require('../../src/transactions-regime-query');
 
 const EXCHANGES = ['coinbase', 'gemini', 'cryptocom'];
+const PAIR = 'BTC-USD';
 
 function syntheticFills(count, startMs = Date.UTC(2025, 0, 1)) {
   const fills = [];
@@ -42,7 +43,12 @@ async function startFixture({ fills = 30000, statusIntervalMs = 1000 } = {}) {
   const view = createTransactionsReadView(() => ledger, () => 'synthetic-rev-1');
   const app = express();
   app.get('/api/auth/session', (req, res) => res.json({ success: true, authenticated: true }));
-  app.get('/api/:exchange/config', (req, res) => res.json({ success: true, config: { productId: 'BTC-USD' } }));
+  app.get('/api/exchanges', (req, res) => res.json({ exchanges: EXCHANGES.map(exchange => ({ exchange, pair: PAIR })) }));
+  app.use('/api/:exchange', (req, res, next) => {
+    if (req.query.pair !== PAIR) return res.status(400).json({ success: false, error: 'Expected fixture pair' });
+    return next();
+  });
+  app.get('/api/:exchange/config', (req, res) => res.json({ success: true, config: { productId: PAIR } }));
   app.get('/api/:exchange/regime/fills', (req, res) => {
     const result = view.query(req.query);
     if (result.success === false) return res.status(result.statusCode || 400).json(result);
@@ -53,7 +59,7 @@ async function startFixture({ fills = 30000, statusIntervalMs = 1000 } = {}) {
   const server = http.createServer(app);
   const io = createRealtimeBus({ httpServer: server, rooms: EXCHANGES });
   const timer = setInterval(() => {
-    for (const ex of EXCHANGES) io.to(ex).emit('regime:status', { exchange: ex, pair: 'BTC-USD', status: { regime: 'range', lastPrice: 50000 } });
+    for (const ex of EXCHANGES) io.to(ex).emit('regime:status', { exchange: ex, pair: PAIR, status: { regime: 'range', lastPrice: 50000 } });
   }, statusIntervalMs);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return {

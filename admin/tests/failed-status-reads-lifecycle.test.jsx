@@ -28,7 +28,7 @@ it('optimizer keeps results and shows the error when clearing the cache fails', 
     if (opts.method === 'DELETE') return fail(500, { success: false, error: 'unlink failed' })
     return ok(cached)
   }))
-  render(<Optimizer exchange="coinbase" />)
+  render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
   const clear = await screen.findByRole('button', { name: /clear cache/i })
   fireEvent.click(clear)
   expect(await screen.findByText(/Could not clear cached results\. unlink failed/)).toBeTruthy()
@@ -37,7 +37,7 @@ it('optimizer keeps results and shows the error when clearing the cache fails', 
 
 it('optimizer shows an error instead of "no cached results" when the cache read returns 500', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => fail(500, { error: 'disk error' })))
-  render(<Optimizer exchange="coinbase" />)
+  render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
   expect(await screen.findByText(/Could not load cached optimizer results\. disk error/)).toBeTruthy()
 })
 
@@ -73,7 +73,7 @@ const summary = {
 it.each([[503], [504]])('dashboard hides Export to Regime when the regime status read returns %i', async status => {
   const fetchMock = vi.fn(async url => String(url).includes('/regime/status') ? fail(status, { running: false }) : ok({}))
   vi.stubGlobal('fetch', fetchMock)
-  render(<Dashboard summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
+  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
   await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/regime/status'))).toBe(true))
   expect(await screen.findByText(/Pending Sell Orders/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Export to Regime' })).toBeNull()
@@ -81,6 +81,6 @@ it.each([[503], [504]])('dashboard hides Export to Regime when the regime status
 
 it('dashboard shows Export to Regime when status reads successfully as not running', async () => {
   vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('/regime/status') ? ok({ running: false }) : ok({})))
-  render(<Dashboard summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
+  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
   expect(await screen.findByRole('button', { name: 'Export to Regime' })).toBeTruthy()
 })
