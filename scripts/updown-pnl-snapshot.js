@@ -72,6 +72,7 @@ const loadPriceIndex = (priceSource) => {
 }
 
 async function main() {
+  require('../src/data-writer-fence').holdDataWriterUntilExit()
 if (hydrate || resetBook) {
   const { safe, reason } = await checkGatewayStopped()
   if (!safe) {

@@ -101,27 +101,33 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
     throw new Error('Invalid Critical Mass production port; no processes were stopped.');
   }
 
-  const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
-  if (action === 'stop') {
+  const dataDir = action === 'start' ? require('../src/paths').resolveDataDir() : null;
+  const release = dataDir && require('../src/data-writer-fence').registerDataWriter(dataDir);
+  try {
+    const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
+    if (action === 'stop') {
+      assertStopped(NAMES, stopped);
+      return;
+    }
+    for (const port of requiredPorts) await probe(port);
     assertStopped(NAMES, stopped);
-    return;
+    if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
+
+    // This confirms this PM2 daemon's state only. It is not a lifetime
+    // data-directory fence for an offline restore or a second supervisor.
+    assertStopped(NAMES);
+
+    if (dataDir) sweepLocksAtColdStart(dataDir);
+
+    // Recreate rather than restart so edited .env values replace PM2's old env.
+    pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);
+    confirmOnline(ENGINES);
+    pm2(['start', 'ecosystem.config.cjs', '--only', GATEWAY]);
+    confirmOnline(PRODUCTION_NAMES);
+    pm2(['save']);
+  } finally {
+    if (release) release();
   }
-  for (const port of requiredPorts) await probe(port);
-  assertStopped(NAMES, stopped);
-  if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
-
-  // This confirms this PM2 daemon's state only. It is not a lifetime
-  // data-directory fence for an offline restore or a second supervisor.
-  assertStopped(NAMES);
-
-  sweepLocksAtColdStart(require('../src/paths').resolveDataDir());
-
-  // Recreate rather than restart so edited .env values replace PM2's old env.
-  pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);
-  confirmOnline(ENGINES);
-  pm2(['start', 'ecosystem.config.cjs', '--only', GATEWAY]);
-  confirmOnline(PRODUCTION_NAMES);
-  pm2(['save']);
 }
 
 if (require.main === module) {

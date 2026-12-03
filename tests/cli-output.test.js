@@ -17,6 +17,7 @@ const runCli = async (command, productId, cycleStatus = 'dry_run_success',
     intervalType: 'daily', sellMarkupPercent: 2, holdbackPercent: 10, maxBuyPrice: 3000 };
   const modules = {
     './src/runtime-env': { loadRuntimeEnv: () => {} },
+    './src/data-writer-fence': { holdDataWriterUntilExit: () => {} },
     './src/layout-preflight': { guardCurrentLayout: () => {
       calls.push(['layout-preflight']);
       if (!layoutCurrent) exitCode = 1;

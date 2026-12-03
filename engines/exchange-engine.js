@@ -18,6 +18,7 @@
  */
 
 require('../src/runtime-env').loadRuntimeEnv();
+require('../src/data-writer-fence').holdDataWriterUntilExit();
 
 const path = require('path');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');

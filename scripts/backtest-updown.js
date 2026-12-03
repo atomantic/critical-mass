@@ -486,6 +486,7 @@ function formatDuration(ms) {
 // ─── Main ────────────────────────────────────────────────
 
 async function main() {
+  require('../src/data-writer-fence').holdDataWriterUntilExit()
   const now = Date.now()
   const evalEndMs = now
   const evalStartMs = now - EVAL_DAYS * 86_400_000

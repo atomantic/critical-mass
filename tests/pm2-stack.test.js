@@ -91,13 +91,16 @@ async function run(action = 'start', scenario = '', initial = names) {
 async function runReal(t, command = 'start', scenario = '', initial = names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm2-stack-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/paths.js']) {
+  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/data-writer-fence.js', 'src/paths.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
   const dataDir = path.join(root, 'custom-data');
   const lock = path.join(dataDir, placementLock);
   fs.mkdirSync(lock, { recursive: true });
+  if (scenario === 'offline-reservation') {
+    fs.mkdirSync(path.join(dataDir, require('../src/data-writer-fence').OFFLINE_NAME));
+  }
   fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, host: 'old-container' }));
   fs.writeFileSync(path.join(root, '.env'), `CRITICAL_MASS_DATA_DIR=${dataDir}\n`);
   const bin = path.join(root, 'bin');
@@ -195,6 +198,13 @@ test('fresh and partial native installations start without treating absent proce
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.state.filter(app => names.includes(app.name)).length, 4);
   }
+});
+
+test('PM2 start refuses before contacting the supervisor if the data root is reserved', async (t) => {
+  const result = await runReal(t, 'start', 'offline-reservation');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Offline maintenance has reserved the data directory/);
+  assert.deepEqual(result.calls, []);
 });
 
 test('each distinct advertised PM2 action uses ordered stop; stop preserves registrations (real processes)', { timeout: TEST_TIMEOUT_MS }, async t => {

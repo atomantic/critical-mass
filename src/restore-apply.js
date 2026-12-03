@@ -41,6 +41,7 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 const { acquireIdentityLock } = require('./file-lock');
 const { DATA_DIR } = require('./paths');
+const { PREFIX: DATA_WRITER_FENCE_PREFIX } = require('./data-writer-fence');
 const { fsyncDir } = require('./fsync-dir');
 const { atomicWriteSync, fsyncFile } = require('./durable-write');
 
@@ -58,7 +59,7 @@ const STAGE_PREFIX = '.restore-temp-';
 
 /** Immutable, per-contender identities; never archive or restore these files. */
 const OWNER_PREFIX = '.restore-owner-';
-const RESTORE_BOOKKEEPING_PREFIXES = [OWNER_PREFIX, STAGE_PREFIX, ORIGINALS_PREFIX];
+const RESTORE_BOOKKEEPING_PREFIXES = [OWNER_PREFIX, STAGE_PREFIX, ORIGINALS_PREFIX, DATA_WRITER_FENCE_PREFIX];
 const RESTORE_TMP_SUFFIX = '.restore-tmp';
 
 /** Restore transaction files belong to the live destination, never the staged set. */

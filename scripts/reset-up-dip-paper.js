@@ -81,6 +81,7 @@ const resetUpDipPaper = ({ statePath, archiveDir, apply, now, gatewayOnline }) =
 }
 
 function main(argv) {
+  if (argv.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit()
   const i = argv.indexOf('--book')
   const file = BOOKS[i >= 0 ? argv[i + 1] : 'main']
   if (!file) throw new Error('--book must be main or shadow')

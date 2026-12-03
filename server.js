@@ -1,4 +1,5 @@
 require('./src/runtime-env').loadRuntimeEnv();
+require('./src/data-writer-fence').holdDataWriterUntilExit();
 
 const express = require('express');
 const { spawn } = require('child_process');

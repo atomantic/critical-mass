@@ -1,0 +1,1 @@
+- Gateway, exchange engines, and the standalone DCA writer now register their lifetime against the data directory. Offline restore is not enabled; this prepares writer detection without changing the existing restore flow.
