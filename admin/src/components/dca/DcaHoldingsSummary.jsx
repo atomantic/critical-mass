@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
 import StatCard from '../ui/StatCard'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
@@ -56,7 +57,7 @@ export default function DcaHoldingsSummary({ state, stats, costBasis, currentPri
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Fund Assets */}
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h3 className="text-xs text-gray-400 mb-2">Fund Assets</h3>
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
           <div className="min-w-0">
@@ -95,7 +96,7 @@ export default function DcaHoldingsSummary({ state, stats, costBasis, currentPri
             </div>
           </div>
         </div>
-      </div>
+      </Card>
 
       {/* Stats Grid - 3 rows of 3 */}
       <div className="space-y-2">

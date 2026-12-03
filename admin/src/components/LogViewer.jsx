@@ -1,3 +1,4 @@
+import RetryBanner from './ui/RetryBanner'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useRef, useId } from 'react'
@@ -88,18 +89,17 @@ export default function LogViewer({ processName }) {
 
         <div className="flex items-center gap-2 ml-auto">
           {/* Streaming status */}
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className={`w-2 h-2 rounded-full ${status.dotClass}`} />
-            <span className={status.textClass}>{status.text}</span>
-            {!subscribed && terminal && (
-              <Button
-                onClick={retry}
-                variant="secondary" size="xs"
-              >
-                Retry
-              </Button>
-            )}
-          </div>
+          <RetryBanner
+            variant="inline"
+            role="status"
+            className="text-xs"
+            message={<span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className={`w-2 h-2 rounded-full ${status.dotClass}`} />
+              <span className={status.textClass}>{status.text}</span>
+            </span>}
+            onRetry={!subscribed && terminal ? retry : undefined}
+            size="xs"
+          />
 
           <Button
             onClick={clear}

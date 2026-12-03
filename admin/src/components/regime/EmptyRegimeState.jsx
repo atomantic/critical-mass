@@ -1,3 +1,4 @@
+import RetryBanner from '../ui/RetryBanner'
 import Button from '../ui/Button'
 import React from 'react'
 
@@ -21,10 +22,13 @@ export default function EmptyRegimeState({ isDryRun, dcaState, dcaStateError, re
             )}
           </p>
           {dcaStateError && (
-            <p role="alert" className="mt-4 text-sm text-red-400">
-              Could not check for DCA orders to upgrade: {dcaStateError}{' '}
-              <Button type="button" onClick={retryDcaState} variant="secondary" size="xs" className="ml-1">Retry</Button>
-            </p>
+            <RetryBanner
+              variant="inline"
+              className="mt-4"
+              message={<>Could not check for DCA orders to upgrade: {dcaStateError}{' '}</>}
+              onRetry={retryDcaState}
+              size="xs"
+            />
           )}
           {dcaState?.orders?.some(o => o.status === 'pending') && (
             <Button

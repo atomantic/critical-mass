@@ -1,3 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { CONFIG_FIELD_LABELS, describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { apiPut } from '../../utils/apiClient'
@@ -81,13 +83,17 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
       </div>
 
       {presetsLoading && !presets && (
-        <div role="status" className="text-xs text-gray-400 mb-2">Loading presets…</div>
+        <LoadingState message="Loading presets…" className="text-xs mb-2" />
       )}
       {presetsError && !presets && (
-        <div role="alert" className="flex items-center gap-3 text-xs text-yellow-400 mb-2">
-          <span>Presets unavailable</span>
-          <Button type="button" onClick={() => retryPresets?.()} variant="secondary" size="xs">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="text-xs mb-2"
+          tone="warning"
+          message={<>Presets unavailable</>}
+          onRetry={() => retryPresets?.()}
+          size="xs"
+        />
       )}
 
       {/* Level buttons */}

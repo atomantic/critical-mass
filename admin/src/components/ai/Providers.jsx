@@ -1,3 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
@@ -288,9 +290,10 @@ export default function AIProviders() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading providers...</div>
-      </div>
+      <>
+        <PageHeader title="AI Providers" />
+        <LoadingState message="Loading providers..." className="flex items-center justify-center h-64" />
+      </>
     )
   }
 
@@ -376,19 +379,12 @@ export default function AIProviders() {
           )}
 
           {runNotice && (
-            <div role="alert" className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm text-red-400">
-              <span>{runNotice.message}</span>
-              {runNotice.kind === RUN_NOTICE.READ && (
-                <Button
-                  variant="secondary"
-                  size="compact"
-                  className="shrink-0"
-                  onClick={() => lifecycleRef.current.refresh()}
-                >
-                  Retry
-                </Button>
-              )}
-            </div>
+            <RetryBanner
+              variant="inline"
+              message={runNotice.message}
+              onRetry={runNotice.kind === RUN_NOTICE.READ ? () => lifecycleRef.current.refresh() : undefined}
+              size="compact"
+            />
           )}
 
           {runOutput && (
@@ -458,13 +454,14 @@ export default function AIProviders() {
       )}
 
       {showSamples && samplesError && !loadingSamples && (
-        <div role="alert" className="bg-gray-800 border border-gray-700 rounded-xl p-4 text-center">
-          <p className="text-red-400">{samplesError}</p>
-          <div className="mt-2 flex justify-center gap-4">
-            <Button variant="link" size="compact" onClick={handleLoadSamples}>Retry</Button>
-            <Button variant="quiet" size="compact" onClick={() => setShowSamples(false)}>Close</Button>
-          </div>
-        </div>
+        <RetryBanner
+          variant="page"
+          className="bg-gray-800 border border-gray-700 rounded-xl p-4"
+          message={samplesError}
+          onRetry={handleLoadSamples}
+          size="compact"
+          actions={<Button variant="quiet" size="compact" onClick={() => setShowSamples(false)}>Close</Button>}
+        />
       )}
 
       {showSamples && !samplesError && sampleProviders.length === 0 && !loadingSamples && (
@@ -475,12 +472,13 @@ export default function AIProviders() {
       )}
 
       {providersError && (
-        <div role="alert" className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm text-red-400">
-          <span>{providersLoaded ? `${providersError} Showing the last loaded providers.` : providersError}</span>
-          <Button variant="secondary" size="compact" className="shrink-0" onClick={loadData}>
-            Retry
-          </Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="sm:flex-row sm:items-center"
+          message={providersLoaded ? `${providersError} Showing the last loaded providers.` : providersError}
+          onRetry={loadData}
+          size="compact"
+        />
       )}
 
       {/* Provider List */}
@@ -633,12 +631,13 @@ export default function AIProviders() {
         </DestructiveConfirmation>
       )}
       {runsError && (
-        <div role="alert" className="mt-8 flex flex-col sm:flex-row sm:items-center gap-2 text-sm text-red-400">
-          <span>{runs.length > 0 ? `${runsError} Showing the last loaded runs.` : runsError}</span>
-          <Button variant="secondary" size="compact" className="shrink-0" onClick={loadData}>
-            Retry
-          </Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="mt-8 sm:flex-row sm:items-center"
+          message={runs.length > 0 ? `${runsError} Showing the last loaded runs.` : runsError}
+          onRetry={loadData}
+          size="compact"
+        />
       )}
       <div className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">

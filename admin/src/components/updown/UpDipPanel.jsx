@@ -1,6 +1,7 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
-import Button from '../ui/Button'
 import { TrendingUp } from '../icons'
 import UpDipHeld from './UpDipHeld'
 import AppQuoteForm from './AppQuoteForm'
@@ -199,12 +200,9 @@ function UpDipPanel({ data, error, load }) {
     <>
     <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
       {error && (
-        <div role="alert" className="flex items-center justify-between gap-2 mb-2 text-xs text-red-400">
-          <span>{error}</span>
-          <Button onClick={load} variant="secondary" size="xs" className="shrink-0">Retry</Button>
-        </div>
+        <RetryBanner variant="inline" className="justify-between mb-2 text-xs" message={error} onRetry={load} size="xs" />
       )}
-      {!data && !error && <div className="text-xs text-gray-400 py-2">Loading held contract…</div>}
+      {!data && !error && <LoadingState message="Loading held contract…" className="text-xs py-2" />}
       {data?.quotes && <Costs quotes={data.quotes} />}
       {data?.quotes && <AppQuoteForm last={data.quotes.lastRecorded} onRecorded={load} />}
       {data && data.held !== undefined && <UpDipHeld held={data.held} onChange={load} />}

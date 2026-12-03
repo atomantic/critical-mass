@@ -1,3 +1,5 @@
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -233,7 +235,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       <div className="max-w-2xl">
         <PageHeader title={config.title} />
         <div className="flex items-center justify-center h-32">
-          <div className="text-gray-400">Loading keys...</div>
+          <LoadingState message="Loading keys..." />
         </div>
       </div>
     )
@@ -259,7 +261,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         {alertAnnouncement}
       </div>
 
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <PageHeader title={config.title} className="mb-4" actions={<>
           {configured ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
@@ -462,7 +464,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             onConfirm={handleDelete}
           />
         )}
-      </div>
+      </Card>
 
       {/* Security Warning */}
       <div className="mt-4 p-4 bg-yellow-900/30 border border-yellow-700/50 rounded-lg text-yellow-200 text-sm">

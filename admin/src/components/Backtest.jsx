@@ -1,3 +1,4 @@
+import Card from './ui/Card'
 import Button from './ui/Button'
 import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
 import { useState, useEffect, useId, useCallback, useLayoutEffect, useRef } from 'react'
@@ -228,7 +229,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
   return (
     <div className="space-y-6">
       {/* Configuration Panel */}
-      <div className="bg-gray-800 rounded-lg p-4">
+      <Card>
         <h3 className="text-lg font-semibold mb-4">Backtest Configuration</h3>
 
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4 mb-4">
@@ -355,7 +356,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
             Reset Defaults
           </Button>
         </div>
-      </div>
+      </Card>
 
       {/* Error Display */}
       {error && (
@@ -368,7 +369,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
       {results && (
         <>
           {/* Summary Cards */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <h3 className="text-lg font-semibold mb-4">
               {results.params.productId || baseCurrency + '/' + quoteCurrency}: {results.params.intervals} {results.params.intervalType} intervals ({results.metrics.startDate?.split('T')[0]} to {results.metrics.endDate?.split('T')[0]})
             </h3>
@@ -401,12 +402,12 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 </div>
               </div>
             </div>
-          </div>
+          </Card>
 
           {/* Detailed Metrics */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Holdings Breakdown */}
-            <div className="bg-gray-800 rounded-lg p-4">
+            <Card>
               <h4 className="font-semibold mb-3">Final Holdings</h4>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -432,10 +433,10 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                   <span className="text-white">{formatUsd(results.metrics.assetValue)}</span>
                 </div>
               </div>
-            </div>
+            </Card>
 
             {/* Performance Stats */}
-            <div className="bg-gray-800 rounded-lg p-4">
+            <Card>
               <h4 className="font-semibold mb-3">Performance Stats</h4>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -487,11 +488,11 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                   <span className="text-orange-400">{formatUsd(results.metrics.netFees)}</span>
                 </div>
               </div>
-            </div>
+            </Card>
           </div>
 
           {/* Price Context */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <h4 className="font-semibold mb-3">Price Context</h4>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
               <div>
@@ -515,10 +516,10 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 </span>
               </div>
             </div>
-          </div>
+          </Card>
 
           {/* Portfolio Value Chart */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <h4 className="font-semibold mb-4">Portfolio Composition Over Time</h4>
             <div className="h-80">
               <CartesianChart
@@ -542,11 +543,11 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 ]}
               />
             </div>
-          </div>
+          </Card>
 
           {/* Pending Orders Table */}
           {results.pendingOrders.length > 0 && (
-            <div className="bg-gray-800 rounded-lg p-4">
+            <Card>
               <h4 className="font-semibold mb-3">Pending Sell Orders ({results.pendingOrders.length})</h4>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -581,7 +582,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                   </div>
                 )}
               </div>
-            </div>
+            </Card>
           )}
         </>
       )}

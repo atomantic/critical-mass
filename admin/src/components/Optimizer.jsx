@@ -1,3 +1,5 @@
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import NumberInput from './ui/NumberInput'
 import { useState, useEffect, useRef } from 'react'
@@ -312,7 +314,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
       <>
         <PageHeader title="DCA Parameter Optimizer" />
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading...</div>
+          <LoadingState />
         </div>
       </>
     )
@@ -334,7 +336,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
         />
       )}
       {/* Configuration Panel */}
-      <div className="bg-gray-800 rounded-lg p-6">
+      <Card padding="p-6">
         <PageHeader title="DCA Parameter Optimizer" className="mb-4" actions={
           <Button variant="link" size="sm" onClick={() => setShowConfig(!showConfig)}>
             {showConfig ? 'Hide Configuration' : 'Show Configuration'}
@@ -558,7 +560,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
             </div>
           </div>
         )}
-      </div>
+      </Card>
 
       {/* Error Display */}
       {error && (
@@ -571,7 +573,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
       {results && (
         <>
           {/* Summary */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-semibold">Optimization Complete</h3>
@@ -589,7 +591,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
                 </div>
               </div>
             </div>
-          </div>
+          </Card>
 
           {/* Best Result Highlight */}
           <div className="bg-green-900/30 border border-green-700 rounded-lg p-4">
@@ -634,7 +636,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
           </div>
 
           {/* Top Results Table */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <h3 className="text-lg font-semibold mb-4">Top 20 Configurations</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -686,7 +688,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
                 </tbody>
               </table>
             </div>
-          </div>
+          </Card>
 
           {/* Parameter Space Info */}
           <div className="bg-gray-800/50 rounded-lg p-4 text-sm text-gray-400">

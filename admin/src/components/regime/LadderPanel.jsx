@@ -1,3 +1,5 @@
+import LoadingState from '../ui/LoadingState'
+import RetryBanner from '../ui/RetryBanner'
 import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
@@ -386,15 +388,31 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
             <div className="text-xs text-gray-400" role="status" aria-busy={panelState === 'loading' || panelState === 'saving'}>
               {panelState === 'saving' && 'Saving settings...'}
               {panelState === 'editing' && 'Leave the field to save before placing.'}
-              {panelState === 'loading' && 'Loading preview...'}
-              {panelState === 'previewFailed' && 'Preview unavailable. Placement is blocked.'}
-              {['failed', 'rejected', 'notApplied'].includes(panelState) && (
-                <span className="text-red-400">
-                  {blockMessage}{' '}
-                  {panelState === 'failed' && <Button onClick={handleRetry} variant="link" size="inline" className="underline">Retry</Button>}
-                </span>
+              {panelState === 'loading' && <LoadingState as="span" role="none" message="Loading preview..." />}
+              {panelState === 'previewFailed' && (
+                <RetryBanner
+                  variant="inline"
+                  role="none"
+                  message="Preview unavailable. Placement is blocked."
+                  onRetry={refreshPreview}
+                  retryLabel="Retry preview"
+                  buttonVariant="link"
+                  size="inline"
+                />
               )}
-              {panelState === 'previewFailed' && <>{' '}<Button onClick={refreshPreview} variant="link" size="inline" className="underline">Retry preview</Button></>}
+              {panelState === 'failed' && (
+                <RetryBanner
+                  variant="inline"
+                  role="none"
+                  message={blockMessage}
+                  onRetry={handleRetry}
+                  buttonVariant="link"
+                  size="inline"
+                />
+              )}
+              {['rejected', 'notApplied'].includes(panelState) && (
+                <span className="text-red-400">{blockMessage}{' '}</span>
+              )}
             </div>
           )}
         </div>

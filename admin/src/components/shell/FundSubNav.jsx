@@ -1,3 +1,4 @@
+import RetryBanner from '../ui/RetryBanner'
 import { Link } from '../../lib/router'
 import ExchangeSelector from '../ExchangeSelector'
 import Button from '../ui/Button'
@@ -124,12 +125,12 @@ export default function FundSubNav({
           </div>
           <div className="flex items-center gap-2 md:gap-3 flex-wrap max-w-full px-3 md:px-0 py-1.5 shrink-0 xl:ml-auto">
             {fundsUnavailable ? (
-              <div role="alert" className="flex items-center gap-2 text-xs md:text-sm text-red-300">
-                <span>Could not load funds ({exchangesError})</span>
-                <Button variant="secondary" size="sm" onClick={retryExchanges}>
-                  Retry
-                </Button>
-              </div>
+              <RetryBanner
+                variant="inline"
+                className="text-xs md:text-sm"
+                message={<>Could not load funds ({exchangesError})</>}
+                onRetry={retryExchanges}
+              />
             ) : (
               <ExchangeSelector
                 currentExchange={currentExchange}

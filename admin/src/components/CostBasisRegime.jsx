@@ -1,3 +1,5 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react'
@@ -165,10 +167,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
     return (
       <>
         {statusBanner}
-        <div className="flex flex-col items-center justify-center h-64 gap-4">
-          <div className="text-red-400">Error: {error}</div>
-          <Button onClick={fetchData} variant="primary" size="md">Retry</Button>
-        </div>
+        <RetryBanner variant="page" className="h-64" message={<>Error: {error}</>} onRetry={fetchData} size="md" />
       </>
     )
   }
@@ -178,7 +177,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
       <>
         {statusBanner}
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading regime cost basis...</div>
+          <LoadingState message="Loading regime cost basis..." />
         </div>
       </>
     )

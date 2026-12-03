@@ -1,3 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { Fragment, useState, useEffect, useCallback, useId } from 'react'
@@ -398,17 +400,20 @@ export default function TradeHistory() {
       )}
 
       {loadError && (
-        <div role="alert" className="flex items-center justify-between gap-2 mb-2 text-xs text-red-400">
-          <span>{loaded ? `${loadError} Showing the last loaded trades.` : loadError}</span>
-          <Button disabled={busy} onClick={fetchTrades} variant="secondary" size="xs" touchTarget="always" className="shrink-0">
-            Retry
-          </Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          className="justify-between mb-2 text-xs"
+          message={loaded ? `${loadError} Showing the last loaded trades.` : loadError}
+          onRetry={fetchTrades}
+          disabled={busy}
+          touchTarget="always"
+          size="xs"
+        />
       )}
 
       {/* Trade Table */}
       {!loaded ? (
-        !loadError && <div className="text-gray-400 text-xs text-center py-4">Loading trades...</div>
+        !loadError && <LoadingState message="Loading trades..." className="text-xs text-center py-4" />
       ) : trades.length > 0 ? (
         <div className="relative overflow-x-auto max-h-96">
           <table className="w-full text-xs">

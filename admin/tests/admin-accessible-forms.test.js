@@ -18,7 +18,7 @@ beforeAll(async () => {
   for (const component of ['ai/Providers.jsx', 'updown/TradeHistory.jsx']) {
     const bundle = await rolldown({
       input: path.join(import.meta.dirname, '..', 'src', 'components', component),
-      external: () => true,
+      external: id => !/\/(?:RetryBanner|LoadingState)(?:\.jsx)?$/.test(id),
       transform: { jsx: 'react' },
     })
     try {
@@ -78,6 +78,7 @@ function createView(component, extraStubs = {}, fetchResponse = null) {
     '../ui/DestructiveConfirmation': { default: ({ children }) => children },
     '../ui/ModalDialog': { default: ({ children }) => children },
     '../ui/Button': 'button',
+    './Button': 'button',
     '../ui/PageHeader': 'header',
     './ui/Button': 'button',
     '../ui/touchTarget': { TOUCH_TARGET: 'min-h-11' },
@@ -114,10 +115,16 @@ function createView(component, extraStubs = {}, fetchResponse = null) {
 }
 
 function elements(tree) {
+  if (React.isValidElement(tree) && ['RetryBanner', 'LoadingState'].includes(tree.type.name)) {
+    return elements(tree.type(tree.props))
+  }
   if (Array.isArray(tree)) return tree.flatMap(elements)
   return React.isValidElement(tree) ? [tree, ...elements(tree.props.children), ...elements(tree.props.actions)] : []
 }
 function text(tree) {
+  if (React.isValidElement(tree) && ['RetryBanner', 'LoadingState'].includes(tree.type.name)) {
+    return text(tree.type(tree.props))
+  }
   if (Array.isArray(tree)) return tree.map(text).join('')
   return React.isValidElement(tree) ? text(tree.props.children) : typeof tree === 'string' ? tree : ''
 }

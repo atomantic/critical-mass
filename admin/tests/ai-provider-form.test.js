@@ -16,7 +16,7 @@ beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   const bundle = await rolldown({
     input: path.join(import.meta.dirname, '../src/components/ai/Providers.jsx'),
-    external: () => true,
+    external: id => !/\/(?:RetryBanner|LoadingState)(?:\.jsx)?$/.test(id),
     transform: { jsx: 'react' },
   })
   try { compiled = (await bundle.generate({ format: 'cjs' })).output[0].code }
@@ -56,7 +56,7 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
       if (name === '../ui/touchTarget') return { TOUCH_TARGET: 'min-h-11' }
       if (name === '../ui/ModalDialog') return { default: ({ children }) => children }
       if (name === '../ui/PageHeader') return 'header'
-      if (name === '../ui/Button') return 'button'
+      if ((name === '../ui/Button' || name === './Button')) return 'button'
       if (name === '../useToast') return { useNotify: () => () => {} }
       if (name === '../ui/DestructiveConfirmation') return { default: ({ children }) => children }
       if (name === '../../utils/format.mjs') return valueFormatters
@@ -87,10 +87,16 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
 }
 
 function elements(tree) {
+  if (React.isValidElement(tree) && ['RetryBanner', 'LoadingState'].includes(tree.type.name)) {
+    return elements(tree.type(tree.props))
+  }
   if (Array.isArray(tree)) return tree.flatMap(elements)
   return React.isValidElement(tree) ? [tree, ...elements(tree.props.children), ...elements(tree.props.actions)] : []
 }
 function text(tree) {
+  if (React.isValidElement(tree) && ['RetryBanner', 'LoadingState'].includes(tree.type.name)) {
+    return text(tree.type(tree.props))
+  }
   if (Array.isArray(tree)) return tree.map(text).join('')
   return React.isValidElement(tree) ? text(tree.props.children) : typeof tree === 'string' ? tree : ''
 }

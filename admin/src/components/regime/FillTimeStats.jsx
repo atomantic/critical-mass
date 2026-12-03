@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 
@@ -7,7 +8,7 @@ export default function FillTimeStats({ fillTimeStats, effectiveStaleMs, pending
   return (
     <>
       {fillTimeStats?.count > 0 && (
-        <div className="bg-gray-800 rounded-lg p-3">
+        <Card padding="p-3">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-medium text-gray-400">Fill Time Stats (7d)</h3>
             <span className="text-2xs text-gray-400">
@@ -51,7 +52,7 @@ export default function FillTimeStats({ fillTimeStats, effectiveStaleMs, pending
               </div>
             )}
           </div>
-        </div>
+        </Card>
       )}
     </>
   )

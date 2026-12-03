@@ -11,6 +11,8 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 const adminRequire = createRequire(import.meta.url)
 import React from 'react'
+import Card from '../src/components/ui/Card'
+import RetryBanner from '../src/components/ui/RetryBanner'
 import { renderToStaticMarkup } from 'react-dom/server'
 let Dashboard
 let CostBasisDCA
@@ -32,6 +34,9 @@ beforeAll(async () => {
     finally { await bundle.close() }
     const stubs = {
       react: React,
+      './ui/Card': Card,
+      '../ui/Card': Card,
+      './ui/RetryBanner': RetryBanner,
       './ui/Button': ({ children, ...props }) => React.createElement('button', props, children),
       '../utils/plural.mjs': { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` },
       '../utils/pnlFormat.mjs': { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') },

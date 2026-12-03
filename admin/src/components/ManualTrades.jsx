@@ -1,3 +1,5 @@
+import Card from './ui/Card'
+import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET } from './ui/touchTarget'
@@ -430,7 +432,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   const importBtnState = importModal ? getImportButtonState() : { disabled: true, label: 'Import' }
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
+    <Card>
       <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
         <button
           type="button"
@@ -818,7 +820,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
               // Before a successful read the list is unknown, not empty.
               tradesLoaded
                 ? <p className="text-xs text-gray-400">No manual trades tracked yet.</p>
-                : !tradesError && <p className="text-xs text-gray-400">Loading manual trades...</p>
+                : !tradesError && <LoadingState as="p" message="Loading manual trades..." className="text-xs" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -976,7 +978,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
           </div>
         </div>
       )}
-    </div>
+    </Card>
   )
 }
 

@@ -10,6 +10,8 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 const adminRequire = createRequire(import.meta.url)
 import React from 'react'
+import Card from '../src/components/ui/Card'
+import RetryBanner from '../src/components/ui/RetryBanner'
 const compiled = {}
 let createRequestOwner
 
@@ -66,6 +68,8 @@ function view(name, fetchImpl, extra = {}) {
   }
   const stubs = {
     react: hooks,
+    './ui/Card': Card,
+    './ui/RetryBanner': RetryBanner,
     './ui/Button': 'button',
     './ui/ModalDialog': () => null,
     './ui/ConfirmDialog': ConfirmDialogFixture,

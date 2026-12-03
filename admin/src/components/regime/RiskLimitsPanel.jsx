@@ -1,3 +1,4 @@
+import Card from '../ui/Card'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
@@ -5,7 +6,7 @@ import React from 'react'
 export default function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, asset, setDrawdownResumeConfirm }) {
   return (
     <>
-      <div className="bg-gray-800 rounded-lg p-3">
+      <Card padding="p-3">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-medium text-gray-400">Risk Limits</h3>
           {risk.isDrawdownPaused && (
@@ -70,7 +71,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
             )
           })()}
         </div>
-      </div>
+      </Card>
     </>
   )
 }

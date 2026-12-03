@@ -1,3 +1,4 @@
+import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
@@ -47,7 +48,7 @@ function OpenOrdersTable({
   // Row relations (which buys a TP covers) come from the fill ledger, so hold
   // the table back until the first fills read lands rather than show partial rows.
   if (fillsLoading && !isDryRun) {
-    return <div role="status" className="text-gray-400 text-sm text-center py-4">Loading open orders…</div>
+    return <LoadingState message="Loading open orders…" className="text-sm text-center py-4" />
   }
 
   if (pendingOrdersList.length === 0) {

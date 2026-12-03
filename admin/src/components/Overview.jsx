@@ -1,3 +1,5 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
 import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
@@ -335,7 +337,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
       <>
         <PageHeader title="Funds" />
         <div className="flex items-center justify-center h-64">
-          <div className="text-gray-400">Loading...</div>
+          <LoadingState />
         </div>
       </>
     )
@@ -356,10 +358,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
       } />
 
       {listError && (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-red-700 bg-red-900/20 p-4 mb-4 text-red-200">
-          <span>Unable to load exchanges: {listError}</span>
-          <Button onClick={load} variant="primary" size="compact">Retry</Button>
-        </div>
+        <RetryBanner message={`Unable to load exchanges: ${listError}`} onRetry={load} size="compact" />
       )}
 
       {/* Aggregate summary bar */}
@@ -435,11 +434,12 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
                 {card.exchange} / {card.pair}
               </Link>
-              <span className="text-xs text-gray-300" role="status">
-                {card.statusUnavailable ? 'Status unavailable' : 'Loading status…'}
-              </span>
+              {card.statusUnavailable ? <span className="text-xs text-gray-300" role="status">Status unavailable</span>
+                : <LoadingState as="span" message="Loading status…" className="text-xs" />}
             </div>
-            {card.statusUnavailable && <Button onClick={load} variant="primary" size="compact" className="mt-4">Retry</Button>}
+            {card.statusUnavailable && (
+              <RetryBanner role="group" variant="inline" className="mt-4" onRetry={load} buttonVariant="primary" size="compact" />
+            )}
           </div>
         ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
       </div>
@@ -504,10 +504,18 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
 
       {/* Stale retry banner */}
       {card.stale && (
-        <div className="flex items-center justify-between bg-amber-950/40 border border-amber-700/50 rounded-sm px-2.5 py-1.5 mb-3 text-xs text-amber-200">
-          <span>{card.probeFailed ? 'Status probe failed' : 'Showing last known data (stale)'}</span>
-          <Button onClick={(e) => { e.preventDefault(); e.stopPropagation(); retryFund(card.fundKey); }} variant="primary" size="compact">Retry</Button>
-        </div>
+        <RetryBanner
+          variant="inline"
+          tone="warning"
+          className="justify-between bg-amber-950/40 border border-amber-700/50 rounded-sm px-2.5 py-1.5 mb-3 text-xs"
+          message={card.probeFailed ? 'Status probe failed' : 'Showing last known data (stale)'}
+          onRetry={event => {
+            event.preventDefault()
+            event.stopPropagation()
+            retryFund(card.fundKey)
+          }}
+          size="compact"
+        />
       )}
 
       {/* Status pills */}
@@ -525,7 +533,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       {card.celestial?.bodies?.length > 0 && (
         // The card is a link; only the motion toggle inside takes pointer events.
         <div className="pointer-events-none mb-3">
-          <Suspense fallback={<div className="bg-gray-900 rounded-sm p-2 text-xs text-gray-400">Loading...</div>}>
+          <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
             <CelestialVisualization
               celestial={card.celestial}
               maxUsdcDeployed={card.maxUsdcDeployed}

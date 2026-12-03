@@ -1,3 +1,5 @@
+import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
@@ -448,12 +450,14 @@ export default function SentinelDashboard() {
           )}
         </ServiceStatusBar>
         {statusError && (
-          <div role="alert" className="mt-3 flex items-center justify-between gap-2 text-sm text-red-400">
-            <span>{status ? `${statusError} Showing the last loaded status.` : statusError}</span>
-            <Button onClick={fetchStatus} variant="secondary" size="compact" touchTarget="always" className="shrink-0">
-              Retry
-            </Button>
-          </div>
+          <RetryBanner
+            variant="inline"
+            className="mt-3 justify-between"
+            message={status ? `${statusError} Showing the last loaded status.` : statusError}
+            onRetry={fetchStatus}
+            touchTarget="always"
+            size="compact"
+          />
         )}
         <p className="mt-3 text-xs text-gray-400">
           Enable turns the service on and saves that choice; Start/Stop runs or pauses polling now.
@@ -549,15 +553,17 @@ export default function SentinelDashboard() {
         </div>
 
         {alertsError && (
-          <div role="alert" className="flex items-center justify-between gap-2 mb-3 text-sm text-red-400">
-            <span>{alerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}</span>
-            <Button onClick={fetchAlerts} variant="secondary" size="compact" touchTarget="always" className="shrink-0">
-              Retry
-            </Button>
-          </div>
+          <RetryBanner
+            variant="inline"
+            className="justify-between mb-3"
+            message={alerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
+            onRetry={fetchAlerts}
+            touchTarget="always"
+            size="compact"
+          />
         )}
         {!alerts ? (
-          !alertsError && <div className="text-gray-400 text-center py-8">Loading...</div>
+          !alertsError && <LoadingState className="text-center py-8" />
         ) : alerts.length === 0 ? (
           <div className="text-gray-400 text-center py-8">No alerts yet. Enable the service, add at least one RSS feed, then Start.</div>
         ) : (

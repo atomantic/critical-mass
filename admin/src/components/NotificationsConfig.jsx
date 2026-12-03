@@ -1,3 +1,6 @@
+import RetryBanner from './ui/RetryBanner'
+import LoadingState from './ui/LoadingState'
+import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormInput } from './ui/FormControls'
@@ -142,20 +145,7 @@ function NotificationsConfig() {
     return (
       <>
         <PageHeader title="Telegram Notifications" />
-        <div className="flex items-center justify-center h-32">
-          <div className="max-w-sm text-center">
-            <div className="bg-red-900/50 border border-red-700 text-red-200 p-4 rounded-lg mb-4">
-              {error}
-            </div>
-            <Button
-              onClick={() => fetchConfig()}
-              disabled={loading}
-              variant="primary" size="md" className="font-medium"
-            >
-              {loading ? 'Retrying...' : 'Retry'}
-            </Button>
-          </div>
-        </div>
+        <RetryBanner variant="page" className="h-32" message={error} onRetry={() => fetchConfig()} retrying={loading} size="md" />
       </>
     )
   }
@@ -165,7 +155,7 @@ function NotificationsConfig() {
       <>
         <PageHeader title="Telegram Notifications" />
         <div className="flex items-center justify-center h-32">
-          <div className="text-gray-400">Loading...</div>
+          <LoadingState />
         </div>
       </>
     )
@@ -213,24 +203,24 @@ function NotificationsConfig() {
       {/* Stats bar */}
       {stats && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" role="group" aria-label="Notification statistics">
-          <div className="bg-gray-800 rounded-lg p-4" role="group" aria-label="Messages Sent">
+          <Card role="group" aria-label="Messages Sent">
             <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Messages Sent</div>
             <div className="text-2xl font-semibold tabular-nums">{stats.sent}</div>
-          </div>
-          <div className="bg-gray-800 rounded-lg p-4" role="group" aria-label="Errors">
+          </Card>
+          <Card role="group" aria-label="Errors">
             <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Errors</div>
             <div className={`text-2xl font-semibold tabular-nums ${stats.errors > 0 ? 'text-red-400' : ''}`}>{stats.errors}</div>
-          </div>
-          <div className="bg-gray-800 rounded-lg p-4" role="group" aria-label="Queue Depth">
+          </Card>
+          <Card role="group" aria-label="Queue Depth">
             <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Queue Depth</div>
             <div className="text-2xl font-semibold tabular-nums">{stats.queueDepth}</div>
-          </div>
-          <div className="bg-gray-800 rounded-lg p-4" role="group" aria-label="Last Sent">
+          </Card>
+          <Card role="group" aria-label="Last Sent">
             <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Last Sent</div>
             <div className="text-sm font-medium mt-1">
               {stats.lastSentAt ? formatDateTime(stats.lastSentAt, 'local') : 'Never'}
             </div>
-          </div>
+          </Card>
         </div>
       )}
 
@@ -239,7 +229,7 @@ function NotificationsConfig() {
         {/* Left column: Connection setup + Timing */}
         <div className="space-y-6">
           {/* Telegram Setup */}
-          <div className="bg-gray-800 rounded-lg p-6">
+          <Card padding="p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">Connection</h2>
               <label htmlFor="enable-notifications" className="relative inline-flex items-center cursor-pointer">
@@ -283,10 +273,10 @@ function NotificationsConfig() {
                 placeholder="Your Telegram chat ID"
               />
             </div>
-          </div>
+          </Card>
 
           {/* Timing */}
-          <div className="bg-gray-800 rounded-lg p-6">
+          <Card padding="p-6">
             <h2 className="text-lg font-semibold mb-4">Timing</h2>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
@@ -352,11 +342,11 @@ function NotificationsConfig() {
                 )}
               </div>
             </div>
-          </div>
+          </Card>
         </div>
 
         {/* Right column: Event Filters */}
-        <div className="bg-gray-800 rounded-lg p-6">
+        <Card padding="p-6">
           <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
           <div className="space-y-5">
             {Object.entries(EVENT_GROUPS).map(([group, events]) => (
@@ -381,7 +371,7 @@ function NotificationsConfig() {
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       </fieldset>
     </div>
   )

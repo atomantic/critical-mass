@@ -1,3 +1,5 @@
+import RetryBanner from './ui/RetryBanner'
+import Card from './ui/Card'
 import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { getIntervalMs } from '../utils/intervals.mjs'
@@ -249,12 +251,9 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
           notice={buyRecoveryNotice}
         />
         {/* Live Price Banner + Controls */}
-        <div className="bg-gray-800 rounded-lg p-4">
+        <Card>
           {liveError && (
-            <div role="alert" className="mb-3 flex items-center justify-between gap-2 text-sm text-red-400">
-              <span>{liveError}</span>
-              <Button type="button" onClick={fetchLive} variant="secondary" size="xs">Retry</Button>
-            </div>
+            <RetryBanner variant="inline" className="mb-3 justify-between" message={liveError} onRetry={fetchLive} size="xs" />
           )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -287,7 +286,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
               </div>
             </div>
           </div>
-        </div>
+        </Card>
 
         <DcaHoldingsSummary
           state={state}
@@ -301,7 +300,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
         {/* Allocation Progress + Config Row */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Allocation Progress */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <div className="flex flex-wrap justify-between mb-2 text-sm gap-x-2">
               <span className="text-gray-400">Allocation Progress</span>
               <span className="text-white truncate">
@@ -329,10 +328,10 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                 </div>
               )
             })()}
-          </div>
+          </Card>
 
           {/* Config Summary */}
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <h3 className="text-xs text-gray-400 mb-2">Configuration</h3>
             <div className="grid grid-cols-2 gap-x-3 sm:gap-x-4 gap-y-1 text-xs">
               <div className="truncate"><span className="text-gray-400">Product:</span> <span className="text-white">{config.productId}</span></div>
@@ -344,7 +343,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
               <div className="truncate"><span className="text-gray-400">Max Price:</span> <span className="text-white">{formatPrice(config.maxBuyPrice)}</span></div>
               <div className="truncate"><span className="text-gray-400">Consolidate:</span> <span className="text-white">{config.consolidateAfterOrders || 'Off'}</span></div>
             </div>
-          </div>
+          </Card>
         </div>
 
         {/* Failed Sell Placements — bought asset with no tracked sell (issue #1035) */}
@@ -358,7 +357,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
 
         {/* Pending Orders */}
         {(state.orders || []).filter(o => o.status === 'pending').length > 0 && (
-          <div className="bg-gray-800 rounded-lg p-4">
+          <Card>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
               <h3 className="text-sm font-semibold">Pending Sell Orders ({stats.pendingOrders})</h3>
               <div className="flex flex-wrap gap-2">
@@ -379,10 +378,14 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                   </Button>
                 )}
                 {regimeStatusError && (
-                  <span role="alert" className="flex items-center gap-2 text-xs text-yellow-400">
-                    Regime status unavailable
-                    <Button type="button" onClick={() => setRegimeStatusNonce(n => n + 1)} variant="secondary" size="xs">Retry</Button>
-                  </span>
+                  <RetryBanner
+                    variant="inline"
+                    className="text-xs"
+                    tone="warning"
+                    message="Regime status unavailable"
+                    onRetry={() => setRegimeStatusNonce(n => n + 1)}
+                    size="xs"
+                  />
                 )}
                 {!regimeRunning && (
                   <Button
@@ -418,7 +421,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                 </tbody>
               </table>
             </div>
-          </div>
+          </Card>
         )}
       </div>
 

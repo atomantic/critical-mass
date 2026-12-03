@@ -1,3 +1,4 @@
+import LoadingState from './components/ui/LoadingState'
 import { Component, useState, useEffect, useLayoutEffect, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
@@ -6,7 +7,6 @@ import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
-import Button from './components/ui/Button'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
@@ -60,21 +60,25 @@ class RouteErrorBoundary extends Component {
 
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
-        {this.props.hasPageHeader
-          ? <p className="text-gray-300">This page could not be loaded.</p>
-          : <PageHeader title="This page could not be loaded." />}
-        <Button className="font-medium" onClick={() => window.location.reload()}>
-          Reload page
-        </Button>
+        {!this.props.hasPageHeader && <PageHeader title="This page could not be loaded." />}
+        <RetryBanner
+          variant="page"
+          role="none"
+          message={this.props.hasPageHeader ? 'This page could not be loaded.' : undefined}
+          onRetry={() => window.location.reload()}
+          retryLabel="Reload page"
+          size="md"
+        />
       </div>
     )
   }
 }
 
 function RouteLoadingFallback({ hasPageHeader = false }) {
+  if (hasPageHeader) return <LoadingState className="flex items-center justify-center h-64" />
   return (
     <div className="flex items-center justify-center h-64" role="status" aria-live="polite">
-      {hasPageHeader ? <div className="text-gray-400">Loading...</div> : <PageHeader title="Loading..." />}
+      <PageHeader title="Loading..." />
     </div>
   )
 }
@@ -258,16 +262,16 @@ function AppContent() {
           {awaitingFundList || (summaryWanted && loading && !summary && !isActiveTab('/config')) ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
-            <div role="alert" className="text-sm text-gray-300 space-y-3">
-              {!fundTitle && <PageHeader title="Fund unavailable" />}
-              <p>
-                No configured fund matches <span className="font-mono text-yellow-400">{urlExchange}/{urlPair}</span>.
-              </p>
-              <div className="flex items-center gap-3">
-                <Button variant="secondary" size="sm" onClick={retryExchanges}>Reload fund list</Button>
-                <Link to="/" className="text-blue-400 hover:text-blue-300 underline">Back to Overview</Link>
-              </div>
-            </div>
+            <>
+              {!fundTitle && <PageHeader title="Fund unavailable" className="mb-4" />}
+              <RetryBanner
+                variant="inline"
+                message={<>No configured fund matches <span className="font-mono text-yellow-400">{urlExchange}/{urlPair}</span>.</>}
+                onRetry={retryExchanges}
+                retryLabel="Reload fund list"
+                actions={<Link to="/" className="text-blue-400 hover:text-blue-300 underline">Back to Overview</Link>}
+              />
+            </>
           ) : isFundRoute && fundsUnavailable ? (
             !fundTitle && <PageHeader title="Fund unavailable" />
           ) : (
