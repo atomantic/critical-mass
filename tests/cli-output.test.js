@@ -8,7 +8,7 @@ const { getBaseCurrency, getQuoteCurrency } = require('../src/config-utils');
 // migrations, credentials, network or data writes can escape this sandbox.
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const runCli = async (command, productId, cycleStatus = 'dry_run_success',
-  { simpleDcaEnabled = true, gatewaySafe = true, claimable = true } = {}) => {
+  { simpleDcaEnabled = true, gatewaySafe = true, claimable = true, layoutCurrent = true, repairLayout = false } = {}) => {
   const output = [];
   const errors = [];
   const calls = [];
@@ -17,9 +17,14 @@ const runCli = async (command, productId, cycleStatus = 'dry_run_success',
     intervalType: 'daily', sellMarkupPercent: 2, holdbackPercent: 10, maxBuyPrice: 3000 };
   const modules = {
     './src/runtime-env': { loadRuntimeEnv: () => {} },
-    './src/layout-preflight': { guardCurrentLayout: () => true },
+    './src/layout-preflight': { guardCurrentLayout: () => {
+      calls.push(['layout-preflight']);
+      if (!layoutCurrent) exitCode = 1;
+      return layoutCurrent;
+    } },
     './src/restore-apply': { guardIncompleteRestore: ({ processLabel }) => {
       calls.push(['restore-recovery', processLabel]);
+      if (repairLayout) layoutCurrent = true;
       return { pending: false, recovered: false, blocked: false };
     } },
     './src/engine-liveness': {
@@ -77,8 +82,8 @@ const invokeCli = async (command, productId, cycleStatus) => {
   assert.deepEqual(errors, []);
   assert.equal(exitCode, 0);
   assert.deepEqual(calls, command === 'debug'
-    ? []
-    : [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], [command, 'coinbase'], ['gateway-release']]);
+    ? [['layout-preflight']]
+    : [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['layout-preflight'], [command, 'coinbase'], ['gateway-release']]);
   return output;
 };
 
@@ -124,14 +129,14 @@ for (const command of ['run', 'status']) {
 test('run honors the gateway Simple DCA gate instead of buying against a regime fund', async () => {
   const { output, exitCode, calls } = await runCli('run', 'BTC-USDC', 'success', { simpleDcaEnabled: false });
   assert.equal(exitCode, 1);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['layout-preflight'], ['gateway-release']]);
   assert.ok(output.includes('Simple DCA is disabled'));
 });
 
 test('status still reconciles with Simple DCA disabled once the gateway is stopped', async () => {
   const { exitCode, calls } = await runCli('status', 'BTC-USDC', 'success', { simpleDcaEnabled: false });
   assert.equal(exitCode, 0);
-  assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['status', 'coinbase'], ['gateway-release']]);
+  assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['layout-preflight'], ['status', 'coinbase'], ['gateway-release']]);
 });
 
 // A probe is point-in-time; the held claim is what keeps a gateway from
@@ -141,4 +146,16 @@ test('run refuses when the gateway addresses cannot be claimed', async () => {
   assert.equal(exitCode, 1);
   assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim']]);
   assert.ok(output.includes('Refusing to run: the gateway (or another CLI write) holds'));
+});
+
+test('status checks layout after interrupted restore recovery, before fund state loads', async () => {
+  const { exitCode, calls } = await runCli('status', 'BTC-USDC', 'success', { layoutCurrent: false, repairLayout: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['layout-preflight'], ['status', 'coinbase'], ['gateway-release']]);
+});
+
+test('status releases the claim without loading fund state if the live layout remains legacy', async () => {
+  const { exitCode, calls } = await runCli('status', 'BTC-USDC', 'success', { layoutCurrent: false });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(calls, [['gateway-probe'], ['gateway-claim'], ['restore-recovery', 'CLI'], ['layout-preflight'], ['gateway-release']]);
 });
