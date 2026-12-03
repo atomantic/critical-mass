@@ -24,6 +24,8 @@ const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 // synthetic errors, so a regression in the adapter's error shape breaks the
 // test the same way it would break production.
 
+const noSleep = { sleep: async () => {} };
+
 let keysPath;
 let originalFetch;
 
@@ -55,7 +57,7 @@ const cryptocomResponse = (ok, status, body) => ({
 describe('isOrderNotFoundError — Gemini adapter', () => {
   it('is true for a 400 with reason OrderNotFound', async () => {
     global.fetch = async () => geminiErrorResponse(400, { reason: 'OrderNotFound' });
-    const adapter = createGeminiAdapter(keysPath);
+    const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), true);
@@ -65,7 +67,7 @@ describe('isOrderNotFoundError — Gemini adapter', () => {
 
   it('is true for a plain 404', async () => {
     global.fetch = async () => geminiErrorResponse(404, {});
-    const adapter = createGeminiAdapter(keysPath);
+    const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), true);
@@ -77,7 +79,7 @@ describe('isOrderNotFoundError — Gemini adapter', () => {
 describe('isOrderNotFoundError — Crypto.com adapter', () => {
   it('is true for an HTTP-200 body carrying code 40401 (NOT_FOUND)', async () => {
     global.fetch = async () => cryptocomResponse(true, 200, { code: 40401, message: 'NOT_FOUND' });
-    const adapter = createCryptocomAdapter(keysPath);
+    const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), true);
@@ -87,7 +89,7 @@ describe('isOrderNotFoundError — Crypto.com adapter', () => {
 
   it('is true for an HTTP-400 body carrying code 316 (NO_ORDER)', async () => {
     global.fetch = async () => cryptocomResponse(false, 400, { code: 316, message: 'NO_ORDER' });
-    const adapter = createCryptocomAdapter(keysPath);
+    const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), true);
@@ -97,7 +99,7 @@ describe('isOrderNotFoundError — Crypto.com adapter', () => {
 
   it('returns false for a 500 (must not orphan live orders on a transient failure)', async () => {
     global.fetch = async () => cryptocomResponse(false, 500, { code: 10001, message: 'INTERNAL_ERROR' });
-    const adapter = createCryptocomAdapter(keysPath);
+    const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), false);
@@ -107,7 +109,7 @@ describe('isOrderNotFoundError — Crypto.com adapter', () => {
 
   it('returns false for a 429 rate limit', async () => {
     global.fetch = async () => cryptocomResponse(false, 429, { code: 42901, message: 'TOO_MANY_REQUESTS' });
-    const adapter = createCryptocomAdapter(keysPath);
+    const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), false);
@@ -117,7 +119,7 @@ describe('isOrderNotFoundError — Crypto.com adapter', () => {
 
   it('returns false for a network error', async () => {
     global.fetch = async () => { throw new Error('fetch failed'); };
-    const adapter = createCryptocomAdapter(keysPath);
+    const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
       assert.equal(isOrderNotFoundError(err), false);
