@@ -20,7 +20,7 @@ const HEALTHY = {
 };
 const SLIPPED = { ...HEALTHY, BTCCAD: { bids: [[67_100, 0.5]], asks: [[67_200, 0.5], [134_500, 5]] } };
 
-const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null } = {}) => {
+const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null, beforeFetchBook = null } = {}) => {
   let books = HEALTHY;
   let fail = false;
   const source = {
@@ -30,6 +30,7 @@ const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePu
     parity: [],
     listMarkets: async () => markets,
     fetchBook: async (symbol) => {
+      await beforeFetchBook?.();
       if (fail) throw new Error('down');
       return books[symbol];
     },
@@ -140,6 +141,30 @@ describe('arbitrage service episodes', () => {
     assert.ok(closed.closedAt);
     assert.ok(closed.peak.profitUsd >= closed.current.profitUsd);
     assert.ok(capture.events.some((e) => e.type === 'arbitrage_closed'));
+  });
+
+  it('runs one queued follow-up after an in-flight poll', async () => {
+    const bookStarted = Promise.withResolvers();
+    const releaseBook = Promise.withResolvers();
+    let bookReads = 0;
+    const { service } = makeService({
+      beforeFetchBook: async () => {
+        if (++bookReads !== 1) return;
+        bookStarted.resolve();
+        await releaseBook.promise;
+      },
+    });
+    const first = service.forcePoll();
+    await bookStarted.promise;
+    const followUp = service.forcePoll();
+    try {
+      assert.equal(service.forcePoll(), followUp, 'overlapping requests share the queued poll');
+      assert.equal(bookReads, 1, 'the queue waits for the active poll');
+    } finally {
+      releaseBook.resolve();
+      await Promise.all([first, followUp]);
+    }
+    assert.equal(service.getStatus().pollCount, 2);
   });
 
   it('does not close an episode while its venue is unreachable', async () => {
@@ -279,7 +304,10 @@ describe('arbitrage service episodes', () => {
     try {
       await Promise.race([oldRequestStarted.promise, oldPoll.then(() => assert.fail('a quote removal must refresh markets'))]);
       await update({ quoteCurrencies: ['USD', 'GUSD'] });
-      await service.forcePoll();
+      const replacement = service.forcePoll();
+      assert.equal(symbolRequests, 3, 'the replacement waits for the old poll');
+      releaseOldRequest.resolve();
+      await replacement;
       assert.deepEqual(pairs(), ['BTC/GUSD', 'BTC/USD']);
     } finally {
       releaseOldRequest.resolve();

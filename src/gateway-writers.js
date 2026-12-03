@@ -2,12 +2,13 @@
 
 /** @typedef {{stop: () => unknown, start: () => unknown}} Lifecycle */
 /** @typedef {Lifecycle & {getStatus: () => {running: boolean}, reloadState: () => void}} StatefulService */
+/** @typedef {StatefulService & {stop: (options?: {preserveAlerts: boolean}) => unknown}} AlertMonitor */
 /** @typedef {Lifecycle & {isRunning: () => boolean, reload: () => void}} PaperBook */
 /**
  * @typedef {object} GatewayServices
  * @property {StatefulService} [updownService]
- * @property {StatefulService} [sentinelService]
- * @property {StatefulService & {stop: (options?: {preserveAlerts: boolean}) => unknown}} [arbitrageService]
+ * @property {AlertMonitor} [sentinelService]
+ * @property {AlertMonitor} [arbitrageService]
  * @property {PaperBook} [upDipPaper]
  * @property {PaperBook} [upDipShadow]
  * @property {{pauseHistory: () => unknown, resumeHistory: () => unknown, pauseSeconds: () => unknown, resumeSeconds: () => unknown}} [btcFeedService]
@@ -42,6 +43,15 @@ const createGatewayWriters = (services, { reloadOnResume }) => {
     };
   };
 
+  /** @param {string} name @param {AlertMonitor} monitor */
+  const monitorWriter = (name, monitor) => statefulWriter(name, {
+    stop: () => monitor.stop({ preserveAlerts: true }),
+    isRunning: () => monitor.getStatus().running,
+    reload: () => monitor.reloadState(),
+    start: () => monitor.start(),
+    configGated: true,
+  });
+
   /** @param {string} name @param {PaperBook} book */
   const paperWriter = (name, book) => statefulWriter(name, {
     stop: () => book.stop(),
@@ -58,20 +68,8 @@ const createGatewayWriters = (services, { reloadOnResume }) => {
       reload: (wasRunning) => { if (!wasRunning) updownService.reloadState(); },
       start: () => updownService.start(),
     }),
-    sentinelService && statefulWriter('Sentinel', {
-      stop: () => sentinelService.stop(),
-      isRunning: () => sentinelService.getStatus().running,
-      reload: () => sentinelService.reloadState(),
-      start: () => sentinelService.start(),
-      configGated: true,
-    }),
-    arbitrageService && statefulWriter('Arbitrage', {
-      stop: () => arbitrageService.stop({ preserveAlerts: true }),
-      isRunning: () => arbitrageService.getStatus().running,
-      reload: () => arbitrageService.reloadState(),
-      start: () => arbitrageService.start(),
-      configGated: true,
-    }),
+    sentinelService && monitorWriter('Sentinel', sentinelService),
+    arbitrageService && monitorWriter('Arbitrage', arbitrageService),
     upDipPaper && paperWriter('UpDown paper book', upDipPaper),
     upDipShadow && paperWriter('UpDown shadow book', upDipShadow),
     // Append-only files hold new lines while the directory is replaced.
