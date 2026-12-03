@@ -77,7 +77,8 @@ describe('support module structured logging', () => {
       // form — these modules must route through createContextLogger instead.
       assert.doesNotMatch(source, /\blog\('(?:INFO|WARN|ERROR)'/, relativePath);
       assert.doesNotMatch(source, /\blogger\.log\('(?:INFO|WARN|ERROR)'/, relativePath);
-      assert.match(source, /createContextLogger\(/, relativePath);
+      // Provider routes delegate errors to shared middleware and no longer log runs.
+      if (relativePath !== '../src/routes/ai-routes.js') assert.match(source, /createContextLogger\(/, relativePath);
     }
   });
 

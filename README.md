@@ -84,7 +84,7 @@ Development uses the Node major pinned in `.nvmrc` (`26`). Run `nvm use` (or `fn
 
 ### Operator authentication
 
-The gateway starts in a fail-closed bootstrap state until the first operator password is enrolled. With no password or bootstrap credential, it binds loopback-only and generates a one-time owner-only secret at `data/operator-bootstrap-secret`. Enter that secret when creating a password in the local admin UI. The file is deleted on enrollment. Then restart the gateway to enable its default Tailscale listener. To bootstrap over Tailscale or another non-loopback listener, set a one-time `OPERATOR_BOOTSTRAP_SECRET` of at least 32 bytes (for example, `openssl rand -hex 32`) and enter it in the setup screen. The secret is accepted only for enrollment and is never returned by the API or written to logs.
+The gateway starts in a fail-closed bootstrap state until the first operator password is enrolled. With no password or bootstrap credential, it binds loopback-only and generates a one-time owner-only secret at `data/operator-bootstrap-secret`. Enter that secret when creating a password in the local admin UI. The file is deleted on enrollment. With `HOST` unset, the gateway enables its default Tailscale listener after enrollment without a restart. To bootstrap over Tailscale or another non-loopback listener, set a one-time `OPERATOR_BOOTSTRAP_SECRET` of at least 32 bytes (for example, `openssl rand -hex 32`) and enter it in the setup screen. The secret is accepted only for enrollment and is never returned by the API or written to logs.
 
 The password is stored as a scrypt hash in `data/operator-auth.json`. After sign-in, a signed HttpOnly, SameSite=Strict browser session is renewed on each visit and remains valid for 30 days. HTTPS sessions are also Secure. Changing the password invalidates existing sessions and disconnects realtime clients.
 
@@ -102,7 +102,7 @@ Sign-in attempts are throttled per peer (5 failures per minute); successful sign
 
 Docker Compose and Umbrel must bind the container interface for their local proxy. On a fresh container start, the entrypoint therefore generates the one-time credential at `data/operator-bootstrap-secret` with owner-only permissions; read that file from the mounted app data directory and enter it in the setup screen. Successful enrollment deletes the file. You can instead supply a fresh `OPERATOR_BOOTSTRAP_SECRET` explicitly.
 
-Save an OpenAI-compatible HTTP or HTTPS endpoint in AI Providers to test and run it. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers.
+Save an OpenAI-compatible HTTP or HTTPS endpoint in AI Providers to test its connection and refresh its model list. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers.
 
 Sentinel RSS feeds use public destinations by default. To add a trusted LAN or Tailscale feed, select **Private LAN or Tailscale feed** and enter its numeric IP address (an RFC 1918 IPv4 or Tailscale address; the API/config field is `allowPrivate: true` on that feed). Private feeds may redirect only within that same origin (scheme, IP, and port).
 
@@ -210,6 +210,14 @@ enable scheduled DCA trades or the DCA trade API/CLI. Keep the global switch
 false for a regime-only installation. Review every enabled DCA fund's budget
 and `dryRun` setting before enabling it; the switch applies across exchanges.
 Restart the gateway after editing the base configuration.
+
+**Simple DCA is deprecated.** Scheduled DCA, Backtest, Optimizer and the legacy
+CLI continue to work during this release. Before upgrading past it, check the
+gateway startup log for legacy funds and locally tracked orders. Verify actual
+open orders in each exchange, resolve any pending DCA buy, and review the
+**Convert DCA** action before moving a fund to Regime. The startup inventory
+does not query the exchange or change fund state; it does not replace checking
+the exchange. The converter remains available.
 
 ### Configuration Options
 

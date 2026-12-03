@@ -26,6 +26,7 @@ const {
   getTimeUntilNext,
 } = require('./src/interval-utils');
 const { createDcaScheduler } = require('./src/dca-scheduler');
+const { reportDcaDeprecation } = require('./src/dca-deprecation');
 const { createNotifier } = require('./src/notifier');
 const { createBackupScheduler, createBackupKinds } = require('./src/backup-scheduler');
 const { DATA_DIR } = require('./src/paths');
@@ -92,7 +93,10 @@ const operatorAuth = createOperatorAuth({
       localBootstrapSecretFile: path.join(DATA_DIR, 'operator-bootstrap-secret'),
     }),
   // Every attached listener shares the bus and its disconnect cleanup.
-  onPasswordChanged: () => io.disconnectSockets(),
+  onPasswordChanged: () => {
+    io.disconnectSockets();
+    scanLateTailscale();
+  },
   onSessionsRevoked: () => io.disconnectSockets(),
 });
 const ALLOW_REMOTE_LISTEN = operatorAuth.hasPassword() || operatorAuth.hasRemoteBootstrap();
@@ -252,7 +256,7 @@ const rescheduleBackupTimer = () => backupScheduler.reschedule();
 const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
 features.register(routes, io);
-require('./src/routes/ai-routes')(routes, { ...sharedDeps, providers });
+require('./src/routes/ai-routes')(routes, { providers });
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
   getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),
@@ -373,11 +377,14 @@ const detachExtraServer = (s) => {
   if (i !== -1) extraServers.splice(i, 1);
 };
 
-// Default (HOST unset) mode only: a Tailscale address that comes up after the
-// gateway (tailscaled starts slower than PM2 after a reboot) is bound without
-// a restart. Explicit HOST values and loopback-only bootstrap never gain listeners.
+const scanLateTailscale = () => {
+  tailscaleWatcher?.scan().catch((error) => log('WARN', `Tailscale scan failed: ${error.message}`));
+};
+
+// With HOST unset, discover Tailscale interfaces after enrollment or late
+// interface startup. Keep the scanner gated on live credentials, not boot state.
 const watchLateTailscale = () => {
-  if (process.env.HOST?.trim() || !ALLOW_REMOTE_LISTEN) return;
+  if (process.env.HOST?.trim()) return;
   tailscaleWatcher = watchTailscaleListeners({
     bound: LISTEN_HOSTS,
     port: PORT,
@@ -387,6 +394,8 @@ const watchLateTailscale = () => {
     isStopping: () => gatewayShutdown.isStopping() || (!operatorAuth.hasPassword() && !operatorAuth.hasRemoteBootstrap()),
     log,
   });
+  // Enrollment can arrive during the initial loopback binds, before the watcher exists.
+  if (!ALLOW_REMOTE_LISTEN && operatorAuth.hasPassword()) scanLateTailscale();
 };
 
 const startGatewayServices = () => {
@@ -425,6 +434,7 @@ const startGatewayServices = () => {
   // Start backup scheduler
   rescheduleBackupTimer();
 
+  reportDcaDeprecation();
   dcaScheduler.start();
 };
 
