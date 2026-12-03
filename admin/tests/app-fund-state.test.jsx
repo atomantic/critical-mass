@@ -432,7 +432,7 @@ const overviewFundLink = (name) => screen.getByRole('link', { name: new RegExp(`
 const overviewFundCard = (name) => within(overviewFundLink(name).closest('.bg-gray-800'))
 const overviewReads = () => fetch.mock.calls.filter(([url]) => url === '/api/exchanges' || url.includes('/regime/status'))
 
-it.each(['omitted', 'explicit'])('keeps Overview reads in flight on badge pushes with engineDown %s from the list', async (listShape) => {
+it.each(['omitted', 'explicit'])('supersedes only the affected Overview read when engineDown is %s in the list', async (listShape) => {
   window.history.replaceState({}, '', '/')
   const coinbase = deferred()
   const gemini = deferred()
@@ -455,7 +455,7 @@ it.each(['omitted', 'explicit'])('keeps Overview reads in flight on badge pushes
   await push('draining', false)
   await push('draining', true)
   expect(overviewReads()).toHaveLength(3)
-  expect(initialReads.every(([, { signal }]) => !signal.aborted)).toBe(true)
+  expect(initialReads.map(([, { signal }]) => signal.aborted)).toEqual([true, false])
   expect(overviewFundCard('coinbase').getByText('Unreachable')).toBeTruthy()
 
   await act(async () => {

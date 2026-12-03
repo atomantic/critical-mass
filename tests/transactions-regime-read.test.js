@@ -3,65 +3,115 @@ const assert = require('node:assert/strict');
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const options = (pair, page = 0, revision) => ({ exchange: 'coinbase', pairQuery: `?pair=${pair}`, query: new URLSearchParams({ paged: 'true', page: String(page), pair, ...(revision ? { revision } : {}) }) });
+
 const harness = async () => {
   const { createTransactionsReader } = await import('../admin/src/utils/transactionsRead.mjs');
   const calls = [];
-  const reader = createTransactionsReader((url, { signal }) => { const call = { url, signal, ...deferred() }; calls.push(call); return call.promise; });
-  return { reader, calls };
+  const reader = createTransactionsReader((url, { signal }) => {
+    const call = { url, signal, ...deferred() };
+    calls.push(call);
+    return call.promise;
+  });
+
+  function readPage(pair, page = 0, revision) {
+    const exchange = 'coinbase';
+    const pairQuery = `?pair=${pair}`;
+    const query = new URLSearchParams({ paged: 'true', page: String(page), pair, ...(revision ? { revision } : {}) });
+    const offset = calls.length;
+    const completion = reader.read({ exchange, pairQuery, query });
+    const requested = calls.slice(offset);
+    const fillsUrl = `/api/${exchange}/regime/fills?${query}`;
+    const ordersUrl = `/api/${exchange}/regime/open-orders${pairQuery}`;
+    assert.deepEqual(requested.map(call => call.url).sort(), [fillsUrl, ordersUrl]);
+    return {
+      completion,
+      fills: requested.find(call => call.url === fillsUrl),
+      orders: requested.find(call => call.url === ordersUrl),
+    };
+  }
+
+  return { reader, calls, readPage };
 };
 
 describe('Transactions page read ownership', () => {
   it('rejects a delayed old-fund snapshot after the new fund finishes', async () => {
-    const { reader, calls } = await harness();
-    const old = reader.read(options('BTC-USD'));
-    const fresh = reader.read(options('ETH-USD'));
-    assert.equal(calls[0].signal.aborted, true);
-    calls.slice(3).forEach(call => call.resolve(response({ fund: 'ETH-USD' })));
-    const current = await fresh;
+    const { readPage } = await harness();
+    const old = readPage('BTC-USD');
+    const fresh = readPage('ETH-USD');
+    assert.equal(old.fills.signal.aborted, true);
+    assert.equal(old.orders.signal.aborted, true);
+
+    fresh.fills.resolve(response({ fund: 'ETH-USD' }));
+    fresh.orders.resolve(response({ orders: [] }));
+    const current = await fresh.completion;
     assert.equal(current.owned, true);
-    calls.slice(0, 3).forEach(call => call.resolve(response({ fund: 'BTC-USD' })));
-    assert.equal((await old).owned, false);
+    assert.equal(current.data.fillsData.fund, 'ETH-USD');
+
+    old.fills.resolve(response({ fund: 'BTC-USD' }));
+    old.orders.resolve(response({ orders: [] }));
+    assert.equal((await old.completion).owned, false);
   });
+
   it('fences page changes while an old body is decoding', async () => {
-    const { reader, calls } = await harness();
-    const old = reader.read(options('BTC-USD', 0));
+    const { readPage } = await harness();
+    const old = readPage('BTC-USD', 0);
     const body = deferred();
-    calls[0].resolve({ ok: true, status: 200, json: () => body.promise });
-    calls[1].resolve(response({})); calls[2].resolve(response({}));
+    let decoding = false;
+    old.fills.resolve({
+      ok: true, status: 200,
+      json: () => {
+        decoding = true;
+        return body.promise;
+      },
+    });
+    old.orders.resolve(response({ orders: [] }));
     await flush();
-    const fresh = reader.read(options('BTC-USD', 1));
-    calls.slice(3).forEach(call => call.resolve(response({ page: 1 })));
-    assert.equal((await fresh).owned, true);
+    assert.equal(decoding, true);
+
+    const fresh = readPage('BTC-USD', 1);
+    fresh.fills.resolve(response({ page: 1 }));
+    fresh.orders.resolve(response({ orders: [] }));
+    const current = await fresh.completion;
+    assert.equal(current.owned, true);
+    assert.equal(current.data.fillsData.page, 1);
     body.resolve({ page: 0 });
-    assert.equal((await old).owned, false);
+    assert.equal((await old.completion).owned, false);
   });
+
   it('reloads stale revision at page zero without issuing any unpaged request', async () => {
-    const { reader, calls } = await harness();
-    const read = reader.read(options('BTC-USD', 25, 'old'));
-    calls[0].resolve(response({ code: 'STALE_FILL_REVISION' }, 409));
-    calls[1].resolve(response({ status: {} })); calls[2].resolve(response({ orders: [] }));
+    const { readPage, calls } = await harness();
+    const initial = readPage('BTC-USD', 25, 'old');
+    initial.fills.resolve(response({ code: 'STALE_FILL_REVISION' }, 409));
+    initial.orders.resolve(response({ orders: [] }));
     await flush();
-    assert.equal(calls.length, 4);
-    const query = new URL(calls[3].url, 'http://localhost').searchParams;
-    assert.equal(query.get('page'), '0');
-    assert.equal(query.get('paged'), 'true');
-    assert.equal(query.get('revision'), null);
-    calls[3].resolve(response({ revision: 'new', fills: [], pageInfo: { page: 0 } }));
-    const result = await read;
+
+    assert.equal(calls.length, 3);
+    const retry = calls.at(-1);
+    const url = new URL(retry.url, 'http://localhost');
+    assert.equal(url.pathname, '/api/coinbase/regime/fills');
+    assert.equal(url.searchParams.get('page'), '0');
+    assert.equal(url.searchParams.get('paged'), 'true');
+    assert.equal(url.searchParams.get('pair'), 'BTC-USD');
+    assert.equal(url.searchParams.get('revision'), null);
+    retry.resolve(response({ revision: 'new', fills: [], pageInfo: { page: 0 } }));
+    const result = await initial.completion;
     assert.equal(result.owned, true);
     assert.equal(result.data.fillsData.revision, 'new');
     assert.ok(calls.filter(call => call.url.includes('/fills')).every(call => call.url.includes('paged=true')));
   });
+
   it('drops a revision reload after unmount/fund invalidation', async () => {
-    const { reader, calls } = await harness();
-    const read = reader.read(options('BTC-USD', 2, 'old'));
-    calls[0].resolve(response({}, 409));
-    calls[1].resolve(response({})); calls[2].resolve(response({}));
+    const { reader, calls, readPage } = await harness();
+    const initial = readPage('BTC-USD', 2, 'old');
+    initial.fills.resolve(response({}, 409));
+    initial.orders.resolve(response({ orders: [] }));
     await flush();
+
+    assert.equal(calls.length, 3);
+    const retry = calls.at(-1);
     reader.invalidate();
-    assert.equal(calls[3].signal.aborted, true);
-    calls[3].resolve(response({ fills: ['late'] }));
-    assert.equal((await read).owned, false);
+    assert.equal(retry.signal.aborted, true);
+    retry.resolve(response({ fills: ['late'] }));
+    assert.equal((await initial.completion).owned, false);
   });
 });

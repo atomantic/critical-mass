@@ -314,7 +314,7 @@ describe('RegimeDashboard failed reads', () => {
       fillsSuccess = await result.current.fetchFills()
     })
     expect(fillsSuccess).toBe(false)
-    expect(result.current.status).toEqual(snapshot)
+    expect(result.current.status).toMatchObject({ isRunning: false, engineDown: true, market: { ...snapshot.market, stale: true }, position: snapshot.position })
     expect(result.current.config).toEqual(config)
     expect(result.current.liveFills).toEqual(fills)
     expect(result.current.fillAggregates.detailFills).toEqual(fills)

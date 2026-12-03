@@ -1,11 +1,11 @@
-import { useState, useEffect, useEffectEvent, useLayoutEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useRealtimeConnection } from './useTradeEvents'
 import useRegimeStateEvents from './useRegimeStateEvents'
 import useRealtimeRefresh from './useRealtimeRefresh'
 import findFund from '../utils/findFund'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
-import { readRegimeStatus } from '../utils/readRegimeStatus'
+import { updateFundStatus, useFundStatus } from './useFundStatus'
 
 // Strategy-aware tab configuration
 const getTabsForStrategy = (strategy) => {
@@ -59,10 +59,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const [summarySnapshot, setSummarySnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [regimeRunning, setRegimeRunning] = useState(null)
-  const [regimeDryRun, setRegimeDryRun] = useState(null)
-  const [regimeLifecycle, setRegimeLifecycle] = useState(null)
-  const [statusError, setStatusError] = useState(null)
   const [stopping, setStopping] = useState(false)
   const [starting, setStarting] = useState(false)
   const [resetting, setResetting] = useState(false)
@@ -111,6 +107,16 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // the whole fill ledger, so a regime fund skips it everywhere else.
   const summaryWanted = fundReady && (currentStrategy !== 'regime' || isActiveTab('/config'))
   const pollRegime = fundReady && currentStrategy === 'regime'
+  const { status, error: fundStatusError, unreachable, reload: fetchRegimeStatus } = useFundStatus(
+    pollRegime ? currentExchange : null, currentPair,
+  )
+  const knownStatus = !unreachable && typeof status?.isRunning === 'boolean'
+  const regimeRunning = currentStrategy !== 'regime' ? false : (knownStatus ? status.isRunning : null)
+  const regimeDryRun = knownStatus ? Boolean(status.isDryRun) : null
+  const regimeLifecycle = knownStatus ? status.lifecycle?.lifecycle || 'active' : null
+  const statusError = fundStatusError || (status && !knownStatus && !unreachable)
+    ? 'Failed to fetch engine status'
+    : unreachable ? 'Engine unreachable' : null
 
   // Committed navigation and request generations. These refs are only advanced
   // in event handlers or layout effects: an abandoned concurrent render must
@@ -123,25 +129,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const actionFenceRef = useRef({ navigationGeneration: 0, actionGeneration: 0 })
   const pendingActionRef = useRef(null)
   const summaryRequestRef = useRef({ generation: 0, controller: null })
-  const statusRequestRef = useRef({ generation: 0, controller: null, routeSnapshot: null })
-  const pathname = location.pathname
-  const readInitialRegimeStatus = useCallback(async (url, options) => {
-    const snapshot = statusRequestRef.current.routeSnapshot
-    if (snapshot?.pathname === pathname && snapshot.url === url && Date.now() < snapshot.expiresAt) {
-      options?.signal?.throwIfAborted()
-      statusRequestRef.current.routeSnapshot = null
-      return snapshot.result
-    }
-    return readRegimeStatus(url, options)
-  }, [pathname])
-
-  const invalidateStatusRead = () => {
-    statusRequestRef.current.generation += 1
-    statusRequestRef.current.controller?.abort()
-    statusRequestRef.current.controller = null
-    statusRequestRef.current.routeSnapshot = null
-  }
-
   useLayoutEffect(() => {
     if (committedFundRef.current !== selectedFund) {
       committedFundRef.current = selectedFund
@@ -152,14 +139,9 @@ export default function useFundController({ location, navigate, addToast, isGlob
       summaryRequestRef.current.generation += 1
       summaryRequestRef.current.controller?.abort()
       summaryRequestRef.current.controller = null
-      invalidateStatusRead()
       setSummarySnapshot(null)
       setLoading(true)
       setError(null)
-      setRegimeRunning(null)
-      setRegimeDryRun(null)
-      setRegimeLifecycle(null)
-      setStatusError(null)
       setCloseFundDialogOpen(false)
       setReopenFundDialogOpen(false)
       setResetDryRunConfirm(false)
@@ -172,10 +154,8 @@ export default function useFundController({ location, navigate, addToast, isGlob
     }
 
     const summaryRequest = summaryRequestRef.current
-    const statusRequest = statusRequestRef.current
     return () => {
       summaryRequest.controller?.abort()
-      statusRequest.controller?.abort()
     }
   }, [selectedFund])
 
@@ -183,9 +163,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     if (pendingActionRef.current === action) return null
     pendingActionRef.current = action
 
-    // A control result is authoritative over any status read begun before it.
-    // This specifically prevents an old Start refresh from overwriting a Stop.
-    invalidateStatusRead()
     const token = {
       navigationGeneration: actionFenceRef.current.navigationGeneration,
       actionGeneration: ++actionFenceRef.current.actionGeneration,
@@ -310,59 +287,17 @@ export default function useFundController({ location, navigate, addToast, isGlob
     if (await fetchData()) fetchExchanges()
   }
 
-  const updateRegimeControls = ({ regimeRunning, dryRun, lifecycle, engineDown }) => {
-    setStatusError(engineDown ? 'Engine unreachable' : null)
-    setRegimeRunning(engineDown ? null : regimeRunning)
-    setRegimeDryRun(engineDown ? null : dryRun)
-    setRegimeLifecycle(engineDown ? null : lifecycle)
-  }
+  const updateRegimeControls = (patch) => updateFundStatus(currentExchange, currentPair, patch)
+  const patchSelectedFund = useEffectEvent(() => {
+    if (!knownStatus && !unreachable) return
+    patchFundState(currentExchange, currentPair, unreachable
+      ? { engineDown: true, regimeRunning: false }
+      : { engineDown: false, regimeRunning, dryRun: regimeDryRun, lifecycle: regimeLifecycle })
+  })
 
-  // Fetch regime status (for header controls and the selected fund's badge).
-  const fetchRegimeStatus = async (fresh = true) => {
-    if (currentStrategy !== 'regime') return
-    const reqFund = `${currentExchange}::${currentPair}`
-    const navigationGeneration = actionFenceRef.current.navigationGeneration
-    const controller = new AbortController()
-    statusRequestRef.current.controller?.abort()
-    const requestGeneration = ++statusRequestRef.current.generation
-    statusRequestRef.current.controller = controller
-    statusRequestRef.current.routeSnapshot = null
-    const isCurrent = () =>
-      committedFundRef.current === reqFund &&
-      actionFenceRef.current.navigationGeneration === navigationGeneration &&
-      statusRequestRef.current.generation === requestGeneration
-    try {
-      const url = `/api/${currentExchange}/regime/status${pairQuery()}`
-      const result = await readRegimeStatus(url, { signal: controller.signal, fresh })
-      if (!isCurrent()) return
-      const data = result.data
-      const engineDown = data?.engineDown === true || data?.status?.engineDown === true
-      if (!result.ok || (!engineDown && typeof data?.status?.isRunning !== 'boolean')) {
-        setRegimeRunning(null)
-        setRegimeDryRun(null)
-        setRegimeLifecycle(null)
-        setStatusError('Failed to fetch engine status')
-        return
-      }
-      // A lazy route may mount after the shell's transport has already settled.
-      // Its first read may reuse this stamped response for the same route visit.
-      if (!fresh) statusRequestRef.current.routeSnapshot = { url, pathname, result, expiresAt: Date.now() + 5000 }
-      const patch = engineDown
-        ? { engineDown, regimeRunning: false }
-        : {
-            engineDown,
-            regimeRunning: data.status.isRunning,
-            dryRun: Boolean(data.status.isDryRun),
-            lifecycle: data.status.lifecycle?.lifecycle || 'active',
-          }
-      patchFundState(currentExchange, currentPair, patch)
-      updateRegimeControls(patch)
-    } catch (err) {
-      if (err?.name !== 'AbortError') throw err
-    } finally {
-      if (statusRequestRef.current.controller === controller) statusRequestRef.current.controller = null
-    }
-  }
+  useEffect(() => {
+    patchSelectedFund()
+  }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle])
 
   // Start regime engine
   const handleStartRegime = async () => {
@@ -372,13 +307,9 @@ export default function useFundController({ location, navigate, addToast, isGlob
       const result = await apiPost(`/api/${currentExchange}/regime/start${pairQuery()}`, undefined, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        invalidateStatusRead()
         if (result.data?.autoClosed) {
           const patch = { regimeRunning: false, lifecycle: 'closed', engineDown: false }
-          patchFundState(currentExchange, currentPair, patch)
-          setStatusError(null)
-          setRegimeRunning(false)
-          setRegimeLifecycle('closed')
+          updateRegimeControls(patch)
           addToast({
             type: 'info',
             title: 'Fund closed automatically',
@@ -393,7 +324,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
           lifecycle: status?.lifecycle?.lifecycle ?? regimeLifecycle ?? urlFund?.lifecycle ?? 'active',
           engineDown: false,
         }
-        patchFundState(currentExchange, currentPair, patch)
         updateRegimeControls(patch)
         fetchRegimeStatus()
       } else {
@@ -415,10 +345,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       const result = await apiPost(`/api/${currentExchange}/regime/stop${pairQuery()}`, undefined, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        invalidateStatusRead()
-        patchFundState(currentExchange, currentPair, { regimeRunning: false, engineDown: false })
-        setStatusError(null)
-        setRegimeRunning(false)
+        updateRegimeControls({ regimeRunning: false })
       } else {
         addToast({ type: 'error', title: 'Failed to stop regime engine', message: describeMutationFailure(result) })
       }
@@ -444,8 +371,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       const result = await apiPost(`/api/${currentExchange}/regime/close${pairQuery()}`, { reason: closeFundReason || undefined }, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        invalidateStatusRead()
-        setRegimeLifecycle('draining')
+        updateRegimeControls({ lifecycle: 'draining' })
         setCloseFundDialogOpen(false)
         fetchRegimeStatus()
         fetchExchanges()
@@ -478,8 +404,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       const result = await apiPost(`/api/${currentExchange}/regime/reopen${pairQuery()}`, undefined, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        invalidateStatusRead()
-        setRegimeLifecycle('active')
+        updateRegimeControls({ lifecycle: 'active' })
         setReopenFundDialogOpen(false)
         fetchRegimeStatus()
         fetchExchanges()
@@ -511,7 +436,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       const result = await apiPost(`/api/${currentExchange}/regime/dry-run/reset${pairQuery()}`, undefined, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        invalidateStatusRead()
+        fetchRegimeStatus({ replace: true })
       } else {
         addToast({ type: 'error', title: 'Failed to reset dry-run state', message: describeMutationFailure(result) })
       }
@@ -544,28 +469,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     onRefresh: fetchData,
   })
 
-  // Fetch regime status when on regime strategy
-  useEffect(() => {
-    if (pollRegime) return
-    if (currentStrategy !== 'regime') {
-      setRegimeRunning(false)
-      return
-    }
-    // A regime fund whose status is not being read (a global page, or the fund
-    // list not naming it yet): its last status is no longer tracked, so a read
-    // still in flight must not land and the header must not trust it.
-    invalidateStatusRead()
-    setRegimeRunning(null)
-    setRegimeDryRun(null)
-    setRegimeLifecycle(null)
-    setStatusError(null)
-  }, [pollRegime, currentStrategy])
-  // One read per fund, then pushed `regime:state` events; reconciled on socket
-  // reconnect and tab visibility instead of a timer (#1878).
-  useEffect(() => {
-    if (pollRegime) fetchRegimeStatus(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pollRegime, currentExchange, currentPair, currentStrategy])
   useRegimeStateEvents({
     onState: (state) => {
       if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return
@@ -581,8 +484,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
       if (!pollRegime || committedFundRef.current !== selectedFund) return
       if (state.exchange.toLowerCase() !== currentExchange.toLowerCase()) return
       if (state.pair && state.pair.toUpperCase() !== currentPair.toUpperCase()) return
-      // The pushed state is newer than any read still in flight.
-      invalidateStatusRead()
       updateRegimeControls(patch)
     },
     onReconcile: () => {
@@ -603,7 +504,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     // Tabs
     tabs, isActiveTab, buildPath,
     // Reads
-    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, readInitialRegimeStatus, handleExchangeChange,
+    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
     // Lifecycle actions and their dialog state
     starting, stopping, resetting, closing, reopening,
     closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason,

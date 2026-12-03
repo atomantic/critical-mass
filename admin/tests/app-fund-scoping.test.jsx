@@ -29,21 +29,26 @@ vi.mock('../src/components/Overview', () => ({ default: () => <div>Overview page
 vi.mock('../src/components/NotificationsConfig', () => ({ default: () => <div>Notifications page</div> }))
 vi.mock('../src/components/BackupRestore', () => ({ default: () => <div>Backups page</div> }))
 vi.mock('../src/components/Systems', () => ({ default: () => <div>Systems page</div> }))
-vi.mock('../src/components/RegimeDashboard', () => ({
-  default: function RegimeDashboardFixture({ exchange, pair, readInitialStatus }) {
-    const [loaded, setLoaded] = React.useState(false)
-    return (
-      <div>
-        Regime dashboard
-        <button onClick={async () => {
-          const result = await readInitialStatus(`/api/${exchange}/regime/status?pair=${encodeURIComponent(pair)}`)
-          setLoaded(result.ok)
-        }}>Read initial route status</button>
-        {loaded && <span>Route status loaded</span>}
-      </div>
-    )
-  },
-}))
+vi.mock('../src/components/RegimeDashboard', async () => {
+  const { useFundStatus } = await import('../src/hooks/useFundStatus')
+  function ObserveLoadedStatus({ exchange, pair }) {
+    const { status } = useFundStatus(exchange, pair)
+    return status && <span>Route status loaded</span>
+  }
+
+  return {
+    default: function RegimeDashboardFixture({ exchange, pair }) {
+      const [showStatus, setShowStatus] = React.useState(false)
+      return (
+        <div>
+          Regime dashboard
+          <button onClick={() => setShowStatus(true)}>Read initial route status</button>
+          {showStatus && <ObserveLoadedStatus exchange={exchange} pair={pair} />}
+        </div>
+      )
+    },
+  }
+})
 vi.mock('../src/components/Dashboard', () => ({ default: ({ summary }) => <div>DCA dashboard {summary?.marker}</div> }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 

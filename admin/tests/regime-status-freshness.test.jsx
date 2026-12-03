@@ -4,10 +4,13 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
+import ChartsRegime from '../src/components/ChartsRegime'
+import CostBasisRegime from '../src/components/CostBasisRegime'
+import TransactionsRegime from '../src/components/TransactionsRegime'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
-import { mergeRegimeStatus, STATUS_STALE_MS, toUnreachableStatus, createFundStatusOwner, nextRegimeStatusSeq } from '../src/utils/regimeStatusSnapshot.mjs'
-import { useFundStatusFreshness } from '../src/hooks/useFundStatusFreshness'
+import { mergeRegimeStatus, toUnreachableStatus, createFundStatusOwner } from '../src/utils/regimeStatusSnapshot.mjs'
+import { STATUS_STALE_MS, useFundStatus } from '../src/hooks/useFundStatus'
 
 const handlers = new Map()
 const socket = {
@@ -318,54 +321,21 @@ describe('mutation/socket status ordering', () => {
 })
 
 describe('shared per-fund status owner and freshness hook (#1816)', () => {
-  it('keeps a single working watchdog after StrictMode replays its effects', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const fetchStatus = vi.fn(async () => { throw new Error('Engine unreachable') })
+  it('keeps one status read and watchdog after Strict Mode replays effects', async () => {
+    vi.useFakeTimers()
     const wrapper = ({ children }) => <React.StrictMode>{children}</React.StrictMode>
-    const { result, rerender } = renderHook(
-      ({ socketStatus, socketSeq }) => useFundStatusFreshness({
-        exchange: 'coinbase', pair: 'BTC-USDC', initialStatus: runningStatus(50000),
-        socketStatus, socketSeq, fetchStatus,
-      }),
-      { wrapper, initialProps: { socketStatus: null, socketSeq: undefined } },
-    )
-    expect(result.current.isRunning).toBe(true)
+    const { result } = renderHook(() => useFundStatus('coinbase', 'BTC-USDC'), { wrapper })
+    await act(async () => {})
+    expect(statusReads()).toBe(1)
+    expect(result.current.status.isRunning).toBe(true)
+    statusResponse = async () => reply({}, 503)
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
-    expect(fetchStatus).toHaveBeenCalledTimes(1)
-    expect(result.current.probeFailed).toBe(true)
-    rerender({ socketStatus: runningStatus(52000), socketSeq: nextRegimeStatusSeq() })
-    expect(result.current.probeFailed).toBe(false)
-    expect(result.current.status.market.lastPrice).toBe(52000)
-  })
-
-  it('does not accept an earlier visit callback after switching funds and returning', () => {
-    const { result, rerender } = renderHook(
-      ({ pair }) => useFundStatusFreshness({ exchange: 'coinbase', pair }),
-      { initialProps: { pair: 'BTC-USDC' } },
-    )
-    const oldAccept = result.current.acceptSnapshot
-    act(() => oldAccept(runningStatus(50000), nextRegimeStatusSeq()))
-    rerender({ pair: 'ETH-USDC' })
-    expect(result.current.status).toBeNull()
-    act(() => result.current.acceptSnapshot(runningStatus(3000), nextRegimeStatusSeq()))
-    rerender({ pair: 'BTC-USDC' })
-    expect(result.current.status).toBeNull()
-    act(() => result.current.acceptSnapshot(runningStatus(52000), nextRegimeStatusSeq()))
-    act(() => oldAccept(runningStatus(50000), nextRegimeStatusSeq()))
-    expect(result.current.status.market.lastPrice).toBe(52000)
-  })
-
-  it('does not promote a redelivered socket snapshot above a newer HTTP snapshot', () => {
-    const socketSeq = nextRegimeStatusSeq()
-    const { result, rerender } = renderHook(
-      props => useFundStatusFreshness({ exchange: 'coinbase', pair: 'BTC-USDC', ...props }),
-      { initialProps: { socketStatus: runningStatus(50000), socketSeq } },
-    )
-    expect(result.current.status.market.lastPrice).toBe(50000)
-    act(() => result.current.acceptSnapshot(runningStatus(51000), nextRegimeStatusSeq()))
-    rerender({ socketStatus: runningStatus(50000), socketSeq })
-    expect(result.current.status.market.lastPrice).toBe(51000)
-    rerender({ socketStatus: runningStatus(52000), socketSeq: nextRegimeStatusSeq() })
+    expect(statusReads()).toBe(2)
+    expect(result.current.unreachable).toBe(true)
+    expect(result.current.error).toBeTruthy()
+    emitStatus(runningStatus(52000))
+    expect(result.current.unreachable).toBe(false)
+    expect(result.current.error).toBeNull()
     expect(result.current.status.market.lastPrice).toBe(52000)
   })
 
@@ -374,6 +344,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     let probeCalled = 0
     let releaseProbe
     const owner = createFundStatusOwner({
+      staleMs: STATUS_STALE_MS,
       exchange: 'coinbase',
       pair: 'BTC-USDC',
       initialStatus: runningStatus(),
@@ -412,6 +383,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     let probeAttempts = 0
     let failProbe = true
     const owner = createFundStatusOwner({
+      staleMs: STATUS_STALE_MS,
       exchange: 'gemini',
       pair: 'ETH-USDC',
       initialStatus: runningStatus(3500),
@@ -452,6 +424,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     let ethProbed = 0
 
     const btcOwner = createFundStatusOwner({
+      staleMs: STATUS_STALE_MS,
       exchange: 'coinbase',
       pair: 'BTC-USDC',
       initialStatus: runningStatus(60000),
@@ -459,6 +432,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     })
 
     const ethOwner = createFundStatusOwner({
+      staleMs: STATUS_STALE_MS,
       exchange: 'coinbase',
       pair: 'ETH-USDC',
       initialStatus: runningStatus(3000),
@@ -487,6 +461,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     let signalAborted = false
 
     const owner = createFundStatusOwner({
+      staleMs: STATUS_STALE_MS,
       exchange: 'coinbase',
       pair: 'BTC-USDC',
       initialStatus: stoppedStatus(),
@@ -513,39 +488,68 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     expect(probes).toBe(1)
   })
 
-  it('useFundStatusFreshness hook recovers upon fresh socket emit without remounting', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    let probeCalls = 0
-    const fetchStatus = async () => {
-      probeCalls++
-      throw new Error('Failed to reach engine')
-    }
 
-    const { result, rerender } = renderHook(
-      ({ socketStatus }) => useFundStatusFreshness({
-        exchange: 'coinbase',
-        pair: 'BTC-USDC',
-        initialStatus: runningStatus(50000),
-        socketStatus,
-        fetchStatus,
-      }),
-      { initialProps: { socketStatus: null } },
-    )
+})
 
-    expect(result.current.isRunning).toBe(true)
+const fundProps = { exchange: 'coinbase', pair: 'BTC-USDC' }
 
-    // Wait until silence expiration
+describe('status shared by mounted regime tabs', () => {
+  it.each([
+    ['Dashboard', RegimeDashboard],
+    ['Charts', ChartsRegime],
+    ['Cost Basis', CostBasisRegime],
+    ['Transactions', TransactionsRegime],
+  ])('shows Engine Unreachable on %s when a running engine falls silent', async (_name, Tab) => {
+    vi.useFakeTimers()
+    render(<Tab {...fundProps} />)
+    await act(async () => {})
+    expect(statusReads()).toBe(1)
+    expect(screen.queryByText('Engine Unreachable')).toBeNull()
+    statusResponse = async () => reply({}, 503)
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
+    expect(statusReads()).toBe(2)
+    expect(screen.getByText('Engine Unreachable')).toBeTruthy()
+    emitStatus(runningStatus())
+    expect(screen.queryByText('Engine Unreachable')).toBeNull()
+  })
 
-    expect(probeCalls).toBe(1)
-    expect(result.current.probeFailed).toBe(true)
-    expect(result.current.isRunning).toBe(false)
+  it('shows an unreachable status while Cost Basis is still reading its own data', async () => {
+    const otherFetch = fetch.getMockImplementation()
+    let releaseFills
+    fetch.mockImplementation((url, options) => url.includes('/regime/fills/cycles')
+      ? new Promise(resolve => { releaseFills = resolve })
+      : otherFetch(url, options))
+    statusResponse = async () => reply({ status: stoppedStatus(0, { engineDown: true }) })
+    render(<CostBasisRegime {...fundProps} />)
+    expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
+    expect(screen.getByText('Loading regime cost basis...')).toBeTruthy()
+    await act(async () => releaseFills(reply({ cycles: [], detailFills: [] })))
+    expect(screen.queryByText('Loading regime cost basis...')).toBeNull()
+    expect(screen.getByText('Engine Unreachable')).toBeTruthy()
+  })
 
-    // Socket status arrives
-    rerender({ socketStatus: runningStatus(52000) })
+  it('issues one status request while Dashboard and Charts mount in parallel', async () => {
+    let releaseStatus
+    statusResponse = () => new Promise(resolve => { releaseStatus = resolve })
+    render(<><RegimeDashboard {...fundProps} /><ChartsRegime {...fundProps} /></>)
+    expect(statusReads()).toBe(1)
+    expect(releaseStatus).toBeTypeOf('function')
+    await act(async () => releaseStatus(reply({ status: runningStatus() })))
+    expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
+    expect(screen.getByText('Total Entries')).toBeTruthy()
+    expect(statusReads()).toBe(1)
+  })
 
-    expect(result.current.probeFailed).toBe(false)
-    expect(result.current.isRunning).toBe(true)
-    expect(result.current.status.market.lastPrice).toBe(52000)
+  it('reuses the fresh snapshot while switching across all four actual tabs', async () => {
+    const view = render(<RegimeDashboard {...fundProps} />)
+    await screen.findByRole('heading', { name: 'Risk Limits' })
+    expect(statusReads()).toBe(1)
+    view.rerender(<ChartsRegime {...fundProps} />)
+    await screen.findByText('Total Entries')
+    view.rerender(<CostBasisRegime {...fundProps} />)
+    await screen.findByText('BTC Position')
+    view.rerender(<TransactionsRegime {...fundProps} />)
+    await screen.findByRole('heading', { name: 'Open Orders' })
+    expect(statusReads()).toBe(1)
   })
 })

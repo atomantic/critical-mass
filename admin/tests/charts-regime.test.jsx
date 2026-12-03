@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { deriveFillMarker } from '../src/utils/regimeFillMarker.mjs'
-import { STATUS_STALE_MS } from '../src/utils/regimeStatusSnapshot.mjs'
+import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 
 const fixture = vi.hoisted(() => ({ initializeFromCache: vi.fn(), status: null, statusSeq: null, connected: false }))
 vi.mock('../src/hooks/useTradeEvents', () => ({
@@ -85,7 +85,7 @@ it('keeps the last snapshot and marks it stale after a later required read fails
   const fetchMock = vi.fn(async url => {
     const statusReads = fetchMock.mock.calls.filter(([called]) => called.includes('/regime/status')).length
     if (url.includes('/regime/status') && statusReads > 1) return { ok: false, status: 504, json: async () => ({}) }
-    return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [] }) }
+    return { ok: true, json: async () => ({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] }) }
   })
   vi.stubGlobal('fetch', fetchMock)
   render(<ChartsRegime />)
@@ -374,6 +374,7 @@ describe('live fill marker refreshes', () => {
   it('retains and refreshes fills when a marker arrives while the full page read is pending', async () => {
     let statusResolve = null
     let fillsCalls = 0
+    let releaseFills
     const fetchMock = vi.fn(async url => {
       if (url.includes('/regime/status')) {
         return new Promise(resolve => {
@@ -387,7 +388,7 @@ describe('live fill marker refreshes', () => {
         fillsCalls++
         if (fillsCalls === 1) {
           // initial page snapshot fills
-          return { ok: true, json: async () => ({ buyCount: 2, sellCount: 1, pnlPoints: [] }) }
+          return new Promise(resolve => { releaseFills = resolve })
         }
         // trailing fills
         return { ok: true, json: async () => ({ buyCount: 3, sellCount: 2, pnlPoints: [] }) }
@@ -414,8 +415,9 @@ describe('live fill marker refreshes', () => {
     })
     expect(fillsCalls).toBe(1) // only initial page read requested fills so far
 
-    // Now release initial page status
+    // Finish the older HTTP status and the older fills page.
     await act(async () => {
+      releaseFills({ ok: true, json: async () => ({ buyCount: 2, sellCount: 1, pnlPoints: [] }) })
       statusResolve({
         ok: true,
         json: async () => ({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }),
@@ -948,7 +950,7 @@ describe('ChartsRegime silent engine status expiration', () => {
     expect(await screen.findByText('Price chart')).toBeTruthy()
     expect(statusCalls).toBe(1)
     unmount()
-    await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS * 2) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(STATUS_STALE_MS * 2) })
     expect(statusCalls).toBe(1)
   })
 })

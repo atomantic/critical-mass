@@ -5,10 +5,10 @@ import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet } from '../utils/apiClient'
-import { readRegimeStatus } from '../utils/readRegimeStatus'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
-import { useRegimeEvents } from '../hooks/useTradeEvents'
+import { useFundStatus } from '../hooks/useFundStatus'
+import StoppedBanner from './regime/StoppedBanner'
 
 const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCount }) {
   const [expanded, setExpanded] = useState(isActive)
@@ -52,11 +52,11 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
   )
 })
 
-function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = readRegimeStatus }) {
-  const [status, setStatus] = useState(null)
+function CostBasisRegime({ exchange = 'coinbase', pair }) {
+  const { status, unreachable, reload } = useFundStatus(exchange, pair)
   const [fillAggregates, setFillAggregates] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [currentPrice, setCurrentPrice] = useState(0)
+  const currentPrice = status?.market?.lastPrice || 0
   const [productId, setProductId] = useState(null)
   const [error, setError] = useState(null)
   const [stale, setStale] = useState(false)
@@ -64,27 +64,18 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
   const pairQuery = buildPairQuery(pair)
 
   const readState = useRef(null)
-  const { status: liveStatus, statusSeq } = useRegimeEvents(exchange, pair)
-  const liveStatusRef = useRef(liveStatus)
-  liveStatusRef.current = liveStatus
-  const liveSeqRef = useRef(statusSeq)
-  liveSeqRef.current = statusSeq
-
   const fetchData = useCallback(async () => {
     const session = readState.current
     if (!session?.active) return
     // A change that lands mid-read must not be lost: read again once this one ends.
     if (session.inFlight) { session.rerun = true; return }
     session.inFlight = true
-    const getStatus = session.attempted ? readRegimeStatus : readInitialStatus
-    session.attempted = true
-    const liveStatusAtStart = liveStatusRef.current
     const controller = new AbortController()
     session.controller = controller
 
-    const read = async (endpoint, name, revision, get = apiGet) => {
+    const read = async (endpoint, name, revision) => {
       const conditionalQuery = revision ? `${pairQuery ? '&' : '?'}revision=${encodeURIComponent(revision)}` : ''
-      const result = await get(`/api/${exchange}/${endpoint}${pairQuery}${conditionalQuery}`, { signal: controller.signal })
+      const result = await apiGet(`/api/${exchange}/${endpoint}${pairQuery}${conditionalQuery}`, { signal: controller.signal })
       if (!result.ok) throw new Error(result.status ? `${name} fetch failed: HTTP ${result.status}` : result.error)
       return result
     }
@@ -93,15 +84,13 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
       // Settle the whole batch even when one endpoint fails, so interval ticks
       // cannot overlap a still-pending request from the failed batch.
       const results = await Promise.allSettled([
-        read('regime/status', 'Status', null, getStatus),
         read('regime/fills/cycles', 'Fill cycles', session.aggregates?.revision),
         session.config ? Promise.resolve({ data: session.config }) : read('config', 'Config'),
       ])
       if (!session.active) return
       const failure = results.find(result => result.status === 'rejected')
       if (failure) throw failure.reason
-      const { data: statusData, seq } = results[0].value
-      const [fillsData, configData] = results.slice(1).map(result => result.value.data)
+      const [fillsData, configData] = results.map(result => result.value.data)
 
       if (fillsData.unchanged && (!session.aggregates || fillsData.revision !== session.aggregates.revision)) {
         throw new Error('Fill cycles returned an invalid unchanged revision')
@@ -110,12 +99,6 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
       // Commit a complete snapshot only while this fund still owns the read.
       session.config = configData
       session.hasSnapshot = true
-      setStatus(statusData.status)
-      // A newer socket price may have arrived while this batch was in flight.
-      if (!(liveStatusRef.current?.market?.lastPrice > 0)
-        || (liveSeqRef.current ? seq > liveSeqRef.current : liveStatusRef.current === liveStatusAtStart)) {
-        setCurrentPrice(statusData.status?.market?.lastPrice || 0)
-      }
       if (!fillsData.unchanged) {
         session.aggregates = fillsData
         setFillAggregates(fillsData)
@@ -138,14 +121,12 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
         fetchData()
       }
     }
-  }, [exchange, pairQuery, readInitialStatus])
+  }, [exchange, pairQuery])
 
   useEffect(() => {
     const session = { active: true, inFlight: false, hasSnapshot: false, config: null, aggregates: null, controller: null }
     readState.current = session
-    setStatus(null)
     setFillAggregates(null)
-    setCurrentPrice(0)
     setProductId(null)
     setError(null)
     setStale(false)
@@ -166,12 +147,6 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
     minIntervalMs: 2000,
     onRefresh: fetchData,
   })
-  // The price follows the fund's live status stream instead of a read per poll.
-  const livePrice = liveStatus?.market?.lastPrice
-  useEffect(() => {
-    if (livePrice > 0) setCurrentPrice(livePrice)
-  }, [livePrice])
-
   const fillsByCycle = useMemo(() => {
     const grouped = new Map()
     for (const fill of fillAggregates?.detailFills ?? []) {
@@ -185,25 +160,27 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
   }, [fillAggregates?.detailFills])
   const cycles = fillAggregates?.cycles ?? []
 
+  const statusBanner = <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 gap-4">
-        <div className="text-red-400">Error: {error}</div>
-        <Button
-          onClick={fetchData}
-          variant="primary" size="md"
-        >
-          Retry
-        </Button>
-      </div>
+      <>
+        {statusBanner}
+        <div className="flex flex-col items-center justify-center h-64 gap-4">
+          <div className="text-red-400">Error: {error}</div>
+          <Button onClick={fetchData} variant="primary" size="md">Retry</Button>
+        </div>
+      </>
     )
   }
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading regime cost basis...</div>
-      </div>
+      <>
+        {statusBanner}
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading regime cost basis...</div>
+        </div>
+      </>
     )
   }
 
@@ -225,6 +202,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair, readInitialStatus = read
 
   return (
     <div className="min-w-0 space-y-6">
+      {statusBanner}
       {/* Stale/Error Notice */}
       {stale && (
         <div className="bg-yellow-900/30 border border-yellow-600 rounded-lg p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

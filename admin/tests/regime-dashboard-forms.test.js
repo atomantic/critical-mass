@@ -140,7 +140,7 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
     react: hooks,
     './ui/Button': 'button',
     '../ui/Button': 'button',
-    '../hooks/useTradeEvents': { useRegimeEvents: () => ({ status, setStatus() {} }) },
+    '../hooks/useFundStatus': { useFundStatus: () => ({ status, reload() {} }) },
     '../hooks/useChartDataBuffer': {
       useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache() {} }),
     },

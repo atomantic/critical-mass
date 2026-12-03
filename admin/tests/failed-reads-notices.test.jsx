@@ -41,15 +41,15 @@ function stubTransactions({ statusDown, configDown }) {
   return state
 }
 
-it('transactions shows an unknown dry-run notice for a failed status read and recovers on Retry', async () => {
+it('transactions shows the unreachable banner for a failed status read and recovers on Retry', async () => {
   const state = stubTransactions({ statusDown: true })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
-  expect((await screen.findByRole('alert')).textContent).toContain('Engine status unavailable — dry-run mode unknown')
+  expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
   expect(screen.queryByText(/Viewing dry-run simulated transactions/)).toBeNull()
   state.statusDown = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry status' }))
   expect(await screen.findByText(/Viewing dry-run simulated transactions/)).toBeTruthy()
-  expect(screen.queryByText(/Engine status unavailable/)).toBeNull()
+  expect(screen.queryByText('Engine Unreachable')).toBeNull()
 })
 
 it('transactions treats a 2xx status with an unreadable body as unavailable without failing fills', async () => {
@@ -62,7 +62,7 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
     return ok({ config: { productId: 'BTC-USD' } })
   }))
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
-  expect(await screen.findByText(/Engine status unavailable/)).toBeTruthy()
+  expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
   expect(screen.queryByText(/Transactions unavailable/)).toBeNull()
   expect(screen.queryByText(/Open orders unavailable/)).toBeNull()
 })

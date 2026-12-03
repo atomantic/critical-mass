@@ -27,13 +27,13 @@ const body = (url) => {
 
 it('re-reads for its own fund only, once per throttle window, and rereads a change that lands mid-read', async () => {
   vi.useFakeTimers()
-  const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/regime/status')).length
+  const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
   let release
   let hold = false
   const gate = () => new Promise(resolve => { release = resolve })
   const fetchMock = vi.fn(async (url) => {
     url = String(url)
-    if (hold && url.includes('/regime/status')) await gate()
+    if (hold && url.includes('/regime/fills/cycles')) await gate()
     return { ok: true, status: 200, json: async () => body(url) }
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -53,6 +53,7 @@ it('re-reads for its own fund only, once per throttle window, and rereads a chan
   await act(async () => { release() })
   await act(() => vi.advanceTimersByTimeAsync(2000))
   expect(reads()).toBe(3)
+  expect(fetchMock.mock.calls.filter(([url]) => url.includes('/regime/status'))).toHaveLength(1)
 })
 
 it('keeps a newer socket price when an older HTTP batch settles later', async () => {

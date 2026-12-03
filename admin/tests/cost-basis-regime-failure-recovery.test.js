@@ -88,6 +88,7 @@ function createView(props = {}) {
   const root = createRoot(container)
   const requests = []
   let nextTimer = 0
+  let updatePrice
   const fetchImpl = (url, options) => new Promise((resolve, reject) => { requests.push({ url, options, resolve, reject, settled: false }) })
   // Stand-in for useRealtimeRefresh: each mounted consumer registers a callback that
   // `tick()` invokes, as if the gateway had pushed a change for this fund.
@@ -106,9 +107,18 @@ function createView(props = {}) {
     react: React,
     './ui/Button': ({ children, ...props }) => React.createElement('button', props, children),
     '../hooks/useRealtimeRefresh': asHookModule(useRealtimeRefresh),
-    '../hooks/useTradeEvents': { useRegimeEvents: () => ({ status: null }) },
+    '../hooks/useFundStatus': {
+      useFundStatus(exchange, pair) {
+        const [price, setPrice] = React.useState(0)
+        React.useEffect(() => {
+          updatePrice = setPrice
+          return () => { updatePrice = null }
+        }, [exchange, pair])
+        return { status: { position: {}, market: { lastPrice: price } } }
+      },
+    },
+    './regime/StoppedBanner': () => null,
     '../utils/apiClient': apiClient,
-    '../utils/readRegimeStatus': { readRegimeStatus: apiClient.apiGet },
     './charts/chartUtils': { formatCurrency: value => `$${value}`, formatPrice: value => `$${value}`, formatAsset: String },
     '../utils/productId.mjs': {
       getBaseCurrency: productId => productId?.split('-')[0] || 'BTC',
@@ -136,18 +146,18 @@ function createView(props = {}) {
     flushSync(() => {})
   }
   async function respond({ fills = [], aggregate, price = 100, failure, productId = currentProps.pair } = {}) {
+    if (price != null) updatePrice?.(price)
     const pending = requests.filter(request => !request.settled)
     for (const request of pending) {
       request.settled = true
-      const endpoint = request.url.includes('/regime/status') ? 'status' : request.url.includes('/regime/fills') ? 'fills' : 'config'
+      const endpoint = request.url.includes('/regime/fills') ? 'fills' : 'config'
       if (failure?.endpoint === endpoint && failure.kind === 'transport') request.reject(new Error('Offline'))
       else request.resolve({
         ok: !(failure?.endpoint === endpoint && failure.kind === 'http'), status: 503,
         json: async () => {
           if (failure?.endpoint === endpoint && failure.kind === 'parse') throw new Error('Invalid JSON')
           // Newly parsed object identities reproduce the original feedback loop.
-          return endpoint === 'status' ? { status: { market: { lastPrice: price }, position: {} } }
-            : endpoint === 'fills' ? aggregate || { fillCount: fills.length, cycles: fills.length ? [{
+          return endpoint === 'fills' ? aggregate || { fillCount: fills.length, cycles: fills.length ? [{
               cycleId: 'cycle-1', entryCount: fills.length, exitCount: 0,
               totalBought: fills.length * 0.001, totalSold: 0,
               totalCost: fills.length * 0.1, totalProceeds: 0,
@@ -183,15 +193,15 @@ describe('Cost Basis rendered refresh and recovery (#853, #933, #1880)', () => {
       const view = createView()
       try {
         const fills = Array.from({ length: count }, (_, i) => ({ side: 'buy', size: 0.001, price: 100, cycleId: 'cycle-1', timestamp: i }))
-        assert.equal(view.requests.length, 3)
+        assert.equal(view.requests.length, 2)
         await view.respond({ fills })
-        assert.equal(view.requests.length, 3, 'successful initial response must not trigger another batch')
+        assert.equal(view.requests.length, 2, 'successful initial response must not trigger another batch')
         assert.equal(view.timers.size, 1)
         for (let tick = 1; tick <= 3; tick++) {
           view.tick()
-          assert.equal(view.requests.length, 3 + tick * 2, 'config is loaded only once per fund')
+          assert.equal(view.requests.length, 2 + tick, 'config is loaded only once per fund')
           await view.respond({ fills, price: 100 + tick })
-          assert.equal(view.requests.length, 3 + tick * 2)
+          assert.equal(view.requests.length, 2 + tick)
           assert.equal(view.timers.size, 1)
           assert.match(view.text(), new RegExp(`\\$${100 + tick}`))
         }
@@ -228,12 +238,11 @@ describe('Cost Basis rendered refresh and recovery (#853, #933, #1880)', () => {
         assert.match(view.text(), /latest 250 of 15000 cycles/)
       }
       console.log(`30,000-fill decoded HTTP aggregate bytes: full=${Buffer.byteLength(JSON.stringify({ success: true, exchange: 'coinbase', pair: 'BTC-USD', running: true, ...full }))}, unchanged=${Buffer.byteLength(JSON.stringify({ success: true, exchange: 'coinbase', pair: 'BTC-USD', running: true, ...ledger.aggregates({ revision }) }))}`)
-      // A new aggregate received in a failed batch must not replace the last
-      // complete snapshot or its revision; the explicit retry asks again.
+      // A failed aggregate read keeps the previous revision for Retry.
       fills = [...fills, { tradeId: 'added', orderId: 'added', side: 'buy', cycleId: 'cycle-15000', timestamp: 40000, size: 1, price: 100, quoteAmount: 100 }]
       revision = '11111111-1111-4111-8111-111111111111:1'
       view.tick()
-      await view.respond({ aggregate: aggregateRead(), failure: { endpoint: 'status', kind: 'transport' } })
+      await view.respond({ aggregate: aggregateRead(), failure: { endpoint: 'fills', kind: 'transport' } })
       assert.match(view.text(), /Data is stale/)
       assert.match(view.text(), /latest 250 of 15000 cycles/)
       view.click('Refresh Now')
@@ -269,23 +278,23 @@ describe('Cost Basis rendered refresh and recovery (#853, #933, #1880)', () => {
     const view = createView()
     try {
       view.tick(); view.tick()
-      assert.equal(view.requests.length, 3)
+      assert.equal(view.requests.length, 2)
       view.requests[0].settled = true
       view.requests[0].reject(new Error('Offline'))
       await view.drain()
       view.tick()
-      assert.equal(view.requests.length, 3, 'a failed endpoint must not release the other pending reads')
+      assert.equal(view.requests.length, 2, 'a failed endpoint must not release the other pending reads')
       await view.respond()
       assert.match(view.text(), /Error: Offline/)
-      assert.equal(view.requests.length, 6, 'the changes that arrived mid-batch trigger exactly one more batch')
+      assert.equal(view.requests.length, 4, 'the changes that arrived mid-batch trigger exactly one more batch')
       await view.respond()
       assert.doesNotMatch(view.text(), /Error:|Data is stale/)
-      assert.equal(view.requests.length, 6)
+      assert.equal(view.requests.length, 4)
     } finally { view.cleanup() }
   })
 
   for (const kind of ['transport', 'http', 'parse']) {
-    for (const endpoint of ['status', 'fills', 'config']) {
+    for (const endpoint of ['fills', 'config']) {
       it(`shows retry for initial ${endpoint} ${kind} failure and recovers`, async () => {
         const view = createView()
         try {
@@ -293,7 +302,7 @@ describe('Cost Basis rendered refresh and recovery (#853, #933, #1880)', () => {
           assert.match(view.text(), /Error:/)
           assert.doesNotMatch(view.text(), /Position|Data is stale/)
           view.click('Retry')
-          assert.equal(view.requests.length, 6)
+          assert.equal(view.requests.length, 4)
           await view.respond()
           assert.match(view.text(), /BTC Position/)
           assert.doesNotMatch(view.text(), /Error:|Data is stale/)
@@ -309,11 +318,11 @@ describe('Cost Basis rendered refresh and recovery (#853, #933, #1880)', () => {
       view.tick()
       await view.respond({ failure: { endpoint: 'fills', kind: 'parse' }, price: 999 })
       assert.match(view.text(), /Data is stale/)
-      assert.match(view.text(), /\$123/)
-      assert.doesNotMatch(view.text(), /\$999|Error:/)
+      assert.match(view.text(), /\$999/)
+      assert.doesNotMatch(view.text(), /Error:/)
       view.click('Refresh Now')
       view.click('Refresh Now')
-      assert.equal(view.requests.length, 7, 'explicit requests also coalesce while in flight')
+      assert.equal(view.requests.length, 4, 'explicit requests also coalesce while in flight')
       await view.respond({ price: 456 })
       assert.match(view.text(), /\$456/)
       assert.doesNotMatch(view.text(), /Data is stale/)
