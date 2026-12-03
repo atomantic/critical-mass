@@ -6,8 +6,8 @@ const { parseJsonlRecords } = require('./scorecard-maintenance');
 const { buildScorecardAnalysis, isScorecardOutcomeIncluded } = require('./scorecard-analytics');
 
 const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.promises) => {
-  // The admin page re-polls this endpoint every minute and a day's journal is
-  // ~3MB, so reads are async and the newest days are cached by (size, mtime):
+  // The admin page re-polls this endpoint every 30 seconds and a day's journal is
+  // ~10MB (measured 2026-12), so reads are async and the newest days are cached by (size, mtime):
   // a cached, unchanged closed day costs one stat() instead of a read +
   // JSON.parse on the gateway event loop. Only the newest MAX_CACHED_DAYS
   // journals are kept, which covers the full 30-day view and bounds memory. Stat happens
@@ -23,7 +23,14 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     const sig = `${size}:${mtimeMs}`;
     const cached = dayRecordCache.get(file);
     if (cached && cached.sig === sig) return { sig, records: cached.records };
-    const records = parseJsonlRecords(await storage.readFile(filePath, 'utf-8'))
+    const parsed = parseJsonlRecords(await storage.readFile(filePath, 'utf-8'));
+    // Only a legacy (pre-#2059) outcome lacks indicatorTfResults, and the analytics
+    // then scores it from the prediction's timeframes. Keep those timeframes only
+    // for a day holding such an outcome; otherwise they are dead weight in the cache.
+    const keepTimeframes = parsed.some((record) => record?.type === 'outcome'
+      && isScorecardOutcomeIncluded(record)
+      && !record.indicatorTfResults);
+    const records = parsed
       .flatMap((record) => {
         if (!record) return [record];
         if (record.type === 'outcome') {
@@ -58,14 +65,15 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
           }];
         }
         if (record.type === 'prediction') {
-          return [{
+          const prediction = {
             type: record.type,
             id: record.id,
             priceSource: record.priceSource,
             compositeDirection: record.compositeDirection,
-            timeframes: record.timeframes,
             contract: record.contract ? { range: record.contract.range } : undefined,
-          }];
+          };
+          if (keepTimeframes) prediction.timeframes = record.timeframes;
+          return [prediction];
         }
         if (record.type === 'weights') {
           return [{ type: record.type, ts: record.ts, weights: record.weights, priceSource: record.priceSource }];
@@ -112,7 +120,7 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     return { records, signature: sigs.join('|') };
   };
 
-  return async (from, to, priceSource) => {
+  const read = async (from, to, priceSource) => {
     const { records, signature } = await readJSONLFiles(from, to);
     // buildScorecardAnalysis is pure over the records, and the records are fully
     // determined by the in-range files' names + size + mtime.
@@ -122,6 +130,9 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     }
     return lastAnalysis.result;
   };
+  // Exposed for tests: the per-day cache is the thing whose retained size matters.
+  read.cachedDayRecords = () => dayRecordCache;
+  return read;
 };
 
 module.exports = { createScorecardJournalReader };
