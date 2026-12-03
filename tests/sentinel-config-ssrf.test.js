@@ -98,6 +98,26 @@ describe('PUT /api/sentinel/config rejects unsafe feed URLs (issue #215-A)', () 
     assert.equal(wasApplied(), true, 'the service applies the saved configuration');
   });
 
+  it('saves opted-in LAN and Tailscale feed IPs, including tailnet IPv6', async () => {
+    const { app, getUpdatedWith } = setup();
+    const feeds = ['192.168.1.10:1200', '100.101.102.103', '[fd7a:115c:a1e0::1]']
+      .map((host) => ({ name: host, url: `http://${host}/rss`, allowPrivate: true }));
+    const res = await invoke(app, { feeds });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(getUpdatedWith().feeds, feeds);
+  });
+
+  it('does not grant the private exception to other network destinations or non-boolean opt-ins', async () => {
+    const { app, getUpdatedWith } = setup();
+    for (const host of ['192.168.1.10.example.invalid', '127.0.0.1', '169.254.1.1', '100.100.100.100', '[fe80::1]']) {
+      const res = await invoke(app, { feeds: [{ name: 'test', url: `http://${host}/rss`, allowPrivate: true }] });
+      assert.equal(res.statusCode, 400, host);
+    }
+    const res = await invoke(app, { feeds: [{ name: 'test', url: 'http://192.168.1.10/rss', allowPrivate: 'true' }] });
+    assert.equal(res.statusCode, 400);
+    assert.equal(getUpdatedWith(), null);
+  });
+
   it('accepts a config update that has no feeds key at all', async () => {
     const { app, getUpdatedWith } = setup();
     const res = await invoke(app, { enabled: false });

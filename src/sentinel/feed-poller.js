@@ -138,7 +138,7 @@ const classifyFailure = (err) => {
 /**
  * Fetch and parse a single feed, reporting whether acquisition succeeded.
  * A valid feed with zero items is a success; transport/HTTP/parse failures are not.
- * @param {{ name: string, url: string }} feed - Feed config
+ * @param {{ name: string, url: string, allowPrivate?: boolean }} feed - Feed config
  * @param {number} [timeoutMs=15000] - Request timeout
  * @returns {Promise<{ ok: boolean, items: Object[], feed: string, failure: string|null }>}
  */
@@ -158,6 +158,7 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
         headers: { 'User-Agent': 'CriticalMass-Sentinel/1.0' },
         signal: controller.signal,
         maxResponseBytes: MAX_FEED_RESPONSE_BYTES,
+        allowPrivate: feed.allowPrivate === true,
       });
       if (!response.ok) {
         throw Object.assign(new Error(`HTTP ${response.status}`), { feedFailureCategory: 'http' });
@@ -207,7 +208,7 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
 
 /**
  * Fetch and parse a single RSS/Atom feed
- * @param {{ name: string, url: string }} feed - Feed config
+ * @param {{ name: string, url: string, allowPrivate?: boolean }} feed - Feed config
  * @param {number} [timeoutMs=15000] - Request timeout
  * @returns {Promise<Object[]>} Normalized items ([] on failure; use fetchFeedOutcome to distinguish)
  */

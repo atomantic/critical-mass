@@ -2,7 +2,7 @@
 /**
  * URL Validator — SSRF Defence
  *
- * Validates external RSS URLs for Sentinel configuration and polling. Rejects:
+ * Validates RSS URLs for Sentinel. Public feeds reject:
  *   - Non-http/https schemes
  *   - Private IPv4 ranges (RFC 1918, loopback, link-local, unspecified, and other reserved)
  *   - Non-global-unicast IPv6 addresses, plus IPv4-mapped addresses whose embedded IPv4 is private
@@ -223,7 +223,23 @@ function lookupForValidation(hostname, signal, timeoutMs) {
 }
 
 /**
- * Validate an AI provider endpoint URL for SSRF safety.
+ * Limit opt-in feeds to literal RFC 1918 and Tailscale addresses. The URL parser
+ * already canonicalized the input; localhost, link-local and other reserved
+ * addresses are not part of the opt-in. Literal IPs cannot change via DNS.
+ * @param {string} hostname
+ */
+function isPrivateFeedAddress(hostname) {
+  if (net.isIPv4(hostname)) {
+    const [a, b] = hostname.split('.').map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127 && hostname !== '100.100.100.100');
+  }
+  const words = net.isIPv6(hostname) ? ipv6ToWords(hostname) : null;
+  return Boolean(words && words[0] === 0xfd7a && words[1] === 0x115c && words[2] === 0xa1e0);
+}
+
+/**
+ * Validate a Sentinel feed URL. An explicit private feed is a literal LAN or Tailscale endpoint.
  *
  * Rules:
  *  1. Must parse as a valid URL.
@@ -233,10 +249,10 @@ function lookupForValidation(hostname, signal, timeoutMs) {
  *     must be public (mitigates basic DNS-based SSRF).
  *
  * @param {string} url
- * @param {{ signal?: AbortSignal, dnsTimeoutMs?: number }} [options]
+ * @param {{ signal?: AbortSignal, dnsTimeoutMs?: number, allowPrivate?: boolean }} [options]
  * @returns {Promise<{ valid: boolean, error?: string }>}
  */
-async function validateEndpointUrl(url, { signal, dnsTimeoutMs = 15000 } = {}) {
+async function validateEndpointUrl(url, { signal, dnsTimeoutMs = 15000, allowPrivate = false } = {}) {
   signal?.throwIfAborted();
   if (!Number.isFinite(dnsTimeoutMs) || dnsTimeoutMs <= 0) {
     return { valid: false, error: 'DNS validation timeout must be a positive finite number' };
@@ -265,6 +281,15 @@ async function validateEndpointUrl(url, { signal, dnsTimeoutMs = 15000 } = {}) {
   // wrong reason) AND legitimate public IPv6-literal endpoints are wrongly
   // rejected as unresolvable.
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
+  if (allowPrivate === true) {
+    if (parsed.username || parsed.password) {
+      return { valid: false, error: 'Private feed URLs must not include credentials' };
+    }
+    return isPrivateFeedAddress(hostname)
+      ? { valid: true }
+      : { valid: false, error: 'Private feeds require a LAN or Tailscale IP address; use the numeric address rather than a hostname' };
+  }
 
   // Rule 2: fast textual checks (localhost, bare IPs) before DNS round-trip
   const textCheck = checkHostnameTextual(hostname);
@@ -375,12 +400,14 @@ function stripAuthHeaders(headers) {
  *  5. Caps the response body size to avoid unbounded memory growth from
  *     a malicious or misbehaving remote endpoint.
  *
+ * An explicitly private feed may only connect to its configured IP and origin.
+ *
  * Method/body handling on redirect mirrors the WHATWG fetch spec: a 303
  * always downgrades to GET with no body; a 301/302 downgrades POST to
  * GET with no body; 307/308 preserve the original method and body.
  *
  * @param {string} url
- * @param {{ method?: string, headers?: Record<string,string>, body?: string, signal?: AbortSignal, maxRedirects?: number, maxResponseBytes?: number }} [options]
+ * @param {{ method?: string, headers?: Record<string,string>, body?: string, signal?: AbortSignal, maxRedirects?: number, maxResponseBytes?: number, allowPrivate?: boolean }} [options]
  * @returns {Promise<{ ok: boolean, status: number, headers: { get: (name: string) => string | undefined }, text: () => Promise<string>, json: () => Promise<any> }>}
  */
 async function safeFetch(url, options = {}) {
@@ -392,6 +419,7 @@ async function safeFetch(url, options = {}) {
     signal,
     maxRedirects = DEFAULT_MAX_REDIRECTS,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+    allowPrivate = false,
   } = options;
 
   const originalOrigin = new URL(url).origin;
@@ -403,7 +431,7 @@ async function safeFetch(url, options = {}) {
   for (let attempt = 0; attempt <= maxRedirects; attempt++) {
     const parsed = new URL(currentUrl);
     signal?.throwIfAborted();
-    const validation = await validateEndpointUrl(currentUrl, { signal });
+    const validation = await validateEndpointUrl(currentUrl, { signal, allowPrivate });
     signal?.throwIfAborted();
     if (!validation.valid) {
       throw new Error(`Blocked endpoint: ${validation.error}`);
@@ -428,6 +456,7 @@ async function safeFetch(url, options = {}) {
         method: currentMethod,
         headers: reqHeaders,
         lookup: createSafeLookup(),
+        ...(allowPrivate === true ? { agent: false } : {}),
         signal,
       }, (res) => {
         const chunks = [];
@@ -453,7 +482,11 @@ async function safeFetch(url, options = {}) {
 
     const location = result.headers.location;
     if (REDIRECT_STATUSES.has(result.status) && location) {
-      currentUrl = new URL(String(location), currentUrl).toString();
+      const target = new URL(String(location), currentUrl);
+      if (allowPrivate === true && target.origin !== originalOrigin) {
+        throw new Error('Blocked endpoint: private feed redirects must stay on the configured origin');
+      }
+      currentUrl = target.toString();
       if (result.status === 303 || ((result.status === 301 || result.status === 302) && currentMethod === 'POST')) {
         currentMethod = 'GET';
         currentBody = undefined;

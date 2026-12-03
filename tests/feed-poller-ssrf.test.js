@@ -13,6 +13,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
+const http = require('node:http');
+const { EventEmitter } = require('node:events');
+
 const { fetchFeed } = require('../src/sentinel/feed-poller');
 
 /** Capture everything the logger writes (INFO/WARN/ERROR) while `run` executes. */
@@ -46,6 +49,29 @@ describe('fetchFeed SSRF guard (issue #215-A)', () => {
 
     assert.deepEqual(result, []);
     assert.match(lines.join('\n'), /Blocked/);
+  });
+
+  it('polls only the explicitly opted-in private feed through the normal parser', async (t) => {
+    const url = 'http://192.168.1.10:1200/rss';
+    const calls = t.mock.method(http, 'request', (target, options, callback) => {
+      assert.equal(target.href, url);
+      assert.ok(options.signal);
+      const request = new EventEmitter();
+      request.end = () => {
+        const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+        callback(response);
+        response.emit('data', Buffer.from('<rss><channel><item><title>Policy update</title><guid>id-1</guid></item></channel></rss>'));
+        response.emit('end');
+      };
+      return request;
+    });
+    const feed = { name: 'LAN feed', url };
+    const refused = await captureLogs(() => fetchFeed(feed));
+    assert.deepEqual(refused.result, []);
+    assert.equal(calls.mock.callCount(), 0);
+    const items = await fetchFeed({ ...feed, allowPrivate: true });
+    assert.equal(calls.mock.callCount(), 1);
+    assert.equal(items[0].title, 'Policy update');
   });
 
   it('never throws — errors are caught and logged, feed is skipped', async () => {

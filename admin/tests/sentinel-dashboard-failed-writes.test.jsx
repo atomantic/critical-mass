@@ -214,6 +214,25 @@ describe('Sentinel configuration partial persistence', () => {
     expect(screen.getByText(stateSaveWarning)).toBeTruthy()
   })
 
+  it('saves private access only for the opted-in feed and resets the opt-in', async () => {
+    await renderDashboard()
+    const server = mockSavedConfig({ refreshFails: true })
+    const privateFeed = screen.getByRole('checkbox', { name: /Private LAN or Tailscale feed/ })
+    expect(privateFeed.checked).toBe(false)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Feed name' }), { target: { value: 'LAN' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'RSS feed URL' }), { target: { value: 'http://192.168.1.10:1200/rss' } })
+    fireEvent.click(privateFeed)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Feed' }))
+    await screen.findByRole('button', { name: 'Remove LAN feed' })
+    await writesUnlocked()
+    expect(screen.getByText('Private')).toBeTruthy()
+    expect(server.writes[0].feeds[1]).toEqual({ name: 'LAN', url: 'http://192.168.1.10:1200/rss', enabled: true, allowPrivate: true })
+    expect(privateFeed.checked).toBe(false)
+    addFeed('Public')
+    await screen.findByRole('button', { name: 'Remove Public feed' })
+    expect(server.writes[1].feeds[2].allowPrivate).toBeUndefined()
+  })
+
   it('adopts saved feed toggles and removes, closes the confirmed removal, and uses the saved list for the next add', async () => {
     await renderDashboard()
     const server = mockSavedConfig({ refreshFails: true })
