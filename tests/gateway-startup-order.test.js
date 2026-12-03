@@ -12,6 +12,7 @@
  * bind and every service it starts; no socket, file or exchange is reachable.
  */
 const { describe, it } = require('node:test');
+const { createDcaScheduler } = require('../src/dca-scheduler');
 const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +39,6 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
   const recorder = (name) => () => { started.push(name); };
   const context = vm.createContext({
     require: (name) => (name === './package.json' ? { version: '0.0.0-test' } : assert.fail(`unexpected require ${name}`)),
-    setInterval: (fn, ms) => { started.push(`interval:${ms}`); return { fn }; },
     process: { exit: (code) => exits.push(code), env: { HOST: host } },
     ALLOW_REMOTE_LISTEN: allowRemote,
     watchTailscaleListeners: (args) => { watchArgs.push(args); return { stop: () => {} }; },
@@ -65,10 +65,16 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
     }),
     logRotator: { start: recorder('logRotator.start') },
     rescheduleBackupTimer: recorder('rescheduleBackupTimer'),
-    getGlobalConfig: () => ({ schedulerInterval: 30000 }),
-    checkAndRunIntervalTrade: recorder('checkAndRunIntervalTrade'),
+    dcaScheduler: createDcaScheduler({
+      isStopping: () => stopping, track: (p) => p,
+      setTimer: (fn, ms) => { started.push(`interval:${ms}`); return { fn }; },
+      config: {
+        getGlobalConfig: () => ({ schedulerInterval: 30000, simpleDcaEnabled: true }),
+        getEnabledFunds: () => { started.push('checkAndRunIntervalTrade'); return []; },
+      },
+    }),
   });
-  vm.runInContext(`let schedulerTimer = null; let tailscaleWatcher = null;\n${startBlock}`, context);
+  vm.runInContext(`let tailscaleWatcher = null;\n${startBlock}`, context);
   return { bind, started, logs, exits, bindArgs, watchArgs, context };
 };
 
@@ -152,7 +158,7 @@ describe('gateway startup order', () => {
 });
 
 it('validates exchange params against additions and removals on the next request', () => {
-  const paramBlock = source.slice(source.indexOf('// Exchange param validation middleware'), source.indexOf('// ============ Backup Scheduler'));
+  const paramBlock = source.slice(source.indexOf('// Exchange param validation middleware'), source.indexOf('// ============ Crypto Exchange Engine IPC'));
   let exchanges = ['coinbase'];
   let validate;
   vm.runInNewContext(paramBlock, {

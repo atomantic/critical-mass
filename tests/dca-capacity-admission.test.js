@@ -1,8 +1,8 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
+const { createDcaScheduler } = require('../src/dca-scheduler');
+const { SCHEDULED_RETRY_DELAYS_MS } = require('../src/interval-utils');
 const config = require('../src/config-utils');
 const adapters = require('../src/adapters');
 const dcaState = require('../src/dca-state');
@@ -384,58 +384,39 @@ describe('DCA operation capacity and admission bounds (issue #1814)', () => {
   });
 
   it('scheduled capacity refusal remains eligible for within-interval retry without recording a buy or spent interval', async (t) => {
-    const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-    const scheduler = source.slice(
-      source.indexOf('const schedulerState = {}'),
-      source.indexOf('// ============ Start Server')
-    );
-
     const logs = [];
     const events = [];
-    const intervalUtils = require('../src/interval-utils');
-
     const { DcaBusyError } = engine;
-    // Leave room in the daily interval for the retry, using one clock in
-    // both the VM scheduler and the imported interval helpers.
     const now = Date.UTC(2026, 0, 2, 12);
     t.mock.timers.enable({ apis: ['Date'], now });
-    const key = `${EXCHANGE}/${PAIR}`;
-
-    const context = vm.createContext({
-      gatewayShutdown: {
-        isStopping: () => false,
-        track: (promise) => promise,
+    let tick;
+    let attempts = 0;
+    const scheduler = createDcaScheduler({
+      isStopping: () => false, track: (promise) => promise,
+      config: { ...config, getEnabledFunds: () => [{ exchange: EXCHANGE, pair: PAIR }] },
+      runCycle: () => {
+        attempts++;
+        return Promise.reject(new DcaBusyError('DCA busy', { exchange: EXCHANGE, pair: PAIR }));
       },
-      getGlobalConfig: () => ({ simpleDcaEnabled: true }),
-      isMaintenanceActive: () => false,
-      getEnabledFunds: () => [{ exchange: EXCHANGE, pair: PAIR }],
-      getFundConfig: () => ({ intervalType: 'daily' }),
-      normalizeConfig: (c) => c,
-      fundKey: () => key,
-      fundLabel: () => key,
-      hasRunThisInterval: intervalUtils.hasRunThisInterval,
-      formatInterval: (t) => t,
-      getRunIdentifier: intervalUtils.getRunIdentifier,
-      getNextExecutionTime: intervalUtils.getNextExecutionTime,
-      planScheduledRetry: intervalUtils.planScheduledRetry,
-      runIntervalCycle: () => Promise.reject(new DcaBusyError('DCA busy', { exchange: EXCHANGE, pair: PAIR })),
+      setTimer: (fn) => { tick = fn; return 'timer'; }, clearTimer() {},
       log: (level, msg) => logs.push({ level, msg }),
-      tradeEvents: {
-        error: (exchange, msg, meta) => events.push({ exchange, msg, meta }),
-      },
-      Date,
+      events: { error: (exchange, msg, meta) => events.push({ exchange, msg, meta }) },
     });
-
-    vm.runInContext(`${scheduler}\ncheckAndRunIntervalTrade();`, context);
-
-    // Allow promise rejection microtasks to flush
+    scheduler.start();
+    t.after(scheduler.stop);
     await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts, 1);
+    assert.deepEqual(events.map(({ meta }) => meta), [{ pair: PAIR, failures: 1 }]);
 
-    const state = vm.runInContext(`schedulerState["${key}"]`, context);
-    // lastRunId MUST be reset to null so the interval is NOT consumed
-    assert.equal(state.lastRunId, null, 'lastRunId must be null so interval is not consumed');
-    assert.ok(state.nextExecutionTime > now, 'nextExecutionTime must be set to a future retry within interval');
-    assert.equal(state.retryCount, 1, 'retryCount must be incremented');
+    // A rejected buy leaves this interval eligible exactly when its retry is due.
+    t.mock.timers.setTime(now + SCHEDULED_RETRY_DELAYS_MS[0] - 1);
+    tick();
+    assert.equal(attempts, 1);
+    t.mock.timers.setTime(now + SCHEDULED_RETRY_DELAYS_MS[0]);
+    tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts, 2);
+    assert.equal(events.length, 1, 'the retry respects the operator alert cooldown');
 
     // No buy was recorded in tracker
     assert.equal(scopes.filter(([op]) => op === 'save').length, 0);

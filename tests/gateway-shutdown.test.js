@@ -1,4 +1,5 @@
 const { describe, it } = require('node:test');
+const { createDcaScheduler } = require('../src/dca-scheduler');
 const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
@@ -34,27 +35,27 @@ describe('gateway shutdown owns admitted work', () => {
     const cycle = deferred();
     const notification = deferred();
     let runs = 0;
-    const { gateway, calls } = makeGateway({ stopNotifier: () => notification.promise });
-    // Execute the actual scheduler, with fake trades and no exchange access.
-    const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-    const scheduler = source.slice(source.indexOf('const schedulerState = {}'), source.indexOf('// ============ Start Server'));
-    const context = vm.createContext({
-      gatewayShutdown: gateway,
-      getGlobalConfig: () => ({ simpleDcaEnabled: true }),
-      isMaintenanceActive: () => false,
-      getEnabledFunds: () => [{ exchange: 'fake', pair: 'BTC-USD' }],
-      getFundConfig: () => ({ intervalType: 'hourly' }),
-      normalizeConfig: (config) => config,
-      fundKey: () => 'fake/BTC-USD', fundLabel: () => 'fake/BTC-USD',
-      hasRunThisInterval: () => false,
-      formatInterval: () => 'hourly', getRunIdentifier: () => 'fake-run', getNextExecutionTime: () => 0,
-      runIntervalCycle: () => { runs++; return cycle.promise; },
-      log: () => {},
+    let tick;
+    const { gateway, calls } = makeGateway({
+      cancelSchedules: () => { scheduler.stop(); calls.push('cancel'); },
+      stopNotifier: () => notification.promise,
     });
-    vm.runInContext(`${scheduler}\ncheckAndRunIntervalTrade();`, context);
+    const scheduler = createDcaScheduler({
+      ...gateway,
+      // A new fund on each tick would trade again without the shutdown guard.
+      config: {
+        getGlobalConfig: () => ({ simpleDcaEnabled: true }),
+        getEnabledFunds: () => [{ exchange: 'fake', pair: `BTC-${runs}` }],
+        getFundConfig: () => ({ intervalType: '1hour' }),
+      },
+      setTimer: (fn) => { tick = fn; return 'timer'; },
+      clearTimer: (handle) => { assert.equal(handle, 'timer'); },
+      runCycle: () => { runs++; return cycle.promise; }, log: () => {},
+    });
+    scheduler.start();
     const shutdown = gateway.shutdown('SIGTERM');
     assert.equal(gateway.shutdown('SIGINT'), shutdown);
-    vm.runInContext('checkAndRunIntervalTrade()', context);
+    tick();
     await settle();
     assert.equal(runs, 1);
     assert.deepEqual(calls, ['cancel', 'producers']);

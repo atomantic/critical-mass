@@ -2,6 +2,11 @@
 const { beginMaintenance, endMaintenance } = require('./restore-maintenance');
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
 const { ENGINE_MAINTENANCE_TTL_MS, DEFAULT_STOP_TIMEOUT_MS, DEFAULT_DRAIN_TIMEOUT_MS } = require('./restore-coordinator');
+const { getConfiguredExchanges } = require('./config-utils');
+const { drainPendingWrites } = require('./pending-writes');
+const { JOURNAL_WRITE_LABEL } = require('./updown/scorecard');
+const { createGatewayWriters } = require('./gateway-writers');
+const { createContextLogger } = require('./logger');
 
 /** Manual and scheduled backups share the restore lock and fail closed. */
 const performBackup = async ({
@@ -64,4 +69,20 @@ const performBackup = async ({
   }
   return result;
 };
-module.exports = { performBackup };
+
+// The manual and scheduled paths use the same maintenance gate. A fund-state
+// snapshot only copies per-fund files, so it need not await a gateway scorecard
+// journal append that can wait minutes on a replay lock.
+const createGatewayBackupRunner = ({
+  exchangeIPCMap, featureWriters, configuredExchanges = getConfiguredExchanges,
+  drainWrites = drainPendingWrites, logger = createContextLogger({ module: 'backup-coordinator' }),
+}) => (kind, create, { stopGatewayWriters = true } = {}) => performBackup({
+  kind, create, exchangeIPCMap,
+  configuredExchanges: configuredExchanges().filter((name) => exchangeIPCMap[name]),
+  drainPendingWrites: stopGatewayWriters ? drainWrites
+    : (timeoutMs) => drainWrites(timeoutMs, (entry) => entry.label !== JOURNAL_WRITE_LABEL),
+  gatewayWriters: stopGatewayWriters ? createGatewayWriters(featureWriters(), { reloadOnResume: false }) : [],
+  logger,
+});
+
+module.exports = { performBackup, createGatewayBackupRunner };

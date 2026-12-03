@@ -18,39 +18,31 @@ const {
   getEnabledFunds,
   getConfiguredFunds,
   getConfiguredExchanges,
-  getGlobalConfig,
   getBackupConfig,
 } = require('./src/config-utils');
 const {
   normalizeConfig,
-  getNextExecutionTime,
-  getRunIdentifier,
-  hasRunThisInterval,
   formatInterval,
   getTimeUntilNext,
-  planScheduledRetry,
 } = require('./src/interval-utils');
-const { runIntervalCycle } = require('./src/dca-engine');
+const { createDcaScheduler } = require('./src/dca-scheduler');
 const { createNotifier } = require('./src/notifier');
-const { createBackup, pruneBackups, createFundStateBackup, getNewestBackupTimeAsync, getNewestFundStateBackupTime } = require('./src/backup-service');
-const { createBackupScheduler } = require('./src/backup-scheduler');
+const { createBackupScheduler, createBackupKinds } = require('./src/backup-scheduler');
 const { DATA_DIR } = require('./src/paths');
 const {
   readJSON,
   writeJSON,
   calculateCostBasis,
   getNextTradeInfo,
-  fundKey,
   fundLabel,
 } = require('./src/shared-utils');
 const { createIPCClient } = require('./src/ipc/ipc-client');
 const { forwardIPCEvent } = require('./src/ipc/realtime-proxy');
 const { createRealtimeBus } = require('./src/realtime-bus');
-const { performBackup } = require('./src/backup-coordinator');
+const { createGatewayBackupRunner } = require('./src/backup-coordinator');
 const { createGatewayWriters } = require('./src/gateway-writers');
-const { drainPendingWrites, trackPendingWrite } = require('./src/pending-writes');
-const { maintenanceGuard, isMaintenanceActive } = require('./src/restore-maintenance');
-const { JOURNAL_WRITE_LABEL: SCORECARD_JOURNAL_WRITE_LABEL } = require('./src/updown/scorecard');
+const { trackPendingWrite } = require('./src/pending-writes');
+const { maintenanceGuard } = require('./src/restore-maintenance');
 const { createCandleCache } = require('./src/candle-cache');
 const { createProviderStore } = require('./src/ai/provider-store');
 const { createGatewayFeatures, stopProducers } = require('./src/gateway-features');
@@ -125,13 +117,11 @@ const io = createRealtimeBus({
 const notifier = createNotifier({ onStatsChanged: () => io.emit('notifications:stats', {}) });
 
 // Callbacks resolve their owners only when shutdown is requested, after startup.
-let schedulerTimer = null;
 let tailscaleWatcher = null;
 const logRotator = createLogRotator({ files: getPm2LogPaths(pm2Apps), warn: message => log('WARN', message) });
 const gatewayShutdown = createGatewayShutdown({
   cancelSchedules: () => {
-    clearInterval(schedulerTimer);
-    schedulerTimer = null;
+    dcaScheduler.stop();
     gatewayShutdown.track(logRotator.stop());
     backupScheduler.stop();
     tailscaleWatcher?.stop();
@@ -199,69 +189,6 @@ app.param('exchange', (req, res, next, exchange) => {
   next();
 });
 
-// ============ Backup Scheduler ============
-
-// UpDown and Sentinel write gateway-level files (updown-state.json, scorecard
-// journals, sentinel-state.json) that only full archives capture. A fund-state
-// snapshot copies per-fund files alone, so it leaves both running and does not
-// wait on their journal appends, which can sit out a replay's lock for minutes.
-const runBackup = (kind, create, { stopGatewayWriters = true } = {}) => performBackup({
-  kind, create, exchangeIPCMap,
-  configuredExchanges: getConfiguredExchanges().filter((name) => exchangeIPCMap[name]),
-  drainPendingWrites: stopGatewayWriters ? drainPendingWrites
-    : (timeoutMs) => drainPendingWrites(timeoutMs, (entry) => entry.label !== SCORECARD_JOURNAL_WRITE_LABEL),
-  gatewayWriters: stopGatewayWriters ? createGatewayWriters(features.writers(), { reloadOnResume: false }) : [],
-  logger: createContextLogger({ module: 'backup-coordinator' }),
-});
-
-const backupScheduler = createBackupScheduler({
-  getConfig: getBackupConfig,
-  isStopping: () => gatewayShutdown.isStopping(),
-  track: (promise) => gatewayShutdown.track(promise),
-  log,
-  alert: (message, data) => tradeEvents.error('system', message, data),
-  kinds: {
-    archive: {
-      label: 'full archive',
-      failLabel: 'Scheduled backup',
-      intervalKey: 'intervalMs',
-      newest: getNewestBackupTimeAsync,
-      run: async (config) => {
-        log('INFO', '💾 Running scheduled backup...');
-        return runBackup('full archive', async () => {
-          const result = await createBackup({ includePriceCache: config.includePriceCache });
-          if (!result.success) return result;
-          log('INFO', `💾 Scheduled backup created: ${result.filename} (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`);
-          const pruneResult = await pruneBackups(config.maxBackups);
-          if (pruneResult.pruned > 0) {
-            log('INFO', `💾 Pruned ${pruneResult.pruned} old backups, ${pruneResult.remaining} remaining`);
-          }
-          return result;
-        });
-      },
-    },
-    fundState: {
-      label: 'fund state',
-      failLabel: 'Fund-state snapshot',
-      intervalKey: 'fundStateIntervalMs',
-      // Keeps the first snapshot off the archive's instant when both are due at boot.
-      startupOffsetMs: 2 * 60_000,
-      newest: getNewestFundStateBackupTime,
-      run: async (config) => {
-        const result = await runBackup('fund state', () => createFundStateBackup({ maxBackups: config.fundStateMaxBackups }), { stopGatewayWriters: false });
-        if (result.success && result.snapshotId) {
-          log('INFO', `💾 Fund-state snapshot created: ${result.snapshotId} (${result.files} files, ${result.funds.length} funds)`);
-          if (result.pruned > 0) {
-            log('INFO', `💾 Pruned ${result.pruned} old fund-state snapshots, ${result.remaining} remaining`);
-          }
-        }
-        return result;
-      },
-    },
-  },
-});
-const rescheduleBackupTimer = () => backupScheduler.reschedule();
-
 // ============ Crypto Exchange Engine IPC ============
 
 /** @type {Array<(name: string, msg: Object) => void>} */
@@ -311,6 +238,17 @@ const features = createGatewayFeatures([
   io, readJSON, writeJSON, DATA_DIR, providers, candleCache, exchangeIPCMap, log,
   track: gatewayShutdown.track, onIpcEvent: (listener) => ipcEventListeners.push(listener),
 });
+const runBackup = createGatewayBackupRunner({ exchangeIPCMap, featureWriters: features.writers });
+const backupScheduler = createBackupScheduler({
+  getConfig: getBackupConfig,
+  isStopping: gatewayShutdown.isStopping,
+  track: gatewayShutdown.track,
+  log,
+  alert: (message, data) => tradeEvents.error('system', message, data),
+  kinds: createBackupKinds({ runBackup, log }),
+});
+const rescheduleBackupTimer = () => backupScheduler.reschedule();
+
 const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
 features.register(routes, io);
@@ -411,77 +349,7 @@ io.on('connection', (socket) => {
 
 // ============ Scheduler ============
 
-const schedulerState = {};
-
-const checkAndRunIntervalTrade = () => {
-  if (gatewayShutdown.isStopping()) return;
-  if (!getGlobalConfig().simpleDcaEnabled) return;
-  // A scheduled DCA buy writes the same files a restore is replacing.
-  if (isMaintenanceActive()) {
-    log('INFO', '⏸️  Scheduled trade check skipped: gateway is in restore maintenance');
-    return;
-  }
-
-  // Scheduled per FUND, not per exchange: each enabled fund has its own
-  // interval config, its own state file and its own budget, so a second fund
-  // on an exchange must get its own cycle instead of the default fund being
-  // charged for it (#546).
-  for (const { exchange, pair } of getEnabledFunds()) {
-    const config = normalizeConfig(getFundConfig(exchange, pair));
-    const { intervalType } = config;
-    const key = fundKey(exchange, pair);
-    const label = fundLabel(exchange, pair);
-
-    if (!schedulerState[key]) {
-      schedulerState[key] = { lastRunId: null, nextExecutionTime: 0 };
-    }
-
-    if (hasRunThisInterval(schedulerState[key].lastRunId, intervalType)) {
-      continue;
-    }
-
-    const now = Date.now();
-    const nextExec = schedulerState[key].nextExecutionTime;
-
-    if (now >= nextExec) {
-      const intervalLabel = formatInterval(intervalType);
-      log('INFO', `[${label}] Scheduled ${intervalLabel} trade starting at ${new Date().toISOString()}`);
-      const runId = getRunIdentifier(intervalType);
-      const intervalEnd = getNextExecutionTime(intervalType);
-      schedulerState[key].lastRunId = runId;
-      schedulerState[key].nextExecutionTime = intervalEnd;
-
-      gatewayShutdown.track(runIntervalCycle(exchange, pair))
-        .then(result => {
-          schedulerState[key].lastAlertAt = null;
-          log('INFO', `[${label}] Scheduled trade complete: ${result.status}`);
-        })
-        .catch(err => {
-          // A transient exchange error (price, balance or order-status read)
-          // would otherwise skip this fund's buy for the whole interval with
-          // nothing but a console line. Re-running is safe: runIntervalCycle
-          // re-checks the persisted interval, pending buy and placement
-          // intents — the manual trade route relies on the same guarantee.
-          const entry = schedulerState[key];
-          const now = Date.now();
-          const { failures, retryAt, alert } = planScheduledRetry(entry, { runId, now, intervalEnd });
-          entry.retryRunId = runId;
-          entry.retryCount = failures;
-          let next = `no further automatic retry this ${intervalLabel} interval — trigger the trade manually once the cause is fixed`;
-          if (retryAt !== null && entry.lastRunId === runId) {
-            entry.lastRunId = null;
-            entry.nextExecutionTime = retryAt;
-            next = `retrying at ${new Date(retryAt).toISOString()}`;
-          }
-          log('ERROR', `[${label}] Scheduled trade failed: ${err.message}; ${next}`);
-          if (alert) {
-            entry.lastAlertAt = now;
-            tradeEvents.error(exchange, `[${label}] Scheduled ${intervalLabel} trade failed: ${err.message}; ${next}`, { pair, failures });
-          }
-        });
-    }
-  }
-};
+const dcaScheduler = createDcaScheduler({ isStopping: gatewayShutdown.isStopping, track: gatewayShutdown.track });
 
 // ============ Start Server ============
 //
@@ -557,12 +425,7 @@ const startGatewayServices = () => {
   // Start backup scheduler
   rescheduleBackupTimer();
 
-  // Check for scheduled trades every 30 seconds
-  const globalConfig = getGlobalConfig();
-  schedulerTimer = setInterval(checkAndRunIntervalTrade, globalConfig.schedulerInterval || 30000);
-
-  // Check immediately on startup
-  checkAndRunIntervalTrade();
+  dcaScheduler.start();
 };
 
 bindGatewayListeners({
