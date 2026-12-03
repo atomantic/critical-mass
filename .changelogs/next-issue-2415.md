@@ -1,0 +1,1 @@
+- Prepare the admin screens for consistent page titles, service indicators, and loading and retry controls.

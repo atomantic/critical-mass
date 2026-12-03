@@ -16,7 +16,7 @@ import { apiGet, apiPost, apiRequest } from '../utils/apiClient'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { runDashboardAction } from '../utils/dashboardAction.mjs'
 import { formatCountdown } from '../utils/countdown.mjs'
-import ToggleSwitch from './ToggleSwitch'
+import ToggleSwitch from './ui/ToggleSwitch'
 import DcaHoldingsSummary from './dca/DcaHoldingsSummary'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 

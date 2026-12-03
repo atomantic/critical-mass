@@ -111,7 +111,7 @@ function createView(name) {
       if (name === '../hooks/useRealtimeRefresh') return asHookModule(() => {})
       if (name === './ui/FormControls') return { DurationInput: 'duration-input', FormInput: 'form-input', FormSelect: 'form-select' }
       if (name === '../lib/routerContext') return { useUnsavedChanges() {} }
-      if (name === './ModalDialog') return ({ children }) => children
+      if (name === './ui/ModalDialog') return ({ children }) => children
       if (name === './ui/ConfirmDialog') return ConfirmDialogFixture
       if (name === './ui/Button' || name === './Button') return 'button'
       if (name === './ui/NumberInput') return 'number-input'

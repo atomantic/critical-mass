@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import CostBasisDCA from '../src/components/CostBasisDCA.jsx'
 import Dashboard from '../src/components/Dashboard.jsx'
 
-vi.mock('../src/components/Toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
+vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 vi.mock('../src/components/ActivityFeed', () => ({ default: () => null }))
 vi.mock('../src/components/FailedSellPlacements', () => ({ default: () => null }))
 vi.mock('../src/components/DcaPlacementRecovery', () => ({ default: () => null }))

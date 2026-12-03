@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import ModalDialog from '../src/components/ModalDialog'
+import ModalDialog from '../src/components/ui/ModalDialog'
 import ConfirmDialog from '../src/components/ui/ConfirmDialog'
 
 // jsdom does not implement <dialog> modality; model open/close/cancel.

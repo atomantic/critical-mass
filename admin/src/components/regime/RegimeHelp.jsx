@@ -1,4 +1,4 @@
-import InfoTooltip from '../InfoTooltip'
+import InfoTooltip from '../ui/InfoTooltip'
 
 // Info icon + help popup for config labels
 export function ConfigTooltip({ tip, align = 'center', width = 'w-52' }) {

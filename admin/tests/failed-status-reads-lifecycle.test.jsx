@@ -7,7 +7,7 @@ import useDcaConversion from '../src/components/regime/useDcaConversion'
 import EmptyRegimeState from '../src/components/regime/EmptyRegimeState'
 
 const toasts = []
-vi.mock('../src/components/Toast', () => ({ useToast: () => ({ addToast: t => toasts.push(t) }) }))
+vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: t => toasts.push(t) }) }))
 vi.mock('../src/lib/realtime', () => ({
   getRealtimeClient: () => ({ on: () => {}, off: () => {}, connect: () => {}, disconnect: () => {}, emit: () => {} }),
 }))

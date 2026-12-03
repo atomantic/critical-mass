@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ToastProvider } from '../src/components/Toast'
+import { ToastProvider } from '../src/components/ui/Toast'
 import { useDraftConfig } from '../src/hooks/useDraftConfig'
 
 afterEach(cleanup)

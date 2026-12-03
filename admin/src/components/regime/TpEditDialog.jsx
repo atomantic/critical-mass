@@ -1,5 +1,5 @@
 import Button from '../ui/Button'
-import ModalDialog from '../ModalDialog'
+import ModalDialog from '../ui/ModalDialog'
 import { formatUsd } from '../../utils/format.mjs'
 
 // Set-TP-target editor for one celestial body (by % above average cost, or by

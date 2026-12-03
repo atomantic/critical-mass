@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
-import { ToastProvider } from '../src/components/Toast'
+import { ToastProvider } from '../src/components/ui/Toast'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }

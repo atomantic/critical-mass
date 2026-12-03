@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import ExchangeSelector from '../src/components/ExchangeSelector'
-import ModalDialog from '../src/components/ModalDialog'
+import ModalDialog from '../src/components/ui/ModalDialog'
 import { BrowserRouter } from '../src/lib/router'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({

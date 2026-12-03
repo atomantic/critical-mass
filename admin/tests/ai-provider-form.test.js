@@ -54,10 +54,10 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
     require: name => {
       if (name === 'react') return hooks
       if (name === '../ui/touchTarget') return { TOUCH_TARGET: 'min-h-11' }
-      if (name === '../ModalDialog') return { default: ({ children }) => children }
+      if (name === '../ui/ModalDialog') return { default: ({ children }) => children }
       if (name === '../ui/Button') return 'button'
       if (name === '../useToast') return { useNotify: () => () => {} }
-      if (name === '../DestructiveConfirmation') return { default: ({ children }) => children }
+      if (name === '../ui/DestructiveConfirmation') return { default: ({ children }) => children }
       if (name === '../../utils/format.mjs') return valueFormatters
       if (name === '../../utils/apiClient') return apiClientStub(fetch)
       if (name === '../../utils/runLifecycle.mjs') return { createRunLifecycle: () => ({ execute() {}, dispose() {} }), RUN_NOTICE: {} }

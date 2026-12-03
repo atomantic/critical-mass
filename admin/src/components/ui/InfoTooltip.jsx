@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { computeTooltipPosition, MARGIN } from './tooltipPosition.mjs'
+import { computeTooltipPosition, MARGIN } from '../tooltipPosition.mjs'
 
 const WIDTHS = { 'w-52': 208, 'w-72': 288, 'w-80': 320 }
 
