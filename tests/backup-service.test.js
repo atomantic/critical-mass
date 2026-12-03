@@ -462,7 +462,7 @@ describe('backup-service — credential exclusion', () => {
 
   it('excludes interrupted credential writer siblings, including a real provider-store crash window', async () => {
     const { createProviderStore } = require('../src/ai/provider-store');
-    const store = createProviderStore({ dataDir: DATA_DIR, allowedOrigins: new Set(['https://api.openai.com']) });
+    const store = createProviderStore({ dataDir: DATA_DIR });
     store.create({ id: 'backup-fixture', name: 'Backup fixture', endpoint: 'https://api.openai.com/v1', apiKey: 'synthetic-old-key' });
 
     // Kill the real provider store after atomicWriteSync has written its temp
@@ -470,7 +470,7 @@ describe('backup-service — credential exclusion', () => {
     const crashScript = `
       const fs = require('node:fs');
       const { createProviderStore } = require(process.argv[1]);
-      const store = createProviderStore({ dataDir: process.argv[2], allowedOrigins: new Set(['https://api.openai.com']) });
+      const store = createProviderStore({ dataDir: process.argv[2] });
       fs.fsyncSync = () => process.kill(process.pid, 'SIGKILL');
       store.update('backup-fixture', { apiKey: 'synthetic-crash-window-key' });
     `;

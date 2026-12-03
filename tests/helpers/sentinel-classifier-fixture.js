@@ -43,8 +43,7 @@ const loadClassifier = (options = {}) => {
       if (name === './feed-poller') return feedPoller;
       if (name === '../ai-security') return {
         ...aiSecurity,
-        parseAllowedOrigins: () => new Set(['https://provider.example']),
-        createAllowlistedFetch: (allowedOrigins) => aiSecurity.createAllowlistedFetch(allowedOrigins, async (url, request) => {
+        createProviderFetch: () => aiSecurity.createProviderFetch(async (url, request) => {
           dispatches++;
           return options.fetch ? options.fetch(url, request) : successfulResponse();
         }),

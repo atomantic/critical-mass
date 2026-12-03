@@ -3,15 +3,15 @@
  * AI Routes — /api/providers and /api/runs.
  *
  * Owned API-provider management and prompt runs for the admin AI Providers
- * page (formerly mounted from portos-ai-toolkit). Only OpenAI-compatible API
- * providers whose origin is listed in AI_ALLOWED_ENDPOINTS can be saved,
- * tested or run; provider secrets are redacted in every response and restored
- * from the stored record when a client echoes the redaction marker back.
+ * page (formerly mounted from portos-ai-toolkit). OpenAI-compatible API
+ * providers use their saved HTTP(S) endpoints. Responses redact provider
+ * secrets and updates preserve the stored value when the client echoes the
+ * redaction marker.
  */
 
 const { createContextLogger } = require('../logger');
 const { ts } = require('../time-utils');
-const { parseAllowedOrigins, redactSecrets } = require('../ai-security');
+const { redactSecrets } = require('../ai-security');
 const { createProviderStore } = require('../ai/provider-store');
 const { createRunRecorder, isValidRunId } = require('../ai/run-recorder');
 const { asyncRoute, parsePaging } = require('./route-utils');
@@ -27,10 +27,10 @@ const DEFAULT_RUN_LIST_LIMIT = 50;
 /**
  * @param {import('express').Express} app
  * @param {{ DATA_DIR: string, trackBackgroundWork?: (work: Promise<void>) => unknown }} sharedDeps
- * @param {{ allowedOrigins?: Set<string>, fetchImpl?: typeof fetch, maxConcurrentRuns?: number, maxRuns?: number }} [options] - injectable for tests
+ * @param {{ fetchImpl?: typeof fetch, maxConcurrentRuns?: number, maxRuns?: number }} [options] - injectable for tests
  */
-module.exports = (app, { DATA_DIR, trackBackgroundWork }, { allowedOrigins = parseAllowedOrigins(), fetchImpl, maxConcurrentRuns = 3, maxRuns } = {}) => {
-  const providers = createProviderStore({ dataDir: DATA_DIR, allowedOrigins, fetchImpl });
+module.exports = (app, { DATA_DIR, trackBackgroundWork }, { fetchImpl, maxConcurrentRuns = 3, maxRuns } = {}) => {
+  const providers = createProviderStore({ dataDir: DATA_DIR, fetchImpl });
   const runs = createRunRecorder({
     dataDir: DATA_DIR,
     providers,

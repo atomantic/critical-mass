@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('http');
 
 const {
-  MAX_RESPONSE_BYTES, REDACTED, createAllowlistedFetch, extractJsonObject,
+  MAX_RESPONSE_BYTES, REDACTED, createProviderFetch, extractJsonObject,
   redactSecrets, restoreRedactedValues, scrubSecretText, stripThinkBlocks, validateProvider,
 } = require('../src/ai-security');
 
@@ -44,8 +44,6 @@ const listen = async (handler) => {
 };
 
 describe('AI provider security policy', () => {
-  const allowed = new Set(['https://api.example.com']);
-
   it('redacts provider secrets recursively', () => {
     assert.deepEqual(redactSecrets({ provider: { apiKey: 'secret', secretEnvVars: ['SERVICE_CREDENTIAL'], envVars: { OPENAI_API_KEY: 'nested', SERVICE_CREDENTIAL: 'declared', SAFE_MODE: '1' }, name: 'safe' }, token: 'other' }), {
       provider: { apiKey: REDACTED, secretEnvVars: ['SERVICE_CREDENTIAL'], envVars: { OPENAI_API_KEY: REDACTED, SERVICE_CREDENTIAL: REDACTED, SAFE_MODE: '1' }, name: 'safe' },
@@ -62,44 +60,29 @@ describe('AI provider security policy', () => {
     });
   });
 
-  it('accepts only allowlisted http(s) API providers without endpoint credentials', () => {
-    assert.equal(validateProvider({ type: 'api', endpoint: 'https://api.example.com/v1' }, allowed), null);
-    assert.match(validateProvider({ type: 'cli', command: 'codex' }, allowed), /CLI providers are not supported/);
-    assert.match(validateProvider({ type: 'other' }, allowed), /type must be api/);
-    assert.match(validateProvider(null, allowed), /type must be api/);
-    assert.match(validateProvider({ type: 'api', endpoint: 'not a url' }, allowed), /valid URL/);
-    assert.match(validateProvider({ type: 'api', endpoint: 'https://user:pw@api.example.com/v1' }, allowed), /credentials/);
-    assert.match(validateProvider({ type: 'api', endpoint: 'https://metadata.invalid/v1' }, allowed), /not allowlisted/);
-    assert.match(validateProvider({ type: 'api', endpoint: 'file:///etc/passwd' }, new Set(['null'])), /http or https/);
+  it('accepts HTTP(S) API providers without endpoint credentials', () => {
+    assert.equal(validateProvider({ type: 'api', endpoint: 'https://api.example.com/v1' }), null);
+    assert.match(validateProvider({ type: 'cli', command: 'codex' }), /CLI providers are not supported/);
+    assert.match(validateProvider({ type: 'other' }), /type must be api/);
+    assert.match(validateProvider(null), /type must be api/);
+    assert.match(validateProvider({ type: 'api', endpoint: 'not a url' }), /valid URL/);
+    assert.match(validateProvider({ type: 'api', endpoint: 'https://user:pw@api.example.com/v1' }), /credentials/);
+    assert.equal(validateProvider({ type: 'api', endpoint: 'http://localhost:11434/v1' }), null);
+    assert.match(validateProvider({ type: 'api', endpoint: 'file:///fixture' }), /http or https/);
   });
 
-  it('refuses a non-allowlisted origin before contacting it', async () => {
+  it('rejects a non-HTTP endpoint before fetching', async () => {
     let calls = 0;
-    const guarded = createAllowlistedFetch(allowed, async () => { calls += 1; return new Response('unexpected'); });
-    await assert.rejects(guarded('https://metadata.invalid/v1/models'), /origin is not allowlisted/);
+    const guarded = createProviderFetch(async () => { calls += 1; return new Response('unexpected'); });
+    await assert.rejects(guarded('file:///fixture'), /must use http or https/);
     assert.equal(calls, 0);
   });
 
-  it('blocks a redirect from an allowed provider to an unapproved origin', async (t) => {
-    let targetReached = false;
-    const target = await listen((req, res) => { targetReached = true; res.end('unexpected'); });
-    t.after(target.close);
-    const redirector = await listen((req, res) => {
-      res.writeHead(307, { Location: `${target.origin}/models` });
-      res.end();
-    });
-    t.after(redirector.close);
-
-    const guarded = createAllowlistedFetch(new Set([redirector.origin]));
-    await assert.rejects(guarded(`${redirector.origin}/start`), /redirect origin is not allowlisted/);
-    assert.equal(targetReached, false);
-  });
-
-  it('rejects credentials and non-HTTP schemes on redirects to allowlisted origins', async () => {
+  it('rejects credentials and non-HTTP schemes on redirects', async () => {
     const locations = ['https://user:secret@api.example.com/final', 'blob:https://api.example.com/fixture'];
     for (const location of locations) {
       let calls = 0;
-      const guarded = createAllowlistedFetch(allowed, async () => {
+      const guarded = createProviderFetch(async () => {
         calls++;
         return Response.redirect(location, 307);
       });
@@ -108,7 +91,7 @@ describe('AI provider security policy', () => {
     }
   });
 
-  it('follows allowlisted redirects and drops Authorization across origins', async (t) => {
+  it('follows redirects and drops Authorization across origins', async (t) => {
     const seen = [];
     const target = await listen((req, res) => { seen.push({ method: req.method, auth: req.headers.authorization }); res.end('ok'); });
     t.after(target.close);
@@ -119,10 +102,20 @@ describe('AI provider security policy', () => {
     });
     t.after(redirector.close);
 
-    const guarded = createAllowlistedFetch(new Set([redirector.origin, target.origin]));
+    const guarded = createProviderFetch();
     const response = await guarded(`${redirector.origin}/start`, { method: 'POST', body: 'x', headers: { Authorization: 'Bearer secret' } });
     assert.equal(await response.text(), 'ok');
     assert.deepEqual(seen, [{ method: 'POST', auth: 'Bearer secret' }, { method: 'GET', auth: undefined }]);
+  });
+
+  it('stops after five redirects', async () => {
+    let requests = 0;
+    const guarded = createProviderFetch(async () => {
+      requests++;
+      return new Response(null, { status: 307, headers: { Location: '/again' } });
+    });
+    await assert.rejects(guarded('https://api.example.com/start'), /exceeded the redirect limit/);
+    assert.equal(requests, 6);
   });
 
   for (const contentLength of [undefined, '1', String(MAX_RESPONSE_BYTES + 1000000)]) {
@@ -131,7 +124,7 @@ describe('AI provider security policy', () => {
       let cancelled = 0;
       let cancellationReason;
       const chunk = Buffer.from('é'.repeat(32 * 1024));
-      const guarded = createAllowlistedFetch(allowed, async () => new Response(new ReadableStream({
+      const guarded = createProviderFetch(async () => new Response(new ReadableStream({
         pull(controller) { emitted += chunk.byteLength; controller.enqueue(chunk); },
         cancel(reason) { cancelled += 1; cancellationReason = reason; },
       }, { highWaterMark: 0 }), { headers: contentLength ? { 'Content-Length': contentLength } : {} }));
@@ -157,7 +150,7 @@ describe('AI provider security policy', () => {
       cancel() { cancelled = true; },
     }), { status: 201, statusText: 'Created', headers: { 'Content-Type': 'text/plain' } });
     Object.defineProperty(source, 'url', { value: 'https://api.example.com/final' });
-    const guarded = createAllowlistedFetch(allowed, async () => source);
+    const guarded = createProviderFetch(async () => source);
     const response = await guarded('https://api.example.com/models');
     assert.equal(response.status, 201);
     assert.equal(response.statusText, 'Created');
@@ -165,13 +158,13 @@ describe('AI provider security policy', () => {
     assert.equal(response.url, source.url);
     assert.equal((await response.arrayBuffer()).byteLength, MAX_RESPONSE_BYTES);
     assert.equal(cancelled, false);
-    const empty = createAllowlistedFetch(allowed, async () => new Response(null, { status: 204 }));
+    const empty = createProviderFetch(async () => new Response(null, { status: 204 }));
     assert.equal((await empty('https://api.example.com/models')).body, null);
   });
 
   it('propagates caller body cancellation to the upstream reader', async () => {
     let reason;
-    const guarded = createAllowlistedFetch(allowed, async () => new Response(new ReadableStream({
+    const guarded = createProviderFetch(async () => new Response(new ReadableStream({
       cancel(value) { reason = value; },
     })));
     const response = await guarded('https://api.example.com/models');
@@ -182,7 +175,7 @@ describe('AI provider security policy', () => {
   it('aborts a pending read even when the upstream ignores the request signal', async () => {
     let cancelled = false;
     const controller = new AbortController();
-    const guarded = createAllowlistedFetch(allowed, async () => new Response(new ReadableStream({
+    const guarded = createProviderFetch(async () => new Response(new ReadableStream({
       pull() { /* stalled peer */ },
       cancel() { cancelled = true; },
     })));
@@ -195,7 +188,7 @@ describe('AI provider security policy', () => {
 
   it('reports overflow without waiting for a stalled upstream cancellation', async () => {
     let cancelled = false;
-    const guarded = createAllowlistedFetch(allowed, async () => new Response(new ReadableStream({
+    const guarded = createProviderFetch(async () => new Response(new ReadableStream({
       pull(controller) { controller.enqueue(new Uint8Array(MAX_RESPONSE_BYTES + 1)); },
       cancel() { cancelled = true; return new Promise(() => {}); },
     }, { highWaterMark: 0 })));

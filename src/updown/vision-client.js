@@ -8,7 +8,7 @@
  * dependency: the route validates the HTTP request and shapes the response.
  */
 
-const { AiEndpointError, createAllowlistedFetch, extractJsonObject, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
+const { AiEndpointError, createProviderFetch, extractJsonObject, scrubSecretText, stripThinkBlocks, validateProvider } = require('../ai-security');
 const { parseFiniteNumber } = require('../shared-utils');
 
 const ALLOWED_EXTRACTED_KEYS = new Set([
@@ -169,10 +169,10 @@ const applyExpiry = (extracted, now = Date.now()) => {
  */
 
 /**
- * @param {{fetchImpl?: typeof fetch, allowedOrigins: Set<string>}} deps
+ * @param {{fetchImpl?: typeof fetch}} deps
  */
-const createVisionClient = ({ fetchImpl, allowedOrigins }) => {
-  const fetchProvider = createAllowlistedFetch(allowedOrigins, fetchImpl);
+const createVisionClient = ({ fetchImpl }) => {
+  const fetchProvider = createProviderFetch(fetchImpl);
   /**
    * Send a screenshot to an OpenAI-compatible vision provider and return the
    * sanitized extracted fields, or an `{ ok:false, status, error }` the route
@@ -181,14 +181,14 @@ const createVisionClient = ({ fetchImpl, allowedOrigins }) => {
    * @returns {Promise<VisionResult>}
    */
   const analyzeScreenshot = async ({ provider, providerId, model, imageBuffer, mediaType, logger }) => {
-    const endpointError = validateProvider(provider, allowedOrigins);
+    const endpointError = validateProvider(provider);
     if (endpointError) {
       logger.warn(`⚠️ 🤖 UpDown screenshot rejected: unsafe endpoint for "${providerId}": ${endpointError}`, {
         action: 'screenshot',
         provider: providerId,
         error: endpointError,
       });
-      return { ok: false, status: 400, error: 'Provider endpoint is misconfigured. Contact the administrator.' };
+      return { ok: false, status: 400, error: endpointError };
     }
 
     const base64Image = imageBuffer.toString('base64');
@@ -239,17 +239,17 @@ const createVisionClient = ({ fetchImpl, allowedOrigins }) => {
       const content = result?.choices?.[0]?.message?.content;
       aiResponse = typeof content === 'string' ? content : '';
     } catch (err) {
-      const isSsrfBlock = err instanceof AiEndpointError;
+      const isEndpointError = err instanceof AiEndpointError;
       const error = scrubSecretText(err.message, [provider.apiKey]);
       logger.error(`❌ 🤖 UpDown screenshot AI failed: ${error}`, {
         action: 'screenshot',
         provider: providerId,
         model,
-        ssrfBlocked: isSsrfBlock,
+        endpointRejected: isEndpointError,
         error,
       });
-      if (isSsrfBlock) {
-        return { ok: false, status: 502, error: 'AI provider endpoint is misconfigured. Contact the administrator.' };
+      if (isEndpointError) {
+        return { ok: false, status: 502, error };
       }
       return { ok: false, status: 502, error: `AI request failed: ${error}` };
     } finally {

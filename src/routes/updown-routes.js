@@ -11,7 +11,6 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { createContextLogger } = require('../logger');
-const { parseAllowedOrigins } = require('../ai-security');
 const { parsePaging, pagedEnvelope } = require('./route-utils');
 const { createTradeLog } = require('../updown/trade-log');
 const { readLastArchive } = require('../updown/source-switch');
@@ -175,7 +174,7 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('express').Express} app
- * @param {{updownService: Object, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, readJSON: Function, DATA_DIR: string, fetchImpl?: typeof fetch, allowedAiOrigins?: Set<string>}} deps
+ * @param {{updownService: Object, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, readJSON: Function, DATA_DIR: string, fetchImpl?: typeof fetch}} deps
  */
 module.exports = (app, deps) => {
   const {
@@ -190,13 +189,9 @@ module.exports = (app, deps) => {
     writeJSON,
     DATA_DIR,
     fetchImpl,
-    allowedAiOrigins = parseAllowedOrigins(),
   } = deps;
   const PROVIDERS_PATH = path.join(DATA_DIR, 'providers.json');
-  const visionClient = createVisionClient({
-    fetchImpl,
-    allowedOrigins: allowedAiOrigins,
-  });
+  const visionClient = createVisionClient({ fetchImpl });
 
   // --- AI Vision: providers list ---
   app.get('/api/updown/providers', (req, res) => {

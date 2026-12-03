@@ -9,7 +9,6 @@ const repo = path.resolve(__dirname, '..');
 const fixtureSecret = 'fixture-only-bootstrap-secret-1234567890';
 const fixtureEnv = [
   'OPERATOR_BOOTSTRAP_SECRET=' + fixtureSecret,
-  'AI_ALLOWED_ENDPOINTS=https://fixture.invalid',
   'HOST=127.0.0.1',
   'CORS_ORIGINS=https://fixture.invalid',
   'PORT=5580',
@@ -44,10 +43,10 @@ test('loads root .env from another cwd and preserves inherited values, including
     const assert = require('node:assert/strict');
     assert.equal(${load}, true);
     assert.equal(process.env.OPERATOR_BOOTSTRAP_SECRET, ${JSON.stringify(fixtureSecret)});
-    assert.equal(process.env.AI_ALLOWED_ENDPOINTS, 'https://inherited.invalid');
+    assert.equal(process.env.CORS_ORIGINS, 'https://inherited.invalid');
     assert.equal(process.env.HOST, '');
     assert.equal(process.env.PORT, '5580');
-  `, { AI_ALLOWED_ENDPOINTS: 'https://inherited.invalid', HOST: '' });
+  `, { CORS_ORIGINS: 'https://inherited.invalid', HOST: '' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '');
 });
@@ -59,9 +58,9 @@ test('missing .env preserves externally injected container settings', t => {
     assert.equal(${load}, false);
     const config = require(process.env.FIXTURE_ROOT + '/ecosystem.config.cjs');
     assert.equal(config.apps[0].env.OPERATOR_BOOTSTRAP_SECRET, 'injected');
-    assert.equal(process.env.AI_ALLOWED_ENDPOINTS, 'https://injected.invalid');
+    assert.equal(process.env.CORS_ORIGINS, 'https://injected.invalid');
     assert.equal(process.env.HOST, undefined);
-  `, { OPERATOR_BOOTSTRAP_SECRET: 'injected', AI_ALLOWED_ENDPOINTS: 'https://injected.invalid' });
+  `, { OPERATOR_BOOTSTRAP_SECRET: 'injected', CORS_ORIGINS: 'https://injected.invalid' });
   assert.equal(result.status, 0, result.stderr);
 });
 
@@ -74,7 +73,7 @@ test('PM2 captures bootstrap settings after loading .env and retains service por
       assert.equal(env.OPERATOR_BOOTSTRAP_SECRET, ${JSON.stringify(fixtureSecret)});
       assert.equal(env.PORT, 5570);
     }
-    assert.equal(process.env.AI_ALLOWED_ENDPOINTS, 'https://fixture.invalid');
+    assert.equal(process.env.CORS_ORIGINS, 'https://fixture.invalid');
   `);
   assert.equal(result.status, 0, result.stderr);
 });
@@ -134,7 +133,7 @@ test('development children inherit root settings before their environments are b
     const [server, ui] = developmentChildren();
     for (const child of [server, ui]) {
       assert.equal(child.env.OPERATOR_BOOTSTRAP_SECRET, ${JSON.stringify(fixtureSecret)});
-      assert.equal(child.env.AI_ALLOWED_ENDPOINTS, 'https://fixture.invalid');
+      assert.equal(child.env.CORS_ORIGINS, 'https://fixture.invalid');
     }
     assert.equal(server.env.PORT, '5580');
     assert.equal(ui.env.VITE_API_PORT, '5580');
@@ -155,7 +154,6 @@ for (const entry of ['server.js', 'index.js']) {
       Module._load = function(request, parent, ...args) {
         if (parent?.filename === entry && request !== './src/runtime-env') {
           assert.equal(process.env.OPERATOR_BOOTSTRAP_SECRET, ${JSON.stringify(fixtureSecret)});
-          assert.equal(process.env.AI_ALLOWED_ENDPOINTS, 'https://fixture.invalid');
           assert.equal(process.env.CORS_ORIGINS, 'https://fixture.invalid');
           assert.equal(process.env.HOST, '127.0.0.1');
           checked = true;

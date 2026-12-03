@@ -94,7 +94,7 @@ describe('Sentinel process-local hourly AI attempt budget', () => {
 
   it('does not charge endpoints rejected before dispatch', async () => {
     const fixture = loadClassifier();
-    const provider = { enabled: true, type: 'api', endpoint: 'http://localhost:11434/v1' };
+    const provider = { enabled: true, type: 'api', endpoint: 'file:///fixture' };
     fixture.setProviders({ test: provider });
     for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI(item, aiConfig);
     assert.equal(fixture.dispatchCount(), 0);
