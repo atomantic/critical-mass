@@ -1,1 +1,2 @@
 - Notifications and Backup Settings now show unsaved edits, offer Discard, and warn before leaving an edited form. Both display consistent save confirmation and keep pending edits when a save fails.
+- Sentinel and Arbitrage settings now warn before discarding edits and confirm saves. Refreshes keep in-progress edits, and saves submit only the settings changed in the form.

@@ -17,14 +17,14 @@ const fieldStyles = {
 
 export function FormInput({
   id, name, label, hint, value, onChange, type = 'text', className = '',
-  readOnly = false, density = 'compact', ...inputProps
+  readOnly = false, density = 'compact', rawNumber = false, multiline = false, ...inputProps
 }) {
   const generatedId = useId()
   const inputId = id ?? generatedId
   const hintId = `${inputId}-hint`
   const styles = fieldStyles[density]
-  const numeric = type === 'number'
-  const Control = numeric ? NumberInput : 'input'
+  const numeric = type === 'number' && !rawNumber
+  const Control = multiline ? 'textarea' : numeric ? NumberInput : 'input'
   const decimalText = numeric && density === 'compact'
   return (
     <div className={className}>
@@ -32,7 +32,7 @@ export function FormInput({
       <Control
         id={inputId}
         name={name}
-        type={decimalText ? 'text' : type}
+        type={multiline ? undefined : decimalText ? 'text' : type}
         inputMode={decimalText ? 'decimal' : undefined}
         aria-describedby={hint ? hintId : undefined}
         value={value ?? ''}

@@ -83,6 +83,90 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   })
 })
 
+it('keeps dirty settings across refreshes and ignores a status read that predates the save', async () => {
+  let current = config
+  let holdRead = false
+  let finishRead, finishWrite
+  const writes = vi.fn()
+  const defaultRead = fetch.getMockImplementation()
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') {
+      const snapshot = { ...status, config: current }
+      if (holdRead) {
+        holdRead = false
+        return new Promise(resolve => { finishRead = () => resolve(ok(snapshot)) })
+      }
+      return ok(snapshot)
+    }
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      const updates = JSON.parse(options.body)
+      writes(updates)
+      return new Promise(resolve => {
+        finishWrite = () => {
+          current = { ...current, ...updates }
+          resolve(ok({ config: current }))
+        }
+      })
+    }
+    return defaultRead(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+  const notional = screen.getByLabelText('Quote routes at ($)')
+  const poll = () => fireEvent.click(screen.getByRole('button', { name: 'Poll now' }))
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+  current = { ...current, notionalUsd: 1500 }
+  poll()
+  await waitFor(() => expect(notional.value).toBe('1500'))
+  fireEvent.change(input, { target: { value: '75' } })
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+
+  current = { ...current, notionalUsd: 1750 }
+  holdRead = true
+  poll()
+  await waitFor(() => expect(finishRead).toBeTypeOf('function'))
+  save()
+  expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
+  expect(input.matches(':disabled')).toBe(true)
+  expect(writes).toHaveBeenCalledExactlyOnceWith({ alertMinNetBps: 75 })
+
+  await act(async () => finishWrite())
+  expect(await screen.findByText('Settings saved.')).toBeTruthy()
+  await act(async () => finishRead())
+  expect(input.value).toBe('75')
+  expect(notional.value).toBe('1750')
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+})
+
+it('keeps confirmed settings and shows the persistence warning when readback fails', async () => {
+  const message = 'Config saved and monitor restarted, but alert state could not be written'
+  const defaultRead = fetch.getMockImplementation()
+  let saved = false
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      saved = true
+      return { ok: false, status: 500, json: async () => ({
+        success: false,
+        config: { ...config, alertMinNetBps: 75 },
+        persistence: { configSaved: true, alertStateSaved: false },
+        error: message,
+      }) }
+    }
+    if (url === '/api/arbitrage/status' && saved) return { ok: false, status: 503, json: async () => ({}) }
+    return defaultRead(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+  fireEvent.change(input, { target: { value: '75' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+
+  expect(await screen.findByText('Settings saved.')).toBeTruthy()
+  expect(screen.getByText(message)).toBeTruthy()
+  expect(input.value).toBe('75')
+  expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+})
+
 it('shows every validation issue when a settings save fails', async () => {
   const read = fetch.getMockImplementation()
   fetch.mockImplementation(async (url, options) => {
