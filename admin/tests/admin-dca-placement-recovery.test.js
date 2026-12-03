@@ -67,7 +67,7 @@ function view(name, fetchImpl, extra = {}) {
   const stubs = {
     react: hooks,
     './ui/Button': 'button',
-    './ModalDialog': () => null,
+    './ui/ModalDialog': () => null,
     './ui/ConfirmDialog': ConfirmDialogFixture,
     './ui/touchTarget': { TOUCH_TARGET: 'min-h-11' },
     '../utils/api': { pairQuery: pair => `?pair=${encodeURIComponent(pair)}` },
@@ -80,8 +80,8 @@ function view(name, fetchImpl, extra = {}) {
     '../utils/requestOwner.mjs': { createRequestOwner: () => createRequestOwner({ fetchImpl }) },
     '../utils/dashboardAction.mjs': {},
     '../utils/countdown.mjs': { formatCountdown: ms => String(ms) },
-    './ToggleSwitch': () => null,
-    './StatCard': () => null,
+    './ui/ToggleSwitch': () => null,
+    './ui/StatCard': () => null,
     // Valuation is characterized at the real Dashboard DOM boundary.
     './dca/DcaHoldingsSummary': () => null,
     './ActivityFeed': () => null,

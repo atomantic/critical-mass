@@ -19,7 +19,7 @@ async function counted(path, key, { passthrough = false, onProps } = {}) {
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 const toast = vi.hoisted(() => ({ value: { addToast: () => null } }))
-vi.mock('../src/components/Toast', () => ({ useToast: () => toast.value }))
+vi.mock('../src/components/ui/Toast', () => ({ useToast: () => toast.value }))
 vi.mock('../src/hooks/useTradeEvents', async () => {
   const react = await import('react')
   return {

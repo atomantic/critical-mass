@@ -1,6 +1,6 @@
 import { FormInput } from '../ui/FormControls'
-import { SectionCard } from './ConfigFormControls'
-import DisclosureCard from './DisclosureCard'
+import { SectionCard } from '../ui/SectionCard'
+import DisclosureCard from '../ui/DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import RegimeField from './RegimeField'
 import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'

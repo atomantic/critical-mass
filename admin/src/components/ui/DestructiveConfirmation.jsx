@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import ConfirmDialog from './ui/ConfirmDialog'
+import ConfirmDialog from './ConfirmDialog'
 
 // ConfirmDialog plus the pending / error state of a single async confirm:
 // runs onConfirm, closes on success, and keeps the dialog open with the

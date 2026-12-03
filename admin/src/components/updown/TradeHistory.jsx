@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { Fragment, useState, useEffect, useCallback, useId } from 'react'
-import DestructiveConfirmation from '../DestructiveConfirmation'
+import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { plural } from '../../utils/plural.mjs'
 import { History, Plus, Trash2, Edit3, Check, X, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
 import { useToast } from '../useToast'

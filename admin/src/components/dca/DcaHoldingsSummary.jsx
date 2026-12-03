@@ -1,5 +1,5 @@
 import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
-import StatCard from '../StatCard'
+import StatCard from '../ui/StatCard'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 // Holdings valuation stays separate from dashboard requests and trading controls.

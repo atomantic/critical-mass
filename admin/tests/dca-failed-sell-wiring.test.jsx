@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
-import { ToastProvider } from '../src/components/Toast'
+import { ToastProvider } from '../src/components/ui/Toast'
 
 // Replaces the 'Dashboard wiring (issue #1035)' source-text block of
 // tests/admin-failed-sell-placements.test.js with a rendered DCA Dashboard.

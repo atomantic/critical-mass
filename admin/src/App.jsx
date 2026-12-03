@@ -16,7 +16,7 @@ import {
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import AlertBanner from './components/sentinel/AlertBanner'
-import { ToastProvider } from './components/Toast'
+import { ToastProvider } from './components/ui/Toast'
 import { useToast } from './components/useToast'
 import { tradeEventToToast } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'

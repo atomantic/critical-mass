@@ -1,6 +1,6 @@
 import Button from './ui/Button'
 import { useRef, useState } from 'react'
-import ModalDialog from './ModalDialog'
+import ModalDialog from './ui/ModalDialog'
 import { apiPost } from '../utils/apiClient'
 
 /**

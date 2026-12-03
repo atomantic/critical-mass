@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { ToastContext } from './useToast'
+import { ToastContext } from '../useToast'
 
 // Toast types with their styles
 const toastStyles = {

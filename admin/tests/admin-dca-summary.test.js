@@ -40,17 +40,17 @@ beforeAll(async () => {
       '../hooks/useRealtimeRefresh': asHookModule(() => {}),
       '../utils/intervals.mjs': { getIntervalMs: () => 86400000 },
       '../utils/countdown.mjs': { formatCountdown },
-      './StatCard': StatCard,
-      '../StatCard': StatCard,
+      './ui/StatCard': StatCard,
+      '../ui/StatCard': StatCard,
       './dca/DcaHoldingsSummary': DcaHoldingsSummary,
       '../../utils/pnlFormat.mjs': { signedPrefix: n => (n >= 0 ? '+' : '') },
       '../../utils/format.mjs': valueFormatters,
-      './ToggleSwitch': ToggleSwitch,
+      './ui/ToggleSwitch': ToggleSwitch,
       './ActivityFeed': () => null,
       './FailedSellPlacements': () => null,
       './DcaPlacementRecovery': () => null,
       './DcaPendingBuyRecovery': () => null,
-      './ModalDialog': () => null,
+      './ui/ModalDialog': () => null,
       './ui/ConfirmDialog': () => null,
       './ui/touchTarget': { TOUCH_TARGET: 'min-h-11' },
       '../utils/requestOwner.mjs': { createRequestOwner: () => ({}) },
@@ -70,8 +70,8 @@ beforeAll(async () => {
     return m.exports.default || m.exports
   }
   ;({ formatCountdown } = await import('../src/utils/countdown.mjs'))
-  StatCard = await compile('StatCard')
-  ToggleSwitch = await compile('ToggleSwitch')
+  StatCard = await compile('ui/StatCard')
+  ToggleSwitch = await compile('ui/ToggleSwitch')
   DcaHoldingsSummary = await compile('dca/DcaHoldingsSummary')
   Dashboard = await compile('Dashboard')
   CostBasisDCA = await compile('CostBasisDCA')

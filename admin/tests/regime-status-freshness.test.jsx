@@ -27,7 +27,7 @@ const emitStatus = status => act(() => {
 vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 const addToast = vi.hoisted(() => vi.fn())
-vi.mock('../src/components/Toast', () => ({ useToast: () => ({ addToast }) }))
+vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast }) }))
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))

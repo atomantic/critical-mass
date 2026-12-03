@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
-import ToggleSwitch from '../ToggleSwitch'
+import ToggleSwitch from '../ui/ToggleSwitch'
 
 // Existing hints can explain a bound in context. Other numeric fields get a
 // range generated from the same rules the server applies on save.

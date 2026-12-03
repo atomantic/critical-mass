@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import Button from './Button'
-import ModalDialog from '../ModalDialog'
+import ModalDialog from './ModalDialog'
 
 // Shared confirmation dialog: title / description / extra body / Cancel / Confirm
 // on the native-<dialog> ModalDialog. Controlled: the owner of the action keeps

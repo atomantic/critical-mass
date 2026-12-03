@@ -3,7 +3,7 @@ import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import InfoTooltip from '../src/components/InfoTooltip.jsx'
+import InfoTooltip from '../src/components/ui/InfoTooltip.jsx'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard.jsx'
 import { computeTooltipPosition } from '../src/components/tooltipPosition.mjs'
 
