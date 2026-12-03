@@ -13,7 +13,7 @@ let computeCapitalAdjustment
 // Invoke the operational forms and their configuration-summary wrapper.
 // Data/action hooks are bundled so this harness still exercises the dashboard
 // through its public props after the #1141 extraction.
-const EXTRACTED_COMPONENT_NAMES = new Set(['PositionCard', 'LadderPanel', 'CapitalAdjust', 'AggressivenessControl', 'ConfigurationSummary'])
+const EXTRACTED_COMPONENT_NAMES = new Set(['PositionCard', 'LadderPanel', 'CapitalAdjust', 'AggressivenessControl', 'ConfigurationSummary', 'FormInput', 'FormSelect', 'SaveBar'])
 
 beforeAll(async () => {
   // Use the admin build's JSX compiler, with dependencies left external so no
@@ -25,7 +25,7 @@ beforeAll(async () => {
   const { rolldown } = await import(pathToFileURL(adminRequire.resolve('rolldown')).href)
   const bundle = await rolldown({
     input: path.join(import.meta.dirname, '..', 'src', 'components', 'RegimeDashboard.jsx'),
-    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|actionFailure|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
+    external: id => !/\/(PositionCard|LadderPanel|CapitalAdjust|AggressivenessControl|ConfigurationSummary|FormControls|SaveBar|useDraftConfig|aggressiveness|deriveDashboardStatus|useRegimeDashboardData|useDcaConversion|useRegimeDashboardActions|configSaveError|actionFailure|regime-fields|regimeStatusSnapshot|structuralShare|LastPriceContext)(\.(?:jsx?|mjs))?$/.test(id),
     transform: { jsx: 'react' },
   })
   try {
@@ -108,6 +108,7 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
       }]
     },
     useEffect(effect) { const inst = currentInstance; if (!inst.mounted) inst.effects.push(effect) },
+    useLayoutEffect(effect) { effect() },
     useMemo: fn => fn(),
     useContext: () => 0,
     useCallback: fn => fn,
@@ -140,13 +141,16 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
     react: hooks,
     './ui/Button': 'button',
     '../ui/Button': 'button',
+    './Button': 'button',
+    '../lib/routerContext': { useUnsavedChanges() {} },
+    '../components/useToast': { useNotify: () => () => {} },
     '../hooks/useFundStatus': { useFundStatus: () => ({ status, reload() {} }) },
     '../hooks/useChartDataBuffer': {
       useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache() {} }),
     },
     './regime/RegimeHelp': { ConfigTooltip: () => null },
     './regime/regimeTooltips': { CONFIG_TOOLTIPS: {}, REGIME_TOOLTIPS: {} },
-    './useToast': { useToast: () => ({ addToast: toast => toasts.push(toast) }) },
+    './useToast': { useToast: () => ({ addToast: toast => toasts.push(toast) }), useNotify: () => () => {} },
     '../utils/productId.mjs': { getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' },
     '../utils/apiClient': apiClientStub(fetch),
     '../utils/plural.mjs': { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` },
@@ -182,7 +186,7 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
   }
   const exports = {}
   const context = vm.createContext({
-    exports, module: { exports }, fetch, AbortController, clearTimeout,
+    exports, module: { exports }, React: hooks, fetch, AbortController, clearTimeout,
     // Unref'd so the dashboard's 30s status-silence timer (#1388) can't hold
     // the test process open after the assertions finish.
     setTimeout: (...args) => { const t = setTimeout(...args); t.unref?.(); return t },
@@ -237,9 +241,7 @@ function findElement(dashboard, tree, predicate) {
 function labeledControl(dashboard, tree, text) {
   const label = findElement(dashboard, tree, node => node.type === 'label' && node.props.children === text)
   assert.ok(label.props.htmlFor, `${text} needs a nonempty label target`)
-  const control = findElement(dashboard, tree, node => node.props.id === label.props.htmlFor)
-  assert.ok(['input', 'select'].includes(control.type))
-  return control
+  return findElement(dashboard, tree, node => ['input', 'select'].includes(node.type) && node.props.id === label.props.htmlFor)
 }
 
 describe('RegimeDashboard expanded operational forms', () => {
@@ -419,6 +421,7 @@ describe('RegimeDashboard expanded operational forms', () => {
       save1.resolve(reply({ success: true, persisted: true, applied: true }))
       await tick()
       assert.equal(ui.net.puts.length, 2)
+      assert.deepEqual(ui.net.payloads, [{ ladderSizeMode: 'linear' }, { ladderSpacingMode: 'linear' }])
       assert.equal(ui.net.previews.length, before, 'superseded save does not request a preview')
       save2.resolve(reply({ success: true, persisted: true, applied: true }))
       await tick()

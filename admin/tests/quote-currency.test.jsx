@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import CostBasisRegime from '../src/components/CostBasisRegime'
@@ -44,6 +44,54 @@ it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels
   render(<LadderPanel quoteCurrency={quote} config={{}} status={{ isRunning: true, config: { entryMode: 'ladder' } }} exchange="gemini" pairQuery={`?pair=${pair}`} />)
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
   expect(await screen.findByRole('columnheader', { name: `Size (${quote})` })).toBeTruthy()
+})
+
+it('keeps the ladder preview tied to saved settings and permits discarding before blur saves', async () => {
+  let finishWrite
+  const previews = []
+  const writes = vi.fn()
+  const props = {
+    quoteCurrency: 'USD', exchange: 'gemini', pairQuery: '?pair=BTC-USD',
+    status: { isRunning: true, config: { entryMode: 'ladder' } },
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (options.method === 'PUT') {
+      writes(JSON.parse(options.body))
+      return new Promise(resolve => { finishWrite = resolve })
+    }
+    previews.push(url)
+    return { ok: true, json: async () => ({
+      success: true,
+      preview: { levels: [{ price: 100, sizeUsdc: 10, assetQty: 0.1, distancePct: 1 }], levelCount: 1 },
+    }) }
+  }))
+  const addToast = vi.fn()
+  const { rerender } = render(<LadderPanel {...props} config={{ ladderMaxAthDropPct: 80 }} addToast={addToast} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
+  await screen.findByRole('button', { name: 'Place 1 Order' })
+
+  const field = screen.getByLabelText('ATH Drop %')
+  rerender(<LadderPanel {...props} config={{ ladderMaxAthDropPct: 82 }} addToast={addToast} />)
+  await waitFor(() => expect(previews).toHaveLength(2))
+  expect(field.value).toBe('82')
+
+  fireEvent.change(field, { target: { value: '85' } })
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+  const discard = screen.getByRole('button', { name: 'Discard' })
+  fireEvent.blur(field, { relatedTarget: discard })
+  fireEvent.click(discard)
+  expect(writes).not.toHaveBeenCalled()
+  expect(field.value).toBe('82')
+
+  fireEvent.change(field, { target: { value: '86' } })
+  fireEvent.blur(field)
+  await waitFor(() => expect(writes).toHaveBeenCalledExactlyOnceWith({ ladderMaxAthDropPct: 86 }))
+  expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Place 1 Order' })).toBeNull()
+  await act(async () => finishWrite({ ok: true, json: async () => ({ success: true }) }))
+  expect(addToast).toHaveBeenCalledWith({ type: 'success', message: 'Settings saved.' })
+  await screen.findByRole('button', { name: 'Place 1 Order' })
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
 })
 
 it('keeps mixed-fund overview quote totals and card suffixes distinct', async () => {

@@ -66,7 +66,7 @@ describe('useDraftConfig', () => {
     })
     expect(await duplicate).toBe(false)
     expect(save).toHaveBeenCalledTimes(1)
-    expect(save).toHaveBeenCalledWith({ limit: 9 }, { limit: 7 })
+    expect(save).toHaveBeenCalledWith({ limit: 9 }, { limit: 7 }, undefined)
     expect(result.current.saving).toBe(true)
     rerender({ saved: { limit: 8 }, save })
     expect(result.current.draft).toEqual({ limit: 9 })
@@ -79,6 +79,49 @@ describe('useDraftConfig', () => {
     expect(result.current.dirty).toBe(false)
     expect(result.current.draft).toEqual({ limit: 10 })
     expect(screen.getByText('Settings saved.')).toBeTruthy()
+  })
+
+  it('keeps all unsubmitted values and newer edits after a partial acknowledgement', async () => {
+    const write = deferred()
+    const save = vi.fn(() => write.promise)
+    const { result } = renderHook(useDraftConfig, {
+      initialProps: { saved: { spacing: 5, size: 20 }, save, allowEditsDuringSave: true },
+    })
+    let pending
+    act(() => {
+      result.current.setField('spacing', 7)
+      result.current.setField('size', 40)
+      pending = result.current.submit({ patch: { spacing: 7 }, context: 'spacing' })
+      result.current.setField('spacing', 8)
+    })
+    expect(save).toHaveBeenCalledWith({ spacing: 7, size: 20 }, { spacing: 5, size: 20 }, 'spacing')
+    await act(async () => {
+      write.resolve({ spacing: 7, size: 20 })
+      expect(await pending).toBe(true)
+    })
+    expect(result.current.draft).toEqual({ spacing: 8, size: 40 })
+    expect(result.current.dirty).toBe(true)
+  })
+
+  it('does not apply an old write after the settings scope changes and returns', async () => {
+    const write = deferred()
+    const save = vi.fn(() => write.promise)
+    const { result, rerender } = renderHook(useDraftConfig, {
+      initialProps: { saved: { limit: 7 }, save, scope: 'available' },
+    })
+    let pending
+    act(() => {
+      result.current.setField('limit', 9)
+      pending = result.current.submit()
+    })
+    rerender({ saved: null, save, scope: 'unavailable' })
+    rerender({ saved: { limit: 8 }, save, scope: 'available' })
+    await act(async () => {
+      write.resolve({ limit: 9 })
+      expect(await pending).toBe(false)
+    })
+    expect(result.current.draft).toEqual({ limit: 8 })
+    expect(result.current.dirty).toBe(false)
   })
 
   it('keeps a failed draft and uses the server reason while a later retry remains available', async () => {

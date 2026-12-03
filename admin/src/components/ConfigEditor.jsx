@@ -1,4 +1,3 @@
-import NumberInput from './ui/NumberInput'
 import { FormInput, FormSelect } from './ui/FormControls'
 import { SectionCard } from './config/ConfigFormControls'
 import RegimeField from './config/RegimeField'
@@ -9,8 +8,9 @@ import { apiGet, apiPost, apiPut, apiPatch } from '../utils/apiClient'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
 import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { useUnsavedChanges } from '../lib/routerContext'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useDraftConfig } from '../hooks/useDraftConfig'
+import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import Button from './ui/Button'
@@ -18,11 +18,23 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 
 const activationField = REGIME_FIELDS.find(field => field.key === 'enabled')
 
+function editableFund(config) {
+  if (!config) return config
+  const { enabled, dryRun, regime, ...fund } = config
+  const { enabled: regimeEnabled, ...editableRegime } = regime ?? {}
+  return { ...fund, regime: regime && editableRegime }
+}
+
+const instantSettings = config => ({
+  enabled: config?.enabled,
+  dryRun: config?.dryRun,
+  regimeEnabled: config?.regime?.enabled,
+})
+
 function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, engineDryRun = null, onRestart, loadError, onRetry }) {
-  const [config, setConfig] = useState(initialConfig)
-  // The server copy the draft was loaded from; Save diffs against it (#1395).
-  const baselineRef = useRef(initialConfig)
-  const [saving, setSaving] = useState(false)
+  const [savedConfig, setSavedConfig] = useState(initialConfig)
+  const [savedToggles, setSavedToggles] = useState(() => instantSettings(initialConfig))
+  const [optimisticToggle, setOptimisticToggle] = useState(null)
   const [toggleBusy, setToggleBusy] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const notify = useNotify()
@@ -39,80 +51,51 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     dismissRestartWarning() // one warning at a time; the newest supersedes
     restartWarningRef.current = notify('warning', message, { sticky: true })
   }
-  // Instant-apply toggles own these fields, including their optimistic values.
-  const { enabled, dryRun, regime, ...fundDraft } = config ?? {}
-  const { enabled: regimeEnabled, ...regimeDraft } = regime ?? {}
-  const savePayload = buildSavePayload({ ...fundDraft, regime: regime && regimeDraft }, baselineRef.current)
-  const isDirty = Object.keys(savePayload).length > 0
-  // Regime fields the server named in the last rejected save; their card stays open.
   const [errorKeys, setErrorKeys] = useState([])
   const [presets, setPresets] = useState(null)
-  const [editingPresets, setEditingPresets] = useState(null)
   const [presetsError, setPresetsError] = useState(null)
-  const presetsDirty = JSON.stringify(presets) !== JSON.stringify(editingPresets)
-  const [savingPresets, setSavingPresets] = useState(false)
-  useUnsavedChanges(isDirty || presetsDirty || savingPresets || saving)
-  const pendingPresetSaveRef = useRef(false)
   const [expandedPresets, setExpandedPresets] = useState(new Set())
-  const prevExchangeRef = useRef(exchange)
-  const prevStrategyRef = useRef(strategy)
-  // Count of in-flight configuration operations, including restart. Saves and both
-  // top-level toggle auto-saves share this one ref so the write paths can
-  // never overlap — a slow full save can no longer be raced by a toggle
-  // PATCH (or vice versa), which previously let Save submit a PUT containing
-  // an unconfirmed optimistic toggle value (#455). It is checked synchronously
-  // at the top of every save, toggle and restart handler, so a
-  // rapid double-click can't slip a second write in before React commits the
-  // disabled controls. It also still guards the background-refresh sync
-  // effect below: the summary poll refreshes initialConfig every ~30s, and
-  // without this check a poll landing mid-write would fire that effect
-  // (isDirty is never set for a toggle) and snap the UI back to stale state.
-  const pendingWriteRef = useRef(0)
-  // Apply a server-confirmed value to both the draft and its baseline.
-  const adoptSaved = useCallback(updater => {
-    baselineRef.current = updater(baselineRef.current)
-    setConfig(updater)
-  }, [])
-  const loadDraft = useCallback(next => adoptSaved(() => next), [adoptSaved])
+  // Fund saves, immediate toggles and restarts share a synchronous transport
+  // gate. An older background poll cannot replace a write's acknowledged values.
+  const pendingWrite = useRef(0)
+  // Losing the authoritative config closes this draft until a retry succeeds.
+  const scope = JSON.stringify([exchange, pair, strategy, Boolean(initialConfig)])
+  const latestScope = useRef({ scope })
+  const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
 
-  // Determine if showing regime config based on URL strategy prop
+  const { draft, baseline, dirty: isDirty, saving, setField, reset, submit, getDraftState } = useDraftConfig({
+    saved: editableFund(latestScope.current.scope === scope ? savedConfig : initialConfig),
+    save: saveFund,
+    scope,
+    feedback(type, message) {
+      if (type !== 'success' || restartWarningRef.current === null) notify(type, message)
+    },
+  })
+  const {
+    draft: editingPresets, dirty: presetsDirty, saving: savingPresets,
+    setField: setPreset, reset: resetPresets, submit: submitPresets,
+  } = useDraftConfig({ saved: presets, save: savePresets })
+
+  useLayoutEffect(() => {
+    const changed = latestScope.current.scope !== scope
+    if (changed) latestScope.current = { scope }
+    if (!changed && pendingWrite.current > 0) return
+    setSavedConfig(initialConfig)
+    if (changed || !getDraftState().dirty) setSavedToggles(instantSettings(initialConfig))
+  }, [getDraftState, initialConfig, scope])
+
   const isRegime = strategy === 'regime'
+  const regimeEnabled = optimisticToggle?.key === 'regimeEnabled' ? optimisticToggle.value : savedToggles.regimeEnabled
+  const config = draft && {
+    ...draft,
+    dryRun: optimisticToggle?.key === 'dryRun' ? optimisticToggle.value : savedToggles.dryRun,
+    enabled: optimisticToggle?.key === 'enabled' ? optimisticToggle.value : savedToggles.enabled,
+    regime: draft.regime && { ...draft.regime, enabled: regimeEnabled },
+  }
   const isFibonacci = !isRegime && config?.dcaStrategy === 'fibonacci'
 
-  // Reset config when exchange or strategy changes
-  useEffect(() => {
-    if (prevExchangeRef.current !== exchange || prevStrategyRef.current !== strategy) {
-      prevExchangeRef.current = exchange
-      prevStrategyRef.current = strategy
-      if (initialConfig) {
-        loadDraft(initialConfig)
-      }
-    }
-  }, [exchange, strategy, initialConfig, loadDraft])
-
-  // A regime fund needs an engine restart to apply a dryRun change whenever the
-  // saved config diverges from the mode the running engine actually started in.
-  // Derived from authoritative, freshly-polled server state (engineRunning /
-  // engineDryRun, refreshed every 5s and on fund switch) rather than a local
-  // baseline — so it self-corrects across toggles, reverts, other-tab edits, and
-  // navigation without any stored flag to go stale. dryRun only takes effect at
-  // engine construction (the engine captures it once and picks its live-vs-paper
-  // executor), so a config/engine mismatch is exactly the restart trigger.
-  const restartNeeded = isRegime && engineRunning === true && typeof engineDryRun === 'boolean' && baselineRef.current?.dryRun !== engineDryRun
-
-  // Sync with initialConfig when not dirty (e.g., server-side refresh). Skip
-  // while a save, toggle or restart operation is in
-  // flight so a background poll can't clobber the optimistic/pending value
-  // before the write resolves.
-  useEffect(() => {
-    if (!initialConfig) {
-      loadDraft(undefined)
-      return
-    }
-    if (initialConfig && !isDirty && pendingWriteRef.current === 0) {
-      loadDraft(initialConfig)
-    }
-  }, [initialConfig]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The live engine can still be running in the previous mode until restarted.
+  const restartNeeded = isRegime && engineRunning === true && typeof engineDryRun === 'boolean' && savedToggles.dryRun !== engineDryRun
 
   // Fetch aggressiveness presets for regime mode
   const loadPresets = useCallback(async (isStale = () => false) => {
@@ -121,7 +104,6 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     const data = result.ok ? result.data : null
     if (data?.presets) {
       setPresets(data.presets)
-      setEditingPresets(data.presets)
       setPresetsError(null)
     } else if (result.ok) setPresetsError('Presets unavailable')
     else setPresetsError(result.status >= 400 ? `Presets unavailable (HTTP ${result.status})` : 'Presets unavailable: request failed')
@@ -154,39 +136,15 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   }
 
   const handlePresetParamChange = (level, key, value) => {
-    if (pendingPresetSaveRef.current) return
-    setEditingPresets(prev => ({
-      ...prev,
-      [level]: { ...prev[level], [key]: value },
-    }))
+    setPreset(level, prev => ({ ...prev, [key]: value }))
   }
 
-  const handleSavePresets = async () => {
-    if (pendingPresetSaveRef.current || !presetsDirty) return
-    pendingPresetSaveRef.current = true
-    setSavingPresets(true)
-    try {
-      const result = await apiPut('/api/presets/aggressiveness', editingPresets, { allowEmpty: true })
-      if (result.ok) {
-        const data = result.data
-        const savedPresets = data?.presets ?? editingPresets
-        setPresets(savedPresets)
-        setEditingPresets(savedPresets)
-        notify('success', 'Presets saved!')
-      } else {
-        notify('error', humanizeConfigError(result.error) || 'Failed to save')
-      }
-    } finally {
-      pendingPresetSaveRef.current = false
-      setSavingPresets(false)
-    }
-  }
-
-  const handleResetPresets = () => {
-    if (pendingPresetSaveRef.current) return
-    if (presets) {
-      setEditingPresets(presets)
-    }
+  async function savePresets(draft) {
+    const result = await apiPut('/api/presets/aggressiveness', draft, { allowEmpty: true })
+    if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
+    const confirmed = result.data?.presets ?? draft
+    setPresets(confirmed)
+    return confirmed
   }
 
   const togglePresetExpanded = (level) => {
@@ -198,23 +156,14 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     })
   }
 
-  const handleChange = (key, value) => {
-    setConfig(prev => ({ ...prev, [key]: value }))
-  }
+  const handleChange = setField
 
-  // Handler for nested regime config changes
   const handleRegimeChange = (key, value) => {
-    setConfig(prev => ({
-      ...prev,
-      regime: { ...prev.regime, [key]: value }
-    }))
+    setField('regime', prev => ({ ...prev, [key]: value }))
   }
 
-  // Get regime config with defaults
   const regimeConfig = config.regime || {}
-  const disclosure = { regimeConfig, baseline: baselineRef.current?.regime, defaults: regimeDefaults, errorKeys }
-
-  const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
+  const disclosure = { regimeConfig, baseline: baseline?.regime, defaults: regimeDefaults, errorKeys }
 
   // Operator-facing reason for a failed config write. A reply that was never
   // read (status 0) has no body, so the client's own message stands in for it.
@@ -222,81 +171,69 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     describeConfigSaveError(result.status || null, result.status ? result.data : { message: result.error }).message
   )
 
-  const handleSave = async () => {
-    if (!isDirty || pendingWriteRef.current > 0) return
-    pendingWriteRef.current += 1
-    setSaving(true)
+  async function saveFund(draft, baseline) {
+    const savePayload = buildSavePayload(draft, baseline)
+    if (!Object.keys(savePayload).length) return draft
+    const owner = latestScope.current
+    pendingWrite.current += 1
     setErrorKeys([])
     try {
       const res = await apiPut(`/api/${exchange}/config${pairQuery}`, savePayload, { allowEmpty: true })
+      if (owner !== latestScope.current) return draft
       const result = res.data || {}
+      const confirmed = result.config ?? config
       if (res.ok && result.restartRequired !== true) {
-        loadDraft(result.config ?? config)
         dismissRestartWarning()
-        notify('success', 'Configuration saved!')
-        onSave?.()
       } else if (result.persisted === true) {
-        // Persistence succeeded even though the live engine rejected or missed
-        // propagation. Keep the authoritative saved value and tell the operator
-        // that a restart is required; reverting here would display stale state.
-        loadDraft(result.config ?? config)
         warnRestartNeeded('Configuration saved, but the live engine is still using the previous settings. Restart the engine to apply it.')
-        onSave?.()
       } else {
         setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
-        notify('error', describeWriteFailure(res))
+        throw new Error(describeWriteFailure(res))
       }
+      setSavedConfig(confirmed)
+      setSavedToggles(instantSettings(confirmed))
+      onSave?.()
+      return editableFund(confirmed)
     } finally {
-      pendingWriteRef.current -= 1
-      setSaving(false)
+      pendingWrite.current -= 1
     }
+  }
+
+  const handleSave = () => {
+    if (isDirty && pendingWrite.current === 0) return submit()
   }
 
   const handleReset = () => {
     setErrorKeys([])
-    if (initialConfig) {
-      loadDraft(initialConfig)
-    }
+    reset()
   }
 
-  // Persist a single toggle immediately (no full-form Save). Optimistically flips
-  // local state, then reverts if persistence fails so the switch never lies about
-  // the saved state. A persisted-but-not-live response keeps the saved value and
-  // surfaces the required restart. `enabled`/`dryRun` write where the Save button
-  // does — see the PATCH /api/:exchange/config and PUT regime/config handlers.
-  // Serialized via the shared pendingWriteRef (see the click guard in the
-  // handlers, and in handleSave): only one write of any kind — toggle or
-  // full save — is ever in flight, so out-of-order responses can't persist
-  // the opposite of the final UI state, and a full save can't submit an
-  // unconfirmed optimistic toggle value. try/finally is required here — a
-  // thrown render-time error must still decrement the ref, or the sync effect
-  // stays blocked forever and the toggle is stuck showing an unsaved value.
-  const persistToggle = async (label, doFetch, optimistic, revert, adoptToggle) => {
-    pendingWriteRef.current += 1
+  // These toggles save immediately and acknowledge only the setting they own.
+  // Keeping them outside the draft preserves any unrelated pending edits.
+  const persistToggle = async (label, doFetch, optimistic, adoptToggle) => {
+    const owner = latestScope.current
+    pendingWrite.current += 1
     setToggleBusy(true)
-    optimistic()
+    setOptimisticToggle(optimistic)
     try {
       const res = await doFetch()
+      if (owner !== latestScope.current) return
       const result = res.data || {}
       if (res.ok && result.restartRequired !== true) {
-        adoptToggle(result.config)
+        setSavedToggles(previous => adoptToggle(previous, result.config))
         dismissRestartWarning()
         notify('success', `${label} saved`)
-        // The acknowledged baseline and onSave's refetch drive the banner.
         onSave?.()
       } else if (result.persisted === true) {
-        // A toggle acknowledges only its own field. Updating both copies keeps
-        // it out of the next Save diff without replacing unrelated draft edits
-        // with the older server snapshot, even when propagation fails.
-        adoptToggle(result.config)
+        setSavedToggles(previous => adoptToggle(previous, result.config))
         warnRestartNeeded(`${label} saved, but the live engine is still using the previous setting. Restart the engine to apply it.`)
         onSave?.()
       } else {
-        revert()
         notify('error', describeWriteFailure(res))
       }
     } finally {
-      pendingWriteRef.current -= 1
+      setOptimisticToggle(null)
+      pendingWrite.current -= 1
       setToggleBusy(false)
     }
   }
@@ -307,10 +244,10 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   // and never re-derives it on a config update. start refuses if already
   // running, so stop first; an engine that is already stopped just starts fresh.
   const handleRestartEngine = async () => {
-    if (pendingWriteRef.current > 0) return
-    pendingWriteRef.current += 1
+    if (pendingWrite.current > 0) return
+    pendingWrite.current += 1
     setRestarting(true)
-    const intendedDryRun = baselineRef.current?.dryRun
+    const intendedDryRun = savedToggles.dryRun
     try {
       const stop = await apiPost(`/api/${exchange}/regime/stop${pairQuery}`, undefined, { allowEmpty: true })
       if (!stop.ok) {
@@ -344,25 +281,24 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
         onRestart?.()
       }
     } finally {
-      pendingWriteRef.current -= 1
+      pendingWrite.current -= 1
       setRestarting(false)
     }
   }
 
   const handleToggleDryRun = () => {
-    if (pendingWriteRef.current > 0) return // a save or another toggle is already in flight
+    if (pendingWrite.current > 0) return // a save or another toggle is already in flight
     const next = !config.dryRun
     persistToggle(
       'Dry Run',
       () => apiPatch(`/api/${exchange}/config${pairQuery}`, { dryRun: next }, { allowEmpty: true }),
-      () => setConfig(prev => ({ ...prev, dryRun: next })),
-      () => setConfig(prev => ({ ...prev, dryRun: !next })),
-      saved => adoptSaved(prev => ({ ...prev, dryRun: saved?.dryRun ?? next })),
+      { key: 'dryRun', value: next },
+      (prev, saved) => ({ ...prev, dryRun: saved?.dryRun ?? next }),
     )
   }
 
   const handleToggleEnabled = () => {
-    if (pendingWriteRef.current > 0) return // a save or another toggle is already in flight
+    if (pendingWrite.current > 0) return // a save or another toggle is already in flight
     if (isRegime) {
       // Regime funds track activation in regime.enabled — persist via the regime
       // config endpoint (a fund-level PATCH would write the wrong field).
@@ -370,26 +306,21 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
       persistToggle(
         'Enabled',
         () => apiPut(`/api/${exchange}/regime/config${pairQuery}`, { enabled: next }, { allowEmpty: true }),
-        () => setConfig(prev => ({ ...prev, regime: { ...prev.regime, enabled: next } })),
-        () => setConfig(prev => ({ ...prev, regime: { ...prev.regime, enabled: !next } })),
-        saved => adoptSaved(prev => ({
-          ...prev,
-          regime: { ...prev.regime, enabled: saved?.enabled ?? next },
-        })),
+        { key: 'regimeEnabled', value: next },
+        (prev, saved) => ({ ...prev, regimeEnabled: saved?.enabled ?? next }),
       )
     } else {
       const next = !config.enabled
       persistToggle(
         'Enabled',
         () => apiPatch(`/api/${exchange}/config${pairQuery}`, { enabled: next }, { allowEmpty: true }),
-        () => setConfig(prev => ({ ...prev, enabled: next })),
-        () => setConfig(prev => ({ ...prev, enabled: !next })),
-        saved => adoptSaved(prev => ({ ...prev, enabled: saved?.enabled ?? next })),
+        { key: 'enabled', value: next },
+        (prev, saved) => ({ ...prev, enabled: saved?.enabled ?? next }),
       )
     }
   }
 
-  // Render-state mirror of pendingWriteRef: true while a save, toggle or
+  // Render-state mirror of pendingWrite: true while a save, toggle or
   // restart is in flight. Drives the disabled state of every
   // fund-config control (inputs, selects, both toggles, Save, Reset) so the
   // two write paths can't be interleaved from the UI, while global preset
@@ -438,29 +369,9 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
       {/* Sticky action bar for fund configuration save/reset */}
       <div className="sticky top-0 z-10 bg-gray-800 border-b border-gray-700 p-4 mb-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant={isDirty ? 'primary' : 'primary-muted'}
-              className="font-medium"
-              onClick={handleSave}
-              disabled={locked || !isDirty}
-            >
-              {saving ? 'Saving...' : 'Save Configuration'}
-            </Button>
-            {isDirty && (
-              <Button
-                variant="secondary"
-                className="font-medium"
-                onClick={handleReset}
-                disabled={locked}
-              >
-                Reset
-              </Button>
-            )}
-            {isDirty && (
-              <span className="text-sm font-medium text-yellow-400">Unsaved changes</span>
-            )}
-          </div>
+          <SaveBar dirty={isDirty} saving={saving} disabled={locked} showDiscard={isDirty}
+            onSave={handleSave} onDiscard={handleReset} saveLabel="Save Configuration"
+            variant={isDirty ? 'primary' : 'primary-muted'} />
         </div>
       </div>
 
@@ -630,28 +541,13 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
               <div className="border-t border-gray-700 pt-3 mb-4">
                 <div className="flex items-center gap-4">
                   <span className="text-xs text-gray-400 whitespace-nowrap">Auto-Consolidate:</span>
-                  <div className="flex items-center gap-2">
-                    <span id="consolidate-when-label" className="text-xs text-gray-400">When orders &gt;</span>
-                    <NumberInput
-                      aria-labelledby="consolidate-when-label"
-                      value={config.consolidateAfterOrders || 0}
-                      onChange={value => handleChange('consolidateAfterOrders', Math.trunc(value))}
-                      className="w-16 px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span id="consolidate-schedule-label" className="text-xs text-gray-400">or on schedule:</span>
-                    <select
-                      aria-labelledby="consolidate-schedule-label"
-                      value={config.consolidateInterval || 'never'}
-                      onChange={(e) => handleChange('consolidateInterval', e.target.value)}
-                      className="px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500"
-                    >
-                      {CONSOLIDATE_INTERVAL_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </div>
+                  <FormInput label="When orders >" type="number" density="standard"
+                    className="grid grid-cols-[auto_4rem] items-center gap-2"
+                    value={config.consolidateAfterOrders || 0}
+                    onChange={value => handleChange('consolidateAfterOrders', Math.trunc(value))} />
+                  <FormSelect label="or on schedule:" className="grid grid-cols-[auto_1fr] items-center gap-2"
+                    value={config.consolidateInterval || 'never'} options={CONSOLIDATE_INTERVAL_OPTIONS}
+                    onChange={value => handleChange('consolidateInterval', value)} />
                   <span className="text-xs text-gray-400 ml-auto">
                     Active: <span className="text-white">{getConsolidationStatus()}</span>
                   </span>
@@ -761,27 +657,8 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
                     )
                   })}
                 </div>
-                <div className="flex gap-2 mt-3">
-                  <Button
-                    variant="purple"
-                    size="compact"
-                    className="font-medium"
-                    onClick={handleSavePresets}
-                    disabled={savingPresets || !presetsDirty}
-                  >
-                    {savingPresets ? 'Saving...' : presetsDirty ? 'Save Presets *' : 'Save Presets'}
-                  </Button>
-                  {presetsDirty && (
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      className="font-medium"
-                      onClick={handleResetPresets}
-                    >
-                      Reset
-                    </Button>
-                  )}
-                </div>
+                <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
+                  onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
               </fieldset>
             </SectionCard>
           )}

@@ -81,7 +81,7 @@ describe('config save response handling', () => {
     fireEvent.click(dryRun)
     expect(enabled.disabled).toBe(true)
     expect(dryRun.disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Reset', exact: true }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Discard', exact: true }).disabled).toBe(true)
     expect(screen.getByText(hint)).toBeTruthy()
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
     await act(async () => finishToggle())
@@ -93,7 +93,7 @@ describe('config save response handling', () => {
     // The parent refreshes the saved snapshot after a confirmed toggle.
     view.rerender(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" onSave={onSave} />)
     fireEvent.blur(screen.getByLabelText('Base Size (USD)')) // a number field shows its typed text until blurred
-    fireEvent.click(screen.getByRole('button', { name: 'Reset', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }))
     expect(screen.getByLabelText('Base Size (USD)').value).toBe('')
     expect(screen.queryByText('Unsaved changes')).toBeNull()
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
@@ -338,7 +338,7 @@ describe('dry-run restart', () => {
     await waitFor(() => expect(screen.getAllByText(STALE)).toHaveLength(1))
     applied = true
     saveEdit('14')
-    await screen.findByText('Configuration saved!')
+    await screen.findByText('Settings saved.')
     expect(screen.queryByText(STALE)).toBeNull()
   })
 

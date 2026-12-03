@@ -90,7 +90,7 @@ describe('disclosure cards', () => {
     fireEvent.change(screen.getByLabelText('WebSocket Connect Grace'), { target: { value: '45' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
 
-    await screen.findByText('Configuration saved!')
+    await screen.findByText('Settings saved.')
     const request = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
     expect(JSON.parse(request[1].body)).toMatchObject({
       regime: { divergenceScalePct: 8, fillDriftSweepMs: 600000, wsConnectGraceMs: 45000 },

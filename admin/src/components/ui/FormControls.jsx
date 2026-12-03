@@ -46,7 +46,7 @@ export function FormInput({
   )
 }
 
-export function FormSelect({ id, name, label, hint, value, onChange, options, className = '', density = 'compact' }) {
+export function FormSelect({ id, name, label, hint, value, onChange, options, className = '', density = 'compact', ...inputProps }) {
   const generatedId = useId()
   const selectId = id ?? generatedId
   const hintId = `${selectId}-hint`
@@ -61,6 +61,7 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
         value={value ?? options[0]?.value}
         onChange={event => onChange(event.target.value)}
         className={styles.input}
+        {...inputProps}
       >
         {options.map(opt => (
           <option key={opt.value} value={opt.value}>{opt.label}</option>
