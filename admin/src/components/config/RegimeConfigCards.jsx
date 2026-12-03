@@ -1,4 +1,5 @@
-import { FormInput, SectionCard } from './ConfigFormControls'
+import { FormInput } from '../ui/FormControls'
+import { SectionCard } from './ConfigFormControls'
 import DisclosureCard from './DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import RegimeField from './RegimeField'

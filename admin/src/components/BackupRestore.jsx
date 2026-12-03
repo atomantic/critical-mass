@@ -1,4 +1,6 @@
-import NumberInput from './ui/NumberInput'
+import { FormInput, FormSelect } from './ui/FormControls'
+import SaveBar from './ui/SaveBar'
+import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useState, useEffect, useRef } from 'react'
 import { formatBytes } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
@@ -58,12 +60,11 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
 }
 
 function BackupRestore() {
-  const [config, setConfig] = useState(null)
+  const [savedConfig, setSavedConfig] = useState(null)
   const [backups, setBackups] = useState([])
   const [fundStateBackups, setFundStateBackups] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [saving, setSaving] = useState(false)
   const [creating, setCreating] = useState(false)
   const notify = useNotify()
   const { removeToast } = useToast()
@@ -94,23 +95,14 @@ function BackupRestore() {
   const [fundStateBlockedBy, setFundStateBlockedBy] = useState(null)
 
   const pendingRestore = useRef(false)
-  const pendingSave = useRef(false)
   const dataRequest = useRef(0)
-  const draftVersion = useRef(0)
-  const dirty = useRef(false)
-
-  const updateConfig = update => {
-    if (pendingSave.current) return
-    dirty.current = true
-    draftVersion.current += 1
-    setConfig(update)
-  }
+  const configWriteEpoch = useRef(0)
 
   // `silent` refreshes run after a completed action: they must never swap the page
   // for the loading/error gate (which would unmount the page mid-action).
-  const fetchData = async ({ silent = false, adoptConfig = !silent } = {}) => {
+  const fetchData = async ({ silent = false } = {}) => {
     const request = ++dataRequest.current
-    const version = draftVersion.current
+    const epoch = configWriteEpoch.current
     const current = () => request === dataRequest.current
     if (!silent) {
       setLoading(true)
@@ -125,9 +117,7 @@ function BackupRestore() {
         if (!current()) return
         setBackups(data.backups || [])
         setFundStateBackups(data.fundStateBackups || [])
-        if (adoptConfig && !pendingSave.current && !dirty.current && version === draftVersion.current) {
-          setConfig(data.config || {})
-        }
+        if (epoch === configWriteEpoch.current) setSavedConfig(data.config || {})
         setRefreshError(null)
       } else {
         fail(status ? `Failed to load backups (HTTP ${status})` : error || 'Failed to load backups')
@@ -161,27 +151,22 @@ function BackupRestore() {
     return () => { cancelled = true }
   }, [restoreTarget])
 
-  const handleSaveConfig = async () => {
-    if (pendingSave.current) return
-    pendingSave.current = true
-    draftVersion.current += 1 // Older reads may update lists, but cannot adopt config.
-    setSaving(true)
+  const saveConfig = async config => {
+    // Invalidate the config portion of reads started before or during the
+    // write. An unrelated backup operation can still update the lists.
+    configWriteEpoch.current += 1
     try {
       const result = await apiPut('/api/backups/config', config)
-      if (!result.ok) {
-        notify('error', describeMutationFailure(result, 'Failed to save settings'))
-      } else if (!result.data.config) {
-        notify('error', 'Saved settings could not be confirmed')
-      } else {
-        setConfig(result.data.config)
-        dirty.current = false
-        notify('success', 'Backup settings saved!')
-      }
+      if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
+      if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
+      setSavedConfig(result.data.config)
+      return result.data.config
     } finally {
-      pendingSave.current = false
-      setSaving(false)
+      configWriteEpoch.current += 1
     }
   }
+
+  const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
 
   const handleCreateBackup = async () => {
     setCreating(true)
@@ -419,7 +404,7 @@ function BackupRestore() {
                 id="backup-enabled"
                 type="checkbox"
                 checked={config.enabled}
-                onChange={e => updateConfig(prev => ({ ...prev, enabled: e.target.checked }))}
+                onChange={e => setField('enabled', e.target.checked)}
                 className="sr-only peer"
               />
               <div className="relative shrink-0 w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
@@ -429,57 +414,45 @@ function BackupRestore() {
 
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="backup-interval" className="block text-sm font-medium text-gray-300 mb-1">Backup Interval</label>
-                <select
-                  id="backup-interval"
-                  value={config.intervalMs}
-                  onChange={e => updateConfig(prev => ({ ...prev, intervalMs: parseInt(e.target.value) }))}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                >
-                  {INTERVAL_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="fund-state-interval" className="block text-sm font-medium text-gray-300 mb-1">Fund-State Snapshot Interval</label>
-                <select
-                  id="fund-state-interval"
-                  value={config.fundStateIntervalMs}
-                  onChange={e => updateConfig(prev => ({ ...prev, fundStateIntervalMs: parseInt(e.target.value) }))}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                >
-                  {FUND_STATE_INTERVAL_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-                <p className="mt-1 text-xs text-gray-400">Small recovery copies for ledger, position, and closed-trade state</p>
-              </div>
-              <div>
-                <label htmlFor="backup-max-count" className="block text-sm font-medium text-gray-300 mb-1">Max Backups</label>
-                <NumberInput
-                  id="backup-max-count"
-                  value={config.maxBackups}
-                  onChange={value => updateConfig(prev => ({ ...prev, maxBackups: Math.max(1, Math.min(30, Math.trunc(value))) }))}
-                  min={1}
-                  max={30}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                />
-                <p className="mt-1 text-xs text-gray-400">Oldest backups are pruned automatically</p>
-              </div>
-              <div>
-                <label htmlFor="fund-state-max-count" className="block text-sm font-medium text-gray-300 mb-1">Fund-State Snapshots</label>
-                <NumberInput
-                  id="fund-state-max-count"
-                  value={config.fundStateMaxBackups}
-                  onChange={value => updateConfig(prev => ({ ...prev, fundStateMaxBackups: Math.max(1, Math.min(168, Math.trunc(value))) }))}
-                  min={1}
-                  max={168}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                />
-                <p className="mt-1 text-xs text-gray-400">Hourly recovery points retained</p>
-              </div>
+              <FormSelect
+                id="backup-interval"
+                label="Backup Interval"
+                density="standard"
+                value={config.intervalMs}
+                onChange={value => setField('intervalMs', parseInt(value))}
+                options={INTERVAL_OPTIONS}
+              />
+              <FormSelect
+                id="fund-state-interval"
+                label="Fund-State Snapshot Interval"
+                density="standard"
+                value={config.fundStateIntervalMs}
+                onChange={value => setField('fundStateIntervalMs', parseInt(value))}
+                options={FUND_STATE_INTERVAL_OPTIONS}
+                hint="Small recovery copies for ledger, position, and closed-trade state"
+              />
+              <FormInput
+                id="backup-max-count"
+                label="Max Backups"
+                density="standard"
+                type="number"
+                value={config.maxBackups}
+                onChange={value => setField('maxBackups', Math.max(1, Math.min(30, Math.trunc(value))))}
+                min={1}
+                max={30}
+                hint="Oldest backups are pruned automatically"
+              />
+              <FormInput
+                id="fund-state-max-count"
+                label="Fund-State Snapshots"
+                density="standard"
+                type="number"
+                value={config.fundStateMaxBackups}
+                onChange={value => setField('fundStateMaxBackups', Math.max(1, Math.min(168, Math.trunc(value))))}
+                min={1}
+                max={168}
+                hint="Hourly recovery points retained"
+              />
             </div>
 
             {/* Include price cache */}
@@ -487,7 +460,7 @@ function BackupRestore() {
               <input
                 type="checkbox"
                 checked={config.includePriceCache}
-                onChange={e => updateConfig(prev => ({ ...prev, includePriceCache: e.target.checked }))}
+                onChange={e => setField('includePriceCache', e.target.checked)}
                 className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0"
               />
               Include price cache files
@@ -495,12 +468,8 @@ function BackupRestore() {
             </label>
           </div>
 
-          <div className="flex gap-3 mt-6">
-            <Button className="flex-1 font-medium" onClick={handleSaveConfig} disabled={saving}>
-              {saving ? 'Saving...' : 'Save Settings'}
-            </Button>
-          </div>
         </fieldset>
+        <SaveBar className="mt-6" dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveLabel="Save Settings" saveWhenClean />
       </div>
 
       {/* Manual Backup */}
