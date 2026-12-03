@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 // @ts-check
 /**
  * Manual Trades recovery row (issue #1034): a sell-first trade whose recovery
@@ -95,7 +96,7 @@ function createView(respond) {
       apiPost: (url, body) => request('POST', url, body),
       describeMutationFailure: (result, fallback = 'Request failed') => result.error || fallback,
     },
-    './charts/chartUtils': { formatCurrency: String, formatPrice: String, formatDateTime: String },
+    '../utils/format.mjs': valueFormatters,
     '../utils/api': { pairQuery: () => '?pair=BTC-USDC' },
     '../utils/plural.mjs': { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` },
     '../utils/pnlFormat.mjs': { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') },

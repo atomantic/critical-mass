@@ -1,3 +1,4 @@
+import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
@@ -22,7 +23,6 @@ import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import { isFreshTick } from './position-tracker-math'
 import { labelHistoryActions } from '../../constants/signals'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
-import { formatCurrencyIntl as formatCurrency } from '../charts/chartUtils'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
@@ -296,12 +296,12 @@ export default function UpDownDashboard() {
             {/* BTC Price */}
             {currentPrice && (
               <span className="text-sm font-mono font-medium text-white">
-                {`BTC ${formatCurrency(currentPrice)}${priceSourceLabel ? ` · ${priceSourceLabel}` : ''}`}
+                {`BTC ${formatUsd(currentPrice)}${priceSourceLabel ? ` · ${priceSourceLabel}` : ''}`}
               </span>
             )}
             {otherVenueGap != null && PRICE_SOURCE_LABELS[otherVenue.source] && (
               <span className="text-xs font-mono text-gray-400" title="The other venue's price minus the selected venue's">
-                {`${PRICE_SOURCE_LABELS[otherVenue.source]} ${otherVenueGap < 0 ? '−' : '+'}${formatCurrency(Math.abs(otherVenueGap))}`}
+                {`${PRICE_SOURCE_LABELS[otherVenue.source]} ${formatUsd(otherVenueGap, { signed: true })}`}
               </span>
             )}
 

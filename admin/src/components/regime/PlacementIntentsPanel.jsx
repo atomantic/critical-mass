@@ -1,6 +1,6 @@
+import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useState } from 'react'
-import { formatPriceByMagnitude } from '../charts/chartUtils'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'

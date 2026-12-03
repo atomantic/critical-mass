@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 // Render the DCA summary boundary: unavailable accounting must not look like
 // measured zero profit, while a real zero from regime accounting stays valid.
 import { beforeAll, it } from 'vitest'
@@ -43,7 +44,7 @@ beforeAll(async () => {
       '../StatCard': StatCard,
       './dca/DcaHoldingsSummary': DcaHoldingsSummary,
       '../../utils/pnlFormat.mjs': { signedPrefix: n => (n >= 0 ? '+' : '') },
-      '../charts/chartUtils': { formatCurrency: n => `$${n.toFixed(2)}`, formatPrice: String, formatAsset: String },
+      '../../utils/format.mjs': valueFormatters,
       './ToggleSwitch': ToggleSwitch,
       './ActivityFeed': () => null,
       './FailedSellPlacements': () => null,
@@ -55,7 +56,7 @@ beforeAll(async () => {
       '../utils/requestOwner.mjs': { createRequestOwner: () => ({}) },
       './useToast': { useToast: () => ({ addToast() {} }) },
       './regime/useDcaConversion': { fetchConvertPreview: async () => null },
-      './charts/chartUtils': { formatCurrency: n => `$${n.toFixed(2)}`, formatPrice: String, formatAsset: String },
+      '../utils/format.mjs': valueFormatters,
       '../utils/productId.mjs': { getBaseCurrency: () => 'ETH', getQuoteCurrency: () => 'USDC' },
       '../utils/api': { pairQuery: () => '?pair=ETH-USDC' },
       '../utils/apiClient': { apiGet: async url => { const res = await fetch(url); const data = await res.json(); return { ok: res.ok, status: res.status, data, error: res.ok ? null : `HTTP ${res.status}` } } },

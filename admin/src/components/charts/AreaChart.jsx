@@ -1,3 +1,4 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { useId, useMemo, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, timeScale } from '../../lib/chart-math'
 import { Axis } from './primitives/Axis'
@@ -5,19 +6,14 @@ import { ClipRect, Grid } from './primitives/Grid'
 import { HoverMarker } from './primitives/Tooltip'
 import { localPoint, svgId, useElementSize } from './primitives/chartMeasurement'
 import {
-  formatCurrencyCompact,
-  formatCurrency,
-  formatDateTimeFull,
+  formatUsdTick,
   getResponsiveMargin,
   getAxisFontSize,
   getSmartDateFormatter,
   getSmartTickCount,
-  colors,
-  DASHED_GRID,
-  colorWithOpacity,
-  nearestByDate,
-  parseDates,
 } from './chartUtils'
+import { colors, DASHED_GRID, colorWithOpacity } from './chartStyles'
+import { nearestByDate, parseDates } from './chartSeries'
 
 export function AreaChart({
   data,
@@ -25,8 +21,8 @@ export function AreaChart({
   valueKey = 'value',
   dateKey = 'date',
   color = colors.blue,
-  formatValue = formatCurrencyCompact,
-  formatTooltip = formatCurrency,
+  formatValue = formatUsdTick,
+  formatTooltip = formatUsd,
   showTooltip = true,
 }) {
   const [ref, size] = useElementSize()
@@ -76,7 +72,7 @@ export function AreaChart({
         dot={{ y: yPos, color }}
         box={{ x: xPos > width / 2 ? xPos - 110 : xPos + 10, y: yPos < 40 ? yPos + 10 : yPos - 45, width: 140, height: 40 }}
         rows={[
-          { text: formatDateTimeFull(hovered.parsedDate), color: colors.lightGray, fontSize: '10px' },
+          { text: formatDateTime(hovered.parsedDate, 'shortDateTimeSeconds'), color: colors.lightGray, fontSize: '10px' },
           { text: formatTooltip(hovered[valueKey]), color, fontSize: '12px', bold: true },
         ]}
       />

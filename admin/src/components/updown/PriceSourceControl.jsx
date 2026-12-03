@@ -1,15 +1,15 @@
+import { formatUsd } from '../../utils/format.mjs'
 import { useCallback, useEffect, useState } from 'react'
 import Button from '../ui/Button'
 import { apiGet, apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
-import { formatCurrencyIntl as formatCurrency } from '../charts/chartUtils'
 
 const labelOf = (source) => PRICE_SOURCE_LABELS[source] ?? source
 
 const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
   const hit = hitRate?.['5m']
   const pnl = Number(perpRealizedPnl) || 0
-  return `Previous scorecard (${labelOf(from)}): ${predictions} predictions, 5m hit ${Number.isFinite(hit) ? `${Math.round(hit)}%` : '—'}, perp ${pnl < 0 ? '-' : '+'}${formatCurrency(Math.abs(pnl))}`
+  return `Previous scorecard (${labelOf(from)}): ${predictions} predictions, 5m hit ${Number.isFinite(hit) ? `${Math.round(hit)}%` : '—'}, perp ${formatUsd(pnl, { signed: true })}`
 }
 
 /**

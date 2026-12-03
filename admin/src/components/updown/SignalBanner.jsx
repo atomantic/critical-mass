@@ -1,8 +1,8 @@
+import { formatUsd } from '../../utils/format.mjs'
 import { useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, Plus, CircleDot, Clock } from '../icons'
 import { formatCountdown } from '../../utils/countdown.mjs'
 import { getActionLabel } from '../../constants/signals'
-import { formatCurrencyIntl as formatCurrency } from '../charts/chartUtils'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 const BANNER_COLORS = {
@@ -129,7 +129,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
         {flushSetup?.phase === 'armed' && (
           <div
             className="px-2 py-1 rounded-sm text-xs font-bold bg-amber-900/40 text-amber-300 border border-amber-700/40"
-            title={`1m flushed ${flushSetup.armedMetrics?.dropPct ?? '?'}% to a fresh 24h low, ${flushSetup.armedMetrics?.belowDailyPct ?? '?'}% under the prior daily close (1m RSI ${flushSetup.armedMetrics?.rsi ?? '?'}). Waiting for a bounce off ${formatCurrency(flushSetup.flushLow)} to confirm the turn.`}
+            title={`1m flushed ${flushSetup.armedMetrics?.dropPct ?? '?'}% to a fresh 24h low, ${flushSetup.armedMetrics?.belowDailyPct ?? '?'}% under the prior daily close (1m RSI ${flushSetup.armedMetrics?.rsi ?? '?'}). Waiting for a bounce off ${formatUsd(flushSetup.flushLow)} to confirm the turn.`}
           >
             FLUSH ARMED
           </div>
@@ -137,9 +137,9 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
         {flushSetup?.phase === 'active' && (
           <div
             className="px-2 py-1 rounded-sm text-xs font-bold bg-green-900/50 text-green-300 border border-green-600/50"
-            title={`Dip buy confirmed off the ${formatCurrency(flushSetup.flushLow)} flush low. Entry ${formatCurrency(flushSetup.entryPrice)}, take profit ${formatCurrency(flushSetup.targetPrice)}, stop ${formatCurrency(flushSetup.stopPrice)}.`}
+            title={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}.`}
           >
-            DIP BUY {formatCurrency(flushSetup.entryPrice)} → {formatCurrency(flushSetup.targetPrice)}
+            DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
           </div>
         )}
 
@@ -188,7 +188,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
               : dailySMA.trend === 'bearish' ? 'bg-red-900/30 text-red-300'
               : 'bg-gray-700/40 text-gray-300'
             }`}
-            title={`Daily SMAs — 50: $${dailySMA.sma50?.toFixed(0)} | 100: $${dailySMA.sma100?.toFixed(0)} | 200: $${dailySMA.sma200?.toFixed(0)} | Price vs SMA200: ${dailySMA.priceVsSMA200?.toFixed(1)}% | ${dailySMA.goldenCross ? 'Golden Cross (50>200)' : dailySMA.deathCross ? 'Death Cross (50<200)' : 'No cross'}`}
+            title={`Daily SMAs — 50: ${formatUsd(dailySMA.sma50, { decimals: 0, grouping: false })} | 100: ${formatUsd(dailySMA.sma100, { decimals: 0, grouping: false })} | 200: ${formatUsd(dailySMA.sma200, { decimals: 0, grouping: false })} | Price vs SMA200: ${dailySMA.priceVsSMA200?.toFixed(1)}% | ${dailySMA.goldenCross ? 'Golden Cross (50>200)' : dailySMA.deathCross ? 'Death Cross (50<200)' : 'No cross'}`}
           >
             {dailySMA.goldenCross ? 'GC' : dailySMA.deathCross ? 'DC' : 'SMA'}
             <span className="ml-1 text-2xs">{signedPrefix(dailySMA.priceVsSMA200)}{dailySMA.priceVsSMA200?.toFixed(1)}%</span>

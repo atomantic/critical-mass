@@ -1,3 +1,5 @@
+import { plural } from '../../utils/plural.mjs'
+import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { DurationInput, FormInput } from '../ui/FormControls'
@@ -375,22 +377,16 @@ export default function SentinelDashboard() {
       ? 'Enabled — no feeds configured'
       : status?.running ? 'Running' : 'Stopped'
 
-  const formatTime = (ts) => {
-    if (!ts) return '-'
-    const d = new Date(ts)
-    return d.toLocaleString()
-  }
-
   return (
     <div className="space-y-6">
       {confirmation && (
         <DestructiveConfirmation
-          title={confirmation.kind === 'feed' ? `Remove feed "${confirmation.feed.name}"?` : `Clear all ${confirmation.count} ${confirmation.count === 1 ? 'alert' : 'alerts'}?`}
+          title={confirmation.kind === 'feed' ? `Remove feed "${confirmation.feed.name}"?` : `Clear all ${plural(confirmation.count, 'alert')}?`}
           confirmLabel={confirmation.kind === 'feed' ? 'Remove feed' : 'Clear alerts'}
           onClose={() => setConfirmation(null)}
           onConfirm={confirmation.kind === 'feed' ? handleRemoveFeed : handleClearAll}
         >
-          {confirmation.kind === 'feed' ? `The saved feed ${confirmation.feed.name} (${confirmation.feed.url}) will be removed. This cannot be undone.` : `${confirmation.count} ${confirmation.count === 1 ? 'alert' : 'alerts'} will be permanently deleted, including ${confirmation.active} undismissed. This cannot be undone.`}
+          {confirmation.kind === 'feed' ? `The saved feed ${confirmation.feed.name} (${confirmation.feed.url}) will be removed. This cannot be undone.` : `${plural(confirmation.count, 'alert')} will be permanently deleted, including ${confirmation.active} undismissed. This cannot be undone.`}
         </DestructiveConfirmation>
       )}
       <div className="flex items-center justify-between">
@@ -418,8 +414,8 @@ export default function SentinelDashboard() {
               <span>Polls: {status.pollCount || 0}</span>
               <span>Alerts: {status.totalAlerts || 0}</span>
               <span>Active: {status.activeAlerts || 0}</span>
-              <span>Last poll: {formatTime(status.lastPollAt)}</span>
-              <span>Last successful fetch: {formatTime(status.lastSuccessfulFetchAt)}</span>
+              <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
+              <span>Last successful fetch: {status.lastSuccessfulFetchAt ? formatDateTime(status.lastSuccessfulFetchAt, 'local') : '-'}</span>
             </div>
           )}
 
@@ -592,7 +588,7 @@ export default function SentinelDashboard() {
                         </span>
                       )}
                       <span className="text-xs text-gray-400">{alert.source}</span>
-                      <span className="text-xs text-gray-400">{formatTime(alert.publishedAt)}</span>
+                      <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
                     </div>
                     <h3 className="font-medium mb-1">
                       {/^https?:\/\//i.test(alert.sourceUrl || '') ? (

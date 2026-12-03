@@ -1,13 +1,13 @@
+import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET } from './ui/touchTarget'
 import { Fragment, useState, useCallback, useMemo, useRef, useEffect } from 'react'
-import { formatCurrency, formatPrice, formatDateTime } from './charts/chartUtils'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, describeMutationFailure as mutationError } from '../utils/apiClient'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../utils/unaccountedFillsScan.mjs'
-import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
+import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import { useNotify } from './useToast'
 
 const STATUS_COLORS = {
@@ -409,7 +409,6 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     }
   }
 
-  const fmtDate = (ts) => ts ? formatDateTime(ts) : '-'
   const truncId = (id) => id ? id.slice(0, 8) + '...' : '-'
 
   // Determine import button disabled state and label
@@ -506,8 +505,8 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                         </td>
                         <td className="px-2 py-1 text-right text-gray-300">{order.totalBtc.toFixed(8)}</td>
                         <td className="px-2 py-1 text-right text-gray-300">{formatPrice(order.avgPrice)}</td>
-                        <td className="px-2 py-1 text-right text-gray-300">{formatCurrency(order.totalUsdc)}</td>
-                        <td className="px-2 py-1 text-gray-400">{fmtDate(order.time)}</td>
+                        <td className="px-2 py-1 text-right text-gray-300">{formatUsd(order.totalUsdc)}</td>
+                        <td className="px-2 py-1 text-gray-400">{order.time ? formatDateTime(order.time) : '-'}</td>
                         <td className="px-2 py-1 flex flex-wrap gap-2">
                           <Button
                             onClick={() => openImportModal(order)}
@@ -550,7 +549,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                 </div>
                 <div>
                   <span className="text-gray-400">Total:</span>
-                  <span className="ml-1 text-gray-300">{formatCurrency(importModal.totalUsdc)}</span>
+                  <span className="ml-1 text-gray-300">{formatUsd(importModal.totalUsdc)}</span>
                 </div>
               </div>
 
@@ -708,8 +707,8 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                                 <td className="px-2 py-1 font-mono text-gray-400">{truncId(s.orderId)}</td>
                                 <td className="px-2 py-1 text-right text-gray-300">{s.totalBtc.toFixed(8)}</td>
                                 <td className="px-2 py-1 text-right text-gray-300">{formatPrice(s.avgPrice)}</td>
-                                <td className="px-2 py-1 text-right text-gray-300">{formatCurrency(s.totalUsdc)}</td>
-                                <td className="px-2 py-1 text-gray-400">{fmtDate(s.time)}</td>
+                                <td className="px-2 py-1 text-right text-gray-300">{formatUsd(s.totalUsdc)}</td>
+                                <td className="px-2 py-1 text-gray-400">{s.time ? formatDateTime(s.time) : '-'}</td>
                                 <td className="px-2 py-1 text-right">
                                   <div className="flex items-center justify-end gap-1">
                                     <div className="w-12 h-1.5 bg-gray-700 rounded-full overflow-hidden">
@@ -747,7 +746,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                               <span>Sell @ {formatPrice(sellPrice)}</span>
                               <span className="text-gray-600">=</span>
                               <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                                {signedPrefix(pnl)}{formatCurrency(pnl)} P&L
+                                {formatUsd(pnl, { signed: true })} P&L
                               </span>
                               {Math.abs(importModal.totalBtc - selectedMatch.totalBtc) > 0.000001 && (
                                 <span className="text-2xs text-yellow-500">
@@ -874,7 +873,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                             {trade.sellPrice ? formatPrice(trade.sellPrice) : '-'}
                           </td>
                           <td className={`px-2 py-1 text-right font-medium ${pnl === null ? 'text-gray-400' : pnlColorClass(pnl)}`}>
-                            {pnl !== null ? `${signedPrefix(pnl)}${formatCurrency(pnl)}` : '-'}
+                            {pnl !== null ? formatUsd(pnl, { signed: true }) : '-'}
                           </td>
                           <td className="px-2 py-1 text-gray-400 max-w-[120px] truncate" title={note}>
                             {note || '-'}

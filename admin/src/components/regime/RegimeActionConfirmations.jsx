@@ -1,3 +1,4 @@
+import { plural } from '../../utils/plural.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 
 // The confirmations for the actions owned by useRegimeDashboardActions. Each is
@@ -6,12 +7,14 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 
 export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onConfirm }) {
   if (!open) return null
+  const orderLabel = plural(orderCount, 'resting ladder buy order').slice(String(orderCount).length + 1)
+
   return (
     <ConfirmDialog
       id="cancel-ladder"
       title="Cancel ladder orders?"
       description={<>
-        Cancels <span className="text-amber-300 font-medium">{orderCount}</span> resting ladder buy order{orderCount !== 1 ? 's' : ''} on the exchange and switches this fund's Entry mode from LADDER to REACTIVE.
+        Cancels <span className="text-amber-300 font-medium">{orderCount}</span> {orderLabel} on the exchange and switches this fund's Entry mode from LADDER to REACTIVE.
       </>}
       cancelLabel="Keep ladder"
       confirmLabel="Cancel ladder orders"

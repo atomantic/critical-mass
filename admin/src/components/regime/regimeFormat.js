@@ -1,5 +1,5 @@
 // Display formatters shared by RegimeDashboard and its extracted sections.
-import { formatLocalStamp } from '../../utils/format.mjs'
+import { formatDateTime } from '../../utils/format.mjs'
 
 // Format duration in human readable form
 export const formatDuration = (ms) => {
@@ -14,4 +14,4 @@ export const formatDuration = (ms) => {
 }
 
 // Format timestamp as YYYY-MM-DD HH:MM:SS local time
-export const formatTimestamp = (ts) => (ts ? formatLocalStamp(ts) : '-')
+export const formatTimestamp = (ts) => (ts ? formatDateTime(ts, 'localStamp') : '-')

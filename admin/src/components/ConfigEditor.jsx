@@ -1,3 +1,4 @@
+import { formatUsd } from '../utils/format.mjs'
 import { FormInput, FormSelect } from './ui/FormControls'
 import { SectionCard } from './config/ConfigFormControls'
 import RegimeField from './config/RegimeField'
@@ -342,7 +343,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   const getFibPreview = (baseAmount, count = 8) => {
     const fib = [1, 1]
     for (let i = 2; i < count; i++) fib.push(fib[i-1] + fib[i-2])
-    return fib.map(n => `$${(n * baseAmount).toFixed(0)}`).join(' → ')
+    return fib.map(n => formatUsd(n * baseAmount, { decimals: 0, grouping: false })).join(' → ')
   }
 
   const quoteCurrency = getQuoteCurrency(config.productId)
@@ -561,7 +562,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
                 {!isFibonacci && (
                   <div>
                     <span className="text-gray-400">Buy per {intervalLabel}:</span>
-                    <span className="ml-1 text-white">${intervalAmount.toFixed(2)}</span>
+                    <span className="ml-1 text-white">{formatUsd(intervalAmount, { grouping: false })}</span>
                   </div>
                 )}
                 {isFibonacci && (

@@ -1,3 +1,4 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { useId, useMemo, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, timeScale } from '../../lib/chart-math'
 import { Axis } from './primitives/Axis'
@@ -5,19 +6,14 @@ import { ClipRect, Grid } from './primitives/Grid'
 import { HoverMarker } from './primitives/Tooltip'
 import { localPoint, svgId, useElementSize } from './primitives/chartMeasurement'
 import {
-  formatCurrencyCompact,
-  formatCurrency,
-  formatDateTimeFull,
+  formatUsdTick,
   getResponsiveMargin,
   getAxisFontSize,
   getSmartDateFormatter,
   getSmartTickCount,
-  colors,
-  DASHED_GRID,
-  colorWithOpacity,
-  nearestByDate,
-  parseDates,
 } from './chartUtils'
+import { colors, DASHED_GRID, colorWithOpacity } from './chartStyles'
+import { nearestByDate, parseDates } from './chartSeries'
 
 export function ComposedChart({
   data,
@@ -77,8 +73,8 @@ export function ComposedChart({
         height={height}
         box={{ x: xPos > width / 2 ? xPos - 130 : xPos + 10, y: 20, width: 120, height: 20 + allSeries.length * 16 }}
         rows={[
-          { text: formatDateTimeFull(hovered.parsedDate), color: colors.lightGray, fontSize: '10px' },
-          ...allSeries.map((s) => ({ text: `${s.label}: ${formatCurrency(hovered[s.key] || 0)}`, color: s.color, fontSize: '11px' })),
+          { text: formatDateTime(hovered.parsedDate, 'shortDateTimeSeconds'), color: colors.lightGray, fontSize: '10px' },
+          ...allSeries.map((s) => ({ text: `${s.label}: ${formatUsd(hovered[s.key] || 0)}`, color: s.color, fontSize: '11px' })),
         ]}
       />
     )
@@ -114,7 +110,7 @@ export function ComposedChart({
             textFill={colors.lightGray}
             fontSize={chart.axisFontSize}
           />
-          <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatCurrencyCompact} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
+          <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatUsdTick} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
           <g className="legend" transform="translate(10, 10)">
             {allSeries.map((s, i) => (
               <g key={s.key} transform={`translate(${i * 90}, 0)`}>

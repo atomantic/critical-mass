@@ -1,6 +1,5 @@
 import NumberInput from './ui/NumberInput'
 import { useState, useEffect, useRef } from 'react'
-import { formatCurrency } from './charts/chartUtils'
 import { useToast } from './useToast'
 import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -10,7 +9,7 @@ import { plural } from '../utils/plural.mjs'
 import { describeActionFailure } from '../utils/actionFailure.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { describeConfigSaveError } from '../utils/configSaveError.mjs'
-import { formatPercent } from '../utils/format.mjs'
+import { formatPercent, formatUsd, formatDateTime } from '../utils/format.mjs'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
 // Available options for optimizer
@@ -320,7 +319,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
       {applyTarget && (
         <ConfirmDialog
           title="Apply Optimizer Settings"
-          description={`Replace the saved DCA settings for ${pair ? `${exchange} / ${pair}` : exchange}? ${formatCurrency(applyTarget.totalAllocation)} across ${applyTarget.intervalsToSpread} ${applyTarget.intervalType} intervals, with ${applyTarget.sellMarkupPercent}% markup and ${applyTarget.holdbackPercent}% holdback.`}
+          description={`Replace the saved DCA settings for ${pair ? `${exchange} / ${pair}` : exchange}? ${formatUsd(applyTarget.totalAllocation)} across ${applyTarget.intervalsToSpread} ${applyTarget.intervalType} intervals, with ${applyTarget.sellMarkupPercent}% markup and ${applyTarget.holdbackPercent}% holdback.`}
           confirmLabel="Apply Settings"
           busyLabel="Applying…"
           confirmVariant="warning"
@@ -469,7 +468,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
 
         {results?.cached && results?.cachedAt && (
           <div className="mt-4 text-sm text-gray-400">
-            Using cached results from {new Date(results.cachedAt).toLocaleString()}
+            Using cached results from {formatDateTime(results.cachedAt, 'local')}
             {results.fundSize !== fundSize && (
               <span className="ml-2 text-yellow-400">
                 (cached for ${results.fundSize.toLocaleString()} fund - click Run to use new fund size)
@@ -532,7 +531,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
                   </div>
                   <div>
                     <span className="text-gray-400">Value:</span>
-                    <span className="ml-1 text-green-400 font-medium">{formatCurrency(currentBest.metrics.totalValue)}</span>
+                    <span className="ml-1 text-green-400 font-medium">{formatUsd(currentBest.metrics.totalValue)}</span>
                   </div>
                   <div>
                     <span className="text-gray-400">Annualized ROI:</span>
@@ -583,7 +582,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
                   {signedPrefix(results.bestResult.metrics.annualizedRoi)}{formatPercent(results.bestResult.metrics.annualizedRoi)}
                 </div>
                 <div className="text-sm text-gray-400">
-                  {formatCurrency(results.bestResult.metrics.totalValue)} final value ({formatPercent(results.bestResult.metrics.roi)} ROI)
+                  {formatUsd(results.bestResult.metrics.totalValue)} final value ({formatPercent(results.bestResult.metrics.roi)} ROI)
                 </div>
               </div>
             </div>
@@ -602,7 +601,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
               </div>
               <div>
                 <span className="text-gray-400">Buy Amount:</span>
-                <span className="ml-2 text-white font-medium">{formatCurrency(results.bestResult.params.intervalBuyAmount)}</span>
+                <span className="ml-2 text-white font-medium">{formatUsd(results.bestResult.params.intervalBuyAmount)}</span>
               </div>
               <div>
                 <span className="text-gray-400">Markup:</span>
@@ -659,11 +658,11 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
                         {i === 0 ? <span className="text-green-400">★</span> : i + 1}
                       </td>
                       <td className="py-2 pr-4">{result.intervalType}</td>
-                      <td className="py-2 pr-4">{formatCurrency(result.intervalBuyAmount)}</td>
+                      <td className="py-2 pr-4">{formatUsd(result.intervalBuyAmount)}</td>
                       <td className="py-2 pr-4">{result.sellMarkupPercent}%</td>
                       <td className="py-2 pr-4">{result.holdbackPercent}%</td>
                       <td className="py-2 pr-4">{result.period}</td>
-                      <td className="py-2 pr-4 font-medium text-green-400">{formatCurrency(result.totalValue)}</td>
+                      <td className="py-2 pr-4 font-medium text-green-400">{formatUsd(result.totalValue)}</td>
                       <td className={`py-2 pr-4 ${pnlColorClass(result.roi)}`}>
                         {signedPrefix(result.roi)}{formatPercent(result.roi)}
                       </td>

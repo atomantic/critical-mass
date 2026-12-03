@@ -1,3 +1,4 @@
+import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -9,7 +10,9 @@ import { FileText, Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet, apiPut, apiRequest, describeMutationFailure } from '../../utils/apiClient'
-import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
+import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+
+const quoteUsdOptions = { decimals: 0, maxDecimals: 3, locale: [] }
 
 const LS_PROVIDER_KEY = 'updown-screenshot-provider'
 const LS_MODEL_KEY = 'updown-screenshot-model'
@@ -512,19 +515,19 @@ export default function ContractSetup({ initialContract }) {
               {preview.screenType !== 'position' && preview.target && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Target</span>
-                  <span className="text-green-400 font-medium">${preview.target.toLocaleString()}</span>
+                  <span className="text-green-400 font-medium">{formatUsd(preview.target, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType !== 'position' && preview.stop && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Stop</span>
-                  <span className="text-red-400 font-medium">${preview.stop.toLocaleString()}</span>
+                  <span className="text-red-400 font-medium">{formatUsd(preview.stop, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.currentPrice && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">BTC Price</span>
-                  <span className="text-white font-medium">${preview.currentPrice.toLocaleString()}</span>
+                  <span className="text-white font-medium">{formatUsd(preview.currentPrice, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.expiresIn && (
@@ -550,7 +553,7 @@ export default function ContractSetup({ initialContract }) {
               {preview.screenType === 'order' && preview.contractPrice && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Contract Price</span>
-                  <span className="text-white font-medium">${preview.contractPrice.toLocaleString()}</span>
+                  <span className="text-white font-medium">{formatUsd(preview.contractPrice, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType === 'order' && preview.contracts && (
@@ -562,39 +565,39 @@ export default function ContractSetup({ initialContract }) {
               {preview.screenType === 'order' && preview.maxProfitAmount != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Max Profit</span>
-                  <span className="text-green-400 font-medium">${preview.maxProfitAmount.toLocaleString()}</span>
+                  <span className="text-green-400 font-medium">{formatUsd(preview.maxProfitAmount, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType === 'order' && preview.maxLossAmount != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Max Loss</span>
-                  <span className="text-red-400 font-medium">${preview.maxLossAmount.toLocaleString()}</span>
+                  <span className="text-red-400 font-medium">{formatUsd(preview.maxLossAmount, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType === 'order' && preview.youPay != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">You Pay</span>
-                  <span className="text-yellow-400 font-medium">${preview.youPay.toLocaleString()}</span>
+                  <span className="text-yellow-400 font-medium">{formatUsd(preview.youPay, quoteUsdOptions)}</span>
                 </div>
               )}
               {/* Position screen fields */}
               {preview.screenType === 'position' && preview.entryPrice && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Entry Price</span>
-                  <span className="text-white font-medium">${preview.entryPrice.toLocaleString()}</span>
+                  <span className="text-white font-medium">{formatUsd(preview.entryPrice, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType === 'position' && preview.priceToClose != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Price to Close</span>
-                  <span className="text-white font-medium">${preview.priceToClose.toLocaleString()}</span>
+                  <span className="text-white font-medium">{formatUsd(preview.priceToClose, quoteUsdOptions)}</span>
                 </div>
               )}
               {preview.screenType === 'position' && preview.unrealizedPnl != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Unrealized P&L</span>
                   <span className={`font-medium ${pnlColorClass(preview.unrealizedPnl)}`}>
-                    {signedPrefix(preview.unrealizedPnl)}${preview.unrealizedPnl.toLocaleString()}
+                    {formatUsd(preview.unrealizedPnl, { ...quoteUsdOptions, signed: true })}
                   </span>
                 </div>
               )}

@@ -1,3 +1,4 @@
+import { formatUsd } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { ConfigTooltip } from './RegimeHelp'
@@ -20,7 +21,7 @@ export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAut
         </div>
         <div className="text-2xs text-gray-400">
           {ladder?.active
-            ? `${plural(ladder.pendingOrders, "order")} ($${ladder.committedUsdc?.toFixed(0) || 0})`
+            ? `${plural(ladder.pendingOrders, "order")} (${formatUsd(ladder.committedUsdc ?? 0, { decimals: 0, grouping: false })})`
             : entryMode === 'ladder' ? 'Waiting for trigger' : 'Single order mode'}
         </div>
         {autoSwitch && (

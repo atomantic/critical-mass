@@ -1,3 +1,4 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -5,9 +6,8 @@ import {
   compareCycleGroupsByRecency, deriveRegimeFillGroups, searchRegimeFillGroups, visibleOrphanBuys,
   deriveDryRunFillGroups, searchDryRunFillGroups,
 } from '../../utils/regimeFillGroups.mjs'
-import { formatCurrency } from '../charts/chartUtils'
 import { formatDuration, formatTimestamp } from './regimeFormat'
-import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
+import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { useLastPrice } from './LastPriceContext'
 
 const EMPTY = []
@@ -27,16 +27,16 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
       <span className="text-gray-400">{plural(shownSellCount, "sell")} across {plural(shownCycleCount, "cycle")}</span>
       <span className="font-mono">
         <span className={pnlColorClass(totalPnl)}>
-          {totalPnl !== 0 ? `${signedPrefix(totalPnl)}${formatCurrency(totalPnl)}` : '—'}
+          {totalPnl !== 0 ? formatUsd(totalPnl, { signed: true }) : '—'}
         </span>
         {showReserves && (
           <>
             <span className={`ml-1 ${reservesClass}`}>{totalHoldback < 0 ? '−' : '+'}{Math.abs(totalHoldback).toFixed(8)} {asset}</span>
             {reservesUsd !== 0 && (
               <>
-                <span className={`ml-1 ${totalHoldback < 0 ? 'text-amber-400/70' : 'text-cyan-400/70'}`}>({formatCurrency(reservesUsd)})</span>
+                <span className={`ml-1 ${totalHoldback < 0 ? 'text-amber-400/70' : 'text-cyan-400/70'}`}>({formatUsd(reservesUsd)})</span>
                 <span className={`ml-2 font-bold ${grandTotal >= 0 ? 'text-green-300' : 'text-red-300'}`}>
-                  = {signedPrefix(grandTotal)}{formatCurrency(grandTotal)}
+                  = {formatUsd(grandTotal, { signed: true })}
                 </span>
               </>
             )}
@@ -168,7 +168,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
               } fills
               {!isDryRun && (() => {
                 const cc = showAllCycles ? (fillAggregates?.cycleCount ?? new Set(filteredFills.map(f => f.cycleId).filter(Boolean)).size) : new Set(filteredFills.map(f => f.cycleId).filter(Boolean)).size
-                return cc > 0 ? ` (${cc} ${cc === 1 ? 'cycle' : 'cycles'})` : ''
+                return cc > 0 ? ` (${plural(cc, 'cycle')})` : ''
               })()}
             </span>
           )}
@@ -261,7 +261,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                     </td>
                     <td className="py-1.5 pr-2 font-mono text-xs text-gray-400">
                       {sell.orderId}
-                      {buys.length > 0 && <span className="text-gray-400 ml-1">({buys.length} {buys.length === 1 ? 'buy' : 'buys'})</span>}
+                      {buys.length > 0 && <span className="text-gray-400 ml-1">({plural(buys.length, 'buy')})</span>}
                       {buys.length === 0 && sell.duplicateTpNote && <span className="text-yellow-600/70 ml-1" title={sell.duplicateTpNote}>(dup TP)</span>}
                       {buys.length === 0 && sell.untrackedSell && !sell.duplicateTpNote && <span className="text-yellow-600/70 ml-1">(orphan)</span>}
                     </td>
@@ -269,15 +269,15 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       {sell.size?.toFixed(8)}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">
-                      ${sellPrice?.toLocaleString(undefined, { minimumFractionDigits: priceDecimals, maximumFractionDigits: priceDecimals })}
+                      {formatUsd(sellPrice, { decimals: priceDecimals, locale: [] })}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-gray-400 text-xs">
-                      ${sellValue.toFixed(2)}
+                      {formatUsd(sellValue, { grouping: false })}
                     </td>
                     <td className={`text-right py-1.5 pr-2 font-mono text-xs ${
                       sellPnl !== null ? (pnlColorClass(sellPnl)) : 'text-gray-400'
                     }`}>
-                      {sellPnl !== null ? `${signedPrefix(sellPnl)}${formatCurrency(sellPnl)}` : '—'}
+                      {sellPnl !== null ? formatUsd(sellPnl, { signed: true }) : '—'}
                       {sellHoldback > 0 && <span className="ml-1 text-cyan-400" title={`Holdback ${asset}`}>+{sellHoldback.toFixed(8)}</span>}
                       {!isDryRun && sell.reservesSold > 0 && <span className="ml-1 text-amber-400" title={`Sold beyond the body's holdings — drawn from ${asset} reserves`}>−{sell.reservesSold.toFixed(8)}</span>}
                     </td>
@@ -292,7 +292,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       <td className="py-1 pr-1"></td>
                       <td colSpan={6} className="py-1.5 pl-5 text-xs text-yellow-600/70 italic">
                         {sell.duplicateTpNote || 'Untracked sell — buy orders linked to original TP'}
-                        {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: ${(sell.bodyCostBasis ?? sell.satelliteCostBasis).toFixed(2)}</span>}
+                        {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: {formatUsd(sell.bodyCostBasis ?? sell.satelliteCostBasis, { grouping: false })}</span>}
                       </td>
                     </tr>
                   )}
@@ -316,10 +316,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           {buy.size?.toFixed(8)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                          ${buyPrice?.toLocaleString(undefined, { minimumFractionDigits: priceDecimals, maximumFractionDigits: priceDecimals })}
+                          {formatUsd(buyPrice, { decimals: priceDecimals, locale: [] })}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                          ${buyValue.toFixed(2)}
+                          {formatUsd(buyValue, { grouping: false })}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
                           {fillTimeMs !== null ? formatDuration(fillTimeMs) : ''}
@@ -362,7 +362,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           <td className="py-1.5 pr-1"></td>
                           <td className="py-1.5 pr-2 text-gray-400 text-xs" colSpan={4}>Totals ({plural(sellGroups.length, "sell")})</td>
                           <td className={`text-right py-1.5 pr-2 font-mono text-xs ${pnlColorClass(totalPnl)}`}>
-                            {totalPnl !== 0 ? `${signedPrefix(totalPnl)}${formatCurrency(totalPnl)}` : '—'}
+                            {totalPnl !== 0 ? formatUsd(totalPnl, { signed: true }) : '—'}
                             {totalHoldback > 0 && <span className="ml-1 text-cyan-400" title="Total holdback">+{totalHoldback.toFixed(8)}</span>}
                           </td>
                           <td className="text-right py-1.5"></td>
@@ -441,10 +441,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                                     {buy.size?.toFixed(8)}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                                    ${buyPrice?.toLocaleString(undefined, { minimumFractionDigits: priceDecimals, maximumFractionDigits: priceDecimals })}
+                                    {formatUsd(buyPrice, { decimals: priceDecimals, locale: [] })}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                                    ${buyValue.toFixed(2)}
+                                    {formatUsd(buyValue, { grouping: false })}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
                                     {buy.cycleId?.replace('cycle-', '#') || '—'}
@@ -493,17 +493,17 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                             {cycleLabel}
                           </span>
                           <span className="text-xs text-gray-400">
-                            {fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length} {(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length) === 1 ? 'sell' : 'sells'}, {cycle.buyCount} {cycle.buyCount === 1 ? 'buy' : 'buys'}
+                            {plural(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length, 'sell')}, {plural(cycle.buyCount, 'buy')}
                           </span>
                           {cycle.minTs < Infinity && (
                             <span className="text-2xs text-gray-400 font-mono">
-                              {new Date(cycle.minTs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                              {cycle.maxTs > cycle.minTs && ` – ${new Date(cycle.maxTs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
+                              {formatDateTime(cycle.minTs, 'shortDate')}
+                              {cycle.maxTs > cycle.minTs && ` – ${formatDateTime(cycle.maxTs, 'shortDate')}`}
                             </span>
                           )}
                         </span>
                         <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
-                          {cycle.totalPnl !== 0 ? `${signedPrefix(cycle.totalPnl)}${formatCurrency(cycle.totalPnl)}` : '—'}
+                          {cycle.totalPnl !== 0 ? formatUsd(cycle.totalPnl, { signed: true }) : '—'}
                           {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{Math.abs(cycle.totalHoldback).toFixed(8)}</span>}
                         </span>
                       </button>
@@ -524,7 +524,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                                   <td className="text-right py-1.5 pr-2"></td>
                                   <td className="text-right py-1.5 pr-2"></td>
                                   <td className={`text-right py-1.5 pr-2 font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
-                                    {cycle.totalPnl !== 0 ? `${signedPrefix(cycle.totalPnl)}${formatCurrency(cycle.totalPnl)}` : '—'}
+                                    {cycle.totalPnl !== 0 ? formatUsd(cycle.totalPnl, { signed: true }) : '—'}
                                     {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{Math.abs(cycle.totalHoldback).toFixed(8)}</span>}
                                   </td>
                                   <td className="text-right py-1.5"></td>

@@ -1,9 +1,10 @@
+import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
 import Button from '../ui/Button'
 import { TrendingUp } from '../icons'
 import UpDipHeld from './UpDipHeld'
 import AppQuoteForm from './AppQuoteForm'
-import { formatSpread, formatUsd } from '../../utils/format.mjs'
+import { formatSpread, formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 // Paper-only: shows what the Up dip setup would do and how its paper book is
@@ -19,10 +20,7 @@ const ACTION_STYLE = {
 }
 const REASON_LABEL = { exit: 'exit', knock_out_floor: 'KO floor', knock_out_ceiling: 'KO ceiling', expiry: 'expiry' }
 
-const usd = (v) => (v == null ? '---' : formatUsd(v))
-const signedUsd = (v) => (v == null ? '---' : `${signedPrefix(v)}${formatUsd(v)}`)
 const pnlColor = (v) => (v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-400')
-const when = (ms) => (ms ? new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '---')
 const k = (v) => `${(v / 1000).toFixed(1)}k`
 const FEE_PER_SIDE = 1.99
 /** Dollars a $2,000 contract moves per BTC dollar. */
@@ -31,7 +29,7 @@ const age = (ms) => (ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_000))}m`
 const LISTING_LABEL = { legacy: ', any $100 floor', grid: ', listed floors only' }
 
 function SourceGap({ label, gap }) {
-  return <span>{label} {gap.median == null ? `not enough yet (${gap.n}/10)` : `${signedUsd(gap.median)}, 90% within ${usd(gap.p90)}`}</span>
+  return <span>{label} {gap.median == null ? `not enough yet (${gap.n}/10)` : `${formatUsd(gap.median, { signed: true })}, 90% within ${formatUsd(gap.p90)}`}</span>
 }
 
 // What the app charges, whether its listings are known, and how its price compares.
@@ -43,7 +41,7 @@ function Costs({ quotes }) {
     <div data-testid="up-dip-costs" className="text-2xs text-gray-300 mb-2 space-y-0.5">
       <div>
         Spread {formatSpread(spread.value)} a side ({spread.source === 'quote' ? `your quote, ${age(spread.ageMs)} old` : 'default: no quote in 24h'})
-        {' · '}Round trip {usd(roundTrip)} a contract{last && ` (${((100 * roundTrip) / (SLOPE * (last.up - last.floor) + FEE_PER_SIDE)).toFixed(1)}% of cost)`}
+        {' · '}Round trip {formatUsd(roundTrip)} a contract{last && ` (${((100 * roundTrip) / (SLOPE * (last.up - last.floor) + FEE_PER_SIDE)).toFixed(1)}% of cost)`}
       </div>
       {!quotes.listingSeen && <div className="text-amber-300">No contract seen this week: record a quote to paper-trade</div>}
       <div className="text-gray-400">
@@ -57,10 +55,10 @@ function ArchivedBook({ archived }) {
   if (!archived) return null
   if (archived.unreadable) return <div data-testid="up-dip-archived" className="text-2xs text-gray-400 mt-1">Previous book could not be read and was archived as it was</div>
   const { openPosition } = archived
-  const open = openPosition ? (openPosition.pnl == null ? ', open position unpriced' : `, open ${signedUsd(openPosition.pnl)} at archive`) : ''
+  const open = openPosition ? (openPosition.pnl == null ? ', open position unpriced' : `, open ${formatUsd(openPosition.pnl, { signed: true })} at archive`) : ''
   return (
     <div data-testid="up-dip-archived" className="text-2xs text-gray-400 mt-1">
-      {`Previous book${archived.pricing?.spread ? '' : ' (no spread)'}: ${archived.closedCycles} closed, ${signedUsd(archived.pnl)}${open}`}
+      {`Previous book${archived.pricing?.spread ? '' : ' (no spread)'}: ${archived.closedCycles} closed, ${formatUsd(archived.pnl, { signed: true })}${open}`}
     </div>
   )
 }
@@ -75,7 +73,7 @@ function BacktestLine({ label, s }) {
     <div className="flex justify-between gap-2">
       <span className="text-gray-400">{label}</span>
       <span className="font-mono">
-        {s.cycles} cyc · {s.winRate ?? '---'}% · <span className={pnlColor(s.pnl)}>{signedUsd(s.pnl)}</span> · DD {usd(s.maxDrawdown)}
+        {s.cycles} cyc · {s.winRate ?? '---'}% · <span className={pnlColor(s.pnl)}>{formatUsd(s.pnl, { signed: true })}</span> · DD {formatUsd(s.maxDrawdown)}
       </span>
     </div>
   )
@@ -97,10 +95,10 @@ function CyclesTable({ cycles }) {
         <tbody>
           {cycles.map((c) => (
             <tr key={`${c.openedAt}-${c.closedAt}`} className="border-b border-gray-700/50">
-              <td className="py-0.5 pr-2 whitespace-nowrap">{when(c.closedAt)}</td>
+              <td className="py-0.5 pr-2 whitespace-nowrap">{c.closedAt ? formatDateTime(c.closedAt) : '---'}</td>
               <td className="px-1.5 text-right font-mono whitespace-nowrap">{c.entryBtc?.toLocaleString()}→{c.exitBtc?.toLocaleString()}</td>
               <td className="px-1.5 text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}`}</td>
-              <td className={`pl-1.5 text-right font-mono whitespace-nowrap ${pnlColor(c.pnl)}`}>{signedUsd(c.pnl)}</td>
+              <td className={`pl-1.5 text-right font-mono whitespace-nowrap ${pnlColor(c.pnl)}`}>{formatUsd(c.pnl, { signed: true })}</td>
             </tr>
           ))}
         </tbody>
@@ -155,8 +153,8 @@ function ShadowBook({ book }) {
 
       {pos && (
         <div className="bg-gray-900 rounded-sm px-2 py-1.5 mb-2 text-xs flex justify-between">
-          <span>Up {k(pos.contract.floor)}–{k(pos.contract.ceiling)} ×{pos.contracts} @ {pos.entryPrice?.toLocaleString()}{book.needsReset && ` · frozen ${when(book.frozenAt)}`}</span>
-          <span className={`font-mono ${pnlColor(pos.pnl)}`}>{signedUsd(pos.pnl)}</span>
+          <span>Up {k(pos.contract.floor)}–{k(pos.contract.ceiling)} ×{pos.contracts} @ {pos.entryPrice?.toLocaleString()}{book.needsReset && ` · frozen ${book.frozenAt ? formatDateTime(book.frozenAt) : '---'}`}</span>
+          <span className={`font-mono ${pnlColor(pos.pnl)}`}>{formatUsd(pos.pnl, { signed: true })}</span>
         </div>
       )}
 
@@ -176,14 +174,14 @@ function ShadowBook({ book }) {
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
             <div className="text-gray-400 text-2xs">P&L</div>
-            <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{signedUsd(s.pnl)}</div>
+            <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{formatUsd(s.pnl, { signed: true })}</div>
           </div>
         </div>
       )}
 
       <CyclesTable cycles={book.cycles} />
       <ArchivedBook archived={book.archived} />
-      {book.startedAt && <div className="text-2xs text-gray-400 mt-1">Shadow tracking since {when(book.startedAt)}</div>}
+      {book.startedAt && <div className="text-2xs text-gray-400 mt-1">Shadow tracking since {formatDateTime(book.startedAt)}</div>}
     </div>
   )
 }
@@ -224,13 +222,13 @@ function UpDipPanel({ data, error, load }) {
 
       {data?.needsReset && <NeedsReset command="scripts/reset-up-dip-paper.js" />}
       {data?.candles && !data.candles.ready && <div className="text-xs text-amber-300 mb-2">Waiting for candle history</div>}
-      {data?.candles?.ready && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {when(data.candles.waitingFor)}</div>}
+      {data?.candles?.ready && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {formatDateTime(data.candles.waitingFor)}</div>}
 
       {decision && (
         <div data-testid="up-dip-signal" className={`border rounded-sm px-2 py-1.5 mb-2 ${ACTION_STYLE[decision.action] || ACTION_STYLE.STAND_ASIDE}`}>
           <div className="flex justify-between items-baseline">
             <span className="font-semibold text-sm">{hasSignal && <span className="text-2xs font-normal text-gray-400">If flat: </span>}{decision.action.replace('_', ' ')}</span>
-            <span className="text-2xs text-gray-400">{when(data.latest.at)} · BTC {data.latest.features?.price?.toLocaleString() ?? '---'}</span>
+            <span className="text-2xs text-gray-400">{data.latest.at ? formatDateTime(data.latest.at) : '---'} · BTC {data.latest.features?.price?.toLocaleString() ?? '---'}</span>
           </div>
           {decision.contract && (
             <div className="text-xs mt-0.5">
@@ -239,7 +237,7 @@ function UpDipPanel({ data, error, load }) {
           )}
           {decision.expected && (
             <div className="text-2xs mt-0.5 text-gray-300">
-              cost {usd(decision.expected.costUsd)} · target BTC {decision.expected.targetBtc?.toLocaleString()} → {signedUsd(decision.expected.targetPnlUsd)} · floor KO {signedUsd(decision.expected.floorLossUsd)}
+              cost {formatUsd(decision.expected.costUsd)} · target BTC {decision.expected.targetBtc?.toLocaleString()} → {formatUsd(decision.expected.targetPnlUsd, { signed: true })} · floor KO {formatUsd(decision.expected.floorLossUsd, { signed: true })}
             </div>
           )}
           <ul className="text-2xs mt-1 text-gray-300 list-disc pl-4">
@@ -253,7 +251,7 @@ function UpDipPanel({ data, error, load }) {
 
       {lastEntry && decision?.action !== 'ENTER' && (
         <div data-testid="up-dip-last-entry" className="text-2xs text-gray-400 mb-2">
-          Last ENTER signal {when(lastEntry.at)} · BTC {lastEntry.btc?.toLocaleString()} · Up {k(lastEntry.contract.floor)}–{k(lastEntry.contract.ceiling)}{lastEntry.bookHeld && ' · paper book was already holding'}
+          Last ENTER signal {lastEntry.at ? formatDateTime(lastEntry.at) : '---'} · BTC {lastEntry.btc?.toLocaleString()} · Up {k(lastEntry.contract.floor)}–{k(lastEntry.contract.ceiling)}{lastEntry.bookHeld && ' · paper book was already holding'}
         </div>
       )}
 
@@ -265,12 +263,12 @@ function UpDipPanel({ data, error, load }) {
 
       {pos && (
         <div className="bg-gray-900 rounded-sm px-2 py-1.5 mb-2 text-xs">
-          <div className="text-gray-400 text-2xs">Paper position{data.needsReset && ` · frozen ${when(data.frozenAt)}, no longer tracked`}</div>
+          <div className="text-gray-400 text-2xs">Paper position{data.needsReset && ` · frozen ${data.frozenAt ? formatDateTime(data.frozenAt) : '---'}, no longer tracked`}</div>
           <div className="flex justify-between">
             <span>Up {k(pos.contract.floor)}–{k(pos.contract.ceiling)} ×{pos.contracts} @ {pos.entryPrice?.toLocaleString()}</span>
-            <span className={`font-mono ${pnlColor(pos.pnl)}`}>{signedUsd(pos.pnl)}</span>
+            <span className={`font-mono ${pnlColor(pos.pnl)}`}>{formatUsd(pos.pnl, { signed: true })}</span>
           </div>
-          <div className="text-2xs text-gray-400">cost {usd(pos.cost)} · opened {when(pos.openedAt)}</div>
+          <div className="text-2xs text-gray-400">cost {formatUsd(pos.cost)} · opened {pos.openedAt ? formatDateTime(pos.openedAt) : '---'}</div>
         </div>
       )}
 
@@ -278,7 +276,7 @@ function UpDipPanel({ data, error, load }) {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-1.5 mb-2 text-xs">
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
             <div className="text-gray-400 text-2xs">Paper P&L</div>
-            <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{signedUsd(s.pnl)}</div>
+            <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{formatUsd(s.pnl, { signed: true })}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
             <div className="text-gray-400 text-2xs">W/L</div>
@@ -286,7 +284,7 @@ function UpDipPanel({ data, error, load }) {
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
             <div className="text-gray-400 text-2xs">Worst</div>
-            <div className={`font-mono ${pnlColor(s.worst)}`}>{signedUsd(s.worst)}</div>
+            <div className={`font-mono ${pnlColor(s.worst)}`}>{formatUsd(s.worst, { signed: true })}</div>
           </div>
         </div>
       )}
@@ -303,7 +301,7 @@ function UpDipPanel({ data, error, load }) {
       )}
       {data && <div className="text-2xs text-amber-300/80 mt-1">This rule lost money out of sample after costs. Watch, don&apos;t trade it.</div>}
       <ArchivedBook archived={data?.archived} />
-      {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {when(data.startedAt)}{s?.gaps > 0 && <span className="text-amber-300/80"> · {s.gaps} candle gap{s.gaps === 1 ? '' : 's'} (restart outage, bars missed)</span>}</div>}
+      {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className="text-amber-300/80"> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
     </div>
     {data?.shadow && <ShadowBook book={data.shadow} />}
     </details>

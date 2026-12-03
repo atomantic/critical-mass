@@ -1,3 +1,4 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { useId, useMemo, useState } from 'react'
 import { extent, linePath, linearScale, timeScale, trianglePath } from '../../lib/chart-math'
 import { Axis } from './primitives/Axis'
@@ -5,16 +6,13 @@ import { ClipRect, Grid } from './primitives/Grid'
 import { HoverMarker } from './primitives/Tooltip'
 import { localPoint, svgId, useElementSize } from './primitives/chartMeasurement'
 import {
-  formatCurrencyCompact,
-  formatCurrency,
-  formatDateTimeFull,
+  formatUsdTick,
   getResponsiveMargin,
   getAxisFontSize,
   getSmartDateFormatter,
   getSmartTickCount,
-  colors,
-  DASHED_GRID,
 } from './chartUtils'
+import { colors, DASHED_GRID } from './chartStyles'
 
 const SELL_MARKER = trianglePath(6 * 6 * 2)
 const LEGEND_TRIANGLE = trianglePath(40)
@@ -117,8 +115,8 @@ export function PriceChart({
         dot={{ y: yPos, color: colors.yellow }}
         box={{ x: xPos > width / 2 ? xPos - 120 : xPos + 10, y: yPos < 40 ? yPos + 10 : yPos - 45, width: 110, height: 40 }}
         rows={[
-          { text: useIndexScale ? `Trade #${hovered.index + 1}` : formatDateTimeFull(hovered.parsedDate), color: colors.lightGray, fontSize: '10px' },
-          { text: formatCurrency(hovered.price), color: colors.yellow, fontSize: '12px', bold: true },
+          { text: useIndexScale ? `Trade #${hovered.index + 1}` : formatDateTime(hovered.parsedDate, 'shortDateTimeSeconds'), color: colors.lightGray, fontSize: '10px' },
+          { text: formatUsd(hovered.price), color: colors.yellow, fontSize: '12px', bold: true },
         ]}
       />
     )
@@ -171,7 +169,7 @@ export function PriceChart({
                 strokeDasharray="6,3"
               />
               <text x={chart.width - 5} y={chart.y(avgCostBasis) - 5} textAnchor="end" fill={colors.purple} style={{ fontSize: '10px', fontWeight: 'bold' }}>
-                {`Avg Cost: ${formatCurrencyCompact(avgCostBasis)}`}
+                {`Avg Cost: ${formatUsdTick(avgCostBasis)}`}
               </text>
             </>
           )}
@@ -185,7 +183,7 @@ export function PriceChart({
             textFill={colors.lightGray}
             fontSize={chart.axisFontSize}
           />
-          <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatCurrencyCompact} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
+          <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatUsdTick} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
           {hovered && renderHover()}
           <rect
             className="overlay"

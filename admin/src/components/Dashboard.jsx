@@ -1,3 +1,4 @@
+import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { getIntervalMs } from '../utils/intervals.mjs'
 import { plural } from '../utils/plural.mjs'
@@ -9,7 +10,6 @@ import FailedSellPlacements from './FailedSellPlacements'
 import DcaPlacementRecovery from './DcaPlacementRecovery'
 import DcaPendingBuyRecovery from './DcaPendingBuyRecovery'
 import { useToast } from './useToast'
-import { formatCurrency, formatPrice } from './charts/chartUtils'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet, apiPost, apiRequest } from '../utils/apiClient'
@@ -305,7 +305,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
             <div className="flex flex-wrap justify-between mb-2 text-sm gap-x-2">
               <span className="text-gray-400">Allocation Progress</span>
               <span className="text-white truncate">
-                {formatCurrency(stats.allocationUsed)} / {formatCurrency(config.totalAllocation)}
+                {formatUsd(stats.allocationUsed)} / {formatUsd(config.totalAllocation)}
               </span>
             </div>
             <div className="w-full bg-gray-700 rounded-full h-2">
@@ -316,7 +316,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
             </div>
             <div className="flex flex-wrap justify-between mt-2 text-xs text-gray-400 gap-x-2">
               <span>{stats.intervalsRun || 0} of {config.intervalsToSpread || config.daysToSpread} intervals</span>
-              <span>{formatCurrency(stats.allocationRemaining)} remaining</span>
+              <span>{formatUsd(stats.allocationRemaining)} remaining</span>
             </div>
             {nextTrade && !nextTrade.fullyAllocated && nextTrade.nextTradeAmount > 0 && (() => {
               const intervalsRemaining = Math.ceil(stats.allocationRemaining / nextTrade.nextTradeAmount)
@@ -325,7 +325,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
               return (
                 <div className="flex justify-between mt-1 text-xs text-gray-400">
                   <span>{intervalsRemaining} intervals left</span>
-                  <span>Est: {expectedEndDate.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                  <span>Est: {formatDateTime(expectedEndDate, 'localDate')}</span>
                 </div>
               )
             })()}
@@ -337,7 +337,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
             <div className="grid grid-cols-2 gap-x-3 sm:gap-x-4 gap-y-1 text-xs">
               <div className="truncate"><span className="text-gray-400">Product:</span> <span className="text-white">{config.productId}</span></div>
               <div className="truncate"><span className="text-gray-400">Interval:</span> <span className="text-white">{config.intervalType || 'daily'}</span></div>
-              <div className="truncate"><span className="text-gray-400">Buy:</span> <span className="text-white">{formatCurrency(config.totalAllocation / (config.intervalsToSpread || config.daysToSpread || 1))}</span></div>
+              <div className="truncate"><span className="text-gray-400">Buy:</span> <span className="text-white">{formatUsd(config.totalAllocation / (config.intervalsToSpread || config.daysToSpread || 1))}</span></div>
               <div className="truncate"><span className="text-gray-400">Intervals:</span> <span className="text-white">{config.intervalsToSpread || config.daysToSpread}</span></div>
               <div className="truncate"><span className="text-gray-400">Markup:</span> <span className="text-white">+{config.sellMarkupPercent}%</span></div>
               <div className="truncate"><span className="text-gray-400">Holdback:</span> <span className="text-white">{config.holdbackPercent}%</span></div>
@@ -408,11 +408,11 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                 <tbody>
                   {(state.orders || []).filter(o => o.status === 'pending').sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map((order, i) => (
                     <tr key={order.orderId || order.buyOrderId || i} className="border-t border-gray-700">
-                      <td className="py-2 whitespace-nowrap">{new Date(order.createdAt).toISOString().replace('T', ' ').slice(0, 19)}</td>
+                      <td className="py-2 whitespace-nowrap">{formatDateTime(order.createdAt, 'utcStamp')}</td>
                       <td className="py-2 whitespace-nowrap">{formatPrice(order.buyPrice)}</td>
                       <td className="py-2 whitespace-nowrap">{formatPrice(order.sellPrice)}</td>
                       <td className="py-2 whitespace-nowrap">{order.sellQuantity?.toFixed(8)} {baseCurrency}</td>
-                      <td className="py-2 whitespace-nowrap">{formatCurrency(order.sellQuantity * order.sellPrice)}</td>
+                      <td className="py-2 whitespace-nowrap">{formatUsd(order.sellQuantity * order.sellPrice)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -446,13 +446,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                   <span className="text-yellow-400">Fully Allocated</span>
                 ) : (
                   <span className={nextTrade.dryRun ? 'text-yellow-400' : 'text-blue-400'}>
-                    {countdown ? `in ${countdown}` : new Date(nextTrade.nextTradeTime).toLocaleString([], {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      hour: 'numeric',
-                      minute: '2-digit'
-                    })}
+                    {countdown ? `in ${countdown}` : formatDateTime(nextTrade.nextTradeTime, 'localWeekdayDateTime')}
                   </span>
                 )}
               </div>
@@ -460,12 +454,12 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
                 <div className="text-xs text-green-400 mt-1">✓ Already traded this interval</div>
               )}
               <div className="mt-2 pt-2 border-t border-gray-700/50 flex justify-between text-xs">
-                <span className="text-gray-400">Amount: <span className="text-white font-medium">{formatCurrency(nextTrade.nextTradeAmount)}</span></span>
-                <span className="text-gray-400">{formatCurrency(nextTrade.remaining)} left</span>
+                <span className="text-gray-400">Amount: <span className="text-white font-medium">{formatUsd(nextTrade.nextTradeAmount)}</span></span>
+                <span className="text-gray-400">{formatUsd(nextTrade.remaining)} left</span>
               </div>
               {state.lastRunTimestamp && (
                 <div className="mt-1 text-xs text-gray-400">
-                  Last run: {new Date(state.lastRunTimestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                  Last run: {formatDateTime(state.lastRunTimestamp, 'localShortDateTime')}
                 </div>
               )}
             </div>
@@ -483,8 +477,8 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
           title="Export to Regime Engine"
           description={
             convertPreview.merge
-              ? `Merge ${convertPreview.pending} DCA position${convertPreview.pending !== 1 ? 's' : ''} into the existing regime engine (${plural(convertPreview.existingBodies, 'body', 'bodies')}, ${convertPreview.existingAsset?.toFixed(8)} ${baseCurrency}). Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open.`
-              : `Export ${convertPreview.pending} DCA position${convertPreview.pending !== 1 ? 's' : ''} to a new regime engine state. Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open.`
+              ? `Merge ${plural(convertPreview.pending, 'DCA position')} into the existing regime engine (${plural(convertPreview.existingBodies, 'body', 'bodies')}, ${convertPreview.existingAsset?.toFixed(8)} ${baseCurrency}). Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open.`
+              : `Export ${plural(convertPreview.pending, 'DCA position')} to a new regime engine state. Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open.`
           }
           variant="default"
           confirmLabel="Confirm Export"
@@ -504,7 +498,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Cost basis</span>
-              <span className="text-yellow-400 font-mono">{formatCurrency(convertPreview.pendingCostBasis)}</span>
+              <span className="text-yellow-400 font-mono">{formatUsd(convertPreview.pendingCostBasis)}</span>
             </div>
             {convertPreview.merge && (
               <div className="border-t border-gray-700 pt-1.5 flex justify-between">

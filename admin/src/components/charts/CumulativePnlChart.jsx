@@ -1,6 +1,6 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { memo, useState, useMemo } from 'react'
 import { buildPnlGeometry, PNL_VIEW } from './cumulativePnlGeometry'
-import { formatCurrency } from './chartUtils'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
 // Bounded SVG line chart of cumulative P&L with a native range input for
@@ -23,7 +23,7 @@ function CumulativePnlChart({ points }) {
           preserveAspectRatio="none"
           className="w-full h-full block"
           role="img"
-          aria-label={`Cumulative P&L line chart, ${n} points, latest ${formatCurrency(last.v)}`}
+          aria-label={`Cumulative P&L line chart, ${n} points, latest ${formatUsd(last.v)}`}
         >
           <line x1="0" x2={width} y1={geo.zeroY} y2={geo.zeroY} stroke="#4b5563" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
           {n > 1 && (
@@ -41,12 +41,12 @@ function CumulativePnlChart({ points }) {
           value={idx}
           onChange={e => setSelected(Number(e.target.value))}
           aria-label="Select cumulative P&L point"
-          aria-valuetext={`${new Date(sel.t).toLocaleString()}: ${formatCurrency(sel.v)}`}
+          aria-valuetext={`${formatDateTime(sel.t, 'local')}: ${formatUsd(sel.v)}`}
           className="w-full h-11 mt-1 cursor-pointer"
         />
       )}
       <div className="text-xs text-gray-300 mt-1" aria-live="polite">
-        {new Date(sel.t).toLocaleString()}: <span className={pnlColorClass(sel.v)}>{formatCurrency(sel.v)}</span>
+        {formatDateTime(sel.t, 'local')}: <span className={pnlColorClass(sel.v)}>{formatUsd(sel.v)}</span>
       </div>
     </div>
   )

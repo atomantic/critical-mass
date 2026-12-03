@@ -1,11 +1,10 @@
 import Button from './ui/Button'
 import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
 import { useState, useEffect, useId, useCallback, useLayoutEffect, useRef } from 'react'
-import { formatCurrency, formatPrice } from './charts/chartUtils'
 import { CartesianChart } from './charts/primitives/CartesianChart'
 import { pairQuery } from '../utils/api'
 import { apiPost } from '../utils/apiClient'
-import { formatPercent } from '../utils/format.mjs'
+import { formatPercent, formatUsd, formatPrice } from '../utils/format.mjs'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
 // Time periods adjusted per interval type
@@ -87,7 +86,7 @@ const DEFAULT_PARAMS = {
   productId: null  // Will be loaded from config
 }
 
-const formatThousands = (v) => `$${(v / 1000).toFixed(0)}k`
+const formatThousands = (v) => `${formatUsd(v / 1000, { decimals: 0, grouping: false })}k`
 const PORTFOLIO_X_AXIS = { dataKey: 'date', stroke: '#9CA3AF', tick: { fontSize: 10 }, tickFormatter: (d) => d.slice(5) }
 const PORTFOLIO_Y_AXES = [
   { id: 'usd', stroke: '#9CA3AF', tickFormatter: formatThousands },
@@ -163,7 +162,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
     }
   }, [config, loadFromConfig])
 
-  // formatCurrency for balances/totals (fixed 2 decimals)
+  // formatUsd for balances/totals (fixed 2 decimals)
   // formatPrice for prices (smart decimals based on magnitude)
   const formatBase = (n) => (n || 0).toFixed(8)
 
@@ -378,16 +377,16 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 <div className="text-sm text-gray-400">
                   {results.metrics.fundSize ? 'Initial Capital' : 'Total Invested'}
                 </div>
-                <div className="text-xl font-bold text-blue-400">{formatCurrency(results.metrics.roiBasis)}</div>
+                <div className="text-xl font-bold text-blue-400">{formatUsd(results.metrics.roiBasis)}</div>
                 {results.metrics.fundSize && (
                   <div className="text-xs text-gray-400 mt-1">
-                    Recycled: {formatCurrency(results.metrics.totalInvested)}
+                    Recycled: {formatUsd(results.metrics.totalInvested)}
                   </div>
                 )}
               </div>
               <div className="bg-gray-700/50 rounded-sm p-3">
                 <div className="text-sm text-gray-400">Final Portfolio Value</div>
-                <div className="text-xl font-bold text-green-400">{formatCurrency(results.metrics.totalValue)}</div>
+                <div className="text-xl font-bold text-green-400">{formatUsd(results.metrics.totalValue)}</div>
               </div>
               <div className="bg-gray-700/50 rounded-sm p-3">
                 <div className="text-sm text-gray-400">ROI</div>
@@ -398,8 +397,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
               <div className="bg-gray-700/50 rounded-sm p-3">
                 <div className="text-sm text-gray-400">Profit/Loss</div>
                 <div className={`text-xl font-bold ${pnlColorClass(results.metrics.totalValue - results.metrics.roiBasis)}`}>
-                  {signedPrefix(results.metrics.totalValue - results.metrics.roiBasis)}
-                  {formatCurrency(results.metrics.totalValue - results.metrics.roiBasis)}
+                  {formatUsd(results.metrics.totalValue - results.metrics.roiBasis, { signed: true })}
                 </div>
               </div>
             </div>
@@ -415,7 +413,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                   <span className="text-gray-400">
                     {results.metrics.fundSize ? `${quoteCurrency} (available funds)` : `${quoteCurrency} (proceeds less buy fees)`}
                   </span>
-                  <span className="text-green-400">{formatCurrency(results.metrics.finalUSDC)}</span>
+                  <span className="text-green-400">{formatUsd(results.metrics.finalUSDC)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-400">{baseCurrency} Reserves (holdback)</span>
@@ -431,7 +429,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-400">{baseCurrency} Value @ {formatPrice(results.metrics.endPrice)}</span>
-                  <span className="text-white">{formatCurrency(results.metrics.assetValue)}</span>
+                  <span className="text-white">{formatUsd(results.metrics.assetValue)}</span>
                 </div>
               </div>
             </div>
@@ -458,11 +456,11 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                   <>
                     <div className="flex justify-between border-t border-gray-700 pt-2">
                       <span className="text-gray-400">Initial Fund</span>
-                      <span className="text-blue-400">{formatCurrency(results.metrics.fundSize)}</span>
+                      <span className="text-blue-400">{formatUsd(results.metrics.fundSize)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-400">Final Available</span>
-                      <span className="text-blue-300">{formatCurrency(results.metrics.finalAvailableFunds)}</span>
+                      <span className="text-blue-300">{formatUsd(results.metrics.finalAvailableFunds)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-400">Intervals Skipped (no funds)</span>
@@ -478,15 +476,15 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 )}
                 <div className="flex justify-between border-t border-gray-700 pt-2">
                   <span className="text-gray-400">Total Fees</span>
-                  <span className="text-red-400">{formatCurrency(results.metrics.totalFees)}</span>
+                  <span className="text-red-400">{formatUsd(results.metrics.totalFees)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-400">Total Rebates</span>
-                  <span className="text-green-400">{formatCurrency(results.metrics.totalRebates)}</span>
+                  <span className="text-green-400">{formatUsd(results.metrics.totalRebates)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-400">Net Fees</span>
-                  <span className="text-orange-400">{formatCurrency(results.metrics.netFees)}</span>
+                  <span className="text-orange-400">{formatUsd(results.metrics.netFees)}</span>
                 </div>
               </div>
             </div>
@@ -513,7 +511,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
               <div>
                 <span className="text-gray-400">If HODL Only:</span>
                 <span className="ml-2 text-gray-300">
-                  {formatCurrency(results.metrics.roiBasis * (results.metrics.endPrice / results.metrics.startPrice))}
+                  {formatUsd(results.metrics.roiBasis * (results.metrics.endPrice / results.metrics.startPrice))}
                 </span>
               </div>
             </div>
@@ -532,7 +530,7 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                 legend
                 tooltip={{
                   contentStyle: { backgroundColor: '#1F2937', border: '1px solid #374151' },
-                  formatter: (value, name) => (name === 'basePrice' ? [formatPrice(value), `${baseCurrency} Price`] : [formatCurrency(value), name]),
+                  formatter: (value, name) => (name === 'basePrice' ? [formatPrice(value), `${baseCurrency} Price`] : [formatUsd(value), name]),
                   labelFormatter: (label) => `Date: ${label}`,
                 }}
                 series={[
@@ -569,9 +567,9 @@ function FundBacktest({ summary, exchange = 'coinbase', pair, quoteCurrency: def
                         <td className="py-2">{formatPrice(order.buyPrice)}</td>
                         <td className="py-2">{formatPrice(order.sellTargetPrice)}</td>
                         <td className="py-2 font-mono">{formatBase(order.sellAsset)}</td>
-                        <td className="py-2">{formatCurrency(order.currentValue)}</td>
+                        <td className="py-2">{formatUsd(order.currentValue)}</td>
                         <td className={`py-2 ${pnlColorClass(order.unrealizedPnL)}`}>
-                          {signedPrefix(order.unrealizedPnL)}{formatCurrency(order.unrealizedPnL)}
+                          {formatUsd(order.unrealizedPnL, { signed: true })}
                         </td>
                       </tr>
                     ))}

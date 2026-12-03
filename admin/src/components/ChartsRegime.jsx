@@ -1,3 +1,4 @@
+import { formatUsd, formatPrice } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useChartDataBuffer } from '../hooks/useChartDataBuffer'
@@ -5,7 +6,6 @@ import RegimePriceChart from './charts/RegimePriceChart'
 import VolatilityChart from './charts/VolatilityChart'
 import RegimeTimeline from './charts/RegimeTimeline'
 import CumulativePnlChart from './charts/CumulativePnlChart'
-import { formatCurrency, formatPrice } from './charts/chartUtils'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { deriveFillMarker } from '../utils/regimeFillMarker.mjs'
 import { deriveRegimeCumulativePnl } from '../utils/regimeFillGroups.mjs'
@@ -319,7 +319,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
         </div>
         <div className="bg-gray-800 rounded-lg p-3 text-center">
           <div className={`text-lg font-bold ${pnlColorClass(position.realizedPnL || 0)}`}>
-            {formatCurrency(position.realizedPnL || 0)}
+            {formatUsd(position.realizedPnL || 0)}
           </div>
           <div className="text-xs text-gray-400">Realized USD</div>
         </div>
@@ -365,7 +365,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
                 <div className="flex justify-between text-xs text-gray-400 mt-2">
                   <span>First Fill</span>
                   <span className={pnlColorClass(pnlData[pnlData.length - 1]?.cumulative)}>
-                    Total: {formatCurrency(pnlData[pnlData.length - 1]?.cumulative || 0)}
+                    Total: {formatUsd(pnlData[pnlData.length - 1]?.cumulative || 0)}
                   </span>
                   <span>Latest</span>
                 </div>

@@ -1,6 +1,8 @@
+import { formatPrice } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, min, timeScale } from '../../lib/chart-math'
-import { formatPriceCompact, regimeZones, solidAxis } from './chartUtils'
+import { formatPriceCompact, solidAxis } from './chartUtils'
+import { regimeZones } from './chartSeries'
 import InfoTooltip from '../InfoTooltip'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
@@ -13,7 +15,6 @@ import {
   describeWindow,
   formatClock,
   formatStamp,
-  formatUsd,
   isNum,
   regimeIntervalRows,
   summarizeSeries,
@@ -67,11 +68,11 @@ function RegimePriceChart({
     const priceSummary = summarizeSeries(chartData, 'price')
     const summary = [
       describeWindow(chartData, 'price samples'),
-      describeSeries('Price', priceSummary, formatUsd),
+      describeSeries('Price', priceSummary, formatPrice),
     ]
     if (anchorPrice && atr && atr > 0) {
       const distance = kFactor * atr
-      summary.push(`ATR trigger bands (${kFactor}x ATR of ${formatUsd(atr)}): anchor ${formatUsd(anchorPrice)}, upper trigger ${formatUsd(anchorPrice + distance)}, lower trigger ${formatUsd(anchorPrice - distance)}.`)
+      summary.push(`ATR trigger bands (${kFactor}x ATR of ${formatPrice(atr)}): anchor ${formatPrice(anchorPrice)}, upper trigger ${formatPrice(anchorPrice + distance)}, lower trigger ${formatPrice(anchorPrice - distance)}.`)
     }
     summary.push(describeRegimeIntervals(intervals, 'the latest sample'))
     return {
@@ -81,7 +82,7 @@ function RegimePriceChart({
           caption: `Price samples from ${formatClock(start)} to ${formatClock(end)}`,
           columns: [{ key: 'time', label: 'Time' }, { key: 'price', label: 'Price (USD)' }],
           rows: chartData,
-          formatRow: d => ({ time: formatStamp(d.timestamp), price: isNum(d.price) ? formatUsd(d.price) : 'missing' }),
+          formatRow: d => ({ time: formatStamp(d.timestamp), price: isNum(d.price) ? formatPrice(d.price) : 'missing' }),
         },
         {
           caption: 'Regime intervals in the plotted window',

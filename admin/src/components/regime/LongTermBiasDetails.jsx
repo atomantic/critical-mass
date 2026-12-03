@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 
 function AutoSizingDetails({ evaluation }) {
@@ -53,7 +54,7 @@ export default function LongTermBiasDetails({ bias, autoEnabled, autoAggressiven
           <span className="text-gray-400 ml-1">({coveragePct.toFixed(0)}%)</span>
         </span>
         {bias.cache?.lastRefresh && (
-          <span>refreshed {new Date(bias.cache.lastRefresh).toLocaleTimeString()}</span>
+          <span>refreshed {formatDateTime(bias.cache.lastRefresh, 'localTime')}</span>
         )}
       </div>
     </>

@@ -3,9 +3,10 @@ import Button from '../ui/Button'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
 import VolumeRenderer from '../charts/VolumeRenderer'
-import { AXIS_TICK, BTC_TOOLTIP_STYLE, GRID, colors, formatBTCPrice } from '../charts/chartUtils'
+import { AXIS_TICK, GRID } from '../charts/chartUtils'
+import { BTC_TOOLTIP_STYLE, colors } from '../charts/chartStyles'
 import useBtcSeconds from '../../hooks/useBtcSeconds'
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatBTCPrice, formatDateTime } from '../../utils/format.mjs'
 import { INTERVALS, MOVE_SECONDS, RANGES, buildSlots, contractBounds, freshness, isAllowed, priceMoves } from '../../utils/btcSeconds.mjs'
 
 const RANGE_LABELS = { 300: '5m', 900: '15m', 3600: '1h' }
@@ -22,8 +23,7 @@ const VOLUME_X_AXIS = { dataKey: 'chartIndex', hide: true }
 const Y_WIDTH = 70
 
 const usd0 = (value) => formatUsd(value, { decimals: 0 })
-const signed = (value) => (value === null ? '---' : `${value < 0 ? '−' : '+'}${usd0(Math.abs(value))}`)
-const clock = (t) => new Date(t).toLocaleTimeString('en-US', { hour12: false })
+const signed = (value) => formatUsd(value, { decimals: 0, signed: true })
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`
 
 function freshnessText(state, age) {
@@ -44,14 +44,14 @@ function priceDomain(slots) {
 const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling, interval }) {
   const domain = useMemo(() => priceDomain(slots), [slots])
   const xAxis = useMemo(() => ({
-    dataKey: 'chartIndex', tickFormatter: i => (slots[i] ? clock(slots[i].t) : ''), tick: AXIS_TICK, interval: 'preserveStartEnd',
+    dataKey: 'chartIndex', tickFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''), tick: AXIS_TICK, interval: 'preserveStartEnd',
   }), [slots])
   const yAxes = useMemo(() => [{ domain: domain ?? ['auto', 'auto'], allowDataOverflow: true, tick: AXIS_TICK, tickFormatter: formatBTCPrice, width: Y_WIDTH }], [domain])
   const volumeYAxes = useMemo(() => [{
     domain: [0, Math.max(...slots.map(s => s.buyVolume + s.sellVolume), 0) || 1], tick: AXIS_TICK, tickFormatter: v => v.toFixed(1), width: Y_WIDTH,
   }], [slots])
   const tooltip = useMemo(() => ({
-    labelFormatter: i => (slots[i] ? clock(slots[i].t) : ''),
+    labelFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''),
     contentStyle: BTC_TOOLTIP_STYLE,
     labelStyle: { color: '#9ca3af' },
     formatter: (value, name) => [formatBTCPrice(value), name],

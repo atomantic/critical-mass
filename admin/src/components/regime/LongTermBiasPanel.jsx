@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { apiPut } from '../../utils/apiClient'
@@ -96,7 +97,7 @@ export default function LongTermBiasPanel({ bias, autoAggressiveness, config, pr
         {bias && (
           <div className="text-2xs text-gray-400">
             Need ≥30 daily candles. Currently have {bias.sampleSize || 0}.
-            {bias.cache?.lastRefresh ? ` Last refresh ${new Date(bias.cache.lastRefresh).toLocaleTimeString()}.` : ' Refreshing...'}
+            {bias.cache?.lastRefresh ? ` Last refresh ${formatDateTime(bias.cache.lastRefresh, 'localTime')}.` : ' Refreshing...'}
           </div>
         )}
         <LongTermBiasDetails bias={bias} autoEnabled={autoEnabled} autoAggressiveness={autoAggressiveness} />

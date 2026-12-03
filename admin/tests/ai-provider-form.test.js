@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -57,6 +58,7 @@ function createView(providers = [], activeProvider = null, runs = [], samples = 
       if (name === '../ui/Button') return 'button'
       if (name === '../useToast') return { useNotify: () => () => {} }
       if (name === '../DestructiveConfirmation') return { default: ({ children }) => children }
+      if (name === '../../utils/format.mjs') return valueFormatters
       if (name === '../../utils/apiClient') return apiClientStub(fetch)
       if (name === '../../utils/runLifecycle.mjs') return { createRunLifecycle: () => ({ execute() {}, dispose() {} }), RUN_NOTICE: {} }
       throw new Error(`Unexpected import ${name}`)

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import { asHookModule } from './fixtures/hook-module-harness.js'
@@ -73,7 +74,7 @@ function createView(name) {
       if (name === 'react') return hooks
       if (name === '../utils/plural.mjs') return { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` }
       if (name === '../utils/pnlFormat.mjs') return { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') }
-      if (name === '../utils/format.mjs') return { formatBytes: n => String(n) }
+      if (name === '../utils/format.mjs') return valueFormatters
       if (name === '../utils/apiClient' || name === '../utils/apiClient.js') {
         const parseBody = res => res.json().catch(() => null)
         const apiRequest = async (method, url, { body, signal, allowEmpty = false } = {}) => {

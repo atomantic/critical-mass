@@ -2,7 +2,7 @@ import { FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useState, useEffect, useRef } from 'react'
-import { formatBytes } from '../utils/format.mjs'
+import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -498,7 +498,7 @@ function BackupRestore() {
                 <div className="flex items-center justify-between gap-3 mb-2">
                   <div>
                     <div className="text-sm font-mono text-gray-200">{snapshot.snapshotId}</div>
-                    <div className="text-xs text-gray-400 mt-0.5">{new Date(snapshot.createdAt).toLocaleString()} &middot; {formatBytes(snapshot.sizeBytes)}</div>
+                    <div className="text-xs text-gray-400 mt-0.5">{formatDateTime(snapshot.createdAt, 'local')} &middot; {formatBytes(snapshot.sizeBytes)}</div>
                   </div>
                   <span className="text-xs text-gray-400">{plural(snapshot.funds.length, "fund")}</span>
                 </div>
@@ -575,7 +575,7 @@ function BackupRestore() {
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-mono text-gray-200 truncate">{backup.filename}</div>
                   <div className="text-xs text-gray-400 mt-0.5">
-                    {new Date(backup.createdAt).toLocaleString()} &middot; {formatBytes(backup.sizeBytes)}
+                    {formatDateTime(backup.createdAt, 'local')} &middot; {formatBytes(backup.sizeBytes)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 ml-4 shrink-0">

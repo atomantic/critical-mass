@@ -1,16 +1,11 @@
+import { formatUsd } from '../../utils/format.mjs'
 import { useMemo } from 'react'
 import { extent, histogram, linearScale, max } from '../../lib/chart-math'
 import { Axis } from './primitives/Axis'
 import { Grid } from './primitives/Grid'
 import { useElementSize } from './primitives/chartMeasurement'
-import {
-  formatCurrencyCompact,
-  formatCurrency,
-  getAxisFontSize,
-  colors,
-  DASHED_GRID,
-  colorWithOpacity,
-} from './chartUtils'
+import { formatUsdTick, getAxisFontSize } from './chartUtils'
+import { colors, DASHED_GRID, colorWithOpacity } from './chartStyles'
 
 const PENDING_LEGEND = [
   { color: colors.green, label: 'Ready to Fill' },
@@ -69,7 +64,7 @@ export function PendingOrdersChart({
             strokeDasharray="5,5"
           />
           <text x={chart.width} y={chart.y(currentPrice) - 5} textAnchor="end" fill={colors.yellow} style={{ fontSize: '11px' }}>
-            {`Current: ${formatCurrency(currentPrice)}`}
+            {`Current: ${formatUsd(currentPrice)}`}
           </text>
           {chart.sortedOrders.map((order, i) => {
             const yPos = chart.y(order.sellPrice)
@@ -98,7 +93,7 @@ export function PendingOrdersChart({
                   strokeDasharray="2,2"
                 />
                 <text x={barEnd + 25} y={yPos + 4} fill={ready ? colors.green : colors.lightGray} style={{ fontSize: chart.axisFontSize }}>
-                  {formatCurrency(order.sellPrice)}
+                  {formatUsd(order.sellPrice)}
                 </text>
               </g>
             )
@@ -107,7 +102,7 @@ export function PendingOrdersChart({
             orient="left"
             scale={chart.y}
             ticks={chart.y.ticks(6)}
-            format={formatCurrencyCompact}
+            format={formatUsdTick}
             stroke={colors.darkGray}
             textFill={colors.lightGray}
             fontSize={chart.axisFontSize}
@@ -202,7 +197,7 @@ export function CostBasisDistributionChart({
             transform={`translate(0,${chart.height})`}
             scale={chart.x}
             ticks={chart.x.ticks(5)}
-            format={formatCurrencyCompact}
+            format={formatUsdTick}
             stroke={colors.darkGray}
             textFill={colors.lightGray}
             fontSize={chart.axisFontSize}
