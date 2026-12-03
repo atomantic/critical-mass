@@ -6,6 +6,7 @@
  * by both the gateway and engine processes without duplicating code.
  */
 
+const { isIncomplete, defaultSleep: sleep } = require('./adapters/base-adapter');
 const fs = require('fs');
 const path = require('path');
 const { atomicWriteSync } = require('./durable-write');
@@ -486,12 +487,12 @@ const isOrderStillOpen = (openOrders, orderId) =>
 
 /**
  * Only a complete open-orders listing can establish that an order is absent.
- * @param {(Array<{orderId?: string}> & {incomplete?: boolean})|null|undefined} openOrders
+ * @param {Array<{orderId?: string}>|null|undefined} openOrders
  * @param {string} orderId
  * @returns {boolean}
  */
 const isOrderConfirmedAbsent = (openOrders, orderId) =>
-  Array.isArray(openOrders) && !openOrders.incomplete && !isOrderStillOpen(openOrders, orderId);
+  Array.isArray(openOrders) && !isIncomplete(openOrders) && !isOrderStillOpen(openOrders, orderId);
 
 /**
  * Read a request/payload flag that must be a literal boolean when present,
@@ -548,13 +549,6 @@ const parseFiniteNumber = (value) => {
 const safeJsonParse = (data) => {
   try { return JSON.parse(data); } catch { return null; }
 };
-
-/**
- * Resolve after `ms` milliseconds.
- * @param {number} ms
- * @returns {Promise<void>}
- */
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @param {string|Buffer} bytes */
 const sha256Hex = (bytes) => require('crypto').createHash('sha256').update(bytes).digest('hex');

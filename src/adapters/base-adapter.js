@@ -184,9 +184,6 @@ const createBaseAdapter = (exchangeName) => ({
   },
 });
 
-// The one shared sleep (#1605); exported so adapters can inject/override it in tests.
-const { sleep: defaultSleep } = require('../shared-utils');
-
 /**
  * Await `waitPromise` (if any) and, when running inside a
  * `restQueueTiming.run(...)` store, add the elapsed time to `store.queuedMs`
@@ -204,6 +201,14 @@ const awaitAndAccountQueuedTime = async (waitPromise) => {
   const store = restQueueTiming.getStore();
   if (store) store.queuedMs += Date.now() - startedAt;
 };
+
+/**
+ * The shared delay is defined here so shared-utils can import the incomplete
+ * array contract without a circular dependency.
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const FILL_SCAN_RETRIES = 2;
 const FILL_SCAN_RETRY_DELAY_MS = 750;
@@ -327,7 +332,27 @@ const isUsableOrderId = (value) =>
   (typeof value === 'string' && value.trim().length > 0) ||
   (typeof value === 'number' && Number.isSafeInteger(value) && value > 0);
 
+/**
+ * Preserve known rows from an incomplete scan without changing array
+ * enumeration or serialization.
+ * @template T
+ * @param {T[]} array
+ * @param {string} reason
+ * @returns {T[]}
+ */
+const markIncomplete = (array, reason) => Object.defineProperties(array, {
+  incomplete: { value: true },
+  incompleteReason: { value: reason },
+});
+
+/**
+ * @param {(unknown[] & {incomplete?: boolean})|null|undefined} array
+ */
+const isIncomplete = (array) => Boolean(array?.incomplete);
+
 module.exports = {
+  markIncomplete,
+  isIncomplete,
   REQUIRED_METHODS,
   createPriceUnavailableError,
   validateAdapter,

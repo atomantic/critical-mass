@@ -18,6 +18,7 @@
  * that also shows no match; any disagreement is left to the next pass.
  */
 
+const { isIncomplete } = require('./adapters/base-adapter');
 const { floorToIncrement } = require('./shared-utils');
 
 // Exchange order timestamps may skew slightly ahead of ours, and a dispatch can
@@ -177,7 +178,7 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
    */
   const readRestingMatches = async () => {
     const openOrders = await adapter.getOpenOrders(productId);
-    if (openOrders?.incomplete) return null;
+    if (isIncomplete(openOrders)) return null;
     /** @type {Set<string>} */
     const ids = new Set();
     for (const order of openOrders ?? []) {
@@ -197,7 +198,7 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
   const untrackedFills = new Map();
   const fills = await adapter.getReconciliationFills(productId, intent.createdAt - CREATED_BEFORE_INTENT_MS);
   // A partial history cannot prove that the placement never filled.
-  if (fills?.incomplete) return inconclusive('the exchange returned an incomplete fill history');
+  if (isIncomplete(fills)) return inconclusive('the exchange returned an incomplete fill history');
   for (const fill of fills ?? []) {
     if (!fill?.orderId || fill.side !== side || isKnownTrade(fill.tradeId) || isKnownOrder(fill.orderId)) continue;
     if (candidates.has(fill.orderId)) continue;

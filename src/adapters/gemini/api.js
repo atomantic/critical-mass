@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
 const {
   createBaseAdapter, defaultSleep,
-  collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError,
+  collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
@@ -16,6 +16,8 @@ const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-va
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+
+const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -720,9 +722,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     }
 
     const result = Array.from(byTid.values());
-    // Callers that must prove a fill is absent (placement-evidence) check this;
-    // non-enumerable so the array still compares and serializes as before.
-    if (!complete) Object.defineProperty(result, 'incomplete', { value: true });
+    if (!complete) markIncomplete(result, INCOMPLETE_TRADE_HISTORY);
     return result;
   };
 
@@ -952,7 +952,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       const trade = parseTrade(raw, seenTrades);
       return trade ? [toReconciliationFill(trade)] : [];
     });
-    if (trades.incomplete) Object.defineProperty(fills, 'incomplete', { value: true });
+    if (isIncomplete(trades)) markIncomplete(fills, INCOMPLETE_TRADE_HISTORY);
     return fills;
   };
 
