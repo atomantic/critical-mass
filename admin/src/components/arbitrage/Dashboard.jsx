@@ -1,8 +1,11 @@
 import ConfirmDialog from '../ui/ConfirmDialog'
-import NumberInput from '../ui/NumberInput'
+import { FormInput } from '../ui/FormControls'
+import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
+import { useDraftConfig } from '../../hooks/useDraftConfig'
+import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
@@ -215,6 +218,17 @@ function VenueCard({ venue, status, alertBps }) {
   )
 }
 
+function settingsDraft(config) {
+  if (!config) return null
+  return {
+    ...Object.fromEntries(SETTINGS_FIELDS.map(({ key }) => [key, String(config[key] ?? '')])),
+    pollIntervalMs: config.pollIntervalMs,
+    venues: Object.fromEntries(Object.entries(config.venues ?? {}).map(([id, venue]) => [
+      id, { enabled: venue.enabled, takerFeeBps: String(venue.takerFeeBps ?? '') },
+    ])),
+  }
+}
+
 export default function ArbitrageDashboard() {
   const connected = useArbitrageSocketStatus()
   const notify = useNotify()
@@ -226,46 +240,80 @@ export default function ArbitrageDashboard() {
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearingHistory, setClearingHistory] = useState(false)
   const clearingHistoryRef = useRef(false)
-  const [saving, setSaving] = useState(false)
-  const [draft, setDraft] = useState(null)
+  const [configWriting, setConfigWriting] = useState(false)
+  const configWriteActive = useRef(false)
+  const confirmedConfig = useRef(null)
+  const [refreshOwner] = useState(createRequestOwner)
+  const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
 
   const refresh = useCallback(async () => {
-    const [s, snap, list] = await Promise.all([
-      apiGet('/api/arbitrage/status'),
-      apiGet('/api/arbitrage/snapshot'),
-      apiGet('/api/arbitrage/alerts?limit=200'),
-    ])
+    const token = refreshOwner.claim()
+    const options = { signal: refreshOwner.getSignal() }
+    const results = await Promise.all([
+      apiGet('/api/arbitrage/status', options),
+      apiGet('/api/arbitrage/snapshot', options),
+      apiGet('/api/arbitrage/alerts?limit=200', options),
+    ]).catch(error => {
+      if (error.name === 'AbortError') return null
+      throw error
+    })
+    if (!results || !refreshOwner.owns(token)) return null
+    const [s, snap, list] = results
     if (!s.ok || !snap.ok || !list.ok) {
       setLoadError('Could not load the arbitrage monitor.')
-      return
+      return null
     }
+    confirmedConfig.current = s.data?.config
     setLoadError(null)
     setStatus(s.data)
     setSnapshot(snap.data)
     setAlerts(Array.isArray(list.data?.items) ? list.data.items : [])
-  }, [])
+    return s.data?.config
+  }, [refreshOwner])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => {
+    refresh()
+    return () => refreshOwner.invalidate()
+  }, [refresh, refreshOwner])
   useRealtimeRefresh({ events: EVENTS, rooms: [ROOM], minIntervalMs: 2000, onRefresh: refresh })
 
   const config = status?.config
-  useEffect(() => {
-    if (config && !draft) setDraft(JSON.parse(JSON.stringify(config)))
-  }, [config, draft])
-
-  const save = async (updates, { resetDraft = false } = {}) => {
-    setSaving(true)
+  const saveConfig = async updates => {
+    if (configWriteActive.current) throw new Error('Configuration is already being saved.')
+    configWriteActive.current = true
+    setConfigWriting(true)
     try {
       const result = await apiPut('/api/arbitrage/config', updates)
-      if (!result.ok) {
-        notify('error', describeMutationFailure(result, 'Could not save settings'))
-        return
+      const persisted = result.data?.persistence?.configSaved === true && result.data.config
+      if (!result.ok && !persisted) throw new Error(describeMutationFailure(result, 'Could not save settings'))
+      refreshOwner.invalidate()
+      if (result.data?.persistence?.alertStateSaved === false) {
+        setConfigWarning(result.error || 'Configuration saved, but alert state could not be written.')
       }
-      if (resetDraft) setDraft(null)
+      const previous = confirmedConfig.current
+      const confirmed = result.data?.config || { ...previous, ...updates, venues: { ...previous?.venues } }
+      if (!result.data?.config) {
+        for (const [id, patch] of Object.entries(updates.venues ?? {})) {
+          confirmed.venues[id] = { ...confirmed.venues[id], ...patch }
+        }
+      }
+      confirmedConfig.current = confirmed
+      setStatus(prev => ({ ...prev, config: confirmed }))
       await refresh()
+      return confirmedConfig.current ?? confirmed
     } finally {
-      setSaving(false)
+      configWriteActive.current = false
+      setConfigWriting(false)
+    }
+  }
+
+  const handleToggleEnabled = async () => {
+    if (configWriteActive.current) return
+    try {
+      await saveConfig({ enabled: !config.enabled })
+    } catch (error) {
+      notify('error', error.message)
     }
   }
 
@@ -304,25 +352,27 @@ export default function ArbitrageDashboard() {
     }
   }
 
-  const handleSaveSettings = () => {
-    if (!draft || !config) return
+  const saveSettings = async (draft, baseline) => {
     const updates = {}
     for (const { key } of SETTINGS_FIELDS) {
-      if (draft[key] !== config[key]) updates[key] = Number(draft[key])
+      if (draft[key] !== baseline[key]) updates[key] = Number(draft[key])
     }
-    const pollMs = Math.round(Number(draft.pollIntervalMs))
-    if (pollMs !== config.pollIntervalMs) updates.pollIntervalMs = pollMs
+    if (draft.pollIntervalMs !== baseline.pollIntervalMs) updates.pollIntervalMs = Math.round(Number(draft.pollIntervalMs))
     const venues = {}
-    for (const [id, v] of Object.entries(draft.venues || {})) {
-      const current = config.venues?.[id] || {}
+    for (const [id, venue] of Object.entries(draft.venues)) {
+      const saved = baseline.venues[id]
       const patch = {}
-      if (v.enabled !== current.enabled) patch.enabled = v.enabled
-      if (Number(v.takerFeeBps) !== current.takerFeeBps) patch.takerFeeBps = Number(v.takerFeeBps)
+      if (venue.enabled !== saved.enabled) patch.enabled = venue.enabled
+      if (venue.takerFeeBps !== saved.takerFeeBps) patch.takerFeeBps = Number(venue.takerFeeBps)
       if (Object.keys(patch).length) venues[id] = patch
     }
     if (Object.keys(venues).length) updates.venues = venues
-    if (!Object.keys(updates).length) return
-    save(updates, { resetDraft: true })
+    if (Object.keys(updates).length) return settingsDraft(await saveConfig(updates))
+  }
+
+  const { draft, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
+  const editVenue = (id, key, value) => {
+    setField('venues', venues => ({ ...venues, [id]: { ...venues[id], [key]: value } }))
   }
 
   // Dismissed alerts drop out of both lists; one collapsed toggle brings them back.
@@ -353,6 +403,8 @@ export default function ArbitrageDashboard() {
         </div>
       )}
 
+      {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
+
       {loadError && (
         <div role="alert" className="flex items-center justify-between gap-2 text-sm text-red-400">
           <span>{loadError}</span>
@@ -380,7 +432,7 @@ export default function ArbitrageDashboard() {
             <Button onClick={handlePoll} disabled={!enabled || polling} variant="primary" size="compact" touchTarget="always">
               {polling ? 'Polling...' : 'Poll now'}
             </Button>
-            <Button onClick={() => save({ enabled: !enabled })} disabled={!config || saving} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+            <Button onClick={handleToggleEnabled} disabled={!config || configWriting || saving} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
               {enabled ? 'Disable monitor' : 'Enable monitor'}
             </Button>
           </div>
@@ -411,42 +463,35 @@ export default function ArbitrageDashboard() {
       )}
 
       {draft && (
-        <section className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
-          <h2 className="text-lg font-semibold text-white">Alert settings</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {SETTINGS_FIELDS.map(({ key, label, step }) => (
-              <label key={key} className="text-sm text-gray-300 flex flex-col gap-1">
-                {label}
-                <input type="number" step={step} value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })}
-                  className="px-2 py-1.5 bg-gray-900 border border-gray-600 rounded-sm text-white" />
-              </label>
-            ))}
-            <label className="text-sm text-gray-300 flex flex-col gap-1">
-              Poll every (seconds)
-              <NumberInput step={5} value={Math.round(Number(draft.pollIntervalMs) / 1000)} onChange={value => setDraft(prev => ({ ...prev, pollIntervalMs: value * 1000 }))}
-                className="px-2 py-1.5 bg-gray-900 border border-gray-600 rounded-sm text-white" />
-            </label>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {Object.entries(draft.venues || {}).map(([id, v]) => (
-              <div key={id} className="bg-gray-900/50 rounded-sm p-2 text-sm text-gray-300 space-y-1">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={Boolean(v.enabled)} onChange={e => setDraft({ ...draft, venues: { ...draft.venues, [id]: { ...v, enabled: e.target.checked } } })} />
-                  <span className="text-white">{status?.venues?.find(s => s.id === id)?.label || id}</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  Taker fee (bps)
-                  <input type="number" step={1} value={v.takerFeeBps} onChange={e => setDraft({ ...draft, venues: { ...draft.venues, [id]: { ...v, takerFeeBps: e.target.value } } })}
-                    className="w-20 px-2 py-1 bg-gray-900 border border-gray-600 rounded-sm text-white" />
-                </label>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
-          <div className="flex gap-2">
-            <Button onClick={handleSaveSettings} disabled={saving} variant="primary" size="compact" touchTarget="always">{saving ? 'Saving...' : 'Save settings'}</Button>
-            <Button onClick={() => setDraft(null)} disabled={saving} variant="secondary" size="compact" touchTarget="always">Reset</Button>
-          </div>
+        <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <h2 className="text-lg font-semibold text-white mb-4">Alert settings</h2>
+          <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {SETTINGS_FIELDS.map(({ key, label, step }) => (
+                <FormInput key={key} label={label} type="number" rawNumber step={step} value={draft[key]}
+                  onChange={value => setField(key, value)} />
+              ))}
+              <FormInput label="Poll every (seconds)" density="standard" type="number" step={5}
+                value={Math.round(Number(draft.pollIntervalMs) / 1000)}
+                onChange={value => setField('pollIntervalMs', value * 1000)} />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {Object.entries(draft.venues || {}).map(([id, v]) => (
+                <div key={id} className="bg-gray-900/50 rounded-sm p-2 text-sm text-gray-300 space-y-1">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
+                    <span className="text-white">{status?.venues?.find(s => s.id === id)?.label || id}</span>
+                  </label>
+                  <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
+                    onChange={value => editVenue(id, 'takerFeeBps', value)}
+                    className="grid grid-cols-[auto_5rem] items-center gap-2" />
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
+          </fieldset>
+          <SaveBar className="mt-4" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
+            onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
         </section>
       )}
 

@@ -1,12 +1,14 @@
 import Button from '../ui/Button'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { DurationInput } from '../ui/FormControls'
+import { DurationInput, FormInput } from '../ui/FormControls'
+import SaveBar from '../ui/SaveBar'
+import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../DestructiveConfirmation'
 import useSentinelSocket from '../../hooks/useSentinelSocket'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { completePagedItems } from '../../utils/pagedList.mjs'
-import { apiGet, apiPost, apiPut, apiDelete } from '../../utils/apiClient'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
 
 const TOUCH_BTN = 'min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center'
@@ -24,129 +26,120 @@ const SEVERITY_BADGES = {
 }
 
 const KEYWORD_LEVELS = { critical: 'Critical', warning: 'Warning', info: 'Info' }
-const SETTINGS_INPUT = 'block w-full px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white'
+function settingsDraft(config) {
+  return {
+    pollIntervalMs: config.pollIntervalMs,
+    maxAlerts: String(config.maxAlerts),
+    aiEnabled: config.aiClassification.enabled,
+    maxPerHour: String(config.aiClassification.maxPerHour),
+    ...Object.fromEntries(Object.keys(KEYWORD_LEVELS).map(key => {
+      const words = config.keywords[key]
+      return [key, Array.isArray(words) ? words.join('\n') : '']
+    })),
+  }
+}
 
 function SentinelSettings({ config, blocked, saveConfig }) {
-  const [draft, setDraft] = useState({})
   const [error, setError] = useState('')
-  const dirty = Object.keys(draft).length > 0
+  const saved = settingsDraft(config)
 
-  const edit = (key, value, saved) => {
-    setError('')
-    setDraft(previous => {
-      const next = { ...previous }
-      if (value === saved) delete next[key]
-      else next[key] = value
-      return next
-    })
+  const save = async (draft, baseline) => {
+    const updates = {}
+    if (draft.pollIntervalMs !== baseline.pollIntervalMs) updates.pollIntervalMs = draft.pollIntervalMs
+    if (draft.maxAlerts !== baseline.maxAlerts) updates.maxAlerts = Number(draft.maxAlerts)
+    if (draft.aiEnabled !== baseline.aiEnabled || draft.maxPerHour !== baseline.maxPerHour) {
+      updates.aiClassification = {
+        ...(draft.aiEnabled !== baseline.aiEnabled && { enabled: draft.aiEnabled }),
+        ...(draft.maxPerHour !== baseline.maxPerHour && { maxPerHour: Number(draft.maxPerHour) }),
+      }
+    }
+    const keywords = Object.keys(KEYWORD_LEVELS)
+      .filter(key => draft[key] !== baseline[key])
+      .map(key => [key, draft[key].split(/[,\n]/).map(word => word.trim()).filter(Boolean)])
+    if (keywords.length) updates.keywords = Object.fromEntries(keywords)
+
+    const confirmed = await saveConfig(updates, { throwOnError: true })
+    if (!confirmed) throw new Error('Configuration changes are paused. Try again once status is available.')
+    return settingsDraft(confirmed)
   }
 
-  const reset = () => {
-    setDraft({})
+  const { draft, setField, dirty, saving, reset, submit } = useDraftConfig({ saved, save })
+  const edit = (key, value) => {
     setError('')
+    setField(key, value)
   }
 
-  const submit = async (event) => {
+  const handleSubmit = event => {
     event.preventDefault()
     if (blocked || !dirty) return
-    if (draft.pollIntervalMs != null && (
-      !Number.isInteger(draft.pollIntervalMs) || draft.pollIntervalMs < 60_000 || draft.pollIntervalMs > 86_400_000
+    const interval = draft.pollIntervalMs
+    if (interval !== saved.pollIntervalMs && (
+      !Number.isInteger(interval) || interval < 60_000 || interval > 86_400_000
     )) {
       setError('Poll Interval must be between 1 minute and 24 hours.')
       return
     }
-
-    const { pollIntervalMs, maxAlerts, aiEnabled, maxPerHour } = draft
-    const updates = {}
-    if (pollIntervalMs != null) updates.pollIntervalMs = pollIntervalMs
-    if (maxAlerts != null) updates.maxAlerts = Number(maxAlerts)
-    if (aiEnabled != null || maxPerHour != null) {
-      updates.aiClassification = {
-        ...(aiEnabled != null && { enabled: aiEnabled }),
-        ...(maxPerHour != null && { maxPerHour: Number(maxPerHour) }),
-      }
-    }
-    const keywords = Object.entries(draft)
-      .filter(([key]) => Object.hasOwn(KEYWORD_LEVELS, key))
-      .map(([key, value]) => [key, value.split(/[,\n]/).map(word => word.trim()).filter(Boolean)])
-    if (keywords.length) updates.keywords = Object.fromEntries(keywords)
-
     setError('')
-    try {
-      if (await saveConfig(updates, { throwOnError: true })) reset()
-    } catch (err) {
-      setError(err.message)
-    }
+    return submit()
   }
 
   return (
     <details className="bg-gray-800 rounded-lg p-4 border border-gray-700">
       <summary className="cursor-pointer text-lg font-semibold text-white">Sentinel Settings</summary>
-      <form onSubmit={submit} className="mt-3">
-        <fieldset disabled={blocked} className="min-w-0 space-y-4 disabled:opacity-70">
+      <form onSubmit={handleSubmit} className="mt-3">
+        <fieldset disabled={blocked || saving} className="min-w-0 space-y-4 disabled:opacity-70">
           <div className="grid gap-3 sm:grid-cols-2">
             <DurationInput
               label="Poll Interval"
               hint="1 minute to 24 hours"
-              value={draft.pollIntervalMs ?? config.pollIntervalMs}
-              onChange={value => edit('pollIntervalMs', value, config.pollIntervalMs)}
+              value={draft.pollIntervalMs}
+              onChange={value => edit('pollIntervalMs', value)}
             />
-            <label className="block text-xs text-gray-400">
-              Max Alerts Retained
-              <input
-                type="number" min="1" max="5000" step="1" required
-                value={draft.maxAlerts ?? config.maxAlerts}
-                onChange={event => edit('maxAlerts', event.target.value, String(config.maxAlerts))}
-                className={SETTINGS_INPUT}
-              />
-            </label>
+            <FormInput
+              label="Max Alerts Retained"
+              type="number" min={1} max={5000} step={1} required rawNumber
+              value={draft.maxAlerts}
+              onChange={value => edit('maxAlerts', value)}
+            />
             <label className="flex items-center gap-2 text-sm text-gray-300">
               <input
                 type="checkbox"
-                checked={draft.aiEnabled ?? config.aiClassification.enabled}
-                onChange={event => edit('aiEnabled', event.target.checked, config.aiClassification.enabled)}
+                checked={draft.aiEnabled}
+                onChange={event => edit('aiEnabled', event.target.checked)}
               />
               AI Classification
             </label>
-            <label className="block text-xs text-gray-400">
-              Max AI Classifications / Hour
-              <input
-                type="number" min="0" max="1000" step="1" required
-                value={draft.maxPerHour ?? config.aiClassification.maxPerHour}
-                onChange={event => edit('maxPerHour', event.target.value, String(config.aiClassification.maxPerHour))}
-                className={SETTINGS_INPUT}
-              />
-            </label>
+            <FormInput
+              label="Max AI Classifications / Hour"
+              type="number" min={0} max={1000} step={1} required rawNumber
+              value={draft.maxPerHour}
+              onChange={value => edit('maxPerHour', value)}
+            />
           </div>
           <fieldset className="min-w-0">
             <legend className="text-sm font-medium text-gray-300">Keywords</legend>
             <p className="mb-2 text-xs text-gray-400">Separate keywords with commas or new lines.</p>
             <div className="grid gap-3 sm:grid-cols-3">
-              {Object.entries(KEYWORD_LEVELS).map(([severity, label]) => {
-                const words = config.keywords[severity]
-                const saved = Array.isArray(words) ? words.join('\n') : ''
-                return (
-                  <label key={severity} className="block text-xs text-gray-400">
-                    {label}
-                    <textarea
-                      rows={3}
-                      value={draft[severity] ?? saved}
-                      onChange={event => edit(severity, event.target.value, saved)}
-                      className={SETTINGS_INPUT}
-                    />
-                  </label>
-                )
-              })}
+              {Object.entries(KEYWORD_LEVELS).map(([severity, label]) => (
+                <FormInput
+                  key={severity}
+                  label={label}
+                  multiline rows={3}
+                  value={draft[severity]}
+                  onChange={value => edit(severity, value)}
+                />
+              ))}
             </div>
           </fieldset>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={blocked || !dirty} variant="primary" size="compact" touchTarget="always">
-              Save Settings
-            </Button>
-            <Button type="button" onClick={reset} disabled={blocked || !dirty} variant="secondary" size="compact" touchTarget="always">
-              Reset Settings
-            </Button>
-          </div>
+          <SaveBar
+            dirty={dirty}
+            saving={saving}
+            disabled={blocked}
+            saveLabel="Save Settings"
+            onDiscard={() => { reset(); setError('') }}
+            size="compact"
+            touchTarget="always"
+          />
         </fieldset>
         {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
       </form>
@@ -165,13 +158,13 @@ export default function SentinelDashboard() {
   const [filter, setFilter] = useState('all')
   const [polling, setPolling] = useState(false)
   const notify = useNotify()
-  const [feedWritePending, setFeedWritePending] = useState(false)
-  const feedWriteLock = useRef(false)
-  const configRevision = useRef(0)
+  const [configWritePending, setConfigWritePending] = useState(false)
+  const configWriteActive = useRef(false)
+  const confirmedConfig = useRef(null)
   const configReadbackRequired = useRef(false)
   const [configUncertain, setConfigUncertain] = useState(false)
   const [configWarning, setConfigWarning] = useState(null)
-  const configWriteBlocked = feedWritePending || configUncertain
+  const configWriteBlocked = configWritePending || configUncertain
   // The poll, socket alerts, filter switches and post-action refreshes overlap;
   // only the newest read of each snapshot may commit.
   const [statusOwner] = useState(createRequestOwner)
@@ -186,21 +179,20 @@ export default function SentinelDashboard() {
   const [newFeedUrl, setNewFeedUrl] = useState('')
 
   const fetchStatus = useCallback(async () => {
-    const revision = configRevision.current
-    const { owned, data, error } = await statusOwner.read('/api/sentinel/status')
-    if (!owned || revision !== configRevision.current) return false
+    const { token, data, error } = await statusOwner.read('/api/sentinel/status')
+    if (!statusOwner.owns(token)) return null
     if (data?.success === false || !Array.isArray(data?.config?.feeds)) {
       setStatusError(error || 'Could not load Sentinel status.')
-      return false
+      return null
     }
+    confirmedConfig.current = data.config
     setStatusError(null)
     setStatus(data)
     if (configReadbackRequired.current) {
       configReadbackRequired.current = false
-      feedWriteLock.current = false
       setConfigUncertain(false)
     }
-    return true
+    return data.config
   }, [statusOwner])
 
   const fetchAlerts = useCallback(async () => {
@@ -281,22 +273,29 @@ export default function SentinelDashboard() {
   // Config writes can save successfully even when the subsequent alert-state
   // save fails. Keep that warning separate from whether the config was saved.
   const saveConfig = async (updates, options) => {
-    if (feedWriteLock.current) return false
-    feedWriteLock.current = true
-    setFeedWritePending(true)
+    if (configWriteActive.current || configReadbackRequired.current) return null
+    configWriteActive.current = true
+    setConfigWritePending(true)
     try {
       const result = await apiPut('/api/sentinel/config', updates).catch(error => ({ ok: false, status: 0, error: error.message }))
       const saved = result.ok || (result.data?.persistence?.configSaved === true && Array.isArray(result.data?.config?.feeds))
       // Revoke reads started before the outcome, including polls during the PUT.
-      configRevision.current += 1
       statusOwner.invalidate()
       if (result.data?.persistence?.alertStateSaved === false || (!result.ok && result.data?.persistence?.configSaved === true)) {
         setConfigWarning(result.data?.error || 'Configuration saved, but Sentinel alert state could not be written.')
       }
       if (saved) {
-        setStatus(prev => ({ ...(prev || {}), config: result.data?.config || { ...(prev?.config || {}), ...updates } }))
+        const previous = confirmedConfig.current
+        const confirmed = result.data?.config || {
+          ...previous,
+          ...updates,
+          ...(updates.keywords && { keywords: { ...previous?.keywords, ...updates.keywords } }),
+          ...(updates.aiClassification && { aiClassification: { ...previous?.aiClassification, ...updates.aiClassification } }),
+        }
+        confirmedConfig.current = confirmed
+        setStatus(prev => ({ ...prev, config: confirmed }))
         await fetchStatus()
-        return true
+        return confirmedConfig.current
       }
       // A validation/auth rejection did not save. Transport/server failures may
       // have persisted the replacement list: a readback must own the next write.
@@ -306,10 +305,13 @@ export default function SentinelDashboard() {
         setConfigUncertain(true)
         await fetchStatus()
       }
-      return request('Could not update Sentinel configuration', () => Promise.resolve(result), options)
+      const message = describeMutationFailure(result, 'Could not update Sentinel configuration')
+      if (options?.throwOnError) throw new Error(message)
+      notify('error', message)
+      return null
     } finally {
-      feedWriteLock.current = configReadbackRequired.current
-      setFeedWritePending(false)
+      configWriteActive.current = false
+      setConfigWritePending(false)
     }
   }
 
@@ -338,7 +340,6 @@ export default function SentinelDashboard() {
   }
 
   const handleToggleFeed = async (index) => {
-    if (feedWriteLock.current) return
     const feeds = [...(status?.config?.feeds || [])]
     if (!feeds[index]) return
     feeds[index] = { ...feeds[index], enabled: !feeds[index].enabled }

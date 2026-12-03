@@ -80,7 +80,8 @@ describe('Sentinel dashboard settings', () => {
     expect(write).not.toHaveBeenCalled()
     save()
 
-    await waitFor(() => expect(button('Reset Settings').disabled).toBe(true))
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    expect(button('Discard').disabled).toBe(true)
     expect(write).toHaveBeenCalledExactlyOnceWith({
       pollIntervalMs: 1_800_000,
       maxAlerts: 5000,
@@ -109,10 +110,31 @@ describe('Sentinel dashboard settings', () => {
     expect(field('Max Alerts Retained').value).toBe('300')
     expect(write).toHaveBeenCalledExactlyOnceWith({ maxAlerts: 300 })
 
-    fireEvent.click(button('Reset Settings'))
+    fireEvent.click(button('Discard'))
     expect(field('Max Alerts Retained').value).toBe('200')
     expect(button('Save Settings').disabled).toBe(true)
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Poll Interval must be/)).toBeNull()
+  })
+
+  it('keeps draft edits through status refresh and does not write unrelated settings', async () => {
+    await openSettings()
+    config = { ...config, maxAlerts: 250 }
+    fireEvent.click(button('Force Poll'))
+    await waitFor(() => expect(field('Max Alerts Retained').value).toBe('250'))
+
+    change('Info', 'Fed meeting')
+    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+    config = { ...config, maxAlerts: 275 }
+    fireEvent.click(button('Force Poll'))
+    await waitFor(() => expect(button('Force Poll').disabled).toBe(false))
+    expect(field('Info').value).toBe('Fed meeting')
+
+    save()
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    expect(write).toHaveBeenCalledExactlyOnceWith({ keywords: { info: ['Fed meeting'] } })
+    expect(field('Max Alerts Retained').value).toBe('275')
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
   })
 
   it('blocks settings during another config write and an uncertain outcome until readback succeeds', async () => {
@@ -125,7 +147,7 @@ describe('Sentinel dashboard settings', () => {
     for (const name of ['Poll Interval', 'Poll Interval unit', 'Max Alerts Retained', 'AI Classification', 'Max AI Classifications / Hour', 'Critical', 'Warning', 'Info']) {
       expect(field(name).matches(':disabled')).toBe(true)
     }
-    expect(button('Reset Settings').disabled).toBe(true)
+    expect(button('Discard').disabled).toBe(true)
     save()
     expect(write).toHaveBeenCalledTimes(1)
 
