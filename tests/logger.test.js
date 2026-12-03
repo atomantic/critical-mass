@@ -127,7 +127,7 @@ describe('structured logger', () => {
   });
 });
 
-describe('getLogFile / loadTransactionHistory route per fund (issue #543)', () => {
+describe('getLogFile and transaction writes route per fund (issue #543)', () => {
   const pathsModulePath = require.resolve('../src/paths');
   const fundPathsModulePath = require.resolve('../src/fund-paths');
   const loggerModulePath = require.resolve('../src/logger');
@@ -245,21 +245,20 @@ describe('getLogFile / loadTransactionHistory route per fund (issue #543)', () =
       assert.equal(fs.statSync(ethFile).mode & 0o777, 0o600);
     }
 
-    const btcHistory = loggerModule.loadTransactionHistory('coinbase', 'BTC-USDC');
-    const ethHistory = loggerModule.loadTransactionHistory('coinbase', 'ETH-USDC');
-    assert.equal(btcHistory.length, 1);
-    assert.equal(ethHistory.length, 1);
-    assert.equal(btcHistory[0]['Order ID'], 'buy-btc');
-    assert.equal(ethHistory[0]['Order ID'], 'buy-eth');
+    for (const [file, orderId] of [[btcFile, 'buy-btc'], [ethFile, 'buy-eth']]) {
+      const [header, row, ...extra] = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
+      const orderIdColumn = header.split('\t').indexOf('Order ID');
+      assert.equal(row.split('\t')[orderIdColumn], orderId);
+      assert.deepEqual(extra, []);
+    }
   });
 
-  it('loadTransactionHistory omitting pair reads the default-pair fund file', () => {
+  it('writes to the default-pair fund when logBuy omits the pair', () => {
     const state = { usdcFundSize: 100, assetReserves: 0, outstandingOrdersUSDC: 0, outstandingOrdersAsset: 0 };
     loggerModule.logBuy({ price: 100, assetAmount: 1, usdcAmount: 100, orderId: 'buy-default' }, state, 'coinbase');
 
-    const history = loggerModule.loadTransactionHistory('coinbase');
-    assert.equal(history.length, 1);
-    assert.equal(history[0]['Order ID'], 'buy-default');
+    const file = path.join(tmpDir, 'coinbase', 'BTC-USDC', 'transactions.tsv');
+    assert.match(fs.readFileSync(file, 'utf8'), /\bbuy-default\b/);
   });
 });
 

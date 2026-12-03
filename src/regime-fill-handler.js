@@ -546,9 +546,9 @@ const createFillHandler = ({
    * body's current TP (see bookTpCancelExecution), when the exchange's
    * CANCELLED status does not report MORE than it — a status that omits the
    * size, or reports a smaller one, must not override what we already knew.
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {{filledSize?: number|string}|null} status - Exchange order status for body.tpOrderId
-   * @returns {import('./types').CelestialBody['pendingTpCancelExecution']|null}
+   * @returns {import('./celestial-hierarchy').CelestialBody['pendingTpCancelExecution']|null}
    */
   const knownTpCancelExecution = (body, status) => {
     const known = body.pendingTpCancelExecution;

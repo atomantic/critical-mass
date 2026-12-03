@@ -25,6 +25,7 @@ const nsPath = require.resolve('../src/legacy-namespace-migration');
 const pathsModule = require('../src/paths');
 const configUtils = require('../src/config-utils');
 const ns = require('../src/legacy-namespace-migration');
+const { breakFileLock } = require('../src/file-lock');
 
 const originalAppRoot = pathsModule.APP_ROOT;
 const originalDataDir = pathsModule.DATA_DIR;
@@ -112,8 +113,6 @@ const assertFullyMigrated = () => {
 describe('legacy namespace migration — happy path and idempotency (issue #971)', () => {
   it('moves the whole legacy inventory, keeps .backup copies, and a repeat start is a no-op', () => {
     seedLegacy();
-    assert.equal(migration.needsMigration(), true);
-
     const first = migration.runMigrationIfNeeded();
     assert.equal(first.dataMigrated, true);
     assert.equal(first.blocked, false);
@@ -125,7 +124,6 @@ describe('legacy namespace migration — happy path and idempotency (issue #971)
     const second = migration.runMigrationIfNeeded();
     assert.equal(second.dataMigrated, false);
     assert.equal(second.namespace.status, 'none');
-    assert.equal(migration.needsMigration(), false);
     assert.deepEqual(snapshot(), before, 'repeat start changes nothing and recreates no legacy file');
   });
 
@@ -181,7 +179,6 @@ describe('legacy namespace migration — interruption and resume (issue #971)', 
       assert.equal(fs.existsSync(root(ns.LOCK_FILENAME)), false, 'lock released after failure');
 
       mock.restoreAll();
-      assert.equal(migration.needsMigration(), true, 'remaining artifacts are still discovered');
       const second = migration.runMigrationIfNeeded();
       assert.equal(second.namespace.status, 'migrated');
       assert.deepEqual(second.namespace.moved, ORDER.slice(k));
@@ -220,7 +217,7 @@ describe('legacy namespace migration — interruption and resume (issue #971)', 
     assert.equal(read(exch('transactions.tsv')), LEGACY['transactions.tsv']);
   });
 
-  it('after namespace + pair migration, the real transaction reader returns the original history', () => {
+  it('after namespace and pair migration, the transaction log keeps its original bytes', () => {
     // Interrupted first upgrade stage: state moved, history stranded at root.
     seedLegacy({ 'transactions.tsv': LEGACY['transactions.tsv'] });
     fs.mkdirSync(path.join(dataDir, 'coinbase'), { recursive: true });
@@ -231,9 +228,9 @@ describe('legacy namespace migration — interruption and resume (issue #971)', 
     assert.equal(pair.migrated, true);
 
     const logger = require('../src/logger');
-    const history = logger.loadTransactionHistory('coinbase', PAIR);
-    assert.deepEqual(history.map((r) => r['Order ID']), ['order-a', 'order-b', 'order-c']);
-    assert.equal(read(path.join(dataDir, 'coinbase', PAIR, 'transactions.tsv')), LEGACY['transactions.tsv']);
+    const file = logger.getLogFile('coinbase', PAIR);
+    assert.equal(file, path.join(dataDir, 'coinbase', PAIR, 'transactions.tsv'));
+    assert.equal(read(file), LEGACY['transactions.tsv']);
   });
 });
 
@@ -375,7 +372,7 @@ describe('legacy namespace migration — cross-process ownership (issue #971)', 
     const freshBefore = read(lockPath);
     const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
     const isStale = (owner) => owner.pid === deadPid;
-    ns.breakStaleLock(lockPath, isStale);
+    breakFileLock(lockPath, isStale);
     assert.equal(read(lockPath), freshBefore, 'live lock untouched');
     assert.equal(fs.existsSync(`${lockPath}.break`), false, 'breaker marker released');
   });
@@ -387,15 +384,15 @@ describe('legacy namespace migration — cross-process ownership (issue #971)', 
     fs.writeFileSync(breakPath, '');
     const isStale = () => true;
 
-    ns.breakStaleLock(lockPath, isStale);
+    breakFileLock(lockPath, isStale);
     assert.ok(fs.existsSync(lockPath), 'another breaker holds the marker: lock left for it');
     assert.ok(fs.existsSync(breakPath), 'a fresh marker is respected');
 
     const old = new Date(Date.now() - 60000);
     fs.utimesSync(breakPath, old, old);
-    ns.breakStaleLock(lockPath, isStale);
+    breakFileLock(lockPath, isStale);
     assert.equal(fs.existsSync(breakPath), false, 'abandoned marker cleared');
-    ns.breakStaleLock(lockPath, isStale);
+    breakFileLock(lockPath, isStale);
     assert.equal(fs.existsSync(lockPath), false, 'stale lock then broken');
   });
 

@@ -56,11 +56,6 @@ const endMaintenance = () => {
 const isMaintenanceActive = () => activeLock !== null;
 
 /**
- * @returns {{reason: string, startedAt: number} | null} Copy of the current lock state
- */
-const getMaintenanceState = () => (activeLock ? { ...activeLock } : null);
-
-/**
  * Express middleware (mount on `/api`) that rejects mutating requests while a
  * maintenance operation holds the lock. Reads stay available so the dashboard
  * can still render. Lock-owning POST requests reach their handlers to report
@@ -88,6 +83,5 @@ module.exports = {
   beginMaintenance,
   endMaintenance,
   isMaintenanceActive,
-  getMaintenanceState,
   maintenanceGuard,
 };

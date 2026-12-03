@@ -468,49 +468,6 @@ const withRequestedSellShape = (placement, sellQuantity, sellPrice) => {
 };
 
 /**
- * Place a post-only sell order
- * @param {ExchangeConfig} config - Configuration
- * @param {BuyResult} buyDetails - Buy order fill details
- * @param {ExchangeAdapter|null} [adapter] - Exchange adapter (optional)
- * @returns {Promise<SellOrder>} Sell order result
- */
-const placeSellOrder = async (config, buyDetails, adapter = null, scope = null) => {
-  adapter = adapter || getAdapter('coinbase');
-
-  // Calculate sell quantity (minus holdback)
-  const sellQuantity = buyDetails.assetAmount * (1 - config.holdbackPercent / 100);
-
-  // Calculate sell price (plus markup)
-  const sellPrice = buyDetails.price * (1 + config.sellMarkupPercent / 100);
-
-  const baseCurrency = getBaseCurrency(config.productId);
-  const logger = orderLogger(adapter, config.productId);
-  logger.info(`ℹ️ Placing post-only sell for ${sellQuantity} ${baseCurrency} at ${sellPrice}`, { sellQuantity, sellPrice });
-
-  // An ambiguous 'unknown' outcome here (network error after the POST may
-  // have reached the exchange) is reconciled by client_order_id, mirroring
-  // the buy-side fix (issue #226) — otherwise this sell would be treated as
-  // a clean failure while a real order may be resting live and untracked.
-  const sellResult = await placeDcaLimitSell(
-    adapter, config.productId, sellQuantity, sellPrice, scope, 'dca_sell', { buyOrderIds: [buyDetails.orderId] },
-  );
-
-  if (!sellResult.success) {
-    throw placementFailure('Limit sell', sellResult);
-  }
-
-  withRequestedSellShape(sellResult, sellQuantity, sellPrice);
-
-  logger.info(`ℹ️ Sell order placed: ${sellResult.orderId}`, {
-    orderId: sellResult.orderId,
-    sellQuantity,
-    sellPrice,
-  });
-
-  return sellResult;
-};
-
-/**
  * Check status of pending sell orders (includes fee details).
  *
  * Reports every pending sell that has left the book: FILLED ones, and ones
@@ -1410,7 +1367,6 @@ const checkFibonacciSellFill = async (orderId, adapter) => {
 
 module.exports = {
   executeDailyBuy,
-  placeSellOrder,
   placeSellOrderWithRetry,
   checkFilledOrders,
   waitForBuyFill,

@@ -742,11 +742,12 @@ const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ow
  * @param {string} params.processLabel - Who is starting ("gateway", "coinbase engine")
  * @param {{info: Function, warn: Function, error: Function}} params.logger - Context logger
  * @param {string} [params.dataDir] - Data directory
+ * @param {number} [params.ownershipWaitMs] - How long to wait for restore ownership
  * @param {(code: number) => any} [params.exit] - Process exit (injectable for tests)
  * @returns {{pending: boolean, recovered: boolean, blocked: boolean, error?: string, recovery?: Object}} Recovery outcome
  */
-const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, exit = process.exit }) => {
-  const result = recoverIncompleteRestore({ dataDir, logger });
+const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, ownershipWaitMs, exit = process.exit }) => {
+  const result = recoverIncompleteRestore({ dataDir, logger, ownershipWaitMs });
   if (result.blocked) {
     logger.error(`❌ 💾 Refusing to start ${processLabel}: restore recovery could not prove the data directory coherent — ${result.error}`, {
       action: 'restore-recovery', processLabel, error: result.error,
@@ -768,11 +769,9 @@ module.exports = {
   isRestoreBookkeeping,
   RESTORE_BOOKKEEPING_PREFIXES,
   RESTORE_TMP_SUFFIX,
-  recoverIncompleteRestore,
   guardIncompleteRestore,
   JOURNAL_FILENAME,
   JOURNAL_VERSION,
-  ORIGINALS_PREFIX,
   STAGE_PREFIX,
   OWNER_PREFIX,
   OWNER_DIR,

@@ -158,19 +158,6 @@ const calculateMACDWithHistogramSeries = (closes, fast = 12, slow = 26, signalPe
 };
 
 /**
- * Return the latest MACD (Moving Average Convergence Divergence) values.
- * @param {number[]} closes - Array of closing prices (oldest first)
- * @param {number} [fast=12] - Fast EMA period
- * @param {number} [slow=26] - Slow EMA period
- * @param {number} [signalPeriod=9] - Signal line EMA period
- * @returns {{macd: number, signal: number, histogram: number}} Zeros if insufficient data
- */
-const calculateMACD = (closes, fast = 12, slow = 26, signalPeriod = 9) => {
-  const { macd, signal, histogram } = calculateMACDWithHistogramSeries(closes, fast, slow, signalPeriod);
-  return { macd, signal, histogram };
-};
-
-/**
  * Calculate Bollinger Bands
  * @param {number[]} closes - Array of closing prices (oldest first)
  * @param {number} [period=20] - SMA period
@@ -298,18 +285,6 @@ const calculateOBV = (candles, lookback = 14) => {
 
   return { obv, slope, direction };
 };
-
-/**
- * Calculate MACD histogram series (full array, same length as closes)
- * Useful for divergence detection where we need the full histogram history.
- * @param {number[]} closes - Array of closing prices (oldest first)
- * @param {number} [fast=12]
- * @param {number} [slow=26]
- * @param {number} [signalPeriod=9]
- * @returns {number[]} Histogram array (zeros where insufficient data)
- */
-const calculateMACDHistogramSeries = (closes, fast = 12, slow = 26, signalPeriod = 9) =>
-  calculateMACDWithHistogramSeries(closes, fast, slow, signalPeriod).histogramSeries;
 
 /**
  * Calculate Average Directional Index (ADX) using Wilder's method
@@ -465,9 +440,7 @@ module.exports = {
   calculateRSI,
   calculateRSISeries,
   calculateStochastic,
-  calculateMACD,
   calculateMACDWithHistogramSeries,
-  calculateMACDHistogramSeries,
   calculateBollingerBands,
   calculateOBV,
   calculateADX,

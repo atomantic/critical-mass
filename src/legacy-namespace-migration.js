@@ -43,7 +43,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { fsyncDir } = require('./fsync-dir');
 const { fsyncFile } = require('./durable-write');
-const { acquireOwnerFileLock, breakFileLock, fileLockIsHeld, releaseOwnerFileLock } = require('./file-lock');
+const { acquireOwnerFileLock, fileLockIsHeld, releaseOwnerFileLock } = require('./file-lock');
 const { createContextLogger } = require('./logger');
 
 const namespaceLog = () => createContextLogger({ component: 'namespace-migration' });
@@ -139,7 +139,6 @@ const discoverLegacyArtifacts = (dataDir) => {
 // ============ Cross-process ownership ============
 
 const logBrokenLock = (pid) => namespaceLog().warn(`Breaking abandoned migration lock (pid ${pid ?? 'unknown'})`);
-const breakStaleLock = (lockPath, isStale, now = Date.now) => breakFileLock(lockPath, isStale, now, logBrokenLock);
 
 /**
  * @typedef {Object} LockOptions
@@ -399,8 +398,6 @@ module.exports = {
   lstatOrNull,
   describeBlockedMigration,
   acquireMigrationLock,
-  releaseMigrationLock: releaseOwnerFileLock,
-  breakStaleLock,
   LEGACY_EXCHANGE,
   LEGACY_FILES,
   LOCK_FILENAME,

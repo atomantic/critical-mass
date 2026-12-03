@@ -179,7 +179,7 @@ test('concurrent update*Config writers on different keys keep both keys', async 
     fs.readFileSync=(file,...args)=>read(file===base?options.baseConfigFile:file,...args);
     for (let i=1;i<=${ROUNDS};i++) {
       config.loadConfig();
-      config.updateGlobalConfig({ [options.key]: i });
+      config.mutateConfig(current => { current.global[options.key] = i; });
     }`;
   const children = ['writerA', 'writerB'].map((key) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['-e', script, JSON.stringify({ dataDir: f.dataDir, baseConfigFile: f.baseConfigFile, key })], { stdio: ['ignore', 'ignore', 'pipe'] });

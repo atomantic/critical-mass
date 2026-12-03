@@ -483,9 +483,9 @@
  * @property {string|null} scalingDisabledReason - Reason scaling is disabled
  * @property {MacroRegimeState|null} [macroRegime] - Macro regime state for persistence
  * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number, staleMs?: number, knownFilledSize?: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
- * @property {CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
- * @property {CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
- * @property {CelestialState} [celestialState] - Aggregate celestial tracking
+ * @property {import('./celestial-hierarchy').CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
+ * @property {import('./celestial-hierarchy').CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
+ * @property {import('./celestial-hierarchy').CelestialState} [celestialState] - Aggregate celestial tracking
  * @property {boolean} [ladderActive] - Whether ladder mode is active
  * @property {number|null} [ladderPlacedAt] - Timestamp when ladder was placed
  * @property {number|null} [engineStartTime] - Timestamp of the first engine start with capital
@@ -588,51 +588,6 @@
  * @property {number} placedAt - Timestamp when placed
  * @property {number|null} [staleMs] - Per-order adaptive stale timeout for entries (null = regime-adjusted global timeout)
  * @property {boolean} [recoveredFromExchange] - Whether recovered on startup
- */
-
-// SatelliteTpOrder typedef removed — use CelestialBody instead
-
-/**
- * @typedef {Object} CelestialTier
- * @property {string} name - Tier name (satellite, asteroid, moon, planet, sun, hypergiant, nebula, galaxy, black_hole)
- * @property {string} emoji - Display emoji
- * @property {number} minMass - Minimum mass multiplier (× baseSizeUsdc)
- * @property {number} maxMass - Maximum mass multiplier
- * @property {number} tpMult - TP percentage multiplier
- * @property {number} tpMaxScale - Multiplied against tpMaxPercent for wider ceiling
- * @property {number} proximity - TP price proximity % for within-tier consolidation
- * @property {number} holdbackScale - Multiplied against holdbackRatio
- */
-
-/**
- * @typedef {Object} CelestialBody
- * @property {string} id - Unique body ID (persists through promotions)
- * @property {string} tier - Tier name (satellite|asteroid|moon|planet|sun|hypergiant|nebula|galaxy|black_hole)
- * @property {number} assetQty - Total BTC
- * @property {number} costBasis - Total cost basis including fees ($)
- * @property {number} avgPrice - costBasis / assetQty
- * @property {string|null} tpOrderId - Exchange sell order ID
- * @property {number} tpPrice - Current TP price
- * @property {number} assetOnOrder - BTC in sell order (after holdback)
- * @property {number} createdAt - First creation timestamp
- * @property {number} lastMergedAt - Last merge/promotion timestamp
- * @property {string[]} sourceOrderIds - All constituent buy order IDs
- * @property {number} mergeCount - Number of merges undergone
- * @property {import('./celestial-hierarchy').CelestialBody['buyOrders']} [buyOrders]
- * @property {number} [manualTpPct]
- * @property {number} [_overrideTpPct]
- * @property {number} [_maxTpPct]
- * @property {boolean} [needsTpReprice]
- * @property {number} [consumedCostFraction]
- * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]
- */
-
-/**
- * @typedef {Object} CelestialState
- * @property {number} bodiesCompleted - Total body TP fills (all time)
- * @property {number} bodiesRealizedPnL - Cumulative USD P&L
- * @property {number} bodiesRealizedAssetPnL - Cumulative BTC holdback reserves
- * @property {number} stateVersion - Schema version
  */
 
 /**
@@ -812,18 +767,11 @@
  * @property {true} [isDryRun] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkTpFills] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkEntryFills] - Dry-run executor only
- * @property {(reason: string, regime: string, price: number, details: Object) => void} [logEntryBlocked] - Dry-run executor only
  * @property {(limit?: number) => import('./dry-run-executor').DecisionLogEntry[]} [getDecisionLog] - Dry-run executor only
  * @property {() => import('./dry-run-executor').SimulatedOrder[]} [getFilledOrders] - Dry-run executor only
  * @property {() => Object} [getSimulatedPnL] - Dry-run executor only
- * @property {() => number} [getBtcOnOrder] - Dry-run executor only
  * @property {() => Object} [getDryRunState] - Dry-run executor only
  * @property {() => void} [resetDryRunState] - Dry-run executor only
- * @property {OrderExecutor['placeBodyTpOrder']} [placeSatelliteTpOrder] - Legacy dry-run alias
- * @property {OrderExecutor['cancelBodyTpOrder']} [cancelSatelliteTpOrder] - Legacy dry-run alias
- * @property {OrderExecutor['isBodyTpOrder']} [isSatelliteTpOrder] - Legacy dry-run alias
- * @property {OrderExecutor['restoreBodyTpOrder']} [restoreSatelliteTpOrder] - Legacy dry-run alias
- * @property {OrderExecutor['removeBodyTracking']} [removeSatelliteTracking] - Legacy dry-run alias
  * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
  * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
  * @property {() => {cycles: {optimalTpPct: number}[]}} [getOptimalTpAnalytics] - Dry-run executor only

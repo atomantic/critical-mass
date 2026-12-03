@@ -783,7 +783,7 @@ it('defers retries during maintenance and backup pause even after the maintenanc
   h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => ({ start: async () => { attempts++; throw new Error('fetch failed'); }, stop: async () => {} }));
   try {
     await h.autoResumeFund(EXCHANGE, PAIR_A);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     await h.fire();
     assert.equal(attempts, 1);
     setEngineBackupPaused(true);

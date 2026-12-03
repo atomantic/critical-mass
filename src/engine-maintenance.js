@@ -23,9 +23,6 @@ const path = require('path');
 const { DATA_DIR } = require('./paths');
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
 const { JOURNAL_FILENAME } = require('./restore-apply');
-const { createContextLogger } = require('./logger');
-
-const maintenanceLog = createContextLogger({ component: 'engine-maintenance' });
 
 const DEFAULT_MAINTENANCE_TTL_MS = 15 * 60_000;
 const MAX_MAINTENANCE_TTL_MS = 60 * 60_000;
@@ -59,24 +56,6 @@ const MAINTENANCE_SAFE_CHANNELS = new Set([
 const MAINTENANCE_KINDS = ['backup', 'restore', 'generic'];
 
 /** @typedef {{kind: MaintenanceKind, reason: string, startedAt: number, expiresAt: number}} MaintenanceWindow */
-
-let legacyKindLogged = false;
-
-/**
- * Compatibility for one release: an older gateway sends only a `reason` whose
- * prefix encoded the kind. New callers send `kind`; `reason` is display text.
- *
- * @param {string} reason - Human-readable reason
- * @returns {MaintenanceKind} Derived kind
- */
-const deriveLegacyKind = (reason) => {
-  if (!legacyKindLogged) {
-    legacyKindLogged = true;
-    maintenanceLog.warn('maintenance request omitted "kind"; deriving it from the legacy reason prefix (deprecated)');
-  }
-  const prefix = /^(restore|backup) /.exec(reason)?.[1];
-  return prefix === 'restore' || prefix === 'backup' ? prefix : 'generic';
-};
 
 /** @type {MaintenanceWindow | null} */
 let window_ = null;
@@ -116,7 +95,7 @@ const setEngineMaintenance = (payload = {}) => {
   const startedAt = Date.now();
   const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'gateway maintenance';
   window_ = {
-    kind: MAINTENANCE_KINDS.includes(payload.kind) ? payload.kind : deriveLegacyKind(reason),
+    kind: MAINTENANCE_KINDS.includes(payload.kind) ? payload.kind : 'generic',
     reason,
     startedAt,
     expiresAt: startedAt + ttlMs,
@@ -177,7 +156,6 @@ module.exports = {
   getEngineMaintenanceGeneration: () => generation,
   refuseDuringMaintenance,
   MAINTENANCE_SAFE_CHANNELS,
-  MAINTENANCE_KINDS,
   DEFAULT_MAINTENANCE_TTL_MS,
   MAX_MAINTENANCE_TTL_MS,
 };

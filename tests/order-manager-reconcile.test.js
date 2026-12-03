@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 
 const { useVirtualClock } = require('./virtual-clock');
 const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
-const { executeDailyBuy, placeSellOrder, placeSellOrderWithRetry, placeFibonacciSellOrder } = require('../src/order-manager');
+const { executeDailyBuy, placeSellOrderWithRetry, placeFibonacciSellOrder } = require('../src/order-manager');
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 
 // ---------------------------------------------------------------------------
@@ -136,41 +136,6 @@ describe('executeDailyBuy — records a partial IOC fill instead of discarding i
 });
 
 describe('sell placement — unknown-outcome reconciliation (issue #226 sell-side follow-up)', () => {
-  it('placeSellOrder adopts a reconciled order and fills in the requested size/price', async () => {
-    let placeCalls = 0;
-    const adapter = {
-      placeLimitSell: async () => { placeCalls++; throw unknownError('coid-sell-1'); },
-      findOrderByClientOrderId: async () => ({ orderId: 'real-sell-1', status: 'OPEN' }),
-    };
-    const config = { productId: 'BTC-USDC', holdbackPercent: 20, sellMarkupPercent: 5 };
-    const buyDetails = { assetAmount: 0.01, price: 50000 };
-
-    const result = await placeSellOrder(config, buyDetails, adapter);
-
-    assert.equal(placeCalls, 1, 'must NOT re-place a possibly-executed sell');
-    assert.equal(result.orderId, 'real-sell-1');
-    assert.equal(result.reconciled, true);
-    // Locally-known request params must be filled in — a reconciled lookup
-    // doesn't echo back the limit price/size, and dca-state's
-    // attachSellOrder reads sellOrder.limitPrice directly for accounting.
-    assert.equal(result.baseSize, 0.01 * (1 - 20 / 100));
-    assert.equal(result.limitPrice, 50000 * (1 + 5 / 100));
-  });
-
-  it('placeSellOrder fails cleanly when the sell genuinely never landed', async (t) => {
-    const clock = useVirtualClock(t); // the reconcile lookup retries on its production backoff
-    const adapter = {
-      placeLimitSell: async () => { throw unknownError('coid-sell-2'); },
-      findOrderByClientOrderId: async () => null,
-    };
-    const config = { productId: 'BTC-USDC', holdbackPercent: 20, sellMarkupPercent: 5 };
-
-    await assert.rejects(
-      () => clock.run(placeSellOrder(config, { assetAmount: 0.01, price: 50000 }, adapter)),
-      /Limit sell failed/
-    );
-  });
-
   it('placeSellOrderWithRetry adopts a reconciled order without exhausting retries', async () => {
     let placeCalls = 0;
     const adapter = {

@@ -1,6 +1,6 @@
 // @ts-check
 
-/** @typedef {import('./types').CelestialBody} CelestialBody */
+/** @typedef {import('./celestial-hierarchy').CelestialBody} CelestialBody */
 /** @typedef {ReturnType<typeof import('./regime-pure-helpers').snapshotBody>} MergeSnapshot */
 
 /**

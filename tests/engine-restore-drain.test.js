@@ -34,7 +34,7 @@ const setup = (over = {}) => {
   return { handler, flags, events, engines };
 };
 const maintenance = (t) => {
-  em.setEngineMaintenance({ active: true, reason: 'restore test.zip' });
+  em.setEngineMaintenance({ active: true, kind: 'restore', reason: 'restore test.zip' });
   t.after(() => { em.setEngineMaintenance({ active: false }); em.setEngineRestoreQuiescing(false); gm.endMaintenance(); });
 };
 

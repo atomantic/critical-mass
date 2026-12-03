@@ -211,7 +211,7 @@ describe('in-place backup hold', () => {
     const events = [];
     const h = harness(btcAndEth(events), {}, events);
     assert.equal((await h.pause()).success, false, 'requires maintenance');
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     assert.deepEqual(await h.pause(), { success: true, quiesced: true });
     assert.deepEqual(events, ['stop-market', 'hold:btc', 'hold:eth', 'flush:btc', 'flush:eth', 'pause-buffers']);
     assert.equal(refuseDuringMaintenance('regime:start').code, 'maintenance-in-progress');
@@ -227,7 +227,7 @@ describe('in-place backup hold', () => {
     const events = [];
     const stuck = fakeEngine(events, 'eth', { holdForBackup: async () => ({ quiesced: false, error: '1 engine writer(s) still in flight' }) });
     const h = harness([['coinbase::BTC-USDC', fakeEngine(events, 'btc')], ['coinbase::ETH-USDC', stuck]], {}, events);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     const result = await h.pause();
     assert.equal(result.success, false);
     assert.deepEqual(result.failures, [{ fund: 'coinbase::ETH-USDC', error: '1 engine writer(s) still in flight' }]);
@@ -242,7 +242,7 @@ describe('in-place backup hold', () => {
     const btc = fakeEngine(events, 'btc');
     btc.holdForBackup = async () => { events.push('hold:btc'); return { quiesced: true }; }; // a stop already reopened it
     const h = harness([['coinbase::BTC-USDC', btc]], {}, events);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     const result = await h.pause();
     assert.equal(result.success, false);
     assert.equal(result.error, 'A fund stopped during the backup hold');
@@ -256,7 +256,7 @@ describe('in-place backup hold', () => {
     const parked = trackPendingWrite('engine-booking:coinbase:BTC-USDC', () => parkPendingWrites(fence.promise));
     const writer = trackPendingWrite('engine-flash-cancel:coinbase:BTC-USDC', () => running.promise.then(() => events.push('write')));
     const h = harness([['coinbase::BTC-USDC', fakeEngine(events, 'btc')]], {}, events);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     const pausing = h.pause();
     await settle();
     assert.equal(events.includes('flush:btc'), false, 'the flush waits for the running writer');
@@ -310,7 +310,7 @@ describe('in-place backup hold', () => {
           return { success: false, error: 'restart failed' };
         },
       }, events);
-      setEngineMaintenance({ active: true, reason: 'backup test' });
+      setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
       assert.equal((await h.pause()).success, true);
       const failures = [{ exchange: 'coinbase', pair: 'SOL-USDC', error: 'restart failed' }];
       assert.deepEqual(await h.resume(), { success: false, failures });
@@ -330,7 +330,7 @@ describe('in-place backup hold', () => {
     const events = [];
     let fail = true;
     const h = harness([], { startMarketService: async (_, pair) => { events.push(`start-market:${pair}`); return fail ? { success: false, error: 'down' } : { success: true }; } }, events);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     assert.equal((await h.pause()).success, true);
     assert.equal((await h.resume()).success, false);
     setEngineMaintenance({ active: true, kind: 'restore', reason: 'restore newer' });
@@ -344,7 +344,7 @@ describe('in-place backup hold', () => {
   it('cancelFund reopens only that fund\'s fence', async () => {
     const events = [];
     const h = harness(btcAndEth(events), {}, events);
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     assert.equal((await h.pause()).success, true);
     await h.recovery.cancelFund('coinbase::BTC-USDC');
     assert.ok(events.includes('release:btc'));

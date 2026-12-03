@@ -1,8 +1,6 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  calculateMACD,
-  calculateMACDHistogramSeries,
   calculateMACDWithHistogramSeries,
   calculateStochastic,
 } = require('../../../src/updown/indicators');
@@ -23,8 +21,6 @@ it('preserves the latest MACD and aligned histogram, including warmup bars', () 
     0, 0, 0, 0, 0, 0.05833333333333002, -0.2092592592592577,
     -0.4050925925925961, 0.10552983539094851, 0.26094393004114924,
   ]);
-  assert.deepEqual(calculateMACD(closes, ...periods), latest);
-  assert.deepEqual(calculateMACDHistogramSeries(closes, ...periods), histogramSeries);
 });
 
 it('scores the previous stochastic bar without including the current bar', () => {
