@@ -219,6 +219,13 @@ open orders in each exchange, resolve any pending DCA buy, and review the
 does not query the exchange or change fund state; it does not replace checking
 the exchange. The converter remains available.
 
+Run `node scripts/check-dca-removal.js` from the installation to check
+readiness without restarting the gateway. It returns a nonzero status for
+local blockers, including disabled or removed funds that still have DCA
+state, corrupt files and interrupted conversions. Run it again immediately
+before upgrading, after draining the old DCA scheduler. Even a successful
+check cannot verify balances or orders at the exchange.
+
 ### Configuration Options
 
 **DCA Settings:**
