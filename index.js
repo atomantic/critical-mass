@@ -4,16 +4,9 @@ const { runIntervalCycle, checkStatus } = require('./src/dca-engine');
 const { log } = require('./src/logger');
 const { getAdapter } = require('./src/adapters');
 const { getExchangeConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency, getGlobalConfig } = require('./src/config-utils');
-const { guardLegacyMigration } = require('./src/migration');
+const { guardCurrentLayout } = require('./src/layout-preflight');
 const { guardIncompleteRestore } = require('./src/restore-apply');
 const { checkGatewayStopped, claimGatewayListeners } = require('./src/engine-liveness');
-
-// Finish the legacy namespace migration before any command reads persisted
-// state; a conflicting or still-in-progress migration refuses to run (issue #971).
-guardLegacyMigration({
-  processLabel: 'CLI',
-  logger: { error: (message, data) => log('ERROR', message, data) },
-});
 
 /**
  * Parse command line arguments
@@ -55,24 +48,11 @@ const main = async () => {
 
   log('INFO', `Starting Critical Mass (command: ${command}, exchange: ${exchange})`);
 
-  // Validate exchange
-  const configuredExchanges = getConfiguredExchanges();
-  if (!configuredExchanges.includes(exchange)) {
-    console.log(`Error: Unknown exchange '${exchange}'`);
-    console.log(`Configured exchanges: ${configuredExchanges.join(', ')}`);
-    process.exit(1);
-  }
-
   // `run` and `status` save the fund's state.json. The gateway owns those
   // writes while it is up (a process-local per-fund lock, the Simple DCA gate,
   // restore recovery at boot), so the CLI stands in for it only while it is
   // down, and holds its listen addresses so it cannot start mid-command.
   if (command === 'run' || command === 'status') {
-    if (command === 'run' && !getGlobalConfig().simpleDcaEnabled) {
-      console.log('Simple DCA is disabled. Use Regime engine.');
-      process.exit(1);
-      return;
-    }
     const gateway = await checkGatewayStopped();
     if (!gateway.safe) {
       console.log(`Refusing to ${command}: ${gateway.reason}. Use the dashboard, or stop the stack first (npm run pm2:stop).`);
@@ -86,7 +66,7 @@ const main = async () => {
       return;
     }
     releaseGatewayClaim = claim.release;
-    guardIncompleteRestore({
+    const recovery = guardIncompleteRestore({
       processLabel: 'CLI',
       logger: {
         info: (message, data) => log('INFO', message, data),
@@ -94,6 +74,29 @@ const main = async () => {
         error: (message, data) => log('ERROR', message, data),
       },
     });
+    if (recovery.blocked) return;
+  }
+
+  // Mutating commands first recover any interrupted restore while holding the
+  // gateway claim. Read-only commands never perform recovery.
+  if (!guardCurrentLayout({
+    processLabel: 'CLI',
+    logger: { error: (message, data) => log('ERROR', message, data) },
+  })) return;
+
+  // Validate exchange
+  const configuredExchanges = getConfiguredExchanges();
+  if (!configuredExchanges.includes(exchange)) {
+    console.log(`Error: Unknown exchange '${exchange}'`);
+    console.log(`Configured exchanges: ${configuredExchanges.join(', ')}`);
+    process.exit(1);
+    return;
+  }
+
+  if (command === 'run' && !getGlobalConfig().simpleDcaEnabled) {
+    console.log('Simple DCA is disabled. Use Regime engine.');
+    process.exit(1);
+    return;
   }
 
   if (command === 'status') {

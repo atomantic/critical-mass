@@ -9,7 +9,7 @@
  *
  * Covers:
  *  - src/migration.js: normalizeExchangeTreeToPairs as a root-relative,
- *    idempotent, skip-on-conflict relocation shared with the live migration.
+ *    idempotent, skip-on-conflict relocation of staged files.
  *  - src/backup-service.js: the translation running inside the staging tree
  *    (so the rollback journal covers the translated destinations), the pair
  *    coming from the archive's snapshot, the pre-write abort when no pair can
@@ -24,8 +24,8 @@ const os = require('os');
 const path = require('path');
 
 const { createBackup, restoreBackup, inspectBackup, stageRestore } = require('../src/backup-service');
-const { migrateLegacyNamespace } = require('../src/legacy-namespace-migration');
-const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES, findPairMigrationConflicts } = require('../src/migration');
+const { inspectLegacyLayout } = require('../src/layout-preflight');
+const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/migration');
 const { JOURNAL_FILENAME } = require('../src/restore-apply');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
@@ -349,8 +349,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
       assert.equal(fs.existsSync(path.join(dest.dataDir, name)), false, `${name} stranded at the data root`);
     }
     // The next startup finds nothing to migrate or refuse.
-    const migrated = migrateLegacyNamespace({ dataDir: dest.dataDir, pairDir: fundDir });
-    assert.equal(migrated.status, 'none');
+    assert.deepEqual(inspectLegacyLayout({ dataDir: dest.dataDir, appRoot: path.dirname(dest.dataDir) }), []);
     assert.deepEqual(fs.readdirSync(dest.dataDir).filter((n) => n.startsWith('.restore-')), []);
   });
 
@@ -621,7 +620,7 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
     }
   }
 
-  it('still translates an exchange-only archive into a destination that passes the pair-migration conflict check', async () => {
+  it('still translates an exchange-only archive into a destination that passes the startup layout check', async () => {
     const { source, filename } = await makeLegacyLayoutArchive(configWith({ coinbase: 'BTC-USDC' }), {
       'coinbase/state.json': '{"generation":"archived"}',
       'coinbase/fill-ledger.json': ARCHIVED_LEDGER,
@@ -635,6 +634,6 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
     const exchangeDir = path.join(dest.dataDir, 'coinbase');
     const fundDir = path.join(exchangeDir, 'BTC-USDC');
     assert.equal(read(path.join(fundDir, 'state.json')), '{"generation":"archived"}');
-    assert.deepEqual(findPairMigrationConflicts(exchangeDir, fundDir), []);
+    assert.deepEqual(inspectLegacyLayout({ dataDir: dest.dataDir, appRoot: path.dirname(dest.dataDir) }), []);
   });
 });

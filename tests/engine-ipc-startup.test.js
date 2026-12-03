@@ -115,9 +115,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/pending-writes': { drainPendingWrites: async () => ({ drained: true }) },
     '../src/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => require('../src/engine-lifecycle-handlers').registerEngineLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
     '../src/engine-recalculate-handler': { registerEngineRecalculateHandler: () => {} },
-    '../src/migration': {
-      guardLegacyMigration: () => { calls.push('namespace-migration'); return { blocked: false }; },
-      migrateExchangeToPairs: () => { calls.push('migration'); return {}; },
+    '../src/layout-preflight': {
+      guardCurrentLayout: () => { calls.push('layout-preflight'); return true; },
     },
     '../src/restore-apply': { guardIncompleteRestore: () => { calls.push('restore'); hooks.onRecovery?.(); } },
     '../src/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
@@ -259,7 +258,7 @@ describe('IPC bind ownership and exchange startup', () => {
       await settle();
       assert.deepEqual(refusals, Array(6).fill('engine-initializing'));
       assert.equal(mutations, 0);
-      assert.deepEqual(h.calls, ['restore', 'base-config', 'namespace-migration', 'migration', 'funds', 'running-flag', 'state', 'adapter', 'fund-config', 'construct', 'trade']);
+      assert.deepEqual(h.calls, ['restore', 'layout-preflight', 'base-config', 'funds', 'running-flag', 'state', 'adapter', 'fund-config', 'construct', 'trade']);
       await done;
       assert.deepEqual(h.exits, []);
       const frames = h.send('request', 'mutate');

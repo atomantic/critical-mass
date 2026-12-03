@@ -1,5 +1,33 @@
 # Upgrade Notes
 
+## Minimum data layout: v3.1.0
+
+Modern per-fund installs can use the routine upgrade below. If this release
+refuses to start because it finds a legacy on-disk layout, use the exact
+[v3.1.0 release](https://github.com/atomantic/critical-mass/releases/tag/v3.1.0)
+as a bridge. No version marker is required on a fresh or already-migrated
+install; the startup check is based on the files present.
+
+1. Stop the gateway and then the engines using the ordered procedure below.
+   Keep an offline copy of the data directory, base config, and any root
+   `keys.json` or `dry-run-state.json`. Protect copies containing credentials.
+2. Start v3.1.0 on the same data and configuration and allow its migrations to
+   finish. Confirm the files that belong to each fund are in
+   `data/<exchange>/<pair>/`, and confirm any legacy credentials moved into
+   `data/<exchange>-keys.json`. If both generations of an accounting file
+   remain, preserve both and resolve the conflict; do not discard order or
+   placement-intent records. Follow v3.1.0's upgrade notes for that recovery.
+3. If there is a root `dry-run-state.json`, v3.1.0 imports it only when each
+   dry-run fund loads. Verify the expected state for every fund you intend to
+   preserve, then stop the stack and move the original root file to your offline
+   backup. Do not start any live fund solely to migrate a simulation.
+4. Upgrade from v3.1.0. The new gateway, engines, and CLI refuse incompatible
+   layouts instead of moving or deleting files on startup.
+
+**Archived backups are separate.** The restore flow still accepts legacy and
+pre-manifest archives under the existing rules below. Do not unpack old
+archives directly into the live data directory.
+
 ## Routine upgrade
 
 Review the version-specific notes below for any operator actions before upgrading.
@@ -291,7 +319,7 @@ resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
 
 ## Multi-Pair Funds (v2.19.3)
 
-**Affects everyone.** This release reorganizes on-disk state into per-fund subdirectories so a single exchange can host multiple trading funds (e.g. BTC-USDC and ETH-USDC on Coinbase). The migration runs automatically the first time an engine starts after the upgrade. Use the ordered stop and start in [Routine upgrade](#routine-upgrade).
+**Affects everyone.** This release reorganizes on-disk state into per-fund subdirectories so a single exchange can host multiple trading funds (e.g. BTC-USDC and ETH-USDC on Coinbase). In the v3.1.0 bridge release, the migration runs automatically on engine start. Use the ordered stop and start in [Routine upgrade](#routine-upgrade).
 
 Starting engines first does not prove fund readiness. PM2's `online` status can
 precede migration, and `Pair migration complete` is logged only when files were
