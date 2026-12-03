@@ -120,7 +120,7 @@ function AppContent() {
     summary, loading, error, summaryWanted, pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     tabs, isActiveTab, buildPath,
-    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, readInitialRegimeStatus, handleExchangeChange,
+    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
     starting, stopping, resetting, closing, reopening,
     closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason,
     reopenFundDialogOpen, setReopenFundDialogOpen, resetDryRunConfirm, setResetDryRunConfirm,
@@ -270,22 +270,22 @@ function AppContent() {
                   {isFundRoute && (<>
                     <Route path={routePaths.fund} element={
                       currentStrategy === 'regime'
-                        ? <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} readInitialStatus={readInitialRegimeStatus} />
+                        ? <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                         : <Dashboard key={`${currentExchange}-${currentPair}`} summary={summary} onRefresh={refreshFund} exchange={currentExchange} pair={currentPair} />
                     } />
                     <Route path={routePaths.costBasis} element={
                       currentStrategy === 'regime'
-                        ? <CostBasisRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} readInitialStatus={readInitialRegimeStatus} />
+                        ? <CostBasisRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                         : <CostBasisDCA key={`${currentExchange}-${currentPair}`} summary={summary} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} exchange={currentExchange} pair={currentPair} />
                     } />
                     <Route path={routePaths.transactions} element={
                       currentStrategy === 'regime'
-                        ? <TransactionsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} readInitialStatus={readInitialRegimeStatus} />
+                        ? <TransactionsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                         : <TransactionsDCA transactions={summary?.transactions} baseCurrency={getBaseCurrency(summary?.config?.productId)} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} />
                     } />
                     <Route path={routePaths.charts} element={
                       currentStrategy === 'regime'
-                        ? <ChartsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} readInitialStatus={readInitialRegimeStatus} />
+                        ? <ChartsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                         : <ChartsDCA summary={summary} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} />
                     } />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} config={summary?.config} regimeDefaults={summary?.regimeDefaults} loadError={error || (!loading && !summary?.config ? 'Configuration is unavailable' : null)} onRetry={fetchData} onSave={refreshFund} exchange={currentExchange} pair={currentPair} strategy={currentStrategy} engineRunning={regimeRunning} engineDryRun={regimeDryRun} onRestart={fetchRegimeStatus} />} />

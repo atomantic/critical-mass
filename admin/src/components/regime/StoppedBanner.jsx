@@ -1,32 +1,31 @@
 import React from 'react'
-import { STATUS_STALE_MS } from '../../utils/regimeStatusSnapshot.mjs'
+import Button from '../ui/Button'
+import { STATUS_SILENCE_MESSAGE } from '../../hooks/useFundStatus'
 
-export default function StoppedBanner({ isRunning, lastPrice, totalAsset, engineDown, stale, silent }) {
+export default function StoppedBanner({ status, unreachable, showStopped = false, onRetry }) {
+  if (unreachable) {
+    let detail = 'Engine status is unavailable'
+    if (status?.statusSilent) detail = STATUS_SILENCE_MESSAGE
+    else if (status) detail = `Showing last known state${status.market?.stale ? ' · prices may be stale' : ''}`
+    return (
+      <div role="status" className="bg-orange-900/30 border border-orange-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
+        <span className="text-orange-400 text-lg" aria-hidden="true">⚠</span>
+        <div>
+          <span className="text-orange-300 font-medium text-sm">Engine Unreachable</span>
+          <span className="text-gray-400 text-xs ml-2">{detail}</span>
+        </div>
+        {onRetry && <Button onClick={() => onRetry()} variant="secondary" size="xs">Retry status</Button>}
+      </div>
+    )
+  }
+  if (!showStopped || !status || status.isRunning || !(status.market?.lastPrice > 0 || status.position?.totalAsset > 0)) return null
   return (
-    <>
-      {!isRunning && (lastPrice > 0 || totalAsset > 0) && (
-        engineDown ? (
-          <div className="bg-orange-900/30 border border-orange-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
-            <span className="text-orange-400 text-lg">⚠</span>
-            <div>
-              <span className="text-orange-300 font-medium text-sm">Engine Unreachable</span>
-              <span className="text-gray-400 text-xs ml-2">
-                {silent
-                  ? `No status update in ${STATUS_STALE_MS / 1000}s · showing last known state`
-                  : `Showing last known state from disk${stale ? ' · prices may be stale' : ''}`}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="bg-red-900/30 border border-red-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
-            <span className="text-red-400 text-lg">■</span>
-            <div>
-              <span className="text-red-300 font-medium text-sm">Engine Stopped</span>
-              <span className="text-gray-400 text-xs ml-2">Live market data streaming &middot; no trading</span>
-            </div>
-          </div>
-        )
-      )}
-    </>
+    <div className="bg-red-900/30 border border-red-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
+      <span className="text-red-400 text-lg" aria-hidden="true">■</span>
+      <div>
+        <span className="text-red-300 font-medium text-sm">Engine Stopped</span>
+        <span className="text-gray-400 text-xs ml-2">Live market data streaming &middot; no trading</span>
+      </div>
+    </div>
   )
 }

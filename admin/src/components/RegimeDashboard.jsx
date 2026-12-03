@@ -50,13 +50,13 @@ function ChartPlaceholder({ height, label }) {
   )
 }
 
-function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
+function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
   const {
     status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPriceRef,
-    priceHistory, atrHistory, regimeHistory, fetchStatus, fetchConfig, fetchFills,
-  } = useRegimeDashboardData(exchange, pair, pairQuery, readInitialStatus)
+    priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
+  } = useRegimeDashboardData(exchange, pair, pairQuery)
   const {
     dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm,
     handlePreviewConvert, handleExecuteConvert,
@@ -78,9 +78,12 @@ function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading regime engine status...</div>
-      </div>
+      <>
+        <StoppedBanner status={status} unreachable={unreachable} />
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading regime engine status...</div>
+        </div>
+      </>
     )
   }
 
@@ -99,9 +102,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, readInitialStatus }) {
         </div>
       )}
 
-      {/* Stopped banner when engine is not running but we have data */}
-      {status && !error && <StoppedBanner isRunning={isRunning} lastPrice={market.lastPrice} totalAsset={position.totalAsset}
-        engineDown={status?.engineDown} stale={market.stale} silent={status?.statusSilent} />}
+      <StoppedBanner status={status} unreachable={unreachable} showStopped />
 
       {/* API-key-denied banner: the exchange rejected the key (commonly the
           server IP is not on the key's allowlist). New orders are halted until

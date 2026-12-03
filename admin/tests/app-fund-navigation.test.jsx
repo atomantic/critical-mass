@@ -6,7 +6,7 @@ import { BrowserRouter } from '../src/lib/router'
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => true,
-  useMultiRegimeStatuses: () => ({ snapshots: {}, statuses: {} }),
+  useRegimeEvents: () => ({ status: null }),
 }))
 const socket = vi.hoisted(() => {
   const listeners = new Set()

@@ -1,23 +1,19 @@
 import Button from './ui/Button'
-import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useReducer, useRef } from 'react'
+import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient } from '../lib/realtime'
 import { ExternalLink } from './icons'
-import { useMultiRegimeStatuses } from '../hooks/useTradeEvents'
+import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
 import ClosedFundCard from './ClosedFundCard'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apiGet } from '../utils/apiClient'
-import { readRegimeStatus } from '../utils/readRegimeStatus'
-import { pairQuery } from '../utils/api'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
-import { createFundStatusOwner, nextRegimeStatusSeq } from '../utils/regimeStatusSnapshot.mjs'
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
-const membershipKey = (funds) => JSON.stringify(funds.map(fundKey).sort())
 const STATUS_REFRESH_INTERVAL_MS = 1000
 
 // Three.js loads only when a fund card with celestial bodies renders.
@@ -41,221 +37,100 @@ const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
   return { label: 'Stopped', color: 'bg-gray-600', textColor: 'text-gray-300' }
 }
 
+// Each keyed observer can settle independently while Overview derives totals
+// and closed/active grouping from the current list of funds.
+function ObserveFundStatus({ fund, report, forget }) {
+  const key = fundKey(fund)
+  const { status, loading, error, stale, reload } = useFundStatus(fund.name, fund.pair || fund.productId)
+  useLayoutEffect(() => () => forget(key), [forget, key])
+  useLayoutEffect(() => {
+    report(key, { status, loading, error, stale, reload })
+  }, [report, key, status, loading, error, stale, reload])
+  return null
+}
+
 function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [localExchanges, setLocalExchanges] = useState([])
   const exchanges = funds ?? localExchanges
   const [snapshotMap, setSnapshotMap] = useState({})
   const [exchangesError, setExchangesError] = useState(null)
   const [loading, setLoading] = useState(true)
-  const loadOwnerRef = useRef(0)
-  const lastStatusLoadRef = useRef(null)
-  const pendingFundRefresh = useRef(null)
   const abortControllerRef = useRef(null)
-
-  const { snapshots: wsSnapshots, statuses: wsStatuses } = useMultiRegimeStatuses()
-  const ownersRef = useRef(new Map())
-  const fallbackStatusesRef = useRef(new Map())
-  const pendingLifecycleReads = useRef(new Set())
-  const [lifecycleRevision, scheduleLifecycleRead] = useReducer(revision => revision + 1, 0)
-
-  const getOrCreateOwner = useCallback((ex) => {
-    const key = fundKey(ex)
-    let owner = ownersRef.current.get(key)
-    if (!owner) {
-      const pairParam = ex.pair || ex.productId || ''
-      owner = createFundStatusOwner({
-        exchange: ex.name,
-        pair: pairParam,
-        onUpdate: (snap) => {
-          setSnapshotMap(prev => {
-            const current = prev[key]
-            if (current && snap.seq < current.seq) return prev
-            const state = snap.probeFailed ? 'error' : (snap.isStale ? 'stale' : 'ok')
-            if (current?.status === snap.status && current.seq === snap.seq && current.state === state) return prev
-            return { ...prev, [key]: { status: snap.status, seq: snap.seq, state } }
-          })
-        },
-      })
-      ownersRef.current.set(key, owner)
-    }
-    return owner
+  const lastStatusRefresh = useRef(-Infinity)
+  const report = useCallback((key, snapshot) => {
+    if (lastStatusRefresh.current === -Infinity) lastStatusRefresh.current = Date.now()
+    setSnapshotMap(previous => ({ ...previous, [key]: snapshot }))
+  }, [])
+  const forget = useCallback(key => {
+    setSnapshotMap(previous => {
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
   }, [])
 
-  const retryFund = useCallback((key) => ownersRef.current.get(key)?.retry(), [])
-
-  // Render each fund as soon as its status settles. A slow engine only leaves
-  // its own card pending and cannot hold up the other cards or their totals.
-  const loadStatuses = useCallback((exchangeList, { fresh = false } = {}) => {
-    lastStatusLoadRef.current = { at: Date.now(), membership: membershipKey(exchangeList) }
-    const loadId = ++loadOwnerRef.current
-    abortControllerRef.current?.abort()
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
-    const activeKeys = new Set(exchangeList.map(fundKey))
-    for (const [key, owner] of ownersRef.current.entries()) {
-      if (!activeKeys.has(key)) {
-        owner.dispose()
-        ownersRef.current.delete(key)
-        fallbackStatusesRef.current.delete(key)
-      }
-    }
-
-    setSnapshotMap(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => activeKeys.has(key))))
-    for (const ex of exchangeList) {
-      const key = fundKey(ex)
-      const owner = getOrCreateOwner(ex)
-      const query = pairQuery(ex.pair || ex.productId)
-      const url = `/api/${ex.name}/regime/status${query}`
-      const fail = (seq) => {
-        if (loadOwnerRef.current !== loadId) return
-        setSnapshotMap(prev => {
-          const current = prev[key]
-          if (current && current.seq >= seq) return prev
-          return { ...prev, [key]: { ...current, seq, state: 'error' } }
-        })
-      }
-      const readSeq = nextRegimeStatusSeq()
-      readRegimeStatus(url, { signal: controller.signal, fresh }).then(result => {
-        if (loadOwnerRef.current !== loadId) return
-        if (result.ok && result.data?.status) {
-          owner.acceptSnapshot(result.data.status, result.seq, { isSocket: false })
-        } else {
-          fail(result.seq)
-        }
-      }).catch(() => fail(readSeq))
-    }
-  }, [getOrCreateOwner])
-
-  const load = useCallback(async () => {
-    if (refreshFunds) {
-      const refresh = {}
-      pendingFundRefresh.current = refresh
-      const refreshed = await refreshFunds()
-      if (pendingFundRefresh.current === refresh) {
-        pendingFundRefresh.current = null
-        if (refreshed) loadStatuses(refreshed, { fresh: true })
-      }
-      return
-    }
-    const loadId = ++loadOwnerRef.current
+  const loadFunds = useCallback(async () => {
     abortControllerRef.current?.abort()
     const controller = new AbortController()
     abortControllerRef.current = controller
     try {
       const result = await apiGet('/api/exchanges', { signal: controller.signal })
-      if (loadId !== loadOwnerRef.current) return
+      if (controller.signal.aborted) return
       if (!result.ok) throw new Error(`Exchange list request failed (HTTP ${result.status})`)
-      setExchangesError(null)
-      setLoading(false)
       const list = result.data.exchanges || []
+      setExchangesError(null)
       setLocalExchanges(list)
-      loadStatuses(list)
+      return list
     } catch (error) {
-      if (loadId !== loadOwnerRef.current) return
-      setExchangesError(error.message || 'Failed to load exchanges')
-      setLoading(false)
-    }
-  }, [loadStatuses, refreshFunds])
-
-  const fundsMembership = fundsLoaded ? membershipKey(exchanges) : null
-  const loadManagedStatuses = useEffectEvent(() => {
-    // Retry may already have started a fresh read for this membership.
-    if (lastStatusLoadRef.current?.membership !== fundsMembership) loadStatuses(exchanges)
-  })
-
-  useEffect(() => {
-    if (fundsMembership !== null) loadManagedStatuses()
-  }, [fundsMembership])
-
-  const loadStandaloneOnMount = useEffectEvent(() => {
-    if (!funds) load()
-  })
-
-  useEffect(() => {
-    loadStandaloneOnMount()
-    const owners = ownersRef.current
-    const fallbackStatuses = fallbackStatusesRef.current
-    return () => {
-      pendingFundRefresh.current = null
-      lastStatusLoadRef.current = null
-      loadOwnerRef.current += 1
-      abortControllerRef.current?.abort()
-      for (const owner of owners.values()) {
-        owner.dispose()
-      }
-      owners.clear()
-      fallbackStatuses.clear()
+      if (!controller.signal.aborted) setExchangesError(error.message || 'Failed to load exchanges')
+    } finally {
+      if (!controller.signal.aborted) setLoading(false)
     }
   }, [])
 
-  // Merge WebSocket updates into snapshot map. wsSnapshots is keyed by
-  // `${exchange}::${pair}` with monotonic generations so each fund updates
-  // independently and HTTP/socket ordering is strictly arbitrated (#1817).
-  // Status owners also track freshness and silence timeouts (#1816).
-  useEffect(() => {
-    const hasSnapshots = wsSnapshots && Object.keys(wsSnapshots).length > 0
-    const hasStatuses = wsStatuses && Object.keys(wsStatuses).length > 0
-    if (!hasSnapshots && !hasStatuses) return
+  const retryFund = (key) => snapshotMap[key]?.reload()
+  const reloadStatuses = (list, options) => {
+    lastStatusRefresh.current = Date.now()
+    for (const ex of list) snapshotMap[fundKey(ex)]?.reload(options)
+  }
+  const load = async () => {
+    const refreshed = await (refreshFunds ?? loadFunds)()
+    if (refreshed) reloadStatuses(refreshed, { replace: true })
+  }
 
-    if (hasSnapshots) {
-      for (const [key, snap] of Object.entries(wsSnapshots)) {
-        if (!snap?.status) continue
-        let owner = ownersRef.current.get(key)
-        if (!owner) {
-          const ex = exchanges.find(e => fundKey(e) === key)
-          if (ex) owner = getOrCreateOwner(ex)
-        }
-        if (owner) {
-          owner.acceptSnapshot(snap.status, snap.seq, { isSocket: true })
-        }
-      }
-    } else {
-      // Fallback for tests or mocks providing only wsStatuses
-      for (const [key, status] of Object.entries(wsStatuses)) {
-        if (!status) continue
-        if (fallbackStatusesRef.current.get(key) === status) continue
-        let owner = ownersRef.current.get(key)
-        if (!owner) {
-          const ex = exchanges.find(e => fundKey(e) === key)
-          if (ex) owner = getOrCreateOwner(ex)
-        }
-        if (owner) {
-          owner.acceptSnapshot(status, nextRegimeStatusSeq(), { isSocket: true })
-          fallbackStatusesRef.current.set(key, status)
-        }
-      }
-    }
-  }, [wsSnapshots, wsStatuses, exchanges, getOrCreateOwner])
+  const loadStandaloneOnMount = useEffectEvent(() => {
+    if (!funds) loadFunds()
+  })
+  useEffect(() => {
+    loadStandaloneOnMount()
+    return () => abortControllerRef.current?.abort()
+  }, [])
 
   const reconcileStatuses = useEffectEvent(() => {
-    if ((!funds || fundsLoaded) && exchanges.length) loadStatuses(exchanges, { fresh: true })
+    if ((!funds || fundsLoaded) && exchanges.length) reloadStatuses(exchanges)
   })
-  // A recent successful or pending load already covers the first connection.
   const initialLoadCoversConnect = useEffectEvent(() =>
-    Date.now() - (lastStatusLoadRef.current?.at ?? -Infinity) < STATUS_REFRESH_INTERVAL_MS &&
-    !Object.values(snapshotMap).some(snapshot => snapshot.state === 'error')
+    Date.now() - lastStatusRefresh.current < STATUS_REFRESH_INTERVAL_MS &&
+    !Object.values(snapshotMap).some(snapshot => snapshot.error)
   )
+  const handleState = useEffectEvent(state => {
+    if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return
+    const fund = exchanges.find(ex => ex.name === state.exchange && (ex.pair || ex.productId) === state.pair)
+    if (!fund) return
+    const pair = fund.pair || fund.productId
+    if (state.engineDown) {
+      updateFundStatus(fund.name, pair, { engineDown: true })
+    } else if (!state.isRunning && ['closed', 'active'].includes(state.lifecycle)) {
+      // Reconcile the full financial status for a close or reopen.
+      snapshotMap[fundKey(fund)]?.reload({ replace: true })
+    }
+  })
 
   useEffect(() => {
     const socket = getRealtimeClient()
-    const pending = pendingLifecycleReads.current
     let hasConnected = socket.connected
     let visibilityTimer = null
-    const handleState = (state) => {
-      if (!state) return
-      const key = `${state.exchange}::${state.pair}`
-      const owner = ownersRef.current.get(key)
-      if (!owner) return
-      if (state.engineDown === true) {
-        pending.delete(key)
-        owner.markEngineDown()
-        return
-      }
-      if (state.isRunning !== false || !['closed', 'active'].includes(state.lifecycle)) return
-      pending.add(key)
-      scheduleLifecycleRead()
-    }
+    const receiveState = (state) => handleState(state)
     const refresh = () => {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
@@ -270,40 +145,31 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
       if (document.visibilityState !== 'visible') return
-      const wait = (lastStatusLoadRef.current?.at ?? -Infinity) + STATUS_REFRESH_INTERVAL_MS - Date.now()
+      const wait = lastStatusRefresh.current + STATUS_REFRESH_INTERVAL_MS - Date.now()
       if (wait > 0) visibilityTimer = setTimeout(refresh, wait)
       else refresh()
     }
 
-    socket.on('regime:state', handleState)
+    socket.on('regime:state', receiveState)
     socket.on('connect', handleConnect)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
-      socket.off('regime:state', handleState)
+      socket.off('regime:state', receiveState)
       socket.off('connect', handleConnect)
       document.removeEventListener('visibilitychange', handleVisibility)
       clearTimeout(visibilityTimer)
-      pending.clear()
     }
   }, [])
-
-  // Read after accepting full snapshots from the same render so a queued
-  // draining snapshot cannot cancel the read for a subsequent auto-close.
-  useEffect(() => {
-    const pending = pendingLifecycleReads.current
-    for (const key of pending) ownersRef.current.get(key)?.probe()
-    pending.clear()
-  }, [lifecycleRevision])
 
   // Build card data from exchanges + statuses
   const cards = exchanges.map(ex => {
     const key = fundKey(ex)
-    const status = snapshotMap[key]?.status
-    const state = snapshotMap[key]?.state
+    const snapshot = snapshotMap[key]
+    const status = snapshot?.status
     const hasSnapshot = Boolean(status)
-    const isStale = Boolean(status?.engineDown || status?.market?.stale || status?.statusSilent || status?.probeFailed || state === 'stale' || (state === 'error' && hasSnapshot))
-    const statusUnavailable = state === 'error' && !hasSnapshot
-    const statusPending = !hasSnapshot && !statusUnavailable
+    const isStale = Boolean(snapshot?.stale)
+    const statusUnavailable = Boolean(snapshot?.error && !hasSnapshot)
+    const statusPending = !snapshot || snapshot.loading
     const pair = ex.pair || ex.productId || 'BTC-USDC'
     const baseCurrency = getBaseCurrency(ex.productId || pair)
     const quoteCurrency = getQuoteCurrency(ex.productId || pair)
@@ -370,7 +236,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
       statusUnavailable,
       statusPending,
       stale: isStale,
-      probeFailed: Boolean(status?.probeFailed || (state === 'error' && hasSnapshot)),
+      probeFailed: Boolean(snapshot?.error && hasSnapshot),
       baseCurrency,
       quoteCurrency,
       isRunning,
@@ -472,6 +338,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
 
   return (
     <div>
+      {exchanges.map(fund => <ObserveFundStatus key={fundKey(fund)} fund={fund} report={report} forget={forget} />)}
       {/* Header with Add Fund button */}
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-xl font-bold text-white">Funds</h1>

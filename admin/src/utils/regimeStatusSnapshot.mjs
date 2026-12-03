@@ -1,14 +1,11 @@
+import { apiGet } from './apiClient.js'
 import { createRequestOwner } from './requestOwner.mjs'
+import { shareStructure } from './structuralShare.mjs'
 
 // Regime status snapshot handling shared by the socket hook and the dashboard (#1388).
 //
 // Status reaches the dashboard from two sources: `regime:status` socket emits
 // and HTTP reads of /regime/status (initial load, Retry, post-action refresh).
-
-// A running engine emits at most once a second, and only on market ticks. With
-// no status from either source for this long, the engine (or the gateway path to
-// it) is treated as unreachable.
-export const STATUS_STALE_MS = 30000
 
 // The fields a stopped/offline status carries (src/regime-status.js
 // buildStoppedRegimeStatus). Everything else (risk, pause, macro, ladder,
@@ -37,10 +34,10 @@ export function mergeRegimeStatus(prev, next) {
   return { ...prev, ...next }
 }
 
-// What the dashboard shows when no status has arrived within STATUS_STALE_MS:
+// What the dashboard shows when no status has arrived within the freshness window:
 // the last snapshot reduced to stopped-status fields, flagged as an unreachable
 // engine so running-only panels and actions disappear.
-export function toUnreachableStatus(status) {
+export function toUnreachableStatus(status, { silent = true } = {}) {
   if (!status) return status
   const view = {}
   for (const field of STOPPED_STATUS_FIELDS) {
@@ -50,7 +47,7 @@ export function toUnreachableStatus(status) {
     ...view,
     isRunning: false,
     engineDown: true,
-    statusSilent: true,
+    statusSilent: silent,
     health: { mode: 'ENGINE_DOWN' },
     market: status.market ? { ...status.market, stale: true } : null,
   }
@@ -60,7 +57,7 @@ export function toUnreachableStatus(status) {
  * Shared per-fund status owner (#1816).
  *
  * Tracks freshness of accepted running snapshots across socket and HTTP sources.
- * Marks silent engines unreachable after STATUS_STALE_MS and triggers a probe.
+ * Marks silent engines unreachable after the freshness window and triggers a probe.
  * Maintains explicit states for offline success and retryable probe failure,
  * while retaining the last financial snapshot with a stale marker.
  */
@@ -70,10 +67,10 @@ export function createFundStatusOwner({
   pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : '',
   initialStatus = null,
   initialSeq = 0,
-  staleMs = STATUS_STALE_MS,
+  staleMs,
   fetchImpl,
   fetchStatus,
-  requestOwner = createRequestOwner({ fetchImpl }),
+  requestOwner = createRequestOwner(fetchImpl ? { fetchImpl } : { readImpl: apiGet }),
   onUpdate,
 } = {}) {
   let latestSnapshot = initialStatus
@@ -81,49 +78,31 @@ export function createFundStatusOwner({
     : EMPTY_SNAPSHOT
   let silentSeq = null
   let timer = null
-  let probeInFlight = false
+  let pendingProbe = null
   let probeFailed = false
   let probeError = null
   let disposed = false
-  const listeners = new Set()
-  if (onUpdate) listeners.add(onUpdate)
 
   const getSnapshot = () => {
     const raw = latestSnapshot.status
     const isSilent = Boolean(raw) && silentSeq === latestSnapshot.seq
-    const isStale = isSilent || probeFailed || Boolean(raw?.market?.stale)
+    const isStale = isSilent || probeFailed || Boolean(raw?.engineDown || raw?.market?.stale)
 
-    let effectiveStatus = raw
-    if (isSilent) {
-      effectiveStatus = toUnreachableStatus(raw)
-    } else if (probeFailed && raw) {
-      effectiveStatus = { ...toUnreachableStatus(raw), probeFailed: true }
-    }
+    const effectiveStatus = isSilent || probeFailed ? toUnreachableStatus(raw, { silent: isSilent }) : raw
 
     return {
       status: effectiveStatus,
-      rawStatus: raw,
       seq: latestSnapshot.seq,
       isRunning: effectiveStatus?.isRunning === true,
       isSilent,
       isStale,
-      probeInFlight,
       probeFailed,
       probeError,
-      retry,
     }
   }
 
   const notify = () => {
-    if (disposed) return
-    const current = getSnapshot()
-    for (const listener of listeners) {
-      try {
-        listener(current)
-      } catch {
-        // preserve other listeners
-      }
-    }
+    if (!disposed) onUpdate?.(getSnapshot())
   }
 
   const clearWatchdog = () => {
@@ -135,13 +114,13 @@ export function createFundStatusOwner({
 
   const armWatchdog = (seq) => {
     clearWatchdog()
-    if (disposed) return
+    if (disposed || staleMs == null) return
     timer = setTimeout(() => {
       handleSilence(seq)
     }, staleMs)
   }
 
-  const handleSilence = async (expectedSeq) => {
+  const handleSilence = (expectedSeq) => {
     if (disposed) return
     if (latestSnapshot.seq !== expectedSeq) return
     if (latestSnapshot.status?.isRunning !== true) return
@@ -149,65 +128,54 @@ export function createFundStatusOwner({
     silentSeq = expectedSeq
     notify()
 
-    await probe()
+    probe()
   }
 
-  const probe = async () => {
-    if (disposed || !exchange) return
-    probeInFlight = true
-    notify()
-
-    let ok = false
-    let status = null
-    let errorMsg = null
-    let handledByCustomFetch = false
-
-    if (typeof fetchStatus === 'function') {
+  const readStatus = async (seq) => {
+    let status
+    let error
+    if (fetchStatus) {
       const token = requestOwner.claim()
-      const signal = requestOwner.getSignal()
       try {
-        const result = await fetchStatus({ signal, exchange, pair, pairQuery })
-        if (disposed || !requestOwner.owns(token)) return
-        if (result !== undefined) {
-          handledByCustomFetch = true
-          if (result && typeof result === 'object') {
-            ok = true
-            status = result.status || result
-          } else {
-            ok = false
-            errorMsg = 'Invalid status response'
-          }
-        }
+        const result = await fetchStatus({ signal: requestOwner.getSignal(), exchange, pair, pairQuery })
+        status = result?.status ?? result
       } catch (err) {
-        if (disposed || !requestOwner.owns(token)) return
-        handledByCustomFetch = true
-        ok = false
-        errorMsg = err.message || 'Status probe failed'
+        error = err.message
+      }
+      if (disposed || !requestOwner.owns(token)) return false
+    }
+
+    if (!fetchStatus || (status === undefined && !error)) {
+      const res = await requestOwner.read(`/api/${exchange}/regime/status${pairQuery}`)
+      if (disposed || !res.owned) return false
+      if (res.ok) {
+        status = res.data?.engineDown === true
+          ? { ...res.data.status, isRunning: false, engineDown: true }
+          : res.data?.status
+      } else {
+        error = res.status ? `Status fetch failed: HTTP ${res.status}` : 'Status request failed'
       }
     }
 
-    if (!handledByCustomFetch) {
-      const url = `/api/${exchange}/regime/status${pairQuery}`
-      const res = await requestOwner.read(url)
-      if (disposed || !res.owned) return
-      ok = res.ok
-      status = res.data?.status
-      errorMsg = res.data?.error || (res.ok ? 'Invalid status response' : 'Status request failed')
+    if (status && typeof status === 'object' && !Array.isArray(status)) {
+      acceptSnapshot(status, seq)
+      return true
     }
 
-    probeInFlight = false
-    const valid = ok && status && typeof status === 'object'
+    pendingProbe = null
+    probeFailed = true
+    probeError = error || 'Invalid status response'
+    notify()
+    return false
+  }
 
-    if (valid) {
-      probeFailed = false
-      probeError = null
-      silentSeq = null
-      acceptSnapshot(status, nextRegimeStatusSeq(), { isSocket: false })
-    } else {
-      probeFailed = true
-      probeError = errorMsg || 'Status probe failed'
-      notify()
-    }
+  const probe = ({ replace = false } = {}) => {
+    if (disposed || !exchange) return
+    if (pendingProbe && !replace) return pendingProbe.promise
+    const pending = { seq: nextRegimeStatusSeq() }
+    pendingProbe = pending
+    pending.promise = readStatus(pending.seq)
+    return pending.promise
   }
 
   const acceptSnapshot = (newStatus, seq, { isSocket = false } = {}) => {
@@ -221,12 +189,16 @@ export function createFundStatusOwner({
       ? mergeRegimeStatus(latestSnapshot.status, newStatus)
       : newStatus
 
-    latestSnapshot = { status: merged, seq: incomingSeq }
+    latestSnapshot = { status: shareStructure(latestSnapshot.status, merged), seq: incomingSeq }
     silentSeq = null
-    probeInFlight = false
     probeFailed = false
     probeError = null
-    requestOwner.invalidate()
+    // A socket event queued before a read can render while it is pending,
+    // while one received afterward supersedes and aborts the older read.
+    if (pendingProbe && incomingSeq >= pendingProbe.seq) {
+      if (incomingSeq > pendingProbe.seq) requestOwner.invalidate()
+      pendingProbe = null
+    }
 
     if (merged?.isRunning === true) {
       armWatchdog(incomingSeq)
@@ -238,20 +210,16 @@ export function createFundStatusOwner({
     return latestSnapshot
   }
 
-  const markEngineDown = (seq) => acceptSnapshot(toUnreachableStatus(latestSnapshot.status ?? {}), seq)
+  const retry = (options) => probe(options)
 
-  const retry = () => probe()
-
-  const subscribe = (listener) => {
-    listeners.add(listener)
-    return () => listeners.delete(listener)
+  const updateStatus = (update, seq) => {
+    acceptSnapshot(update(latestSnapshot.status), seq)
   }
 
   const dispose = () => {
     disposed = true
     clearWatchdog()
     requestOwner.invalidate()
-    listeners.clear()
   }
 
   if (latestSnapshot.status?.isRunning === true) {
@@ -260,13 +228,11 @@ export function createFundStatusOwner({
 
   return {
     acceptSnapshot,
-    markEngineDown,
+    updateStatus,
     probe,
     retry,
     getSnapshot,
-    subscribe,
     dispose,
-    clearWatchdog,
     get isDisposed() { return disposed },
   }
 }

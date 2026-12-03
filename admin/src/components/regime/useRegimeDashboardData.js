@@ -1,16 +1,13 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useRegimeEvents } from '../../hooks/useTradeEvents'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useFundStatus } from '../../hooks/useFundStatus'
 import { useChartDataBuffer } from '../../hooks/useChartDataBuffer'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet } from '../../utils/apiClient'
-import { readRegimeStatus } from '../../utils/readRegimeStatus'
 import { shareStructure } from '../../utils/structuralShare.mjs'
-import { EMPTY_SNAPSHOT, STATUS_STALE_MS, toUnreachableStatus } from '../../utils/regimeStatusSnapshot.mjs'
 
-export default function useRegimeDashboardData(exchange, pair, pairQuery, readInitialStatus = readRegimeStatus) {
-  const [localSnapshot, setLocalSnapshot] = useState(EMPTY_SNAPSHOT)
-  // seq of the snapshot that went STATUS_STALE_MS without a successor
-  const [silentSeq, setSilentSeq] = useState(null)
+export default function useRegimeDashboardData(exchange, pair, pairQuery) {
+  const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, reload } = useFundStatus(exchange, pair)
+  const fetchStatus = useCallback(() => reload({ replace: true }), [reload])
   const [config, setConfig] = useState(null)
   // Latches true once status and config have each settled, so a later refetch
   // (Retry, action, silent-engine probe) never swaps the dashboard back to the
@@ -20,7 +17,6 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
   const [chartLoading, setChartLoading] = useState(true)
   const [presetsLoading, setPresetsLoading] = useState(true)
   const [reads, setReads] = useState({
-    status: { state: 'loading', hasData: false },
     config: { state: 'loading', hasData: false },
     fills: { state: 'loading', hasData: false },
   })
@@ -35,37 +31,14 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
   // the newest read may commit, so a slow older response cannot resurrect a
   // pre-fill snapshot over a newer one.
   const [fillsOwner] = useState(createRequestOwner)
-  const [statusOwner] = useState(() => createRequestOwner({
-    readImpl: (url, { initialReader, ...options }) => (initialReader ?? readRegimeStatus)(url, options),
-  }))
   const [configOwner] = useState(createRequestOwner)
   useEffect(() => () => {
     fillsOwner.invalidate()
-    statusOwner.invalidate()
     configOwner.invalidate()
-  }, [fillsOwner, statusOwner, configOwner])
-  const { status: socketStatus, statusSeq: socketSeq = 0, setStatus: setSocketStatus } = useRegimeEvents(exchange, pair)
+  }, [fillsOwner, configOwner])
 
-  // The newest snapshot wins whichever source it came from, so an HTTP read
-  // after an action or a Retry can replace a stale socket snapshot (#1388).
-  const latest = socketStatus && (!localSnapshot.status || socketSeq > localSnapshot.seq)
-    ? { status: socketStatus, seq: socketSeq }
-    : localSnapshot
-  // A running snapshot with no successor for STATUS_STALE_MS shows as an
-  // unreachable engine (stopped-status fields only) until a fresh one arrives.
-  const statusSilent = Boolean(latest.status) && silentSeq === latest.seq
-  // Every push deserialises fresh objects; share unchanged subtrees with the
-  // previous status so memoised panels keep their props between pushes.
-  const sharedStatus = useRef(null)
-  const status = useMemo(() => {
-    const next = shareStructure(sharedStatus.current, statusSilent ? toUnreachableStatus(latest.status) : latest.status)
-    sharedStatus.current = next
-    return next
-  }, [statusSilent, latest.status])
-
-  // Chart data buffering with cache support. Fed the received snapshot, so a
-  // silent engine adds no synthetic point at its frozen price.
-  const { priceHistory, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(latest.status)
+  // A silent engine adds no synthetic point at its frozen price.
+  const { priceHistory, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable ? null : status)
 
   // Sync config from status updates (hot-reload without refresh)
   useEffect(() => {
@@ -84,46 +57,20 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
 
   // Each resource keeps its last good snapshot independently. An unsuccessful
   // owned read records an error without replacing that snapshot with empty data.
-  const readSnapshot = useCallback(async (name, owner, commit, options) => {
+  const readSnapshot = useCallback(async (name, owner, commit) => {
     setReads(prev => ({ ...prev, [name]: { ...prev[name], state: 'loading' } }))
-    const { owned, ok, data, seq } = await owner.read(`/api/${exchange}/regime/${name === 'fills' ? 'fills/cycles' : name}${pairQuery}`, options)
+    const { owned, ok, data } = await owner.read(`/api/${exchange}/regime/${name === 'fills' ? 'fills/cycles' : name}${pairQuery}`)
     if (!owned) return false
     const value = name === 'fills' ? data : data?.[name]
     const valid = ok && (name === 'fills' ? Array.isArray(value?.detailFills) : value && typeof value === 'object')
-    if (valid) {
-      if (name === 'status') commit(value, seq)
-      else commit(value)
-    }
+    if (valid) commit(value)
     setReads(prev => ({ ...prev, [name]: valid
       ? { state: 'ready', hasData: true }
-      : { ...prev[name], state: 'error', error: `${name === 'fills' ? 'Fills' : name === 'status' ? 'Status' : 'Configuration'} request failed` },
+      : { ...prev[name], state: 'error', error: `${name === 'fills' ? 'Fills' : 'Configuration'} request failed` },
     }))
     return Boolean(valid)
   }, [exchange, pairQuery])
 
-  const fetchStatus = useCallback((fresh = true) =>
-    readSnapshot('status', statusOwner, (value, seq) => setLocalSnapshot({ status: value, seq }), {
-      fresh, initialReader: fresh ? undefined : readInitialStatus,
-    }),
-  [readInitialStatus, readSnapshot, statusOwner])
-
-  // The engine's process dying sends nothing to the browser, and the socket's
-  // "Live" state only tracks the gateway. Mark a running snapshot silent once
-  // nothing has arrived for STATUS_STALE_MS and probe over HTTP: the gateway
-  // answers with the on-disk ENGINE_DOWN status when the engine IPC is gone, or
-  // the running engine's status when the market was just quiet. A stopped
-  // snapshot already shows no running-only state, so a quiet stopped fund is
-  // left as "Engine Stopped".
-  const latestRunning = latest.status?.isRunning === true
-  const latestSeq = latest.seq
-  useEffect(() => {
-    if (!latestRunning) return
-    const t = setTimeout(() => {
-      setSilentSeq(latestSeq)
-      fetchStatus()
-    }, STATUS_STALE_MS)
-    return () => clearTimeout(t)
-  }, [latestRunning, latestSeq, fetchStatus])
   const fetchConfig = useCallback(() => readSnapshot('config', configOwner, setConfig), [readSnapshot, configOwner])
   // Keep fillsOwner.read's ownership fence for concurrent marker/action reads.
   const fetchFills = useCallback(() => readSnapshot('fills', fillsOwner, data => {
@@ -148,13 +95,13 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
   }, [])
   const retry = useCallback(() => Promise.all([
     ...(presetsError ? [fetchPresets()] : []),
-    ...(reads.status.state === 'error' ? [fetchStatus()] : []),
+    ...(statusError ? [reload()] : []),
     ...(reads.config.state === 'error' ? [fetchConfig()] : []),
     ...(reads.fills.state === 'error' ? [fetchFills()] : []),
-  ]), [reads, presetsError, fetchPresets, fetchStatus, fetchConfig, fetchFills])
+  ]), [reads, presetsError, statusError, reload, fetchPresets, fetchConfig, fetchFills])
   const failedReads = Object.values(reads).filter(read => read.error)
-  const error = failedReads.map(read => read.error).join('. ')
-  const stale = failedReads.some(read => read.hasData)
+  const error = [statusError && 'Status request failed', ...failedReads.map(read => read.error)].filter(Boolean).join('. ')
+  const stale = (statusStale && Boolean(status)) || failedReads.some(read => read.hasData)
 
   // Refresh the Filled Orders table when a fill lands. fetchFills otherwise ran
   // only on mount + manual actions, so the realized-P&L bar and cycle groupings
@@ -184,9 +131,9 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
   const isRunning = status?.isRunning
   // First paint waits only for status + config. A socket snapshot that lands
   // before the HTTP status read satisfies the status half (the newest snapshot
-  // still wins in `latest`), and the config half is also satisfied by the config
+  // still wins in the status store), and the config half is also satisfied by the config
   // carried on a status snapshot.
-  const statusSettled = Boolean(latest.status) || reads.status.state !== 'loading'
+  const statusSettled = !statusLoading
   const configSettled = config != null || reads.config.state !== 'loading'
   const gateReady = statusSettled && configSettled
   useEffect(() => { if (gateReady) setGateOpen(true) }, [gateReady])
@@ -201,12 +148,11 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery, readIn
   useEffect(() => {
     setChartLoading(true)
     setPresetsLoading(true)
-    fetchStatus(false)
     fetchConfig()
     fetchFills()
     fetchPresets()
     fetchCachedChartData().catch(() => {}).finally(() => setChartLoading(false))
-  }, [exchange, fetchStatus, fetchConfig, fetchFills, fetchCachedChartData, fetchPresets])
+  }, [exchange, fetchConfig, fetchFills, fetchCachedChartData, fetchPresets])
 
-  return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPriceRef, priceHistory, atrHistory, regimeHistory, setSocketStatus, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPriceRef, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

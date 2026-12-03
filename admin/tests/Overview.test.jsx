@@ -2,26 +2,32 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
-import { nextRegimeStatusSeq, STATUS_STALE_MS } from '../src/utils/regimeStatusSnapshot.mjs'
+import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 
-const fixture = vi.hoisted(() => ({ statuses: {}, snapshots: {}, handlers: new Map() }))
+const handlers = new Map()
+const emit = (event, data) => {
+  for (const handler of handlers.get(event) || []) handler(data)
+}
+const pushStatus = (value, exchange = 'coinbase', pair = 'BTC-USDC') =>
+  emit('regime:status', { exchange, pair, status: value })
 vi.mock('../src/lib/realtime', () => ({
   getRealtimeClient: () => ({
-    on: (event, handler) => fixture.handlers.set(event, handler),
-    off: (event) => fixture.handlers.delete(event),
+    on: (event, handler) => {
+      if (!handlers.has(event)) handlers.set(event, new Set())
+      handlers.get(event).add(handler)
+    },
+    off: (event, handler) => {
+      handlers.get(event)?.delete(handler)
+      if (!handlers.get(event)?.size) handlers.delete(event)
+    },
+    subscribe: () => {},
+    unsubscribe: () => {},
   }),
 }))
 vi.mock('../src/lib/router', () => ({
   Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
 }))
 vi.mock('../src/lib/routerContext', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useMultiRegimeStatuses: () => ({
-    statuses: fixture.statuses,
-    snapshots: fixture.snapshots,
-    connected: false,
-  }),
-}))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
@@ -54,8 +60,6 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
-  fixture.statuses = {}
-  fixture.snapshots = {}
 })
 
 it('refreshes only the affected fund on pushed close and reopen, without waiting for silence', async () => {
@@ -71,22 +75,16 @@ it('refreshes only the affected fund on pushed close and reopen, without waiting
         : status(900, 90),
     }),
   }))
-  const { rerender } = render(<Overview funds={funds} fundsLoaded />)
+  render(<Overview funds={funds} fundsLoaded />)
   await screen.findByText('Draining')
   await screen.findByText('Running')
-  const emitState = (pair, lifecycle) => fixture.handlers.get('regime:state')({
+  const emitState = (pair, lifecycle) => emit('regime:state', {
     exchange: 'coinbase', pair, isRunning: false, isDryRun: false, lifecycle,
   })
 
   lifecycle = 'closed'
   act(() => {
-    fixture.snapshots = {
-      'coinbase::BTC-USDC': {
-        status: { ...status(100, 7), lifecycle: { lifecycle: 'draining' } },
-        seq: nextRegimeStatusSeq(),
-      },
-    }
-    rerender(<Overview funds={funds} fundsLoaded />)
+    pushStatus({ ...status(100, 7), lifecycle: { lifecycle: 'draining' } })
     emitState(affected.pair, lifecycle)
   })
   await screen.findByRole('heading', { name: 'Closed Funds' })
@@ -119,15 +117,13 @@ it('loads statuses for added funds, removes departed funds, and ignores changes 
   await within(capital).findByText('$1,000.00')
 
   rerender(<Overview funds={[gemini, coinbase]} fundsLoaded />)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(2)
 
   rerender(<Overview funds={[gemini]} fundsLoaded />)
   await within(capital).findByText('$900.00')
   expect(screen.queryByRole('link', { name: /coinbase/i })).toBeNull()
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     '/api/coinbase/regime/status?pair=BTC-USDC',
-    '/api/coinbase/regime/status?pair=BTC-USDC',
-    '/api/gemini/regime/status?pair=ETH-USDC',
     '/api/gemini/regime/status?pair=ETH-USDC',
   ])
 })
@@ -137,7 +133,7 @@ describe('Overview realtime engine availability', () => {
     { name: 'coinbase', pair: 'BTC-USDC' },
     { name: 'coinbase', pair: 'ETH-USDC' },
   ]
-  const pushEngineDown = () => fixture.handlers.get('regime:state')({
+  const pushEngineDown = () => emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, engineDown: true,
   })
   const statusResponse = (value) => ({ ok: true, json: async () => ({ status: value }) })
@@ -169,7 +165,7 @@ describe('Overview realtime engine availability', () => {
     const initialStatus = new Promise(resolve => { resolveStatus = resolve })
     fetch.mockReturnValue(initialStatus)
     const selectedFunds = [funds[0]]
-    const { rerender } = render(<Overview funds={selectedFunds} fundsLoaded />)
+    render(<Overview funds={selectedFunds} fundsLoaded />)
 
     act(pushEngineDown)
     expect(screen.getByText('Unreachable')).toBeTruthy()
@@ -180,15 +176,14 @@ describe('Overview realtime engine availability', () => {
     expect(screen.getByText('Unreachable')).toBeTruthy()
     expect(screen.queryByText('Running')).toBeNull()
 
-    fixture.snapshots = { 'coinbase::BTC-USDC': { status: status(100, 7), seq: nextRegimeStatusSeq() } }
-    rerender(<Overview funds={selectedFunds} fundsLoaded />)
+    act(() => pushStatus(status(100, 7)))
     expect(screen.getByText('Running')).toBeTruthy()
     expect(screen.queryByText('Unreachable')).toBeNull()
   })
 
   it('skips a duplicate initial read and recovers a missed close and a failed probe on reconnect', async () => {
     vi.useFakeTimers()
-    const reconnect = () => fixture.handlers.get('connect')()
+    const reconnect = () => emit('connect')
     fetch.mockResolvedValueOnce(statusResponse({ ...status(100, 7), isRunning: false }))
       .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
     const view = render(<Overview funds={funds} fundsLoaded />)
@@ -206,7 +201,7 @@ describe('Overview realtime engine availability', () => {
     expect(screen.queryByText('Status unavailable')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(4)
     view.unmount()
-    expect(fixture.handlers.has('connect')).toBe(false)
+    expect(handlers.has('connect')).toBe(false)
   })
 
   it('rechecks a missed reopen once per visibility burst and cancels pending refreshes on unmount', async () => {
@@ -341,23 +336,17 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
       return { ok: true, json: async () => ({}) }
     })
 
-    const { rerender } = render(<Overview />)
+    render(<Overview />)
     await waitFor(() => expect(resolveCoinbaseHttp).toBeTypeOf('function'))
 
     // Deliver a newer stopped socket event before the delayed HTTP read resolves
-    fixture.snapshots = {
-      'coinbase::BTC-USDC': {
-        status: {
+    act(() => pushStatus({
           isRunning: false,
           health: { mode: 'STOPPED' },
           position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
           market: { lastPrice: 10 },
           apy: { deployedInPosition: 100, estimatedApy: 0, availableCapital: 5 },
-        },
-        seq: nextRegimeStatusSeq(),
-      },
-    }
-    rerender(<Overview />)
+        }))
 
     // Now resolve the older running HTTP response
     resolveCoinbaseHttp()
@@ -367,42 +356,21 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     expect(screen.queryByText('Running')).toBeNull()
   })
 
-  it('allows a newer HTTP response to replace an older socket status (reverse ordering)', async () => {
-    fixture.snapshots = {
-      'coinbase::BTC-USDC': {
-        status: {
-          isRunning: true,
-          position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
-          market: { lastPrice: 10 },
-          apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
-          health: { mode: 'ACTIVE' },
-        },
-        seq: nextRegimeStatusSeq(),
-      },
-    }
+  it('allows a newer HTTP status to replace an earlier socket snapshot', async () => {
+    const funds = [exchangeList[0]]
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ status: status(100, 7) }) })
+    render(<Overview funds={funds} fundsLoaded />)
+    await screen.findByText('Running')
+    act(() => pushStatus(status(101, 7)))
+    expect(screen.getByText('$101.00 cost')).toBeTruthy()
 
-    fetch.mockImplementation(async (url) => {
-      if (url === '/api/exchanges') return { ok: true, json: async () => ({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC' }] }) }
-      if (url.includes('/coinbase/')) {
-        return {
-          ok: true,
-          json: async () => ({
-            status: {
-              isRunning: false,
-              health: { mode: 'STOPPED' },
-              position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
-              market: { lastPrice: 10 },
-              apy: { deployedInPosition: 100, estimatedApy: 0, availableCapital: 5 },
-            },
-          }),
-        }
-      }
-      return { ok: true, json: async () => ({}) }
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ status: { ...status(102, 7), isRunning: false } }) })
+    await act(async () => {
+      emit('connect')
+      emit('connect')
     })
-
-    render(<Overview />)
     expect(await screen.findByText('Stopped')).toBeTruthy()
-    expect(screen.queryByText('Running')).toBeNull()
+    expect(screen.getByText('$102.00 cost')).toBeTruthy()
   })
 
   it('replaces running-only fields when transitioning to stopped', async () => {
@@ -427,23 +395,17 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
       return { ok: true, json: async () => ({}) }
     })
 
-    const { rerender } = render(<Overview />)
+    render(<Overview />)
     expect(await screen.findByText('Running')).toBeTruthy()
 
     // Socket delivers a stopped snapshot without running fields
-    fixture.snapshots = {
-      'coinbase::BTC-USDC': {
-        status: {
+    act(() => pushStatus({
           isRunning: false,
           health: { mode: 'STOPPED' },
           position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
           market: { lastPrice: 10 },
           apy: { deployedInPosition: 100, estimatedApy: 0, availableCapital: 5 },
-        },
-        seq: nextRegimeStatusSeq(),
-      },
-    }
-    rerender(<Overview />)
+        }))
 
     expect(await screen.findByText('Stopped')).toBeTruthy()
     expect(screen.queryByText('Running')).toBeNull()
@@ -650,14 +612,13 @@ describe('Overview status freshness and silent engine expiration', () => {
       return { ok: true, json: async () => ({}) }
     })
 
-    const { rerender } = render(<Overview />)
+    render(<Overview />)
     await screen.findByText('$1,000.00')
     expect(screen.getAllByText('Running').length).toBe(2)
 
     // At 15s, coinbase emits a fresh status via socket
     await act(async () => { vi.advanceTimersByTime(15000) })
-    fixture.statuses = { 'coinbase::BTC-USDC': status(105, 8) }
-    rerender(<Overview />)
+    act(() => pushStatus(status(105, 8)))
 
     // At 30s, gemini has had 30s of silence, while coinbase only had 15s
     geminiProbeCalled = true
@@ -682,22 +643,18 @@ describe('Overview status freshness and silent engine expiration', () => {
       }
       return { ok: true, json: async () => ({}) }
     })
-    const { rerender } = render(<Overview />)
+    render(<Overview />)
     await screen.findByText('$1,000.00')
-    const silent = { status: status(900, 90), seq: nextRegimeStatusSeq() }
-    fixture.snapshots = {
-      'coinbase::BTC-USDC': { status: status(100, 7), seq: nextRegimeStatusSeq() },
-      'gemini::ETH-USDC': silent,
-    }
-    rerender(<Overview />)
+    act(() => {
+      pushStatus(status(100, 7))
+      pushStatus(status(900, 90), 'gemini', 'ETH-USDC')
+    })
     await act(async () => { vi.advanceTimersByTime(15000) })
-    fixture.snapshots = { ...fixture.snapshots, 'coinbase::BTC-USDC': { status: status(105, 8), seq: nextRegimeStatusSeq() } }
-    rerender(<Overview />)
+    act(() => pushStatus(status(105, 8)))
     await act(async () => { vi.advanceTimersByTime(15000) })
     expect(await screen.findByText('Status stale')).toBeTruthy()
     expect(geminiReads).toBe(2)
-    fixture.snapshots = { ...fixture.snapshots, 'coinbase::BTC-USDC': { status: status(106, 8), seq: nextRegimeStatusSeq() } }
-    rerender(<Overview />)
+    act(() => pushStatus(status(106, 8)))
     expect(screen.getByText('Status stale')).toBeTruthy()
     expect(screen.getByText('1 fund unavailable; excluded from totals.')).toBeTruthy()
   })

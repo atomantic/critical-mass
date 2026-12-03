@@ -1,6 +1,5 @@
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useRegimeEvents } from '../hooks/useTradeEvents'
 import { useChartDataBuffer } from '../hooks/useChartDataBuffer'
 import RegimePriceChart from './charts/RegimePriceChart'
 import VolatilityChart from './charts/VolatilityChart'
@@ -11,16 +10,14 @@ import { pairQuery as buildPairQuery } from '../utils/api'
 import { deriveFillMarker } from '../utils/regimeFillMarker.mjs'
 import { deriveRegimeCumulativePnl } from '../utils/regimeFillGroups.mjs'
 import { apiGet } from '../utils/apiClient'
-import { readRegimeStatus } from '../utils/readRegimeStatus'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
-import { EMPTY_SNAPSHOT, nextRegimeStatusSeq } from '../utils/regimeStatusSnapshot.mjs'
-import { useFundStatusFreshness } from '../hooks/useFundStatusFreshness'
+import { useFundStatus } from '../hooks/useFundStatus'
+import StoppedBanner from './regime/StoppedBanner'
 
 const EMPTY_ORDERS = []
 
-function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, readInitialStatus = readRegimeStatus }) {
+function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
   const pairQuery = buildPairQuery(pair)
-  const [localSnapshot, setLocalSnapshot] = useState(EMPTY_SNAPSHOT)
   const [config, setConfig] = useState(null)
   const [fillAggregates, setFillAggregates] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -32,50 +29,15 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
   const readState = useRef(null)
   const fetchFillsRef = useRef(null)
 
-  const { status: socketStatus, statusSeq: socketSeqProp } = useRegimeEvents(exchange, pair)
-  const prevSocketStatusRef = useRef(socketStatus)
-  const syntheticSocketSeqRef = useRef(0)
-
-  // Use the event's sequence number from useRegimeEvents, or synthesize a monotonic
-  // sequence when status updates (e.g. tests mocking useRegimeEvents without statusSeq).
-  const socketSeq = useMemo(() => {
-    if (socketSeqProp != null) return socketSeqProp
-    if (!socketStatus) return 0
-    if (socketStatus !== prevSocketStatusRef.current) {
-      prevSocketStatusRef.current = socketStatus
-      syntheticSocketSeqRef.current = nextRegimeStatusSeq()
-    }
-    return syntheticSocketSeqRef.current || (syntheticSocketSeqRef.current = nextRegimeStatusSeq())
-  }, [socketSeqProp, socketStatus])
-
+  const {
+    status, socketStatus, loading: statusLoading, stale: statusStale,
+    error: statusError, unreachable, reload,
+  } = useFundStatus(exchange, pair)
   const socketStatusRef = useRef(socketStatus)
   socketStatusRef.current = socketStatus
 
-  const {
-    status: freshnessStatus,
-    isStale: freshnessStale,
-    probeFailed,
-    probeError,
-    retry: retryProbe,
-    acceptSnapshot,
-  } = useFundStatusFreshness({
-    exchange,
-    pair,
-    socketStatus,
-    socketSeq,
-  })
-
-  // The newest snapshot wins whichever source it came from (#1817),
-  // and freshness monitoring expires silent engines and active probes (#1816).
-  const latest = socketStatus && (!localSnapshot.status || socketSeq > localSnapshot.seq)
-    ? { status: socketStatus, seq: socketSeq }
-    : localSnapshot
-  const status = freshnessStatus || latest.status
-  const statusRef = useRef(status)
-  statusRef.current = status
-
   // Chart data buffering (for real-time updates) with cache support
-  const { priceHistory: realtimePrices, atrHistory: realtimeAtr, regimeHistory, initializeFromCache } = useChartDataBuffer(status)
+  const { priceHistory: realtimePrices, atrHistory: realtimeAtr, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable ? null : status)
 
   // Combine historical (1m candle) data with the live buffer. Once the live
   // buffer has any data it covers the same recent window as the candle
@@ -104,8 +66,6 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
   const fetchData = useCallback(async () => {
     const session = readState.current
     if (!session?.active || session.inFlight) return
-    const getStatus = session.attempted ? readRegimeStatus : readInitialStatus
-    session.attempted = true
     const priorMarker = session.hasSnapshot ? session.loadedMarker : null
     const startSocketMarker = deriveFillMarker(socketStatusRef.current)
     session.inFlight = true
@@ -114,31 +74,26 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
     let readSucceeded = false
     try {
       const candlesQuery = pair ? `?granularity=ONE_MINUTE&limit=60&pair=${encodeURIComponent(pair)}` : '?granularity=ONE_MINUTE&limit=60'
-      const read = async (url, name, get = apiGet) => {
-        const result = await get(url, { signal: controller.signal })
+      const read = async (url, name) => {
+        const result = await apiGet(url, { signal: controller.signal })
         if (!result.ok) throw new Error(result.status ? `${name} fetch failed: HTTP ${result.status}` : result.error)
         return result
       }
       const results = await Promise.allSettled([
-        read(`/api/${exchange}/regime/status${pairQuery}`, 'Status', getStatus),
         read(`/api/${exchange}/regime/config${pairQuery}`, 'Config'),
         read(`/api/${exchange}/regime/fills/cycles${pairQuery}`, 'Fills'),
         read(`/api/${exchange}/candles${candlesQuery}`, 'Candles'),
         read(`/api/${exchange}/regime/chart-data${pairQuery}`, 'Chart data'),
       ])
       if (!session.active) return
-      const requiredFailure = results.slice(0, 3).find(result => result.status === 'rejected')
+      const requiredFailure = results.slice(0, 2).find(result => result.status === 'rejected')
       if (requiredFailure) throw requiredFailure.reason
-      const { data: statusData, seq: readSeq } = results[0].value
-      const [configData, fillsData] = results.slice(1, 3).map(result => result.value.data)
-      const candlesResult = results[3]
-      const cacheResult = results[4]
-      const statusMarker = deriveFillMarker(statusData.status)
+      const [configData, fillsData] = results.slice(0, 2).map(result => result.value.data)
+      const candlesResult = results[2]
+      const cacheResult = results[3]
       const currentSocketMarker = deriveFillMarker(socketStatusRef.current)
 
       session.hasSnapshot = true
-      setLocalSnapshot({ status: statusData.status, seq: readSeq })
-      acceptSnapshot(statusData.status, readSeq, { isSocket: false })
       setConfig(configData.config)
       setFillAggregates(fillsData)
       setError(null)
@@ -156,7 +111,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
         // Retain the prior loaded marker so settling issues a trailing fills read.
         session.loadedMarker = priorMarker || ''
       } else {
-        session.loadedMarker = statusMarker
+        session.loadedMarker = startSocketMarker
       }
 
       const unavailable = candlesResult.status === 'rejected' || cacheResult.status === 'rejected'
@@ -179,13 +134,13 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
         fetchFillsRef.current?.()
       }
     }
-  }, [exchange, pair, initializeFromCache, readInitialStatus]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [exchange, pair, pairQuery, initializeFromCache])
 
   const fetchFills = useCallback(async () => {
     const session = readState.current
     if (!session?.active || session.inFlight) return
     // Capture the marker at request start so a completed older request cannot acknowledge a later marker.
-    const requestMarker = session.requestedMarker || deriveFillMarker(statusRef.current)
+    const requestMarker = session.requestedMarker || deriveFillMarker(socketStatusRef.current)
     session.inFlight = true
     const controller = new AbortController()
     session.fillsController = controller
@@ -229,7 +184,6 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
       fillsController: null,
     }
     readState.current = session
-    setLocalSnapshot(EMPTY_SNAPSHOT)
     setConfig(null)
     setFillAggregates(null)
     setHistoricalPrices([])
@@ -247,7 +201,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
   }, [fetchData])
 
   // Refresh fills aggregates when a fill lands in live status (#1390, #1818).
-  const fillMarker = deriveFillMarker(status)
+  const fillMarker = deriveFillMarker(socketStatus)
   useEffect(() => {
     const session = readState.current
     if (!session?.active) return
@@ -264,7 +218,10 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
       if (!session?.active) return
       session.requestedMarker = fillMarker
       if (session.inFlight) return
-      if (session.loadedMarker === fillMarker) return
+      if (session.loadedMarker === fillMarker) {
+        session.requestedMarker = null
+        return
+      }
       fetchFillsRef.current?.()
     }, fillDebounceMs)
     return () => clearTimeout(t)
@@ -286,30 +243,47 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500, read
       : (fillAggregates?.pnlPoints || []).map(point => ({ date: new Date(point.timestamp), pnl: point.pnl, cumulative: point.cumulative }))
   }, [fillAggregates, isDryRun, dryRunFilled])
 
-  if (error) {
-    return <div role="alert" className="flex flex-col items-center justify-center h-64 gap-4"><div className="text-red-400">Error: {error}</div><Button onClick={fetchData} variant="primary" size="md">Retry</Button></div>
+  const refresh = () => {
+    reload()
+    fetchData()
   }
-
-  if (loading) {
+  const statusBanner = <StoppedBanner status={status} unreachable={unreachable} />
+  if (error || (statusError && !status)) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading regime charts...</div>
+      <div className="space-y-6">
+        {statusBanner}
+        <div role="alert" className="flex flex-col items-center justify-center h-64 gap-4">
+          <div className="text-red-400">Error: {error || statusError}</div>
+          <Button onClick={error ? refresh : () => reload()} variant="primary" size="md">Retry</Button>
+        </div>
       </div>
     )
   }
 
-  const effectiveStale = stale || freshnessStale
+  if (loading || statusLoading) {
+    return (
+      <>
+        {statusBanner}
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading regime charts...</div>
+        </div>
+      </>
+    )
+  }
+
+  const effectiveStale = stale || statusStale
 
   return (
     <div className="space-y-6">
-      {probeFailed && (
+      {statusBanner}
+      {statusError && (
         <div role="alert" className="bg-red-900/40 border border-red-700 rounded-lg p-3 flex items-center justify-between text-red-200 text-sm">
-          <span>Status probe failed: {probeError || 'engine status unavailable'}. Showing last known state (stale).</span>
-          <Button onClick={retryProbe} variant="primary" size="compact">Retry</Button>
+          <span>Status probe failed. Data is stale. {statusError}.</span>
+          <Button onClick={() => reload()} variant="primary" size="compact">Retry</Button>
         </div>
       )}
-      {effectiveStale && !probeFailed && <div role="status" className="bg-yellow-900/30 border border-yellow-600 rounded-lg p-3 flex items-center justify-between"><span className="text-yellow-400">Data is stale. Waiting for a successful refresh...</span><Button onClick={fetchData} variant="warning" size="sm">Refresh Now</Button></div>}
-      {!effectiveStale && !probeFailed && <div className="flex justify-end"><Button onClick={fetchData} variant="secondary" size="sm">Refresh</Button></div>}
+      {effectiveStale && !statusError && <div role="status" className="bg-yellow-900/30 border border-yellow-600 rounded-lg p-3 flex items-center justify-between"><span className="text-yellow-400">Data is stale. Waiting for a successful refresh...</span><Button onClick={refresh} variant="warning" size="sm">Refresh Now</Button></div>}
+      {!effectiveStale && !statusError && <div className="flex justify-end"><Button onClick={refresh} variant="secondary" size="sm">Refresh</Button></div>}
       {historyUnavailable && <p className="text-sm text-yellow-400">Price history unavailable.</p>}
       <p className="text-gray-400">
         <span>Current Price:</span> <span className="ml-2 text-xl font-semibold text-white">{formatPrice(market.lastPrice || 0)}</span>

@@ -79,7 +79,10 @@ export function useTradeEvents(exchange = null) {
   }
 }
 
-export function useRegimeEvents(exchange = null, pair = null) {
+// A realtime emit is dispatched to every active listener with the same payload.
+const regimeEventSequences = new WeakMap()
+
+export function useRegimeEvents(exchange = null, pair = null, { enabled = true, raw = false } = {}) {
   // { status, seq }: seq orders this snapshot against HTTP reads (#1388).
   const [snapshot, setSnapshot] = useState(EMPTY_SNAPSHOT)
   // A hook can remain mounted while its caller selects a different fund.
@@ -97,6 +100,7 @@ export function useRegimeEvents(exchange = null, pair = null) {
   const [connected, setConnected] = useState(false)
 
   useEffect(() => {
+    if (!enabled) return
     const socket = getRealtimeClient()
 
     const handleConnect = () => setConnected(true)
@@ -114,10 +118,16 @@ export function useRegimeEvents(exchange = null, pair = null) {
 
     const handleStatusUpdate = (data) => {
       if (!matchesFund(data) || !data.status) return
+      let seq = regimeEventSequences.get(data)
+      if (seq == null) {
+        seq = stampRegimeStatus(data.status).seq
+        regimeEventSequences.set(data, seq)
+      }
       // A stopped payload or a running-state change replaces the snapshot;
       // only running -> running emits merge (#1388).
       setSnapshot(prev => committedSelection.current !== currentSelection ? prev : ({
-        ...stampRegimeStatus(mergeRegimeStatus(prev.selection === currentSelection ? prev.status : null, data.status)),
+        status: raw ? data.status : mergeRegimeStatus(prev.selection === currentSelection ? prev.status : null, data.status),
+        seq,
         selection: currentSelection,
       }))
     }
@@ -136,7 +146,7 @@ export function useRegimeEvents(exchange = null, pair = null) {
       socket.off('regime:status', handleStatusUpdate)
       socket.unsubscribe(room)
     }
-  }, [exchange, pair, currentSelection])
+  }, [exchange, pair, currentSelection, enabled, raw])
 
   // Action responses carry a full snapshot: replace, stamped as newest.
   const setStatus = useCallback(status => setSnapshot(prev => committedSelection.current !== currentSelection

@@ -8,18 +8,19 @@ import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { apiGet } from '../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
+import { useFundStatus } from '../hooks/useFundStatus'
+import StoppedBanner from './regime/StoppedBanner'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
 
-function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) {
+function TransactionsRegime({ exchange = 'coinbase', pair }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [openOrders, setOpenOrders] = useState([])
   const [ordersError, setOrdersError] = useState(null)
   const [fillsError, setFillsError] = useState(null)
-  const [status, setStatus] = useState(null)
-  const [statusError, setStatusError] = useState(false)
+  const { status, unreachable, reload } = useFundStatus(exchange, pair)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
@@ -29,7 +30,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) 
   const [sortDir, setSortDir] = useState('desc')
   const [productId, setProductId] = useState(null)
   const [page, setPage] = useState(0)
-  const reader = useMemo(() => createTransactionsReader(undefined, readInitialStatus), [readInitialStatus])
+  const reader = useMemo(createTransactionsReader, [])
   const revision = useRef(null)
   const fund = `${exchange}:${pair || ''}`
   const selection = useMemo(() => ({ fund }), [fund])
@@ -53,8 +54,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) 
   useEffect(() => {
     const controller = new AbortController()
     setProductId(null)
-    setStatus(null)
-    setStatusError(false)
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
     setOpenOrders([])
     setOrdersError(null)
@@ -79,23 +78,18 @@ function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) 
     const { owned, data } = await reader.read({ exchange, pairQuery, query })
     if (!owned || activeFund.current !== fund) return
     if (data) {
-      const { fillsOk, fillsStatus, fillsData, statusData, ordersOk, ordersStatus, ordersData } = data
+      const { fillsOk, fillsStatus, fillsData, ordersOk, ordersStatus, ordersData } = data
       if (fillsOk && fillsData?.pageInfo && fillsData?.summary && Array.isArray(fillsData.fills)) {
         revision.current = fillsData.revision
         setSnapshot(fillsData)
         setPage(fillsData.pageInfo.page)
         setFillsError(null)
       } else setFillsError(fillsData?.error || `Transactions unavailable (HTTP ${fillsStatus})`)
-      if (statusData?.status) {
-        setStatus(statusData.status)
-        setStatusError(false)
-      } else setStatusError(true)
       if (ordersOk) {
         setOpenOrders(ordersData?.orders || [])
         setOrdersError(null)
       } else setOrdersError(ordersData?.error || `Open orders unavailable (HTTP ${ordersStatus})`)
     } else {
-      setStatusError(true)
       setFillsError('Transactions unavailable: request failed')
       setOrdersError('Open orders unavailable: request failed')
     }
@@ -128,11 +122,15 @@ function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) 
     else { setSortField(field); setSortDir('desc') }
   }
 
+  const statusBanner = <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading regime transactions...</div>
-      </div>
+      <>
+        {statusBanner}
+        <div className="flex items-center justify-center h-64">
+          <div className="text-gray-400">Loading regime transactions...</div>
+        </div>
+      </>
     )
   }
 
@@ -141,13 +139,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, readInitialStatus }) 
       {fillsError && <div role="alert" className="text-sm text-yellow-400">
         {fillsError} <Button type="button" onClick={() => fetchData()} variant="secondary" size="xs">Retry</Button>
       </div>}
-      {/* Header with status */}
-      {statusError && !status && (
-        <div role="alert" className="text-sm text-yellow-400">
-          Engine status unavailable — dry-run mode unknown{' '}
-          <Button type="button" onClick={() => fetchData()} variant="secondary" size="xs">Retry status</Button>
-        </div>
-      )}
+      {statusBanner}
       {isDryRun && (
         <div className="bg-purple-900/30 border border-purple-700/50 rounded-lg p-3 text-sm text-purple-400">
           Viewing dry-run simulated transactions
