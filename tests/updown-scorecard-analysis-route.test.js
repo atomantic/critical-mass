@@ -178,3 +178,54 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     assert.equal(result.summary.outcomes, 0)
   })
 })
+
+describe('scorecard journal reader prediction cache', () => {
+  const { ALL_SIGNAL_TFS } = require('../src/updown/signal-engine')
+  const { INDICATORS } = require('../shared/indicator-config.mjs')
+  const predictionWithTimeframes = (id) => ({
+    type: 'prediction', id, priceSource: 'coinbase', compositeDirection: 'up',
+    contract: { range: '4-5', ignored: 'large' },
+    timeframes: Object.fromEntries(ALL_SIGNAL_TFS.map((tf, i) => [tf, {
+      scores: Object.fromEntries(INDICATORS.map((ind, j) => [ind, ((i + j) % 3) - 1])),
+    }])),
+  })
+  const currentOutcome = (predictionId, overrides = {}) => outcome(predictionId, {
+    predictionId,
+    indicatorTfResults: Object.fromEntries(INDICATORS.map((ind) => [ind, Object.fromEntries(ALL_SIGNAL_TFS.map((tf) => [tf, { correct: true }]))])),
+    ...overrides,
+  })
+  const legacyOutcome = (predictionId, overrides = {}) => outcome(predictionId, { predictionId, priceChangeBps: 100, ...overrides })
+
+  const setupJournal = (t, rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-cache-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    fs.writeFileSync(path.join(journalDir, DATE + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+    return journalDir
+  }
+
+  it('drops prediction timeframes from a current-format day and still builds an identical analysis', async (t) => {
+    const rows = [predictionWithTimeframes('a'), predictionWithTimeframes('b'), currentOutcome('a'), currentOutcome('b', { compositeCorrect: false })]
+    const journalDir = setupJournal(t, rows)
+    const read = createScorecardJournalReader(journalDir)
+    const result = await read(new Date(DATE), new Date(DATE), 'coinbase')
+    const cached = read.cachedDayRecords().get(DATE + '.jsonl').records
+    const predictions = cached.filter(r => r.type === 'prediction')
+    assert.equal(predictions.length, 2)
+    for (const prediction of predictions) assert.equal('timeframes' in prediction, false)
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(rows), priceSource: 'coinbase' })))
+  })
+
+  it('keeps prediction timeframes for a legacy day and still scores outcomes from them', async (t) => {
+    const rows = [predictionWithTimeframes('a'), predictionWithTimeframes('b'), legacyOutcome('a'), currentOutcome('b')]
+    const journalDir = setupJournal(t, rows)
+    const read = createScorecardJournalReader(journalDir)
+    const result = await read(new Date(DATE), new Date(DATE), 'coinbase')
+    const cached = read.cachedDayRecords().get(DATE + '.jsonl').records
+    for (const prediction of cached.filter(r => r.type === 'prediction')) assert.ok(prediction.timeframes, 'legacy day keeps timeframes')
+    const scored = INDICATORS.reduce((n, ind) => n + ALL_SIGNAL_TFS.reduce((m, tf) => m + result.heatmap[ind][tf].total, 0), 0)
+    assert.ok(scored > 0, 'the legacy outcome contributes heatmap cells from the prediction scores')
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(rows), priceSource: 'coinbase' })))
+  })
+})
