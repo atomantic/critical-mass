@@ -28,14 +28,12 @@
  * it never applies an archive.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
 const {
-  EVIDENCE_NAME,
+  evidenceEnabled,
   listWriterRegistrations,
   reserveForOfflineMaintenance,
   readOfflineReservation,
-  releaseAbandonedReservation,
+  releaseReservation,
   clearStaleWriterRegistrations,
 } = require('./data-writer-fence');
 
@@ -83,7 +81,7 @@ const runOfflineRestore = async ({ filename, options = {}, dataDir, stack, stage
   if (reserved) {
     return refuse('reservation-present', `The data directory is still reserved by an earlier offline restore (${reserved.id ?? 'unreadable owner'}). No files were changed. ${RECOVER_HINT(reserved.id ?? '<reservation-id>')}`);
   }
-  if (!fs.existsSync(path.join(dataDir, EVIDENCE_NAME))) {
+  if (!evidenceEnabled(dataDir)) {
     return refuse('writer-registration-disabled', 'Writer registration is not enabled for this data directory, so a running writer could go unseen. Run `npm start` once (it restarts the stack and enables registration), then retry. No files were changed.');
   }
 
@@ -180,7 +178,7 @@ const recoverOfflineRestore = ({ dataDir, reservationId, stack, recoverIncomplet
   if (result.blocked) {
     return refuse('restore-recovery-blocked', `The interrupted restore could not be settled: ${result.error}. The data directory stays reserved.`);
   }
-  releaseAbandonedReservation(dataDir, reservationId);
+  releaseReservation(dataDir, reservationId);
   return { ok: true, message: `${result.pending ? 'The interrupted restore was settled from its journal. ' : ''}The reservation was released. Start the stack with \`npm start\`.` };
 };
 
@@ -194,8 +192,7 @@ const recoverOfflineRestore = ({ dataDir, reservationId, stack, recoverIncomplet
 const clearStaleWriters = ({ dataDir, stack }) => {
   const running = failure(() => stack.assertStopped(stack.names));
   if (running) return refuse('stop-unconfirmed', `${running.message} Stop the stack with \`npm run pm2:stop\` first.`);
-  const writers = listWriterRegistrations(dataDir);
-  clearStaleWriterRegistrations(dataDir, writers);
+  const writers = clearStaleWriterRegistrations(dataDir);
   return { ok: true, cleared: writers, message: writers.length ? `Cleared ${writers.length} stale registration(s): ${writers.join(', ')}.` : 'No writer registrations were present.' };
 };
 

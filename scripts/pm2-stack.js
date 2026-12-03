@@ -84,7 +84,7 @@ function createStack(run) {
 
   const anyRunning = () => processes().some(app => PRODUCTION_NAMES.includes(app.name) && isRunning(app));
 
-  return { pm2, stopGroup, stopAll, assertStopped, confirmOnline, anyRunning };
+  return { pm2, stopAll, assertStopped, confirmOnline, anyRunning };
 }
 
 /** @param {number} port */

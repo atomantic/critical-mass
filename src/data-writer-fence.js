@@ -132,7 +132,7 @@ function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance'
   let released = false;
   const release = () => {
     if (released) return;
-    retireReservation(root, id);
+    releaseReservation(root, id);
     released = true;
   };
   try {
@@ -162,8 +162,16 @@ function readOfflineReservation(dataDir) {
   }
 }
 
-/** Remove a reservation only when it still carries the expected owner. */
-function retireReservation(root, id) {
+/**
+ * Remove a reservation only while it still carries the expected owner id. Also
+ * the explicit operator recovery for a killed owner: the caller must have
+ * proven the stack stopped and the journal coherent, and a stale id cannot
+ * retire a later reservation. A PID is never consulted.
+ * @param {string} dataDir
+ * @param {string} id
+ */
+function releaseReservation(dataDir, id) {
+  const root = fs.realpathSync(dataDir);
   const marker = path.join(root, OFFLINE_NAME);
   const owner = readOfflineReservation(root);
   if (!owner || owner.id !== id) throw new Error('The offline reservation is not owned by this operation.');
@@ -172,34 +180,20 @@ function retireReservation(root, id) {
 }
 
 /**
- * Explicit operator recovery for a reservation whose owner was killed. The
- * caller must have proven the stack is stopped and the journal coherent; the
- * id must match, so a stale command cannot retire a later reservation. A PID
- * is never consulted.
+ * Remove every registration once the operator has confirmed their processes
+ * are gone (see src/offline-restore.js). Returns the removed names.
  * @param {string} dataDir
- * @param {string} id
+ * @returns {string[]}
  */
-function releaseAbandonedReservation(dataDir, id) {
-  retireReservation(fs.realpathSync(dataDir), id);
-}
-
-/**
- * Remove the named registrations after the operator has confirmed that their
- * processes are gone. Names must still be listed and are never inferred.
- * @param {string} dataDir
- * @param {string[]} names
- */
-function clearStaleWriterRegistrations(dataDir, names) {
+function clearStaleWriterRegistrations(dataDir) {
   const root = fs.realpathSync(dataDir);
-  const present = new Set(listWriterRegistrations(root));
-  for (const name of names) {
-    if (!present.has(name)) throw new Error(`${name} is not a data writer registration.`);
-    fs.rmdirSync(path.join(root, name));
-  }
+  const names = listWriterRegistrations(root);
+  for (const name of names) fs.rmdirSync(path.join(root, name));
+  return names;
 }
 
 module.exports = {
   PREFIX, WRITER_PREFIX, OFFLINE_NAME, EVIDENCE_NAME,
-  registerConfiguredDataWriter, holdDataWriterUntilExit, enableWriterEvidence, listWriterRegistrations,
-  reserveForOfflineMaintenance, readOfflineReservation, releaseAbandonedReservation, clearStaleWriterRegistrations,
+  evidenceEnabled, registerConfiguredDataWriter, holdDataWriterUntilExit, enableWriterEvidence, listWriterRegistrations,
+  reserveForOfflineMaintenance, readOfflineReservation, releaseReservation, clearStaleWriterRegistrations,
 };

@@ -48,6 +48,7 @@ const {
   fundsWithPendingDcaImport,
   pendingDcaImportRefusal,
   planAbsentFundState,
+  isSafeFundStateSegment,
   restoredArchiveFunds,
   stageMergedPlacementIntents,
 } = require('./fund-state-snapshots');
@@ -461,7 +462,7 @@ const finishRestore = ({ applied, filename, logger, override, legacy, droppedFie
  * @param {Array<{exchange: string, pair: string}>} funds
  */
 const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => {
-  if (![exchange, pair].every((segment) => typeof segment === 'string' && /^[A-Za-z0-9._-]+$/.test(segment) && !/^\.\.?$/.test(segment))) {
+  if (!isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
     throw new Error('Unsafe fund identity in restore plan');
   }
   const dest = path.join(exchange, pair, RUNNING_FLAG);

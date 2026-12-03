@@ -646,6 +646,7 @@ const restoreFundStateBackup = (snapshotId, exchange, pair, { logger = SILENT_LO
 };
 
 module.exports = {
+  isSafeFundStateSegment,
   planAbsentFundState,
   restoredArchiveFunds,
   fundsWithPendingDcaImport,
