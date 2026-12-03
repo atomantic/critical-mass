@@ -1,5 +1,5 @@
 import LoadingState from './components/ui/LoadingState'
-import { Component, useState, useEffect, useLayoutEffect, useRef, Suspense } from 'react'
+import { Component, useState, useEffect, useLayoutEffect, useCallback, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
@@ -19,7 +19,7 @@ import {
 import AlertBanner from './components/sentinel/AlertBanner'
 import { ToastProvider } from './components/ui/Toast'
 import { useToast } from './components/useToast'
-import { tradeEventToToast } from './utils/tradeEventToToast.mjs'
+import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 import { getBaseCurrency, getQuoteCurrency } from './utils/productId.mjs'
@@ -86,17 +86,12 @@ function RouteLoadingFallback({ hasPageHeader = false }) {
 // Component that listens to trade events and shows toasts
 function TradeEventListener() {
   const { addToast } = useToast()
-  const { latestEvent } = useTradeEvents()
-
-  useEffect(() => {
-    if (latestEvent) {
-      // Only show toasts for significant events (skip info-level like price checks)
-      const significantTypes = ['buy_filled', 'sell_placed', 'order_filled', 'complete', 'error', 'skipped']
-      if (significantTypes.includes(latestEvent.type)) {
-        addToast(tradeEventToToast(latestEvent))
-      }
-    }
-  }, [latestEvent, addToast])
+  // Toast each event as it arrives; state-based delivery would collapse bursts.
+  // Skips info-level events (price checks, balance checks) by design.
+  const onEvent = useCallback((event) => {
+    if (TOAST_TRADE_EVENT_TYPES.has(event.type)) addToast(tradeEventToToast(event))
+  }, [addToast])
+  useTradeEvents(null, { onEvent })
 
   return null
 }

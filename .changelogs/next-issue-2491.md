@@ -1,0 +1,2 @@
+- Regime take-profit fills now show a "Take-Profit Filled" toast, and fund close and drain events show an info toast. Trade events arriving together each get their own toast.
+- Recalculate → Apply now refreshes the Filled Orders table immediately, so re-tagged cycle groupings appear without a reload.

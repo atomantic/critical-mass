@@ -14,7 +14,7 @@ import { pnlColorClass } from '../../utils/pnlFormat.mjs'
  * own recalculate draft/in-flight state; the parent supplies fetched
  * status/config data and the shared refetch/toast callbacks.
  */
-function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, addToast }) {
+function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, fetchFills, addToast }) {
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
 
@@ -44,7 +44,8 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       const data = result.data ?? {}
       if (result.ok && data.success) {
         setRecalcPreview(null)
-        await fetchStatus?.()
+        // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
+        await Promise.all([fetchStatus?.(), fetchFills?.()])
       } else {
         addToast?.({ type: 'error', title: 'Recalculate failed', message: result.error || describeActionFailure(result.status, data) })
       }

@@ -1,0 +1,51 @@
+import React, { useCallback } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render } from '@testing-library/react'
+import { useTradeEvents } from '../src/hooks/useTradeEvents'
+import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES } from '../src/utils/tradeEventToToast.mjs'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+
+// Mirrors TradeEventListener in App.jsx: every toast-worthy event reaches addToast.
+function Listener({ addToast }) {
+  const onEvent = useCallback((event) => {
+    if (TOAST_TRADE_EVENT_TYPES.has(event.type)) addToast(tradeEventToToast(event))
+  }, [addToast])
+  useTradeEvents(null, { onEvent })
+  return null
+}
+
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+afterEach(() => cleanup())
+
+describe('trade event toasts', () => {
+  it('maps regime take-profit fills to a success toast carrying the event message', () => {
+    expect(tradeEventToToast({ type: 'body_tp_filled', exchange: 'coinbase', message: '0.001 BTC @ $60000, PnL=$4.20' }))
+      .toEqual({ type: 'success', title: 'Take-Profit Filled', message: '0.001 BTC @ $60000, PnL=$4.20' })
+  })
+
+  it('toasts regime entries, take-profits and fund lifecycle, but not informational checks', () => {
+    for (const type of ['buy_filled', 'body_tp_filled', 'tp_filled', 'fund_closed', 'fund_draining', 'error']) {
+      expect(TOAST_TRADE_EVENT_TYPES.has(type)).toBe(true)
+    }
+    expect(TOAST_TRADE_EVENT_TYPES.has('price_check')).toBe(false)
+  })
+
+  it('produces one toast for a take-profit event', () => {
+    const addToast = vi.fn()
+    render(<Listener addToast={addToast} />)
+    act(() => { socket.emit('trade:event', { type: 'body_tp_filled', exchange: 'coinbase', pair: 'BTC-USDC', message: 'TP message' }) })
+    expect(addToast).toHaveBeenCalledTimes(1)
+    expect(addToast).toHaveBeenCalledWith({ type: 'success', title: 'Take-Profit Filled', message: 'TP message' })
+  })
+
+  it('keeps every event that arrives in the same tick', () => {
+    const addToast = vi.fn()
+    render(<Listener addToast={addToast} />)
+    act(() => {
+      socket.emit('trade:event', { type: 'buy_filled', exchange: 'coinbase', pair: 'BTC-USDC', message: 'first buy' })
+      socket.emit('trade:event', { type: 'buy_filled', exchange: 'coinbase', pair: 'BTC-USDC', message: 'second buy' })
+    })
+    expect(addToast.mock.calls.map(([toast]) => toast.message)).toEqual(['first buy', 'second buy'])
+  })
+})

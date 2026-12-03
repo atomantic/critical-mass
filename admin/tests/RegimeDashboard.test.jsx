@@ -371,3 +371,32 @@ describe('RegimeDashboard failed reads', () => {
     expect(result.current.stale).toBe(false)
   })
 })
+
+describe('RegimeDashboard recalculate apply', () => {
+  it('re-reads fills after Apply even when the fill marker is unchanged', async () => {
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (init?.method === 'POST') return { success: true, orphansFixed: 2, changes: {}, cycleDetails: [] }
+      if (url.includes('/regime/config')) return { config }
+      if (url.includes('/regime/status')) return { status: fixture.status }
+      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/presets/')) return { presets }
+      return {}
+    })
+    await renderDashboard()
+    const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    const apply = await screen.findByRole('button', { name: 'Apply Changes' })
+    const readsBeforeApply = fillReads()
+    fireEvent.click(apply)
+    await waitFor(() => expect(fillReads()).toBeGreaterThan(readsBeforeApply))
+  })
+})
