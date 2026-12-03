@@ -115,7 +115,7 @@ const createTpPlacement = ({
    * sizer's holdback split for the body's tier, or the full body (no
    * holdback) when the holdback would push the sell below the exchange
    * minimum. Null when even the full body is below the minimum (dust).
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {number} tpPrice - TP price
    * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
@@ -143,7 +143,7 @@ const createTpPlacement = ({
    * loop and the minimum-order fallback — exactly what placeBodyTp places.
    * Returns `skip` (with the values its log line needs) when no TP would be
    * placed. Pure apart from reading market state and product details.
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {{mergeMaxTpPct?: number|null, overrideTpPct?: number|null}} [hints] - One-shot TP% hints (placeBodyTp consumes them from the body)
    * @returns {BodyTpPlan}
    */
@@ -237,7 +237,7 @@ const createTpPlacement = ({
 
   /**
    * Link every source buy of a body to its TP sell order in one ledger write.
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {string} orderId - The body's TP order id
    */
   const linkBodyBuysToTp = (body, orderId) => {
@@ -257,7 +257,7 @@ const createTpPlacement = ({
   /**
    * Place or update TP order for a celestial body
    * Calculates tier-specific TP, applies holdback, places via executor
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @returns {Promise<boolean>} Whether TP was successfully placed
    */
   const placeBodyTp = async (body) => {
@@ -441,7 +441,7 @@ const createTpPlacement = ({
 
   /**
    * Place body TP with a single retry on failure to avoid leaving body without sell.
-   * @param {import('./types').CelestialBody} body
+   * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {string} context
    */
   const placeBodyTpWithRetry = async (body, context) => {

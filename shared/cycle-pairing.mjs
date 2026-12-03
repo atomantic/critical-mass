@@ -79,7 +79,7 @@ export const buyFillCost = (fill) => quoteOf(fill) + feeOf(fill);
  * @param {any} fill
  * @returns {number}
  */
-export const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
+const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
 
 /**
  * @typedef {Object} PairedBuy

@@ -197,7 +197,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
     assert.equal(res.body.code, 'maintenance-in-progress');
     assert.equal(w.copies(), 0);
     assert.equal(w.prunes(), 0);
-    assert.equal(maintenance.getMaintenanceState().reason, 'restore existing archive');
+    assert.match(res.body.error, /restore existing archive/);
   });
 
   it('holds the maintenance lock and delays the response until retention finishes', async (t) => {
@@ -209,9 +209,9 @@ describe('manual backups use the server writer-quiescence gate', () => {
     await Promise.race([w.pruneEntered, response.then(() => assert.fail('backup responded before pruning started'))]);
     await nextTurn();
     assert.equal(responded, false);
-    assert.equal(maintenance.getMaintenanceState().reason, 'backup manual archive');
     const racing = await w.invoke();
     assert.equal(racing.statusCode, 409);
+    assert.match(racing.body.error, /backup manual archive/);
     assert.equal(w.copies(), 1);
     assert.equal(w.prunes(), 1);
     w.finishPrune();

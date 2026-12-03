@@ -28,7 +28,6 @@ const { spawn } = require('child_process');
 const {
   applyStagedFiles,
   isRestoreBookkeeping,
-  recoverIncompleteRestore,
   guardIncompleteRestore,
   JOURNAL_FILENAME,
   JOURNAL_VERSION,
@@ -40,6 +39,9 @@ const { createBackup, restoreBackup } = require('../src/backup-service');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
+
+const runStartupRecovery = ({ logger = silentLogger, ...options }) =>
+  guardIncompleteRestore({ processLabel: 'gateway', logger, exit: () => {}, ...options });
 
 /** The real implementation, captured before any test swaps it out. */
 const realRenameSync = fs.renameSync;
@@ -158,7 +160,7 @@ const startRestoreProcess = (t, options) => {
         return entries;
       };
     }
-    const { applyStagedFiles, recoverIncompleteRestore } = require(opts.modulePath);
+    const { applyStagedFiles, guardIncompleteRestore } = require(opts.modulePath);
     const logger = {
       warn: () => { if (opts.pauseRecovery) pause('recovery'); },
       error: () => {},
@@ -171,7 +173,9 @@ const startRestoreProcess = (t, options) => {
     };
     const result = opts.apply
       ? applyStagedFiles({ dataDir: opts.dataDir, stageDir: opts.stageDir, logger, ownershipWaitMs: opts.waitMs })
-      : recoverIncompleteRestore({ dataDir: opts.dataDir, logger, ownershipWaitMs: opts.waitMs });
+      : guardIncompleteRestore({
+        processLabel: 'gateway', dataDir: opts.dataDir, logger, ownershipWaitMs: opts.waitMs, exit: () => {},
+      });
     send(result);
   `;
   const child = spawn(process.execPath, ['-e', script, JSON.stringify({
@@ -319,7 +323,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(exit.signal, 'SIGKILL');
     assert.equal(read(path.join(dataDir, 'later.json')), null);
     assert.equal(read(path.join(dataDir, 'dry-run-state.json')), '{"version":1,"state":null}');
-    assert.deepEqual(recoverIncompleteRestore({ dataDir }), { pending: true, recovered: true, blocked: false });
+    assert.deepEqual(runStartupRecovery({ dataDir }), { pending: true, recovered: true, blocked: false });
     assert.deepEqual(preRestoreState(), before);
     assert.equal(read(path.join(dataDir, 'later.json')), 'later trade');
     assert.equal(read(path.join(dataDir, 'dry-run-state.json')), 'later simulation');
@@ -336,7 +340,7 @@ describe('restore-apply — transactional application (#431)', () => {
     journal.journalVersion = 1;
     for (const entry of journal.entries) delete entry.operation;
     write(journalPath, JSON.stringify(journal));
-    assert.deepEqual(recoverIncompleteRestore({ dataDir }), { pending: true, recovered: true, blocked: false });
+    assert.deepEqual(runStartupRecovery({ dataDir }), { pending: true, recovered: true, blocked: false });
     assert.equal(read(path.join(dataDir, 'alpha.json')), 'original generation');
   });
 
@@ -429,7 +433,7 @@ describe('restore-apply — transactional application (#431)', () => {
     write(marker, '');
     fs.utimesSync(marker, new Date(0), new Date(0));
     const before = read(path.join(dataDir, JOURNAL_FILENAME));
-    const result = recoverIncompleteRestore({ dataDir, ownershipWaitMs: 0 });
+    const result = runStartupRecovery({ dataDir, ownershipWaitMs: 0 });
     assert.equal(result.code, 'restore-ownership-unavailable');
     assert.equal(result.blocked, true);
     assert.equal(fs.existsSync(marker), true, 'age is never permission to evict a live PID');
@@ -439,13 +443,13 @@ describe('restore-apply — transactional application (#431)', () => {
   it('blocks on corrupt ownership metadata and unsupported journals (#1693)', () => {
     const corrupt = path.join(dataDir, OWNER_DIR, 'unrecognized');
     write(corrupt, '');
-    assert.equal(recoverIncompleteRestore({ dataDir }).blocked, true);
+    assert.equal(runStartupRecovery({ dataDir }).blocked, true);
     assert.equal(fs.existsSync(corrupt), true);
     fs.rmSync(path.join(dataDir, OWNER_DIR), { recursive: true });
     seedInterruptedJournal();
     const journal = JSON.parse(read(path.join(dataDir, JOURNAL_FILENAME)));
     write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({ ...journal, journalVersion: JOURNAL_VERSION + 1 }));
-    const result = recoverIncompleteRestore({ dataDir });
+    const result = runStartupRecovery({ dataDir });
     assert.equal(result.blocked, true);
     assert.match(result.error, /not supported/);
     assert.equal(read(path.join(dataDir, 'alpha.json')), 'interrupted generation');
@@ -460,7 +464,7 @@ describe('restore-apply — transactional application (#431)', () => {
       });
       const result = operation === 'apply'
         ? applyStagedFiles({ dataDir, stageDir })
-        : recoverIncompleteRestore({ dataDir });
+        : runStartupRecovery({ dataDir });
       assert.equal(result.code, 'restore-ownership-unavailable');
       assert.match(result.error, /Could not release restore ownership/);
       if (operation === 'apply') assert.equal(result.rolledBack, false, 'the coordinator must keep writers stopped');
@@ -637,7 +641,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(result.rolledBack, false, 'writers must stay stopped while a rollback marker can replay');
     assert.equal(read(path.join(dataDir, result.recovery.originalsDir, 'alpha.json')), before.alpha);
     mock.restoreAll();
-    assert.equal(recoverIncompleteRestore({ dataDir }).blocked, false);
+    assert.equal(runStartupRecovery({ dataDir }).blocked, false);
     assert.deepEqual(preRestoreState(), before);
     assert.deepEqual(artifactNames(), []);
   });
@@ -659,7 +663,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(preRestoreState().alpha, '{"gen":"archive-alpha"}', 'no rollback under an uncertain journal');
     assert.equal(read(path.join(dataDir, result.recovery.originalsDir, 'alpha.json')), before.alpha);
     mock.restoreAll();
-    assert.equal(recoverIncompleteRestore({ dataDir }).blocked, false);
+    assert.equal(runStartupRecovery({ dataDir }).blocked, false);
     assert.deepEqual(preRestoreState(), before);
   });
 
@@ -743,7 +747,7 @@ describe('restore-apply — transactional application (#431)', () => {
     applyStagedFiles({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
     mock.restoreAll(); // the "crash"; the next process starts with working I/O
 
-    const recovery = recoverIncompleteRestore({ dataDir, logger: silentLogger });
+    const recovery = runStartupRecovery({ dataDir, logger: silentLogger });
 
     assert.deepEqual(recovery, { pending: true, recovered: true, blocked: false });
     assert.deepEqual(preRestoreState(), {
@@ -764,7 +768,7 @@ describe('restore-apply — transactional application (#431)', () => {
     write(path.join(dataDir, '.beta.json.restore-tmp'), '{"gen":"archive-beta"}');
     write(path.join(dataDir, 'sub', '.gamma.json.restore-tmp'), '{"gen":"archive-gamma"}');
 
-    recoverIncompleteRestore({ dataDir, logger: silentLogger });
+    runStartupRecovery({ dataDir, logger: silentLogger });
 
     assert.equal(fs.existsSync(path.join(dataDir, '.beta.json.restore-tmp')), false);
     assert.equal(fs.existsSync(path.join(dataDir, 'sub', '.gamma.json.restore-tmp')), false);
@@ -783,7 +787,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRm(target, ...rest);
     });
 
-    const result = recoverIncompleteRestore({ dataDir, logger: silentLogger });
+    const result = runStartupRecovery({ dataDir, logger: silentLogger });
     mock.restoreAll();
 
     assert.equal(result.recovered, false);
@@ -791,7 +795,7 @@ describe('restore-apply — transactional application (#431)', () => {
   });
 
   it('is a no-op for a data directory with no journal', async () => {
-    assert.deepEqual(recoverIncompleteRestore({ dataDir, logger: silentLogger }), { pending: false, recovered: false, blocked: false });
+    assert.deepEqual(runStartupRecovery({ dataDir, logger: silentLogger }), { pending: false, recovered: false, blocked: false });
     assert.deepEqual(preRestoreState().alpha, '{"gen":"current-alpha"}');
   });
 
@@ -810,7 +814,7 @@ describe('restore-apply — transactional application (#431)', () => {
       createdDirs: [],
     }));
 
-    const recovery = recoverIncompleteRestore({ dataDir, logger: silentLogger });
+    const recovery = runStartupRecovery({ dataDir, logger: silentLogger });
 
     assert.deepEqual(recovery, { pending: true, recovered: true, blocked: false });
     assert.equal(read(path.join(dataDir, 'alpha.json')), '{"gen":"archive-alpha"}', 'a committed restore is never undone');
@@ -894,7 +898,7 @@ describe('restore-apply — transactional application (#431)', () => {
       createdDirs: [],
     }));
 
-    const result = recoverIncompleteRestore({ dataDir, logger: silentLogger });
+    const result = runStartupRecovery({ dataDir, logger: silentLogger });
 
     assert.equal(result.blocked, true);
     assert.equal(fs.existsSync(orphan), false, 'an old unreferenced staging directory is removed');

@@ -36,14 +36,12 @@ const {
   SENTINEL_DEFAULTS,
   updateExchangeConfig,
   addFund,
-  updateGlobalConfig,
   updateRegimeConfig,
   updateExchangeRegimeConfig,
   updateNotificationConfig,
   updateAggressivenessPresets,
   updateBackupConfig,
   setExchangeEnabled,
-  setExchangeDryRun,
   setFundEnabled,
   setFundDryRun,
   getFundConfig,
@@ -1024,7 +1022,7 @@ describe('addFund', () => {
 });
 
 // ============================================================================
-// setExchangeEnabled / setExchangeDryRun
+// setExchangeEnabled
 // ============================================================================
 
 describe('setExchangeEnabled', () => {
@@ -1038,20 +1036,6 @@ describe('setExchangeEnabled', () => {
     setupFsMocks({ base: baseConfig, user: null });
     const result = setExchangeEnabled('coinbase', true);
     assert.equal(result.exchanges.coinbase.enabled, true);
-  });
-});
-
-describe('setExchangeDryRun', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('sets dry-run mode', () => {
-    const baseConfig = {
-      exchanges: { coinbase: { dryRun: true } },
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    const result = setExchangeDryRun('coinbase', false);
-    assert.equal(result.exchanges.coinbase.dryRun, false);
   });
 });
 
@@ -1116,25 +1100,6 @@ describe('setFundDryRun', () => {
 });
 
 // ============================================================================
-// updateGlobalConfig
-// ============================================================================
-
-describe('updateGlobalConfig', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('merges global updates and saves', () => {
-    const baseConfig = {
-      exchanges: { coinbase: { enabled: true } },
-      global: { schedulerInterval: 30000 },
-    };
-    const mocks = setupFsMocks({ base: baseConfig, user: null });
-    const result = updateGlobalConfig({ schedulerInterval: 15000 });
-    assert.equal(result.global.schedulerInterval, 15000);
-    assert.ok(mocks.written() !== null);
-  });
-});
-
-// ============================================================================
 // mutateConfig — read-modify-write under the write lock (#1396)
 // ============================================================================
 
@@ -1160,7 +1125,7 @@ describe('mutateConfig', () => {
     const files = setupPublishedConfig(t, { base: { exchanges: {}, global: { schedulerInterval: 30000 } }, user: { global: { a: 1 } } });
     assert.equal(writeBehindCache({ global: { a: 2 } }).global.a, 1);
     assert.equal(loadConfig().global.a, 1, 'cache must hide the external write');
-    updateGlobalConfig({ b: 1 });
+    configUtils.mutateConfig((config) => { config.global.b = 1; });
     assert.equal(files.user().global.a, 2);
     assert.equal(files.user().global.b, 1);
   });
@@ -1227,7 +1192,7 @@ describe('mutateConfig', () => {
       throw new Error('rejected');
     }), /rejected/);
     assert.deepEqual(files.user(), { global: { a: 1 } });
-    updateGlobalConfig({ a: 2 });
+    configUtils.mutateConfig((config) => { config.global.a = 2; });
     assert.equal(files.user().global.a, 2);
   });
 
@@ -1235,7 +1200,7 @@ describe('mutateConfig', () => {
     setupPublishedConfig(t, { base: { exchanges: {}, global: { schedulerInterval: 30000 } }, user: { global: { a: 1 } } });
     assert.equal(writeBehindCache('{ "global": ').global.a, 1);
     const file = path.join(pathsModule.DATA_DIR, 'config.json');
-    assert.throws(() => updateGlobalConfig({ b: 1 }), /user config/i);
+    assert.throws(() => configUtils.mutateConfig((config) => { config.global.b = 1; }), /user config/i);
     assert.equal(realFs.readFileSync(file, 'utf8'), '{ "global": ');
     assert.equal(loadConfig().global.a, 1, 'last-good cache must survive the failed re-read');
   });
@@ -1269,16 +1234,6 @@ describe('getGlobalConfig', () => {
     setupFsMocks({ base: { exchanges: {}, global: {} }, user: null });
     const result = getGlobalConfig();
     assert.equal(result.simpleDcaEnabled, false);
-  });
-
-  it('allows simpleDcaEnabled to be overridden to true via updateGlobalConfig', () => {
-    const baseConfig = {
-      exchanges: {},
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    const result = updateGlobalConfig({ simpleDcaEnabled: true });
-    assert.equal(result.global.simpleDcaEnabled, true);
   });
 });
 

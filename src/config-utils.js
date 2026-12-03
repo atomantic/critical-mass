@@ -529,18 +529,6 @@ const removeFund = (exchange, pair) => mutateConfig((config) => {
 });
 
 /**
- * Update global configuration
- * @param {Partial<GlobalConfig>} updates - Global configuration updates
- * @returns {MultiExchangeConfig} Updated full configuration
- */
-const updateGlobalConfig = (updates) => mutateConfig((config) => {
-  config.global = {
-    ...config.global,
-    ...updates,
-  };
-});
-
-/**
  * Guard shared by every explicit-pair fund writer (issue #689): a caller that
  * resolves `pair` first (as every current caller does — see
  * `resolveConfiguredPair`) can never trip this, but a bare `undefined` no
@@ -590,14 +578,6 @@ const setFundDryRun = (exchange, pair, dryRun) => {
   requirePairString('setFundDryRun', pair);
   return updateFundConfig(exchange, pair, { dryRun });
 };
-
-/**
- * Set dry-run mode for the default fund of an exchange (legacy single-fund alias).
- * @param {string} exchange - Exchange name
- * @param {boolean} dryRun
- * @returns {MultiExchangeConfig} Updated configuration
- */
-const setExchangeDryRun = (exchange, dryRun) => updateExchangeConfig(exchange, { dryRun });
 
 /**
  * Get global configuration
@@ -695,9 +675,7 @@ module.exports = {
   getEnabledExchanges,
   getConfiguredExchanges,
   updateExchangeConfig,
-  updateGlobalConfig,
   setExchangeEnabled,
-  setExchangeDryRun,
   setFundEnabled,
   setFundDryRun,
   getGlobalConfig,

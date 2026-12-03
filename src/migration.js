@@ -43,16 +43,6 @@ const migrationLog = () => createContextLogger({ component: 'migration' });
 const KEYS_DIR = DATA_DIR; // Keys stored alongside data
 
 /**
- * Check if the legacy root → exchange namespace migration has work left.
- *
- * Each legacy artifact is discovered individually (issue #971): the old gate
- * ("root state.json exists, coinbase/state.json does not") went false as soon
- * as state.json moved, stranding every artifact a failed run had not reached.
- * @returns {boolean} True if any legacy artifact is still at the data root
- */
-const needsMigration = () => discoverLegacyArtifacts(DATA_DIR).length > 0;
-
-/**
  * Check if keys migration is needed
  *
  * Checks for the exact file `migrateKeys` writes (`data/coinbase-keys.json`),
@@ -978,7 +968,6 @@ const migrateExchangeToPairs = (exchange) => {
 };
 
 module.exports = {
-  needsMigration,
   needsKeysMigration,
   migrateData,
   migrateKeys,

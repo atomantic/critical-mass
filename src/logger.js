@@ -12,7 +12,6 @@ const { log, createContextLogger } = require('./console-logger');
  * @typedef {import('./types').FilledSellOrder} FilledSellOrder
  * @typedef {import('./types').TransactionType} TransactionType
  * @typedef {import('./types').TransactionDetails} TransactionDetails
- * @typedef {import('./types').TransactionRecord} TransactionRecord
  * @typedef {import('./types').ConsolidationResult} ConsolidationResult
  * @typedef {import('./types').FibonacciFillDetails} FibonacciFillDetails
  * @typedef {import('./types').FibonacciCycleInfo} FibonacciCycleInfo
@@ -203,38 +202,6 @@ const logSellFilled = (fillDetails, state, exchange = 'coinbase', pair) => {
 };
 
 /**
- * Load transaction history from TSV
- * @param {string} [exchange] - Exchange name (default: coinbase)
- * @param {string} [pair] - Pair name; defaults to the exchange's default pair
- * @returns {Partial<TransactionRecord>[]} Transaction records indexed by the TSV's headers
- */
-const loadTransactionHistory = (exchange = 'coinbase', pair) => {
-  const logFile = getLogFile(exchange, pair);
-
-  if (!fs.existsSync(logFile)) {
-    return [];
-  }
-
-  const content = fs.readFileSync(logFile, 'utf8');
-  const lines = content.trim().split('\n');
-
-  if (lines.length <= 1) {
-    return [];
-  }
-
-  const headers = lines[0].split('\t');
-  return lines.slice(1).map(line => {
-    const values = line.split('\t');
-    /** @type {Partial<TransactionRecord>} */
-    const record = {};
-    headers.forEach((header, i) => {
-      record[header] = values[i] || '';
-    });
-    return record;
-  });
-};
-
-/**
  * Log a consolidation transaction
  * @param {ConsolidationResult} consolidation - Consolidation result
  * @param {BotState} state - Current state after consolidation
@@ -323,7 +290,6 @@ module.exports = {
   logSellOrder,
   logSellFilled,
   logConsolidation,
-  loadTransactionHistory,
   log,
   createContextLogger,
   getLogFile,

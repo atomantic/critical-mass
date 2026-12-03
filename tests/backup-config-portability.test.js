@@ -523,7 +523,7 @@ describe('backup config portability — global settings (#2181)', () => {
       config.invalidateConfigCache();
     });
     assert.deepEqual(config.loadConfig().global, expectedGlobal);
-    config.updateGlobalConfig({ schedulerInterval: 42000 });
+    config.mutateConfig(current => { current.global.schedulerInterval = 42000; });
     assert.deepEqual(config.loadConfig().global, { ...expectedGlobal, schedulerInterval: 42000 });
 
     // Startup base reconciliation must also respect the replacement when a

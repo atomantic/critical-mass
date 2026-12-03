@@ -943,7 +943,7 @@ describe('engine-side maintenance window', () => {
   }
 
   it('refuses reads and mutations during restore, keeping only its coordinator open', () => {
-    engineMaintenance.setEngineMaintenance({ active: true, reason: 'restore backup-1.zip' });
+    engineMaintenance.setEngineMaintenance({ active: true, kind: 'restore', reason: 'restore backup-1.zip' });
 
     const refusal = engineMaintenance.refuseDuringMaintenance('regime:start');
     assert.equal(refusal.success, false);
@@ -981,19 +981,6 @@ describe('engine-side maintenance window', () => {
       });
     }
   }
-
-  it('derives kind from the legacy reason prefix when a caller omits it', () => {
-    const cases = [['restore backup-1.zip', 'restore'], ['backup manual', 'backup'], ['offline repair', 'generic'], ['restore', 'generic']];
-    for (const [reason, kind] of cases) {
-      engineMaintenance.setEngineMaintenance({ active: true, reason });
-      assert.equal(engineMaintenance.getEngineMaintenance().kind, kind, reason);
-    }
-  });
-
-  it('ignores an unknown kind and falls back to legacy derivation', () => {
-    engineMaintenance.setEngineMaintenance({ active: true, kind: 'bogus', reason: 'restore a.zip' });
-    assert.equal(engineMaintenance.getEngineMaintenance().kind, 'restore');
-  });
 
   it('allows everything again once the window is closed', () => {
     engineMaintenance.setEngineMaintenance({ active: true, kind: 'generic', reason: 'restore' });

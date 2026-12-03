@@ -144,7 +144,7 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
       await settle();
       assert.equal(h.eng._test.getFlags().fencedWriters, 1, 'the first fill is in flight past the fence');
 
-      setEngineMaintenance({ active: true, reason: 'backup test' });
+      setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
       const startedAt = Date.now();
       const pausing = h.pause();
       await settle();
@@ -186,7 +186,7 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
     pos.totalAsset = 0.01005;
     h.eng.flushForBackup();
 
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     assert.deepEqual(await h.pause(), { success: true, quiesced: true });
     const before = fingerprint(h.fundDir);
 
@@ -216,7 +216,7 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
 
   it('a stop during the hold reopens the fence so parked fills meet the stopping engine', async () => {
     const h = setup('__testbackupholdstop__');
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     assert.deepEqual(await h.pause(), { success: true, quiesced: true });
     const parked = h.eng._test.handleOrderFill(fillEvent('stop-parked'));
     await settle();
@@ -263,7 +263,7 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
     const [first, second] = cancelled[0] === 'body-A' ? ['body-A', 'body-B'] : ['body-B', 'body-A'];
     const bodyById = (id) => pos.celestialBodies.find((b) => b.id === id);
 
-    setEngineMaintenance({ active: true, reason: 'backup test' });
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
     const startedAt = Date.now();
     const pausing = h.pause();
     await settle();

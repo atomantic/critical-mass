@@ -43,6 +43,12 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
  * @property {string[]} sourceOrderIds - All constituent buy order IDs
  * @property {Array<{orderId?: string, price?: number, assetQty?: number, sizeUsdc?: number, filledAt?: number, consumedQty?: number}>} [buyOrders] - Tranches attributed to this body, with optional fields for legacy records
  * @property {number} mergeCount - Number of merges undergone
+ * @property {number} [manualTpPct]
+ * @property {number} [_overrideTpPct]
+ * @property {number} [_maxTpPct]
+ * @property {boolean} [needsTpReprice]
+ * @property {number} [consumedCostFraction]
+ * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]
  */
 
 /**

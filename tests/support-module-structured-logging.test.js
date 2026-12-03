@@ -85,7 +85,7 @@ describe('support module structured logging', () => {
     for (const relativePath of GUARDED_SOURCES) {
       const source = readSource(relativePath);
       // `const { log } = require('../logger')` is the shape that reintroduces
-      // the unstructured helper; `getLogFile`/`loadTransactionHistory` are fine.
+      // the unstructured helper. The module may still call `getLogFile`.
       assert.doesNotMatch(
         source,
         /(?:^|[{,]\s*)log\s*(?:,|\}\s*=\s*require)/m,

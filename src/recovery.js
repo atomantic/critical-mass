@@ -11,7 +11,6 @@
  * Exchange fills/balances are ALWAYS the source of truth.
  */
 
-const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { getBaseCurrency, getQuoteCurrency } = require('./config-utils');
 const { createContextLogger } = require('./logger');
 
@@ -236,38 +235,11 @@ const createRecoveryModule = (exchange, adapter, productId) => {
     };
   };
 
-  /**
-   * Get order fill summary for a specific order
-   * @param {string} orderId - Order ID
-   * @returns {Promise<{totalSize: number, totalValue: number, totalFees: number, avgPrice: number}>}
-   */
-  const getOrderFillSummary = async (orderId) => {
-    const fills = await adapter.getOrderFills(orderId);
-
-    let totalSize = 0;
-    let totalValue = 0;
-    let totalFees = 0;
-
-    for (const fill of fills) {
-      totalSize += fill.size;
-      totalValue += fill.size * fill.price;
-      totalFees += fill.netFee;
-    }
-
-    return {
-      totalSize: roundAsset(totalSize),
-      totalValue: roundUSDC(totalValue),
-      totalFees: roundUSDC(totalFees),
-      avgPrice: totalSize > 0 ? roundUSDC(totalValue / totalSize) : 0,
-    };
-  };
-
   return {
     recoverState,
     validateState,
     reconcile,
     getRecentFills,
-    getOrderFillSummary,
   };
 };
 

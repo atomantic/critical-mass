@@ -867,17 +867,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   };
 
   /**
-   * Log that an entry was blocked
-   * @param {string} reason - Block reason
-   * @param {string} regime - Current regime
-   * @param {number} price - Market price
-   * @param {Object} details - Additional details
-   */
-  const logEntryBlocked = (reason, regime, price, details) => {
-    logDecision('entry_blocked', regime, price, { reason, ...details });
-  };
-
-  /**
    * Get decision log
    * @param {number} [limit] - Maximum entries to return
    * @returns {DecisionLogEntry[]}
@@ -893,10 +882,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const getFilledOrders = () => [...filledOrders];
 
   /**
-   * Get BTC currently on open sell orders
+   * Get the asset quantity currently on open sell orders
    * @returns {number}
    */
-  const getBtcOnOrder = () => {
+  const getAssetOnOrder = () => {
     let total = 0;
     for (const order of pendingOrders.values()) {
       if ((order.type === 'take_profit' || order.type === 'body_tp') && order.status === 'open') {
@@ -922,7 +911,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     legacyRealizedAssetPnL: simulatedRealizedAssetPnL,
     bodyRealizedPnL: simulatedBodyRealizedPnL,
     bodyRealizedAssetPnL: simulatedBodyRealizedBtcPnL,
-    assetOnOrder: getBtcOnOrder(),
+    assetOnOrder: getAssetOnOrder(),
     totalBought: simulatedTotalBought,
     totalSold: simulatedTotalSold,
     avgEntryPrice: getAverageEntryPrice(),
@@ -1163,12 +1152,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     isBodyTpOrder,
     restoreBodyTpOrder,
     removeBodyTracking,
-    // Legacy aliases for backward compatibility
-    placeSatelliteTpOrder: placeBodyTpOrder,
-    cancelSatelliteTpOrder: cancelBodyTpOrder,
-    isSatelliteTpOrder: isBodyTpOrder,
-    restoreSatelliteTpOrder: restoreBodyTpOrder,
-    removeSatelliteTracking: removeBodyTracking,
 
     // Test-only observability (issue #1611): no production caller
     _test: { getActiveTpOrderId, getBodyByTpOrderId },
@@ -1176,11 +1159,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     // Dry-run specific methods
     checkTpFills,
     checkEntryFills,
-    logEntryBlocked,
     getDecisionLog,
     getFilledOrders,
     getSimulatedPnL,
-    getBtcOnOrder,
     getOptimalTpAnalytics,
     getDryRunState,
     resetDryRunState,

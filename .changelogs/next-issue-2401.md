@@ -1,0 +1,1 @@
+- Removed unused backend helpers and expired maintenance compatibility code.
