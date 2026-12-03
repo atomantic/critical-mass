@@ -26,6 +26,10 @@ it('keeps locks from another hostname when the recorded PID is live or inaccessi
   const otherPid = process.pid + 1;
   fs.mkdirSync(lock);
   fs.writeFileSync(ownerPath, JSON.stringify({ pid: otherPid, host: 'old-container' }));
+  // The PID probe runs after the grace period. A fresh, fractional directory
+  // mtime can fall just ahead of the millisecond clock used to check its age.
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, past, past);
   const probe = t.mock.method(process, 'kill', () => true);
 
   assert.equal(tryOwnerDirectoryLock(lock, { ownerlessMs: 1 }), null);
