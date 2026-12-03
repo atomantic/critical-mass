@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useSentinelSocket.js', () => ({
   default: () => ({ connected: true, latestAlert: null }),
@@ -21,15 +22,26 @@ const sentinelAlert = { id: 'alert-1', severity: 'warning', source: 'Market News
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
-function success(body = {}) { return { ok: true, status: 200, json: async () => body } }
-function failure(status, body) { return { ok: false, status, json: async () => body } }
+function success(body = {}) { return Response.json(body) }
+function failure(status, body) { return jsonReply(body, status) }
 
+let replyToApi
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url) => {
-    if (url === '/api/sentinel/status') return success(sentinelStatus)
-    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
-    return success()
-  }))
+  replyToApi = vi.fn(async (url) => {
+      if (url === '/api/sentinel/status') return success(sentinelStatus)
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      return success()
+    })
+  mockApi([
+    'DELETE /api/sentinel/alerts',
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/status',
+    'POST /api/sentinel/dismiss/alert-1',
+    'POST /api/sentinel/poll',
+    'POST /api/sentinel/start',
+    'POST /api/sentinel/stop',
+    'PUT /api/sentinel/config',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
@@ -42,7 +54,7 @@ async function renderDashboard() {
 describe('Sentinel dashboard failed writes', () => {
   it('shows a rejected feed error and preserves the typed name and URL', async () => {
     await renderDashboard()
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config' && options?.method === 'PUT') return failure(400, { errors: ['Feed URL resolves to a private address', 'Feed name is already used'] })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
@@ -60,7 +72,7 @@ describe('Sentinel dashboard failed writes', () => {
 
   it('keeps an alert active after the server rejects its dismissal', async () => {
     await renderDashboard()
-    fetch.mockImplementation(async (url) => {
+    replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/dismiss/alert-1') return failure(404, { error: 'Alert not found' })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
@@ -75,7 +87,7 @@ describe('Sentinel dashboard failed writes', () => {
 
   it('keeps alerts visible when the confirmed clear fails', async () => {
     await renderDashboard()
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/alerts' && options?.method === 'DELETE') return failure(503, { error: 'Storage unavailable' })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
@@ -91,7 +103,7 @@ describe('Sentinel dashboard failed writes', () => {
 
   it('re-enables Force Poll when the request rejects', async () => {
     await renderDashboard()
-    fetch.mockImplementation(async (url) => {
+    replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/poll') throw new Error('Gateway restarting')
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
@@ -107,7 +119,7 @@ describe('Sentinel dashboard failed writes', () => {
   it('disables feed writes until the previous config write and refresh finish', async () => {
     await renderDashboard()
     let resolveWrite
-    fetch.mockImplementation(async (url) => {
+    replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/config') return new Promise(resolve => { resolveWrite = resolve })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
@@ -126,7 +138,7 @@ describe('Sentinel dashboard failed writes', () => {
     await renderDashboard()
     let refreshFails = false
     const writes = []
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config' && options?.method === 'PUT') {
         const config = JSON.parse(options.body)
         writes.push(config)
@@ -158,7 +170,7 @@ function savedButStateFailed(config) {
 function mockSavedConfig({ refreshFails = false } = {}) {
   let config = structuredClone(sentinelStatus.config)
   const writes = []
-  fetch.mockImplementation(async (url, options) => {
+  replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/sentinel/config' && options?.method === 'PUT') {
       const update = JSON.parse(options.body)
       writes.push(update)
@@ -242,7 +254,7 @@ describe('Sentinel configuration partial persistence', () => {
   it('preserves prior values and keeps the removal dialog open for validation rejections', async () => {
     await renderDashboard()
     const writes = []
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config') { writes.push(JSON.parse(options.body)); return failure(400, { errors: ['Invalid configuration'] }) }
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       return success({ items: [sentinelAlert] })
@@ -268,14 +280,14 @@ describe('Sentinel configuration partial persistence', () => {
     let resolveOldStatus
     const writes = []
     // Hold a pre-write read, ignoring abort, to exercise the config revision fence.
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/poll') return success()
       if (url === '/api/sentinel/status') return new Promise(resolve => { resolveOldStatus = resolve })
       return success({ items: [sentinelAlert] })
     })
     fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))
     await waitFor(() => expect(resolveOldStatus).toBeTypeOf('function'))
-    fetch.mockImplementation(async (url, options) => {
+    replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config') {
         const update = JSON.parse(options.body)
         writes.push(update)
@@ -323,7 +335,7 @@ it.each([
   const pending = Promise.withResolvers()
   const actionUrl = `/api/sentinel/${action}`
   let running = initialRunning
-  fetch.mockImplementation(async url => {
+  replyToApi.mockImplementation(async url => {
     if (url === actionUrl) return pending.promise
     if (url === '/api/sentinel/status') return success({ ...sentinelStatus, running })
     if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })

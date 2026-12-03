@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ArbitrageDashboard from '../src/components/arbitrage/Dashboard.jsx'
+import { mockApi } from './fixtures/vitestApi'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
@@ -40,15 +41,24 @@ const opportunity = {
   current: { buyPair: 'BTC/CAD', sellPair: 'BTC/USD', legs: [{ from: 'USD', to: 'CAD' }, { from: 'CAD', to: 'BTC' }, { from: 'BTC', to: 'USD' }], netBps: 9800, profitUsd: 23000, notionalUsd: 25000, largestProfitableUsd: 50000 },
   peak: { netBps: 9900, profitUsd: 23500 },
 }
-const ok = (body = {}) => ({ ok: true, status: 200, json: async () => body })
+const ok = (body = {}) => Response.json(body)
 
+let replyToApi
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url) => {
-    if (url === '/api/arbitrage/status') return ok(status)
-    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
-    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity] })
-    return ok({ success: true })
-  }))
+  replyToApi = vi.fn(async (url) => {
+      if (url === '/api/arbitrage/status') return ok(status)
+      if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+      if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity] })
+      return ok({ success: true })
+    })
+  mockApi([
+    'DELETE /api/arbitrage/alerts',
+    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/status',
+    'POST /api/arbitrage/poll',
+    'PUT /api/arbitrage/config',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -88,8 +98,8 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   let holdRead = false
   let finishRead, finishWrite
   const writes = vi.fn()
-  const defaultRead = fetch.getMockImplementation()
-  fetch.mockImplementation(async (url, options) => {
+  const defaultRead = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/arbitrage/status') {
       const snapshot = { ...status, config: current }
       if (holdRead) {
@@ -141,19 +151,19 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
 
 it('keeps confirmed settings and shows the persistence warning when readback fails', async () => {
   const message = 'Config saved and monitor restarted, but alert state could not be written'
-  const defaultRead = fetch.getMockImplementation()
+  const defaultRead = replyToApi.getMockImplementation()
   let saved = false
-  fetch.mockImplementation(async (url, options) => {
+  replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/arbitrage/config' && options.method === 'PUT') {
       saved = true
-      return { ok: false, status: 500, json: async () => ({
+      return Response.json({
         success: false,
         config: { ...config, alertMinNetBps: 75 },
         persistence: { configSaved: true, alertStateSaved: false },
         error: message,
-      }) }
+      }, { status: 500 })
     }
-    if (url === '/api/arbitrage/status' && saved) return { ok: false, status: 503, json: async () => ({}) }
+    if (url === '/api/arbitrage/status' && saved) return Response.json({}, { status: 503 })
     return defaultRead(url, options)
   })
   render(<ArbitrageDashboard />)
@@ -168,10 +178,10 @@ it('keeps confirmed settings and shows the persistence warning when readback fai
 })
 
 it('shows every validation issue when a settings save fails', async () => {
-  const read = fetch.getMockImplementation()
-  fetch.mockImplementation(async (url, options) => {
+  const read = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/arbitrage/config' && options.method === 'PUT') {
-      return { ok: false, status: 400, json: async () => ({ errors: ['Invalid threshold', 'Invalid poll interval'] }) }
+      return Response.json({ errors: ['Invalid threshold', 'Invalid poll interval'] }, { status: 400 })
     }
     return read(url, options)
   })
@@ -185,7 +195,7 @@ it('shows every validation issue when a settings save fails', async () => {
 
 it('hides dismissed alerts behind a collapsed toggle', async () => {
   const dismissed = { ...opportunity, id: 'opp-2', pair: 'BTC/EUR', dismissed: true, status: 'closed', closedAt: new Date().toISOString() }
-  fetch.mockImplementation(async (url) => {
+  replyToApi.mockImplementation(async (url) => {
     if (url === '/api/arbitrage/status') return ok(status)
     if (url === '/api/arbitrage/snapshot') return ok(snapshot)
     if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity, dismissed] })
@@ -203,7 +213,7 @@ it('hides dismissed alerts behind a collapsed toggle', async () => {
 })
 
 it('warns when the gateway is newer than this admin build', async () => {
-  fetch.mockImplementation(async (url) => {
+  replyToApi.mockImplementation(async (url) => {
     if (url === '/api/arbitrage/status') return ok({ ...status, dashboardVersion: 99 })
     if (url === '/api/arbitrage/snapshot') return ok(snapshot)
     if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [] })
@@ -217,7 +227,7 @@ it('confirms clearing history and serializes the delete while it is pending', as
   let finish
   const closed = { ...opportunity, id: 'closed-1', status: 'closed' }
   let items = [opportunity, closed]
-  fetch.mockImplementation(async (url, options) => {
+  replyToApi.mockImplementation(async (url, options) => {
     if (options?.method === 'DELETE') return new Promise(resolve => {
       finish = () => { items = [opportunity]; resolve(ok({ success: true })) }
     })

@@ -1,22 +1,14 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const realtime = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    handlers,
-    on: (event, handler) => handlers.set(event, [...(handlers.get(event) || []), handler]),
-    off: (event, handler) => handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)),
-    subscribe: vi.fn(),
-    unsubscribe: vi.fn(),
-    fire: (event, payload) => (handlers.get(event) || []).forEach(handler => handler(payload)),
-  }
-})
 const feed = vi.hoisted(() => ({ tick: null }))
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => realtime }))
+let realtime
+beforeEach(() => { realtime = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/hooks/useUpDownSocket', () => ({
   useUpDownSocket: () => ({ connected: true, tick: feed.tick, indicators: null, signal: null, scorecard: null }),
 }))
@@ -43,8 +35,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  realtime.handlers.clear()
-  feed.tick = null
+ feed.tick = null
 })
 
 it('refreshes contract and position on change events while stopped, without using an older tick for countdown or P&L', async () => {
@@ -67,10 +58,15 @@ it('refreshes contract and position on change events while stopped, without usin
     signalHistory: [],
   }
   const fetch = vi.fn(async url => {
-    if (url === '/api/updown/status') return { ok: true, status: 200, json: async () => structuredClone(status) }
-    return { ok: true, status: 200, json: async () => ({}) }
+    if (url === '/api/updown/status') return Response.json(structuredClone(status))
+    return Response.json({})
   })
-  vi.stubGlobal('fetch', fetch)
+  mockApi([
+    'GET /api/btc-feed/seconds?seconds=300',
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], fetch)
 
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   expect((await screen.findByTestId('chart-target')).textContent).toBe('100')
@@ -82,7 +78,7 @@ it('refreshes contract and position on change events while stopped, without usin
     position: { entryPrice: 90, contracts: 2, direction: 'up' },
   }
   now += 2000
-  act(() => realtime.fire('updown:changed', { field: 'contract' }))
+  act(() => realtime.emit('updown:changed', { field: 'contract' }))
   await waitFor(() => expect(screen.getByTestId('chart-target').textContent).toBe('120'))
   expect(screen.getByTestId('signal-position').textContent).toBe('90')
   expect(screen.getByTestId('banner-position').textContent).toBe('90')
@@ -94,7 +90,7 @@ it('refreshes contract and position on change events while stopped, without usin
 
   status = { ...status, position: null }
   now += 2000
-  act(() => realtime.fire('updown:changed', { field: 'position' }))
+  act(() => realtime.emit('updown:changed', { field: 'position' }))
   await waitFor(() => expect(screen.getByTestId('signal-position').textContent).toBe('none'))
   expect(screen.getByTestId('banner-position').textContent).toBe('none')
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Clear tracker' })).toBeNull())

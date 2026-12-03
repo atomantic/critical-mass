@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useSentinelSocket.js', () => ({
   default: () => ({ connected: true, latestAlert: null }),
@@ -14,15 +15,19 @@ const status = {
   pollCount: 1, totalAlerts: 1, activeAlerts: 1,
 }
 const alert = { id: 'alert-1', severity: 'warning', source: 'Market News', title: 'Test alert', publishedAt: Date.now() }
-const ok = (body = {}) => ({ ok: true, status: 200, json: async () => body })
+const ok = (body = {}) => Response.json(body)
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+  mockApi([
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/status',
+    'PUT /api/sentinel/config',
+  ], async (url, options) => {
     if (url === '/api/sentinel/status') return ok(status)
     if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [alert] })
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return ok({ success: true })
     return ok()
-  }))
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 

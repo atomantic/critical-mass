@@ -1,28 +1,29 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Replaces the source-text 'audit model stays aligned with the UI' test in
 // tests/perf-route-audit.test.js: Transactions reads a 100-row page plus the
 // fund config, and re-reads on a pushed regime:changed rather than a timer.
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    on: (e, h) => { handlers.set(e, [...(handlers.get(e) || []), h]) },
-    off: (e, h) => { handlers.set(e, (handlers.get(e) || []).filter(x => x !== h)) },
-    subscribe: () => {}, unsubscribe: () => {},
-    fire: (e, p) => (handlers.get(e) || []).forEach(h => h(p)),
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
-const response = body => ({ ok: true, status: 200, json: async () => body })
+const response = body => Response.json(body)
 
 it('reads a 100-row page and the fund config, and re-reads only on a pushed regime:changed', async () => {
   vi.useFakeTimers()
   const urls = []
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
     url = String(url)
     urls.push(url)
     if (url.includes('/regime/fills?')) {
@@ -32,7 +33,7 @@ it('reads a 100-row page and the fund config, and re-reads only on a pushed regi
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
     return response({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
   expect(urls.some(u => u.includes('/regime/fills?'))).toBe(true)
   expect(urls.some(u => /\/api\/coinbase\/config\?pair=BTC-USDC/.test(u))).toBe(true)
@@ -44,12 +45,18 @@ it('reads a 100-row page and the fund config, and re-reads only on a pushed regi
   await act(() => vi.advanceTimersByTimeAsync(2300))
   expect(fillsReads().length).toBe(before)
 
-  await act(async () => { socket.fire('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
+  await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
   expect(fillsReads().length).toBe(before + 1)
 })
 
 it('labels a resting ladder buy as an entry', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
     if (url.includes('/regime/open-orders')) {
       return response({ orders: [{ orderId: 'ladder-buy', type: 'ladder_entry', side: 'buy', size: 0.01, price: 50000 }] })
     }
@@ -57,7 +64,7 @@ it('labels a resting ladder buy as an entry', async () => {
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
     if (url.includes('/manual-trades')) return response({ trades: [] })
     return response({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
   const row = (await screen.findByText('ladder-buy')).closest('tr')
   expect(within(row).getByTitle('Limit buy entry order').textContent).toBe('Entry')

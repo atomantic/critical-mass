@@ -1,24 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
-const { socket } = vi.hoisted(() => {
-  const sharedSocket = { connected: true, handlers: new Map(), emit: vi.fn() }
-  sharedSocket.on = vi.fn((event, handler) => {
-    handler.__event = event
-    sharedSocket.handlers.set(`${event}:${sharedSocket.handlers.size}`, handler)
-  })
-  sharedSocket.off = vi.fn((event, handler) => {
-    for (const [key, value] of sharedSocket.handlers) if (key.startsWith(`${event}:`) && value === handler) sharedSocket.handlers.delete(key)
-  })
-  return { socket: sharedSocket }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
-
 import { useLogStream } from '../src/hooks/useLogStream'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-function fire(event, data) {
-  for (const handler of socket.handlers.values()) if (handler.__event === event) handler(data)
-}
+let socket
+const fire = (event, data) => socket.emit(event, data)
 
 // Lines are batched and flushed on a 100ms timer, so the helper advances
 // fake timers past one flush window after each line.
@@ -31,13 +18,12 @@ function line(lineText) {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  socket = fakeRealtime({ shared: true, startConnected: true })
 })
 
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
-  socket.handlers.clear()
-  socket.emit.mockClear()
 })
 
 describe('useLogStream line batching', () => {
@@ -74,7 +60,7 @@ describe('useLogStream subscription buffer', () => {
     line('tail replay')
     expect(result.current.logs.map((entry) => entry.line)).toEqual(['tail replay'])
 
-    act(() => fire('connect'))
+    act(() => socket.reconnect())
     expect(result.current.logs).toEqual([])
     line('reconnect replay')
     expect(result.current.logs.map((entry) => entry.line)).toEqual(['reconnect replay'])

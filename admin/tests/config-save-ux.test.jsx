@@ -7,14 +7,20 @@ import CapitalAdjust from '../src/components/regime/CapitalAdjust'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import { CONFIG_FIELD_LABELS, humanizeConfigError } from '../src/utils/configSaveError.mjs'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 vi.mock('../src/components/regime/RegimeHelp', () => ({ ConfigTooltip: () => null }))
 vi.mock('../src/components/regime/LongTermBiasDetails', () => ({ default: () => null }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-const response = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+const response = (status, body) => jsonReply(body, status)
 const config = { productId: 'BTC-USD', regime: { enabled: false, ladderMaxAthDropPct: 80 } }
-const stubSave = (status, body) => vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => options.method ? response(status, body) : response(200, { presets: {} })))
+const stubSave = (status, body) => mockApi([
+  'GET /api/presets/aggressiveness',
+  'PATCH /api/coinbase/config',
+  'PUT /api/coinbase/config',
+  'PUT /api/coinbase/regime/config',
+], async (url, options = {}) => options.method ? response(status, body) : response(200, { presets: {} }))
 
 describe('config save response handling', () => {
   it.each([
@@ -66,9 +72,9 @@ describe('config save response handling', () => {
 
   it('keeps labelled header switches and the regime explanation through dirty, pending and reset states', async () => {
     let finishToggle
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => options.method === 'PATCH'
+    mockApi(['GET /api/presets/aggressiveness', 'PATCH /api/coinbase/config'], (url, options = {}) => options.method === 'PATCH'
       ? new Promise(resolve => { finishToggle = () => resolve(response(200, {})) })
-      : Promise.resolve(response(200, { presets: {} }))))
+      : Promise.resolve(response(200, { presets: {} })))
     const onSave = vi.fn()
     const view = render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" onSave={onSave} />)
     const enabled = screen.getByRole('switch', { name: 'Enabled' })
@@ -173,14 +179,19 @@ describe('config save response handling', () => {
           : { ...initial, [field]: true }
         const snapshot = regimeEnabled ? saved.regime : saved
         let writes = 0
-        vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+        mockApi([
+          'GET /api/presets/aggressiveness',
+          'PATCH /api/coinbase/config',
+          'PUT /api/coinbase/config',
+          'PUT /api/coinbase/regime/config',
+        ], async (url, options = {}) => {
           if (!['PATCH', 'PUT'].includes(options.method)) return response(200, { presets: {} })
           writes += 1
           if (writes > 1) return response(400, { error: 'Save rejected for test' })
           if (outcome === 'persisted-not-applied') return response(503, { persisted: true, applied: false, config: snapshot })
           if (outcome === 'unpersisted failure') return response(400, { error: 'Toggle rejected for test' })
           return response(200, outcome === 'empty success' ? {} : { config: snapshot })
-        }))
+        })
         const onSave = vi.fn()
         const view = render(<ConfigEditor config={initial} strategy={strategy} onSave={onSave} />)
         // Product ID is read-only on a regime fund, so use another editable field there.
@@ -218,7 +229,7 @@ describe('config save response handling', () => {
     [400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }, 'error', 'Adjust Failed', 'Deposited Capital must be 0 (auto-derive) or at least 100', false],
     [502, null, 'error', 'Adjust Failed', 'Could not save settings (HTTP 502)', false],
   ])('handles capital response %s and refreshes only saved values', async (status, body, type, title, message, refresh) => {
-    vi.stubGlobal('fetch', vi.fn(async () => body === null ? { ok: false, status, json: async () => { throw new Error('invalid JSON') } } : response(status, body)))
+    mockApi(['PUT /api/coinbase/regime/config?pair=BTC-USD'], async () => body === null ? new Response('Invalid JSON', { status: status }) : response(status, body))
     const fetchConfig = vi.fn(), fetchStatus = vi.fn(), addToast = vi.fn()
     render(<CapitalAdjust apy={{ availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000 }} exchange="coinbase" pairQuery="?pair=BTC-USD" {...{ fetchConfig, fetchStatus, addToast }} />)
     fireEvent.click(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
@@ -289,12 +300,17 @@ describe('config save response handling', () => {
 })
 
 describe('dry-run restart', () => {
-  const stubLifecycle = (stop, start) => vi.stubGlobal('fetch', vi.fn(async (url) => {
+  const stubLifecycle = (stop, start) => mockApi([
+    'GET /api/coinbase/regime/status',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/regime/start',
+    'POST /api/coinbase/regime/stop',
+  ], async (url) => {
     if (url.includes('/regime/stop')) return stop
     if (url.includes('/regime/start')) return start
     if (url.includes('/regime/status')) return response(200, { status: { isRunning: true, isDryRun: true } })
     return response(200, { presets: {} })
-  }))
+  })
   const renderPendingRestart = () => {
     const onRestart = vi.fn()
     render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning engineDryRun={false} onRestart={onRestart} />)
@@ -304,12 +320,18 @@ describe('dry-run restart', () => {
 
   const STALE = /Restart the engine to apply it/
   // PUT /config answers per `save`; the lifecycle endpoints always succeed.
-  const stubSaveThenRestart = (save) => vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+  const stubSaveThenRestart = (save) => mockApi([
+    'GET /api/coinbase/regime/status',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/regime/start',
+    'POST /api/coinbase/regime/stop',
+    'PUT /api/coinbase/config',
+  ], async (url, options = {}) => {
     if (url.includes('/regime/status')) return response(200, { status: { isRunning: true, isDryRun: true } })
     if (url.includes('/regime/')) return response(200, { success: true })
     if (options.method === 'PUT') return save()
     return response(200, { presets: {} })
-  }))
+  })
   const saveEdit = (value = '12') => {
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
@@ -377,10 +399,15 @@ describe('configuration and restart serialization (issue #1747)', () => {
 
   it.each(['Dry Run', 'Enabled', 'full save'])('blocks restart throughout a pending %s write', async action => {
     const write = deferred()
-    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    mockApi([
+      'GET /api/presets/aggressiveness',
+      'PATCH /api/gemini/config?pair=BTC-USD',
+      'PUT /api/gemini/config?pair=BTC-USD',
+      'PUT /api/gemini/regime/config?pair=BTC-USD',
+    ], async (url, options = {}) => {
       if (['PUT', 'PATCH'].includes(options.method)) return write.promise
       return response(200, { presets: {} })
-    }))
+    })
     renderMismatch()
     const restart = screen.getByRole('button', { name: 'Restart Engine' })
     if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
@@ -399,7 +426,7 @@ describe('configuration and restart serialization (issue #1747)', () => {
 
   it('keeps unacknowledged and failed Dry Run changes out of the restart banner', async () => {
     let write = deferred()
-    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => options.method === 'PATCH' ? write.promise : response(200, { presets: {} })))
+    mockApi(['GET /api/presets/aggressiveness', 'PATCH /api/coinbase/config'], async (url, options = {}) => options.method === 'PATCH' ? write.promise : response(200, { presets: {} }))
     render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" engineRunning engineDryRun={false} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
@@ -414,12 +441,17 @@ describe('configuration and restart serialization (issue #1747)', () => {
 
   it('allows one Stop/Start and excludes same-turn writes until refreshed status confirms the saved mode', async () => {
     const stop = deferred(), start = deferred(), status = deferred()
-    vi.stubGlobal('fetch', vi.fn(async url => {
+    mockApi([
+      'GET /api/gemini/regime/status?pair=BTC-USD',
+      'GET /api/presets/aggressiveness',
+      'POST /api/gemini/regime/start?pair=BTC-USD',
+      'POST /api/gemini/regime/stop?pair=BTC-USD',
+    ], async url => {
       if (url.includes('/regime/stop')) return stop.promise
       if (url.includes('/regime/start')) return start.promise
       if (url.includes('/regime/status')) return status.promise
       return response(200, { presets: {} })
-    }))
+    })
     renderMismatch()
     const restart = screen.getByRole('button', { name: 'Restart Engine' })
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
@@ -450,7 +482,12 @@ describe('configuration and restart serialization (issue #1747)', () => {
     [200, { status: { isRunning: true } }],
     [503, { error: 'unavailable' }],
   ])('warns instead of claiming application success for unconfirmed status %j %j', async (code, body) => {
-    vi.stubGlobal('fetch', vi.fn(async url => url.includes('/regime/status') ? response(code, body) : response(200, { success: true, presets: {} })))
+    mockApi([
+      'GET /api/gemini/regime/status?pair=BTC-USD',
+      'GET /api/presets/aggressiveness',
+      'POST /api/gemini/regime/start?pair=BTC-USD',
+      'POST /api/gemini/regime/stop?pair=BTC-USD',
+    ], async url => url.includes('/regime/status') ? response(code, body) : response(200, { success: true, presets: {} }))
     renderMismatch()
     fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }))
     await screen.findByText(/Restart requested, but the running engine could not be confirmed/)

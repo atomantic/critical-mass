@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import AddFundModal from '../src/components/AddFundModal'
+import { mockApi } from './fixtures/vitestApi'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
@@ -22,8 +23,8 @@ it.each([
   ['coinbase', ['coinbase', 'gemini', 'cryptocom'], 'BTC-USDC'],
   ['cryptocom', ['cryptocom', 'coinbase', 'gemini'], 'BTC_USD'],
 ])('lists configured %s first and can create a fund on an unconfigured exchange', async (configured, order, defaultPair) => {
-  const fetchMock = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ success: true }) }))
-  vi.stubGlobal('fetch', fetchMock)
+  const fetchMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi(['POST /api/coinbase/funds', 'POST /api/cryptocom/funds'], fetchMock)
   const onCreated = vi.fn()
   render(<AddFundModal open exchanges={[{ name: configured }]} onCreated={onCreated} />)
 
@@ -52,8 +53,8 @@ it.each([
 })
 
 it('submits once and keeps the form busy until the created-fund refresh finishes', async () => {
-  const fetchMock = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ success: true }) }))
-  vi.stubGlobal('fetch', fetchMock)
+  const fetchMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi(['POST /api/coinbase/funds'], fetchMock)
   const refresh = Promise.withResolvers()
   const onCreated = vi.fn(() => refresh.promise)
   function Modal() {

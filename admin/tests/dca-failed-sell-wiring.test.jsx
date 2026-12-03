@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import { ToastProvider } from '../src/components/ui/Toast'
+import { mockApi } from './fixtures/vitestApi'
 
 // Replaces the 'Dashboard wiring (issue #1035)' source-text block of
 // tests/admin-failed-sell-placements.test.js with a rendered DCA Dashboard.
@@ -19,14 +20,18 @@ const failedSell = { buyOrderId: 'buy-77', buyQuantity: 0.01, buyPrice: 50000, s
 
 it('feeds failed sells from the live status read, above Pending Orders, and retry posts the buy id then re-reads status', async () => {
   const calls = []
-  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/status?pair=BTC-USDC',
+    'POST /api/coinbase/retry-failed-sell?pair=BTC-USDC',
+  ], async (url, options = {}) => {
     calls.push({ url, method: options.method, body: options.body })
     const body = url.includes('/retry-failed-sell') ? { message: 'Sell placed' }
       : url.includes('/regime/status') ? { running: false }
       : url.endsWith('/status?pair=BTC-USDC') ? { failedSells: [failedSell], placementIntents: [] }
       : {}
-    return { ok: true, status: 200, json: async () => body }
-  }))
+    return Response.json(body)
+  })
   render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
 
   const section = await screen.findByTestId('failed-sell-placements')

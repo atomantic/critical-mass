@@ -3,17 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { pairQuery } from '../src/utils/api'
+import { jsonReply, mockApi, scorecardRoute } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({
-    connected: false,
-    on() {},
-    off() {},
-    emit() {},
-    subscribe() {},
-    unsubscribe() {},
-  }),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 vi.mock('@react-three/fiber', async (importOriginal) => ({
   ...await importOriginal(),
@@ -29,7 +22,7 @@ const funds = [
 ]
 const fundPaths = /^\/(?:config|state|status|summary|candles|sync|trade|resume-pending-buy|consolidate|reconcile-placement-intent|retry-failed-sell|backtest\/run|optimizer\/[^/]+|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }
-const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data })
+const reply = (data, status = 200) => jsonReply(data, status)
 const requests = []
 const pairErrors = []
 let selectedPair
@@ -38,7 +31,48 @@ beforeEach(() => {
   requests.length = 0
   pairErrors.length = 0
   selectedPair = null
-  vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+  mockApi([
+    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/status',
+    'GET /api/auth/session',
+    'GET /api/backups',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/keys',
+    'GET /api/coinbase/optimizer/cache?pair=ETH-USDC',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/coinbase/status?pair=ETH-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=ETH-USDC',
+    'GET /api/exchanges',
+    'GET /api/notifications/config',
+    'GET /api/notifications/stats',
+    'GET /api/presets/aggressiveness',
+    'GET /api/providers',
+    'GET /api/runs?limit=20',
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/status',
+    scorecardRoute(7),
+    'GET /api/updown/status',
+    'GET /api/updown/config',
+    'GET /api/updown/signals',
+    'GET /api/updown/trades',
+    'GET /api/btc-feed/seconds?seconds=300',
+    'GET /api/updown/candles',
+    'GET /api/updown/providers',
+    'GET /api/updown/up-dip',
+    'POST /api/coinbase/backtest/run?pair=ETH-USDC',
+    'POST /api/coinbase/optimizer/run?pair=ETH-USDC',
+  ], async (input, options) => {
     const url = new URL(input, window.location.origin)
     const { pathname } = url
     const path = pathname.slice(root.length)
@@ -70,7 +104,7 @@ beforeEach(() => {
     if (path === '/status') return reply({ currentPrice: 100 })
     if (path === '/backtest/run' || path === '/optimizer/run') return reply({ success: false, error: 'Fixture does not run simulations' }, 400)
     return reply({ success: true })
-  }))
+  })
 })
 
 afterEach(() => {

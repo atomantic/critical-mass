@@ -4,6 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import App from '../src/App'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { BrowserRouter } from '../src/lib/router'
+import { mockApi } from './fixtures/vitestApi'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
@@ -18,21 +21,11 @@ vi.mock('../src/hooks/useTradeEvents', async (importOriginal) => ({
 
 // The shell's status updates arrive as `regime:state` socket events; tests
 // drive them through this fake client.
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    handlers,
-    subscribe: () => {},
-    unsubscribe: () => {},
-    on: (event, handler) => { handlers.set(event, [...(handlers.get(event) || []), handler]) },
-    off: (event, handler) => { handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)) },
-    fire: (event, payload) => (handlers.get(event) || []).forEach(h => h(payload)),
-    count: (event) => (handlers.get(event) || []).length,
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+const listenerCount = event => getRealtimeClient().listeners(event).length
 
-const response = (data, ok = true) => ({ ok, json: async () => data })
+const response = (data, ok = true) => Response.json(data, { status: ok ? 200 : 500 })
 const config = (baseSizeUsdc, dryRun = false) => ({ productId: 'BTC-USDC', dryRun, regime: { enabled: true, baseSizeUsdc } })
 const status = (isRunning, isDryRun = false, lifecycle = 'active') => ({ status: { isRunning, isDryRun, lifecycle: { lifecycle } } })
 const deferred = () => {
@@ -47,8 +40,17 @@ let read
 // absorb; under CPU load they exceed findBy*'s 1s budget. Run one throwaway
 // pass through each path before any test so those costs land outside it.
 beforeAll(async () => {
+  const warmupSocket = fakeRealtime({ shared: true, startConnected: true, manualCleanup: true })
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
-  vi.stubGlobal('fetch', vi.fn((url, options) => {
+  const warmupApi = mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/exchanges',
+    'GET /api/gemini/regime/status?pair=BTC-USDC',
+    'GET /api/gemini/summary?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+    'GET /api/sentinel/status',
+  ], (url, options) => {
     if (options?.method && options.method !== 'GET') return Promise.resolve(response({}))
     if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: ['coinbase', 'gemini'].map(name => ({
       name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime', regimeEnabled: true,
@@ -56,18 +58,23 @@ beforeAll(async () => {
     if (url.includes('/gemini/')) return Promise.resolve(response({}, false))
     if (url.includes('/regime/status')) return Promise.resolve(response(status(true, true)))
     return Promise.resolve(response({ config: config(111, true) }))
-  }))
-  render(<BrowserRouter><App /></BrowserRouter>)
-  await screen.findByDisplayValue('111')
-  await screen.findByRole('button', { name: 'Stop', exact: true })
-  await switchFund('gemini')
-  // Also warm the failed-load render path (Retry actions) the failure tests hit.
-  await screen.findByRole('button', { name: 'Retry configuration' })
-  await screen.findByRole('button', { name: 'Retry engine status' })
-  cleanup()
-  vi.unstubAllGlobals()
+  }, { manualCleanup: true })
+  try {
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByDisplayValue('111')
+    await screen.findByRole('button', { name: 'Stop', exact: true })
+    await switchFund('gemini')
+    // Also warm the failed-load render path (Retry actions) the failure tests hit.
+    await screen.findByRole('button', { name: 'Retry configuration' })
+    await screen.findByRole('button', { name: 'Retry engine status' })
+    warmupApi.assertComplete()
+  } finally {
+    cleanup()
+    warmupSocket.close()
+  }
 })
 
+let replyToApi
 beforeEach(() => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   read = vi.fn(url => {
@@ -75,16 +82,41 @@ beforeEach(() => {
     if (url.includes('/regime/status')) return response(status(true, true))
     return response({})
   })
-  vi.stubGlobal('fetch', vi.fn((url, options) => {
-    if (options?.method && options.method !== 'GET') return Promise.resolve(response({}))
-    if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: [
-      ...['coinbase', 'gemini'].map(name => ({
-        name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime', regimeEnabled: true,
-      })),
-      { name: 'coinbase', productId: 'ETH-USDC', strategy: 'regime', regimeEnabled: true },
-    ] }))
-    return Promise.resolve(read(url, options))
-  }))
+  replyToApi = vi.fn((url, options) => {
+      if (options?.method && options.method !== 'GET') return Promise.resolve(response({}))
+      if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: [
+        ...['coinbase', 'gemini'].map(name => ({
+          name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime', regimeEnabled: true,
+        })),
+        { name: 'coinbase', productId: 'ETH-USDC', strategy: 'regime', regimeEnabled: true },
+      ] }))
+      return Promise.resolve(read(url, options))
+    })
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=ETH-USDC',
+    'GET /api/exchanges',
+    'GET /api/gemini/regime/status?pair=BTC-USDC',
+    'GET /api/gemini/regime/config?pair=BTC-USDC',
+    'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/gemini/regime/chart-data?pair=BTC-USDC',
+    'GET /api/gemini/summary?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+    'GET /api/sentinel/status',
+    'POST /api/coinbase/regime/close?pair=BTC-USDC',
+    'POST /api/coinbase/regime/dry-run/reset?pair=BTC-USDC',
+    'POST /api/coinbase/regime/reopen?pair=BTC-USDC',
+    'POST /api/coinbase/regime/start?pair=BTC-USDC',
+    'POST /api/coinbase/regime/stop?pair=BTC-USDC',
+    'POST /api/gemini/regime/stop?pair=BTC-USDC',
+    'PUT /api/gemini/config?pair=BTC-USDC',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
@@ -234,9 +266,9 @@ it('rejects late A JSON responses after navigating A → B → A, even when fetc
   let summaryReads = 0, statusReads = 0
   read.mockImplementation(url => {
     if (url.includes('/coinbase/summary')) return ++summaryReads === 1
-      ? { ok: true, json: () => oldSummary.promise } : response({ config: config(333) })
+      ? Response.json(oldSummary.promise) : response({ config: config(333) })
     if (url.includes('/coinbase/regime/status')) return ++statusReads === 1
-      ? { ok: true, json: () => oldStatus.promise } : response(status(false))
+      ? Response.json(oldStatus.promise) : response(status(false))
     if (url.includes('/gemini/summary')) return response({ config: config(222) })
     if (url.includes('/gemini/regime/status')) return response(status(false))
     return response({})
@@ -290,7 +322,7 @@ it('invalidates known status on a failed reconnect read for the same fund and re
   await screen.findByDisplayValue('111')
   await screen.findByRole('button', { name: 'Stop', exact: true })
   read.mockImplementation(url => url.includes('/regime/status') ? response({}, false) : response({}))
-  await act(async () => socket.fire('connect'))
+  await act(async () => socket.reconnect())
   await screen.findByRole('button', { name: 'Retry engine status' })
   expectUnknownStatus()
   read.mockImplementation(() => response(status(false)))
@@ -299,8 +331,8 @@ it('invalidates known status on a failed reconnect read for the same fund and re
 })
 
 it('updates the selector and header immediately after Stop and Start responses', async () => {
-  const request = fetch.getMockImplementation()
-  fetch.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
     ? Promise.resolve(response({ success: true, ...status(true, true) }))
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
@@ -339,10 +371,10 @@ it.each([
 ])('posts %s once when submitted twice before the first response', async (
   endpoint, running, lifecycle, control, confirmation, nextRunning, nextLifecycle, badge,
 ) => {
-  const request = fetch.getMockImplementation()
+  const request = replyToApi.getMockImplementation()
   const mutation = deferred()
   const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
-  fetch.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
+  replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
     ? mutation.promise
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
@@ -379,9 +411,9 @@ it.each([
 })
 
 it('allows the same action on another fund while the previous request is still pending', async () => {
-  const request = fetch.getMockImplementation()
+  const request = replyToApi.getMockImplementation()
   const stops = { coinbase: deferred(), gemini: deferred() }
-  fetch.mockImplementation((url, options) => {
+  replyToApi.mockImplementation((url, options) => {
     const exchange = url.match(/^\/api\/(coinbase|gemini)\/regime\/stop\?/)?.[1]
     return exchange && options?.method === 'POST' ? stops[exchange].promise : request(url, options)
   })
@@ -403,8 +435,8 @@ it('allows the same action on another fund while the previous request is still p
 })
 
 it('shows Closed in the selector and header when starting an already-drained fund', async () => {
-  const request = fetch.getMockImplementation()
-  fetch.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
     ? Promise.resolve(response({ success: true, autoClosed: true }))
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
@@ -437,7 +469,7 @@ it.each(['omitted', 'explicit'])('supersedes only the affected Overview read whe
   const coinbase = deferred()
   const gemini = deferred()
   const funds = listShape === 'explicit' ? overviewFunds.map(fund => ({ ...fund, engineDown: false })) : overviewFunds
-  fetch.mockImplementation(async (url) => {
+  replyToApi.mockImplementation(async (url) => {
     if (url === '/api/exchanges') return response({ exchanges: funds })
     if (url.includes('/coinbase/regime/status')) return coinbase.promise
     if (url.includes('/gemini/regime/status')) return gemini.promise
@@ -448,7 +480,7 @@ it.each(['omitted', 'explicit'])('supersedes only the affected Overview read whe
   await waitFor(() => expect(overviewReads()).toHaveLength(3))
   const [, ...initialReads] = overviewReads()
 
-  const push = (lifecycle, engineDown) => act(async () => socket.fire('regime:state', {
+  const push = (lifecycle, engineDown) => act(async () => socket.emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: !engineDown, lifecycle, engineDown,
   }))
   await push('active', false)
@@ -459,7 +491,7 @@ it.each(['omitted', 'explicit'])('supersedes only the affected Overview read whe
   expect(overviewFundCard('coinbase').getByText('Unreachable')).toBeTruthy()
 
   await act(async () => {
-    coinbase.resolve({ ...response({}, false), status: 503 })
+    coinbase.resolve(Response.json({}, { status: 503 }))
     gemini.resolve(response(status(true)))
   })
   expect(overviewFundCard('gemini').getByText('Running')).toBeTruthy()
@@ -481,10 +513,10 @@ it('refreshes the exchange list and starts fresh Overview status reads on Retry 
   let listReads = 0
   let geminiReads = 0
   let coinbaseReads = 0
-  fetch.mockImplementation(async (url) => {
+  replyToApi.mockImplementation(async (url) => {
     if (url === '/api/exchanges') return ++listReads === 1 ? response({ exchanges: overviewFunds }) : retryList.promise
     if (url.includes('/coinbase/regime/status')) {
-      return ++coinbaseReads === 1 ? { ...response({}, false), status: 503 } : response(status(false))
+      return ++coinbaseReads === 1 ? Response.json({}, { status: 503 }) : response(status(false))
     }
     if (url.includes('/gemini/regime/status')) {
       return ++geminiReads === 1 ? oldGemini.promise : response(status(true))
@@ -511,7 +543,7 @@ it('refreshes the exchange list and starts fresh Overview status reads on Retry 
 it('keeps unselected and productId-only funds current as the gateway broadcasts state', async () => {
   mount()
   await screen.findByRole('button', { name: 'Stop', exact: true })
-  await act(async () => socket.fire('regime:state', {
+  await act(async () => socket.emit('regime:state', {
     exchange: 'GEMINI', pair: 'btc-usdc', isRunning: false, lifecycle: 'draining',
   }))
   fireEvent.click(selectorTrigger())
@@ -522,7 +554,7 @@ it('keeps unselected and productId-only funds current as the gateway broadcasts 
     [{ isRunning: false, lifecycle: 'closed' }, 'Closed'],
     [{ isRunning: false, lifecycle: 'active' }, 'Ready'],
   ]) {
-    await act(async () => socket.fire('regime:state', { exchange: 'COINBASE', pair: 'eth-usdc', ...state }))
+    await act(async () => socket.emit('regime:state', { exchange: 'COINBASE', pair: 'eth-usdc', ...state }))
     expect(screen.getByRole('button', { name: new RegExp(`coinbase ETH-USDC ${label}`) })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
     expect(within(selectorTrigger()).getByText('Dry-Run')).toBeTruthy()
@@ -539,10 +571,10 @@ it('keeps unselected and productId-only funds current as the gateway broadcasts 
 
 it('applies broadcast state received before the initial exchange list arrives', async () => {
   const list = deferred()
-  const request = fetch.getMockImplementation()
-  fetch.mockImplementation((url, options) => url === '/api/exchanges' ? list.promise : request(url, options))
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url === '/api/exchanges' ? list.promise : request(url, options))
   mount()
-  await act(async () => socket.fire('regime:state', {
+  await act(async () => socket.emit('regime:state', {
     exchange: 'gemini', pair: 'BTC-USDC', isRunning: false, lifecycle: 'closed',
   }))
   await act(async () => list.resolve(response({ exchanges: ['coinbase', 'gemini'].map(name => ({
@@ -562,9 +594,9 @@ it('follows pushed regime:state events for the current fund without polling stat
     const statusReads = () => read.mock.calls.filter(([url]) => url.includes('/regime/status')).length
     const before = statusReads()
     expect(intervals.mock.calls.some(([, delay]) => delay === 5000)).toBe(false)
-    await act(async () => socket.fire('regime:state', { exchange: 'gemini', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'active' }))
+    await act(async () => socket.emit('regime:state', { exchange: 'gemini', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'active' }))
     expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
-    await act(async () => socket.fire('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'draining' }))
+    await act(async () => socket.emit('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'draining' }))
     await screen.findByRole('button', { name: 'Start', exact: true })
     await screen.findByText('DRAINING', { exact: true })
     expect(within(selectorTrigger()).getByText('Draining')).toBeTruthy()
@@ -577,7 +609,7 @@ it('follows pushed regime:state events for the current fund without polling stat
 it('hides fund controls while the engine is unreachable and restores them on recovery', async () => {
   mount()
   await screen.findByRole('button', { name: 'Stop', exact: true })
-  await act(async () => socket.fire('regime:state', {
+  await act(async () => socket.emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false,
     lifecycle: 'active', engineDown: true,
   }))
@@ -589,7 +621,7 @@ it('hides fund controls while the engine is unreachable and restores them on rec
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' })) })
   await waitFor(() => expect(screen.getByText('Engine unreachable')).toBeTruthy())
   expectUnknownStatus()
-  await act(async () => socket.fire('regime:state', {
+  await act(async () => socket.emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'active',
   }))
   await screen.findByRole('button', { name: 'Start', exact: true })
@@ -612,11 +644,11 @@ it('reconciles status when the tab becomes visible and detaches its listeners on
   await screen.findByDisplayValue('111')
   await screen.findByRole('button', { name: 'Stop', exact: true })
   // The header state hook and the summary refresh each listen.
-  expect(socket.count('regime:state')).toBe(2)
+  expect(listenerCount('regime:state')).toBe(2)
   read.mockImplementation(url => url.includes('/regime/status') ? response(status(false)) : response({ config: config(111, true) }))
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   await screen.findByRole('button', { name: 'Start', exact: true })
   page.unmount()
-  expect(socket.count('regime:state')).toBe(0)
-  expect(socket.count('connect')).toBe(0)
+  expect(listenerCount('regime:state')).toBe(0)
+  expect(listenerCount('connect')).toBe(0)
 })

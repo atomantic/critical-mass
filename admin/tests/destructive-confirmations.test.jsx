@@ -6,6 +6,7 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import AIProviders from '../src/components/ai/Providers'
 import KeysConfig from '../src/components/KeysConfig'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 vi.mock('../src/hooks/useSentinelSocket', () => ({ default: () => ({ connected: true }) }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
@@ -15,15 +16,25 @@ beforeEach(() => {
   alerts = [{ id: 1, title: 'News', severity: 'critical', dismissed: false }]
   writes = []; fail = false; failMessage = 'Delete failed'; release = null
   providers = [{ id: 'provider-1', name: 'OpenAI', type: 'api', enabled: true, endpoint: 'https://api.example.com' }]
-  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+  mockApi([
+    'DELETE /api/providers/provider-1',
+    'DELETE /api/sentinel/alerts',
+    'DELETE /api/updown/trades/7',
+    'GET /api/providers',
+    'GET /api/runs?limit=20',
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/status',
+    'GET /api/updown/trades',
+    'PUT /api/sentinel/config',
+  ], async (url, options) => {
     if (options?.method && options.method !== 'GET') {
       writes.push({ url, ...options })
       if (release) await release
       if (options.method === 'DELETE' && !fail) providers = []
-      return { ok: !fail, status: fail ? 400 : 200, json: async () => fail ? { error: failMessage } : ({}) }
+      return jsonReply(fail ? { error: failMessage } : ({}), fail ? 400 : 200)
     }
-    return { ok: true, json: async () => url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url === '/api/runs?limit=20' ? { runs: [] } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts } }
-  }))
+    return Response.json(url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url === '/api/runs?limit=20' ? { runs: [] } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts })
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function escape() {
@@ -120,7 +131,7 @@ it('clearing alerts retains rows after a failed write', async () => {
 })
 
 it('shared API key deletion names every fund and the running-fund impact', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ configured: true }) })))
+  mockApi(['GET /api/gemini/keys'], async () => Response.json({ configured: true }))
   const funds = [
     { pair: 'BTCUSD', regimeRunning: true },
     { pair: 'ETHUSD', regimeRunning: false },
@@ -136,7 +147,7 @@ it('shared API key deletion names every fund and the running-fund impact', async
 })
 
 it.each([['coinbase', 'Coinbase'], ['cryptocom', 'Crypto.com']])('%s uses its display name and omits Gemini heartbeat guidance', async (exchange, name) => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ configured: true }) })))
+  mockApi(['GET /api/coinbase/keys', 'GET /api/cryptocom/keys'], async () => Response.json({ configured: true }))
   render(<KeysConfig exchange={exchange} funds={[{ pair: 'BTCUSD', regimeRunning: false }]} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Delete Keys' }))
   expect(screen.getByRole('heading', { name: `Delete ${name} API keys?` })).toBeTruthy()

@@ -11,20 +11,14 @@ import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardD
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
 import { mergeRegimeStatus, toUnreachableStatus, createFundStatusOwner } from '../src/utils/regimeStatusSnapshot.mjs'
 import { STATUS_STALE_MS, useFundStatus } from '../src/hooks/useFundStatus'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const handlers = new Map()
-const socket = {
-  connected: true,
-  subscribe: () => {},
-  unsubscribe: () => {},
-  on: (e, h) => { if (!handlers.has(e)) handlers.set(e, new Set()); handlers.get(e).add(h) },
-  off: (e, h) => handlers.get(e)?.delete(h),
-}
+let socket
 const emitStatus = status => act(() => {
-  for (const h of [...(handlers.get('regime:status') || [])]) h({ exchange: 'coinbase', pair: 'BTC-USDC', status })
+  socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status })
 })
 
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 const addToast = vi.hoisted(() => vi.fn())
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast }) }))
@@ -64,31 +58,52 @@ let httpStatus
 let statusResponse
 let mutationResponse
 
-const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data })
+const reply = (data, status = 200) => jsonReply(data, status)
 const statusReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/status')).length
 
 // Exercise the real confirmation dialogs in jsdom.
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
+let replyToApi
 beforeEach(() => {
-  handlers.clear()
+  socket = fakeRealtime({ shared: true, startConnected: true })
   addToast.mockClear()
   httpStatus = runningStatus()
   statusResponse = null
   mutationResponse = null
-  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+  replyToApi = vi.fn(async (url, options) => {
     if (options?.method === 'POST' && mutationResponse) return mutationResponse()
     if (url.includes('/regime/status') && statusResponse) return statusResponse()
-    return { ok: true, json: async () => {
       if (url.includes('/regime/config')) return { config }
       if (url.includes('/regime/status')) return { status: httpStatus }
       if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
       if (url.includes('/regime/preview-ladder')) return { success: true, preview: { levelCount: 1, levels: [{ price: 59000, sizeUsdc: 100, assetQty: 0.001, distancePct: 1 }], totalBudget: 100, lowerBoundPct: 10 } }
       if (url.includes('/presets/')) return { presets: {} }
       return {}
-    } }
-  }))
+    })
+  mockApi([
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/preview-ladder?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/regime/cancel-ladder?pair=BTC-USDC',
+    'POST /api/coinbase/regime/rebuild-ladder?pair=BTC-USDC',
+    'POST /api/coinbase/regime/reconcile-placement-intent?pair=BTC-USDC',
+    'POST /api/coinbase/regime/reset-cycle?pair=BTC-USDC',
+    'POST /api/coinbase/regime/rollup-all?pair=BTC-USDC',
+    'POST /api/coinbase/regime/rollup-body?pair=BTC-USDC',
+    'POST /api/coinbase/regime/set-body-tp-price?pair=BTC-USDC',
+    'POST /api/coinbase/regime/set-body-tp?pair=BTC-USDC',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
@@ -159,7 +174,7 @@ describe('RegimeDashboard status freshness', () => {
     act(() => { read = result.current.fetchStatus() })
     emitStatus(stoppedStatus(60500))
     await act(async () => {
-      respond({ ok: true, json: async () => ({ status: runningStatus(60400) }) })
+      respond(Response.json({ status: runningStatus(60400) }))
       await read
     })
     expect(result.current.status.isRunning).toBe(false)
@@ -514,9 +529,9 @@ describe('status shared by mounted regime tabs', () => {
   })
 
   it('shows an unreachable status while Cost Basis is still reading its own data', async () => {
-    const otherFetch = fetch.getMockImplementation()
+    const otherFetch = replyToApi.getMockImplementation()
     let releaseFills
-    fetch.mockImplementation((url, options) => url.includes('/regime/fills/cycles')
+    replyToApi.mockImplementation((url, options) => url.includes('/regime/fills/cycles')
       ? new Promise(resolve => { releaseFills = resolve })
       : otherFetch(url, options))
     statusResponse = async () => reply({ status: stoppedStatus(0, { engineDown: true }) })

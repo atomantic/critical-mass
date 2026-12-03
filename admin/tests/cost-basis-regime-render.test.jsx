@@ -1,27 +1,31 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CostBasisDCA from '../src/components/CostBasisDCA'
 import CostBasisRegime from '../src/components/CostBasisRegime'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Issue #499: the numeric states the Cost Basis page derives (unrealized,
 // realized, total return, completed vs current cycles, dry-run badge) and the
 // local table overflow wrapper, rendered rather than read from source text.
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ on() {}, off() {}, subscribe() {}, unsubscribe() {} }),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const serve = ({ position, isDryRun = false, cycles = [], detailFills = [] }) => {
-  vi.stubGlobal('fetch', vi.fn(async (url) => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async (url) => {
     url = String(url)
     const data = url.includes('/regime/status')
       ? { status: { isDryRun, position, market: { lastPrice: 120 } } }
       : url.includes('/regime/fills/cycles')
         ? { cycles, detailFills, revision: 'r1' }
         : { config: { productId: 'BTC-USDC' } }
-    return { ok: true, status: 200, json: async () => data }
-  }))
+    return Response.json(data)
+  })
 }
 const row = (label) => screen.getAllByText(label)[0].parentElement
 
@@ -82,7 +86,7 @@ it('shows paired USD even for sells with no buys in their cycle and discloses ol
 })
 
 it('prices only the held part of a DCA order after a partial cancelled sale', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ currentPrice: 120 }) })))
+  mockApi(['GET /api/coinbase/status?pair=BTC-USDC'], async () => Response.json({ currentPrice: 120 }))
   const order = { date: '2026-11-01', status: 'sell_failed', assetBought: 1, executedSellQuantity: 0.4,
     costBasis: 100, buyPrice: 100, costPerAsset: 100, holdback: 0.1, sellQuantity: 0.5, sellPrice: 130, netFees: 0 }
   render(<CostBasisDCA pair="BTC-USDC" summary={{ config: { productId: 'BTC-USDC' }, costBasis: {

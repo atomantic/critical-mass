@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/hooks/useSentinelSocket.js', () => ({
   default: () => ({ connected: true }),
@@ -19,7 +20,7 @@ const initialConfig = {
 let config
 let write
 let readbackFails
-const reply = (body, status = 200) => ({ ok: status === 200, status, json: async () => body })
+const reply = (body, status = 200) => jsonReply(body, status)
 
 beforeEach(() => {
   config = structuredClone(initialConfig)
@@ -33,14 +34,19 @@ beforeEach(() => {
     }
     return reply({ config })
   })
-  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+  mockApi([
+    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/status',
+    'POST /api/sentinel/poll',
+    'PUT /api/sentinel/config',
+  ], async (url, options) => {
     if (url === '/api/sentinel/status') {
       if (readbackFails) return reply({ error: 'Status unavailable' }, 503)
       return reply({ running: true, config })
     }
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return write(JSON.parse(options.body))
     return reply({ items: [] })
-  }))
+  })
 })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })

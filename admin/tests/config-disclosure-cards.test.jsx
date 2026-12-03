@@ -8,14 +8,15 @@ import ConfigEditor from '../src/components/ConfigEditor'
 import { DurationInput } from '../src/components/ui/FormControls'
 import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from '../src/utils/regimeCardState.mjs'
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
-const stub = (putStatus = 200, putBody = {}) => vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => (
-  options.method ? { ok: putStatus < 300, status: putStatus, json: async () => putBody } : { ok: true, status: 200, json: async () => ({ presets: {} }) })))
+const stub = (putStatus = 200, putBody = {}) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
+  options.method ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
 const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={defaults} strategy="regime" />)
 const card = title => screen.getByText(title, { selector: 'h3' }).closest('details')
 

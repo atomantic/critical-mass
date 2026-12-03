@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
+import { mockApi } from './fixtures/vitestApi'
 
 const fixture = vi.hoisted(() => ({ status: null, addToast: vi.fn(), setStatus: vi.fn(), initializeFromCache: vi.fn() }))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
@@ -42,13 +43,22 @@ HTMLDialogElement.prototype.close = function () { this.open = false; this.dispat
 
 beforeEach(() => {
   fixture.status = runningStatus()
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => {
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/regime/reconcile-placement-intent?pair=BTC-USDC',
+    'PUT /api/coinbase/regime/config?pair=BTC-USDC',
+  ], async (url) => {
     if (url.includes('/regime/config')) return { config }
     if (url.includes('/regime/status')) return { status: fixture.status }
     if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
     if (url.includes('/presets/')) return { presets }
     return {}
-  } })))
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
@@ -65,12 +75,19 @@ describe('RegimeDashboard progressive paint', () => {
       'fills/cycles': { detailFills: [], fillCount: 0, fillCycleGroups: [] },
       'chart-data': {}, presets: { presets },
     }
-    vi.stubGlobal('fetch', vi.fn((url) => {
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], (url) => {
       const key = Object.keys(bodies).find(k => url.includes(k.includes('/') || k === 'chart-data' || k === 'presets' ? `/${k}` : `/regime/${k}`))
-      const respond = () => ({ ok: true, json: async () => bodies[key] ?? {} })
+      const respond = () => Response.json(bodies[key] ?? {})
       if (!pending.includes(key)) return Promise.resolve(respond())
       return new Promise(resolve => { gates[key] = () => resolve(respond()) })
-    }))
+    })
     return gates
   }
 
@@ -128,9 +145,16 @@ describe('RegimeDashboard progressive paint', () => {
   })
 
   it('shows a fills error notice, not a loading state, when the first fills read fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url) => url.includes('/regime/fills')
-      ? { ok: false, status: 500, json: async () => ({}) }
-      : { ok: true, json: async () => url.includes('/regime/config') ? { config } : url.includes('/regime/status') ? { status: fixture.status } : url.includes('/presets/') ? { presets } : {} }))
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => url.includes('/regime/fills')
+      ? Response.json({}, { status: 500 })
+      : Response.json(url.includes('/regime/config') ? { config } : url.includes('/regime/status') ? { status: fixture.status } : url.includes('/presets/') ? { presets } : {}))
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     await screen.findByText(/Fills unavailable/)
     expect(screen.queryByText('Loading fills…')).toBeNull()
@@ -260,10 +284,17 @@ describe('RegimeDashboard failed reads', () => {
     const goodFetch = fetch
     fixture.status = null
     let failing = true
-    vi.stubGlobal('fetch', vi.fn(async (...args) => {
-      if (failing && /regime\/(status|fills)/.test(args[0])) return { ok: false, status: 504 }
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (...args) => {
+      if (failing && /regime\/(status|fills)/.test(args[0])) return new Response(null, { status: 504 })
       return goodFetch(...args)
-    }))
+    })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByText('Fills unavailable.')).toBeTruthy()
@@ -284,10 +315,17 @@ describe('RegimeDashboard failed reads', () => {
   it('reports rejected status and configuration reads independently', async () => {
     const goodFetch = fetch
     fixture.status = null
-    vi.stubGlobal('fetch', vi.fn(async (...args) => {
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (...args) => {
       if (/regime\/(status|config)/.test(args[0])) throw new Error('offline')
       return goodFetch(...args)
-    }))
+    })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     const banner = await screen.findByRole('alert')
     expect(banner.textContent).toContain('Status request failed')
@@ -300,11 +338,17 @@ describe('RegimeDashboard failed reads', () => {
     const snapshot = runningStatus()
     const fills = [{ orderId: 'buy-1', side: 'buy', size: 0.01, price: 50000 }]
     let failing = false
-    vi.stubGlobal('fetch', vi.fn(async url => {
-      if (failing) return { ok: false, status: 504 }
-      return { ok: true, json: async () => url.includes('/status') ? { status: snapshot }
-        : url.includes('/config') ? { config } : url.includes('/fills') ? { detailFills: fills, fillCount: fills.length, fillCycleGroups: [] } : {} }
-    }))
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async url => {
+      if (failing) return new Response(null, { status: 504 })
+      return Response.json(url.includes('/status') ? { status: snapshot }
+        : url.includes('/config') ? { config } : url.includes('/fills') ? { detailFills: fills, fillCount: fills.length, fillCycleGroups: [] } : {})
+    })
     const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
     await waitFor(() => expect(result.current.loading).toBe(false))
     failing = true

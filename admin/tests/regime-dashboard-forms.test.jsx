@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts as render } from './renderWithToasts'
 

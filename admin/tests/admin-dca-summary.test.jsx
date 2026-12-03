@@ -4,7 +4,7 @@ import { act, cleanup, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import CostBasisDCA from '../src/components/CostBasisDCA'
 import { fakeRealtime } from './fixtures/fakeRealtime'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
 afterEach(cleanup)

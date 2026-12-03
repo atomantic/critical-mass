@@ -2,21 +2,21 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
 import { describeActionFailure } from '../src/utils/actionFailure.mjs'
+import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const reply = (status, body) => ({
-  ok: status < 400,
-  status,
-  json: async () => {
-    if (body === undefined) throw new SyntaxError('Unexpected token < in JSON')
-    return body
-  },
-})
+const reply = (status, body) => body === undefined
+  ? new Response('<html>Bad gateway</html>', { status })
+  : Response.json(body, { status })
 
 function setup(response) {
   const addToast = vi.fn()
-  vi.stubGlobal('fetch', vi.fn(async () => response))
+  mockApi([
+    'POST /api/coinbase/regime/cancel-ladder',
+    'POST /api/coinbase/regime/reset-cycle',
+    'POST /api/coinbase/regime/resume',
+  ], async () => response)
   const { result } = renderHook(() => useRegimeDashboardActions({
     exchange: 'coinbase', pairQuery: '', addToast,
     setSocketStatus: vi.fn(), fetchStatus: vi.fn(), fetchConfig: vi.fn(), fetchFills: vi.fn(),

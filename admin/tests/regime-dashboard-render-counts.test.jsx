@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import { shareStructure } from '../src/utils/structuralShare.mjs'
+import { mockApi } from './fixtures/vitestApi'
 
 // Render counters: the real leaf components are kept (including their real
 // React.memo comparison); only the inner render function is wrapped to count.
@@ -63,13 +64,20 @@ const snapshot = () => ({ ...renders })
 beforeEach(() => {
   Object.assign(renders, { filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null })
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => {
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async (url) => {
     if (url.includes('/regime/config')) return { config }
     if (url.includes('/regime/status')) return { status: store.status }
     if (url.includes('/regime/fills')) return aggregates
     if (url.includes('/presets/')) return { presets: {} }
     return {}
-  } })))
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); store.listeners.clear() })
 

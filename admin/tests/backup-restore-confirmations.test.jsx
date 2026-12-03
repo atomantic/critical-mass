@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
@@ -21,20 +22,27 @@ const listing = {
 }
 
 let writes, writeResponse, compatibility
-const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+const json = (status, body) => jsonReply(body, status)
 
 beforeEach(() => {
   writes = []
   writeResponse = () => json(200, { success: true })
   compatibility = { success: true, compatible: true, legacy: false }
-  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+  mockApi([
+    'DELETE /api/backups/backup-2026-10-20.zip',
+    'GET /api/backups',
+    'GET /api/backups/backup-2026-10-20.zip/compatibility',
+    'POST /api/backups',
+    'POST /api/backups/backup-2026-10-20.zip/restore',
+    'POST /api/backups/fund-state/snap-1/coinbase/ETH-USDC/restore',
+  ], async (url, options = {}) => {
     if (options.method === 'DELETE' || options.method === 'POST') {
       writes.push({ url, method: options.method, body: options.body })
       return writeResponse(url, options)
     }
     if (String(url).endsWith('/compatibility')) return json(200, compatibility)
     return json(200, listing)
-  }))
+  })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 

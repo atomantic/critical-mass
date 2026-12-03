@@ -4,10 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { renderWithToasts } from './renderWithToasts'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ on() {}, off() {}, subscribe() {}, unsubscribe() {} }),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 const socket = vi.hoisted(() => ({ signal: null, tick: null }))
 vi.mock('../src/hooks/useUpDownSocket', () => ({
   useUpDownSocket: () => ({ connected: true, tick: socket.tick, indicators: null, signal: socket.signal, scorecard: null }),
@@ -33,7 +33,11 @@ vi.mock('../src/components/updown/UpDipPanel', () => ({
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); socket.signal = null; socket.tick = null })
 
 it('mounts every dashboard panel once, in column order, and links to the analysis page', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: false, priceSource: 'coinbase' }) })))
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async () => Response.json({ running: false, priceSource: 'coinbase' }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
@@ -45,9 +49,13 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
 
 it('announces only new fills, including successive ADDs, with audio disabled', async () => {
   let resolveStatus
-  vi.stubGlobal('fetch', vi.fn(async url => url === '/api/updown/status'
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async url => url === '/api/updown/status'
     ? new Promise(resolve => { resolveStatus = resolve })
-    : { ok: true, json: async () => ({}) }))
+    : Response.json({}))
   const dashboard = () => <BrowserRouter><UpDownDashboard /></BrowserRouter>
   const { container, rerender } = render(dashboard())
   const region = container.querySelector('[aria-live="polite"][aria-atomic="true"]')
@@ -58,9 +66,7 @@ it('announces only new fills, including successive ADDs, with audio disabled', a
   }
   emit('OPEN', 100)
   expect(region.textContent).toBe('UpDown paper fill: OPEN')
-  resolveStatus({
-    ok: true, json: async () => ({ running: true, priceSource: 'coinbase', latestSignal: { action: 'CLOSE', filled: true } }),
-  })
+  resolveStatus(Response.json({ running: true, priceSource: 'coinbase', latestSignal: { action: 'CLOSE', filled: true } }))
   await screen.findByRole('link', { name: 'Analysis' })
   expect(container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(region)
   emit('ADD', 200, false)
@@ -87,7 +93,11 @@ it('SignalBanner shows the action and strength label for a live signal', async (
 })
 
 it('annotates and plays audio for consecutive ADD fills once per event', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ running: true, priceSource: 'coinbase' }) })))
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async () => Response.json({ running: true, priceSource: 'coinbase' }))
   const start = vi.fn()
   vi.stubGlobal('AudioContext', class {
     createOscillator() { return { start, stop() {}, connect() {}, frequency: {} } }
@@ -107,10 +117,11 @@ it('annotates and plays audio for consecutive ADD fills once per event', async (
 
 it('uses one Up Dip read for both the dashboard chart and panel', async () => {
   const held = { contract: { floor: 59800, ceiling: 61800 } }
-  vi.stubGlobal('fetch', vi.fn(async url => ({
-    ok: true, status: 200,
-    json: async () => url === '/api/updown/up-dip' ? { success: true, held } : { running: false },
-  })))
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async url => Response.json(url === '/api/updown/up-dip' ? { success: true, held } : { running: false }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   await waitFor(() => {
@@ -123,13 +134,17 @@ it('uses one Up Dip read for both the dashboard chart and panel', async () => {
 
 it('mounts no chart before status names the price source', async () => {
   let answer
-  vi.stubGlobal('fetch', vi.fn((url) => (url === '/api/updown/status'
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], (url) => (url === '/api/updown/status'
     ? new Promise((resolve) => { answer = resolve })
-    : Promise.resolve({ ok: true, status: 200, json: async () => ({}) }))))
+    : Promise.resolve(Response.json({}))))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   expect(screen.getByText('Loading UpDown dashboard...')).toBeTruthy()
   expect(screen.queryByText('PriceChart')).toBeNull()
-  answer({ ok: true, status: 200, json: async () => ({ running: true, priceSource: null, stateSource: 'coinbase', pauseReason: 'setting-unreadable' }) })
+  answer(Response.json({ running: true, priceSource: null, stateSource: 'coinbase', pauseReason: 'setting-unreadable' }))
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.queryByText('PriceChart')).toBeNull()
   expect(screen.getByText('Charts load once the price source setting can be read.')).toBeTruthy()
@@ -139,14 +154,22 @@ it('the live dot says paused while a price source hold is in place', async () =>
   const now = Date.now()
   socket.tick = { price: 90_000, timestamp: now, priceSource: 'cryptocom', overlay: null }
   for (const pauseReason of ['source-mismatch', 'setting-unreadable']) {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: true, priceSource: 'cryptocom', stateSource: 'coinbase', pauseReason }) })))
+    mockApi([
+      'GET /api/updown/config',
+      'GET /api/updown/status',
+      'GET /api/updown/up-dip',
+    ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'coinbase', pauseReason }))
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
     await screen.findByRole('link', { name: 'Analysis' })
     expect(screen.getByText('Paused: price source')).toBeTruthy()
     expect(screen.queryByText('Data live')).toBeNull()
     cleanup()
   }
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom', pauseReason: null }) })))
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom', pauseReason: null }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getByText('Data live')).toBeTruthy()
@@ -155,7 +178,11 @@ it('the live dot says paused while a price source hold is in place', async () =>
 it('header shows source and gap', async () => {
   const now = Date.now()
   socket.tick = { price: 90_000, timestamp: now, priceSource: 'cryptocom', overlay: { source: 'coinbase', price: 89_994.4, at: now } }
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom' }) })))
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom' }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getByText('BTC $90,000.00 · Crypto.com index')).toBeTruthy()
@@ -191,9 +218,14 @@ describe('gateway restart confirmation', () => {
   })
 
   async function openRestartDialog(requestRestart) {
-    vi.stubGlobal('fetch', vi.fn(async (url, init) => url === '/api/updown/restart'
+    mockApi([
+      'GET /api/updown/config',
+      'GET /api/updown/status',
+      'GET /api/updown/up-dip',
+      'POST /api/updown/restart',
+    ], async (url, init) => url === '/api/updown/restart'
       ? requestRestart(init)
-      : { ok: true, status: 200, json: async () => ({ running: false, priceSource: 'coinbase' }) }))
+      : Response.json({ running: false, priceSource: 'coinbase' }))
     renderWithToasts(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'Restart server' }))
     return screen.getByRole('dialog', { name: 'Restart the gateway?' })
@@ -227,7 +259,7 @@ describe('gateway restart confirmation', () => {
     expect(requestRestart).toHaveBeenCalledTimes(1)
     expect(dialog.open).toBe(true)
 
-    acceptRestart({ ok: true, status: 202, json: async () => ({ success: true }) })
+    acceptRestart(Response.json({ success: true }, { status: 202 }))
 
     expect(await screen.findByText('Gateway restart requested — reconnecting shortly.')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -235,8 +267,8 @@ describe('gateway restart confirmation', () => {
 
   it('shows the failure in the dialog and allows a retry', async () => {
     const requestRestart = vi.fn()
-      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ success: false, error: 'PM2 did not respond' }) })
-      .mockResolvedValueOnce({ ok: true, status: 202, json: async () => ({ success: true }) })
+      .mockResolvedValueOnce(Response.json({ success: false, error: 'PM2 did not respond' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ success: true }, { status: 202 }))
     const dialog = await openRestartDialog(requestRestart)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))

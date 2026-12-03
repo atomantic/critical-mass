@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
+import { mockApi } from './fixtures/vitestApi'
 
 const require = createRequire(import.meta.url)
 const { createPositionSizer } = require('../../src/position-sizer')
@@ -11,7 +12,7 @@ vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', get
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('explains profit allocation with an example matching the production sizer', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({}) })))
+  mockApi(['GET /api/presets/aggressiveness'], async () => Response.json({}))
   render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { holdbackRatio: 0.5 } }} strategy="regime" />)
   const input = await screen.findByLabelText('Holdback Ratio')
   const explanation = screen.getByText(/Base allocation:/)

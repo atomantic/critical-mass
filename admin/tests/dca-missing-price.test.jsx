@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CostBasisDCA from '../src/components/CostBasisDCA.jsx'
 import Dashboard from '../src/components/Dashboard.jsx'
+import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 vi.mock('../src/components/ActivityFeed', () => ({ default: () => null }))
@@ -12,7 +13,7 @@ vi.mock('../src/components/DcaPendingBuyRecovery', () => ({ default: () => null 
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const ok = body => ({ ok: true, status: 200, json: async () => body })
+const ok = body => Response.json(body)
 const costBasis = {
   reservesAsset: 0.1, reservesCostBasis: 5000, reservesAvgCost: 50000,
   pendingAsset: 0.1, pendingCostBasis: 5000, pendingAvgCost: 50000,
@@ -29,9 +30,9 @@ const summary = {
 describe('DCA unavailable price', () => {
   it('Cost Basis shows dashes and the API error, then computed values after a good status', async () => {
     let good = false
-    vi.stubGlobal('fetch', vi.fn(async () => good
+    mockApi(['GET /api/coinbase/status?pair=BTC-USDC'], async () => good
       ? ok({ currentPrice: 60000 })
-      : ok({ currentPrice: 0, apiError: 'Exchange down' })))
+      : ok({ currentPrice: 0, apiError: 'Exchange down' }))
     render(<CostBasisDCA pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Exchange down')
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3)
@@ -43,7 +44,7 @@ describe('DCA unavailable price', () => {
   })
 
   it('Cost Basis reports a non-ok status read', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })))
+    mockApi(['GET /api/coinbase/status?pair=BTC-USDC'], async () => Response.json({}, { status: 500 }))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     render(<CostBasisDCA pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('500')
@@ -52,9 +53,9 @@ describe('DCA unavailable price', () => {
 
   it('Dashboard shows dashes for Float P&L and the API error, then values after a good status', async () => {
     let good = false
-    vi.stubGlobal('fetch', vi.fn(async () => good
+    mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], async () => good
       ? ok({ currentPrice: 60000 })
-      : ok({ currentPrice: 0, apiError: 'Exchange down' })))
+      : ok({ currentPrice: 0, apiError: 'Exchange down' }))
     render(<Dashboard pair="BTC-USDC" summary={summary} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Exchange down')
     expect(document.body.textContent).not.toContain('-100')
@@ -76,7 +77,7 @@ const holdingCases = [100, null].flatMap(price =>
 
 describe('DCA Dashboard holdings availability matrix', () => {
   it.each(holdingCases)('price=$price basis=$hasCostBasis realized=$realizedProfit reserves=$reserves', async ({ price, hasCostBasis, realizedProfit, reserves }) => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok({ currentPrice: price, apiError: price ? null : 'Price unavailable' })))
+    mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], async () => ok({ currentPrice: price, apiError: price ? null : 'Price unavailable' }))
     render(<Dashboard pair="BTC-USDC" summary={{
       ...summary,
       state: { ...summary.state, assetReserves: reserves },

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import useCandleData from '../src/hooks/useCandleData'
+import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => {
   cleanup()
@@ -15,15 +16,10 @@ const makeFetchMock = (candlesMap = {}) => vi.fn(async (url, opts) => {
     err.name = 'AbortError'
     throw err
   }
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': 'application/json' }),
-    json: async () => ({
+  return Response.json({
       success: true,
       candles: candlesMap,
-    }),
-  }
+    }, { headers: new Headers({ 'content-type': 'application/json' }) })
 })
 
 // Dispatch simulated prices through the same subscription used by the UpDown chart.
@@ -42,7 +38,7 @@ function useCandleDataWithTicks(exchange, price, timestamp, options) {
 
 describe('useCandleData display limit and live candle preservation', () => {
   it('ignores invalid prices without corrupting live candle extrema', async () => {
-    vi.stubGlobal('fetch', makeFetchMock({ '1m': [
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ] }))
     let props = { tickPrice: null, tickTimestamp: null }
@@ -67,7 +63,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
     const fetchMock = makeFetchMock({ '1m': historical })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/candles/coinbase'], fetchMock)
 
     let props = {
       exchange: 'coinbase',
@@ -143,7 +139,7 @@ describe('useCandleData display limit and live candle preservation', () => {
     const historical = [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
-    vi.stubGlobal('fetch', makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': historical }))
 
     let props = {
       exchange: 'coinbase',
@@ -196,7 +192,7 @@ describe('useCandleData display limit and live candle preservation', () => {
   it('does not replace newer live observations with older values on late historical reply', async () => {
     let resolveFetch
     const delayedFetch = new Promise(resolve => { resolveFetch = resolve })
-    vi.stubGlobal('fetch', vi.fn(() => delayedFetch))
+    mockApi(['GET /api/candles/coinbase'], () => delayedFetch)
 
     let props = {
       exchange: 'coinbase',
@@ -216,11 +212,7 @@ describe('useCandleData display limit and live candle preservation', () => {
 
     // Now resolve delayed historical response with older close=105, high=110, low=95
     await act(async () => {
-      resolveFetch({
-        ok: true,
-        status: 200,
-        headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({
+      resolveFetch(Response.json({
           success: true,
           candles: {
             '1m': [
@@ -228,8 +220,7 @@ describe('useCandleData display limit and live candle preservation', () => {
               { timestamp: 60_000, open: 100, high: 110, low: 95, close: 105, volume: 10 },
             ],
           },
-        }),
-      })
+        }, { headers: new Headers({ 'content-type': 'application/json' }) }))
     })
 
     await vi.waitFor(() => expect(result.current.isLoading).toBe(false))
@@ -246,32 +237,24 @@ describe('useCandleData display limit and live candle preservation', () => {
   it('keeps timeframe/exchange changes isolated without mixing instruments or candle widths', async () => {
     const fetchMock = vi.fn(async (url, opts) => {
       if (url.includes('coinbase')) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        return Response.json({
             success: true,
             candles: {
               '1m': [{ timestamp: 60_000, open: 100, high: 101, low: 99, close: 100 }],
               '5m': [{ timestamp: 300_000, open: 500, high: 505, low: 495, close: 500 }],
             },
-          }),
-        }
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
       if (url.includes('gemini')) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        return Response.json({
             success: true,
             candles: {
               '5m': [{ timestamp: 300_000, open: 700, high: 710, low: 690, close: 700 }],
             },
-          }),
-        }
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
     })
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/candles/coinbase', 'GET /api/candles/gemini'], fetchMock)
 
     let props = {
       exchange: 'coinbase',
@@ -323,7 +306,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       close: 102 + i,
       volume: 100,
     }))
-    vi.stubGlobal('fetch', makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': historical }))
 
     const { result } = renderHook(() =>
       useCandleData('coinbase', { defaultInterval: '1m', maxBucketsOverride: 30 })
@@ -349,7 +332,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       low: 95 + i,
       close: 102 + i,
     }))
-    vi.stubGlobal('fetch', makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': historical }))
 
     let props = {
       exchange: 'coinbase',
@@ -381,7 +364,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 102, volume: 40 },
       { timestamp: 60_000, open: 102, high: 108, low: 101, close: 106, volume: 60 },
     ]
-    vi.stubGlobal('fetch', makeFetchMock({ '5m': historical }))
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '5m': historical }))
 
     const { result } = renderHook(() =>
       useCandleData('coinbase', { defaultInterval: '5m', maxBucketsOverride: 10 })
@@ -404,21 +387,14 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
     let fetchCount = 0
-    vi.stubGlobal('fetch', vi.fn(async () => {
+    mockApi(['GET /api/candles/coinbase'], async () => {
       fetchCount++
       if (fetchCount === 1) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({ success: true, candles: { '1m': historicalInitial } }),
-        }
+        return Response.json({ success: true, candles: { '1m': historicalInitial } }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
       // On retry/refresh after live ticks stop:
       // Finalized candle for t=60_000 closed at 118 (whereas last live tick was 115)
-      return {
-        ok: true, status: 200,
-        headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({
+      return Response.json({
           success: true,
           candles: {
             '1m': [
@@ -426,9 +402,8 @@ describe('useCandleData display limit and live candle preservation', () => {
               { timestamp: 60_000, open: 100, high: 120, low: 95, close: 118, volume: 25 },
             ],
           },
-        }),
-      }
-    }))
+        }, { headers: new Headers({ 'content-type': 'application/json' }) })
+    })
 
     let props = {
       exchange: 'coinbase',
@@ -467,24 +442,17 @@ describe('useCandleData display limit and live candle preservation', () => {
 
   it('preserves live close for unfinished source candles even if refresh occurs after live ticks', async () => {
     let fetchCount = 0
-    vi.stubGlobal('fetch', vi.fn(async () => {
+    mockApi(['GET /api/candles/coinbase'], async () => {
       fetchCount++
       if (fetchCount === 1) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        return Response.json({
             success: true,
             candles: {
               '1m': [{ timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 }],
             },
-          }),
-        }
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
-      return {
-        ok: true, status: 200,
-        headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({
+      return Response.json({
           success: true,
           candles: {
             '1m': [
@@ -493,9 +461,8 @@ describe('useCandleData display limit and live candle preservation', () => {
               { timestamp: 60_000, open: 100, high: 110, low: 95, close: 105, volume: 15 },
             ],
           },
-        }),
-      }
-    }))
+        }, { headers: new Headers({ 'content-type': 'application/json' }) })
+    })
 
     let props = {
       exchange: 'coinbase',
@@ -532,25 +499,18 @@ describe('useCandleData display limit and live candle preservation', () => {
   it('preserves live close when refresh was requested during an unfinished candle even if reply arrives after next candle opens', async () => {
     let resolveRefreshFetch
     let fetchCount = 0
-    vi.stubGlobal('fetch', vi.fn(async () => {
+    mockApi(['GET /api/candles/coinbase'], async () => {
       fetchCount++
       if (fetchCount === 1) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        return Response.json({
             success: true,
             candles: {
               '1m': [{ timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 }],
             },
-          }),
-        }
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
       return new Promise(res => {
-        resolveRefreshFetch = () => res({
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        resolveRefreshFetch = () => res(Response.json({
             success: true,
             candles: {
               '1m': [
@@ -559,10 +519,9 @@ describe('useCandleData display limit and live candle preservation', () => {
                 { timestamp: 60_000, open: 100, high: 125, low: 95, close: 105, volume: 15 },
               ],
             },
-          }),
-        })
+          }, { headers: new Headers({ 'content-type': 'application/json' }) }))
       })
-    }))
+    })
 
     let props = {
       exchange: 'coinbase',
@@ -603,24 +562,17 @@ describe('useCandleData display limit and live candle preservation', () => {
 
   it('does not overwrite finalized historical close when display dependencies change without new tick', async () => {
     let fetchCount = 0
-    vi.stubGlobal('fetch', vi.fn(async () => {
+    mockApi(['GET /api/candles/coinbase'], async () => {
       fetchCount++
       if (fetchCount === 1) {
-        return {
-          ok: true, status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          json: async () => ({
+        return Response.json({
             success: true,
             candles: {
               '1m': [{ timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 }],
             },
-          }),
-        }
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
-      return {
-        ok: true, status: 200,
-        headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({
+      return Response.json({
           success: true,
           candles: {
             '1m': [
@@ -629,9 +581,8 @@ describe('useCandleData display limit and live candle preservation', () => {
               { timestamp: 60_000, open: 100, high: 120, low: 95, close: 118, volume: 20 },
             ],
           },
-        }),
-      }
-    }))
+        }, { headers: new Headers({ 'content-type': 'application/json' }) })
+    })
 
     let props = {
       exchange: 'coinbase',
@@ -682,7 +633,7 @@ it('shares one history read and one missing-timeframe retry across 11 charts', a
     const transport = vi.fn()
       .mockImplementationOnce(first)
       .mockImplementationOnce(retry)
-    vi.stubGlobal('fetch', transport)
+    mockApi(['GET /api/candles/coinbase'], transport)
 
     const ready = renderHook(() => useCandleData('coinbase', { defaultInterval: '1m' }))
     const missing = Array.from({ length: 10 }, (_, i) => renderHook(() =>
@@ -706,7 +657,7 @@ it('keeps idle chart data stable and flushes buffered ticks when the tab returns
   vi.useFakeTimers()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   try {
-    vi.stubGlobal('fetch', makeFetchMock({ '1m': [
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100 },
     ] }))
     const { result, rerender } = renderHook(({ tick }) => useCandleDataWithTicks('coinbase', tick, 1000, { defaultInterval: '1m' }), {
@@ -734,19 +685,13 @@ it('keeps idle chart data stable and flushes buffered ticks when the tab returns
 })
 
 it('historyUrl replaces the exchange endpoint', async () => {
-  const fetchMock = vi.fn(async (url) => ({
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': 'application/json' }),
-    json: async () => ({
+  const fetchMock = vi.fn(async () => Response.json({
       success: true,
       source: 'cryptocom',
       candles: { '1m': [{ timestamp: 0, open: 200, high: 205, low: 195, close: 201, volume: 1 }] },
       overlay: { source: 'coinbase', closes: { '1m': [{ timestamp: 0, close: 101 }], '5m': [{ timestamp: 0, close: 99 }] } },
-    }),
-    url,
   }))
-  vi.stubGlobal('fetch', fetchMock)
+  mockApi(['GET /api/candles/gemini', 'GET /api/updown/candles'], fetchMock)
   const { result } = renderHook(() =>
     useCandleData('coinbase', { defaultInterval: '1m', historyUrl: '/api/updown/candles' })
   )
@@ -763,22 +708,17 @@ it('historyUrl replaces the exchange endpoint', async () => {
 })
 
 describe('history source check', () => {
-  const answer = (source) => ({
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': 'application/json' }),
-    json: async () => ({
+  const answer = (source) => Response.json({
       success: true,
       source,
       candles: { '1m': [{ timestamp: 0, open: 200, high: 205, low: 195, close: source === 'cryptocom' ? 201 : 101, volume: 1 }] },
       overlay: { source: source === 'cryptocom' ? 'coinbase' : 'cryptocom', closes: { '1m': [] } },
-    }),
-  })
+    }, { headers: new Headers({ 'content-type': 'application/json' }) })
 
   it('refetches once when the history is on another venue than the chart expects', async () => {
     const sources = ['coinbase', 'cryptocom']
     const fetchMock = vi.fn(async () => answer(sources.shift()))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/updown/candles'], fetchMock)
     const { result } = renderHook(() =>
       useCandleData('coinbase', { defaultInterval: '1m', historyUrl: '/api/updown/candles', expectedSource: 'cryptocom' })
     )
@@ -791,7 +731,7 @@ describe('history source check', () => {
 
   it('shows an error, and draws nothing, when the refetch is still on the other venue', async () => {
     const fetchMock = vi.fn(async () => answer('coinbase'))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/updown/candles'], fetchMock)
     const { result } = renderHook(() =>
       useCandleData('coinbase', { defaultInterval: '1m', historyUrl: '/api/updown/candles', expectedSource: 'cryptocom' })
     )

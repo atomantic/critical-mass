@@ -1,36 +1,36 @@
 import React from 'react'
 import { createRequire } from 'node:module'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // The page re-reads on `regime:changed`; tests push it through this fake client.
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    on: (event, handler) => { handlers.set(event, [...(handlers.get(event) || []), handler]) },
-    off: (event, handler) => { handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)) },
-    subscribe: () => {},
-    unsubscribe: () => {},
-    fire: (event, payload) => (handlers.get(event) || []).forEach(h => h(payload)),
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 // Changes are throttled to one read per 2 s, counting the mount-time read.
 const pushChange = async () => {
   vi.setSystemTime(Date.now() + 2000)
-  await act(async () => { socket.fire('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
+  await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
 }
 
 const require = createRequire(import.meta.url)
 const { createTransactionsReadView } = require('../../src/transactions-regime-query.js')
-const response = (body, status = 200) => ({ ok: status === 200, status, json: async () => body })
+const response = (body, status = 200) => jsonReply(body, status)
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('coalesces a burst of cycle-search edits into one ledger read', async () => {
   const view = createTransactionsReadView(() => [], () => 'r1')
   const searches = []
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
     url = String(url)
     if (url.includes('/regime/fills?')) {
       const query = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
@@ -41,7 +41,7 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
     return response({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
   const input = await screen.findByLabelText('Cycle ID')
   const before = searches.length
@@ -53,7 +53,19 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
 it('does not carry a pending cycle search to a newly selected fund', async () => {
   const view = createTransactionsReadView(() => [], () => 'r1')
   const searches = []
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/config?pair=ETH-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=ETH-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=ETH-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=eth-search&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=ETH-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=ETH-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+  ], async url => {
     url = String(url)
     if (url.includes('/regime/fills?')) {
       const query = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
@@ -64,7 +76,7 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
     return response({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   const page = render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
   const input = await screen.findByLabelText('Cycle ID')
   fireEvent.change(input, { target: { value: 'old-fund' } })
@@ -92,7 +104,19 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   let revision = 'r1'
   const view = createTransactionsReadView(() => history, () => revision)
   const reads = []
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r2',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle-0&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
     url = String(url)
     if (url.includes('/regime/fills?')) {
       const query = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
@@ -104,7 +128,7 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
     return response({ config: { productId: 'BTC-USDC' } })
-  }))
+  })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
   const input = await screen.findByLabelText('Cycle ID')
   const suggestions = () => [...document.getElementById(input.getAttribute('list')).options].map(option => option.value)

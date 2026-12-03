@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import Providers from '../src/components/ai/Providers'
 import TradeHistory from '../src/components/updown/TradeHistory'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
 afterEach(cleanup)

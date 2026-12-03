@@ -5,23 +5,16 @@ import App from '../src/App'
 import ExchangeSelector from '../src/components/ExchangeSelector'
 import ModalDialog from '../src/components/ui/ModalDialog'
 import { BrowserRouter } from '../src/lib/router'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => false,
   useRegimeEvents: () => ({ connected: false }),
 }))
-const socket = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    subscribe: () => {},
-    unsubscribe: () => {},
-    on: (event, handler) => { handlers.set(event, [...(handlers.get(event) || []), handler]) },
-    off: (event, handler) => { handlers.set(event, (handlers.get(event) || []).filter(h => h !== handler)) },
-    fire: (event, payload) => (handlers.get(event) || []).forEach(h => h(payload)),
-  }
-})
-vi.mock('../src/lib/realtime', () => ({ getRealtimeClient: () => socket }))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 const lazyRoute = vi.hoisted(() => {
   let resolve
   const ready = new Promise(done => { resolve = done })
@@ -32,14 +25,22 @@ vi.mock('../src/components/NotificationsConfig', async () => {
   return { default: () => <button>Destination settings</button> }
 })
 const exchanges = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime' }]
-const response = data => ({ ok: true, json: async () => data })
+const response = data => Response.json(data)
 
+let replyToApi
 beforeEach(() => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
-  vi.stubGlobal('fetch', vi.fn(async url => response(url === '/api/exchanges'
-    ? { exchanges }
-    : url.includes('/summary') ? { config: { productId: 'BTC-USDC', regime: {} } }
-      : url.includes('/regime/status') ? { status: { isRunning: false } } : {})))
+  replyToApi = vi.fn(async url => response(url === '/api/exchanges'
+      ? { exchanges }
+      : url.includes('/summary') ? { config: { productId: 'BTC-USDC', regime: {} } }
+        : url.includes('/regime/status') ? { status: { isRunning: false } } : {}))
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/exchanges',
+    'GET /api/presets/aggressiveness',
+    'GET /api/sentinel/status',
+  ], replyToApi)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete HTMLDialogElement.prototype.showModal; delete HTMLDialogElement.prototype.close })
 
@@ -51,14 +52,14 @@ function openSelector() {
 }
 
 it('updates the fund header immediately on pushed auto-close and reopen', async () => {
-  fetch.mockImplementation(async url => response(url === '/api/exchanges' ? { exchanges } : {
+  replyToApi.mockImplementation(async url => response(url === '/api/exchanges' ? { exchanges } : {
     status: { isRunning: true, lifecycle: { lifecycle: 'draining' } },
   }))
   render(<BrowserRouter><App /></BrowserRouter>)
   await screen.findByText('DRAINING')
   const subNav = within(screen.getByRole('navigation', { name: 'Fund views' }))
   expect(subNav.getByRole('button', { name: 'Stop' })).toBeTruthy()
-  const pushState = lifecycle => socket.fire('regime:state', {
+  const pushState = lifecycle => socket.emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle,
   })
   act(() => pushState('closed'))
@@ -140,7 +141,7 @@ it('hands mobile navigation focus to the committed loading landmark once, includ
   const destination = screen.getByRole('button', { name: 'Destination settings' })
   destination.focus()
   // A pushed status change rerenders the shell without new nav intent.
-  await act(async () => socket.fire('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: true, isDryRun: false, lifecycle: 'active' }))
+  await act(async () => socket.emit('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: true, isDryRun: false, lifecycle: 'active' }))
   expect(document.activeElement).toBe(destination)
 })
 

@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import ManualTrades from '../src/components/ManualTrades'
-import { mockApi } from './fixtures/mockApi'
+import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
 afterEach(cleanup)

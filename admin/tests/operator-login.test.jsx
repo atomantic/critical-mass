@@ -1,23 +1,22 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import OperatorLogin from '../src/components/OperatorLogin'
-import { pauseRealtimeClient, reconnectRealtimeClient } from '../src/lib/realtime'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/lib/realtime', () => ({
-  pauseRealtimeClient: vi.fn(),
-  reconnectRealtimeClient: vi.fn(),
-}))
-
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 function sessionResponse(session = { required: true, authenticated: false }) {
-  return { ok: true, status: 200, json: async () => session }
+  return Response.json(session)
 }
 
 describe('OperatorLogin recovery', () => {
   it('treats a non-OK JSON session response as unreachable', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, json: async () => ({ error: 'proxy error' }) })))
+    mockApi(['GET /api/auth/session'], async () => Response.json({ error: 'proxy error' }, { status: 502 }))
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
 
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
@@ -29,7 +28,7 @@ describe('OperatorLogin recovery', () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(new Error('connection refused'))
       .mockResolvedValueOnce(sessionResponse())
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
 
     const retry = await screen.findByRole('button', { name: 'Try again' })
@@ -45,7 +44,7 @@ describe('OperatorLogin recovery', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse())
       .mockRejectedValueOnce(new Error('connection reset'))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     const password = await screen.findByLabelText('Password')
     fireEvent.change(password, { target: { value: 'correct horse battery staple' } })
@@ -58,8 +57,8 @@ describe('OperatorLogin recovery', () => {
   it.each([429, 502])('does not call HTTP %s a bad password when the response has no error body', async (status) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse())
-      .mockResolvedValueOnce({ ok: false, status, json: async () => { throw new Error('not JSON') } })
-    vi.stubGlobal('fetch', fetchMock)
+      .mockResolvedValueOnce(new Response('Invalid JSON', { status: status }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
@@ -70,8 +69,8 @@ describe('OperatorLogin recovery', () => {
   it('identifies an empty 401 response as a rejected password', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse())
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => { throw new Error('not JSON') } })
-    vi.stubGlobal('fetch', fetchMock)
+      .mockResolvedValueOnce(new Response('Invalid JSON', { status: 401 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
@@ -83,7 +82,7 @@ describe('OperatorLogin recovery', () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(new Error('gateway restarting'))
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: true, bootstrapSecretRequired: true }))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
 
@@ -98,48 +97,53 @@ describe('OperatorLogin session expiry', () => {
   it('pauses realtime on an API 401 and reconnects as soon as sign-in succeeds', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Sign in required' }) })
+      .mockResolvedValueOnce(Response.json({ error: 'Sign in required' }, { status: 401 }))
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false }))
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ authenticated: true }) })
-    vi.stubGlobal('fetch', fetchMock)
+      .mockResolvedValueOnce(Response.json({ authenticated: true }))
+    mockApi([
+      'GET /api/anything',
+      'GET /api/auth/session',
+      'POST /api/auth/session',
+    ], fetchMock)
     const { apiGet } = await import('../src/utils/apiClient')
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     await screen.findByText('Private controls')
     await apiGet('/api/anything')
     expect(await screen.findByLabelText('Password')).toBeTruthy()
     expect(screen.queryByText('Private controls')).toBeNull()
-    expect(pauseRealtimeClient).toHaveBeenCalledTimes(2)
-    expect(reconnectRealtimeClient).not.toHaveBeenCalled()
+    expect(getRealtimeClient().connected).toBe(false)
+    expect(socket.latest().readyState).toBe(3)
+    expect(socket.connections).toHaveLength(1)
 
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByText('Private controls')
-    expect(reconnectRealtimeClient).toHaveBeenCalledTimes(1)
+    expect(socket.connections).toHaveLength(2)
   })
 
   it('resumes realtime when the post-401 session probe finds the session still valid', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Sign in required' }) })
+      .mockResolvedValueOnce(Response.json({ error: 'Sign in required' }, { status: 401 }))
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/anything', 'GET /api/auth/session'], fetchMock)
     const { apiGet } = await import('../src/utils/apiClient')
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     await screen.findByText('Private controls')
-    expect(reconnectRealtimeClient).not.toHaveBeenCalled()
+    expect(socket.connections).toHaveLength(1)
     await apiGet('/api/anything')
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
     await screen.findByText('Private controls')
-    expect(pauseRealtimeClient).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(reconnectRealtimeClient).toHaveBeenCalledTimes(1))
+    expect(socket.connections[0].readyState).toBe(3)
+    await waitFor(() => expect(socket.connections).toHaveLength(2))
   })
 
   it('re-probes session after unauthorized and displays the current bootstrap requirements', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Sign in required' }) })
+      .mockResolvedValueOnce(Response.json({ error: 'Sign in required' }, { status: 401 }))
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: true, bootstrapSecretRequired: true }))
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi(['GET /api/anything', 'GET /api/auth/session'], fetchMock)
     const { apiGet } = await import('../src/utils/apiClient')
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     await screen.findByText('Private controls')
@@ -155,10 +159,14 @@ describe('OperatorLogin session expiry', () => {
     const probe = new Promise((resolve) => { resolveProbe = resolve })
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) })
-      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) })
+      .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
       .mockReturnValueOnce(probe)
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/auth/session',
+      'GET /api/one',
+      'GET /api/two',
+    ], fetchMock)
     const { apiGet } = await import('../src/utils/apiClient')
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     await screen.findByText('Private controls')
@@ -176,7 +184,11 @@ describe('OperatorLogin session expiry', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: bootstrap, bootstrapSecretRequired: bootstrap }))
       .mockReturnValueOnce(pending)
-    vi.stubGlobal('fetch', fetchMock)
+    mockApi([
+      'GET /api/auth/session',
+      'POST /api/auth/session',
+      'PUT /api/auth/password',
+    ], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     const password = await screen.findByLabelText(bootstrap ? 'New password' : 'Password')
     if (bootstrap) {
@@ -190,16 +202,16 @@ describe('OperatorLogin session expiry', () => {
     await waitFor(() => expect(button.disabled).toBe(true))
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(password.disabled).toBe(true)
-    resolveSubmit({ ok: false, status: 401, json: async () => ({}) })
+    resolveSubmit(Response.json({}, { status: 401 }))
     await screen.findByRole('alert')
     expect(screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' }).disabled).toBe(false)
   })
 
   it('does not patch window.fetch', async () => {
     const stub = vi.fn().mockResolvedValue(sessionResponse({ required: false, authenticated: false }))
-    vi.stubGlobal('fetch', stub)
+    const api = mockApi(['GET /api/auth/session'], stub)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     await screen.findByText('Private controls')
-    expect(window.fetch).toBe(stub)
+    expect(window.fetch).toBe(api.fetch)
   })
 })

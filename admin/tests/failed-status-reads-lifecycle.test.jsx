@@ -1,21 +1,21 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import Optimizer from '../src/components/Optimizer'
 import Dashboard from '../src/components/Dashboard'
 import useDcaConversion from '../src/components/regime/useDcaConversion'
 import EmptyRegimeState from '../src/components/regime/EmptyRegimeState'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const toasts = []
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: t => toasts.push(t) }) }))
-vi.mock('../src/lib/realtime', () => ({
-  getRealtimeClient: () => ({ on: () => {}, off: () => {}, connect: () => {}, disconnect: () => {}, emit: () => {} }),
-}))
+beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); toasts.length = 0 })
 
-const ok = body => ({ ok: true, status: 200, json: async () => body })
-const fail = (status, body = {}) => ({ ok: false, status, json: async () => body })
+const ok = body => Response.json(body)
+const fail = (status, body = {}) => jsonReply(body, status)
 
 const cached = {
   cached: true, fundSize: 5000, cachedAt: 1, totalCombinations: 1, duration: 1000, topResults: [],
@@ -24,10 +24,10 @@ const cached = {
 }
 
 it('optimizer keeps results and shows the error when clearing the cache fails', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+  mockApi(['DELETE /api/coinbase/optimizer/cache?pair=BTC-USDC', 'GET /api/coinbase/optimizer/cache?pair=BTC-USDC'], async (url, opts = {}) => {
     if (opts.method === 'DELETE') return fail(500, { success: false, error: 'unlink failed' })
     return ok(cached)
-  }))
+  })
   render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
   const clear = await screen.findByRole('button', { name: /clear cache/i })
   fireEvent.click(clear)
@@ -36,14 +36,14 @@ it('optimizer keeps results and shows the error when clearing the cache fails', 
 })
 
 it('optimizer shows an error instead of "no cached results" when the cache read returns 500', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => fail(500, { error: 'disk error' })))
+  mockApi(['GET /api/coinbase/optimizer/cache?pair=BTC-USDC'], async () => fail(500, { error: 'disk error' }))
   render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
   expect(await screen.findByText(/Could not load cached optimizer results\. disk error/)).toBeTruthy()
 })
 
 it('DCA state read failure keeps dcaState null, reports the error and recovers on retry', async () => {
   let down = true
-  vi.stubGlobal('fetch', vi.fn(async () => down ? fail(500, { error: 'boom', orders: [{ status: 'pending' }] }) : ok({ orders: [{ status: 'pending' }] })))
+  mockApi(['GET /api/coinbase/state'], async () => down ? fail(500, { error: 'boom', orders: [{ status: 'pending' }] }) : ok({ orders: [{ status: 'pending' }] }))
   const { result } = renderHook(() => useDcaConversion({ exchange: 'coinbase', pairQuery: '', isRunning: false, addToast: vi.fn() }))
   await waitFor(() => expect(result.current.dcaStateError).toBe('boom'))
   expect(result.current.dcaState).toBeNull()
@@ -72,7 +72,7 @@ const summary = {
 
 it.each([[503], [504]])('dashboard hides Export to Regime when the regime status read returns %i', async status => {
   const fetchMock = vi.fn(async url => String(url).includes('/regime/status') ? fail(status, { running: false }) : ok({}))
-  vi.stubGlobal('fetch', fetchMock)
+  mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], fetchMock)
   render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
   await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/regime/status'))).toBe(true))
   expect(await screen.findByText(/Pending Sell Orders/)).toBeTruthy()
@@ -80,7 +80,7 @@ it.each([[503], [504]])('dashboard hides Export to Regime when the regime status
 })
 
 it('dashboard shows Export to Regime when status reads successfully as not running', async () => {
-  vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('/regime/status') ? ok({ running: false }) : ok({})))
+  mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], async url => String(url).includes('/regime/status') ? ok({ running: false }) : ok({}))
   render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
   expect(await screen.findByRole('button', { name: 'Export to Regime' })).toBeTruthy()
 })

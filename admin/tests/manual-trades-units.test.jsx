@@ -2,6 +2,7 @@ import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ManualTrades from '../src/components/ManualTrades'
+import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -9,12 +10,14 @@ const sellOrder = { orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1.
 const buyOrder = { ...sellOrder, orderId: 'buy-order-0987654321', side: 'buy', avgPrice: 2.4 }
 
 async function openImportFor(pair, unaccountedOrders) {
-  vi.stubGlobal('fetch', vi.fn(async url => ({
-    ok: true,
-    json: async () => url.includes('/manual-trades')
+  mockApi([
+    'GET /api/cryptocom/regime/manual-trades?pair=CRO_USD',
+    'GET /api/cryptocom/regime/manual-trades?pair=ETH-USDC',
+    'POST /api/cryptocom/regime/unaccounted-fills?pair=CRO_USD',
+    'POST /api/cryptocom/regime/unaccounted-fills?pair=ETH-USDC',
+  ], async url => Response.json(url.includes('/manual-trades')
       ? { success: true, trades: [] }
-      : { success: true, pending: false, unaccountedOrders },
-  })))
+      : { success: true, pending: false, unaccountedOrders }))
   render(<ManualTrades exchange="cryptocom" pair={pair} />)
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })

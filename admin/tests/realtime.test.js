@@ -1,39 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { connect } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-// Stand-in for the browser WebSocket plus the gateway side of the protocol.
-class FakeSocket {
-  constructor(url) {
-    this.url = url
-    this.readyState = 0
-    this.sent = []
-    FakeSocket.instances.push(this)
-  }
-
-  send(data) { this.sent.push(JSON.parse(data)) }
-
-  close() { this.readyState = 3 }
-
-  accept({ id = `socket-${FakeSocket.instances.length}`, pingInterval = 25000, pingTimeout = 20000 } = {}) {
-    this.readyState = 1
-    this.push({ t: 'open', id, pingInterval, pingTimeout })
-  }
-
-  push(frame) { this.onmessage?.({ data: JSON.stringify(frame) }) }
-
-  // Transport lost (gateway restart, refused upgrade, network drop).
-  fail() {
-    this.readyState = 3
-    this.onclose?.({ code: 1006 })
-  }
-}
-
-const latest = () => FakeSocket.instances.at(-1)
-const open = (options) => connect({ url: 'ws://gateway.test/realtime', createSocket: (url) => new FakeSocket(url), ...options })
+let socket
+const latest = () => socket.latest()
+const open = (options) => connect({ url: 'ws://gateway.test/realtime', createSocket: socket.createSocket, ...options })
 
 beforeEach(() => {
-  FakeSocket.instances = []
   vi.useFakeTimers()
+  socket = fakeRealtime()
 })
 
 afterEach(() => {
@@ -43,7 +18,7 @@ afterEach(() => {
 describe('realtime client', () => {
   it('connects to the page origin by default and reports the bus id once the gateway accepts it', () => {
     const created = []
-    const client = connect({ createSocket: (url) => { created.push(url); return new FakeSocket(url) } })
+    const client = connect({ createSocket: (url) => { created.push(url); return socket.createSocket(url) } })
     expect(created).toEqual([`ws://${window.location.host}/realtime?scopedRegimeStatus=1`])
     const onConnect = vi.fn()
     client.on('connect', onConnect)
@@ -102,9 +77,9 @@ describe('realtime client', () => {
     // 1 s, then 2 s, 4 s ... capped at 30 s while attempts keep failing.
     const delays = []
     for (let i = 0; i < 7; i++) {
-      const count = FakeSocket.instances.length
+      const count = socket.connections.length
       let waited = 0
-      while (FakeSocket.instances.length === count) {
+      while (socket.connections.length === count) {
         vi.advanceTimersByTime(250)
         waited += 250
       }
@@ -122,10 +97,10 @@ describe('realtime client', () => {
     expect(order).toEqual(['connect', 'disconnect', ...Array(6).fill('connect_error'), 'connect'])
 
     // A successful connection resets the backoff.
-    const count = FakeSocket.instances.length
+    const count = socket.connections.length
     latest().fail()
     vi.advanceTimersByTime(1000)
-    expect(FakeSocket.instances.length).toBe(count + 1)
+    expect(socket.connections.length).toBe(count + 1)
     client.close()
   })
 
@@ -160,9 +135,9 @@ describe('realtime client', () => {
     client.emit('logs:flush', { processName: 'critical-mass' })
 
     vi.advanceTimersByTime(60000)
-    expect(FakeSocket.instances).toHaveLength(1)
+    expect(socket.connections).toHaveLength(1)
     client.reconnect()
-    expect(FakeSocket.instances).toHaveLength(2)
+    expect(socket.connections).toHaveLength(2)
     latest().accept()
     expect(latest().sent).toEqual([])
     client.close()
@@ -174,9 +149,9 @@ describe('realtime client', () => {
     client.on('connect_error', onError)
     vi.advanceTimersByTime(500)
     expect(onError).toHaveBeenCalledTimes(1)
-    expect(FakeSocket.instances[0].readyState).toBe(3)
+    expect(socket.connections[0].readyState).toBe(3)
     vi.advanceTimersByTime(1000)
-    expect(FakeSocket.instances).toHaveLength(2)
+    expect(socket.connections).toHaveLength(2)
     client.close()
   })
 
@@ -184,16 +159,16 @@ describe('realtime client', () => {
     const client = open()
     latest().accept()
     client.reconnect()
-    expect(FakeSocket.instances).toHaveLength(2)
+    expect(socket.connections).toHaveLength(2)
     latest().accept({ id: 'second' })
     expect(client.id).toBe('second')
     client.close()
     expect(client.connected).toBe(false)
     expect(latest().readyState).toBe(3)
     vi.advanceTimersByTime(60000)
-    expect(FakeSocket.instances).toHaveLength(2)
+    expect(socket.connections).toHaveLength(2)
     client.reconnect()
-    expect(FakeSocket.instances).toHaveLength(2)
+    expect(socket.connections).toHaveLength(2)
   })
 
   it('keeps delivering to other listeners when one throws', () => {
