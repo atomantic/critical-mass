@@ -1,8 +1,10 @@
+import { apiGet } from '../../utils/apiClient'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
-import { useState, useEffect, useCallback, useId } from 'react'
+import { useState, useId } from 'react'
 import { Link } from '../../lib/router'
 import { ArrowLeft, RefreshCw } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
@@ -10,8 +12,6 @@ import { AXIS_TICK, GRID } from '../charts/chartUtils'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import StatCard from '../ui/StatCard'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
-import { createRequestOwner } from '../../utils/requestOwner.mjs'
-import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
 
 const RANGES = [
   { label: '1d', days: 1 },
@@ -52,51 +52,21 @@ export default function ScorecardAnalysis() {
   const heatmapHeadingId = useId()
   const rangeId = useId()
   const [range, setRange] = useState(7)
-  // The snapshot remembers which range it answers, so a range switch never
-  // shows the previous range's numbers under the new selection.
-  const [snapshot, setSnapshot] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  // Range switches, the poll and manual refreshes overlap; only the newest
-  // read may commit, so a slow response for an older range cannot win.
-  const [owner] = useState(createRequestOwner)
-
-  const fetchData = useCallback(async () => {
-    setLoading(true)
+  const { data, loading, error, reload: fetchData } = useOwnedResource(options => {
     const to = new Date()
     const from = new Date(to.getTime() - range * 86400000)
     const params = new URLSearchParams({
       from: from.toISOString().slice(0, 10),
       to: to.toISOString().slice(0, 10),
     })
-    const { owned, data: json, error } = await owner.read(`/api/updown/scorecard-analysis?${params}`)
-    if (!owned) return
-    if (json) {
-      setSnapshot({ range, data: json })
-      setError(null)
-    } else {
-      setError(error || 'Could not load scorecard analysis.')
-    }
-    setLoading(false)
-  }, [range, owner])
-
-  useEffect(() => {
-    setError(null)
-  }, [fetchData, owner])
-  // One read per range, then re-read when the scorecard changes (a paper fill
-  // or signal), at most every 30 s, instead of polling every minute (#1880).
-  useEffect(() => {
-    fetchData()
-    return () => owner.invalidate()
-  }, [fetchData, owner])
-  useRealtimeRefresh({
+    return apiGet(`/api/updown/scorecard-analysis?${params}`, options)
+  }, {
+    key: range,
     events: ['updown:signal', 'updown:scorecard'],
     rooms: ['updown'],
     minIntervalMs: 30000,
-    onRefresh: fetchData,
+    errorMessage: 'Could not load scorecard analysis.',
   })
-
-  const data = snapshot?.range === range ? snapshot.data : null
   const s = data?.summary
   const indicatorCatalog = data?.catalog?.indicators
   const indicators = indicatorCatalog?.map(item => item.key) || INDICATORS

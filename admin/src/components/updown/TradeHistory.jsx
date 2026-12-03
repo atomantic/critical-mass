@@ -2,7 +2,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { TOUCH_TARGET } from '../ui/touchTarget'
-import { Fragment, useState, useEffect, useCallback, useId } from 'react'
+import { memo, Fragment, useState, useEffect, useCallback, useId } from 'react'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { plural } from '../../utils/plural.mjs'
 import { History, Plus, Trash2, Edit3, Check, X, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
@@ -47,7 +47,7 @@ function isExpression(str) {
 
 const INVALID_AMOUNT_MESSAGE = 'Enter a finite number or sum, such as 200+300.'
 
-export default function TradeHistory() {
+function TradeHistory() {
   const dateId = useId()
   const costId = useId()
   const returnId = useId()
@@ -503,3 +503,5 @@ export default function TradeHistory() {
     </div>
   )
 }
+
+export default memo(TradeHistory)

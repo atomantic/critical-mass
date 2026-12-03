@@ -1,3 +1,4 @@
+import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
@@ -35,8 +36,8 @@ const RUN_STATUS_LABELS = {
 // Distinguishes a failed read from a legitimately empty one: resolves to
 // { data } on success, or { error } for a network failure, non-OK status or an
 // unreadable body, so callers never render a failure as "nothing configured".
-async function readJson(url, label) {
-  const result = await apiGet(url)
+async function readJson(url, label, signal) {
+  const result = await apiGet(url, { signal }).catch(error => ({ ok: false, status: 0, error: error.message }))
   if (result.ok) return { data: result.data }
   if (result.status === 0) return { error: `Could not load ${label}: the server is unreachable.` }
   if (result.data === null) {
@@ -83,8 +84,8 @@ export default function AIProviders() {
   const [mutationPending, setMutationPending] = useState({})
   const mutationLocks = useRef(new Set())
   const loadDataRef = useRef(null)
-  const loadGenerationRef = useRef(0)
-  const samplesGenerationRef = useRef(0)
+  const [loadRequest] = useState(createRequestOwner)
+  const [samplesRequest] = useState(createRequestOwner)
   const reconciledRef = useRef(false)
   const mountedRef = useRef(false)
   const operatorRunActionRef = useRef(false)
@@ -108,19 +109,21 @@ export default function AIProviders() {
     return () => {
       mountedRef.current = false
       lifecycleRef.current.dispose()
+      loadRequest.invalidate()
+      samplesRequest.invalidate()
     }
-  }, [])
+  }, [loadRequest, samplesRequest])
 
   // Reloads overlap (mount, post-mutation, run-lifecycle refresh); only the
   // newest may commit. A failed read keeps the last good list and reports the
   // failure instead of replacing it with an empty one.
   const loadData = async () => {
-    const generation = ++loadGenerationRef.current
+    const generation = loadRequest.claim()
     const [providersRes, runsRes] = await Promise.all([
-      readJson('/api/providers', 'providers'),
-      readJson('/api/runs?limit=20', 'recent runs'),
+      readJson('/api/providers', 'providers', loadRequest.getSignal()),
+      readJson('/api/runs?limit=20', 'recent runs', loadRequest.getSignal()),
     ])
-    if (generation !== loadGenerationRef.current || !mountedRef.current) return
+    if (!loadRequest.owns(generation) || !mountedRef.current) return
     if (providersRes.data) {
       const loadedProviders = Array.isArray(providersRes.data.providers) ? providersRes.data.providers : []
       setProviders(loadedProviders)
@@ -149,7 +152,7 @@ export default function AIProviders() {
   const reconcileRuns = async (loadedRuns, generation) => {
     const unfinished = loadedRuns.filter(run => !run.endTime)
     const entries = await Promise.all(unfinished.map(async run => [run.id, await classifyRun(run)]))
-    if (generation !== loadGenerationRef.current || !mountedRef.current) return
+    if (!loadRequest.owns(generation) || !mountedRef.current) return
     setRunStatuses(Object.fromEntries(entries))
     if (reconciledRef.current) return
     reconciledRef.current = true
@@ -261,9 +264,9 @@ export default function AIProviders() {
     setShowSamples(true)
     setSamplesError('')
     // Repeated clicks overlap; only the newest read may commit.
-    const generation = ++samplesGenerationRef.current
-    const { data, error } = await readJson('/api/providers/samples', 'sample providers')
-    if (generation !== samplesGenerationRef.current || !mountedRef.current) return
+    const generation = samplesRequest.claim()
+    const { data, error } = await readJson('/api/providers/samples', 'sample providers', samplesRequest.getSignal())
+    if (!samplesRequest.owns(generation) || !mountedRef.current) return
     if (data) setSampleProviders((Array.isArray(data.providers) ? data.providers : []).filter(provider => provider.type === 'api'))
     else setSamplesError(error)
     setLoadingSamples(false)

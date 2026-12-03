@@ -1,3 +1,4 @@
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
@@ -53,14 +54,12 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
   const applyingRef = useRef(false)
   const [fundSize, setFundSize] = useState(10000)
   const [loading, setLoading] = useState(false)
-  const [initialLoading, setInitialLoading] = useState(true)
   const [results, setResults] = useState(null)
   const [error, setError] = useState(null)
   const [progress, setProgress] = useState(null)
   const [currentBest, setCurrentBest] = useState(null)
   const [showConfig, setShowConfig] = useState(false)
   const activeRunIdRef = useRef(null)
-  const cacheRequestGenerationRef = useRef(0)
 
   // Configurable parameters
   const [selectedIntervals, setSelectedIntervals] = useState(['10min', '1hour', 'daily'])
@@ -142,51 +141,32 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
     }
   }, [loading, progress])
 
-  // Load cached results whenever the active fund changes.
+  // A new fund starts a fresh cache read and leaves the prior run behind.
   useEffect(() => {
-    const controller = new AbortController()
-    const requestGeneration = ++cacheRequestGenerationRef.current
     activeRunIdRef.current = null
-    setInitialLoading(true)
     setLoading(false)
     setResults(null)
     setError(null)
     setProgress(null)
     setCurrentBest(null)
-
-    apiGet(`/api/${exchange}/optimizer/cache${pairQuery}`, { signal: controller.signal })
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load cached optimizer results. ${res.error}`)
-        return res.data
-      })
-      .then(data => {
-        if (cacheRequestGenerationRef.current !== requestGeneration) return
-        if (data.cached) {
-          setResults(data)
-          setFundSize(data.fundSize || 10000)
-          // Restore config from cache if available
-          if (data.config) {
-            if (data.config.intervals) setSelectedIntervals(data.config.intervals)
-            if (data.config.markups) setSelectedMarkups(data.config.markups)
-            if (data.config.periods) setSelectedPeriods(data.config.periods)
-            if (data.config.buyAmounts) setBuyAmounts(data.config.buyAmounts)
-          }
-        }
-      })
-      .catch(err => {
-        if (err.name !== 'AbortError' && cacheRequestGenerationRef.current === requestGeneration) {
-          setError(err.message || 'Failed to load optimizer cache')
-        }
-      })
-      .finally(() => {
-        if (cacheRequestGenerationRef.current === requestGeneration) setInitialLoading(false)
-      })
-
-    return () => {
-      cacheRequestGenerationRef.current += 1
-      controller.abort()
-    }
   }, [exchange, pair, pairQuery])
+  const cacheUrl = `/api/${exchange}/optimizer/cache${pairQuery}`
+  const { loading: initialLoading, error: cacheError, setData: resetCacheRead } = useOwnedResource(async options => {
+    const result = await apiGet(cacheUrl, options)
+    return result.ok ? result : { ...result, error: `Could not load cached optimizer results. ${result.error}` }
+  }, {
+    key: cacheUrl,
+    onData: data => {
+      if (!data.cached) return
+      setResults(data)
+      setFundSize(data.fundSize || 10000)
+      if (data.config?.intervals) setSelectedIntervals(data.config.intervals)
+      if (data.config?.markups) setSelectedMarkups(data.config.markups)
+      if (data.config?.periods) setSelectedPeriods(data.config.periods)
+      if (data.config?.buyAmounts) setBuyAmounts(data.config.buyAmounts)
+    },
+  })
+  const displayError = error || cacheError
 
   const toggleInterval = (interval) => {
     setSelectedIntervals(prev =>
@@ -225,6 +205,7 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
     }
 
     setLoading(true)
+    resetCacheRead(null)
     setError(null)
     setProgress(null)
     setCurrentBest(null)
@@ -563,9 +544,9 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
       </Card>
 
       {/* Error Display */}
-      {error && (
+      {displayError && (
         <div className="p-4 bg-red-900/50 border border-red-700 rounded-lg text-red-200">
-          Error: {error}
+          Error: {displayError}
         </div>
       )}
 

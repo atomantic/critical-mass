@@ -1,3 +1,5 @@
+import { useOwnedResource } from '../hooks/useOwnedResource'
+import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
@@ -67,11 +69,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   // Local edit state — what the operator is typing. The server never echoes back
   // secret values, so this always starts blank regardless of stored state.
   const [keys, setKeys] = useState({})
-  // Server-reported contract: whether keys exist, which fields are stored, and when.
-  const [configured, setConfigured] = useState(false)
-  const [fields, setFields] = useState({})
-  const [createdAt, setCreatedAt] = useState(null)
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [writePending, setWritePending] = useState(false)
@@ -79,15 +76,13 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   // The delete confirmation is a native modal that sits above the toast stack, so its failure is shown inside it.
   const [deleteError, setDeleteError] = useState(null)
-  // Load failure is a persistent state of this panel, so it stays inline; save/delete results are toasts.
-  const [loadError, setLoadError] = useState(null)
   const notify = useNotify()
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
   // Bumped whenever the keys under test change, so a test still in flight
   // cannot report on keys that are no longer the ones on screen or on disk.
-  const testGeneration = useRef(0)
+  const [testRequest] = useState(createRequestOwner)
   // Live region announcements for accessibility
   const [statusAnnouncement, setStatusAnnouncement] = useState('')
   const [alertAnnouncement, setAlertAnnouncement] = useState('')
@@ -107,31 +102,27 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const runningFunds = funds.filter(fund => fund.regimeRunning).length
   const pairList = fundPairs.join(', ')
 
-  // `silent` skips the full-page loading state so a post-save/post-delete refetch
-  // doesn't blank out the form while the save/delete toast is up.
-  const fetchKeys = async (silent = false) => {
-    if (!silent) setLoading(true)
-    testGeneration.current += 1
+  const keysUrl = `/api/${exchange}/keys`
+  const { data: stored, loading, error: loadError, reload: reloadKeys } = useOwnedResource(async options => {
+    const result = await apiGet(keysUrl, { ...options, allowEmpty: true })
+    if (result.ok || result.status === 404) return { ok: true, data: result.ok ? result.data || {} : {} }
+    return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
+  }, { key: keysUrl })
+  const configured = Boolean(stored?.configured)
+  const fields = stored?.fields || {}
+  const createdAt = stored?.createdAt || null
+
+  const fetchKeys = () => {
+    testRequest.invalidate()
     setTestResult(null)
-    const result = await apiGet(`/api/${exchange}/keys`, { allowEmpty: true })
-    if (result.ok) {
-      const data = result.data || {}
-      setConfigured(Boolean(data.configured))
-      setFields(data.fields || {})
-      setCreatedAt(data.createdAt || null)
-      setLoadError(null)
-    } else if (result.status !== 404) {
-      setLoadError(result.status === 0 ? result.error : 'Failed to load keys')
-    }
-    if (!silent) setLoading(false)
+    return reloadKeys()
   }
 
   useEffect(() => {
     setKeys({})
-    setLoadError(null)
-    fetchKeys()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exchange])
+    setTestResult(null)
+    return () => testRequest.invalidate()
+  }, [exchange, testRequest])
 
   // Announce connection test results via live regions
   useEffect(() => {
@@ -156,7 +147,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const handleChange = (key, value) => {
     if (writePendingRef.current) return
     setKeys(prev => ({ ...prev, [key]: value }))
-    testGeneration.current += 1
+    testRequest.invalidate()
     setTestResult(null)
   }
 
@@ -170,7 +161,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       const result = await apiPut(`/api/${exchange}/keys`, submittedKeys, { allowEmpty: true })
       if (result.ok) {
         notify('success', 'API keys saved successfully!')
-        await fetchKeys(true)
+        await fetchKeys()
         setKeys(current => Object.keys(submittedKeys).every(key => current[key] === submittedKeys[key]) ? {} : current)
         onSave?.()
       } else {
@@ -184,14 +175,14 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   }
 
   const handleTest = async () => {
-    const generation = ++testGeneration.current
+    const generation = testRequest.claim()
     setTesting(true)
     setTestResult(null)
     const response = await apiPost(`/api/${exchange}/test-connection`)
     setTesting(false)
     // A reply body (including success:false) is the server's own verdict; otherwise report the client's reason.
     const result = response.data ?? { success: false, error: response.error }
-    if (generation === testGeneration.current) setTestResult(result)
+    if (testRequest.owns(generation)) setTestResult(result)
   }
 
   // Save requires every field to be freshly typed — the server never echoes stored
@@ -218,7 +209,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         setKeys({})
         setConfirmDelete(false)
         notify('success', 'API keys deleted successfully!')
-        await fetchKeys(true)
+        await fetchKeys()
         onSave?.()
       } else {
         setDeleteError(describeMutationFailure(result, 'Failed to delete keys'))
@@ -230,7 +221,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     }
   }
 
-  if (loading) {
+  if (loading && !stored) {
     return (
       <div className="max-w-2xl">
         <PageHeader title={config.title} />

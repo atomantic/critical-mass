@@ -6,11 +6,21 @@ import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const feed = vi.hoisted(() => ({ tick: null }))
+const feed = vi.hoisted(() => ({
+  tick: null,
+  listeners: new Set(),
+  renderHistory: vi.fn(),
+  renderContract: vi.fn(),
+}))
 let realtime
 beforeEach(() => { realtime = fakeRealtime({ shared: true, startConnected: true }) })
+const subscribeTicks = callback => {
+  feed.listeners.add(callback)
+  if (feed.tick) callback(feed.tick)
+  return () => feed.listeners.delete(callback)
+}
 vi.mock('../src/hooks/useUpDownSocket', () => ({
-  useUpDownSocket: () => ({ connected: true, tick: feed.tick, indicators: null, signal: null, scorecard: null }),
+  useUpDownSocket: () => ({ connected: true, subscribeTicks, indicators: null, signal: null, scorecard: null }),
 }))
 vi.mock('../src/components/updown/PriceChart', () => ({
   default: ({ contract }) => <div data-testid="chart-target">{contract?.target ?? 'none'}</div>,
@@ -26,8 +36,8 @@ vi.mock('../src/components/updown/TimeWarningBanner', () => ({
     <div data-testid="countdown">{String(expiry)} / {String(timeRemaining ?? 'status expiry')}</div>
   ),
 }))
-vi.mock('../src/components/updown/ContractSetup', () => ({ default: () => null }))
-vi.mock('../src/components/updown/TradeHistory', () => ({ default: () => null }))
+vi.mock('../src/components/updown/ContractSetup', () => ({ default: () => { feed.renderContract(); return null } }))
+vi.mock('../src/components/updown/TradeHistory', () => ({ default: () => { feed.renderHistory(); return null } }))
 vi.mock('../src/components/updown/ScorecardPanel', () => ({ default: () => null }))
 vi.mock('../src/components/updown/TimeframeGrid', () => ({ default: () => null }))
 
@@ -35,7 +45,9 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
- feed.tick = null
+  feed.tick = null
+  feed.renderHistory.mockClear()
+  feed.renderContract.mockClear()
 })
 
 it('refreshes contract and position on change events while stopped, without using an older tick for countdown or P&L', async () => {
@@ -95,4 +107,29 @@ it('refreshes contract and position on change events while stopped, without usin
   expect(screen.getByTestId('banner-position').textContent).toBe('none')
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Clear tracker' })).toBeNull())
   expect(fetch.mock.calls.filter(([url]) => url === '/api/updown/status')).toHaveLength(3)
+})
+
+it('renders a live tick without rendering trade history or contract setup', async () => {
+  mockApi([
+    'GET /api/btc-feed/seconds?seconds=300',
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async url => Response.json(url === '/api/updown/status'
+    ? { running: false, priceSource: 'coinbase', contract: { target: 100 } }
+    : {}))
+
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+  await screen.findByTestId('chart-target')
+  await act(async () => {})
+  const historyRenders = feed.renderHistory.mock.calls.length
+  const contractRenders = feed.renderContract.mock.calls.length
+  expect(historyRenders).toBeGreaterThan(0)
+  expect(contractRenders).toBeGreaterThan(0)
+  act(() => {
+    for (const listener of feed.listeners) listener({ price: 12345, timestamp: Date.now(), priceSource: 'coinbase' })
+  })
+  expect(screen.getByText('BTC $12,345.00 · Coinbase')).toBeTruthy()
+  expect(feed.renderHistory).toHaveBeenCalledTimes(historyRenders)
+  expect(feed.renderContract).toHaveBeenCalledTimes(contractRenders)
 })

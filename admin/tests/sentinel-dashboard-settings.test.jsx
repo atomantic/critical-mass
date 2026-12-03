@@ -4,9 +4,6 @@ import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/hooks/useSentinelSocket.js', () => ({
-  default: () => ({ connected: true }),
-}))
 
 const initialConfig = {
   enabled: true,

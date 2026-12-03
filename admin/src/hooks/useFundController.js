@@ -1,3 +1,4 @@
+import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useRealtimeConnection } from './useTradeEvents'
 import useRegimeStateEvents from './useRegimeStateEvents'
@@ -128,7 +129,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const committedFundRef = useRef(selectedFund)
   const actionFenceRef = useRef({ navigationGeneration: 0, actionGeneration: 0 })
   const pendingActionRef = useRef(null)
-  const summaryRequestRef = useRef({ generation: 0, controller: null })
+  const [summaryRequest] = useState(createRequestOwner)
   useLayoutEffect(() => {
     if (committedFundRef.current !== selectedFund) {
       committedFundRef.current = selectedFund
@@ -136,9 +137,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
       actionFenceRef.current.actionGeneration += 1
       pendingActionRef.current = null
 
-      summaryRequestRef.current.generation += 1
-      summaryRequestRef.current.controller?.abort()
-      summaryRequestRef.current.controller = null
       setSummarySnapshot(null)
       setLoading(true)
       setError(null)
@@ -153,11 +151,8 @@ export default function useFundController({ location, navigate, addToast, isGlob
       setResetting(false)
     }
 
-    const summaryRequest = summaryRequestRef.current
-    return () => {
-      summaryRequest.controller?.abort()
-    }
-  }, [selectedFund])
+    return () => summaryRequest.invalidate()
+  }, [selectedFund, summaryRequest])
 
   const beginFundAction = (action, setPending) => {
     if (pendingActionRef.current === action) return null
@@ -246,18 +241,16 @@ export default function useFundController({ location, navigate, addToast, isGlob
     // would adopt the wrong baseline) (#111).
     const reqFund = `${currentExchange}::${currentPair}`
     const navigationGeneration = actionFenceRef.current.navigationGeneration
-    const controller = new AbortController()
-    summaryRequestRef.current.controller?.abort()
-    const requestGeneration = ++summaryRequestRef.current.generation
-    summaryRequestRef.current.controller = controller
+    const requestGeneration = summaryRequest.claim()
+    const signal = summaryRequest.getSignal()
     setLoading(true)
     setError(null)
     const isCurrent = () =>
       committedFundRef.current === reqFund &&
       actionFenceRef.current.navigationGeneration === navigationGeneration &&
-      summaryRequestRef.current.generation === requestGeneration
+      summaryRequest.owns(requestGeneration)
     try {
-      const result = await apiGet(`/api/${currentExchange}/summary${pairQuery()}`, { signal: controller.signal })
+      const result = await apiGet(`/api/${currentExchange}/summary${pairQuery()}`, { signal })
       if (!isCurrent()) return false
       if (!result.ok) {
         // No reply read (network failure or a non-JSON 2xx page): the gateway is unreachable.
@@ -275,8 +268,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     } catch (err) {
       if (err?.name !== 'AbortError') throw err
       return false
-    } finally {
-      if (summaryRequestRef.current.controller === controller) summaryRequestRef.current.controller = null
     }
   }
 

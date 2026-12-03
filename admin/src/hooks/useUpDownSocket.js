@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRealtimeConnection } from './useRealtimeConnection'
 import { getRealtimeClient } from '../lib/realtime'
 
 const THROTTLE_MS = 250
@@ -10,8 +11,7 @@ const THROTTLE_MS = 250
 export const useUpDownSocket = (options = {}) => {
   const { autoConnect = true } = options
 
-  const [connected, setConnected] = useState(false)
-  const [tick, setTick] = useState(null)
+  const connected = useRealtimeConnection(autoConnect)
   const [indicators, setIndicators] = useState(null)
   const [signal, setSignal] = useState(null)
   const [scorecard, setScorecard] = useState(null)
@@ -34,18 +34,10 @@ export const useUpDownSocket = (options = {}) => {
 
     const socket = getRealtimeClient()
 
-    const onConnect = () => {
-      setConnected(true)
-      setError(null)
-    }
-
-    const onDisconnect = () => {
-      setConnected(false)
-    }
+    const onConnect = () => setError(null)
 
     const onConnectError = (err) => {
       setError(err?.message || 'Connection error')
-      setConnected(false)
     }
 
     // Tick data (1/sec) - throttle to 250ms
@@ -56,7 +48,6 @@ export const useUpDownSocket = (options = {}) => {
           tickThrottleRef.current = null
           publishedTick.current = tickRef.current
           for (const listener of tickListeners.current) listener(publishedTick.current)
-          setTick(publishedTick.current)
         }, THROTTLE_MS)
       }
     }
@@ -83,7 +74,6 @@ export const useUpDownSocket = (options = {}) => {
     }
 
     socket.on('connect', onConnect)
-    socket.on('disconnect', onDisconnect)
     socket.on('connect_error', onConnectError)
     socket.on('updown:tick', onTick)
     socket.on('updown:indicators', onIndicators)
@@ -91,12 +81,10 @@ export const useUpDownSocket = (options = {}) => {
     socket.on('updown:scorecard', onScorecard)
     // The client re-sends the subscription after every reconnect.
     socket.subscribe('updown')
-    setConnected(socket.connected)
 
     return () => {
       socket.unsubscribe('updown')
       socket.off('connect', onConnect)
-      socket.off('disconnect', onDisconnect)
       socket.off('connect_error', onConnectError)
       socket.off('updown:tick', onTick)
       socket.off('updown:indicators', onIndicators)
@@ -109,7 +97,7 @@ export const useUpDownSocket = (options = {}) => {
     }
   }, [autoConnect])
 
-  return { connected, tick, subscribeTicks, indicators, signal, scorecard, error }
+  return { connected, subscribeTicks, indicators, signal, scorecard, error }
 }
 
 export default useUpDownSocket

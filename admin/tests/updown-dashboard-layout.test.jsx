@@ -9,8 +9,12 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 const socket = vi.hoisted(() => ({ signal: null, tick: null }))
+const subscribeTicks = callback => {
+  if (socket.tick) callback(socket.tick)
+  return () => {}
+}
 vi.mock('../src/hooks/useUpDownSocket', () => ({
-  useUpDownSocket: () => ({ connected: true, tick: socket.tick, indicators: null, signal: socket.signal, scorecard: null }),
+  useUpDownSocket: () => ({ connected: true, subscribeTicks, indicators: null, signal: socket.signal, scorecard: null }),
 }))
 const panel = vi.hoisted(() => (name) => ({ default: () => <div data-testid="panel">{name}</div> }))
 vi.mock('../src/components/updown/TimeframeGrid', () => panel('TimeframeGrid'))

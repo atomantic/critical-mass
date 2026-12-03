@@ -8,7 +8,6 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import { completePagedItems } from '../src/utils/pagedList.mjs'
 import { mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/hooks/useSentinelSocket', () => ({ default: () => ({ connected: true }) }))
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }

@@ -1,3 +1,4 @@
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import Card from './ui/Card'
 import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
@@ -14,7 +15,7 @@ import DcaPendingBuyRecovery from './DcaPendingBuyRecovery'
 import { useToast } from './useToast'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
-import { apiGet, apiPost, apiRequest } from '../utils/apiClient'
+import { apiPost, apiRequest } from '../utils/apiClient'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { runDashboardAction } from '../utils/dashboardAction.mjs'
 import { formatCountdown } from '../utils/countdown.mjs'
@@ -29,8 +30,6 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
   const [countdown, setCountdown] = useState('')
   const [consolidating, setConsolidating] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const [regimeRunning, setRegimeRunning] = useState(true)
-  const [regimeStatusError, setRegimeStatusError] = useState(false)
   const [regimeStatusNonce, setRegimeStatusNonce] = useState(0)
   const [convertPreview, setConvertPreview] = useState(null)
   const [showConvertConfirm, setShowConvertConfirm] = useState(false)
@@ -175,19 +174,11 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
     })
   }
 
-  // Check if regime engine is running (for Export to Regime button)
-  useEffect(() => {
-    const controller = new AbortController()
-    apiGet(`/api/${exchange}/regime/status${pairQuery}`, { signal: controller.signal })
-      .then(result => {
-        // Keep the Export button hidden when the engine state is unknown
-        if (!result.ok) throw new Error(result.status ? `HTTP ${result.status}` : (result.error || 'Network error'))
-        setRegimeRunning(result.data?.running || result.data?.status?.isRunning || false)
-        setRegimeStatusError(false)
-      })
-      .catch(() => { if (!controller.signal.aborted) { setRegimeStatusError(true); setRegimeRunning(true) } })
-    return () => controller.abort()
-  }, [exchange, pairQuery, regimeStatusNonce])
+  // Keep Export unavailable while the engine state is unknown.
+  const { data: regimeStatus, error: regimeStatusError } = useOwnedResource(`/api/${exchange}/regime/status${pairQuery}`, {
+    refreshKey: regimeStatusNonce,
+  })
+  const regimeRunning = !regimeStatus || regimeStatusError || Boolean(regimeStatus.running || regimeStatus.status?.isRunning)
 
   const handlePreviewExport = useCallback(async () => {
     const data = await fetchConvertPreview({ exchange, pairQuery, addToast })

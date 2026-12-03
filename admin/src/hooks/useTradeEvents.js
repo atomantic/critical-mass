@@ -1,6 +1,9 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import { useRealtimeConnection } from './useRealtimeConnection'
 import { getRealtimeClient } from '../lib/realtime'
 import { EMPTY_SNAPSHOT, mergeRegimeStatus, stampRegimeStatus } from '../utils/regimeStatusSnapshot.mjs'
+
+export { useRealtimeConnection } from './useRealtimeConnection'
 
 const statusRoom = (exchange, pair) => exchange && pair
   ? `regime:status:${encodeURIComponent(exchange)}:${encodeURIComponent(pair)}`
@@ -9,37 +12,13 @@ const statusRoom = (exchange, pair) => exchange && pair
 // Maximum events to keep in history
 const MAX_EVENTS = 50
 
-export function useRealtimeConnection() {
-  const [connected, setConnected] = useState(false)
-
-  useEffect(() => {
-    const socket = getRealtimeClient()
-    const handleConnect = () => setConnected(true)
-    const handleDisconnect = () => setConnected(false)
-
-    socket.on('connect', handleConnect)
-    socket.on('disconnect', handleDisconnect)
-    setConnected(socket.connected)
-
-    return () => {
-      socket.off('connect', handleConnect)
-      socket.off('disconnect', handleDisconnect)
-    }
-  }, [])
-
-  return connected
-}
-
 export function useTradeEvents(exchange = null) {
   const [events, setEvents] = useState([])
-  const [connected, setConnected] = useState(false)
+  const connected = useRealtimeConnection()
   const [latestEvent, setLatestEvent] = useState(null)
 
   useEffect(() => {
     const socket = getRealtimeClient()
-
-    const handleConnect = () => setConnected(true)
-    const handleDisconnect = () => setConnected(false)
 
     const handleTradeEvent = (event) => {
       // Filter by exchange if specified
@@ -52,16 +31,10 @@ export function useTradeEvents(exchange = null) {
       })
     }
 
-    socket.on('connect', handleConnect)
-    socket.on('disconnect', handleDisconnect)
     socket.on('trade:event', handleTradeEvent)
 
-    // Check initial connection state
-    setConnected(socket.connected)
 
     return () => {
-      socket.off('connect', handleConnect)
-      socket.off('disconnect', handleDisconnect)
       socket.off('trade:event', handleTradeEvent)
     }
   }, [exchange])
@@ -97,14 +70,11 @@ export function useRegimeEvents(exchange = null, pair = null, { enabled = true, 
   }
   const committedSelection = useRef(currentSelection)
   useLayoutEffect(() => { committedSelection.current = currentSelection }, [currentSelection])
-  const [connected, setConnected] = useState(false)
+  const connected = useRealtimeConnection(enabled)
 
   useEffect(() => {
     if (!enabled) return
     const socket = getRealtimeClient()
-
-    const handleConnect = () => setConnected(true)
-    const handleDisconnect = () => setConnected(false)
 
     // Filter incoming events to ONLY this fund (exchange + pair). When pair
     // is provided, events for other funds on the same exchange are dropped
@@ -132,17 +102,12 @@ export function useRegimeEvents(exchange = null, pair = null, { enabled = true, 
       }))
     }
 
-    socket.on('connect', handleConnect)
-    socket.on('disconnect', handleDisconnect)
     socket.on('regime:status', handleStatusUpdate)
     const room = statusRoom(exchange, pair)
     socket.subscribe(room)
 
-    setConnected(socket.connected)
 
     return () => {
-      socket.off('connect', handleConnect)
-      socket.off('disconnect', handleDisconnect)
       socket.off('regime:status', handleStatusUpdate)
       socket.unsubscribe(room)
     }
@@ -169,13 +134,10 @@ export function useMultiRegimeStatuses() {
   // so the Overview's matching code can still find them by exchange.
   // Each fund tracks its own stamped snapshot with monotonic generations (#1817).
   const [snapshots, setSnapshots] = useState({})
-  const [connected, setConnected] = useState(false)
+  const connected = useRealtimeConnection()
 
   useEffect(() => {
     const socket = getRealtimeClient()
-
-    const handleConnect = () => setConnected(true)
-    const handleDisconnect = () => setConnected(false)
 
     const handleStatusUpdate = (data) => {
       if (!data.exchange || !data.status) return
@@ -191,16 +153,11 @@ export function useMultiRegimeStatuses() {
       })
     }
 
-    socket.on('connect', handleConnect)
-    socket.on('disconnect', handleDisconnect)
     socket.on('regime:status', handleStatusUpdate)
     socket.subscribe('regime:status:all')
 
-    setConnected(socket.connected)
 
     return () => {
-      socket.off('connect', handleConnect)
-      socket.off('disconnect', handleDisconnect)
       socket.off('regime:status', handleStatusUpdate)
       socket.unsubscribe('regime:status:all')
     }
