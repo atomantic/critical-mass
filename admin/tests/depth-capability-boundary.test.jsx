@@ -1,0 +1,77 @@
+import React from 'react'
+import { afterEach, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import ConfigEditor from '../src/components/ConfigEditor'
+import NotificationsConfig from '../src/components/NotificationsConfig'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { mockApi } from './fixtures/mockApi'
+import { renderWithToasts as render } from './renderWithToasts'
+
+afterEach(cleanup)
+
+const button = name => screen.getByRole('button', { name })
+const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const saveRoute = 'PUT /api/coinbase/config?pair=BTC-USDC'
+
+async function renderConfig(config, routes = {}) {
+  const api = mockApi({ 'GET /api/presets/aggressiveness': { presets: {} }, ...routes })
+  await act(async () => { render(<ConfigEditor config={config} strategy="regime" pair="BTC-USDC" />) })
+  return api.calls
+}
+
+for (const entryMode of ['reactive', 'ladder']) {
+  it(`explains the unavailable depth guard for ${entryMode} without writing depth keys`, async () => {
+    const config = { productId: 'BTC-USDC', regime: { enabled: true, entryMode, minDepthUsdc: 4321, depthPauseMs: 12345,
+      maxSpreadBps: 40, spreadPauseMs: 7000, flashMoveMult: 2, flashCooldownMs: 8000, cancelEntriesOnFlash: false } }
+    const calls = await renderConfig(config, entryMode === 'reactive' ? { [saveRoute]: {} } : {})
+    expect(screen.getByText(/Depth-based entry protection is unavailable in this build/)).toBeTruthy()
+    expect(screen.queryByLabelText(/Min Depth \(USDC\)|Depth Pause \(ms\)/)).toBeNull()
+    const save = button('Save Configuration')
+    if (entryMode === 'ladder') {
+      expect(screen.getByText(/Ladder mode bypasses tail event checks/)).toBeTruthy()
+      expect(save.disabled).toBe(true)
+      fireEvent.click(save)
+      expect(calls.every(call => call.method === 'GET')).toBe(true)
+      return
+    }
+    change('Max Spread (bps)', '35')
+    change('Flash Move Mult', '4')
+    fireEvent.click(save)
+    await screen.findByText('Settings saved.')
+    expect(await calls.find(call => call.method === 'PUT').json()).toEqual({ regime: { maxSpreadBps: 35, flashMoveMult: 4 } })
+    expect(config.regime.minDepthUsdc).toBe(4321)
+  })
+}
+
+it.each([
+  ['omits untouched engine-owned values such as maxUsdcDeployed', /^Base Size/, '75', { baseSizeUsdc: 75 }],
+  ['still sends maxUsdcDeployed when the operator edits it', /^Max Deployed/, '1500', { maxUsdcDeployed: 1500 }],
+])('%s', async (_name, label, value, patch) => {
+  const config = { productId: 'BTC-USDC', dryRun: false, regime: { enabled: true, entryMode: 'reactive', baseSizeUsdc: 50, maxUsdcDeployed: 1000 } }
+  const calls = await renderConfig(config, { [saveRoute]: {} })
+  change(label, value)
+  fireEvent.click(button('Save Configuration'))
+  await screen.findByText('Settings saved.')
+  expect(await calls.find(call => call.method === 'PUT').json()).toEqual({ regime: patch })
+})
+
+it('hides the unreachable notification toggle and excludes it from ordinary saves', async () => {
+  const config = { enabled: true, telegram: { botToken: 'masked', chatId: 'fixture' }, quietHours: { enabled: false },
+    events: { depth_pause: false, spread_pause: true, flash_move: false } }
+  fakeRealtime({ shared: true })
+  const { calls } = mockApi({
+    'GET /api/notifications/config': config,
+    'GET /api/notifications/stats': {},
+    'PUT /api/notifications/config': undefined,
+  })
+  await act(async () => { render(<NotificationsConfig />) })
+  expect(screen.queryByText(/Depth Pause/)).toBeNull()
+  expect(screen.getByText('Spread Pause')).toBeTruthy()
+  expect(screen.getByText('Flash Moves')).toBeTruthy()
+  await act(async () => { fireEvent.click(button('Save')) })
+  const { events } = await calls.find(call => call.method === 'PUT').json()
+  expect(events).not.toHaveProperty('depth_pause')
+  expect(events.spread_pause).toBe(true)
+  expect(events.flash_move).toBe(false)
+  expect(config.events.depth_pause).toBe(false)
+})

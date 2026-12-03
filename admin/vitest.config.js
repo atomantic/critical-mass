@@ -8,7 +8,7 @@ const testFiles = ['tests/**/*.test.{js,jsx}']
 const processTests = [
   'tests/{admin-tailwind-build,chart-math-parity,vite-hosts}.test.js',
   'tests/{app-fund-scoping,app-route-loading,chart-parity,transactions-cycle-options,use-candle-data}.test.jsx',
-  'tests/{admin-accessible-forms,admin-dca-placement-recovery,admin-dca-summary,admin-manual-trades-recovery,ai-provider-form,cost-basis-regime-failure-recovery,depth-capability-boundary,global-settings-transactions,regime-dashboard-forms,regime-order-disclosures,updown-trade-actions}.test.js',
+  'tests/{admin-accessible-forms,admin-dca-placement-recovery,admin-manual-trades-recovery,cost-basis-regime-failure-recovery,global-settings-transactions,regime-dashboard-forms}.test.js',
 ]
 
 export default defineConfig({
