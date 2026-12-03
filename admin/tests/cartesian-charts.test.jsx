@@ -11,12 +11,10 @@ import PriceChart from '../src/components/updown/PriceChart'
 
 const candles = vi.hoisted(() => ({ chartData: [] }))
 vi.mock('../src/hooks/useCandleData', () => ({
-  DEFAULT_VIEWS: {},
   default: () => ({
     chartData: candles.chartData,
-    view: '1h', setView: () => {}, isLoading: false,
-    viewConfig: { bucketMs: 60000, indicatorTf: '1m' }, views: {},
-    interval: '1m', setInterval: () => {}, timeRange: '1h', setTimeRange: () => {}, availableRanges: [],
+    isLoading: false,
+    bucketMs: 60_000,
   }),
 }))
 
@@ -138,8 +136,8 @@ describe('BTCPriceChart', () => {
     }))
   })
 
-  it('names the price chart using its current view or interval', () => {
-    const { rerender } = render(<BTCPriceChart exchange="coinbase" />)
+  it('names the price chart using its interval', () => {
+    const { rerender } = render(<BTCPriceChart exchange="coinbase" defaultInterval="1h" />)
     expect(screen.getByRole('application', { name: /^BTC 1h price chart:/ })).toBeTruthy()
     rerender(<BTCPriceChart exchange="coinbase" defaultInterval="1m" />)
     expect(screen.getByRole('application', { name: /^BTC 1m price chart:/ })).toBeTruthy()
@@ -156,7 +154,6 @@ describe('BTCPriceChart', () => {
     const { container } = render(
       <BTCPriceChart
         exchange="coinbase"
-        chartType="heikinAshi"
         defaultInterval="1m"
         referenceLines={[{ y: 50200, stroke: '#10b981', label: 'Target $50,200' }]}
       />,

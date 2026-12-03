@@ -109,7 +109,6 @@ const TimeframePriceChart = memo(function TimeframePriceChart({
       expectedSource={priceSource}
       overlay={overlay}
       subscribeTicks={subscribeTicks}
-      chartType="heikinAshi"
       defaultInterval={interval}
       defaultRange={range}
       overlays={weekly ? WEEKLY_OVERLAYS : OVERLAYS}

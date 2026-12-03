@@ -217,44 +217,4 @@ export function useMultiRegimeStatuses() {
   return { snapshots, statuses, connected }
 }
 
-export function useOptimizerEvents() {
-  const [progress, setProgress] = useState(null)
-  const [bestResult, setBestResult] = useState(null)
-  const [complete, setComplete] = useState(false)
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    const socket = getRealtimeClient()
-
-    const handleProgress = (data) => setProgress(data)
-    const handleBest = (data) => setBestResult(data)
-    const handleComplete = (data) => {
-      setComplete(true)
-      setBestResult(data.bestResult)
-    }
-    const handleError = (data) => setError(data.error)
-
-    socket.on('optimizer:progress', handleProgress)
-    socket.on('optimizer:newBest', handleBest)
-    socket.on('optimizer:complete', handleComplete)
-    socket.on('optimizer:error', handleError)
-
-    return () => {
-      socket.off('optimizer:progress', handleProgress)
-      socket.off('optimizer:newBest', handleBest)
-      socket.off('optimizer:complete', handleComplete)
-      socket.off('optimizer:error', handleError)
-    }
-  }, [])
-
-  const reset = useCallback(() => {
-    setProgress(null)
-    setBestResult(null)
-    setComplete(false)
-    setError(null)
-  }, [])
-
-  return { progress, bestResult, complete, error, reset }
-}
-
 export default useTradeEvents

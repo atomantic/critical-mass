@@ -11,7 +11,6 @@ vi.mock('../src/components/charts/BTCPriceChart', () => ({
   },
 }))
 vi.mock('../src/hooks/useCandleData', () => ({
-  DEFAULT_VIEWS: {},
   default: () => captured.candleData,
 }))
 vi.mock('../src/components/charts/primitives/CartesianChart', () => ({
@@ -51,12 +50,11 @@ describe('BTCPriceChart overlay', () => {
         { timestamp: 0, close: 101 }, { timestamp: 60_000, close: 102 }, { timestamp: 240_000, close: 103 },
         { timestamp: 300_000, close: 104 },
       ],
-      view: '5m', setView: () => {}, isLoading: false, error: null, retry: () => {},
-      viewConfig: { bucketMs: 300_000, indicatorTf: '5m', candleTf: '5m' }, views: {},
-      interval: '5m', setInterval: () => {}, timeRange: '6h', setTimeRange: () => {}, availableRanges: [],
+      isLoading: false,
+      bucketMs: 300_000,
     }
     const overlay = { label: 'Coinbase', stroke: '#94a3b8', closes: [{ timestamp: 360_000, close: 105 }, { timestamp: 620_000, close: 108 }], livePrice: 109 }
-    const { rerender } = render(<BTCPriceChart exchange="coinbase" chartType="heikinAshi" defaultInterval="5m" defaultRange="6h" overlay={overlay} />)
+    const { rerender } = render(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" overlay={overlay} />)
 
     expect(captured.cartesian.data.map(d => d.overlayPrice)).toEqual([103, 105, 109])
     const line = captured.cartesian.series.find(s => s.dataKey === 'overlayPrice')
@@ -65,10 +63,10 @@ describe('BTCPriceChart overlay', () => {
     expect(captured.cartesian.tooltip.formatter(105, 'overlayPrice')[1]).toBe('Coinbase')
 
     // Without a live price the forming bucket takes its last close.
-    rerender(<BTCPriceChart exchange="coinbase" chartType="heikinAshi" defaultInterval="5m" defaultRange="6h" overlay={{ ...overlay, livePrice: undefined }} />)
+    rerender(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" overlay={{ ...overlay, livePrice: undefined }} />)
     expect(captured.cartesian.data.map(d => d.overlayPrice)).toEqual([103, 105, 108])
 
-    rerender(<BTCPriceChart exchange="coinbase" chartType="heikinAshi" defaultInterval="5m" defaultRange="6h" />)
+    rerender(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" />)
     expect(captured.cartesian.series.some(s => s.dataKey === 'overlayPrice')).toBe(false)
     expect(captured.cartesian.data.every(d => d.overlayPrice === undefined)).toBe(true)
   })

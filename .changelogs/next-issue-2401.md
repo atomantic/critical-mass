@@ -1,2 +1,3 @@
 - Removed unused backend helpers and expired maintenance compatibility code.
 - Removed the superseded Crypto.com orphan repair scripts. The engine handles orphan recovery and untracked sells.
+- Retired unused UpDown price chart modes and admin exports.

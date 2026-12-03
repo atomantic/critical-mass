@@ -73,16 +73,8 @@ export function formatAsset(value, currency = '', { stripTrailingZeros = false }
   return currency ? `${formatted} ${currency}` : formatted
 }
 
-// Short asset format for axes
-export function formatAssetCompact(value) {
-  const absValue = Math.abs(value)
-  if (absValue >= 1) return `${value.toFixed(2)}`
-  if (absValue >= 0.01) return `${value.toFixed(4)}`
-  return `${value.toFixed(6)}`
-}
-
 // Date formatting
-export function formatDate(date) {
+function formatDate(date) {
   return new Date(date).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',

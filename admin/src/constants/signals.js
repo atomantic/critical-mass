@@ -5,22 +5,6 @@ import {
   labelHistoryActions,
 } from '../../../shared/signal-actions.mjs'
 
-export const SIGNAL_TYPES = {
-  STRONG_BUY: 'STRONG_BUY',
-  BUY: 'BUY',
-  NEUTRAL: 'NEUTRAL',
-  SELL: 'SELL',
-  STRONG_SELL: 'STRONG_SELL',
-  NO_TRADE_ZONE: 'NO_TRADE_ZONE',
-}
-
-export const ACTIONS = {
-  OPEN: 'OPEN',
-  ADD: 'ADD',
-  HOLD: 'HOLD',
-  CLOSE: 'CLOSE',
-}
-
 export const signalBadgeColors = {
   STRONG_BUY: 'bg-green-500/20 border-green-500/40 text-green-400',
   BUY: 'bg-green-500/10 border-green-500/20 text-green-400',
@@ -34,7 +18,7 @@ export const signalBadgeColors = {
   CLOSE: 'bg-red-500/20 border-red-500/40 text-red-300',
 }
 
-export const signalIcons = {
+const signalIcons = {
   STRONG_BUY: TrendingUp,
   BUY: TrendingUp,
   NEUTRAL: Minus,
@@ -47,7 +31,6 @@ export const signalIcons = {
   CLOSE: TrendingDown,
 }
 
-export const getSignalColor = (type) => signalBadgeColors[type] || signalBadgeColors.NEUTRAL
 export const getSignalIcon = (type) => signalIcons[type] || Minus
 
 export { resolveAction, getActionLabel, labelHistoryActions }

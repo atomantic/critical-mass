@@ -174,10 +174,6 @@ export const getHierarchicalSpeed = (depth) => {
   return HIERARCHICAL_SPEEDS[Math.min(depth, HIERARCHICAL_SPEEDS.length - 1)]
 }
 
-// Tiers that get their own standalone body component (particle-based or complex geometry)
-// Everything else routes through CelestialBody
-export const STANDALONE_TIERS = new Set(['black_hole', 'galaxy', 'nebula'])
-
 // Shared memo comparator for body components
 export const bodyPropsEqual = (prev, next) =>
   prev.body.id === next.body.id &&
