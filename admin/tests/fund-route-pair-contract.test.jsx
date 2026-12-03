@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { pairQuery } from '../src/utils/api'
@@ -113,9 +113,9 @@ afterEach(() => {
   expect(pairErrors).toEqual([])
 })
 
-function mount(path) {
+async function mount(path) {
   window.history.replaceState({}, '', path)
-  render(<BrowserRouter><App /></BrowserRouter>)
+  await act(async () => { render(<BrowserRouter><App /></BrowserRouter>) })
 }
 
 it.each([
@@ -131,7 +131,7 @@ it.each([
   ['/gateway', 'Gateway access'],
   ['/gateway/logs', 'Gateway Logs'],
 ])('renders one shared page heading at %s', async (url, title) => {
-  mount(url)
+  await mount(url)
   const heading = await screen.findByRole('heading', { level: 1, name: title })
   expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
   expect(heading.classList.contains('text-2xl')).toBe(true)
@@ -144,7 +144,7 @@ it('requires a nonempty pair when building a fund query', () => {
 })
 
 it('reads each configured fund explicitly from Overview', async () => {
-  mount('/')
+  await mount('/')
   await screen.findByRole('heading', { name: 'Funds' })
   await waitFor(() => {
     expect(requests.filter(request => request.path === '/regime/status').map(request => request.pair).sort())
@@ -169,7 +169,7 @@ it.each([
   [dcaPair, '/logs', 'Tail:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action) => {
   selectedPair = pair
-  mount(`/coinbase/${pair}${tab}`)
+  await mount(`/coinbase/${pair}${tab}`)
   await screen.findByText(visible, {}, { timeout: 5000 })
   const headings = screen.getAllByRole('heading', { level: 1 })
   expect(headings).toHaveLength(1)

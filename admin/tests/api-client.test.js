@@ -25,11 +25,12 @@ describe('apiClient', () => {
 
   it('sends JSON bodies with a content-type header', async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply(200, { success: true }))
-    mockApi(['POST /api/x'], fetchMock)
+    const api = mockApi(['POST /api/x'], fetchMock)
     await apiPost('/api/x', { a: 1 })
     expect(fetchMock).toHaveBeenCalledWith('/api/x', {
       method: 'POST', signal: undefined, headers: { 'Content-Type': 'application/json' }, body: '{"a":1}',
     })
+    expect(await api.calls[0].json()).toEqual({ a: 1 })
   })
 
   it('surfaces the server reason for an HTTP failure', async () => {

@@ -2,6 +2,9 @@ import React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
+import AggressivenessControl from '../src/components/regime/AggressivenessControl'
+import LadderPanel from '../src/components/regime/LadderPanel'
+import { useToast } from '../src/components/useToast'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -30,7 +33,19 @@ const previews = calls => calls.filter(request => new URL(request.url).pathname.
 const findToast = label => screen.getByText(label).closest('[role="alert"]')
 const invalid = body => Response.json(body, { status: 400 })
 
-async function mount({ apy = {} } = {}) {
+function LadderWithToasts({ config, status }) {
+  const { addToast } = useToast()
+  return <LadderPanel quoteCurrency="USD" config={config} status={status}
+    exchange="coinbase" pairQuery={pair} addToast={addToast} />
+}
+
+function AggressivenessWithToasts({ config }) {
+  const { addToast } = useToast()
+  return <AggressivenessControl config={config} exchange="coinbase" pairQuery={pair}
+    presets={presets} onConfigUpdate={() => {}} addToast={addToast} />
+}
+
+async function mount({ apy = {}, Component } = {}) {
   const config = {
     productId: 'BTC-USD', entryMode: 'ladder', maxCycleBuys: 10,
     baseSizeUsdc: 10, kFactor: 0.6, minIntervalMs: 1000, maxIntervalMs: 60000,
@@ -57,9 +72,10 @@ async function mount({ apy = {} } = {}) {
     Object.assign(config, await request.json())
     return { ...applied, config }
   }
-  fakeRealtime({ shared: true })
+  if (!Component) fakeRealtime({ shared: true })
   const api = mockApi(routes)
-  await act(async () => { render(<RegimeDashboard pair="BTC-USD" />) })
+  const view = Component ? <Component config={config} status={status} /> : <RegimeDashboard pair="BTC-USD" />
+  await act(async () => { render(view) })
   return { routes, calls: api.calls }
 }
 
@@ -102,7 +118,7 @@ describe('RegimeDashboard expanded operational forms', () => {
   })
 
   it('opens Rebuild Ladder with distinct label targets and saves a spacing selection', async () => {
-    const { calls } = await openPanel()
+    const { calls } = await openPanel({ dashboard: true })
     const controls = ['ATH Drop %', 'Spacing Mode', 'Size Mode', 'Min Spacing %'].map(label => screen.getByLabelText(label))
     expect(controls.every(control => control.id)).toBe(true)
     expect(new Set(controls.map(control => control.id)).size).toBe(4)
@@ -112,8 +128,8 @@ describe('RegimeDashboard expanded operational forms', () => {
   })
 })
 
-async function openPanel() {
-  const network = await mount()
+async function openPanel({ dashboard = false } = {}) {
+  const network = await mount({ Component: dashboard ? undefined : LadderWithToasts })
   await act(async () => { click('Rebuild Ladder') })
   expect(place().disabled).toBe(false)
   return network
@@ -320,7 +336,7 @@ describe('Aggressiveness preview and apply (#951)', () => {
   })
 
   it('Apply sends the selected preset payload once and blocks duplicates while pending', async () => {
-    const { routes, calls } = await mount()
+    const { routes, calls } = await mount({ Component: AggressivenessWithToasts })
     const save = Promise.withResolvers()
     routes[putConfig] = () => save.promise
     click(/Conservative/)
@@ -334,7 +350,7 @@ describe('Aggressiveness preview and apply (#951)', () => {
   })
 
   it('keeps the preview and applied indicator after a failed Apply', async () => {
-    const { routes, calls } = await mount()
+    const { routes, calls } = await mount({ Component: AggressivenessWithToasts })
     routes[putConfig] = Response.json({ error: 'conflict' }, { status: 409 })
     click(/Conservative/)
     await act(async () => { click('Apply Conservative') })
