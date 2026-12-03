@@ -43,12 +43,8 @@ async function readJson(url, label) {
 }
 
 // Throws the operator-facing reason when a provider write was not accepted.
-// The gateway may answer `{ errors: [...] }` (validation) instead of `{ error }`.
 function requireAccepted(result) {
   if (result.ok) return
-  const body = result.data
-  const hasReason = typeof body?.error === 'string' && body.error.trim()
-  if (!hasReason && Array.isArray(body?.errors) && body.errors.length) throw new Error(body.errors.join(', '))
   throw new Error(describeMutationFailure(result))
 }
 

@@ -46,9 +46,9 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
   // placements come from here alongside current exchange balances and price.
   const fetchLive = useCallback(async () => {
     if (buyRecoveryRef.current) return false
-    const { owned, data } = await liveOwnerRef.current.read(`/api/${exchange}/status${pairQuery}`)
+    const { owned, data, error } = await liveOwnerRef.current.read(`/api/${exchange}/status${pairQuery}`)
     if (owned && data) setLiveData(data)
-    if (owned) setLiveError(data ? data.apiError || null : 'Could not load live status.')
+    if (owned) setLiveError(data ? data.apiError || null : error || 'Could not load live status.')
     return Boolean(owned && data)
   }, [exchange, pairQuery])
 

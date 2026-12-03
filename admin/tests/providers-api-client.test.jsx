@@ -24,7 +24,7 @@ it('joins validation errors when a provider write is rejected', async () => {
   stubProviders(() => reply(400, { errors: ['endpoint is required', 'timeout must be positive'] }))
   render(<AIProviders />)
   fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('endpoint is required, timeout must be positive')
+  expect((await screen.findByRole('alert')).textContent).toBe('endpoint is required; timeout must be positive')
 })
 
 it('says a provider write may have been applied when the reply never arrived', async () => {

@@ -7,7 +7,7 @@
 
 const { createContextLogger } = require('../logger');
 const { validateEndpointUrl } = require('../url-validator');
-const { asyncRoute, parsePaging, pagedEnvelope } = require('./route-utils');
+const { asyncRoute, parsePaging, pagedEnvelope, sendValidationErrors } = require('./route-utils');
 const { validateConfigUpdate, SENTINEL_CONFIG_SCHEMA, validateSentinelConfigUpdate } = require('../config-validator');
 
 /**
@@ -95,7 +95,7 @@ module.exports = (app, deps) => {
     const { errors: nestedErrors } = validateSentinelConfigUpdate(sanitized);
     const validationErrors = [...flatErrors, ...nestedErrors];
     if (validationErrors.length > 0) {
-      return res.status(400).json({ success: false, errors: validationErrors });
+      return sendValidationErrors(res, validationErrors);
     }
 
     // SSRF guard (issue #215-A): validate every feed URL at config-write time,

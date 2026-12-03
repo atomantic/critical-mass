@@ -259,8 +259,7 @@ export default function ArbitrageDashboard() {
     try {
       const result = await apiPut('/api/arbitrage/config', updates)
       if (!result.ok) {
-        const errors = result.data?.errors
-        notify('error', Array.isArray(errors) ? errors.join(', ') : describeMutationFailure(result, 'Could not save settings'))
+        notify('error', describeMutationFailure(result, 'Could not save settings'))
         return
       }
       if (resetDraft) setDraft(null)

@@ -14,7 +14,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
 const {
-  createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure,
+  createIPCResolver, withConfiguredPair, asyncRoute, engineError, ipcFailureKind, sendIpcFailure, sendValidationErrors,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
@@ -164,7 +164,7 @@ module.exports = (app, deps) => {
     const logger = regimeLogger(exchange, pair, '/api/:exchange/regime/config');
     const rawUpdates = req.body;
     if (typeof rawUpdates !== 'object' || rawUpdates === null || Array.isArray(rawUpdates)) {
-      return res.status(400).json({ success: false, errors: ['config update must be an object'] });
+      return sendValidationErrors(res, ['config update must be an object']);
     }
 
     const prepared = prepareConfigUpdate({
@@ -180,7 +180,7 @@ module.exports = (app, deps) => {
         });
       },
     });
-    if (!prepared.valid) return res.status(400).json({ success: false, errors: prepared.errors });
+    if (!prepared.valid) return sendValidationErrors(res, prepared.errors);
 
     const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange), () => {
       const { fundUpdates, regimeUpdates } = prepared;

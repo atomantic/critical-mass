@@ -43,7 +43,7 @@ describe('Sentinel dashboard failed writes', () => {
   it('shows a rejected feed error and preserves the typed name and URL', async () => {
     await renderDashboard()
     fetch.mockImplementation(async (url, options) => {
-      if (url === '/api/sentinel/config' && options?.method === 'PUT') return failure(400, { errors: ['Feed URL resolves to a private address'] })
+      if (url === '/api/sentinel/config' && options?.method === 'PUT') return failure(400, { errors: ['Feed URL resolves to a private address', 'Feed name is already used'] })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
       return success()
@@ -53,7 +53,7 @@ describe('Sentinel dashboard failed writes', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'RSS feed URL' }), { target: { value: 'http://127.0.0.1/rss' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add Feed' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Feed URL resolves to a private address')
+    expect((await screen.findByRole('alert')).textContent).toContain('Feed URL resolves to a private address; Feed name is already used')
     expect(screen.getByRole('textbox', { name: 'Feed name' }).value).toBe('Private feed')
     expect(screen.getByRole('textbox', { name: 'RSS feed URL' }).value).toBe('http://127.0.0.1/rss')
   })

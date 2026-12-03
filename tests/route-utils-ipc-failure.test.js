@@ -114,6 +114,7 @@ describe('sendIpcFailure', () => {
     const bare = fakeRes();
     sendIpcFailure(bare, { success: false });
     assert.equal(bare.statusCode, 400);
+    assert.deepEqual(bare.body, { success: false, error: 'Engine rejected the request' });
   });
 
   it('returns the response so handlers can `return sendIpcFailure(...)`', () => {

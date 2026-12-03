@@ -123,7 +123,7 @@ describe('PUT/GET /api/:exchange/regime/config dryRun round-trip', () => {
     for (const body of [null, [], 'bad', 123]) {
       const res = await invoke(app, 'PUT /api/:exchange/regime/config', reqFor(body));
       assert.equal(res.statusCode, 400);
-      assert.deepEqual(res.body, { success: false, errors: ['config update must be an object'] });
+      assert.deepEqual(res.body, { success: false, error: 'config update must be an object', errors: ['config update must be an object'] });
     }
     assert.equal(write.mock.callCount(), 0);
     assert.equal(rename.mock.callCount(), 0);

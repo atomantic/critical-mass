@@ -522,14 +522,14 @@ describe('operator authentication boundary', () => {
           headers: { Cookie: cookie, Origin: origin },
         });
         assert.equal(protectedResponse.status, 403);
-        assert.deepEqual(await protectedResponse.json(), { error: 'Request origin is not authorized' });
+        assert.deepEqual(await protectedResponse.json(), { success: false, error: 'Request origin is not authorized' });
       }
       for (const [forwardedProto, origin] of [['ws', baseUrl], ['wss', `https://${gateway.host}`]]) {
         const protectedResponse = await fetch(`${baseUrl}/api/providers`, {
           headers: { Cookie: cookie, Origin: origin, 'X-Forwarded-Proto': forwardedProto },
         });
         assert.equal(protectedResponse.status, 403);
-        assert.deepEqual(await protectedResponse.json(), { error: 'Request origin is not authorized' });
+        assert.deepEqual(await protectedResponse.json(), { success: false, error: 'Request origin is not authorized' });
       }
       const sessionProbe = await fetch(`${baseUrl}/api/auth/session`, {
         headers: { Cookie: cookie, Origin: hostileOrigins[0] },
@@ -769,7 +769,7 @@ describe('operator password change CSRF and reauthentication', () => {
         body: JSON.stringify({ password: NEW_PASSWORD }),
       });
       assert.equal(response.status, 401);
-      assert.deepEqual(await response.json(), { error: 'Current password is required' });
+      assert.deepEqual(await response.json(), { success: false, error: 'Current password is required' });
     });
   });
 
@@ -790,7 +790,7 @@ describe('operator password change CSRF and reauthentication', () => {
         body: JSON.stringify({ password: NEW_PASSWORD, currentPassword: 'totally-wrong' }),
       });
       assert.equal(response.status, 401);
-      assert.deepEqual(await response.json(), { error: 'Current password is incorrect' });
+      assert.deepEqual(await response.json(), { success: false, error: 'Current password is incorrect' });
     });
   });
 

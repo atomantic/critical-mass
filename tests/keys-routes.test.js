@@ -471,7 +471,7 @@ describe('API key routes', () => {
         params: { exchange: 'coinbase' },
       });
 
-      assert.equal(res.statusCode, 200); // HTTP 200 but success: false
+      assert.equal(res.statusCode, 400);
       assert.equal(res.body.success, false);
       assert.match(res.body.error, /API keys not configured/i);
     });
@@ -526,7 +526,7 @@ describe('API key routes', () => {
         params: { exchange: 'gemini' },
       });
 
-      assert.equal(res.statusCode, 200);
+      assert.equal(res.statusCode, 400);
       assert.equal(res.body.success, false);
       assert.match(res.body.error, /Connection timeout/);
     });
@@ -552,7 +552,7 @@ describe('API key routes', () => {
         params: { exchange: 'coinbase' },
       });
 
-      assert.equal(res.statusCode, 200);
+      assert.equal(res.statusCode, 400);
       assert.equal(res.body.success, false);
       assert.match(res.body.error, /Connection failed/);
     });

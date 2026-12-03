@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createRequestOwner } from '../src/utils/requestOwner.mjs'
 import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure } from '../src/utils/apiClient'
 
 const reply = (status, body) => ({
@@ -139,5 +140,16 @@ describe('run lifecycle transport', () => {
     lifecycle.stop('r1')
     await vi.waitFor(() => expect(handler).toHaveBeenCalled())
     off()
+  })
+})
+
+describe('createRequestOwner default transport', () => {
+  it('exposes the reason for the current failed read', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(503, { success: false, error: 'Engine queue full' })))
+    const owner = createRequestOwner()
+    expect(await owner.read('/api/x')).toMatchObject({
+      owned: true, ok: false, status: 503, data: null, error: 'Engine queue full', token: 1,
+    })
+    expect(fetch).toHaveBeenCalledWith('/api/x', { method: 'GET', signal: owner.getSignal() })
   })
 })

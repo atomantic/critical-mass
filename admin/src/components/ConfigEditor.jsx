@@ -173,11 +173,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
         setEditingPresets(savedPresets)
         notify('success', 'Presets saved!')
       } else {
-        const errors = result.data?.errors
-        const reason = Array.isArray(errors) && errors.length
-          ? errors.map(humanizeConfigError).join(', ')
-          : (result.status ? '' : result.error)
-        notify('error', reason || 'Failed to save')
+        notify('error', humanizeConfigError(result.error) || 'Failed to save')
       }
     } finally {
       pendingPresetSaveRef.current = false

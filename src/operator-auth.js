@@ -7,6 +7,7 @@ const { signJwt, verifyHs256Jwt } = require('./jwt');
 const { jsonReadError } = require('./json-diagnostics');
 const { isLoopbackHost } = require('./gateway-listen');
 const { log } = require('./logger');
+const { httpError } = require('./routes/route-utils');
 
 const COOKIE_NAME = 'critical_mass_operator';
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -101,16 +102,15 @@ const submittedSecret = (body = {}) => {
 // Keep one active KDF across all peers, with a bounded FIFO for concurrent requests.
 let pendingPasswordHashes = 0;
 let passwordHashTail = Promise.resolve();
-const authError = (status, message, headers) => Object.assign(new Error(message), { status, headers });
 const checkPasswordSize = (password) => {
   if (Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
-    throw authError(400, `Password must be at most ${MAX_PASSWORD_BYTES} bytes`);
+    throw httpError(400, `Password must be at most ${MAX_PASSWORD_BYTES} bytes`);
   }
 };
 const hashPassword = async (password, saltHex) => {
   checkPasswordSize(password);
   if (pendingPasswordHashes >= MAX_PASSWORD_HASH_JOBS) {
-    throw authError(429, 'Password verification queue is full; retry later', { 'Retry-After': '1' });
+    throw httpError(429, 'Password verification queue is full; retry later', { 'Retry-After': '1' });
   }
   pendingPasswordHashes += 1;
   const job = passwordHashTail.then(() => new Promise((resolve, reject) => {
@@ -160,6 +160,7 @@ const makeRecord = async (password) => {
  * @param {(req: import('express').Request) => boolean} [opts.isTrustedBootstrapRequest]
  */
 const authFileUnreadableError = () => ({
+  success: false,
   error: 'Operator auth file is unreadable; move data/operator-auth.json aside and restart the gateway to re-enroll',
 });
 
@@ -250,7 +251,7 @@ const createOperatorAuth = ({
     }
     if (!entry || entry.count >= MAX_ATTEMPTS) {
       const retryAfter = String(Math.max(1, Math.ceil(((entry?.expires || time + ATTEMPT_WINDOW_MS) - time) / 1000)));
-      throw authError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
+      throw httpError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
     }
     entry.count += 1;
     return entry;
@@ -262,7 +263,7 @@ const createOperatorAuth = ({
       next();
     } catch (error) {
       res.set('Retry-After', error.headers['Retry-After']);
-      res.status(error.status).json({ error: error.message });
+      res.status(error.status).json({ success: false, error: error.message });
     }
   };
   const validatePasswords = (req, res, next) => {
@@ -391,9 +392,9 @@ const createOperatorAuth = ({
 
   const requireAuth = async (req, res, next) => {
     const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
-    if (!auth) return res.status(401).json({ error: 'Operator authentication required' });
+    if (!auth) return res.status(401).json({ success: false, error: 'Operator authentication required' });
     if (auth.source === 'session' && !requestOriginMatches(req)) {
-      return res.status(403).json({ error: 'Request origin is not authorized' });
+      return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
     }
     req.operator = { role: 'operator', authSource: auth.source };
     next();
@@ -425,7 +426,7 @@ const createOperatorAuth = ({
     app.get('/api/auth/session', async (req, res) => {
       const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
-        return res.status(403).json({ error: 'Request origin is not authorized' });
+        return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       if (auth?.source === 'session') setSessionCookie(req, res);
       res.json({
@@ -440,10 +441,10 @@ const createOperatorAuth = ({
     app.post('/api/auth/session', validatePasswords, limitAttempts, async (req, res) => {
       if (authFileUnreadable) return res.status(503).json(authFileUnreadableError());
       if (isBootstrapping()) {
-        return res.status(401).json({ error: 'Operator setup is required' });
+        return res.status(401).json({ success: false, error: 'Operator setup is required' });
       }
       if (!await passwordMatches(submittedSecret(req.body))) {
-        return res.status(401).json({ error: 'Invalid operator password' });
+        return res.status(401).json({ success: false, error: 'Invalid operator password' });
       }
       refundAttempt(req);
       setSessionCookie(req, res);
@@ -456,29 +457,29 @@ const createOperatorAuth = ({
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
       if (Buffer.byteLength(password) < MIN_PASSWORD_LENGTH) {
-        return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+        return res.status(400).json({ success: false, error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
       }
       if (isBootstrapping() && !canBootstrap(req)) {
-        return res.status(403).json({ error: 'Initial operator setup requires loopback access or a valid bootstrap secret' });
+        return res.status(403).json({ success: false, error: 'Initial operator setup requires loopback access or a valid bootstrap secret' });
       }
       const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
-        return res.status(403).json({ error: 'Request origin is not authorized' });
+        return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       // A bearer token already proves knowledge of the current password (it IS the
       // password); a session cookie does not, so it must not exempt the caller from
       // the currentPassword check below.
       if (hasPassword() && auth?.source !== 'bearer') {
         if (!currentPassword) {
-          return res.status(401).json({ error: 'Current password is required' });
+          return res.status(401).json({ success: false, error: 'Current password is required' });
         }
         if (!await passwordMatches(currentPassword)) {
-          return res.status(401).json({ error: 'Current password is incorrect' });
+          return res.status(401).json({ success: false, error: 'Current password is incorrect' });
         }
       }
       refundAttempt(req);
       const nextRecord = await makeRecord(password);
-      if (record !== previousRecord) throw authError(409, 'Operator password changed; retry with current credentials');
+      if (record !== previousRecord) throw httpError(409, 'Operator password changed; retry with current credentials');
       persist({
         ...nextRecord,
         sessionEpoch: sessionEpoch() + 1,
@@ -497,7 +498,7 @@ const createOperatorAuth = ({
     app.delete('/api/auth/session', async (req, res) => {
       const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
-        return res.status(403).json({ error: 'Request origin is not authorized' });
+        return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       // Only a valid session may revoke: bump the epoch so a copied cookie dies too.
       if (auth?.source === 'session' && hasPassword()) {

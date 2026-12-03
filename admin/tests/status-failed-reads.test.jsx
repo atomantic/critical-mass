@@ -16,7 +16,7 @@ vi.mock('../src/components/updown/PriceChart', () => ({ default: () => null }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => ({ ok: true, status: 200, json: async () => body })
-const unavailable = { ok: false, status: 503, json: async () => ({}) }
+const unavailable = error => ({ ok: false, status: 503, json: async () => ({ success: false, error }) })
 
 const sentinelStatus = {
   running: true,
@@ -28,13 +28,13 @@ describe('Sentinel dashboard failed reads', () => {
   it('reports a failed status read instead of a disabled service and blocks Add Feed from replacing the saved list', async () => {
     let down = true
     vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (url === '/api/sentinel/status') return down ? unavailable : ok(sentinelStatus)
+      if (url === '/api/sentinel/status') return down ? unavailable('Sentinel status store is unavailable') : ok(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [] })
       return ok({})
     }))
     render(<SentinelDashboard />)
 
-    expect(await screen.findByText('Could not load Sentinel status.')).toBeTruthy()
+    expect(await screen.findByText('Sentinel status store is unavailable')).toBeTruthy()
     expect(screen.getByText('Status unavailable')).toBeTruthy()
     expect(screen.queryByText('Disabled')).toBeNull()
     fireEvent.change(screen.getByRole('textbox', { name: 'Feed name' }), { target: { value: 'Second feed' } })
@@ -44,19 +44,19 @@ describe('Sentinel dashboard failed reads', () => {
     down = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('Market News')).toBeTruthy()
-    expect(screen.queryByText('Could not load Sentinel status.')).toBeNull()
+    expect(screen.queryByText('Sentinel status store is unavailable')).toBeNull()
     expect(screen.getByRole('button', { name: 'Add Feed' }).disabled).toBe(false)
   })
 
   it('reports a failed alerts read instead of "No alerts yet"', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url === '/api/sentinel/status') return ok(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) throw new Error('offline')
+      if (url.startsWith('/api/sentinel/alerts')) return unavailable('Alerts store is unavailable')
       return ok({})
     }))
     render(<SentinelDashboard />)
 
-    expect(await screen.findByText('Could not load alerts.')).toBeTruthy()
+    expect(await screen.findByText('Alerts store is unavailable')).toBeTruthy()
     expect(screen.queryByText(/No alerts yet/)).toBeNull()
   })
 
@@ -90,7 +90,7 @@ describe('UpDown dashboard failed status read', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url === '/api/updown/status') {
-        return down ? unavailable : ok({ success: true, running: true, contract: { target: 70000, stop: 65000, range: 500, direction: 'up' }, position: null })
+        return down ? unavailable('UpDown engine is restarting') : ok({ success: true, running: true, contract: { target: 70000, stop: 65000, range: 500, direction: 'up' }, position: null })
       }
       if (url === '/api/updown/trades') return ok({ success: true, items: [], summary: null })
       if (url === '/api/updown/signals') return ok({ signals: [] })
@@ -99,12 +99,12 @@ describe('UpDown dashboard failed status read', () => {
     }))
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not load UpDown status.')
+    expect((await screen.findByRole('alert')).textContent).toContain('UpDown engine is restarting')
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
 
     down = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy()
-    expect(screen.queryByText('Could not load UpDown status.')).toBeNull()
+    expect(screen.queryByText('UpDown engine is restarting')).toBeNull()
   })
 })

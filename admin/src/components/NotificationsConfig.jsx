@@ -151,10 +151,7 @@ function NotificationsConfig() {
         await fetchConfig({ silent: true, saved: true })
         fetchStats()
       } else {
-        notify('error', result.data?.errors?.join('; ')
-            || (result.status === 0
-              ? describeMutationFailure(result, 'Failed to save settings')
-              : `Failed to save settings (${describeMutationFailure(result, `HTTP ${result.status}`)})`))
+        notify('error', describeMutationFailure(result, 'Failed to save settings'))
       }
     } finally {
       pendingSave.current = false

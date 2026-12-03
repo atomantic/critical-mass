@@ -53,6 +53,10 @@ it('reports the HTTP status and where to look when the response has no readable 
 it('prefers a non-blank error over message and ignores blank text', () => {
   expect(describeActionFailure(400, { error: ' Fund is closed ', message: 'ignored' })).toBe('Fund is closed')
   expect(describeActionFailure(500, { error: '  ', message: 'Engine busy' })).toBe('Engine busy')
+  expect(describeActionFailure(400, {
+    error: ' ', errors: [' First issue ', null, ' ', 'Second issue'], message: 'Generic message',
+  })).toBe('First issue; Second issue')
+  expect(describeActionFailure(400, { error: 'Server reason', errors: ['Ignored detail'] })).toBe('Server reason')
   expect(describeActionFailure(undefined, null)).toBe('The server sent an unreadable response. Check the engine logs.')
   expect(describeActionFailure(200, { success: false })).toBe('The server reported a failure (HTTP 200) without giving a reason. Check the engine logs.')
 })

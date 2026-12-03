@@ -83,6 +83,22 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   })
 })
 
+it('shows every validation issue when a settings save fails', async () => {
+  const read = fetch.getMockImplementation()
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      return { ok: false, status: 400, json: async () => ({ errors: ['Invalid threshold', 'Invalid poll interval'] }) }
+    }
+    return read(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+  fireEvent.change(input, { target: { value: '75' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Invalid threshold; Invalid poll interval')
+  expect(input.value).toBe('75')
+})
+
 it('hides dismissed alerts behind a collapsed toggle', async () => {
   const dismissed = { ...opportunity, id: 'opp-2', pair: 'BTC/EUR', dismissed: true, status: 'closed', closedAt: new Date().toISOString() }
   fetch.mockImplementation(async (url) => {

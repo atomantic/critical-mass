@@ -1,4 +1,5 @@
-import { apiFetch } from './apiClient.js'
+import { apiGet } from './apiClient.js'
+
 // Ownership fence for overlapping dashboard reads (#508).
 //
 // Dashboards refresh the same snapshot from several triggers at once — initial
@@ -14,11 +15,12 @@ import { apiFetch } from './apiClient.js'
 // browser stops work nobody will read.
 
 export const createRequestOwner = ({
-  fetchImpl = apiFetch,
+  fetchImpl,
   readImpl,
   createAbortController = () => new AbortController(),
 } = {}) => {
   const state = { generation: 0, controller: null }
+  const readResponse = readImpl ?? (fetchImpl ? null : apiGet)
 
   const owns = (token) => state.generation === token
 
@@ -48,14 +50,17 @@ export const createRequestOwner = ({
    * commit nothing in that case, including loading/error resets, so an obsolete
    * request cannot clear newer state. Network failures, non-OK responses and
    * unparseable bodies resolve with `data: null` rather than throwing.
+   * The default client also supplies the HTTP status and operator-facing error.
    */
   const read = async (url, options = {}) => {
     const token = claim()
     const signal = state.controller?.signal
-    if (readImpl) {
-      const result = await readImpl(url, { ...options, signal }).catch(() => null)
+    if (readResponse) {
+      const result = await readResponse(url, { ...options, signal }).catch(() => null)
       if (!owns(token)) return { owned: false, ok: false, data: null, token, signal }
-      return { ...result, owned: true, ok: result?.ok === true, data: result?.data ?? null, token, signal }
+      const ok = result?.ok === true
+      const data = readImpl || ok ? result?.data ?? null : null
+      return { ...result, owned: true, ok, data, token, signal }
     }
     const response = await fetchImpl(url, { ...options, signal }).catch(() => null)
     if (!owns(token)) return { owned: false, ok: false, data: null, token, signal }

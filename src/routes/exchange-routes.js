@@ -29,7 +29,7 @@ const { shouldAutoResumeRegime, readBooleanFlag } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate, validateAndSanitizeRegimeConfig, EXCHANGE_CONFIG_SCHEMA } = require('../config-validator');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { resolvePairParam, createIPCResolver, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse } = require('./route-utils');
+const { resolvePairParam, createIPCResolver, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse, sendValidationErrors } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -218,7 +218,7 @@ module.exports = (app, deps) => {
       }
       const { value: sanitizedRegime, droppedKeys, valid, errors } = validateAndSanitizeRegimeConfig(regimeCandidate, getRegimeConfig(exchange, pair));
       if (valid === false) {
-        return res.status(400).json({ success: false, error: errors.join('; ') });
+        return sendValidationErrors(res, errors);
       }
       if (droppedKeys.length > 0) {
         exchangeLogger(exchange, pair, '/api/:exchange/funds').warn(`⚠️ 🧹 [${exchange}/${pair}] Dropped ${droppedKeys.length} unknown regime key(s) on fund creation: ${droppedKeys.join(', ')}`, {
@@ -303,7 +303,7 @@ module.exports = (app, deps) => {
     if (pairError) return res.status(400).json({ success: false, error: pairError });
     const logger = exchangeLogger(exchange, pair, '/api/:exchange/config');
     const { value: updates, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, req.body);
-    if (errors.length > 0) return res.status(400).json({ success: false, error: errors.join('; ') });
+    if (errors.length > 0) return sendValidationErrors(res, errors);
 
     const prepared = prepareConfigUpdate({
       exchange, pair, updates, fullConfig: true, rawRegime: req.body?.regime,
@@ -318,7 +318,7 @@ module.exports = (app, deps) => {
         });
       },
     });
-    if (!prepared.valid) return res.status(400).json({ success: false, error: prepared.errors.join('; ') });
+    if (!prepared.valid) return sendValidationErrors(res, prepared.errors);
 
     const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange));
     if (result.restartRequired) {

@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { atomicWriteSync } = require('../durable-write');
 const { jsonReadError } = require('../json-diagnostics');
+const { httpError } = require('../routes/route-utils');
 const { createAllowlistedFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
@@ -26,13 +27,6 @@ const MODEL_FIELDS = ['defaultModel', 'lightModel', 'mediumModel', 'heavyModel']
 const API_PROVIDER_FIELDS = ['type', 'name', 'endpoint', 'apiKey', 'models', ...MODEL_FIELDS, 'timeout', 'enabled'];
 const DEFAULT_TIMEOUT_MS = 300000;
 const PROBE_TIMEOUT_MS = 15000;
-
-/**
- * @param {number} status
- * @param {string} message
- * @returns {Error & { status: number }}
- */
-const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 /**
  * Validate and normalize the client-editable provider fields. Unknown keys are
@@ -256,4 +250,4 @@ const createProviderStore = ({ dataDir, allowedOrigins, fetchImpl, samplesFile =
   };
 };
 
-module.exports = { createProviderStore, httpError, DEFAULT_TIMEOUT_MS };
+module.exports = { createProviderStore, DEFAULT_TIMEOUT_MS };
