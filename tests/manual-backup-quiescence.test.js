@@ -74,13 +74,13 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     drainPendingWrites: (_timeoutMs, matches) => drainPendingWrites(100, matches),
     SCORECARD_JOURNAL_WRITE_LABEL: JOURNAL_WRITE_LABEL,
     createGatewayWriters,
-    gatewayServices: {
+    features: gatewayFeatures({
       updownService: service('updown', true),
-      featureWriters: gatewayFeatures({ Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true) }).writers,
+      Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true),
       upDipPaper: { ...service('paper', true), isRunning: () => true },
       upDipShadow: { ...service('shadow', true), isRunning: () => true },
       btcFeedService: { pauseHistory: async () => {}, resumeHistory() {}, pauseSeconds: async () => {}, resumeSeconds() {} },
-    },
+    }),
     createContextLogger: () => logger,
     // Capture the scheduler's kinds so tests run the server's own fund-state job.
     createBackupScheduler: (options) => options,

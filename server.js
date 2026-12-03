@@ -1,7 +1,6 @@
 require('./src/runtime-env').loadRuntimeEnv();
 
 const express = require('express');
-const { IPC_CHANNELS } = require('./src/ipc/ipc-protocol');
 const { spawn } = require('child_process');
 
 const path = require('path');
@@ -21,9 +20,6 @@ const {
   getConfiguredExchanges,
   getGlobalConfig,
   getBackupConfig,
-  getDefaultPair,
-  getUpDownConfig,
-  setUpDownPriceSource,
 } = require('./src/config-utils');
 const {
   normalizeConfig,
@@ -54,20 +50,10 @@ const { performBackup } = require('./src/backup-coordinator');
 const { createGatewayWriters } = require('./src/gateway-writers');
 const { drainPendingWrites, trackPendingWrite } = require('./src/pending-writes');
 const { maintenanceGuard, isMaintenanceActive } = require('./src/restore-maintenance');
-const { createUpDownService } = require('./src/updown/updown-service');
-const { createPriceSources } = require('./src/updown/price-source');
-const { createCryptocomCandles } = require('./src/updown/cryptocom-candles');
-const { createUpDipPaper } = require('./src/updown/up-dip-paper');
-const { createUpDipHeld } = require('./src/updown/up-dip-held');
-const { createUpDipCandles } = require('./src/updown/up-dip-candles');
-const { createAppQuotes } = require('./src/updown/app-quotes');
-const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./src/updown/up-dip-trend-filter');
 const { JOURNAL_WRITE_LABEL: SCORECARD_JOURNAL_WRITE_LABEL } = require('./src/updown/scorecard');
 const { createCandleCache } = require('./src/candle-cache');
-const { createBtcFeedService } = require('./src/btc-feed/btc-feed-service');
-const { acceptsBtcTick } = require('./src/btc-tick-filter');
 const { createProviderStore } = require('./src/ai/provider-store');
-const { createGatewayFeatures } = require('./src/gateway-features');
+const { createGatewayFeatures, stopProducers } = require('./src/gateway-features');
 const { createRuntimeHealthMonitor } = require('./src/runtime-health');
 const { createOperatorAuth } = require('./src/operator-auth');
 const { resolveListenHosts, createCorsMiddleware, createSecurityHeadersMiddleware, bindGatewayListeners, watchTailscaleListeners } = require('./src/gateway-listen');
@@ -131,7 +117,7 @@ const io = createRealtimeBus({
   httpServer: server,
   authorize: operatorAuth.authorizeUpgrade,
   isStopping: () => gatewayShutdown.isStopping(),
-  rooms: [...exchanges.map(({ name }) => name), 'updown', 'btc-feed'],
+  rooms: exchanges.map(({ name }) => name),
   log,
 });
 
@@ -155,31 +141,7 @@ const gatewayShutdown = createGatewayShutdown({
   // (e.g. a full disk) still lets the others persist and stop; any failure is
   // rethrown so the shutdown reports it.
   stopProducers: () => {
-    // A restore owns its writers from their stop through their reload, and
-    // keeps them stopped after an incomplete rollback. stop() always persists,
-    // so stopping them inside that window would write pre-restore memory over
-    // the restored files. A service still running under maintenance (a
-    // fund-state snapshot leaves them up) is not owned and must persist.
-    const ownedByMaintenance = (isRunning) => isMaintenanceActive() && !isRunning();
-    const failures = [];
-    for (const [name, stop] of [
-      ...(!ownedByMaintenance(() => updownService.getStatus().running) ? [['UpDown', () => updownService.stop()]] : []),
-      ...features.stopSteps(),
-      ...[{ name: 'UpDown paper book', book: upDipPaper }, { name: 'UpDown shadow book', book: upDipShadow }]
-        .filter(({ book }) => !ownedByMaintenance(() => book.isRunning()))
-        .map(({ name, book }) => [name, () => book.stop()]),
-      ['Up dip candles', () => upDipCandles.stop()],
-      ['Crypto.com candles', () => cryptocomCandles.stop()],
-      ['BTC feed', () => btcFeedService.stop()],
-      ['log streams', () => activeLogStreams.stopAll()],
-    ]) {
-      try {
-        stop();
-      } catch (err) {
-        failures.push(`${name}: ${err.message}`);
-      }
-    }
-    if (failures.length) throw new Error(failures.join('; '));
+    stopProducers([...features.stopSteps(), ['log streams', () => activeLogStreams.stopAll()]]);
   },
   stopNotifier: () => notifier.stop(),
   disconnectIPC: () => {
@@ -248,7 +210,7 @@ const runBackup = (kind, create, { stopGatewayWriters = true } = {}) => performB
   configuredExchanges: getConfiguredExchanges().filter((name) => exchangeIPCMap[name]),
   drainPendingWrites: stopGatewayWriters ? drainPendingWrites
     : (timeoutMs) => drainPendingWrites(timeoutMs, (entry) => entry.label !== SCORECARD_JOURNAL_WRITE_LABEL),
-  gatewayWriters: stopGatewayWriters ? createGatewayWriters(gatewayServices, { reloadOnResume: false }) : [],
+  gatewayWriters: stopGatewayWriters ? createGatewayWriters(features.writers(), { reloadOnResume: false }) : [],
   logger: createContextLogger({ module: 'backup-coordinator' }),
 });
 
@@ -338,152 +300,27 @@ const exchangeIPCMap = Object.fromEntries(
 
 const candleCache = createCandleCache();
 
-// Feed exchange IPC ticks into the shared candle cache. The cache is keyed by
-// exchange ONLY, so when an exchange runs more than one fund (e.g. coinbase
-// BTC-USDC + ETH-USDC) we must accept ticks from a single canonical pair —
-// otherwise ETH and BTC ticks interleave into one OHLC series (garbage candles,
-// fake volatility) and drive the BTC UpDown predictor. Use the exchange's
-// default pair as that canonical series (issue #110 M3), and only when it is
-// BTC: the cache is seeded with BTC, so a CRO default must not feed it.
-ipcEventListeners.push((name, msg) => {
-  if (msg.channel === IPC_CHANNELS.REGIME_STATUS) {
-    if (!acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
-    const market = msg.payload?.status?.market || msg.payload?.market;
-    if (market?.lastPrice) {
-      const price = parseFloat(market.lastPrice);
-      if (!Number.isFinite(price) || price <= 0) return;
-      candleCache.processTick(name, price, Date.now(), parseFloat(market.volume24h) || 0);
-    }
-  }
-});
-
-// ============ BTC 1s Feed ============
-// Public Coinbase trades and the Crypto.com BTC index; no keys, no orders.
-
-const btcFeedService = createBtcFeedService(io, { DATA_DIR });
-
-// ============ UpDown Service ============
-
-// UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
-// BTC_USD trade volume; the other venue is the chart overlay, never a fallback.
-const cryptocomCandles = createCryptocomCandles({
-  subscribeIndex: btcFeedService.subscribeIndex,
-  subscribeTrades: btcFeedService.subscribeTrades,
-  getTradeCoverage: btcFeedService.getTradeCoverage,
-  DATA_DIR,
-  logger: createContextLogger({ module: 'cryptocom-candles' }),
-});
-const updownService = createUpDownService(io, {
-  exchangeIPCMap, readJSON, writeJSON, DATA_DIR,
-  priceSources: createPriceSources({ candleCache, cryptocomCandles }),
-  // An unreadable setting throws its reason, so UpDown can log and report why it holds.
-  getPriceSource: () => {
-    const { priceSource, error } = getUpDownConfig();
-    if (error) throw new Error(error);
-    return priceSource;
-  },
-  setPriceSource: setUpDownPriceSource,
-  isMaintenanceActive,
-});
-btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
-
-// Paper-only Up dip recommendations (no order paths): Crypto.com index candles, the app's
-// spread and listed contracts, with Coinbase as a second witness for bound touches.
-const upDipLogger = createContextLogger({ module: 'up-dip' });
-const upDipCandles = createUpDipCandles({ subscribeIndex: btcFeedService.subscribeIndex, getCoinbaseMinute: btcFeedService.getCoinbaseMinute, DATA_DIR, logger: upDipLogger });
-const appQuotes = createAppQuotes({
-  statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
-  readJSON,
-  writeJSON,
-  getLatest: btcFeedService.getLatest,
-  logger: upDipLogger,
-});
-const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
-const getCoinbaseCandles = (tf) => (candleCache.isSeeded('coinbase') ? candleCache.getCandles('coinbase', tf) : []);
-const upDipArchiveDir = path.join(DATA_DIR, 'updown', 'archive');
-// The operator's own contract, entered by hand: exit advice only, no order paths.
-const upDipHeld = createUpDipHeld({
-  getCandles: upDipCandles.getCandles,
-  getCoinbaseCandles,
-  getHalfSpread: getUpDipHalfSpread,
-  statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
-  readJSON,
-  writeJSON,
-  onChange: () => io.to('updown').emit('updown:up-dip', {}),
-});
-const upDipPaper = createUpDipPaper({
-  getCandles: upDipCandles.getCandles,
-  getHalfSpread: getUpDipHalfSpread,
-  pick: appQuotes.pick,
-  archiveDir: upDipArchiveDir,
-  statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper.json'),
-  backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'up-dip-report.json'),
-  writeJSON,
-  logger: createContextLogger({ module: 'up-dip-paper' }),
-  onChange: () => {
-    upDipHeld.observe();
-    io.to('updown').emit('updown:up-dip', {});
-  },
-});
-// SHADOW paper book: same rule plus the daily-trend stand-aside filter (chosen after
-// seeing held-out results, so it is under live test). Separate state file; the base
-// book above is untouched. UPDOWN_SHADOW_MAX_BELOW_SMA_PCT overrides the 4% default
-// (0 = stand aside whenever below the average; unset or blank keeps the default).
-const shadowMaxBelowRaw = process.env.UPDOWN_SHADOW_MAX_BELOW_SMA_PCT?.trim();
-const shadowMaxBelowPct = shadowMaxBelowRaw ? Number(shadowMaxBelowRaw) : NaN;
-const upDipShadow = createUpDipPaper({
-  getCandles: upDipCandles.getCandles,
-  getHalfSpread: getUpDipHalfSpread,
-  pick: appQuotes.pick,
-  archiveDir: upDipArchiveDir,
-  statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-shadow.json'),
-  writeJSON,
-  logger: createContextLogger({ module: 'up-dip-shadow' }),
-  label: 'up-dip shadow',
-  entryFilter: createDailyTrendEntryFilter({
-    ...DAILY_TREND_PARAMS,
-    ...(Number.isFinite(shadowMaxBelowPct) && shadowMaxBelowPct >= 0 ? { maxBelowSmaPct: shadowMaxBelowPct } : {}),
-  }),
-  onChange: () => io.to('updown').emit('updown:up-dip', {}),
-});
-
-// Forward coinbase BTC price data to updown service for realtime emission + P&L.
-// Only the default (BTC) pair — a second coinbase fund must not drive the BTC
-// UpDown predictor with its own asset's price (issue #110 M3).
-ipcEventListeners.push((name, msg) => {
-  if (name === 'coinbase' && msg.channel === IPC_CHANNELS.REGIME_STATUS) {
-    if (!acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
-    const market = msg.payload?.status?.market || msg.payload?.market;
-    if (market?.lastPrice) {
-      const price = parseFloat(market.lastPrice);
-      if (!Number.isFinite(price) || price <= 0) return;
-      updownService.handlePriceTick(price, Date.now(), 'coinbase');
-    }
-  }
-});
-
-// ============ Gateway Features and Routes ============
-
+// Construct shared feeds before the features that subscribe to them.
 const providers = createProviderStore({ dataDir: DATA_DIR });
-const featureContext = { io, readJSON, writeJSON, DATA_DIR, providers };
 const features = createGatewayFeatures([
-  require('./src/sentinel').createFeature(featureContext),
-  require('./src/arbitrage').createFeature(featureContext),
-]);
-
-const gatewayServices = { updownService, featureWriters: features.writers, upDipPaper, upDipShadow, btcFeedService };
+  require('./src/btc-feed').createFeature,
+  require('./src/updown').createFeature,
+  require('./src/sentinel').createFeature,
+  require('./src/arbitrage').createFeature,
+], {
+  io, readJSON, writeJSON, DATA_DIR, providers, candleCache, exchangeIPCMap, log,
+  track: gatewayShutdown.track, onIpcEvent: (listener) => ipcEventListeners.push(listener),
+});
 const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
 features.register(routes, io);
 require('./src/routes/ai-routes')(routes, { ...sharedDeps, providers });
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
-  getGatewayWriters: () => createGatewayWriters(gatewayServices, { reloadOnResume: true }),
+  getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),
   getBackupSchedulerStatus: () => backupScheduler.getStatus(),
 });
 require('./src/routes/candle-routes')(routes, { candleCache });
-require('./src/routes/btc-feed-routes')(routes, { btcFeedService });
-require('./src/routes/updown-routes')(routes, { ...sharedDeps, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, upDipCandles });
 require('./src/routes/exchange-routes')(routes, sharedDeps);
 require('./src/routes/regime-routes')(routes, sharedDeps);
 require('./src/routes/keys-routes')(routes, sharedDeps);
@@ -495,7 +332,6 @@ const runtimeHealthMonitor = createRuntimeHealthMonitor({
   exchangeIPCMap,
   getConfiguredFunds,
   getEnabledFunds,
-  getUpDownStatus: () => updownService.getStatus(),
   getFeatureHealth: features.health,
 });
 
@@ -714,13 +550,7 @@ const startGatewayServices = () => {
   // Seed candle cache from public APIs (non-blocking)
   candleCache.seedAll();
 
-  gatewayShutdown.track(updownService.start()).catch((err) => log('ERROR', `UpDown startup failed: ${err.message}`));
   features.start();
-  btcFeedService.start();
-  upDipCandles.start();
-  cryptocomCandles.start();
-  upDipPaper.start();
-  upDipShadow.start();
 
   logRotator.start();
 

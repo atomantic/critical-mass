@@ -4,8 +4,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const vm = require('node:vm')
-const { createRequire } = require('node:module')
+const registerRoutes = require('../src/routes/updown-routes')
+const { createScorecardJournalReader } = require('../src/updown/scorecard-journal-reader')
 const { buildScorecardAnalysis } = require('../src/updown/scorecard-analytics')
 
 const DATE = '2026-09-07'
@@ -19,29 +19,16 @@ const outcome = (predictionId, overrides = {}) => ({
 // test can see which reads the handler performs.
 const loadRoute = (dir, updownService = {}) => {
   const counts = { asyncReads: 0, syncReads: 0 }
-  const fsSpy = {
-    ...fs,
+  const storage = {
+    ...fs.promises,
     readFileSync: () => { counts.syncReads++; throw new Error('sync read on event loop') },
     readdirSync: () => { counts.syncReads++; throw new Error('sync readdir on event loop') },
     existsSync: () => { counts.syncReads++; throw new Error('sync exists on event loop') },
-    promises: {
-      ...fs.promises,
-      readFile: (...args) => { counts.asyncReads++; return fs.promises.readFile(...args) },
-    },
+    readFile: (...args) => { counts.asyncReads++; return fs.promises.readFile(...args) },
   }
-  const routePath = require.resolve('../src/routes/updown-routes')
-  const routeRequire = createRequire(routePath)
-  const routeModule = { exports: {} }
-  vm.runInNewContext(fs.readFileSync(routePath, 'utf8'), {
-    module: routeModule,
-    require: id => {
-      if (id === '../updown/scorecard') return { ...routeRequire(id), SCORECARD_DIR: path.join(dir, 'scorecard') }
-      return id === 'fs' ? fsSpy : routeRequire(id)
-    },
-  }, { filename: routePath })
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
-  routeModule.exports(app, { updownService, readJSON: () => ({}), DATA_DIR: dir })
+  registerRoutes(app, { updownService, DATA_DIR: dir, readScorecardAnalysis: createScorecardJournalReader(path.join(dir, 'scorecard'), storage) })
   const handler = handlers.get('/api/updown/scorecard-analysis')
   const call = async (query = { from: DATE, to: DATE }) => {
     let body

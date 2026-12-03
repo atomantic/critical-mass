@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { stripImageMetadata } = require('../src/updown/image-metadata');
 const { createProviderStore } = require('../src/ai/provider-store');
-const registerUpdownRoutes = require('../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../src/updown');
 const { screenshotPng, pngChunk } = require('./helpers/screenshot-image-fixtures');
 const { createFakeApp, createRes } = require('./helpers/route-harness');
 
@@ -116,7 +116,7 @@ describe('stripImageMetadata', () => {
 async function analyze(image, type) {
   const app = createFakeApp();
   const outbound = [];
-  registerUpdownRoutes(app, {
+  registerFeatureRoutes(app, {
     updownService: {},
     DATA_DIR: '/synthetic-unused',
     providers: {

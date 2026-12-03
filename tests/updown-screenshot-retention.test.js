@@ -7,7 +7,7 @@ const path = require('path');
 
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
 const { createProviderStore } = require('../src/ai/provider-store');
-const registerUpdownRoutes = require('../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../src/updown');
 
 const createFakeApp = () => {
   const handlers = {};
@@ -44,7 +44,7 @@ const registerRoute = (dataDir, {
   ...overrides
 } = {}) => {
   const app = createFakeApp();
-  registerUpdownRoutes(app, {
+  registerFeatureRoutes(app, {
     updownService: {},
     candleCache: { getAllCandles: () => [] },
     DATA_DIR: dataDir,

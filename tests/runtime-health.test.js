@@ -2,6 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildRuntimeHealth, createRuntimeHealthMonitor, interpretFundReply } = require('../src/runtime-health');
+const { summarizeUpDown } = require('../src/updown/health');
 const { summarizeSentinel } = require('../src/sentinel');
 const { createFundStartSupervisor } = require('../src/fund-start-supervisor');
 
@@ -25,8 +26,10 @@ const run = (ipcs, { funds, enabled, updown, sentinel } = {}) => {
     exchangeIPCMap: ipcs,
     getConfiguredFunds: () => all,
     getEnabledFunds: () => enabled || all,
-    getUpDownStatus: () => updown || { running: true, priceFresh: true, priceAgeMs: 100, lastPrice: 1 },
-    getFeatureHealth: () => ({ sentinel: summarizeSentinel(sentinel || { running: true, feedState: 'healthy' }) }),
+    getFeatureHealth: () => ({
+      updown: summarizeUpDown(updown || { running: true, priceFresh: true, priceAgeMs: 100, lastPrice: 1 }),
+      sentinel: summarizeSentinel(sentinel || { running: true, feedState: 'healthy' }),
+    }),
     timeoutMs: 50,
   });
 };
@@ -249,8 +252,10 @@ const monitorDeps = (exchangeIPCMap, getConfiguredFunds, extra = {}) => ({
   exchangeIPCMap,
   getConfiguredFunds,
   getEnabledFunds: getConfiguredFunds,
-  getUpDownStatus: () => ({ running: true, priceFresh: true }),
-  getFeatureHealth: () => ({ sentinel: summarizeSentinel({ running: true, feedState: 'healthy' }) }),
+  getFeatureHealth: () => ({
+    updown: summarizeUpDown({ running: true, priceFresh: true }),
+    sentinel: summarizeSentinel({ running: true, feedState: 'healthy' }),
+  }),
   timeoutMs: 1000,
   ...extra,
 });

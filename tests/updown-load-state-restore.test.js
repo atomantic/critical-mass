@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { createGatewayWriters } = require('../src/gateway-writers')
+const { updownLifecycle } = require('../src/updown/gateway-lifecycle')
 const { createUpDownService } = require('../src/updown/updown-service')
 const { scorecardDirection } = require('../src/updown/scorecard')
 const { createPriceSources } = require('../src/updown/price-source')
@@ -35,13 +35,13 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     const service = makeService(files)
     t.after(() => service.stop())
     seed(service)
-    const [writer] = createGatewayWriters({ updownService: service }, { reloadOnResume: true })
+    const [writer] = updownLifecycle(service, {}).writers()
 
-    await writer.stop()
+    await writer.pause()
     files['/tmp/updown-load-state-restore/updown-state.json'] = {
       position: { entryPrice: 200, contracts: 3, direction: 'down' },
     }
-    await writer.resume()
+    await writer.resume({ reload: true })
 
     assert.equal(service.getStatus().running, false)
     assert.equal(service.getStatus().position.entryPrice, 200)

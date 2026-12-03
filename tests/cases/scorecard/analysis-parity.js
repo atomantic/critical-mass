@@ -4,8 +4,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const vm = require('node:vm')
-const { createRequire } = require('node:module')
+const registerRoutes = require('../../../src/routes/updown-routes')
+const { createScorecardJournalReader } = require('../../../src/updown/scorecard-journal-reader')
 const { createScorecard } = require('../../../src/updown/scorecard')
 const analytics = require('../../../src/updown/scorecard-analytics')
 
@@ -24,19 +24,10 @@ it('live hydration and the registered historical endpoint agree on mixed-version
   fs.writeFileSync(path.join(journalDir, '2000-01-01.jsonl'), JSON.stringify({ ...rows[0], predictionId: 'outside-range' }))
 
   // Evaluate the real registration module with only its storage root redirected.
-  const routePath = require.resolve('../../../src/routes/updown-routes')
-  const routeRequire = createRequire(routePath)
-  const routeModule = { exports: {} }
-  vm.runInNewContext(fs.readFileSync(routePath, 'utf8'), {
-    module: routeModule,
-    require: id => id === '../updown/scorecard'
-      ? { ...routeRequire(id), SCORECARD_DIR: journalDir }
-      : routeRequire(id),
-  }, { filename: routePath })
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
-  routeModule.exports(app, { updownService: {}, readJSON: () => ({}), DATA_DIR: dir })
-  assert.equal(routeModule.exports.buildIndicatorTimeframeHeatmap, analytics.buildIndicatorTimeframeHeatmap)
+  registerRoutes(app, { updownService: {}, DATA_DIR: dir, readScorecardAnalysis: createScorecardJournalReader(journalDir) })
+  assert.equal(registerRoutes.buildIndicatorTimeframeHeatmap, analytics.buildIndicatorTimeframeHeatmap)
   const legacyExports = require('../../../src/updown/scorecard')
   for (const name of ['getDirection', 'evaluateDirection', 'dedupeScorecardRecords', 'WINDOW_MS']) {
     assert.equal(legacyExports[name], analytics[name])

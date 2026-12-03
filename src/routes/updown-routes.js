@@ -6,24 +6,17 @@
  * Controls contract config, position tracking, signal engine lifecycle.
  */
 
-const path = require('path');
-const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { createContextLogger } = require('../logger');
 const { parsePaging, pagedEnvelope } = require('./route-utils');
-const { createTradeLog } = require('../updown/trade-log');
 const { readLastArchive } = require('../updown/source-switch');
-const { recordSource, SCORECARD_DIR } = require('../updown/scorecard');
-const { parseJsonlRecords } = require('../updown/scorecard-maintenance');
 const { validateConfigUpdate } = require('../config-validation');
 const { UPDOWN_CONFIG_SCHEMA } = require('../config-validator');
 const { stripImageMetadata } = require('../updown/image-metadata');
-const { createVisionClient, parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision-client');
+const { parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision-client');
 const {
-  buildScorecardAnalysis,
   buildIndicatorTimeframeHeatmap,
-  isScorecardOutcomeIncluded,
 } = require('../updown/scorecard-analytics');
 
 /**
@@ -174,7 +167,7 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('express').Express} app
- * @param {{updownService: Object, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
+ * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
 module.exports = (app, deps) => {
   const {
@@ -185,11 +178,10 @@ module.exports = (app, deps) => {
     appQuotes = null,
     upDipCandles = null,
     io = null,
-    writeJSON,
+    tradeLog, visionClient, readScorecardAnalysis,
     DATA_DIR,
     providers,
   } = deps;
-  const visionClient = createVisionClient({ providers });
   const readVisionProviders = (read, fallback, route) => {
     try {
       return read();
@@ -274,112 +266,6 @@ module.exports = (app, deps) => {
 
   // --- Scorecard Analysis (historical) ---
 
-  // The admin page re-polls this endpoint every minute and a day's journal is
-  // ~3MB, so reads are async and the newest days are cached by (size, mtime):
-  // a cached, unchanged closed day costs one stat() instead of a read +
-  // JSON.parse on the gateway event loop. Only the newest MAX_CACHED_DAYS
-  // journals are kept, which covers the full 30-day view and bounds memory. Stat happens
-  // before the read, so a cached entry is never older than its signature; an
-  // append in between just forces a re-read next poll.
-  const MAX_CACHED_DAYS = 31;
-  const dayRecordCache = new Map(); // file (YYYY-MM-DD.jsonl) -> { sig, records }
-  let lastAnalysis = null; // { key: file signature, result } for the most recent request
-
-  const readDayRecords = async (file) => {
-    const filePath = path.join(SCORECARD_DIR, file);
-    const { size, mtimeMs } = await fs.promises.stat(filePath);
-    const sig = `${size}:${mtimeMs}`;
-    const cached = dayRecordCache.get(file);
-    if (cached && cached.sig === sig) return { sig, records: cached.records };
-    const records = parseJsonlRecords(await fs.promises.readFile(filePath, 'utf-8'))
-      .flatMap((record) => {
-        if (!record) return [record];
-        if (record.type === 'outcome') {
-          // Keep a minimal first-wins key for discarded outcomes: analytics
-          // dedupes raw history before applying the inclusion predicate.
-          if (!isScorecardOutcomeIncluded(record)) {
-            return [{
-              type: record.type,
-              predictionId: record.predictionId,
-              window: record.window,
-              priceSource: record.priceSource,
-              trainingOnly: record.trainingOnly,
-              compositeDirection: record.compositeDirection,
-            }];
-          }
-          return [{
-            type: record.type,
-            predictionId: record.predictionId,
-            window: record.window,
-            priceSource: record.priceSource,
-            compositeDirection: record.compositeDirection,
-            alignedIndicators: record.alignedIndicators,
-            indicatorTfResults: record.indicatorTfResults,
-            priceChangeBps: record.priceChangeBps,
-            predictionTs: record.predictionTs,
-            ts: record.ts,
-            compositeCorrect: record.compositeCorrect,
-            indicatorResults: record.indicatorResults,
-            tfResults: record.tfResults,
-            contractOutcome: record.contractOutcome,
-            perpCorrect: record.perpCorrect,
-          }];
-        }
-        if (record.type === 'prediction') {
-          return [{
-            type: record.type,
-            id: record.id,
-            priceSource: record.priceSource,
-            compositeDirection: record.compositeDirection,
-            timeframes: record.timeframes,
-            contract: record.contract ? { range: record.contract.range } : undefined,
-          }];
-        }
-        if (record.type === 'weights') {
-          return [{ type: record.type, ts: record.ts, weights: record.weights, priceSource: record.priceSource }];
-        }
-        if (record.type === 'perp_fill') return [record];
-        return [];
-      });
-    dayRecordCache.set(file, { sig, records });
-    // Evict the oldest journal date (file names sort chronologically) rather than
-    // the least recently used: a 30-day request reads oldest-first, so LRU would
-    // push out the recent days before reaching them and re-read all 31 files.
-    while (dayRecordCache.size > MAX_CACHED_DAYS) {
-      let oldest = null;
-      for (const key of dayRecordCache.keys()) if (oldest === null || key < oldest) oldest = key;
-      dayRecordCache.delete(oldest);
-    }
-    return { sig, records };
-  };
-
-  const readJSONLFiles = async (from, to) => {
-    let entries;
-    try {
-      entries = await fs.promises.readdir(SCORECARD_DIR);
-    } catch (err) {
-      if (err.code === 'ENOENT') return { records: [], signature: '' };
-      throw err;
-    }
-    const fromStr = from.toISOString().slice(0, 10);
-    const toStr = to.toISOString().slice(0, 10);
-    const files = entries
-      .filter(f => f.endsWith('.jsonl'))
-      .sort()
-      .filter(f => {
-        const dateStr = f.replace('.jsonl', '');
-        return dateStr >= fromStr && dateStr <= toStr;
-      });
-    const records = [];
-    const sigs = [];
-    for (const file of files) {
-      const day = await readDayRecords(file);
-      sigs.push(`${file}@${day.sig}`);
-      for (const rec of day.records) records.push(rec);
-    }
-    return { records, signature: sigs.join('|') };
-  };
-
   app.get('/api/updown/scorecard-analysis', async (req, res) => {
     const now = new Date();
     const fromParam = req.query.from;
@@ -401,14 +287,7 @@ module.exports = (app, deps) => {
     // else Coinbase (an unstamped record is Coinbase's).
     const { priceSource: selected, stateSource } = updownService.getStatus?.() ?? {};
     const priceSource = selected ?? stateSource ?? 'coinbase';
-    const { records, signature } = await readJSONLFiles(from, to);
-    // buildScorecardAnalysis is pure over the records, and the records are fully
-    // determined by the in-range files' names + size + mtime.
-    const key = `${priceSource}|${signature}`;
-    if (!lastAnalysis || lastAnalysis.key !== key) {
-      lastAnalysis = { key, result: { ...buildScorecardAnalysis(records.filter((rec) => recordSource(rec) === priceSource)), priceSource } };
-    }
-    res.json(lastAnalysis.result);
+    res.json(await readScorecardAnalysis(from, to, priceSource));
   });
 
   app.get('/api/updown/status', (req, res) => {
@@ -634,10 +513,6 @@ module.exports = (app, deps) => {
   });
 
   // --- Trade History ---
-  const TRADES_PATH = path.join(DATA_DIR, 'updown-trades.json');
-
-  const tradeLog = createTradeLog({ path: TRADES_PATH, writeJSON });
-
   app.get('/api/updown/trades', (req, res, next) => {
     try {
       const trades = tradeLog.list();

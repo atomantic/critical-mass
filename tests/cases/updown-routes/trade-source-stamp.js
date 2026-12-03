@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const registerUpdownRoutes = require('../../../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../../../src/updown');
 const { writeJSON } = require('../../../src/shared-utils');
 
 const createFakeApp = () => {
@@ -37,7 +37,7 @@ describe('UpDown trades carry the price source', () => {
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     let source = 'cryptocom';
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {
         getTradeContext: () => ({ priceSource: source, lastPrice: source === 'cryptocom' ? 200 : 100, contract: {}, position: null, latestSignal: null }),
         getPriceAt: () => (source === 'cryptocom' ? 201 : 101),

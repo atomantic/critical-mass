@@ -9,7 +9,7 @@ const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 
-const registerUpdownRoutes = require('../src/routes/updown-routes');
+const { registerFeatureRoutes } = require('../src/updown');
 
 /** Minimal express-like app that captures route handlers. */
 const createFakeApp = () => {
@@ -71,7 +71,7 @@ const setup = (initialTrades = { trades: [], nextId: 1 }, updownService = { getT
   });
 
   const app = createFakeApp();
-  registerUpdownRoutes(app, {
+  registerFeatureRoutes(app, {
     updownService,
     candleCache: { getAllCandles: () => [] },
     readJSON: () => JSON.parse(JSON.stringify(stored)),
@@ -188,7 +188,7 @@ describe('POST /api/updown/trades does not infer DOWN from a SELL signal (UP-onl
     mock.method(fs, 'existsSync', () => true);
     mock.method(fs, 'readFileSync', () => JSON.stringify(stored, null, 2));
     mock.method(fs, 'writeFileSync', (_, data) => { stored = JSON.parse(data); });
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {
         getTradeContext: () => ({ latestSignal: { type: 'SELL', score: -20, confidence: 50 } }),
       },
@@ -209,7 +209,7 @@ describe('POST /api/updown/trades does not infer DOWN from a SELL signal (UP-onl
     mock.method(fs, 'existsSync', () => true);
     mock.method(fs, 'readFileSync', () => JSON.stringify(stored, null, 2));
     mock.method(fs, 'writeFileSync', (_, data) => { stored = JSON.parse(data); });
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {
         getTradeContext: () => ({ latestSignal: { type: 'BUY', score: 20, confidence: 50 } }),
       },
@@ -293,7 +293,7 @@ describe('UpDown trade descriptive fields (issue #1204)', () => {
   it('validates and canonicalizes position entryTime before persistence', async () => {
     let position;
     const app = createFakeApp();
-    registerUpdownRoutes(app, { updownService: { setPosition: (p) => { position = p; } }, candleCache: { getAllCandles: () => [] }, DATA_DIR: '/tmp/updown-test' });
+    registerFeatureRoutes(app, { updownService: { setPosition: (p) => { position = p; } }, candleCache: { getAllCandles: () => [] }, DATA_DIR: '/tmp/updown-test' });
     for (const entryTime of ['junk', '', '2026-02-30T00:00:00Z', new Date(Date.now() + 60_000).toISOString(), {}, -1e20]) {
       const res = await invoke(app, 'PUT /api/updown/position', { body: { entryPrice: 100, contracts: 1, direction: 'up', entryTime } });
       assert.equal(res.statusCode, 400);
@@ -316,7 +316,7 @@ describe('PUT /api/updown/position strictly validates numeric fields', () => {
   const setupPosition = () => {
     const calls = [];
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: {
         setPosition: position => calls.push(position),
         getTradeContext: () => ({}),
@@ -361,7 +361,7 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     fs.writeFileSync(tradesPath, '{"trades": [{"id": 1, "cost": 50, "returnAmount"');
 
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
       candleCache: { getAllCandles: () => [] },
       readJSON: (filepath, def) => {
@@ -403,7 +403,7 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     // Do NOT create the trades file
 
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
       candleCache: { getAllCandles: () => [] },
       readJSON: (filepath, def) => {
@@ -473,7 +473,7 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const { randomUUID } = require('crypto');
 
     const app = createFakeApp();
-    registerUpdownRoutes(app, {
+    registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
       candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }),

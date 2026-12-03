@@ -3,39 +3,71 @@
 /** @typedef {{ name: string, pause: () => unknown, resume: (options: {reload: boolean}) => unknown }} FeatureWriter */
 /** @typedef {{status: string, [detail: string]: unknown}} FeatureHealth */
 /**
- * @typedef {object} GatewayFeature
- * @property {string} name Key in the health response.
- * @property {string} room
- * @property {(app: any) => void} routes
+ * @typedef {object} Producer
+ * @property {string} name
  * @property {() => void} start
  * @property {() => void} stop
  * @property {() => FeatureWriter[]} writers Fresh descriptors for each backup or restore.
- * @property {() => FeatureHealth | null} health Null for features outside the health roll-up.
+ */
+/**
+ * @typedef {Producer & {
+ *   room: string, routes: (app: any) => void, health: () => FeatureHealth | null,
+ *   feedsConsumers?: boolean, consumers?: Producer[]
+ * }} GatewayFeature
  */
 
-/** @param {GatewayFeature[]} features */
-const createGatewayFeatures = (features) => ({
-  register(app, io) {
-    for (const feature of features) {
-      io.registerRoom(feature.room);
-      feature.routes(app);
-    }
-  },
-  start() {
-    for (const feature of features) feature.start();
-  },
-  // The shutdown coordinator attempts every stop even if an earlier one throws.
-  stopSteps: () => features.map((feature) => /** @type {const} */ ([feature.name, () => feature.stop()])),
-  writers: () => features.flatMap((feature) => feature.writers()),
-  health() {
-    /** @type {Record<string, FeatureHealth>} */
-    const reports = {};
-    for (const feature of features) {
-      const report = feature.health();
-      if (report) reports[feature.name] = report;
-    }
-    return reports;
-  },
-});
+/** Run every synchronous producer stop, including those following a failed persistence attempt.
+ * @param {Array<readonly [string, () => void]>} steps */
+const stopProducers = (steps) => {
+  const failures = [];
+  for (const [name, stop] of steps) {
+    try { stop(); }
+    catch (err) { failures.push(`${name}: ${err.message}`); }
+  }
+  if (failures.length) throw new Error(failures.join('; '));
+};
 
-module.exports = { createGatewayFeatures };
+/**
+ * Construct shared sources first so dependent factories can use their service.
+ * Independent features start first. Sources then start before their consumers,
+ * and pause and stop after those consumers have had a chance to persist.
+ * @param {Array<(ctx: any, built: Map<string, any>) => GatewayFeature>} factories
+ * @param {object} ctx
+ */
+const createGatewayFeatures = (factories, ctx) => {
+  const built = new Map();
+  const features = factories.map((create) => {
+    const feature = create(ctx, built);
+    built.set(feature.name, feature);
+    return feature;
+  });
+  const independent = features.filter((f) => !f.feedsConsumers);
+  const sources = features.filter((f) => f.feedsConsumers);
+  const consumers = features.flatMap((f) => f.consumers ?? []);
+  const startOrder = [...independent, ...sources, ...consumers];
+  const stopOrder = [...independent, ...consumers, ...sources];
+  return {
+    register(app, io) {
+      for (const feature of features) {
+        io.registerRoom(feature.room);
+        feature.routes(app);
+      }
+    },
+    start() {
+      for (const producer of startOrder) producer.start();
+    },
+    stopSteps: () => stopOrder.map((producer) => /** @type {const} */ ([producer.name, () => producer.stop()])),
+    writers: () => stopOrder.flatMap((producer) => producer.writers()),
+    health() {
+      /** @type {Record<string, FeatureHealth>} */
+      const reports = {};
+      for (const feature of features) {
+        const report = feature.health();
+        if (report) reports[feature.name] = report;
+      }
+      return reports;
+    },
+  };
+};
+
+module.exports = { createGatewayFeatures, stopProducers };

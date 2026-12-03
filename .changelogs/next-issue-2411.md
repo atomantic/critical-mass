@@ -1,1 +1,2 @@
 - Sentinel and Arbitrage now use a shared gateway lifecycle to register their dashboards, preserve alerts during backups, and resume from restored settings.
+- UpDown, its paper books, and the BTC feed now use the same gateway lifecycle. Coinbase ticks reach the candle cache and predictor with a shared timestamp.

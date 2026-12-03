@@ -15,6 +15,7 @@
  * Paper only; nothing here places orders.
  */
 
+/** @type {Readonly<{smaPeriod: number, maxBelowSmaPct: number}>} */
 const DAILY_TREND_PARAMS = Object.freeze({
   smaPeriod: 50,
   /** Stand aside when price is more than this % below the daily SMA. */

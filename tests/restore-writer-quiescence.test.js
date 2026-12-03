@@ -476,6 +476,10 @@ describe('a drained writer cannot resurrect its pre-restore snapshot', () => {
 });
 
 describe('settings route is wired to the quiescence gate', () => {
+  const { upDipLifecycle } = require('../src/updown/gateway-lifecycle');
+  const { feedWriters } = require('../src/btc-feed');
+  const { createGatewayWriters } = require('../src/gateway-writers');
+  const restoreWriters = (writers) => () => createGatewayWriters(writers(), { reloadOnResume: true });
   const configUtils = require('../src/config-utils');
   const registerSettingsRoutes = require('../src/routes/settings-routes');
 
@@ -553,14 +557,14 @@ describe('settings route is wired to the quiescence gate', () => {
       reload: () => order.push(`${name}:reload`),
       start: () => order.push(`${name}:start`),
     });
-    const invoke = setup(okIPC(), [], { extraDeps: { upDipPaper: book('paper', false), upDipShadow: book('shadow', true) } });
+    const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(upDipLifecycle({ upDipPaper: book('paper', false), upDipShadow: book('shadow', true) }).writers) } });
     await invoke();
     assert.deepEqual(order, ['paper:stop', 'shadow:stop', 'shadow:reload', 'shadow:start', 'paper:reload']);
   });
 
   it('holds BTC index history while the archive is applied, even when applying fails', async () => {
     const order = [];
-    const invoke = setup(okIPC(), [], { extraDeps: { btcFeedService: { pauseHistory: async () => { order.push('pause'); }, resumeHistory: () => { order.push('resume'); }, pauseSeconds: async () => {}, resumeSeconds: () => {} } } });
+    const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(() => feedWriters({ pauseHistory: async () => { order.push('pause'); }, resumeHistory: () => { order.push('resume'); }, pauseSeconds: async () => {}, resumeSeconds: () => {} })) } });
     const res = await invoke();
     assert.equal(res.statusCode, 500, 'this fixture has no archive to apply');
     assert.deepEqual(order, ['pause', 'resume']);

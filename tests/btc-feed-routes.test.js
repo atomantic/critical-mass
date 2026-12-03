@@ -36,7 +36,8 @@ describe('GET /api/btc-feed/seconds', () => {
   it('is registered behind operator authentication', () => {
     const source = fs.readFileSync(require.resolve('../server'), 'utf8');
     const auth = source.indexOf("app.use('/api', gatewayShutdown.handler(operatorAuth.requireAuth))");
-    const route = source.indexOf("require('./src/routes/btc-feed-routes')(routes,");
+    assert.match(source, /require\('\.\/src\/btc-feed'\)\.createFeature/);
+    const route = source.indexOf('features.register(routes, io)');
     assert.ok(auth > 0 && route > auth);
   });
 });

@@ -79,7 +79,8 @@ and historical aggregation in `src/updown/scorecard-analytics.js`. Reuse the ind
 catalog in `indicator-config.js`, signal-engine timeframes, and perp-contract sizing.
 `scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
 retention, journal health, adaptive weights, and realtime lifecycle.
-`routes/updown-routes.js` owns request/date handling, journal reads, and response delivery.
+`routes/updown-routes.js` validates request dates and serves the response.
+`src/updown/scorecard-journal-reader.js` reads and caches historical journals and analysis.
 Live ring-buffer windows, prediction-hour buckets, and weighted indicator training
 remain distinct from historical date ranges, settlement-hour buckets, and raw trends.
 Existing scorecard scoring exports and the route heatmap export remain compatibility aliases.
