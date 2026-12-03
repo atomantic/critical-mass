@@ -78,6 +78,37 @@ The Docker image already installs `zip` and `unzip`. Hourly fund-state snapshots
 are separate JSON recovery points and do not use these tools; they are not a
 replacement for a full backup archive.
 
+### Offline restore (native PM2)
+
+The dashboard restores a backup with the stack running. On a native PM2
+install you can instead restore it with the stack briefly offline:
+
+```bash
+npm run restore:offline -- backup-2026-01-01T00-00-00-<id>.zip
+```
+
+The command checks the archive first and stops nothing if it is refused. It
+then stops the gateway and the engines and saves the current data as a new
+backup. Only then does it apply the archive and restart the stack if it was
+running. Restored funds stay stopped until you start them from the dashboard.
+If the archive would remove funds from your configuration, add
+`--accept-fund-removal` (or `--acknowledge-removed-fund coinbase/BTC-USDC` for
+each one), as the dashboard asks.
+
+Before the first offline restore, finish any running Critical Mass commands
+or scripts, then run `npm start` once to enable writer registration. Don't run
+`npm run dev`, a second checkout, or other scripts against the same data
+directory during the restore. Docker installs use the dashboard restore.
+
+If the command is interrupted after it reserves the data directory, the stack
+refuses to start until you run `npm run restore:offline -- --recover <id>`. That
+command rolls back the partly applied archive. The restore prints the id before
+it changes anything. If you missed it, run the restore command again: it
+refuses and prints the recovery command. If a crashed process left a stale
+registration, the restore names it, and
+`npm run restore:offline -- --clear-stale-writers` removes it once that process
+has exited.
+
 ## Installation
 
 Development uses the Node major pinned in `.nvmrc` (`26`). Run `nvm use` (or `fnm use`) in the repo root to pick it up before `npm ci`.

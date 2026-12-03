@@ -75,7 +75,16 @@ function createStack(run) {
     }
   }
 
-  return { pm2, stopGroup, assertStopped, confirmOnline };
+  /** Stop the gateway, then everything else, and confirm PM2 kept every registration stopped. */
+  function stopAll() {
+    const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
+    assertStopped(NAMES, stopped);
+    return stopped;
+  }
+
+  const anyRunning = () => processes().some(app => PRODUCTION_NAMES.includes(app.name) && isRunning(app));
+
+  return { pm2, stopAll, assertStopped, confirmOnline, anyRunning };
 }
 
 /** @param {number} port */
@@ -92,7 +101,7 @@ function checkPort(port) {
  */
 async function main(action = 'start', { run = spawnSync, ports, probe = checkPort } = {}) {
   if (!['start', 'stop'].includes(action)) throw new Error('Usage: node scripts/pm2-stack.js [start|stop]');
-  const { pm2, stopGroup, assertStopped, confirmOnline } = createStack(run);
+  const { pm2, stopAll, assertStopped, confirmOnline } = createStack(run);
   // A stop needs the same environment as startup, but does not need the port configuration.
   if (action === 'stop' && ports === undefined) require('../src/runtime-env').loadRuntimeEnv();
   const { UI: devPort, ...productionPorts } = ports ?? (action === 'start' ? require('../ecosystem.config.cjs').PORTS : {});
@@ -104,20 +113,22 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
   const dataDir = action === 'start' ? require('../src/paths').resolveDataDir() : null;
   const release = dataDir && require('../src/data-writer-fence').registerConfiguredDataWriter(dataDir);
   try {
-    const stopped = [...stopGroup([GATEWAY]), ...stopGroup([...ENGINES, UI])];
-    if (action === 'stop') {
-      assertStopped(NAMES, stopped);
-      return;
-    }
+    const stopped = stopAll();
+    if (action === 'stop') return;
     for (const port of requiredPorts) await probe(port);
     assertStopped(NAMES, stopped);
     if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
 
-    // This confirms this PM2 daemon's state only. It is not a lifetime
-    // data-directory fence for an offline restore or a second supervisor.
+    // This confirms this PM2 daemon's state only. A second supervisor or
+    // checkout on the same data directory is outside the supported stack.
     assertStopped(NAMES);
 
-    if (dataDir) sweepLocksAtColdStart(dataDir);
+    if (dataDir) {
+      sweepLocksAtColdStart(dataDir);
+      // Every process this stack starts now registers for its whole life, which
+      // is the census offline restore (scripts/offline-restore.js) relies on.
+      require('../src/data-writer-fence').enableWriterEvidence(dataDir);
+    }
 
     // Recreate rather than restart so edited .env values replace PM2's old env.
     pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);
@@ -137,4 +148,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, checkPort };
+module.exports = { main, checkPort, createStack, NAMES };
