@@ -30,6 +30,8 @@ const path = require('path');
 const { resolveFundDataDir } = require('./fund-paths');
 const { resolveListenHosts } = require('./gateway-listen');
 const { PORTS } = require('../ecosystem.config.cjs');
+const exchanges = require('./exchanges');
+const { IPC_PORT_DEFAULT: IPC_PORT } = require('./ipc-port-defaults');
 
 const RUNNING_FLAG = 'regime-engine-running.json';
 
@@ -39,29 +41,16 @@ const RUNNING_FLAG = 'regime-engine-running.json';
  * Probing only the PM2 value fails OPEN — the dangerous direction — for an
  * engine started outside PM2 or with an env override, because the probe finds
  * nothing and the caller concludes "stopped". The engines resolve their own
- * port from env via `resolveIpcPort` (`src/ipc-port-defaults.js`), falling
- * back to the `ecosystem.config.cjs` PORTS default rather than a literal
- * (issue #690), so check every port that resolution could land on.
+ * port from env or the registered default (issue #690), so check all of
+ * those candidates.
  * @param {string} exchange
  * @returns {number[]} distinct candidate ports, empty for an unknown exchange
  */
 const candidatePorts = (exchange) => {
-  const env = process.env;
-  const shared = Number(env.EXCHANGE_IPC_PORT) || 0;
-  const perExchange = {
-    coinbase: [shared, Number(env.COINBASE_IPC_PORT) || 0, PORTS.COINBASE_IPC],
-    gemini: [shared, Number(env.GEMINI_IPC_PORT) || 0, PORTS.GEMINI_IPC],
-    cryptocom: [shared, Number(env.CRYPTOCOM_IPC_PORT) || 0, PORTS.CRYPTOCOM_IPC],
-  }[exchange];
-  if (!perExchange) return [];
-  return [...new Set(perExchange.filter(port => Number.isInteger(port) && port > 0))];
-};
-
-/** Engine IPC port per exchange, from the PM2 source of truth. */
-const IPC_PORT = {
-  coinbase: PORTS.COINBASE_IPC,
-  gemini: PORTS.GEMINI_IPC,
-  cryptocom: PORTS.CRYPTOCOM_IPC,
+  const topology = exchanges.find(({ name }) => name === exchange);
+  if (!topology) return [];
+  const candidates = [Number(process.env.EXCHANGE_IPC_PORT), Number(process.env[topology.portEnv]), topology.ipcPort];
+  return [...new Set(candidates.filter(port => Number.isInteger(port) && port > 0))];
 };
 
 /**

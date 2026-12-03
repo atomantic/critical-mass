@@ -61,8 +61,7 @@ fi
 # gateway, verifies it is stopped, then stops the engines; only then is
 # pm2-runtime told to exit. The container stop grace must cover both
 # kill_timeouts (see docker-compose.yml).
-pm2-runtime start ecosystem.config.cjs --env production \
-  --only "critical-mass,critical-mass-coinbase,critical-mass-gemini,critical-mass-cryptocom" &
+CRITICAL_MASS_DEV_UI=0 pm2-runtime start ecosystem.config.cjs --env production &
 PM2_PID=$!
 STOPPING=false
 

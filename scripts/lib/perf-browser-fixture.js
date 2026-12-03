@@ -7,6 +7,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const exchanges = require('../../src/exchanges');
 const { syntheticFills } = require('./perf-fixture');
 const ROOT = path.resolve(__dirname, '../..');
 const FUNDS = [['coinbase', 'BTC-USDC'], ['coinbase', 'ETH-USDC'], ['gemini', 'BTCUSD'], ['cryptocom', 'CRO_USD']];
@@ -88,9 +89,9 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     const { createRealtimeProxy } = require(path.join(dir, 'src/ipc/realtime-proxy'));
     const ipcSecret = require('node:crypto').randomBytes(32).toString('hex');
     const env = { ...childEnv(), CRITICAL_MASS_IPC_SECRET: ipcSecret };
-    for (const exchange of ['coinbase', 'gemini', 'cryptocom']) {
+    for (const { name: exchange, portEnv } of exchanges) {
       const port = await freePort();
-      env[`${exchange.toUpperCase()}_IPC_PORT`] = String(port);
+      env[portEnv] = String(port);
       const engine = createIPCServer(port, `perf-${exchange}`, { secret: ipcSecret });
       engines.push(engine);
       const viewFor = pair => views.get(`${exchange}:${pair || FUNDS.find(fund => fund[0] === exchange)[1]}`);
@@ -115,7 +116,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       const createFeed = feed.createBtcFeedService;
       feed.createBtcFeedService = (...args) => ({ ...createFeed(...args), start() {} });
       global.fetch = async () => { throw new Error('fixture outbound fetch disabled'); };
-      const ipcPorts = () => ['COINBASE_IPC_PORT', 'GEMINI_IPC_PORT', 'CRYPTOCOM_IPC_PORT'].map(key => process.env[key]);
+      const ipcPorts = () => require('./src/exchanges').map(({ portEnv }) => process.env[portEnv]);
       const NativeWebSocket = globalThis.WebSocket;
       globalThis.WebSocket = class extends NativeWebSocket {
         constructor(url, ...args) {

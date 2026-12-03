@@ -73,6 +73,7 @@ const { createRuntimeHealthMonitor } = require('./src/runtime-health');
 const { createOperatorAuth } = require('./src/operator-auth');
 const { resolveListenHosts, createCorsMiddleware, createSecurityHeadersMiddleware, bindGatewayListeners, watchTailscaleListeners } = require('./src/gateway-listen');
 const { registerProcessGuards } = require('./src/process-guard');
+const exchanges = require('./src/exchanges');
 const { resolveIpcPort } = require('./src/ipc-port-defaults');
 const { PORTS, apps: pm2Apps } = require('./ecosystem.config.cjs');
 const { createLogRotator, getPm2LogPaths } = require('./src/log-rotator');
@@ -126,7 +127,7 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || `http://localhost:${PORT},http
 
 // Rooms a client may subscribe to: engine events forwarded over IPC with a
 // room, and the UpDown, Sentinel, Arbitrage and BTC 1s feeds.
-const REALTIME_ROOMS = ['coinbase', 'gemini', 'cryptocom', 'updown', 'sentinel', 'arbitrage', 'btc-feed'];
+const REALTIME_ROOMS = [...exchanges.map(({ name }) => name), 'updown', 'sentinel', 'arbitrage', 'btc-feed'];
 
 // Admin realtime bus (src/realtime-bus.js). Upgrades are refused while the
 // gateway drains and need an operator session or bearer password from this
@@ -307,10 +308,6 @@ const rescheduleBackupTimer = () => backupScheduler.reschedule();
 
 // ============ Crypto Exchange Engine IPC ============
 
-const COINBASE_IPC_PORT = resolveIpcPort('coinbase');
-const GEMINI_IPC_PORT = resolveIpcPort('gemini');
-const CRYPTOCOM_IPC_PORT = resolveIpcPort('cryptocom');
-
 /** @type {Array<(name: string, msg: Object) => void>} */
 const ipcEventListeners = [];
 
@@ -339,11 +336,9 @@ const createExchangeIPC = (port, name) => {
   return client;
 };
 
-const coinbaseIPC = createExchangeIPC(COINBASE_IPC_PORT, 'coinbase');
-const geminiIPC = createExchangeIPC(GEMINI_IPC_PORT, 'gemini');
-const cryptocomIPC = createExchangeIPC(CRYPTOCOM_IPC_PORT, 'cryptocom');
-
-const exchangeIPCMap = { coinbase: coinbaseIPC, gemini: geminiIPC, cryptocom: cryptocomIPC };
+const exchangeIPCMap = Object.fromEntries(
+  exchanges.map(({ name }) => [name, createExchangeIPC(resolveIpcPort(name), name)]),
+);
 
 // ============ Shared Candle Cache ============
 
@@ -559,10 +554,7 @@ const { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream 
 
 const activeLogStreams = createLogStreamRegistry(); // socketId -> { process, processName }
 
-const ALLOWED_LOG_PROCESSES = new Set([
-  'critical-mass', 'critical-mass-coinbase', 'critical-mass-gemini',
-  'critical-mass-cryptocom',
-]);
+const ALLOWED_LOG_PROCESSES = new Set(['critical-mass', ...exchanges.map(({ pm2Name }) => pm2Name)]);
 
 // ============ WebSocket ============
 

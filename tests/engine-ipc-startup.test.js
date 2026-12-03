@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const protocol = require('../src/ipc/ipc-protocol');
+const { apps } = require('../ecosystem.config.cjs');
 
 // Evaluate the production modules with explicit dependency mocks. No real
 // listener, exchange adapter, config, ledger or state file is reachable here.
@@ -72,6 +73,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   };
   const makeRunningReadView = require('../src/transactions-regime-query').createTransactionsReadView(() => pageRows, () => 'running');
   const dependencies = {
+    '../src/runtime-env': { loadRuntimeEnv: () => {} },
     path,
     '../src/logger': { createContextLogger: () => logger },
     '../src/config-utils': {
@@ -129,8 +131,9 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../package.json': { version: 'test' },
   };
   const exits = [];
-  const processMock = { env: {}, on: () => {}, exit: (code) => exits.push(code) };
-  const runShared = () => vm.runInNewContext(
+  const { env } = apps.find(app => app.env.EXCHANGE_NAME === exchange);
+  const processMock = { env: { ...env }, on: () => {}, exit: (code) => exits.push(code) };
+  const run = () => vm.runInNewContext(
     fs.readFileSync(path.join(__dirname, '../engines/exchange-engine.js'), 'utf8')
       .replace('startup().catch', 'const startupDone = startup().catch') + '\nstartupDone;',
     { process: processMock, require: (name) => {
@@ -138,20 +141,6 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       return dependencies[name];
     } },
   );
-  let done;
-  const run = () => {
-    if (exchange === 'coinbase') done = runShared();
-    else vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../engines/${exchange}-engine.js`), 'utf8'), {
-      process: processMock,
-      require: (name) => {
-        if (name === '../src/ipc-port-defaults') return dependencies[name];
-        assert.equal(name, './exchange-engine');
-        done = runShared();
-        return {};
-      },
-    });
-    return done;
-  };
   return { hooks, runningFlags, ipc, createIPCServer: ipcModule.exports.createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
 };
 

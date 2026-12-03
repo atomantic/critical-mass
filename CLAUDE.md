@@ -7,7 +7,7 @@
 
 ## Architecture Map
 - `server.js` — Express 5 API gateway (`:5570`), realtime WebSocket hub (`/realtime`), static admin UI (`admin/dist`), DCA scheduler, backup/restore, notifications, BTC 1s feed, UpDown, Sentinel, Arbitrage.
-- `engines/` — Per-exchange PM2 engine processes (`exchange-engine.js` `:5572` Coinbase, `gemini-engine.js` `:5573`, `cryptocom-engine.js` `:5574`), reached by the gateway over loopback IPC WebSockets (`src/ipc/`).
+- `engines/exchange-engine.js` — Shared PM2 entry point for the exchanges in `src/exchanges.js`. The gateway reaches each engine over loopback IPC WebSockets (`src/ipc/`).
 - `src/` — Core backend modules: regime engine (`regime-*.js`, `celestial-hierarchy.js`, `order-executor.js`), fill accounting (`fill-ledger*.js`, `closed-trades.js`, `apy-calculator.js`), adapters (`adapters/{coinbase,gemini,cryptocom}/`), HTTP routes (`routes/`), UpDown prediction (`updown/`), Sentinel (`sentinel/`), Arbitrage (`arbitrage/`), BTC 1s feed (`btc-feed/`), Simple DCA (`dca-*.js`, off by default via `global.simpleDcaEnabled`).
 - `shared/` — Pure ESM (`.mjs`) modules shared between Node backend (loaded synchronously) and React admin UI (`cycle-pairing.mjs`, `regime-fill-aggregates.mjs`, `transactions-regime-pnl.mjs`, `celestial-tiers.mjs`, `signal-actions.mjs`, etc.). `regime-fields.mjs` defines regime defaults, validation, preset values and editor metadata.
 - `admin/` — React 19 + Vite + Tailwind + Three.js (`@react-three/fiber`) UI. Owned chart primitives (`admin/src/components/charts/primitives/`, `admin/src/lib/chart-math.js`) and local Three.js helpers (`admin/src/components/celestial/`).

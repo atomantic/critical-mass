@@ -1,14 +1,11 @@
 require('./src/runtime-env').loadRuntimeEnv();
 
-// =============================================================================
-// Port Configuration - All ports defined here as single source of truth
-// =============================================================================
+const exchanges = require('./src/exchanges');
+
 const PORTS = {
   API: 5570, // Express API server + static admin UI (gateway)
   UI: 5571, // Vite dev server (admin UI development)
-  COINBASE_IPC: 5572, // Coinbase engine IPC WebSocket
-  GEMINI_IPC: 5573, // Gemini engine IPC WebSocket
-  CRYPTOCOM_IPC: 5574, // Crypto.com engine IPC WebSocket
+  ...Object.fromEntries(exchanges.map(({ name, ipcPort }) => [`${name.toUpperCase()}_IPC`, ipcPort])),
 };
 
 // PM2 SIGTERM->SIGKILL grace for exchange engines. Must stay above the engines'
@@ -20,6 +17,32 @@ const ENGINE_KILL_TIMEOUT_MS = 25000;
 // restarted by full backups and by an UpDown source switch (~600 MB peaks), and a
 // live engine once at ~540 MB, which interrupts trading. Leave wide headroom.
 const MAX_MEMORY_RESTART = "4G";
+
+function engineApp({ name, ipcPort, pm2Name }) {
+  return {
+    name: pm2Name,
+    script: "engines/exchange-engine.js",
+    cwd: __dirname,
+    interpreter: "node",
+    env: {
+      NODE_ENV: "production",
+      EXCHANGE_NAME: name,
+      EXCHANGE_IPC_PORT: ipcPort,
+      NODE_OPTIONS: "--dns-result-order=ipv4first",
+    },
+    watch: false,
+    autorestart: true,
+    max_restarts: 10,
+    min_uptime: "10s",
+    restart_delay: 5000,
+    kill_timeout: ENGINE_KILL_TIMEOUT_MS,
+    max_memory_restart: MAX_MEMORY_RESTART,
+    out_file: `./logs/${pm2Name}-out.log`,
+    error_file: `./logs/${pm2Name}-error.log`,
+    log_date_format: "YYYY-MM-DD HH:mm:ss",
+    merge_logs: true,
+  };
+}
 
 module.exports = {
   PORTS, // Export for other configs to reference
@@ -33,9 +56,7 @@ module.exports = {
       env: {
         NODE_ENV: "production",
         PORT: PORTS.API,
-        COINBASE_IPC_PORT: PORTS.COINBASE_IPC,
-        GEMINI_IPC_PORT: PORTS.GEMINI_IPC,
-        CRYPTOCOM_IPC_PORT: PORTS.CRYPTOCOM_IPC,
+        ...Object.fromEntries(exchanges.map(({ portEnv, ipcPort }) => [portEnv, ipcPort])),
         OPERATOR_BOOTSTRAP_SECRET: process.env.OPERATOR_BOOTSTRAP_SECRET,
         OPERATOR_BOOTSTRAP_SECRET_FILE: process.env.OPERATOR_BOOTSTRAP_SECRET_FILE,
         NODE_OPTIONS: "--dns-result-order=ipv4first", // Force IPv4 for API stability (IPv6 rotates)
@@ -52,73 +73,7 @@ module.exports = {
       log_date_format: "YYYY-MM-DD HH:mm:ss",
       merge_logs: true,
     },
-    {
-      name: "critical-mass-coinbase",
-      script: "engines/exchange-engine.js",
-      cwd: __dirname,
-      interpreter: "node",
-      env: {
-        NODE_ENV: "production",
-        EXCHANGE_NAME: "coinbase",
-        EXCHANGE_IPC_PORT: PORTS.COINBASE_IPC,
-        NODE_OPTIONS: "--dns-result-order=ipv4first",
-      },
-      watch: false,
-      autorestart: true,
-      max_restarts: 10,
-      min_uptime: "10s",
-      restart_delay: 5000,
-      kill_timeout: ENGINE_KILL_TIMEOUT_MS,
-      max_memory_restart: MAX_MEMORY_RESTART,
-      out_file: "./logs/critical-mass-coinbase-out.log",
-      error_file: "./logs/critical-mass-coinbase-error.log",
-      log_date_format: "YYYY-MM-DD HH:mm:ss",
-      merge_logs: true,
-    },
-    {
-      name: "critical-mass-gemini",
-      script: "engines/gemini-engine.js",
-      cwd: __dirname,
-      interpreter: "node",
-      env: {
-        NODE_ENV: "production",
-        GEMINI_IPC_PORT: PORTS.GEMINI_IPC,
-        NODE_OPTIONS: "--dns-result-order=ipv4first",
-      },
-      watch: false,
-      autorestart: true,
-      max_restarts: 10,
-      min_uptime: "10s",
-      restart_delay: 5000,
-      kill_timeout: ENGINE_KILL_TIMEOUT_MS,
-      max_memory_restart: MAX_MEMORY_RESTART,
-      out_file: "./logs/critical-mass-gemini-out.log",
-      error_file: "./logs/critical-mass-gemini-error.log",
-      log_date_format: "YYYY-MM-DD HH:mm:ss",
-      merge_logs: true,
-    },
-    {
-      name: "critical-mass-cryptocom",
-      script: "engines/cryptocom-engine.js",
-      cwd: __dirname,
-      interpreter: "node",
-      env: {
-        NODE_ENV: "production",
-        CRYPTOCOM_IPC_PORT: PORTS.CRYPTOCOM_IPC,
-        NODE_OPTIONS: "--dns-result-order=ipv4first",
-      },
-      watch: false,
-      autorestart: true,
-      max_restarts: 10,
-      min_uptime: "10s",
-      restart_delay: 5000,
-      kill_timeout: ENGINE_KILL_TIMEOUT_MS,
-      max_memory_restart: MAX_MEMORY_RESTART,
-      out_file: "./logs/critical-mass-cryptocom-out.log",
-      error_file: "./logs/critical-mass-cryptocom-error.log",
-      log_date_format: "YYYY-MM-DD HH:mm:ss",
-      merge_logs: true,
-    },
+    ...exchanges.map(engineApp),
     ...(process.env.CRITICAL_MASS_DEV_UI === "1" ? [{
       name: "critical-mass-ui",
       script: `${__dirname}/admin/node_modules/vite/bin/vite.js`,
