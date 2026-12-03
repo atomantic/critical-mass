@@ -27,6 +27,7 @@ const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = requi
 const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('./order-status');
+const { isIncomplete } = require('./adapters/base-adapter');
 const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
 const { buildPartialFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
@@ -195,7 +196,7 @@ const createStartupRecovery = ({
 
         // A truncated listing cannot corroborate an empty cancellation.
         if (isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
-          if (openOrders.incomplete) continue;
+          if (isIncomplete(openOrders)) continue;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
             { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
@@ -1166,13 +1167,13 @@ const createStartupRecovery = ({
    * failed while the fund had an untracked tagged sell. That failure adds the
    * sentinel, holding the bodies that were without a TP when the pass began.
    * A pass that succeeds removes the sentinel. Never throws.
-   * @param {import('./types').OpenOrder[] & {incomplete?: boolean}} openOrders
+   * @param {import('./types').OpenOrder[]} openOrders
    * @param {Set<string>} [trackedBeforeListing] - Sell ids the fund tracked when the listing was requested
    * @returns {Promise<boolean>}
    */
   const runRectificationPass = async (openOrders, trackedBeforeListing = new Set()) => {
     const withoutTp = (positionState.celestialBodies || []).filter(b => !b.tpOrderId && b.assetQty > 0).map(b => b.id);
-    if (openOrders.incomplete) {
+    if (isIncomplete(openOrders)) {
       // Deviation (conservative): a visible own orphan in a truncated listing
       // is unclassified; without the sentinel, the missing-TP pass would place
       // a second sell for the body it may belong to.

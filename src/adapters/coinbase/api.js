@@ -3,7 +3,8 @@ const path = require('path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
-const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError } = require('../base-adapter');
+const { paginateCursor } = require('./paginate');
+const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareOrderSize, prepareLimitOrder, roundAndFormat,
   toOrderFill, toReconciliationFill,
@@ -30,6 +31,7 @@ const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation
  */
 
 const BASE_URL = 'https://api.coinbase.com';
+const ACCOUNTS_MAX_PAGES = 1000;
 
 const CLIENT_ORDER_LOOKUP_MAX_PAGES = 64;
 // Created-time window searched around a known dispatch time. An unbounded scan
@@ -41,6 +43,10 @@ const OPEN_ORDERS_MAX_PAGES = 20;
 const ORDER_FILLS_PAGE_LIMIT = 250;
 const ORDER_FILLS_MAX_PAGES = 64;
 const RECONCILIATION_MAX_PAGES = 10000;
+
+// Cursors are opaque tokens and can contain =, +, /.
+const cursorPath = (basePath, cursor) => cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
+const trimCursor = (value) => typeof value === 'string' ? value.trim() : '';
 
 /**
  * @param {any} raw
@@ -264,44 +270,26 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @returns {Promise<AccountBalance>}
    */
   adapter.getAccountBalance = async (currency) => {
-    // Paginate defensively, mirroring the hardened getOrderFills loop: this API
-    // family can echo a non-empty cursor on the final page, and a stuck cursor
-    // that round-trips to the same page would otherwise spin an infinite loop
-    // on the hot path (entry sizing, reconcile) — burning rate limit until
-    // restart. Guards: honor has_next === false, reject incomplete pagination,
-    // cap total pages, and encodeURIComponent the opaque cursor token. (#208C)
     const basePath = '/api/v3/brokerage/accounts?limit=250';
-    const MAX_PAGES = 1000;
-    let cursor = null;
-    const seenCursors = new Set();
-    let allMatchingAccounts = [];
-
-    // Collect all accounts for this currency across pages
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
-      const data = await makeRequest('GET', apiPath);
-
-      if (!Array.isArray(data?.accounts)) {
-        throw createNetworkError('Coinbase accounts response is malformed: expected accounts array', 'GET /api/v3/brokerage/accounts');
-      }
-      const matches = data.accounts.filter(a => a.currency === currency);
-      allMatchingAccounts = allMatchingAccounts.concat(matches);
-
-      const nextCursor = data.cursor;
-      if (data.has_next === false || (data.has_next == null && !nextCursor)) {
-        cursor = null;
-        break;
-      }
-      if (typeof nextCursor !== 'string' || !nextCursor.trim() || seenCursors.has(nextCursor)) {
-        throw createNetworkError('Coinbase accounts pagination is incomplete: missing or repeated cursor', 'GET /api/v3/brokerage/accounts');
-      }
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
-    }
-
-    if (cursor) {
-      throw createNetworkError(`Coinbase accounts pagination exceeded ${MAX_PAGES}-page limit`, 'GET /api/v3/brokerage/accounts');
-    }
+    const { items: allMatchingAccounts } = await paginateCursor(
+      cursor => makeRequest('GET', cursorPath(basePath, cursor)),
+      {
+        itemsKey: 'accounts',
+        maxPages: ACCOUNTS_MAX_PAGES,
+        onMissingCursor: 'throw',
+        onMissingHasNext: 'stop',
+        onBudget: 'throw',
+        allowMalformedHasNext: true,
+        isLegacyLastPage: (hasNext, cursor) => hasNext == null && !cursor,
+        filterItem: account => account.currency === currency,
+        errorFor: ({ reason }) => createNetworkError({
+          'malformed-page': 'Coinbase accounts response is malformed: expected accounts array',
+          'missing-cursor': 'Coinbase accounts pagination is incomplete: missing or repeated cursor',
+          'repeated-cursor': 'Coinbase accounts pagination is incomplete: missing or repeated cursor',
+          'page-budget': `Coinbase accounts pagination exceeded ${ACCOUNTS_MAX_PAGES}-page limit`,
+        }[reason], 'GET /api/v3/brokerage/accounts'),
+      },
+    );
 
     if (allMatchingAccounts.length === 0) {
       return { available: 0, hold: 0, total: 0 };
@@ -513,34 +501,29 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       query.push(`end_date=${encodeURIComponent(new Date(placedAt + CLIENT_ORDER_LOOKUP_WINDOW_MS).toISOString())}`);
     }
     query.push('limit=100');
-    const params = `?${query.join('&')}`;
-    let cursor = null;
-    const seenCursors = new Set();
-    let match;
-    for (let page = 0; page < CLIENT_ORDER_LOOKUP_MAX_PAGES; page++) {
-      const continuation = cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-      let data;
+    const basePath = `/api/v3/brokerage/orders/historical/batch?${query.join('&')}`;
+    const { match } = await paginateCursor(async cursor => {
       try {
-        data = await makeRequest('GET', `/api/v3/brokerage/orders/historical/batch${params}${continuation}`);
+        return await makeRequest('GET', cursorPath(basePath, cursor));
       } catch (err) {
         throw new Error(`Coinbase client order lookup inconclusive: ${err.message}`, { cause: err });
       }
-      if (!data || !Array.isArray(data.orders) || typeof data.has_next !== 'boolean'
-        || data.orders.some(order => !order || typeof order !== 'object' || Array.isArray(order))) {
-        throw new Error('Coinbase client order lookup inconclusive: malformed history page');
-      }
-      match = data.orders.find(order => order.client_order_id === clientOrderId);
-      if (match) break;
-      if (!data.has_next) return null;
-      if (typeof data.cursor !== 'string' || !data.cursor.trim() || seenCursors.has(data.cursor)) {
-        throw new Error('Coinbase client order lookup inconclusive: missing or repeated history cursor');
-      }
-      seenCursors.add(data.cursor);
-      cursor = data.cursor;
-    }
-    if (!match) {
-      throw new Error(`Coinbase client order lookup inconclusive: exceeded ${CLIENT_ORDER_LOOKUP_MAX_PAGES}-page history budget`);
-    }
+    }, {
+      itemsKey: 'orders',
+      maxPages: CLIENT_ORDER_LOOKUP_MAX_PAGES,
+      onMissingCursor: 'throw',
+      onMissingHasNext: 'throw',
+      onBudget: 'throw',
+      findItem: order => order.client_order_id === clientOrderId,
+      errorFor: ({ reason }) => new Error(`Coinbase client order lookup inconclusive: ${{
+        'malformed-page': 'malformed history page',
+        'missing-has-next': 'malformed history page',
+        'missing-cursor': 'missing or repeated history cursor',
+        'repeated-cursor': 'missing or repeated history cursor',
+        'page-budget': `exceeded ${CLIENT_ORDER_LOOKUP_MAX_PAGES}-page history budget`,
+      }[reason]}`),
+    });
+    if (!match) return null;
 
     if (!isUsableOrderId(match.order_id)) {
       throw new Error('Coinbase client order lookup inconclusive: matched order missing usable order_id');
@@ -582,32 +565,19 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    */
   adapter.getOpenOrders = async (productId) => {
     const basePath = `/api/v3/brokerage/orders/historical/batch?product_ids=${productId}&order_status=OPEN`;
-    const rawOrders = [];
-    const seenCursors = new Set();
-    let cursor = null;
-    let truncated = false;
-    for (let page = 1; ; page++) {
-      const data = await makeRequest('GET', cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath).catch(malformedAsNull);
-      // A page without an orders array is not evidence of an empty book.
-      if (!Array.isArray(data?.orders)) {
-        truncated = true;
-        break;
-      }
-      rawOrders.push(...data.orders);
-      if (data.has_next === false) break;
-      // A missing or malformed continuation flag cannot prove this was the last page.
-      if (data.has_next !== true) {
-        truncated = true;
-        break;
-      }
-      const nextCursor = typeof data.cursor === 'string' ? data.cursor.trim() : '';
-      if (!nextCursor || seenCursors.has(nextCursor) || page >= OPEN_ORDERS_MAX_PAGES) {
-        truncated = true;
-        break;
-      }
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
-    }
+    const { items: rawOrders, stoppedAt } = await paginateCursor(
+      cursor => makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull),
+      {
+        itemsKey: 'orders',
+        maxPages: OPEN_ORDERS_MAX_PAGES,
+        onMissingCursor: 'incomplete',
+        onMissingHasNext: 'incomplete',
+        onBudget: 'incomplete',
+        onMalformedPage: 'incomplete',
+        onRepeatedCursor: 'incomplete',
+        readCursor: trimCursor,
+      },
+    );
     const seenOrderIds = new Set();
     const uniqueOrders = rawOrders.filter(order => {
       if (!order?.order_id) return true;
@@ -650,7 +620,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         clientOrderId: order.client_order_id || null,
       };
     });
-    if (truncated) Object.defineProperty(orders, 'incomplete', { value: true });
+    if (stoppedAt) markIncomplete(orders, stoppedAt);
     return orders;
   };
 
@@ -675,59 +645,26 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @returns {Promise<OrderFill[]>} List of fills with fee details
    */
   adapter.getOrderFills = async (orderId) => {
-    // Coinbase paginates this endpoint (~100 fills/page by default). Loop on the
-    // response cursor accumulating every page so high-fill-count orders aren't
-    // truncated — a truncated set under-reports totalSize and corrupts cost-basis
-    // proration, holdback, and partial-fill detection downstream.
-    // Guard against repeated cursors, cursor cycles, missing continuations,
-    // malformed pages, and runaway pagination: reject with incompleteFills rather
-    // than returning a partial or corrupted set to callers (#1801).
+    // Partial sets under-report the executed size. Reject them with
+    // incompleteFills so downstream accounting never books them as complete.
     const basePath = `/api/v3/brokerage/orders/historical/fills?order_id=${encodeURIComponent(orderId)}&limit=${ORDER_FILLS_PAGE_LIMIT}`;
-    let cursor = null;
-    const seenCursors = new Set();
-    const allFills = [];
-
-    for (let page = 0; page < ORDER_FILLS_MAX_PAGES; page++) {
-      // Cursors are opaque tokens that may contain =, +, / — encode before interpolating.
-      const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
-      const data = await makeRequest('GET', apiPath).catch(malformedAsNull);
-
-      if (!data || typeof data !== 'object' || !Array.isArray(data.fills)
-        || (data.has_next !== undefined && typeof data.has_next !== 'boolean')
-        || data.fills.some(fill => !fill || typeof fill !== 'object' || Array.isArray(fill))) {
-        throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: malformed fills page`);
-      }
-
-      allFills.push(...data.fills);
-
-      // Explicit has_next === false is terminal per Coinbase docs, even if cursor is echoed.
-      if (data.has_next === false) {
-        cursor = null;
-        break;
-      }
-
-      // Legacy final pages with no continuation indicators.
-      if (data.has_next !== true && (!data.cursor || typeof data.cursor !== 'string' || !data.cursor.trim())) {
-        cursor = null;
-        break;
-      }
-
-      const nextCursor = typeof data.cursor === 'string' ? data.cursor.trim() : '';
-      if (!nextCursor) {
-        throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: missing continuation cursor`);
-      }
-
-      if (seenCursors.has(nextCursor)) {
-        throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: repeated cursor ${nextCursor}`);
-      }
-
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
-    }
-
-    if (cursor) {
-      throw incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: exceeded ${ORDER_FILLS_MAX_PAGES}-page budget`);
-    }
+    const { items: allFills } = await paginateCursor(
+      cursor => makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull),
+      {
+        itemsKey: 'fills',
+        maxPages: ORDER_FILLS_MAX_PAGES,
+        onMissingCursor: 'throw',
+        onMissingHasNext: 'stop',
+        onBudget: 'throw',
+        readCursor: trimCursor,
+        errorFor: ({ reason, cursor }) => incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: ${{
+          'malformed-page': 'malformed fills page',
+          'missing-cursor': 'missing continuation cursor',
+          'repeated-cursor': `repeated cursor ${cursor}`,
+          'page-budget': `exceeded ${ORDER_FILLS_MAX_PAGES}-page budget`,
+        }[reason]}`),
+      },
+    );
 
     return parseUniqueTrades(allFills, `order ${orderId}`).map(toOrderFill);
   };
@@ -743,52 +680,34 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     const normalizedProductId = productId || 'BTC-USDC';
     const startISO = new Date(startTimestampMs).toISOString();
     const basePath = `/api/v3/brokerage/orders/historical/fills?product_id=${encodeURIComponent(normalizedProductId)}&start_sequence_timestamp=${encodeURIComponent(startISO)}&limit=500`;
-    const rawFills = [];
-    const seenCursors = new Set();
-    let cursor = null;
-    // A scan that reaches the page cap with a cursor still has unread history.
-    let complete = false;
-
-    for (let page = 0; page < RECONCILIATION_MAX_PAGES; page++) {
+    const { items: rawFills, stoppedAt } = await paginateCursor(cursor => {
       signal?.throwIfAborted();
-      const apiPath = cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
-      const data = await makeRequest('GET', apiPath).catch(malformedAsNull);
-      // A page without a fills array ({}, an error body) proves nothing about the
-      // history; never let it end pagination as if the history were complete.
-      if (!Array.isArray(data?.fills)) {
-        logger.warn(`Coinbase reconciliation response for ${normalizedProductId} carried no fills array; treating the history as incomplete`, {
-          productId: normalizedProductId,
-          fills: rawFills.length,
-        });
-        break;
-      }
-      rawFills.push(...data.fills);
-
-      if (data.has_next === false) { complete = true; break; }
-
-      const nextCursor = data.cursor;
-      // List Fills carries no has_next field: an explicit empty cursor is its last page.
-      if (data.has_next === undefined && typeof nextCursor === 'string' && nextCursor.trim() === '') {
-        complete = true;
-        break;
-      }
-      if (!nextCursor) {
-        // Coinbase has returned has_next=true without a cursor for otherwise
-        // complete responses. There is no safe request to make for a page the
-        // API did not identify, so preserve the fills received and stop rather
-        // than making every reconciliation pass fail on the inconsistent flag.
-        // Routine API quirk, so info rather than warn — it repeats every sweep.
-        logger.info(`Coinbase reconciliation response for ${normalizedProductId} indicated more pages without a cursor; treating the current page as final`, {
-          productId: normalizedProductId,
-          fills: rawFills.length,
-        });
-        break;
-      }
-      if (seenCursors.has(nextCursor)) {
-        throw new Error(`Coinbase reconciliation cursor repeated for ${normalizedProductId}; refusing to return incomplete fills`);
-      }
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
+      return makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull);
+    }, {
+      itemsKey: 'fills',
+      maxPages: RECONCILIATION_MAX_PAGES,
+      // Keep the fills received on this API quirk. Should the paginator
+      // report it as 'incomplete' directly once callers no longer rely on the stop?
+      onMissingCursor: 'stop',
+      onMissingHasNext: 'stop',
+      onBudget: 'incomplete',
+      onMalformedPage: 'incomplete',
+      allowMalformedHasNext: true,
+      readCursor: value => value ? String(value) : '',
+      // List Fills omits has_next and uses an explicit empty cursor at EOF.
+      isLegacyLastPage: (hasNext, cursor) => hasNext === undefined && typeof cursor === 'string' && !cursor.trim(),
+      errorFor: () => new Error(`Coinbase reconciliation cursor repeated for ${normalizedProductId}; refusing to return incomplete fills`),
+    });
+    if (stoppedAt === 'malformed-page') {
+      logger.warn(`Coinbase reconciliation response for ${normalizedProductId} carried a malformed fills page; treating the history as incomplete`, {
+        productId: normalizedProductId,
+        fills: rawFills.length,
+      });
+    } else if (stoppedAt === 'missing-cursor') {
+      logger.info(`Coinbase reconciliation response for ${normalizedProductId} indicated more pages without a cursor; treating the current page as final`, {
+        productId: normalizedProductId,
+        fills: rawFills.length,
+      });
     }
 
     const feeCurrency = normalizedProductId.split('-')[1] || 'USDC';
@@ -800,9 +719,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         feeCurrency,
         liquidityIndicator: trade.liquidityIndicator || 'TAKER',
       }));
-    // Callers that must prove a fill is absent (placement-evidence) check this;
-    // non-enumerable so the array still compares and serializes as before.
-    if (!complete) Object.defineProperty(fills, 'incomplete', { value: true });
+    if (stoppedAt) markIncomplete(fills, stoppedAt);
     return fills;
   };
 

@@ -33,6 +33,7 @@
  * that pass began, and is removed when a later pass succeeds.
  */
 
+const { isIncomplete } = require('./adapters/base-adapter');
 const { isTerminalStatus, isFilledStatus, isOrderNotFoundError } = require('./shared-utils');
 
 const ESCALATION_INTERVAL_MS = 60 * 60 * 1000;
@@ -166,7 +167,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
    * Re-check every gated order. Never throws per entry.
    * @param {Object} args
    * @param {(orderId: string) => Promise<Object>} args.getOrder - Raw lookup: throws on failure, not-found included
-   * @param {() => Promise<Array<{orderId: string}> & {incomplete?: boolean}>} args.getOpenOrders - A listing marked `incomplete` proves nothing absent
+   * @param {() => Promise<Array<{orderId: string}>>} args.getOpenOrders - A listing marked `incomplete` proves nothing absent
    * @param {(orderId: string) => Promise<{cancelled?: boolean, filled?: boolean, filledSize?: number}>} [args.cancel] - Confirmed cancel (safeCancelOrder); omitted, cancels are not retried
    * @param {(orderId: string) => boolean} [args.isTracked] - Whether the fund now tracks the order as one of its TPs
    * @param {(entry: GateEntry & {orderId: string}) => boolean} [args.skip]
@@ -179,7 +180,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
       if (openIds === undefined) {
         try {
           const listing = await getOpenOrders();
-          openIds = Array.isArray(listing) && !listing.incomplete ? new Set(listing.map(o => o.orderId)) : null;
+          openIds = Array.isArray(listing) && !isIncomplete(listing) ? new Set(listing.map(o => o.orderId)) : null;
         } catch {
           openIds = null;
         }
