@@ -30,6 +30,7 @@ function view(name, props = {}, notificationConfig = {}) {
     if (!(key in state)) state[key] = typeof initial === 'function' ? initial() : initial
     return key
   }
+  const sameDeps = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]))
   const hooks = { ...React,
     useState(initial) {
       const key = slot(initial)
@@ -41,8 +42,16 @@ function view(name, props = {}, notificationConfig = {}) {
     },
     useRef(initial) { return state[slot(() => ({ current: initial }))] },
     useEffect(effect) { if (!mounted) effects.push(effect) },
-    useLayoutEffect(effect) { layouts.push(effect) },
-    useCallback(fn) { return fn },
+    useLayoutEffect(effect, deps) {
+      const key = slot(null)
+      if (!sameDeps(state[key], deps)) layouts.push(effect)
+      state[key] = deps
+    },
+    useCallback(fn, deps) {
+      const key = slot(null)
+      if (!sameDeps(state[key]?.deps, deps)) state[key] = { fn, deps }
+      return state[key].fn
+    },
   }
   const exports = {}
   const context = vm.createContext({ exports, module: { exports }, React: hooks,

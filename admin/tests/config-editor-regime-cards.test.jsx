@@ -17,7 +17,7 @@ const setup = (regime, regimeDefaults) => {
 }
 const save = async expected => {
   fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
-  await screen.findByText('Configuration saved!')
+  await screen.findByText('Settings saved.')
   const [, options] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
   expect(JSON.parse(options.body)).toEqual(expected)
 }

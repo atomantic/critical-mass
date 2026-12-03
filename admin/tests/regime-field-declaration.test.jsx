@@ -36,7 +36,7 @@ it('renders, validates and saves a new card field from its declaration alone', a
 
   fireEvent.change(control, { target: { value: '9' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
-  await screen.findByText('Configuration saved!')
+  await screen.findByText('Settings saved.')
   const [, { body }] = fetchMock.mock.calls.find(([, options]) => options.method === 'PUT')
   expect(JSON.parse(body)).toEqual({ regime: { testSpreadLimit: 9 } })
   expect(validateConfigUpdate(REGIME_FIELD_RULES, JSON.parse(body).regime)).toEqual({ value: { testSpreadLimit: 9 }, errors: [] })

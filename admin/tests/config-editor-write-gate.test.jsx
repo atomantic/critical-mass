@@ -32,7 +32,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
     expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(true)
     expect(screen.getByLabelText('Max Open Orders').matches(':disabled')).toBe(true)
     for (const name of ['Enabled', 'Dry Run']) expect(screen.getByRole('switch', { name }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Reset', exact: true }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Discard', exact: true }).disabled).toBe(true)
     expect(save.disabled).toBe(true)
     fireEvent.click(save)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
@@ -62,6 +62,26 @@ describe('ConfigEditor shared write gate (#455)', () => {
     await act(async () => patch.resolve(response(200, {})))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
     expect(screen.getByLabelText('Product ID').matches(':disabled')).toBe(false)
+  })
+
+  it('keeps an acknowledged Dry Run toggle when an older status arrives during an unrelated draft edit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => String(url).includes('presets')
+      ? response(200, { presets })
+      : response(200, options.method === 'PATCH' ? { config: { dryRun: true } } : {})))
+    const { rerender } = render(<ConfigEditor config={regimeConfig} strategy="regime" />)
+    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
+    const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
+    fireEvent.click(dryRun)
+    await waitFor(() => expect(dryRun.disabled).toBe(false))
+    expect(dryRun.getAttribute('aria-checked')).toBe('true')
+
+    rerender(<ConfigEditor config={{ ...regimeConfig }} strategy="regime" />)
+    expect(dryRun.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByLabelText('Min Order Size ($)').value).toBe('9')
+    fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
+    expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ regime: { minOrderSizeUsdc: 9 } })
+    await screen.findByText('Settings saved.')
+    expect(dryRun.getAttribute('aria-checked')).toBe('true')
   })
 
   it('an edit made while a full save is in flight cannot be submitted by a second write', async () => {

@@ -1,7 +1,11 @@
 import Button from '../ui/Button'
+import { FormInput, FormSelect } from '../ui/FormControls'
+import SaveBar from '../ui/SaveBar'
+import { useDraftConfig } from '../../hooks/useDraftConfig'
+import { useNotify } from '../useToast'
 import { ScreenshotQuote } from './AppQuoteForm'
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
-import { FileText, Save, Camera, Upload, Check, X, Loader2 } from '../icons'
+import { FileText, Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet, apiPut, apiRequest, describeMutationFailure } from '../../utils/apiClient'
@@ -92,86 +96,53 @@ function getContractRevision(c) {
 export default function ContractSetup({ initialContract }) {
   const providerSelectId = useId()
   const modelSelectId = useId()
-  const expiryId = useId()
-  const targetId = useId()
-  const stopId = useId()
-  const rangeId = useId()
   const directionId = useId()
 
-  const init = normalizeContract(initialContract) || {
-    expiry: '',
-    target: '',
-    stop: '',
-    range: '500',
-    direction: 'Up',
-  }
-
-  const [expiry, setExpiry] = useState(init.expiry)
-  const [target, setTarget] = useState(init.target)
-  const [stop, setStop] = useState(init.stop)
-  const [range, setRange] = useState(init.range)
-  const [direction, setDirection] = useState(init.direction)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [savedContract, setSavedContract] = useState(() => normalizeContract(initialContract) || {
+    expiry: '', target: '', stop: '', range: '500', direction: 'Up',
+  })
+  const [recentSave, setRecentSave] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const notify = useNotify()
+  // The server owns ordering of status snapshots. Keep their revision separate
+  // from the draft and remember pre-save values while a legacy server catches up.
+  const readback = useRef({
+    acceptedKey: contractKey(initialContract),
+    observedKey: contractKey(initialContract),
+    observedRevision: getContractRevision(initialContract),
+    confirmedRevision: getContractRevision(initialContract),
+    observedWhileEditing: new Set(),
+    staleKeys: new Set(),
+  })
+  const savedTimer = useRef(null)
+  const clearConfirmation = () => {
+    clearTimeout(savedTimer.current)
+    setRecentSave(false)
+  }
+  useEffect(() => () => clearTimeout(savedTimer.current), [])
 
-  // Write serialization guard: ensures Save and screenshot Apply writes cannot overlap
-  const writeLockRef = useRef(false)
-
-  // Revision & baseline tracking
-  const baselineRef = useRef(init)
-  const draftRef = useRef({ ...init })
-  const draftRevisionRef = useRef(0)
-  const confirmedRevisionRef = useRef(0)
-  const prevContractRef = useRef(initialContract ? contractKey(initialContract) : null)
-  const lastObservedServerKeyRef = useRef(initialContract ? contractKey(initialContract) : null)
-  const lastObservedServerRevRef = useRef(getContractRevision(initialContract))
-  const confirmedRevRef = useRef(getContractRevision(initialContract))
-  const dirtyObservedKeysRef = useRef(new Set())
-  const stalePreSaveKeysRef = useRef(new Set())
-  const awaitingServerAckRef = useRef(false)
-
-  // One "Saved" timer: an earlier save's timer must not clear a later save's confirmation.
-  const savedTimerRef = useRef(null)
-  const showSaved = () => {
-    clearTimeout(savedTimerRef.current)
-    setSaved(true)
-    savedTimerRef.current = setTimeout(() => setSaved(false), 2000)
-  }
-  useEffect(() => () => clearTimeout(savedTimerRef.current), [])
-
-  const markDraftEdit = () => {
-    draftRevisionRef.current += 1
-    clearTimeout(savedTimerRef.current)
-    setSaved(false)
-  }
-
-  const handleExpiryChange = (val) => {
-    markDraftEdit()
-    setExpiry(val)
-    draftRef.current.expiry = val
-  }
-  const handleTargetChange = (val) => {
-    markDraftEdit()
-    setTarget(val)
-    draftRef.current.target = val
-  }
-  const handleStopChange = (val) => {
-    markDraftEdit()
-    setStop(val)
-    draftRef.current.stop = val
-  }
-  const handleRangeChange = (val) => {
-    markDraftEdit()
-    setRange(val)
-    draftRef.current.range = val
-  }
-  const handleDirectionChange = (val) => {
-    if (draftRef.current.direction !== val) {
-      markDraftEdit()
-      setDirection(val)
-      draftRef.current.direction = val
-    }
+  const { draft, dirty, saving, setField, reset, submit, getDraftState } = useDraftConfig({
+    saved: savedContract,
+    save: saveContract,
+    equals: areContractsEqual,
+    allowEditsDuringSave: true,
+    feedback(type, message, details) {
+      if (type === 'error') {
+        setSaveError(message)
+        return
+      }
+      notify(type, message)
+      if (!details.dirty) {
+        clearTimeout(savedTimer.current)
+        setRecentSave(true)
+        savedTimer.current = setTimeout(() => setRecentSave(false), 2000)
+      }
+    },
+  })
+  const { expiry, target, stop, range, direction } = draft
+  const editField = (key, value) => {
+    if (draft[key] !== value) clearConfirmation()
+    setField(key, value)
   }
 
   // Screenshot AI state
@@ -215,58 +186,28 @@ export default function ContractSetup({ initialContract }) {
     setScreenshotError('')
   }, [selectedProvider, selectedModel])
 
-  // Only update form when the server-side contract actually changes and draft is pristine with no active write
   useEffect(() => {
     if (!initialContract) return
+    const record = readback.current
     const key = contractKey(initialContract)
-    const rev = getContractRevision(initialContract)
-    lastObservedServerKeyRef.current = key
-    if (rev != null) {
-      lastObservedServerRevRef.current = rev
+    const revision = getContractRevision(initialContract)
+    record.observedKey = key
+    if (revision != null && (record.observedRevision == null || revision > record.observedRevision)) {
+      record.observedRevision = revision
     }
+    if (revision != null && record.confirmedRevision != null && revision <= record.confirmedRevision) return
+    if (revision == null && record.staleKeys.has(key)) return
 
-    // Check if write owns the contract or draft is dirty (not pristine)
-    const isWriting = writeLockRef.current
-    const isPristine = areContractsEqual(draftRef.current, baselineRef.current)
-
-    if (isWriting || !isPristine) {
-      // Record keys observed while dirty or writing so they can be treated as pre-save
-      dirtyObservedKeysRef.current.add(key)
-      return
+    const form = getDraftState()
+    if (form.dirty || form.saving) record.observedWhileEditing.add(key)
+    if (form.saving) return
+    if (revision != null) record.confirmedRevision = revision
+    if (!form.dirty || revision != null) record.staleKeys.clear()
+    if (record.acceptedKey !== key) {
+      record.acceptedKey = key
+      setSavedContract(normalizeContract(initialContract))
     }
-
-    // Check revision freshness: an older or equal revision to our confirmed pre-save state is stale
-    if (rev != null) {
-      if (confirmedRevRef.current != null && rev <= confirmedRevRef.current) {
-        // Stale pre-save response by authoritative revision: drop it
-        return
-      }
-      // Authoritative newer revision from server: advance confirmed revision immediately
-      confirmedRevRef.current = Math.max(confirmedRevRef.current || 0, rev)
-      awaitingServerAckRef.current = false
-      stalePreSaveKeysRef.current.clear()
-    } else if (awaitingServerAckRef.current) {
-      // Without revision metadata: while awaiting acknowledgement of our save
-      if (stalePreSaveKeysRef.current.has(key)) {
-        // Drop pre-save value while waiting for save acknowledgement
-        return
-      }
-      // Received the saved contract or a superseding update
-      awaitingServerAckRef.current = false
-    }
-
-    if (prevContractRef.current === key) return
-    prevContractRef.current = key
-
-    const normalized = normalizeContract(initialContract)
-    baselineRef.current = normalized
-    draftRef.current = { ...normalized }
-    setExpiry(normalized.expiry)
-    setTarget(normalized.target)
-    setStop(normalized.stop)
-    setRange(normalized.range)
-    setDirection(normalized.direction)
-  }, [initialContract])
+  }, [initialContract, getDraftState])
 
   // Fetch available AI providers
   const loadProviders = useCallback(async () => {
@@ -293,84 +234,29 @@ export default function ContractSetup({ initialContract }) {
     setSelectedModel(model => p.models?.includes(model) ? model : p.defaultModel || p.models?.[0] || '')
   }, [selectedProvider, providers])
 
-  /** PUT the contract; any failure lands in saveError beside the Save button. */
-  const saveContract = async (contract, draftSnapshot) => {
-    if (writeLockRef.current) return false
-    writeLockRef.current = true
-
-    const submittedRevision = draftRevisionRef.current
-    const submittedSnapshot = draftSnapshot ? { ...draftSnapshot } : { ...draftRef.current }
-
-    setSaving(true)
-    setSaved(false)
+  async function saveContract(contract, _baseline, extracted) {
+    clearConfirmation()
     setSaveError('')
+    const result = await apiPut('/api/updown/contract', {
+      expiry: contract.expiry,
+      target: extracted?.target ?? parseFloat(contract.target),
+      stop: extracted?.stop ?? parseFloat(contract.stop),
+      range: extracted?.range ?? parseInt(contract.range, 10),
+      direction: contract.direction.toLowerCase(),
+    })
+    if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save contract'))
 
-    let result
-    try {
-      result = await apiPut('/api/updown/contract', contract)
-    } finally {
-      writeLockRef.current = false
-      setSaving(false)
-    }
-
-    if (!result.ok) {
-      setSaveError(describeMutationFailure(result, 'Failed to save contract'))
-      return false
-    }
-
-    // Advance baseline to the submitted/confirmed snapshot
-    const nextKey = contractKey(submittedSnapshot)
-    const nextRev = getContractRevision(submittedSnapshot)
-
-    stalePreSaveKeysRef.current.clear()
-    if (prevContractRef.current && prevContractRef.current !== nextKey) {
-      stalePreSaveKeysRef.current.add(prevContractRef.current)
-    }
-    if (lastObservedServerKeyRef.current && lastObservedServerKeyRef.current !== nextKey) {
-      stalePreSaveKeysRef.current.add(lastObservedServerKeyRef.current)
-    }
-    for (const k of dirtyObservedKeysRef.current) {
-      if (k !== nextKey) {
-        stalePreSaveKeysRef.current.add(k)
-      }
-    }
-    dirtyObservedKeysRef.current.clear()
-
-    const serverRev =
-      getContractRevision(result?.data?.contract) ??
-      getContractRevision(result?.data) ??
-      nextRev ??
-      lastObservedServerRevRef.current
-
-    confirmedRevRef.current = serverRev
-    awaitingServerAckRef.current = stalePreSaveKeysRef.current.size > 0 || (confirmedRevRef.current != null)
-
-    baselineRef.current = normalizeContract(submittedSnapshot)
-    confirmedRevisionRef.current = submittedRevision
-    prevContractRef.current = nextKey
-
-    // Show Saved only for the current confirmed draft; if newer edits exist, retain them and present them as unsaved
-    const hasNewerEdits =
-      draftRevisionRef.current !== submittedRevision ||
-      !areContractsEqual(draftRef.current, submittedSnapshot)
-
-    if (!hasNewerEdits) {
-      showSaved()
-    }
-
-    return true
-  }
-
-  const handleSave = () => {
-    if (writeLockRef.current) return false
-    const draftSnapshot = { ...draftRef.current }
-    return saveContract({
-      expiry: draftSnapshot.expiry,
-      target: parseFloat(draftSnapshot.target),
-      stop: parseFloat(draftSnapshot.stop),
-      range: parseInt(draftSnapshot.range, 10),
-      direction: draftSnapshot.direction.toLowerCase(),
-    }, draftSnapshot)
+    const record = readback.current
+    const nextKey = contractKey(contract)
+    record.staleKeys = new Set([
+      record.acceptedKey, record.observedKey, ...record.observedWhileEditing, ...record.staleKeys,
+    ].filter(key => key && key !== nextKey))
+    record.observedWhileEditing.clear()
+    record.confirmedRevision = getContractRevision(result.data?.contract) ??
+      getContractRevision(result.data) ?? record.observedRevision
+    record.acceptedKey = nextKey
+    setSavedContract(contract)
+    return contract
   }
 
   const analyzeScreenshot = useCallback(async (file) => {
@@ -448,56 +334,32 @@ export default function ContractSetup({ initialContract }) {
   }, [analyzeScreenshot])
 
   const applyPreview = async () => {
-    if (writeLockRef.current) return
-    const d = preview
-    if (!d) return
+    if (getDraftState().saving || !preview) return
+    const extracted = preview
     setPreview(null)
     setScreenshotError('')
 
-    const screenType = d.screenType || 'select'
-    const dir = d.direction || draftRef.current.direction
-
-    // Update contract form fields and save (all screen types can have contract-relevant data)
-    const hasContractData = d.target != null || d.stop != null || d.range != null || Boolean(d.expiryISO)
+    const screenType = extracted.screenType || 'select'
+    const hasContractData = extracted.target != null || extracted.stop != null || extracted.range != null || Boolean(extracted.expiryISO)
     if (screenType === 'select' || screenType === 'order' || hasContractData) {
-      markDraftEdit()
-
-      const nextTarget = d.target != null ? d.target.toString() : draftRef.current.target
-      const nextStop = d.stop != null ? d.stop.toString() : draftRef.current.stop
-      const nextRange = d.range != null ? d.range.toString() : draftRef.current.range
-      const nextExpiry = d.expiryISO || draftRef.current.expiry
-      const nextDirection = d.direction
-        ? d.direction.charAt(0).toUpperCase() + d.direction.slice(1).toLowerCase()
-        : draftRef.current.direction
-
-      if (d.direction) setDirection(nextDirection)
-      if (d.range != null) setRange(nextRange)
-      if (d.target != null) setTarget(nextTarget)
-      if (d.stop != null) setStop(nextStop)
-      if (d.expiryISO) setExpiry(nextExpiry)
-
-      draftRef.current = {
-        expiry: nextExpiry,
-        target: nextTarget,
-        stop: nextStop,
-        range: nextRange,
-        direction: nextDirection,
-      }
-
-      // The form already shows the extracted values, so on failure Save Contract
-      // retries exactly what Apply tried to save.
-      const ok = await saveContract({
-        expiry: nextExpiry,
-        target: d.target ?? parseFloat(nextTarget),
-        stop: d.stop ?? parseFloat(nextStop),
-        range: d.range ?? parseInt(nextRange, 10),
-        direction: (dir).toLowerCase(),
-      }, draftRef.current)
+      // Stage the extracted fields and take the same write lock as Save Contract.
+      // A rejected write leaves these fields available for a manual retry.
+      const ok = await submit({
+        context: extracted,
+        edit: current => ({
+          expiry: extracted.expiryISO || current.expiry,
+          target: extracted.target?.toString() ?? current.target,
+          stop: extracted.stop?.toString() ?? current.stop,
+          range: extracted.range?.toString() ?? current.range,
+          direction: extracted.direction
+            ? extracted.direction.charAt(0).toUpperCase() + extracted.direction.slice(1).toLowerCase()
+            : current.direction,
+        }),
+      })
       if (!ok) setScreenshotError('Extracted values were applied to the form but not saved — see the error below Save Contract.')
     }
 
-    // Crypto.com screenshots contain option premiums, not BTC perp entry
-    // prices. Never feed those values into the 0.01-BTC perp tracker.
+    // Option premiums must never become BTC perpetual entry prices.
     if (screenType === 'order' || screenType === 'position') {
       setScreenshotNotice('Option details applied to the contract only. Option premiums were not imported into the BTC perp tracker.')
     }
@@ -771,68 +633,31 @@ export default function ContractSetup({ initialContract }) {
       </div>
 
       <div className="border-t border-gray-700 pt-3 space-y-3">
-        <div>
-          <label htmlFor={expiryId} className="text-xs text-gray-400 block mb-1">Expiry (ISO / date-time)</label>
-          <input
-            id={expiryId}
-            type="text"
-            value={expiry}
-            onChange={e => handleExpiryChange(e.target.value)}
-            placeholder="2026-02-21T00:00:00Z"
-            className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white placeholder-gray-400 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-          />
-        </div>
+        <FormInput label="Expiry (ISO / date-time)" value={expiry} placeholder="2026-02-21T00:00:00Z"
+          onChange={value => editField('expiry', value)} />
 
         <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor={targetId} className="text-xs text-gray-400 block mb-1">Target Price ($)</label>
-            <input
-              id={targetId}
-              type="number"
-              value={target}
-              onChange={e => handleTargetChange(e.target.value)}
-              placeholder="100000"
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white placeholder-gray-400 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-            />
-          </div>
-          <div>
-            <label htmlFor={stopId} className="text-xs text-gray-400 block mb-1">Stop Price ($)</label>
-            <input
-              id={stopId}
-              type="number"
-              value={stop}
-              onChange={e => handleStopChange(e.target.value)}
-              placeholder="95000"
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white placeholder-gray-400 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-            />
-          </div>
+          <FormInput label="Target Price ($)" type="number" rawNumber value={target} placeholder="100000"
+            onChange={value => editField('target', value)} />
+          <FormInput label="Stop Price ($)" type="number" rawNumber value={stop} placeholder="95000"
+            onChange={value => editField('stop', value)} />
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor={rangeId} className="text-xs text-gray-400 block mb-1">Range</label>
-            <select
-              id={rangeId}
-              value={range}
-              onChange={e => handleRangeChange(e.target.value)}
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-            >
-              <option value="500">$500</option>
-              <option value="2000">$2,000</option>
-            </select>
-          </div>
+          <FormSelect label="Range" value={range} onChange={value => editField('range', value)}
+            options={[{ value: '500', label: '$500' }, { value: '2000', label: '$2,000' }]} />
           <div>
             <span id={directionId} className="text-xs text-gray-400 block mb-1">Direction</span>
             <div role="group" aria-labelledby={directionId} className="flex gap-2">
               <Button
-                onClick={() => handleDirectionChange('Up')}
+                onClick={() => editField('direction', 'Up')}
                 aria-pressed={direction === 'Up'}
                 variant={direction === 'Up' ? 'success' : 'secondary'} size="compact" className="flex-1 font-medium"
               >
                 Up
               </Button>
               <Button
-                onClick={() => handleDirectionChange('Down')}
+                onClick={() => editField('direction', 'Down')}
                 aria-pressed={direction === 'Down'}
                 variant={direction === 'Down' ? 'destructive' : 'secondary'} size="compact" className="flex-1 font-medium"
               >
@@ -842,17 +667,15 @@ export default function ContractSetup({ initialContract }) {
           </div>
         </div>
 
-        <Button
-          onClick={handleSave}
-          disabled={saving}
-          variant="primary" size="md" className="w-full font-medium gap-2"
-        >
-          <Save size={14} />
-          {saving ? 'Saving...' : saved ? 'Saved' : 'Save Contract'}
-        </Button>
-        <div className="sr-only" role="status" aria-live="polite">
-          {saved && 'Contract saved'}
-        </div>
+        <SaveBar
+          dirty={dirty}
+          saving={saving}
+          onSave={submit}
+          onDiscard={() => { reset(); clearConfirmation(); setSaveError('') }}
+          saveLabel={recentSave && !dirty ? 'Saved' : 'Save Contract'}
+          saveWhenClean
+        />
+        <div role="status" aria-live="polite" className="sr-only">{recentSave && !dirty ? 'Contract saved' : ''}</div>
         {saveError && <div className="text-xs text-red-400" role="alert">{saveError}</div>}
       </div>
     </div>

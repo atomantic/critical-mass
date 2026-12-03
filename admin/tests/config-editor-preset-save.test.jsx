@@ -51,7 +51,7 @@ describe('ConfigEditor preset save lifecycle', () => {
     // The input is disabled by its fieldset, so its own disabled property is
     // already false while the save is still pending.
     expect(factor.disabled).toBe(false)
-    expect(screen.getByRole('button', { name: 'Reset' }).matches(':disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Discard' }).matches(':disabled')).toBe(true)
     expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Saving...' }))
     expect(fetchMock.mock.calls.filter(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')).toHaveLength(1)
@@ -70,7 +70,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       expect(screen.getByLabelText('k Factor').matches(':disabled')).toBe(false)
     })
     expect(screen.getByLabelText('k Factor').value).toBe('1.1')
-    expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
   })
 
   it('preserves a rejected draft, leaves it dirty, and allows retry after pending ends', async () => {
@@ -94,7 +94,7 @@ describe('ConfigEditor preset save lifecycle', () => {
     await screen.findByText('Moderate — Min Interval must not exceed Max Interval; invalid preset')
     expect(screen.getByLabelText('k Factor').value).toBe('1.1')
     expect(screen.getByRole('button', { name: /Save Presets/ }).disabled).toBe(false)
-    expect(screen.getByRole('button', { name: 'Reset' }).matches(':disabled')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Discard' }).matches(':disabled')).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: /Save Presets/ }))
     await waitFor(() => expect(requests).toBe(2))
