@@ -1,7 +1,7 @@
+import { formatBTCPrice } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { memo, useEffect, useId, useMemo, useState } from 'react'
 import BTCPriceChart from '../charts/BTCPriceChart'
-import { formatBTCPrice } from '../charts/chartUtils'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import { isFreshTick } from './position-tracker-math'
 import { OTHER_PRICE_SOURCE, PRICE_SOURCE_LABELS, PRICE_SOURCE_SHORT_LABELS } from '../../constants/priceSources'

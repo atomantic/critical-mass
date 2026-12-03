@@ -68,7 +68,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
       .filter(tier => tierSummary[tier])
       .map(tier => `${tierSummary[tier]} ${tier.replace('_', ' ')}`)
     const parts = [...tierParts]
-    if (buyOrders.length > 0) parts.push(`${buyOrders.length} incoming buy order${buyOrders.length === 1 ? '' : 's'}`)
+    if (buyOrders.length > 0) parts.push(`${plural(buyOrders.length, 'incoming buy order')}`)
     return parts.length > 0 ? `Celestial system: ${parts.join(', ')}` : 'Celestial system: no bodies yet'
   }, [tierSummary, buyOrders.length])
 

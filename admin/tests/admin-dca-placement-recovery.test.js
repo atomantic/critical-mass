@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import { asHookModule } from './fixtures/hook-module-harness.js'
@@ -89,7 +90,7 @@ function view(name, fetchImpl, extra = {}) {
     './DcaPendingBuyRecovery': BuyPanel,
     './useToast': { useToast: () => ({ addToast() {} }) },
     './regime/useDcaConversion': { fetchConvertPreview: async () => null },
-    './charts/chartUtils': { formatCurrency: String, formatPrice: String, formatAsset: String },
+    '../utils/format.mjs': valueFormatters,
     '../utils/productId.mjs': { getBaseCurrency: () => 'ETH', getQuoteCurrency: () => 'USDC' },
   }
   const m = { exports: {} }

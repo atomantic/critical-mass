@@ -1,6 +1,8 @@
+import { formatPrice } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, timeScale } from '../../lib/chart-math'
-import { formatPriceCompact, regimeZones, solidAxis } from './chartUtils'
+import { formatPriceCompact, solidAxis } from './chartUtils'
+import { regimeZones } from './chartSeries'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
 import { useElementSize } from './primitives/chartMeasurement'
@@ -13,7 +15,6 @@ import {
   formatClock,
   formatPct,
   formatStamp,
-  formatUsd,
   regimeIntervalRows,
   summarizeSeries,
 } from './chartDataText'
@@ -65,8 +66,8 @@ function VolatilityChart({
     const intervals = buildRegimeIntervals(sortedRegimes, start, end)
     const summary = [
       describeWindow(chartData, 'volatility samples'),
-      describeSeries('ATR 1m', summarizeSeries(chartData, 'atr1m'), formatUsd),
-      describeSeries('ATR 5m', summarizeSeries(chartData, 'atr5m'), formatUsd),
+      describeSeries('ATR 1m', summarizeSeries(chartData, 'atr1m'), formatPrice),
+      describeSeries('ATR 5m', summarizeSeries(chartData, 'atr5m'), formatPrice),
       describeSeries('Realized volatility', summarizeSeries(chartData, 'realizedVol'), formatPct),
       describeSeries('Volatility baseline', summarizeSeries(chartData, 'volBaseline'), formatPct),
       describeRegimeIntervals(intervals, 'the latest sample'),
@@ -86,8 +87,8 @@ function VolatilityChart({
           rows: chartData,
           formatRow: d => ({
             time: formatStamp(d.timestamp),
-            atr1m: formatUsd(d.atr1m),
-            atr5m: formatUsd(d.atr5m),
+            atr1m: formatPrice(d.atr1m),
+            atr5m: formatPrice(d.atr5m),
             realizedVol: formatPct(d.realizedVol),
             volBaseline: formatPct(d.volBaseline),
           }),

@@ -1,6 +1,6 @@
+import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
 import Html from './Html'
 import { TIER_EMOJIS } from './celestialConstants'
-import { formatPriceByMagnitude } from '../charts/chartUtils'
 
 /**
  * HTML overlay tooltip shown on hover over a celestial body
@@ -24,10 +24,10 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
         </div>
         <div className="space-y-0.5 text-gray-300">
           <div>{baseCurrency}: <span className="text-orange-400 font-mono">{body.assetQty?.toFixed(6)}</span></div>
-          <div>Cost: <span className="text-white font-mono">${body.costBasis?.toFixed(2)}</span></div>
-          <div>Avg: <span className="text-white font-mono">${formatPriceByMagnitude(body.avgPrice)}</span></div>
+          <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis, { grouping: false })}</span></div>
+          <div>Avg: <span className="text-white font-mono">{formatPriceByMagnitude(body.avgPrice, { usd: true })}</span></div>
           {body.tpPrice > 0 && (
-            <div>TP: <span className="text-purple-400 font-mono">${formatPriceByMagnitude(body.tpPrice)}</span> <span className="text-green-400">+{pnlPercent}%</span></div>
+            <div>TP: <span className="text-purple-400 font-mono">{formatPriceByMagnitude(body.tpPrice, { usd: true })}</span> <span className="text-green-400">+{pnlPercent}%</span></div>
           )}
         </div>
       </div>

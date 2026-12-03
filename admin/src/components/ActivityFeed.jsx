@@ -1,3 +1,4 @@
+import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState } from 'react'
 import { useTradeEvents } from '../hooks/useTradeEvents'
@@ -20,11 +21,6 @@ const eventStyles = {
 }
 
 const defaultStyle = { bg: 'bg-gray-800/50', border: 'border-gray-600', dot: 'bg-gray-400' }
-
-function formatTime(timestamp) {
-  const date = new Date(timestamp)
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
 
 function ActivityFeed({ exchange = null, maxEvents = 10, showWhenEmpty = true }) {
   const { events, connected, clearEvents } = useTradeEvents(exchange)
@@ -83,7 +79,7 @@ function ActivityFeed({ exchange = null, maxEvents = 10, showWhenEmpty = true })
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 text-xs text-gray-400">
                     <span className="font-medium text-gray-300">{event.exchange}</span>
-                    <span>{formatTime(event.timestamp)}</span>
+                    <span>{formatDateTime(event.timestamp, 'localClock')}</span>
                   </div>
                   <div className="text-sm mt-0.5">{event.message}</div>
                 </div>

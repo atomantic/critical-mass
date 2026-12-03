@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
@@ -42,7 +43,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
           )
         })() : (
           <div className="text-2xs text-gray-400">
-            Since {regime.since ? new Date(regime.since).toLocaleTimeString() : '-'}
+            Since {regime.since ? formatDateTime(regime.since, 'localTime') : '-'}
           </div>
         )}
       </div>

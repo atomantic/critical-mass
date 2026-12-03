@@ -159,7 +159,7 @@ it('header shows source and gap', async () => {
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getByText('BTC $90,000.00 · Crypto.com index')).toBeTruthy()
-  expect(screen.getByText('Coinbase −$5.60')).toBeTruthy()
+  expect(screen.getByText('Coinbase -$5.60')).toBeTruthy()
   expect(screen.getByText('PriceChart').getAttribute('data-source')).toBe('cryptocom')
   cleanup()
 

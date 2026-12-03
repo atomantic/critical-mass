@@ -1,7 +1,7 @@
+import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { plural } from '../utils/plural.mjs'
-import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet } from '../utils/apiClient'
@@ -34,14 +34,14 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
               {rows.map((fill, idx) => (
                 <tr key={idx} className="border-t border-gray-700/50">
                   <td className="py-1 text-gray-400">
-                    {new Date(fill.timestamp).toLocaleTimeString()}
+                    {formatDateTime(fill.timestamp, 'localTime')}
                   </td>
                   <td className={`py-1 ${fill.side === 'buy' ? 'text-green-400' : 'text-red-400'}`}>
                     {fill.side.toUpperCase()}
                   </td>
                   <td className="py-1 text-right font-mono">{formatAsset(fill.size)}</td>
                   <td className="py-1 text-right">{formatPrice(fill.price)}</td>
-                  <td className="py-1 text-right">{formatCurrency(fill.quoteAmount || fill.size * fill.price)}</td>
+                  <td className="py-1 text-right">{formatUsd(fill.quoteAmount || fill.size * fill.price)}</td>
                 </tr>
               ))}
             </tbody>
@@ -245,16 +245,16 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Cost Basis:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatCurrency(totalCostBasis)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatUsd(totalCostBasis)}</span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Current Value:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatCurrency(currentValue)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatUsd(currentValue)}</span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-t border-gray-700 pt-2 mt-2">
               <span className="min-w-0 wrap-break-word text-gray-400">Unrealized P&L:</span>
               <span className={`min-w-0 max-w-full wrap-break-word text-right ${pnlColorClass(unrealizedPnL)}`}>
-                {signedPrefix(unrealizedPnL)}{formatCurrency(unrealizedPnL)}
+                {formatUsd(unrealizedPnL, { signed: true })}
                 <span className="text-sm ml-1">({signedPrefix(unrealizedPnLPercent)}{unrealizedPnLPercent.toFixed(2)}%)</span>
               </span>
             </div>
@@ -271,7 +271,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Current Value:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatCurrency(assetReservesUsd)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatUsd(assetReservesUsd)}</span>
             </div>
             <div className="flex flex-wrap text-sm text-gray-400 pt-2">
               <span className="min-w-0 wrap-break-word">Accumulated from holdback on profitable cycles</span>
@@ -286,7 +286,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">{quoteCurrency} Profit:</span>
               <span className={`min-w-0 max-w-full wrap-break-word text-right text-2xl font-bold ${pnlColorClass(realizedPnL)}`}>
-                {signedPrefix(realizedPnL)}{formatCurrency(realizedPnL)}
+                {formatUsd(realizedPnL, { signed: true })}
               </span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
@@ -306,13 +306,12 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Combined Value:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right text-xl font-semibold">{formatCurrency(currentValue + assetReservesUsd)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right text-xl font-semibold">{formatUsd(currentValue + assetReservesUsd)}</span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-t border-gray-700 pt-2 mt-2">
               <span className="min-w-0 wrap-break-word text-gray-400">Total Return:</span>
               <span className={`min-w-0 max-w-full wrap-break-word text-right ${pnlColorClass(realizedPnL + unrealizedPnL + assetReservesUsd)}`}>
-                {signedPrefix(realizedPnL + unrealizedPnL + assetReservesUsd)}
-                {formatCurrency(realizedPnL + unrealizedPnL + assetReservesUsd)}
+                {formatUsd(realizedPnL + unrealizedPnL + assetReservesUsd, { signed: true })}
               </span>
             </div>
           </div>
@@ -354,7 +353,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
                     </div>
                     {cycle.exitCount > 0 && (
                       <span className={`min-w-0 wrap-break-word text-sm ${pnlColorClass(cyclePnL)}`}>
-                        Realized USD: {signedPrefix(cyclePnL)}{formatCurrency(cyclePnL)}
+                        Realized USD: {formatUsd(cyclePnL, { signed: true })}
                       </span>
                     )}
                   </div>
@@ -366,7 +365,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
                     </div>
                     <div className="min-w-0">
                       <span className="block text-gray-400">Cost:</span>
-                      <span className="block min-w-0 wrap-break-word">{formatCurrency(cycle.totalCost)}</span>
+                      <span className="block min-w-0 wrap-break-word">{formatUsd(cycle.totalCost)}</span>
                     </div>
                     <div className="min-w-0">
                       <span className="block text-gray-400">Avg Entry:</span>

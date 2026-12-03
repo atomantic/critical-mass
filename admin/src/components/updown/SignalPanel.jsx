@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Signal, Minus } from '../icons'
@@ -120,7 +121,7 @@ export default function SignalPanel({ signal, indicators, position }) {
               return (
                 <div key={h.timestamp || i} className="flex items-center justify-between gap-1.5 py-1 text-xs">
                   <span className="min-w-0 leading-tight text-gray-400">
-                    {h.timestamp ? new Date(h.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }) : '---'}
+                    {h.timestamp ? formatDateTime(h.timestamp, 'shortDateTimeSeconds') : '---'}
                   </span>
                   <span className={`shrink-0 px-1.5 py-0.5 rounded-sm text-xs ${hColors}`}>{hAction}</span>
                   {h.confidence != null && (

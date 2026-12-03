@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ModalDialog'
@@ -668,7 +669,7 @@ export default function AIProviders() {
                     <div className="min-w-0">
                       <p className="text-sm text-white truncate">{run.prompt}</p>
                       <p className="text-xs text-gray-400">
-                        {run.providerName} &middot; {new Date(run.startTime).toLocaleString()}
+                        {run.providerName} &middot; {formatDateTime(run.startTime, 'local')}
                       </p>
                     </div>
                   </div>

@@ -1,6 +1,6 @@
+import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { formatPriceByMagnitude } from '../charts/chartUtils'
 import HistoricalAnalytics from './HistoricalAnalytics'
 
 export default function OptimalTpAnalysis({ isDryRun, optimalTpAnalytics, tpMinPercent, tpMaxPercent }) {
@@ -22,15 +22,15 @@ export default function OptimalTpAnalysis({ isDryRun, optimalTpAnalytics, tpMinP
               <div className="grid grid-cols-2 gap-1 text-2xs">
                 <div>
                   <span className="text-gray-400">Entry:</span>{' '}
-                  <span className="text-white font-mono">${formatPriceByMagnitude(optimalTpAnalytics.currentCycle.entryPrice)}</span>
+                  <span className="text-white font-mono">{formatPriceByMagnitude(optimalTpAnalytics.currentCycle.entryPrice, { usd: true })}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Max seen:</span>{' '}
-                  <span className="text-green-400 font-mono">${formatPriceByMagnitude(optimalTpAnalytics.currentCycle.currentMaxPrice)}</span>
+                  <span className="text-green-400 font-mono">{formatPriceByMagnitude(optimalTpAnalytics.currentCycle.currentMaxPrice, { usd: true })}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Min seen:</span>{' '}
-                  <span className="text-red-400 font-mono">${formatPriceByMagnitude(optimalTpAnalytics.currentCycle.currentMinPrice)}</span>
+                  <span className="text-red-400 font-mono">{formatPriceByMagnitude(optimalTpAnalytics.currentCycle.currentMinPrice, { usd: true })}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Optimal TP:</span>{' '}

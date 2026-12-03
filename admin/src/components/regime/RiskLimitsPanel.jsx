@@ -1,3 +1,4 @@
+import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
@@ -40,7 +41,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
               const total = filled + committed
               const max = config?.maxUsdcDeployed || 10000
               return <>
-                <div className="text-xs text-white font-mono">${total.toFixed(0)}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({filled.toFixed(0)} + {committed.toFixed(0)} pending)</span>}</div>
+                <div className="text-xs text-white font-mono">{formatUsd(total, { decimals: 0, grouping: false })}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({filled.toFixed(0)} + {committed.toFixed(0)} pending)</span>}</div>
                 <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1 flex">
                   <div className="h-full bg-blue-500 transition-all" style={{ width: `${Math.min(100, (filled / max) * 100)}%` }} />
                   {committed > 0 && <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100 - (filled / max) * 100, (committed / max) * 100)}%` }} />}

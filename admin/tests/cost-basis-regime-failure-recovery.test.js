@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import { apiClientStub } from './fixtures/api-client-harness.js'
 import { asHookModule } from './fixtures/hook-module-harness.js'
@@ -119,7 +120,7 @@ function createView(props = {}) {
     },
     './regime/StoppedBanner': () => null,
     '../utils/apiClient': apiClient,
-    './charts/chartUtils': { formatCurrency: value => `$${value}`, formatPrice: value => `$${value}`, formatAsset: String },
+    '../utils/format.mjs': valueFormatters,
     '../utils/productId.mjs': {
       getBaseCurrency: productId => productId?.split('-')[0] || 'BTC',
       getQuoteCurrency: productId => productId?.split('-')[1] || 'USDC',

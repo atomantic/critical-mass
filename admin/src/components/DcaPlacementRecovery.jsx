@@ -1,3 +1,4 @@
+import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -68,7 +69,7 @@ function DcaPlacementRecovery({ intents = [], exchange, pair, onResolved }) {
                 <div className="text-gray-300 break-words">
                   {intent.productId || pair} · {intent.size != null ? `Amount ${intent.size}` : `Quote amount ${intent.sizeUsdc ?? 'unknown'}`}
                   {intent.price != null ? ` · Price ${intent.price}` : ''}
-                  {intent.createdAt ? ` · Placed ${new Date(intent.createdAt).toLocaleString()}` : ''}
+                  {intent.createdAt ? ` · Placed ${formatDateTime(intent.createdAt, 'local')}` : ''}
                 </div>
                 {intent.clientOrderId && <div className="font-mono break-all">Client order {intent.clientOrderId}</div>}
                 {intent.orderId && <div className="font-mono break-all">Exchange order {intent.orderId}</div>}

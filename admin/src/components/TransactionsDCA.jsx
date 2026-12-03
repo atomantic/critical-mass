@@ -1,7 +1,6 @@
 import Button from './ui/Button'
 import { useState } from 'react'
-import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
-import { formatLocalStamp } from '../utils/format.mjs'
+import { formatDateTime, formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
@@ -40,14 +39,14 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
   }
 
   // Show full timestamp if available, otherwise just the date
-  const formatDateTime = (tx) => {
+  const transactionDate = (tx) => {
     // Prefer Timestamp column (full ISO) if available
     const ts = tx.Timestamp || tx.Date
     if (!ts) return ''
     const str = String(ts)
     // If it has time info (contains T or space with time), format in local timezone
     if (str.includes('T') || /\d{2}:\d{2}:\d{2}/.test(str)) {
-      return formatLocalStamp(str)
+      return formatDateTime(str, 'localStamp')
     }
     // Otherwise just return the date as-is (no fake 00:00:00)
     return str
@@ -109,7 +108,7 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
               ) : (
                 sortedTx.map((tx, i) => (
                   <tr key={i} className="border-t border-gray-700 hover:bg-gray-700/50">
-                    <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(tx)}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{transactionDate(tx)}</td>
                     <td className={`px-4 py-3 font-medium ${typeColors[tx.Type] || ''}`}>
                       {tx.Type}
                     </td>
@@ -121,13 +120,13 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
                     </td>
                     <td className="px-4 py-3">
                       <span className={pnlColorClass(tx['USDC Amount'])}>
-                        {signedPrefix(tx['USDC Amount'])}{formatCurrency(tx['USDC Amount'])}
+                        {formatUsd(tx['USDC Amount'], { signed: true })}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-red-400">{formatCurrency(tx.Fees)}</td>
-                    <td className="px-4 py-3 text-green-400">{formatCurrency(tx.Rebates)}</td>
-                    <td className="px-4 py-3">{formatCurrency(tx['Net Fees'])}</td>
-                    <td className="px-4 py-3">{formatCurrency(tx['Fund Size'])}</td>
+                    <td className="px-4 py-3 text-red-400">{formatUsd(tx.Fees)}</td>
+                    <td className="px-4 py-3 text-green-400">{formatUsd(tx.Rebates)}</td>
+                    <td className="px-4 py-3">{formatUsd(tx['Net Fees'])}</td>
+                    <td className="px-4 py-3">{formatUsd(tx['Fund Size'])}</td>
                   </tr>
                 ))
               )}
@@ -144,7 +143,7 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
             <div>
               <span className="text-gray-400">Total {quoteCurrency} Spent:</span>
               <span className="ml-2 text-white">
-                {formatCurrency(sortedTx
+                {formatUsd(sortedTx
                   .filter(t => t.Type === 'BUY')
                   .reduce((sum, t) => sum + Math.abs(t['USDC Amount'] || 0), 0)
                 )}
@@ -153,7 +152,7 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
             <div>
               <span className="text-gray-400">Total {quoteCurrency} Received:</span>
               <span className="ml-2 text-white">
-                {formatCurrency(sortedTx
+                {formatUsd(sortedTx
                   .filter(t => t.Type === 'SELL_FILLED')
                   .reduce((sum, t) => sum + (t['USDC Amount'] || 0), 0)
                 )}
@@ -162,13 +161,13 @@ function TransactionsDCA({ transactions = [], baseCurrency = 'BTC', quoteCurrenc
             <div>
               <span className="text-gray-400">Total Fees:</span>
               <span className="ml-2 text-red-400">
-                {formatCurrency(sortedTx.reduce((sum, t) => sum + (t.Fees || 0), 0))}
+                {formatUsd(sortedTx.reduce((sum, t) => sum + (t.Fees || 0), 0))}
               </span>
             </div>
             <div>
               <span className="text-gray-400">Total Rebates:</span>
               <span className="ml-2 text-green-400">
-                {formatCurrency(sortedTx.reduce((sum, t) => sum + (t.Rebates || 0), 0))}
+                {formatUsd(sortedTx.reduce((sum, t) => sum + (t.Rebates || 0), 0))}
               </span>
             </div>
           </div>

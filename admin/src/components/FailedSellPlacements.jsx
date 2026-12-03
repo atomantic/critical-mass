@@ -1,7 +1,6 @@
+import { formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
-import { formatPrice, formatAsset } from './charts/chartUtils'
 
-const formatTimestamp = (iso) => new Date(iso).toISOString().replace('T', ' ').slice(0, 19)
 
 /**
  * Simple DCA buys whose covering sell could not be placed (state.json rows in
@@ -62,7 +61,7 @@ function FailedSellPlacements({ failedSells = [], placementIntents = [], baseCur
                       {order.sellPlacementUnresolved.orderId && <>, accepted as exchange order <span className="font-mono">{order.sellPlacementUnresolved.orderId}</span></>}) — reconcile before retrying.
                     </div>
                   )}
-                  {order.sellFailedAt && <div className="text-gray-400 mt-1">{formatTimestamp(order.sellFailedAt)}</div>}
+                  {order.sellFailedAt && <div className="text-gray-400 mt-1">{formatDateTime(order.sellFailedAt, 'utcStamp')}</div>}
                 </td>
                 <td className="py-2 text-right">
                   <Button

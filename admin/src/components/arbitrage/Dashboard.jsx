@@ -1,3 +1,5 @@
+import { plural } from '../../utils/plural.mjs'
+import { formatDateTime, formatUsd } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -17,14 +19,10 @@ const ROOM = 'arbitrage'
 const DASHBOARD_VERSION = 4
 const EVENTS = ['arbitrage:status', 'arbitrage:alert']
 
-const fmtUsd = (value, digits = 0) => Number.isFinite(value)
-  ? `$${value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
-  : '-'
 const fmtPrice = (value) => Number.isFinite(value)
   ? value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 2 : 6 })
   : '-'
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : '-'
-const fmtTime = (ts) => ts ? new Date(ts).toLocaleString() : '-'
 const fmtDuration = (from, to) => {
   const ms = Date.parse(to) - Date.parse(from)
   if (!Number.isFinite(ms) || ms < 0) return '-'
@@ -43,12 +41,6 @@ const edgeClass = (pair, alertBps) => {
   return 'text-gray-300'
 }
 const fmtSpread = (bps) => Number.isFinite(bps) ? `${(bps / 100).toFixed(bps < 10 ? 3 : 2)}%` : '-'
-const fmtCompactUsd = (value) => {
-  if (!Number.isFinite(value)) return '-'
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}k`
-  return `$${Math.round(value)}`
-}
 
 const SOURCE_LABELS = {
   home: 'home',
@@ -122,21 +114,21 @@ function OpportunityCard({ alert, onDismiss }) {
         {isOpportunity ? (
           <>
             <div><span className="text-gray-400">Net edge </span><span className="text-green-300 font-semibold">{fmtBps(m.netBps)}</span></div>
-            <div><span className="text-gray-400">Est. profit </span><span className="text-white">{fmtUsd(m.profitUsd)}</span><span className="text-gray-400"> at {fmtUsd(m.notionalUsd)}</span></div>
-            <div><span className="text-gray-400">Profitable up to </span><span className="text-white">{fmtUsd(m.largestProfitableUsd)}</span></div>
-            <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.netBps)} / {fmtUsd(alert.peak?.profitUsd)}</span></div>
+            <div><span className="text-gray-400">Est. profit </span><span className="text-white">{formatUsd(m.profitUsd, { decimals: 0 })}</span><span className="text-gray-400"> at {formatUsd(m.notionalUsd, { decimals: 0 })}</span></div>
+            <div><span className="text-gray-400">Profitable up to </span><span className="text-white">{formatUsd(m.largestProfitableUsd, { decimals: 0 })}</span></div>
+            <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.netBps)} / {formatUsd(alert.peak?.profitUsd, { decimals: 0 })}</span></div>
           </>
         ) : (
           <>
             <div><span className="text-gray-400">Top-of-book edge </span><span className="text-yellow-300 font-semibold">{fmtBps(m.edgeBps ?? m.deviationBps)}</span>{m.edgeSide && <span className="text-gray-400"> ({m.edgeSide} here)</span>}</div>
-            <div><span className="text-gray-400">Top of book </span><span className="text-white">{fmtCompactUsd(m.topBidHome)} bid / {fmtCompactUsd(m.topAskHome)} ask</span></div>
+            <div><span className="text-gray-400">Top of book </span><span className="text-white">{formatUsd(m.topBidHome, { compact: 'market' })} bid / {formatUsd(m.topAskHome, { compact: 'market' })} ask</span></div>
             <div><span className="text-gray-400">Spread </span><span className="text-white">{fmtBps(m.spreadBps)}</span></div>
             <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.edgeBps ?? alert.peak?.deviationBps)}</span></div>
           </>
         )}
       </div>
       <div className="mt-1 text-xs text-gray-400">
-        Opened {fmtTime(alert.openedAt)} · lasted {fmtDuration(alert.openedAt, alert.closedAt || alert.lastSeenAt)} · {alert.polls} polls
+        Opened {alert.openedAt ? formatDateTime(alert.openedAt, 'local') : '-'} · lasted {fmtDuration(alert.openedAt, alert.closedAt || alert.lastSeenAt)} · {alert.polls} polls
       </div>
     </div>
   )
@@ -151,8 +143,8 @@ function VenueCard({ venue, status, alertBps }) {
         <h3 className="text-white font-semibold">{status.label}</h3>
         <div className="text-xs text-gray-400 flex flex-wrap gap-x-3">
           <span>Fee {status.takerFeeBps} bps/leg</span>
-          {analysis && <span>Reference {fmtUsd(analysis.medianImplied)}</span>}
-          {status.at && <span>{fmtTime(status.at)}</span>}
+          {analysis && <span>Reference {formatUsd(analysis.medianImplied, { decimals: 0 })}</span>}
+          {status.at && <span>{formatDateTime(status.at, 'local')}</span>}
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
@@ -185,7 +177,7 @@ function VenueCard({ venue, status, alertBps }) {
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.bid)}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums ${p.spreadBps > 100 ? 'text-yellow-300' : 'text-gray-300'}`}>{fmtSpread(p.spreadBps)}</td>
-                      <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{fmtCompactUsd(p.topAskHome)} / {fmtCompactUsd(p.topBidHome)}</td>
+                      <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{formatUsd(p.topAskHome, { compact: 'market' })} / {formatUsd(p.topBidHome, { compact: 'market' })}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
                         {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
                       </td>
@@ -209,7 +201,7 @@ function VenueCard({ venue, status, alertBps }) {
           )}
           {topRoute && (
             <p className="mt-2 text-xs text-gray-300">
-              Best loop: buy via {topRoute.buyPair}, sell via {topRoute.sellPair}: <span className={topRoute.atNotional.netBps > 0 ? 'text-green-300' : 'text-gray-400'}>{fmtBps(topRoute.atNotional.netBps)}</span> net at {fmtUsd(analysis.notionalUsd)} (gross {fmtBps(topRoute.grossBps)})
+              Best loop: buy via {topRoute.buyPair}, sell via {topRoute.sellPair}: <span className={topRoute.atNotional.netBps > 0 ? 'text-green-300' : 'text-gray-400'}>{fmtBps(topRoute.atNotional.netBps)}</span> net at {formatUsd(analysis.notionalUsd, { decimals: 0 })} (gross {fmtBps(topRoute.grossBps)})
             </p>
           )}
         </>
@@ -423,9 +415,9 @@ export default function ArbitrageDashboard() {
           {status && (
             <div className="text-sm text-gray-400 flex flex-wrap gap-x-4">
               <span>Polls: {status.pollCount}</span>
-              <span>Last poll: {fmtTime(status.lastPollAt)}</span>
+              <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
-              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : fmtTime(status.referenceFx.fetchedAt)}</span>}
+              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
           )}
           <div className="ml-auto flex flex-wrap gap-2">
@@ -519,7 +511,7 @@ export default function ArbitrageDashboard() {
       {dismissed.length > 0 && (
         <section className="space-y-3">
           <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
-            {showDismissed ? 'Hide' : 'Show'} {dismissed.length} dismissed {dismissed.length === 1 ? 'alert' : 'alerts'}
+            {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
           </Button>
           {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
         </section>

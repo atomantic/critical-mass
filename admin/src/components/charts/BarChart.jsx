@@ -1,19 +1,12 @@
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { bandScale, linearScale, max } from '../../lib/chart-math'
 import { Axis } from './primitives/Axis'
 import { Grid } from './primitives/Grid'
 import { useElementSize } from './primitives/chartMeasurement'
-import {
-  formatCurrencyCompact,
-  formatCurrency,
-  formatDateTimeFull,
-  getResponsiveMargin,
-  getAxisFontSize,
-  getSmartDateFormatter,
-  colors,
-  DASHED_GRID,
-} from './chartUtils'
+import { formatUsdTick, getResponsiveMargin, getAxisFontSize, getSmartDateFormatter } from './chartUtils'
+import { colors, DASHED_GRID } from './chartStyles'
 
 const TOOLTIP_STYLE = {
   position: 'absolute',
@@ -65,8 +58,8 @@ export function BarChart({
   const tooltip = hovered && createPortal(
     <div className="d3-tooltip" style={{ ...TOOLTIP_STYLE, left: hovered.pageX + 10, top: hovered.pageY - 28 }}>
       <div style={{ color: hovered.series.color, fontWeight: 'bold' }}>{hovered.series.label}</div>
-      <div>{formatDateTimeFull(new Date(hovered.datum[dateKey]))}</div>
-      <div>{formatCurrency(hovered.datum[hovered.series.key] || 0)}</div>
+      <div>{formatDateTime(new Date(hovered.datum[dateKey]), 'shortDateTimeSeconds')}</div>
+      <div>{formatUsd(hovered.datum[hovered.series.key] || 0)}</div>
     </div>,
     document.body,
   )
@@ -111,7 +104,7 @@ export function BarChart({
               textTransform="rotate(-45)"
               textAnchor="end"
             />
-            <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatCurrencyCompact} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
+            <Axis orient="left" scale={chart.y} ticks={chart.y.ticks(5)} format={formatUsdTick} textFill={colors.lightGray} fontSize={chart.axisFontSize} />
             <g className="legend" transform={`translate(${chart.width - 100}, 10)`}>
               {series.map((s, i) => (
                 <g key={s.key} transform={`translate(0, ${i * 18})`}>

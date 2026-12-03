@@ -1,8 +1,8 @@
+import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import React, { useState, useEffect } from 'react'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
 import { formatCountdown } from '../../utils/countdown.mjs'
 import { formatDuration } from './regimeFormat'
-import { formatPriceByMagnitude } from '../charts/chartUtils'
 import EntryStatusCard from './EntryStatusCard'
 import CurrentRegimeCard from './CurrentRegimeCard'
 import EntryModeCard from './EntryModeCard'
@@ -18,7 +18,7 @@ function LivePriceTicker({ price, prevPrice }) {
   return (
     <div className="flex items-center gap-1">
       <span className={`text-lg font-bold font-mono transition-colors duration-300 ${directionColors[direction]}`}>
-        ${formatPriceByMagnitude(price)}
+        {formatPriceByMagnitude(price, { usd: true })}
       </span>
       {direction !== 'none' && (
         <span className={`text-sm ${directionColors[direction]} animate-pulse`}>
@@ -89,7 +89,7 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor }) {
       <div className="text-2xs text-gray-400 mb-0.5">ATR Trigger Distance</div>
       <div className="flex items-center justify-between">
         <span className="text-xs font-mono text-gray-300">
-          ${formatPriceByMagnitude(distanceToTrigger)} to go
+          {formatPriceByMagnitude(distanceToTrigger, { usd: true })} to go
         </span>
         <span className="text-2xs text-gray-400">
           ({progress.toFixed(0)}%)
@@ -104,8 +104,8 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor }) {
         />
       </div>
       <div className="flex justify-between text-2xs text-gray-400 mt-0.5">
-        <span>Anchor: ${formatPriceByMagnitude(anchorPrice)}</span>
-        <span>Target: ±${formatPriceByMagnitude(triggerDistance)}</span>
+        <span>Anchor: {formatPriceByMagnitude(anchorPrice, { usd: true })}</span>
+        <span>Target: ±{formatPriceByMagnitude(triggerDistance, { usd: true })}</span>
       </div>
     </div>
   )
@@ -123,7 +123,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
             prevPrice={prevPrice}
           />
           <div className="text-2xs text-gray-400">
-            Spread: ${formatPriceByMagnitude(market.spread)} ({market.spread && market.lastPrice ? ((market.spread / market.lastPrice) * 10000).toFixed(1) : '-'} bps)
+            Spread: {formatPriceByMagnitude(market.spread, { usd: true })} ({market.spread && market.lastPrice ? ((market.spread / market.lastPrice) * 10000).toFixed(1) : '-'} bps)
           </div>
         </div>
 

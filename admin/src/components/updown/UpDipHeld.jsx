@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Button from '../ui/Button'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
-import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
+import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
 // The operator's own contract, typed in from the app, with the Up dip exit rule
 // applied to it. Advice only; saving or clearing here places no order.
@@ -48,10 +48,10 @@ export default function UpDipHeld({ held, onChange }) {
           <div className={`border rounded-sm px-2 py-1 mb-1 ${ACTION_STYLE[held.decision.action] || 'text-gray-300 border-gray-600'}`}>
             <div className="flex justify-between">
               <span className="font-semibold">{held.decision.action.replace('_', ' ')}</span>
-              <span className={`font-mono ${pnlColorClass(held.pnl)}`}>{held.pnl == null ? '---' : `${signedPrefix(held.pnl)}${formatUsd(held.pnl)}`}</span>
+              <span className={`font-mono ${pnlColorClass(held.pnl)}`}>{formatUsd(held.pnl, { signed: true })}</span>
             </div>
             {held.decision.reasons?.[0] && <div className="text-2xs text-gray-300">{held.decision.reasons[0]}</div>}
-            {held.halfSpread > 0 && held.pnlBeforeSpread != null && <div className="text-2xs text-gray-400">{signedPrefix(held.pnlBeforeSpread)}{formatUsd(held.pnlBeforeSpread)} before the {formatSpread(held.halfSpread)} spread</div>}
+            {held.halfSpread > 0 && held.pnlBeforeSpread != null && <div className="text-2xs text-gray-400">{formatUsd(held.pnlBeforeSpread, { signed: true })} before the {formatSpread(held.halfSpread)} spread</div>}
           </div>
           <div className="flex justify-between items-center">
             <span className="text-2xs text-gray-400">Up {k(held.contract.floor)}–{k(held.contract.ceiling)} ×{held.contracts} · cost {formatUsd(held.cost)} · exp {held.contract.expiryDate}</span>

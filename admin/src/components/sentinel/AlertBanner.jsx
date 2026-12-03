@@ -1,3 +1,4 @@
+import { plural } from '../../utils/plural.mjs'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import Button from '../ui/Button'
 import { Link } from '../../lib/router'
@@ -65,16 +66,16 @@ export default function AlertBanner() {
           const warningCount = nextAlerts.filter(alert => alert.severity === 'warning').length
           let message
           if (nextAlerts.length === 0) {
-            message = `All ${removed.length} active Sentinel alert${removed.length === 1 ? '' : 's'} cleared.`
+            message = `All ${plural(removed.length, 'active Sentinel alert')} cleared.`
           } else {
             const summary = [
-              criticalCount && `${criticalCount} critical alert${criticalCount === 1 ? '' : 's'}`,
-              warningCount && `${warningCount} warning${warningCount === 1 ? '' : 's'}`,
+              criticalCount && `${plural(criticalCount, 'critical alert')}`,
+              warningCount && `${plural(warningCount, 'warning')}`,
             ].filter(Boolean).join(' and ')
             const titles = changed.slice(0, 3).map(alert => alert.title).filter(Boolean).join('; ')
             const additionalTitles = Math.max(0, changed.length - 3)
             const changes = [
-              removed.length && `${removed.length} alert${removed.length === 1 ? '' : 's'} cleared`,
+              removed.length && `${plural(removed.length, 'alert')} cleared`,
               `${summary}${titles ? `: ${titles}${additionalTitles ? `, and ${additionalTitles} more` : ''}` : ''}`,
             ].filter(Boolean).join('. ')
             message = `${changes}. View details in Sentinel.`
@@ -88,7 +89,7 @@ export default function AlertBanner() {
       } else {
         const previous = alertSnapshot.current
         if (previous.initialized && previous.alerts.length) {
-          const message = `All ${previous.alerts.length} active Sentinel alert${previous.alerts.length === 1 ? '' : 's'} cleared.`
+          const message = `All ${plural(previous.alerts.length, 'active Sentinel alert')} cleared.`
           const urgent = previous.alerts.some(alert => alert.severity === 'critical')
           setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
           setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))

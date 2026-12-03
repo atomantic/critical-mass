@@ -1,9 +1,9 @@
+import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { apiPut } from '../../utils/apiClient'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { computeCapitalAdjustment } from '../../utils/capitalAdjustment.mjs'
-import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 /**
  * RegimeDashboard "Available capital" inline form, inside the Position/APY
@@ -56,7 +56,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         addToast?.({
           type: 'success',
           title: 'Capital Adjusted',
-          message: `${signedPrefix(delta)}$${delta.toLocaleString()} applied — deposited: $${appliedDeposited.toLocaleString()}, max: $${appliedMax.toLocaleString()}`,
+          message: `${formatUsd(delta, { signed: true, decimals: 0, maxDecimals: 3, locale: [] })} applied — deposited: ${formatUsd(appliedDeposited, { decimals: 0, maxDecimals: 3, locale: [] })}, max: ${formatUsd(appliedMax, { decimals: 0, maxDecimals: 3, locale: [] })}`,
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else {
@@ -124,7 +124,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       }}
       title="Click to adjust available capital (updates deposited & max)"
     >
-      Available: ${apy.availableCapital?.toLocaleString()}
+      Available: {formatUsd(apy.availableCapital, { decimals: 0, maxDecimals: 3, locale: [] })}
     </button>
   )
 }

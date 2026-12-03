@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -73,7 +74,7 @@ function createView(component, extraStubs = {}, fetchResponse = null) {
     '../../utils/pnlFormat.mjs': { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') },
     '../utils/plural.mjs': { plural: (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}` },
     '../utils/pnlFormat.mjs': { pnlColorClass: n => (n >= 0 ? 'text-green-400' : 'text-red-400'), signedPrefix: n => (n >= 0 ? '+' : '') },
-    '../../utils/format.mjs': { formatUsd: n => `${Number(n).toFixed(2)}` },
+    '../../utils/format.mjs': valueFormatters,
     '../DestructiveConfirmation': { default: ({ children }) => children },
     '../ModalDialog': { default: ({ children }) => children },
     '../ui/Button': 'button',

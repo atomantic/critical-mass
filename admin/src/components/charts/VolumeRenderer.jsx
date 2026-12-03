@@ -1,5 +1,5 @@
 import usePriceChartCoordinates from './usePriceChartCoordinates'
-import { colors } from './chartUtils'
+import { colors } from './chartStyles'
 
 /** Aggressive buy volume (green) with sell volume (red) stacked on it, one bar per slot. */
 const VolumeRenderer = ({ data }) => {

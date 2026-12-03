@@ -1,12 +1,12 @@
+import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
-import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
 import { getBaseCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import ManualTrades from './ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { apiGet } from '../utils/apiClient'
-import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
+import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useFundStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
@@ -205,7 +205,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
                       )}
                     </td>
                     <td className="px-4 py-2">{formatPrice(order.price)}</td>
-                    <td className="px-4 py-2">{formatCurrency((order.price || 0) * (order.size || 0))}</td>
+                    <td className="px-4 py-2">{formatUsd((order.price || 0) * (order.size || 0))}</td>
                     <td className="px-4 py-2">
                       {order.filledSize > 0 ? (
                         <span className="px-2 py-0.5 rounded-sm text-xs bg-orange-900/50 text-orange-400">
@@ -254,22 +254,22 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
             </div>
             <div>
               <span className="text-gray-400">Total Fees:</span>
-              <span className="ml-2 text-gray-400">{formatCurrency(totalFees)}</span>
+              <span className="ml-2 text-gray-400">{formatUsd(totalFees)}</span>
             </div>
             <div>
               <span className="text-gray-400">{baseCurrency} Holdback:</span>
-              <span className={`ml-2 font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatCurrency(totalHoldbackValue)}`}>
+              <span className={`ml-2 font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatUsd(totalHoldbackValue)}`}>
                 {totalHoldbackBtc < 0 ? '−' : '+'}{formatAsset(Math.abs(totalHoldbackBtc))}
               </span>
             </div>
             <div>
               <span className="text-gray-400">Holdback Value:</span>
-              <span className="ml-2 text-cyan-400">{totalHoldbackValue == null ? '—' : formatCurrency(totalHoldbackValue)}</span>
+              <span className="ml-2 text-cyan-400">{totalHoldbackValue == null ? '—' : formatUsd(totalHoldbackValue)}</span>
             </div>
             <div>
               <span className="text-gray-400">Total P&L:</span>
               <span className={`ml-2 font-medium ${pnlColorClass(totalPnL)}`}>
-                {signedPrefix(totalPnL)}{formatCurrency(totalPnL)}
+                {formatUsd(totalPnL, { signed: true })}
               </span>
             </div>
           </div>
@@ -372,7 +372,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
                 displayFills.map((fill, i) => (
                   <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
                     <td className="px-4 py-3 text-gray-400">
-                      {new Date(fill.timestamp).toLocaleString()}
+                      {formatDateTime(fill.timestamp, 'local')}
                     </td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded text-xs ${
@@ -395,16 +395,16 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
                       {formatPrice(fill.price)}
                     </td>
                     <td className="px-4 py-3">
-                      {formatCurrency(fill.quoteAmount || fill.size * fill.price)}
+                      {formatUsd(fill.quoteAmount || fill.size * fill.price)}
                     </td>
                     <td className="px-4 py-3 text-gray-400">
-                      {formatCurrency(fill.netFee ?? fill.fee ?? 0)}
+                      {formatUsd(fill.netFee ?? fill.fee ?? 0)}
                     </td>
                     <td className="px-4 py-3">
                       {fill.holdbackAsset !== null ? (
                         <span
                           className={fill.holdbackAsset < 0 ? 'text-amber-400' : 'text-cyan-400'}
-                          title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatCurrency(fill.holdbackValue)})` : `≈${formatCurrency(fill.holdbackValue)}`}
+                          title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatUsd(fill.holdbackValue)})` : `≈${formatUsd(fill.holdbackValue)}`}
                         >
                           {fill.holdbackAsset < 0 ? '−' : '+'}{formatAsset(Math.abs(fill.holdbackAsset))}
                         </span>
@@ -415,7 +415,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
                     <td className="px-4 py-3">
                       {fill.pnl !== null ? (
                         <span className={pnlColorClass(fill.pnl)}>
-                          {signedPrefix(fill.pnl)}{formatCurrency(fill.pnl)}
+                          {formatUsd(fill.pnl, { signed: true })}
                         </span>
                       ) : (
                         <span className="text-gray-400">—</span>

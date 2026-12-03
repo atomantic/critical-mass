@@ -10,25 +10,12 @@ import { apiDelete, apiRequest } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { parseTradeAmountExpression } from './tradeAmountExpression'
-import { signedPrefix } from '../../utils/pnlFormat.mjs'
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 
 const fmt = (v) => formatUsd(v, { compact: true, decimals: 0 })
 
-function fmtDate(d) {
-  if (!d) return '---'
-  // "Mar 9" instead of "2026-03-09"
-  const dt = new Date(d + 'T00:00:00')
-  return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}
-
 const kUsd = (v) => `${(v / 1000).toFixed(1)}k`
 const EXIT_LABEL = { closed: 'closed', take_profit: 'TP', knocked_out: 'KO' }
-
-function fmtTime(iso) {
-  if (!iso) return '---'
-  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-}
 
 // "63.6k–65.6k ×2 · TP" for app-imported trades; null for manual ones.
 function contractLine(t) {
@@ -57,18 +44,6 @@ function isExpression(str) {
 }
 
 const INVALID_AMOUNT_MESSAGE = 'Enter a finite number or sum, such as 200+300.'
-
-// "2026-01-02" in the browser's timezone, for the date input
-function toLocalDate(dt) {
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-}
-
-// "14:05" in the browser's timezone, for the time input
-function toLocalTime(iso) {
-  const dt = new Date(iso)
-  if (Number.isNaN(dt.getTime())) return ''
-  return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
-}
 
 export default function TradeHistory() {
   const dateId = useId()
@@ -130,7 +105,7 @@ export default function TradeHistory() {
   const resetForm = () => {
     // Local calendar date: "Bought at" is a local time on this date, and the
     // UTC date is already tomorrow on a US evening.
-    setForm({ date: toLocalDate(new Date()), cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
+    setForm({ date: formatDateTime(new Date(), 'dateInput'), cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
     setShowForm(false)
     setEditId(null)
     setEditingImported(false)
@@ -186,7 +161,7 @@ export default function TradeHistory() {
       returnAmount: trade.returnAmount?.toString() || '',
       note: trade.note || '',
       direction: trade.direction || '',
-      boughtTime: trade.entryTimeSource === 'operator' && trade.entryTime ? toLocalTime(trade.entryTime) : '',
+      boughtTime: trade.entryTimeSource === 'operator' && trade.entryTime ? formatDateTime(trade.entryTime, 'timeInput') : '',
     })
     setEditId(trade.id)
     setEditingImported(trade.source === 'app-order-history')
@@ -239,7 +214,7 @@ export default function TradeHistory() {
           <div className="bg-gray-900 rounded-sm px-2 py-1">
             <div className="text-gray-400 text-2xs">P&L</div>
             <div className={`font-mono font-semibold ${pnlColor(summary.totalPnl)}`}>
-              {signedPrefix(summary.totalPnl)}{fmt(summary.totalPnl)}
+              {formatUsd(summary.totalPnl, { compact: true, decimals: 0, signed: true })}
             </div>
           </div>
           <div className="bg-gray-900 rounded-sm px-2 py-1">
@@ -449,7 +424,8 @@ export default function TradeHistory() {
             <tbody>
               {[...trades].reverse().map(t => {
                 const line = contractLine(t)
-                const dateLabel = <span className="whitespace-nowrap">{fmtDate(t.date)}</span>
+                const date = t.date ? formatDateTime(t.date, 'calendarDate') : '---'
+                const dateLabel = <span className="whitespace-nowrap">{date}</span>
                 const note = t.note || t.appNote
                 const expanded = expandedId === t.id
                 return (<Fragment key={t.id}>
@@ -457,7 +433,7 @@ export default function TradeHistory() {
                   <td className="py-1 pr-1 text-gray-300">
                     {t.fills?.length ? (
                       <button type="button" disabled={busy} onClick={() => setExpandedId(expanded ? null : t.id)} aria-expanded={expanded}
-                        aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${fmtDate(t.date)}`}
+                        aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${date}`}
                         className={`${TOUCH_TARGET} gap-1 text-left hover:text-white`}>
                         <ChevronsDown size={12} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
                         <span>
@@ -471,14 +447,14 @@ export default function TradeHistory() {
                   <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.cost)}</td>
                   <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.returnAmount)}</td>
                   <td className={`py-1 px-1 text-right font-mono font-medium whitespace-nowrap ${pnlColor(t.pnl)}`}>
-                    {signedPrefix(t.pnl)}{fmt(t.pnl)}
+                    {formatUsd(t.pnl, { compact: true, decimals: 0, signed: true })}
                   </td>
                   <td className="py-1 pl-1">
                     <div className="flex gap-2">
-                      <Button disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${fmtDate(t.date)}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
+                      <Button disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
                         <Edit3 size={14} />
                       </Button>
-                      <Button disabled={busy} onClick={() => setDeleteTrade(t)} aria-label={`Delete trade from ${fmtDate(t.date)}`} variant="quiet-red" size="icon" touchTarget="always" className="trade-history-touch-target">
+                      <Button disabled={busy} onClick={() => setDeleteTrade(t)} aria-label={`Delete trade from ${date}`} variant="quiet-red" size="icon" touchTarget="always" className="trade-history-touch-target">
                         <Trash2 size={14} />
                       </Button>
                     </div>
@@ -491,7 +467,7 @@ export default function TradeHistory() {
                         BTC {t.btcPriceAtEntry?.toLocaleString() ?? '---'} → {t.btcPriceAtExit?.toLocaleString() ?? '---'}
                         {t.holdMinutes != null && ` · ${Math.round(t.holdMinutes)} min`}
                         {t.fees != null && ` · fees ${formatUsd(t.fees)}`}
-                        {t.contract?.expiryDate && ` · exp ${fmtDate(t.contract.expiryDate)}`}
+                        {t.contract?.expiryDate && ` · exp ${formatDateTime(t.contract.expiryDate, 'calendarDate')}`}
                       </div>
                       {t.fills.map((f, i) => (
                         <div key={i} className="font-mono flex justify-between gap-2">
@@ -500,7 +476,7 @@ export default function TradeHistory() {
                           </span>
                           <span>@ {f.btcPrice.toLocaleString()}</span>
                           <span>{formatUsd(f.amount)}</span>
-                          <span className="text-gray-400">{fmtTime(f.time)}</span>
+                          <span className="text-gray-400">{f.time ? formatDateTime(f.time) : '---'}</span>
                         </div>
                       ))}
                       {t.tpOrders?.length > 0 && (

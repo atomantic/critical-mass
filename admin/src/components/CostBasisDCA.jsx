@@ -1,6 +1,6 @@
+import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useRef } from 'react'
-import { formatCurrency, formatPrice, formatAsset } from './charts/chartUtils'
 import { getBaseCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet } from '../utils/apiClient'
@@ -133,7 +133,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Cost Basis:</span>
-              <span>{formatCurrency(costBasis.reservesCostBasis)}</span>
+              <span>{formatUsd(costBasis.reservesCostBasis)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Avg Cost/{baseCurrency}:</span>
@@ -141,13 +141,13 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Current Value:</span>
-              <span>{priceKnown ? formatCurrency(reservesCurrentValue) : NA}</span>
+              <span>{priceKnown ? formatUsd(reservesCurrentValue) : NA}</span>
             </div>
             <div className="flex justify-between border-t border-gray-700 pt-2 mt-2">
               <span className="text-gray-400">Unrealized P&L:</span>
               {priceKnown ? (
                 <span className={pnlColorClass(reservesUnrealizedPnL)}>
-                  {signedPrefix(reservesUnrealizedPnL)}{formatCurrency(reservesUnrealizedPnL)}
+                  {formatUsd(reservesUnrealizedPnL, { signed: true })}
                   <span className="text-sm ml-1">{pct(reservesPnLPercent)}</span>
                 </span>
               ) : <span className="text-gray-400">{NA}</span>}
@@ -165,7 +165,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Cost Basis:</span>
-              <span>{formatCurrency(costBasis.pendingCostBasis)}</span>
+              <span>{formatUsd(costBasis.pendingCostBasis)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Avg Cost/{baseCurrency}:</span>
@@ -173,13 +173,13 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Current Value:</span>
-              <span>{priceKnown ? formatCurrency(pendingCurrentValue) : NA}</span>
+              <span>{priceKnown ? formatUsd(pendingCurrentValue) : NA}</span>
             </div>
             <div className="flex justify-between border-t border-gray-700 pt-2 mt-2">
               <span className="text-gray-400">Unrealized P&L:</span>
               {priceKnown ? (
                 <span className={pnlColorClass(pendingUnrealizedPnL)}>
-                  {signedPrefix(pendingUnrealizedPnL)}{formatCurrency(pendingUnrealizedPnL)}
+                  {formatUsd(pendingUnrealizedPnL, { signed: true })}
                   <span className="text-sm ml-1">{pct(pendingPnLPercent)}</span>
                 </span>
               ) : <span className="text-gray-400">{NA}</span>}
@@ -198,12 +198,12 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             {unsoldAsset > 0 && (
               <div className="flex justify-between text-sm">
                 <span className="text-gray-400">Not on order:</span>
-                <span className="font-mono text-yellow-400">{formatAsset(unsoldAsset)} {baseCurrency} ({formatCurrency(unsoldCostBasis)})</span>
+                <span className="font-mono text-yellow-400">{formatAsset(unsoldAsset)} {baseCurrency} ({formatUsd(unsoldCostBasis)})</span>
               </div>
             )}
             <div className="flex justify-between">
               <span className="text-gray-400">Cost Basis:</span>
-              <span>{formatCurrency(totalHeldCostBasis)}</span>
+              <span>{formatUsd(totalHeldCostBasis)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Avg Cost/{baseCurrency}:</span>
@@ -211,13 +211,13 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">Current Value:</span>
-              <span>{priceKnown ? formatCurrency(totalCurrentValue) : NA}</span>
+              <span>{priceKnown ? formatUsd(totalCurrentValue) : NA}</span>
             </div>
             <div className="flex justify-between border-t border-gray-700 pt-2 mt-2">
               <span className="text-gray-400">Unrealized P&L:</span>
               {priceKnown ? (
                 <span className={pnlColorClass(totalUnrealizedPnL)}>
-                  {signedPrefix(totalUnrealizedPnL)}{formatCurrency(totalUnrealizedPnL)}
+                  {formatUsd(totalUnrealizedPnL, { signed: true })}
                   <span className="text-sm ml-1">{pct(totalPnLPercent)}</span>
                 </span>
               ) : <span className="text-gray-400">{NA}</span>}
@@ -231,7 +231,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
         <div className="bg-gray-800 rounded-lg p-4">
           <h3 className="text-lg font-semibold mb-3">Realized P&L (from filled sell orders)</h3>
           <div className={`text-3xl font-bold ${pnlColorClass(realizedPnL)}`}>
-            {signedPrefix(realizedPnL)}{formatCurrency(realizedPnL)}
+            {formatUsd(realizedPnL, { signed: true })}
           </div>
         </div>
       )}
@@ -277,8 +277,8 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
                       <td className="py-2 whitespace-nowrap">{order.date}</td>
                       <td className="py-2 whitespace-nowrap">{formatPrice(order.buyPrice)}</td>
                       <td className="py-2 font-mono whitespace-nowrap">{formatAsset(order.assetBought || order.btcBought)}</td>
-                      <td className="py-2 whitespace-nowrap">{formatCurrency(order.costBasis)}</td>
-                      <td className="py-2 text-red-400 whitespace-nowrap">{formatCurrency(order.netFees)}</td>
+                      <td className="py-2 whitespace-nowrap">{formatUsd(order.costBasis)}</td>
+                      <td className="py-2 text-red-400 whitespace-nowrap">{formatUsd(order.netFees)}</td>
                       <td className="py-2 whitespace-nowrap">{formatPrice(order.costPerAsset)}</td>
                       <td className="py-2 font-mono text-yellow-400 whitespace-nowrap">{formatAsset(order.holdback)}</td>
                       <td className="py-2 whitespace-nowrap">
@@ -296,13 +296,13 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
                       <td className="py-2">
                         {order.status === 'filled' ? (
                           <span className={pnlColorClass(order.realizedPnL)}>
-                            {signedPrefix(order.realizedPnL)}{formatCurrency(order.realizedPnL)}
+                            {formatUsd(order.realizedPnL, { signed: true })}
                           </span>
                         ) : !priceKnown || held <= 0 ? (
                           <span className="text-gray-400">{NA}</span>
                         ) : (
                           <span className={pnlColorClass(unrealized)}>
-                            {signedPrefix(unrealized)}{formatCurrency(unrealized)} ({unrealizedPercent.toFixed(1)}%)
+                            {formatUsd(unrealized, { signed: true })} ({unrealizedPercent.toFixed(1)}%)
                           </span>
                         )}
                       </td>

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as valueFormatters from '../src/utils/format.mjs'
 import { beforeAll, describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -173,16 +174,10 @@ function createDashboard({ apy: apyOverrides = {}, intercept } = {}) {
     // rolldown keeps each bundled file's original external specifier text
     // as-is, so both spellings need a stub.
     '../../utils/capitalAdjustment.mjs': { computeCapitalAdjustment },
-    './charts/chartUtils': {
-      getPriceDecimals: () => 2, formatPriceByMagnitude: value => String(value ?? 0),
-      formatCurrency: value => `$${value ?? 0}`,
-    },
+    '../utils/format.mjs': valueFormatters,
     // Same "deeper directory, different relative spelling" case as above,
-    // for LadderPanel.jsx / PositionCard.jsx importing chartUtils.
-    '../charts/chartUtils': {
-      getPriceDecimals: () => 2, formatPriceByMagnitude: value => String(value ?? 0),
-      formatCurrency: value => `$${value ?? 0}`,
-    },
+    // for LadderPanel.jsx / PositionCard.jsx importing format.mjs.
+    '../../utils/format.mjs': valueFormatters,
   }
   const exports = {}
   const context = vm.createContext({
@@ -380,7 +375,7 @@ describe('RegimeDashboard expanded operational forms', () => {
 
       const elements = ui.dashboard.elements(ui.dashboard.render())
       assert.ok(elements.some(node => node.props.role === 'status' && String(node.props.children).includes('No ladder levels available')))
-      assert.ok(elements.some(node => node.props.title === 'Max: $100 − Allocated: $25 · Exchange available: $0'))
+      assert.ok(elements.some(node => node.props.title === 'Max: $100.00 − Allocated: $25.00 · Exchange available: $0.00'))
       assert.ok(!elements.some(node => node.type === 'table' || (node.type === 'span' && node.props.children?.includes?.(' — '))))
       assert.equal(ui.place(), undefined)
       await stalePlace()

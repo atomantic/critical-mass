@@ -1,3 +1,5 @@
+import { plural } from '../../utils/plural.mjs'
+import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 
 const quantity = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 })
@@ -19,9 +21,9 @@ export default function PositionCoverageBanner({ coverage, fillDrift, asset }) {
         {ledger.untrackedSold > 0 && <> · Untracked sells {quantity.format(ledger.untrackedSold)} {asset}</>}
       </div>
       <div className="text-gray-400 text-xs mt-0.5">
-        Last sweep <time dateTime={sweepTime.toISOString()}>{sweepTime.toLocaleString()}</time>
+        Last sweep <time dateTime={sweepTime.toISOString()}>{formatDateTime(sweepTime, 'local')}</time>
         {missingFills > 0 && (
-          <> · {missingFills} unaccounted exchange {missingFills === 1 ? 'fill' : 'fills'}. Check Manual Trades and preview Recalculate from Fills.</>
+          <> · {plural(missingFills, 'unaccounted exchange fill')}. Check Manual Trades and preview Recalculate from Fills.</>
         )}
       </div>
     </div>

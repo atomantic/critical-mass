@@ -117,10 +117,10 @@ describe('DCA Dashboard holdings availability matrix', () => {
       // Missing price keeps USD realized profit visible; reserves preserve the
       // existing zero-price valuation until a market price becomes available.
       const total = realizedProfit + reserves * (price || 0)
-      expect(realized.children[1].textContent).toBe(`${total >= 0 ? '+' : ''}$${total.toFixed(2)}`)
+      expect(realized.children[1].textContent).toBe(`${total >= 0 ? '+' : '-'}$${Math.abs(total).toFixed(2)}`)
       expect(realized.className).toContain(total >= 0 ? 'border-green-700' : 'border-red-700')
       if (reserves) {
-        expect(realized.textContent).toContain(`$${realizedProfit.toFixed(2)} USD`)
+        expect(realized.textContent).toContain(`${realizedProfit < 0 ? '-' : ''}$${Math.abs(realizedProfit).toFixed(2)} USD`)
         expect(realized.textContent).toContain('+0.10000000 BTC')
       } else expect(realized.children).toHaveLength(2)
     }

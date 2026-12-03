@@ -1,4 +1,4 @@
-import { colors } from '../chartUtils'
+import { colors } from '../chartStyles'
 
 const WRAPPER_STYLE = { margin: 0, padding: 10, backgroundColor: '#fff', border: '1px solid #ccc', whiteSpace: 'nowrap' }
 const ITEM_STYLE = { display: 'block', paddingTop: 4, paddingBottom: 4 }

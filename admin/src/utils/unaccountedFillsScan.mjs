@@ -1,3 +1,4 @@
+import { plural } from './plural.mjs'
 import { apiFetch } from './apiClient.js'
 // Manual Trades unaccounted-fills read (issue #966).
 //
@@ -24,7 +25,7 @@ const readJson = async (fetchImpl, url, init) => {
 export const describeScanProgress = (progress) => {
   if (!progress) return 'Scanning exchange history...'
   const pct = Math.max(0, Math.min(100, Math.floor((progress.fraction || 0) * 100)))
-  const pages = Number.isFinite(progress.pages) ? `, ${progress.pages} page${progress.pages === 1 ? '' : 's'}` : ''
+  const pages = Number.isFinite(progress.pages) ? `, ${plural(progress.pages, 'page')}` : ''
   return `Scanning exchange history... ${pct}%${pages}`
 }
 

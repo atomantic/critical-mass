@@ -1,3 +1,4 @@
+import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -330,7 +331,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
           These keys are shared by all {plural(funds.length, `${exchangeName} fund`)}: {pairList}.
         </p>
         <p className="text-gray-400 text-xs mb-6">
-          {configured && createdAt ? `Stored on ${new Date(createdAt).toLocaleString()}` : ' '}
+          {configured && createdAt ? `Stored on ${formatDateTime(createdAt, 'local')}` : ' '}
         </p>
 
         {loadError && (

@@ -4,6 +4,7 @@ import { describe, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
+import { formatDateTime } from '../src/utils/format.mjs'
 
 const source = fs.readFileSync(path.join(import.meta.dirname, '../src/components/updown/TradeHistory.jsx'), 'utf8')
 const start = source.indexOf('const INVALID_AMOUNT_MESSAGE')
@@ -53,7 +54,7 @@ const setup = async (method, request) => {
     useToast: () => ({ addToast: toast => toasts.push(toast) }),
     runDashboardAction,
     ...(({ apiRequest, apiDelete }) => ({ apiRequest, apiDelete }))(apiClientStub((...args) => fetchStub(...args))),
-    parseTradeAmountExpression,
+    parseTradeAmountExpression, formatDateTime,
     completePagedItems: async (_url, page) => page.items,
     // The owner's default transport is this realm's global fetch; route it to the stub.
     createRequestOwner: () => createRequestOwner({ fetchImpl: (...args) => fetchStub(...args) }),

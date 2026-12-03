@@ -1,3 +1,4 @@
+import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -7,7 +8,6 @@ import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost, apiPut } from '../../utils/apiClient'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { formatPriceByMagnitude, formatCurrency } from '../charts/chartUtils'
 
 /**
  * RegimeDashboard "Rebuild Ladder" toggle + settings/preview panel. Owns its
@@ -338,7 +338,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               <div className="flex items-center gap-4 text-xs text-gray-300">
                 <span>{plural(ladderPreview.levelCount, "level")}</span>
                 {hasLadderLevels && <span>{formatPriceByMagnitude(ladderPreview.levels[0]?.price)} — {formatPriceByMagnitude(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
-                <span title={`Max: ${formatCurrency(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatCurrency(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatCurrency(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatCurrency(ladderPreview.totalBudget)}</span>
+                <span title={`Max: ${formatUsd(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatUsd(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatUsd(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatUsd(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
               {hasLadderLevels ? (
@@ -359,7 +359,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                           <tr key={i} className="border-b border-gray-700/30 text-gray-300">
                             <td className="py-1 pr-2 text-gray-400">{i + 1}</td>
                             <td className="text-right py-1 pr-2 font-mono">{formatPriceByMagnitude(level.price)}</td>
-                            <td className="text-right py-1 pr-2 font-mono">${level.sizeUsdc?.toFixed(2)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatUsd(level.sizeUsdc, { grouping: false })}</td>
                             <td className="text-right py-1 pr-2 font-mono">{level.assetQty?.toFixed(8)}</td>
                             <td className="text-right py-1 font-mono text-gray-400">{level.distancePct?.toFixed(2)}%</td>
                           </tr>

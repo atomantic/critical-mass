@@ -1,9 +1,9 @@
+import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
-import { formatPriceByMagnitude, formatCurrency } from '../charts/chartUtils'
 import CapitalAdjust from './CapitalAdjust'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
@@ -81,11 +81,11 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
         </div>
         <div className="min-w-0">
           <div className="text-gray-400">Cost Basis</div>
-          <div className="text-white font-mono truncate">${position.totalCostBasis?.toFixed(2) || '0'}</div>
+          <div className="text-white font-mono truncate">{position.totalCostBasis == null ? '$0' : formatUsd(position.totalCostBasis, { grouping: false })}</div>
         </div>
         <div className="min-w-0">
           <div className="text-gray-400">Avg Cost</div>
-          <div className="text-white font-mono truncate">${formatPriceByMagnitude(position.avgCostBasis)}</div>
+          <div className="text-white font-mono truncate">{formatPriceByMagnitude(position.avgCostBasis, { usd: true })}</div>
         </div>
         <div className="min-w-0">
           <div className="text-gray-400">Cycle</div>
@@ -96,7 +96,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
           <div className="text-gray-400">Unrealized P&L</div>
           <div className={`font-mono text-base ${pnlColorClass(position.unrealizedPnL)}`}>
-            {formatCurrency(position.unrealizedPnL || 0)}
+            {formatUsd(position.unrealizedPnL || 0)}
           </div>
         </div>
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
@@ -111,12 +111,12 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             return <>
               <div className="text-gray-400 truncate">Realized USD {pct ? `(${pct.toFixed(2)}%)` : ''}</div>
               <div className={`font-mono text-base ${pnlColorClass(usdPnL)}`}>
-                {formatCurrency(usdPnL)}
+                {formatUsd(usdPnL)}
               </div>
               {assetPnL > 0 && (
                 <div className="text-orange-400 text-xs font-mono">
                   <div className="truncate">Holdback: +{assetPnL.toFixed(8)} {asset}</div>
-                  {assetUsd > 0 && <div className="truncate">{formatCurrency(assetUsd)}</div>}
+                  {assetUsd > 0 && <div className="truncate">{formatUsd(assetUsd)}</div>}
                 </div>
               )}
             </>
@@ -176,9 +176,9 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             </div>
 
             <div className="text-gray-300">P&L</div>
-            <div className="text-gray-400">{formatCurrency(recalcPreview.changes?.realizedPnL?.before)}</div>
+            <div className="text-gray-400">{formatUsd(recalcPreview.changes?.realizedPnL?.before)}</div>
             <div className={recalcPreview.changes?.realizedPnL?.before !== recalcPreview.changes?.realizedPnL?.after ? 'text-yellow-400' : 'text-gray-400'}>
-              {formatCurrency(recalcPreview.changes?.realizedPnL?.after)}
+              {formatUsd(recalcPreview.changes?.realizedPnL?.after)}
             </div>
 
             <div className="text-gray-300">{asset} Reserves</div>
@@ -199,7 +199,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
               <div className="text-xs text-gray-400 mb-1">Completed Cycles:</div>
               {recalcPreview.cycleDetails.map((cycle, i) => (
                 <div key={i} className="text-xs text-gray-400 pl-2">
-                  {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: ${cycle.pnl?.toFixed(2)}, holdback: {cycle.holdbackAsset?.toFixed(8)} {asset}
+                  {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: {formatUsd(cycle.pnl, { grouping: false })}, holdback: {cycle.holdbackAsset?.toFixed(8)} {asset}
                 </div>
               ))}
             </div>
@@ -227,8 +227,8 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       {apy.engineStartTime && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: ${(apy.depositedCapital || apy.originalCapital || apy.initialCapital)?.toLocaleString()}</span>
-            <span className="text-green-400">Max: ${(apy.maxUsdcDeployed || apy.currentCapital)?.toLocaleString()}</span>
+            <span>Deposited: {formatUsd(apy.depositedCapital || apy.originalCapital || apy.initialCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+            <span className="text-green-400">Max: {formatUsd(apy.maxUsdcDeployed || apy.currentCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
             <CapitalAdjust apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
             <span>Total-return APY: {projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
@@ -239,15 +239,15 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0">
               <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
               <div className="flex flex-col font-mono text-xs min-w-0">
-                <span className="text-green-400">{formatCurrency(apy.estimatedDailyUsdc || 0)} + <span className="text-orange-400">{(apy.estimatedDailyAsset || 0).toFixed(8)}</span></span>
-                <span className="text-green-400">= {formatCurrency((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0))}</span>
+                <span className="text-green-400">{formatUsd(apy.estimatedDailyUsdc || 0)} + <span className="text-orange-400">{(apy.estimatedDailyAsset || 0).toFixed(8)}</span></span>
+                <span className="text-green-400">= {formatUsd((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0))}</span>
               </div>
             </div>
             <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0">
               <div className="text-cyan-400/70 text-2xs">Annual realized run rate</div>
               <div className="flex flex-col font-mono text-xs min-w-0">
-                <span className="text-green-400">{formatCurrency((apy.estimatedDailyUsdc || 0) * 365)} + <span className="text-orange-400">{((apy.estimatedDailyAsset || 0) * 365).toFixed(6)} {asset}</span></span>
-                <span className="text-cyan-400">= {formatCurrency(((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0)) * 365)}</span>
+                <span className="text-green-400">{formatUsd((apy.estimatedDailyUsdc || 0) * 365)} + <span className="text-orange-400">{((apy.estimatedDailyAsset || 0) * 365).toFixed(6)} {asset}</span></span>
+                <span className="text-cyan-400">= {formatUsd(((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0)) * 365)}</span>
               </div>
             </div>
           </div>}
@@ -263,7 +263,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             <div className="min-w-0 truncate">{asset} on Order: <span className="text-yellow-400">{dryRunState.pnl.assetOnOrder?.toFixed(8) || 0}</span></div>
             <div className="min-w-0 truncate">{asset} Reserves: <span className="text-cyan-400">{position.realizedAssetPnL?.toFixed(8) || 0}</span></div>
             <div>Filled Orders: {dryRunState.pnl.filledOrderCount || 0}</div>
-            <div>Avg Entry: ${formatPriceByMagnitude(dryRunState.pnl.avgEntryPrice)}</div>
+            <div>Avg Entry: {formatPriceByMagnitude(dryRunState.pnl.avgEntryPrice, { usd: true })}</div>
           </div>
         </div>
       )}

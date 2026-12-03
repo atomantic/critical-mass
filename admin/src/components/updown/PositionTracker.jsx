@@ -1,8 +1,8 @@
+import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
-import { formatCurrencyIntl as formatCurrency } from '../charts/chartUtils'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -123,7 +123,7 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
             <div className="flex justify-between text-xs">
               <span className="text-gray-400">Unrealized P&L</span>
               <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                {formatCurrency(pnl)} ({signedPrefix(pnlPct)}{pnlPct?.toFixed(2)}%)
+                {formatUsd(pnl)} ({signedPrefix(pnlPct)}{pnlPct?.toFixed(2)}%)
               </span>
             </div>
           </div>

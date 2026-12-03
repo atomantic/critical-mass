@@ -1,3 +1,4 @@
+import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useRef, useId } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
@@ -21,18 +22,12 @@ const describeStatus = (subscribed, terminal) => {
   return { text, dotClass: 'bg-red-500', textClass: 'text-red-400' }
 }
 
-const formatTime = (ts) => {
-  const d = new Date(ts)
-  return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    + '.' + String(d.getMilliseconds()).padStart(3, '0')
-}
-
 // Memoized so a row only re-renders when its own entry changes; log entries are
 // immutable once buffered, so new lines don't touch existing rows.
 const LogRow = memo(function LogRow({ entry }) {
   return (
     <div className="flex gap-2 hover:bg-gray-900/50">
-      <span className="text-gray-400 shrink-0 select-none">{formatTime(entry.timestamp)}</span>
+      <span className="text-gray-400 shrink-0 select-none">{formatDateTime(entry.timestamp, 'logTime')}</span>
       <span className={entry.type === 'stderr' ? 'text-red-400' : 'text-gray-300'}>{entry.line}</span>
     </div>
   )

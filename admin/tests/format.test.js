@@ -1,15 +1,21 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { formatUsd, formatPercent, formatLocalStamp, formatBytes } from '../src/utils/format.mjs'
+import { formatUsd, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
 
 describe('formatUsd', () => {
   it('renders placeholder for null/non-finite', () => {
     expect(formatUsd(null)).toBe('---')
+    expect(formatUsd(undefined, { signed: true })).toBe('---')
     expect(formatUsd(NaN)).toBe('---')
   })
   it('defaults to 2 decimals', () => {
     expect(formatUsd(1234.5)).toBe('$1,234.50')
     expect(formatUsd(-5)).toBe('-$5.00')
+  })
+  it('preserves the explicit sign for gains and break-even amounts', () => {
+    expect(formatUsd(5, { signed: true })).toBe('+$5.00')
+    expect(formatUsd(0, { signed: true })).toBe('+$0.00')
+    expect(formatUsd(-5, { signed: true })).toBe('-$5.00')
   })
   it('supports 0 decimals', () => {
     expect(formatUsd(1573.31, { decimals: 0 })).toBe('$1,573')
@@ -17,6 +23,12 @@ describe('formatUsd', () => {
   it('compact abbreviates thousands and trims .0', () => {
     expect(formatUsd(1573.31, { compact: true, decimals: 0 })).toBe('$1.6K')
     expect(formatUsd(-2000, { compact: true, decimals: 0 })).toBe('-$2K')
+    expect(formatUsd(2000, { compact: true, signed: true })).toBe('+$2K')
+  })
+  it('preserves the compact precision shown in the arbitrage dashboard', () => {
+    expect(formatUsd(123.4, { compact: 'market' })).toBe('$123')
+    expect(formatUsd(2_000, { compact: 'market' })).toBe('$2.0k')
+    expect(formatUsd(2_000_000, { compact: 'market' })).toBe('$2.0M')
   })
 })
 
@@ -28,9 +40,21 @@ describe('formatPercent', () => {
   })
 })
 
-describe('formatLocalStamp', () => {
+describe('formatDateTime', () => {
+  it('keeps a trade calendar date in the viewer’s timezone', () => {
+    expect(formatDateTime('2026-01-02', 'calendarDate')).toBe('Jan 2')
+  })
+  it('keeps the established local, UTC and input styles', () => {
+    const date = new Date(2026, 0, 2, 3, 4, 5, 67)
+    expect(formatDateTime(date)).toBe('Jan 2, 3:04 AM')
+    expect(formatDateTime(date, 'shortDateTimeSeconds')).toBe('Jan 2, 3:04:05 AM')
+    expect(formatDateTime(date, 'dateInput')).toBe('2026-01-02')
+    expect(formatDateTime(date, 'timeInput')).toBe('03:04')
+    expect(formatDateTime(date, 'logTime')).toBe('03:04:05.067')
+    expect(formatDateTime('2026-01-02T03:04:05Z', 'utcStamp')).toBe('2026-01-02 03:04:05')
+  })
   it('zero-pads local components', () => {
-    expect(formatLocalStamp(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05')
+    expect(formatDateTime(new Date(2026, 0, 2, 3, 4, 5), 'localStamp')).toBe('2026-01-02 03:04:05')
   })
 })
 

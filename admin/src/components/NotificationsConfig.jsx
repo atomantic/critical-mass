@@ -1,3 +1,4 @@
+import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
@@ -222,7 +223,7 @@ function NotificationsConfig() {
           <div className="bg-gray-800 rounded-lg p-4" role="group" aria-label="Last Sent">
             <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Last Sent</div>
             <div className="text-sm font-medium mt-1">
-              {stats.lastSentAt ? new Date(stats.lastSentAt).toLocaleString() : 'Never'}
+              {stats.lastSentAt ? formatDateTime(stats.lastSentAt, 'local') : 'Never'}
             </div>
           </div>
         </div>

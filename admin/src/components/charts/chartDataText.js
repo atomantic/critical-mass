@@ -2,27 +2,24 @@
 // Every helper takes the exact filtered/sorted samples the D3 code plots so the visual and the
 // text alternative cannot drift apart. Missing values (null/undefined/NaN) stay distinct from 0.
 
-import { formatPrice } from './chartUtils'
-import { formatLocalStamp, formatPercent } from '../../utils/format.mjs'
+import { formatDateTime, formatPercent } from '../../utils/format.mjs'
+import { plural } from '../../utils/plural.mjs'
 
 export const TABLE_PAGE_SIZE = 100
-
-const pad2 = (n) => String(n).padStart(2, '0')
 
 export const isValidTimestamp = (ts) => typeof ts === 'number' && Number.isFinite(ts) && !Number.isNaN(new Date(ts).getTime())
 
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 
-// Local time, matching the HH:MM axis labels the charts draw.
+// Local time with seconds, using the same timezone as the chart axes.
 export function formatClock(ts) {
   if (!isValidTimestamp(ts)) return 'unknown time'
-  const d = new Date(ts)
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  return formatDateTime(ts, 'localClock24')
 }
 
 export function formatStamp(ts) {
   if (!isValidTimestamp(ts)) return 'unknown time'
-  return formatLocalStamp(ts)
+  return formatDateTime(ts, 'localStamp')
 }
 
 export function formatSpan(ms) {
@@ -36,7 +33,6 @@ export function formatSpan(ms) {
   return `${s}s`
 }
 
-export const formatUsd = (v) => (isNum(v) ? formatPrice(v) : 'missing')
 export const formatPct = (v) => (isNum(v) ? formatPercent(v) : 'missing')
 
 /**
@@ -121,7 +117,7 @@ export function describeInterval(interval, endLabel = 'now') {
 
 export function describeRegimeIntervals(intervals, endLabel = 'now') {
   if (intervals.length === 0) return 'No regime history in the window.'
-  const lead = `${intervals.length} regime ${intervals.length === 1 ? 'interval' : 'intervals'}: `
+  const lead = `${plural(intervals.length, 'regime interval')}: `
   return `${lead}${intervals.map(i => describeInterval(i, endLabel)).join('; ')}.`
 }
 

@@ -6,8 +6,8 @@ import {
   ComposedChart,
   PendingOrdersChart,
   CostBasisDistributionChart,
-  colors,
 } from './charts/index'
+import { colors } from './charts/chartStyles'
 
 function ChartsDCA({ summary, quoteCurrency = 'USDC' }) {
   const { transactions = [], state, stats, costBasis } = summary || {}
