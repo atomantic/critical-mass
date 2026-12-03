@@ -1,0 +1,1 @@
+- The admin UI production build is now always a production build. Running the build with `NODE_ENV=development` in your shell no longer ships the React development bundle, which made pages slower and double-ran mount effects.
