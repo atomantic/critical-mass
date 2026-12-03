@@ -252,7 +252,7 @@ const rescheduleBackupTimer = () => backupScheduler.reschedule();
 const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
 features.register(routes, io);
-require('./src/routes/ai-routes')(routes, { ...sharedDeps, providers });
+require('./src/routes/ai-routes')(routes, { providers });
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
   getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),

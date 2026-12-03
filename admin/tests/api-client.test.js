@@ -130,19 +130,6 @@ describe('request options', () => {
   })
 })
 
-describe('run lifecycle transport', () => {
-  it('reports a 401 from the run poller through onUnauthorized', async () => {
-    mockApi(['GET /api/runs/r1', 'POST /api/runs/r1/stop'], vi.fn().mockResolvedValue(reply(401, {})))
-    const { createRunLifecycle } = await import('../src/utils/runLifecycle.mjs')
-    const handler = vi.fn()
-    const off = onUnauthorized(handler)
-    const lifecycle = createRunLifecycle({ setTimer: () => 0, clearTimer: () => {} })
-    lifecycle.stop('r1')
-    await vi.waitFor(() => expect(handler).toHaveBeenCalled())
-    off()
-  })
-})
-
 describe('createRequestOwner default transport', () => {
   it('exposes the reason for the current failed read', async () => {
     mockApi(['GET /api/x'], vi.fn().mockResolvedValue(reply(503, { success: false, error: 'Engine queue full' })))

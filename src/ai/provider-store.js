@@ -119,12 +119,12 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
 
   const authHeaders = (provider) => (provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {});
 
-  /** @param {ChatRequest} request @param {boolean} stream */
-  const requestChat = ({ provider, model, messages, signal }, stream) => fetchProvider(`${provider.endpoint}/chat/completions`, {
+  /** @param {ChatRequest} request */
+  const requestChat = ({ provider, model, messages, signal }) => fetchProvider(`${provider.endpoint}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(provider) },
     signal,
-    body: JSON.stringify({ model, messages, stream }),
+    body: JSON.stringify({ model, messages, stream: false }),
   });
 
   /** @param {Response} response */
@@ -202,7 +202,7 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let status = null;
       try {
-        const response = await requestChat({ provider, model, messages, signal: requestSignal }, false);
+        const response = await requestChat({ provider, model, messages, signal: requestSignal });
         status = response.status;
         if (!response.ok) {
           let error = '';
@@ -223,19 +223,6 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       } finally {
         clearTimeout(timer);
       }
-    },
-
-    /** The recorder consumes the stream and owns its stop signal. @param {ChatRequest} request */
-    async streamChat(request) {
-      const { provider } = request;
-      const configError = validateProvider(provider);
-      if (configError) throw new Error(configError);
-      const response = await requestChat(request, true);
-      if (!response.ok) {
-        const body = (await readChatError(response, provider)).replace(/\s+/g, ' ').trim().slice(0, 300);
-        throw new Error(`API error: HTTP ${response.status}${body ? ` — ${body}` : ''}`);
-      }
-      return response;
     },
 
     setActive(id) {
@@ -332,10 +319,7 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       save(data);
       return { provider: data.providers[id] };
     },
-
-    /** Contact-eligible provider for a run (404/400 otherwise). */
-    requireUsable,
   };
 };
 
-module.exports = { createProviderStore, DEFAULT_TIMEOUT_MS };
+module.exports = { createProviderStore };

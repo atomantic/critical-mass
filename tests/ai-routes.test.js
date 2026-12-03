@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * HTTP contract of the owned /api/providers and /api/runs routes the admin AI
- * Providers page (Providers.jsx, runLifecycle.mjs) depends on, exercised over
+ * HTTP contract of the owned /api/providers routes the admin AI
+ * Providers page (Providers.jsx) depends on, exercised over
  * real requests against a fake OpenAI-compatible provider on loopback.
  */
 const { after, before, beforeEach, describe, it } = require('node:test');
@@ -16,7 +16,6 @@ const mountAiRoutes = require('../src/routes/ai-routes');
 const { errorMiddleware } = require('../src/error-middleware');
 const { createProviderStore } = require('../src/ai/provider-store');
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
-const { createRunRecorder } = require('../src/ai/run-recorder');
 const { MAX_RESPONSE_BYTES, REDACTED } = require('../src/ai-security');
 
 /** @param {http.RequestListener} handler */
@@ -30,15 +29,7 @@ const listen = async (handler) => {
   };
 };
 
-const waitFor = async (predicate, label) => {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (await predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`timed out waiting for ${label}`);
-};
-
-describe('owned AI provider and run routes', () => {
+describe('owned AI provider routes', () => {
   /** @type {Record<string, (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void>} */
   let providerBehavior = {};
   /** @type {{ url?: string, method?: string, auth?: string, body?: any }[]} */
@@ -59,13 +50,6 @@ describe('owned AI provider and run routes', () => {
   };
   const readProvidersFile = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'providers.json'), 'utf8'));
   const writeProvidersFile = (data) => fs.writeFileSync(path.join(dataDir, 'providers.json'), JSON.stringify(data));
-  const seedRun = (runId, metadata) => {
-    const dir = path.join(dataDir, 'runs', runId);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'prompt.txt'), 'saved prompt');
-    if (metadata) fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({ id: runId, ...metadata }));
-    return dir;
-  };
   const apiProvider = (overrides = {}) => ({
     name: 'Fixture', type: 'api', endpoint: `${provider.origin}/v1`, apiKey: 'sk-fixture', models: ['m1'], defaultModel: 'm1', ...overrides,
   });
@@ -85,11 +69,8 @@ describe('owned AI provider and run routes', () => {
     const app = express();
     app.use(express.json());
     const providers = createProviderStore({ dataDir, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
-    mountAiRoutes(/** @type {any} */ (app), { DATA_DIR: dataDir, providers }, { maxConcurrentRuns: 1 });
+    mountAiRoutes(app, { providers });
     require('../src/routes/updown-routes')(app, { DATA_DIR: dataDir, providers, updownService: {} });
-    const parallel = express.Router();
-    mountAiRoutes(/** @type {any} */ (parallel), { DATA_DIR: dataDir, providers }, { maxConcurrentRuns: 2, maxRuns: 3 });
-    app.use('/parallel', parallel);
     app.use(errorMiddleware);
     gateway = await listen(app);
     base = gateway.origin;
@@ -105,7 +86,6 @@ describe('owned AI provider and run routes', () => {
     providerRequests = [];
     providerFetch = null;
     fs.rmSync(path.join(dataDir, 'providers.json'), { force: true });
-    fs.rmSync(path.join(dataDir, 'runs'), { recursive: true, force: true });
   });
 
   it('returns the shared { success: false, error } envelope on failures', async () => {
@@ -115,33 +95,17 @@ describe('owned AI provider and run routes', () => {
     assert.equal(missingProvider.json.error, 'Provider not found');
     assert.deepEqual(providerRequests, []);
 
-    const missingRun = await api('/api/runs/0123456789abcdef0123456789abcdef');
-    assert.equal(missingRun.status, 404);
-    assert.equal(missingRun.json.success, false);
-    assert.match(missingRun.json.error, /Run not found/);
-
-    const badRequest = await api('/api/runs', { method: 'POST', body: { prompt: 'p' } });
-    assert.equal(badRequest.status, 400);
-    assert.equal(badRequest.json.success, false);
-    assert.match(badRequest.json.error, /providerId is required/);
   });
 
-  it('keeps corrupt provider and run metadata out of errors and logs', async (t) => {
+  it('keeps corrupt provider metadata out of errors and logs', async (t) => {
     const key = 'nvapi-fixture';
-    const prompt = 'private-prompt-fixture';
     const corruptProviders = `{"apiKey":${key}}`;
     const providersPath = path.join(dataDir, 'providers.json');
     fs.writeFileSync(providersPath, corruptProviders);
-    const runId = 'corrupt-run';
-    const runDir = seedRun(runId, null);
-    fs.writeFileSync(path.join(runDir, 'metadata.json'), `{"prompt":${prompt}}`);
-
     const providers = createProviderStore({ dataDir });
-    const runs = createRunRecorder({ dataDir, providers });
     const log = t.mock.method(console, 'error', () => {});
     const failures = [
       { read: () => providers.list(), endpoint: '/api/providers', file: 'providers.json', marker: key },
-      { read: () => runs.get(runId), endpoint: `/api/runs/${runId}`, file: 'metadata.json', marker: prompt },
     ];
     for (const { read, endpoint, file, marker } of failures) {
       const message = `${file}: invalid JSON (ERR_INVALID_JSON)`;
@@ -165,7 +129,19 @@ describe('owned AI provider and run routes', () => {
     const write = await api('/api/providers', { method: 'POST', body: apiProvider() });
     assert.equal(write.status, 500);
     assert.equal(fs.readFileSync(providersPath, 'utf8'), corruptProviders);
-    assert.deepEqual((await api('/api/runs')).json, { total: 0, runs: [] });
+  });
+
+  it('retired run routes do not access or delete saved playground history', async () => {
+    const runDir = path.join(dataDir, 'runs', 'saved-run');
+    fs.mkdirSync(runDir, { recursive: true });
+    const savedPrompt = path.join(runDir, 'prompt.txt');
+    fs.writeFileSync(savedPrompt, 'saved prompt');
+    assert.equal((await api('/api/runs')).status, 404);
+    assert.equal((await api('/api/runs/saved-run/prompt')).status, 404);
+    assert.equal((await api('/api/runs', { method: 'POST', body: { prompt: 'new' } })).status, 404);
+    assert.equal((await api('/api/runs?filter=all', { method: 'DELETE' })).status, 404);
+    assert.equal(fs.readFileSync(savedPrompt, 'utf8'), 'saved prompt');
+    assert.deepEqual(providerRequests, []);
   });
 
   it('starts empty without writing a providers file', async () => {
@@ -256,14 +232,13 @@ describe('owned AI provider and run routes', () => {
     assert.equal(fs.existsSync(path.join(dataDir, 'providers.json')), false);
   });
 
-  it('lists legacy CLI records for deletion but never contacts or runs them', async () => {
+  it('lists legacy CLI records for deletion but never contacts them', async () => {
     writeProvidersFile({ activeProvider: 'claude-code', providers: { 'claude-code': { id: 'claude-code', type: 'cli', command: 'claude', enabled: true } } });
     assert.equal((await api('/api/providers')).json.providers[0].id, 'claude-code');
     for (const suffix of ['test', 'TeSt', 'refresh-models', 'ReFrEsH-MoDeLs/']) {
       const res = await api(`/api/providers/claude-code/${suffix}`, { method: 'POST' });
       assert.equal(res.status, 400, suffix);
     }
-    assert.equal((await api('/api/runs', { method: 'POST', body: { providerId: 'claude-code', prompt: 'hi' } })).status, 400);
     assert.equal((await api('/api/providers/claude-code', { method: 'PUT', body: { enabled: false } })).status, 400);
     assert.equal((await api('/api/providers/claude-code', { method: 'DELETE' })).status, 204);
   });
@@ -280,6 +255,9 @@ describe('owned AI provider and run routes', () => {
       enabled: false,
     };
     writeProvidersFile({ activeProvider: legacy.id, providers: { legacy } });
+    const listed = await api('/api/providers');
+    assert.equal(listed.json.providers[0].envVars.LEGACY_TOKEN, REDACTED);
+    assert.ok(!listed.text.includes('fixture-token'));
 
     const endpoint = `${provider.origin}/v1`;
     const converted = await api('/api/providers/legacy', { method: 'PUT', body: { type: 'api', endpoint } });
@@ -344,230 +322,18 @@ describe('owned AI provider and run routes', () => {
     assert.equal((await api('/api/providers/missing/test', { method: 'POST' })).status, 404);
   });
 
-  it('streams a run to disk and serves the run lifecycle contract', async () => {
-    // SSE events split mid-line across writes, with reasoning and keep-alive noise.
-    providerBehavior['/v1/chat/completions'] = (req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write('data: {"choices":[{"delta":{"reasoning":"think "}}]}\n\n: keep-alive\n\ndata: {"choices":[{"del');
-      setTimeout(() => {
-        res.write('ta":{"content":"Hello"}}]}\n\ndata: not-json\n\ndata: {"choices":[{"delta":{"content":", world"}}]}\n\n');
-        res.end('data: [DONE]\n\n');
-      }, 20);
-    };
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-
-    const started = await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'Say hello' } });
-    assert.equal(started.status, 202);
-    assert.equal(started.json.status, 'started');
-    const { runId } = started.json;
-    assert.match(runId, /^[0-9a-f-]{36}$/);
-
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.endTime, 'run completion');
-    const meta = (await api(`/api/runs/${runId}`)).json;
-    assert.equal(meta.success, true);
-    assert.equal(meta.isActive, false);
-    assert.equal(meta.providerName, 'Fixture');
-    assert.equal(meta.model, 'm1');
-    assert.equal(meta.hadReasoning, true);
-    assert.equal((await api(`/api/runs/${runId}/output`)).text, 'Hello, world');
-    assert.equal((await api(`/api/runs/${runId}/prompt`)).text, 'Say hello');
-    assert.deepEqual(providerRequests[0].body, { model: 'm1', messages: [{ role: 'user', content: 'Say hello' }], stream: true });
-
-    const listed = (await api('/api/runs?limit=20')).json;
-    assert.equal(listed.total, 1);
-    assert.equal(listed.runs[0].id, runId);
-
-    for (const route of [`/api/runs/..%2Fproviders.json`, '/api/runs/bad.id/output', '/api/runs/x%00/prompt']) {
-      assert.equal((await api(route)).status, 400, route);
-    }
-    assert.equal((await api('/api/runs/unknown-run')).status, 404);
-    assert.equal((await api('/api/runs/unknown-run/output')).status, 404);
-    assert.equal((await api('/api/runs/unknown-run/stop', { method: 'POST' })).status, 404);
-
-    assert.equal((await api(`/api/runs/${runId}`, { method: 'DELETE' })).status, 204);
-    assert.equal((await api(`/api/runs/${runId}`)).status, 404);
-  });
-
-  it('uses reasoning as output for reasoning-only models and reads non-streamed bodies', async () => {
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' })
-      .end(JSON.stringify({ choices: [{ message: { content: '', reasoning_content: 'only thoughts' } }] }));
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p', model: 'm2' } })).json;
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.endTime, 'run completion');
-    const meta = (await api(`/api/runs/${runId}`)).json;
-    assert.equal(meta.usedReasoningAsFallback, true);
-    assert.equal(meta.model, 'm2');
-    assert.equal((await api(`/api/runs/${runId}/output`)).text, 'only thoughts');
-  });
-
-  it('records provider errors and invalid redirects as failed runs, and bulk-deletes them', async () => {
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(429).end('{"error":"rate limited"}');
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    const first = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json.runId;
-    await waitFor(async () => (await api(`/api/runs/${first}`)).json.endTime, 'failed run');
-    const failed = (await api(`/api/runs/${first}`)).json;
-    assert.equal(failed.success, false);
-    assert.match(failed.error, /API error: HTTP 429 — \{"error":"rate limited"\}/);
-
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(307, { Location: 'file:///fixture' }).end();
-    const second = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json.runId;
-    await waitFor(async () => (await api(`/api/runs/${second}`)).json.endTime, 'redirected run');
-    assert.match((await api(`/api/runs/${second}`)).json.error, /redirect must use http or https/);
-
-    assert.equal((await api('/api/runs', { method: 'DELETE' })).status, 400);
-    assert.deepEqual((await api('/api/runs?filter=failed', { method: 'DELETE' })).json, { deletedCount: 2 });
-    assert.equal((await api('/api/runs')).json.total, 0);
-  });
-
-  it('redacts upstream credentials before truncating, recording, logging and serving failed runs', async (t) => {
-    const apiKey = 'fixture-provider-key-' + 'x'.repeat(80);
-    const prefix = 'x'.repeat(240);
-    providerBehavior['/v1/chat/completions'] = (req, res) => {
-      res.writeHead(401).end(JSON.stringify({
-        error: `Authorization: Bearer opaque-gateway-token ${prefix} ${req.headers.authorization.slice(7)}`,
-      }));
-    };
-    const warn = t.mock.method(console, 'warn', () => {});
-    await api('/api/providers', { method: 'POST', body: apiProvider({ apiKey }) });
-
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json;
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.endTime, 'redacted failed run');
-    const expected = `API error: HTTP 401 — {"error":"Authorization: Bearer [REDACTED] ${prefix} [REDACTED]"}`;
-    const stored = JSON.parse(fs.readFileSync(path.join(dataDir, 'runs', runId, 'metadata.json'), 'utf8'));
-    assert.equal(stored.error, expected);
-    assert.equal((await api(`/api/runs/${runId}`)).json.error, expected);
-    assert.equal((await api('/api/runs')).json.runs.find((run) => run.id === runId).error, expected);
-    const log = warn.mock.calls.map(({ arguments: [message] }) => message).find((message) => message.includes('AI run failed'));
-    assert.ok(log, 'a failed run was logged');
-    assert.ok(log.includes(expected));
-    assert.ok(log.includes(JSON.stringify({ error: expected }).slice(1, -1)));
-    assert.ok(!log.includes(apiKey) && !log.includes('opaque-gateway-token'));
-  });
-
-  it('redacts caught provider errors in runs, connectivity tests and model refreshes', async () => {
+  it('redacts caught provider errors in connectivity tests and model refreshes', async () => {
     const apiKey = 'fixture-provider-key';
     providerFetch = async () => { throw new Error(`Rejected ${apiKey} and Bearer opaque-gateway-token`); };
     await api('/api/providers', { method: 'POST', body: apiProvider({ apiKey }) });
     const expected = 'Rejected [REDACTED] and Bearer [REDACTED]';
 
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json;
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.endTime, 'redacted request failure');
-    assert.equal((await api(`/api/runs/${runId}`)).json.error, expected);
     assert.equal((await api('/api/providers/fixture/test', { method: 'POST' })).json.error, expected);
     assert.equal((await api('/api/providers/fixture/refresh-models', { method: 'POST' })).json.error, `Model refresh failed: ${expected}`);
   });
 
-  it('prunes the oldest inactive run when a new run starts', async () => {
-    const parallelApi = (route, options = {}) => api('/parallel' + route, options);
-    providerBehavior['/v1/chat/completions'] = (req, res, body) => {
-      if (JSON.parse(body).messages[0].content === 'keep live') {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': waiting\n\n');
-      } else {
-        res.end('{"choices":[{"message":{"content":"done"}}]}');
-      }
-    };
-    await parallelApi('/api/providers', { method: 'POST', body: apiProvider() });
-    const { runId: live } = (await parallelApi('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'keep live' } })).json;
-    try {
-      // Give the live run the oldest start time to exercise the active guard.
-      const metadataPath = path.join(dataDir, 'runs', live, 'metadata.json');
-      const meta = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-      fs.writeFileSync(metadataPath, JSON.stringify({ ...meta, startTime: '2026-01-01T00:00:00Z' }));
-      const oldest = seedRun('older-finished', { startTime: '2026-01-02T00:00:00Z', success: true });
-      const retained = seedRun('newer-finished', { startTime: '2026-01-03T00:00:00Z', success: true });
-
-      const started = await parallelApi('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'new run' } });
-      assert.equal(started.status, 202);
-      assert.equal(fs.existsSync(oldest), false);
-      assert.equal(fs.existsSync(retained), true);
-      assert.equal((await parallelApi(`/api/runs/${live}`)).json.isActive, true);
-      assert.equal((await parallelApi('/api/runs')).json.total, 3);
-      await waitFor(async () => (await parallelApi(`/api/runs/${started.json.runId}`)).json.endTime, 'new run completion');
-    } finally {
-      await parallelApi(`/api/runs/${live}/stop`, { method: 'POST' });
-    }
-  });
-
-  it('clears inactive run history while leaving live runs and the failed-only filter intact', async () => {
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': waiting\n\n');
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    const { runId: live } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'keep live' } })).json;
-    try {
-      const failed = seedRun('failed-run', { success: false });
-      const completed = seedRun('completed-run', { success: true });
-      const interrupted = seedRun('interrupted-run', { success: null });
-      const partial = seedRun('partial-run', null);
-
-      assert.equal((await api('/api/runs?filter=unknown', { method: 'DELETE' })).status, 400);
-      assert.deepEqual((await api('/api/runs?filter=failed', { method: 'DELETE' })).json, { deletedCount: 1 });
-      assert.equal(fs.existsSync(failed), false);
-      for (const dir of [completed, interrupted, partial]) assert.equal(fs.existsSync(dir), true);
-
-      assert.deepEqual((await api('/api/runs?filter=all', { method: 'DELETE' })).json, { deletedCount: 3 });
-      assert.deepEqual(fs.readdirSync(path.join(dataDir, 'runs')), [live]);
-      assert.equal((await api(`/api/runs/${live}/prompt`)).text, 'keep live');
-      assert.equal((await api(`/api/runs/${live}`)).json.isActive, true);
-      assert.deepEqual((await api('/api/runs?filter=all', { method: 'DELETE' })).json, { deletedCount: 0 });
-    } finally {
-      await api(`/api/runs/${live}/stop`, { method: 'POST' });
-    }
-    assert.deepEqual((await api('/api/runs?filter=all', { method: 'DELETE' })).json, { deletedCount: 1 });
-  });
-
-  it('validates run requests, enforces the concurrency limit and stops a live run', async () => {
-    let release;
-    providerBehavior['/v1/chat/completions'] = (req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
-      release = () => res.end();
-    };
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    await api('/api/providers', { method: 'POST', body: apiProvider({ id: 'off', name: 'Off', enabled: false }) });
-
-    assert.match((await api('/api/runs', { method: 'POST', body: { prompt: 'p' } })).json.error, /providerId is required/);
-    assert.match((await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: '  ' } })).json.error, /prompt is required/);
-    assert.equal((await api('/api/runs', { method: 'POST', body: { providerId: 'missing', prompt: 'p' } })).status, 404);
-    assert.match((await api('/api/runs', { method: 'POST', body: { providerId: 'off', prompt: 'p' } })).json.error, /disabled/);
-
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json;
-    await waitFor(() => providerRequests.length === 1, 'provider request');
-    assert.equal((await api(`/api/runs/${runId}`)).json.isActive, true);
-    assert.equal((await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'again' } })).status, 429);
-    assert.equal((await api(`/api/runs/${runId}`, { method: 'DELETE' })).status, 409);
-
-    const stopped = await api(`/api/runs/${runId}/stop`, { method: 'POST' });
-    assert.deepEqual(stopped.json, { success: true });
-    // The terminal record is written before the stop is acknowledged.
-    const meta = (await api(`/api/runs/${runId}`)).json;
-    assert.equal(meta.isActive, false);
-    assert.equal(meta.success, false);
-    assert.equal(meta.error, 'Run stopped by operator');
-    assert.equal((await api(`/api/runs/${runId}/stop`, { method: 'POST' })).status, 404);
-    release?.();
-  });
-
-  it('times a run out at the provider timeout', async t => {
-    providerBehavior['/v1/chat/completions'] = (req, res) => res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': waiting\n\n');
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    // Preserve the route's minimum timeout while advancing only the run timer.
-    const originalTimeout = setTimeout;
-    let expire;
-    t.mock.method(global, 'setTimeout', (callback, delay, ...args) => {
-      if (delay !== 1000) return originalTimeout(callback, delay, ...args);
-      expire = () => callback(...args);
-      return originalTimeout(() => {}, 60000);
-    });
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p', timeout: 1000 } })).json;
-    assert.equal(typeof expire, 'function');
-    expire();
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.endTime, 'timeout');
-    assert.equal((await api(`/api/runs/${runId}`)).json.error, 'Run timed out after 1s');
-    assert.equal((await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p', timeout: 10 } })).status, 400);
-  });
-
   // Generate responses on demand: no huge preallocated body and no real provider.
   const chunkBytes = 1024 * 1024;
-  const sse = line => line.padEnd(4094) + '\n\n';
   const oversizedResponse = (payload, { status = 200, type = 'text/event-stream', tail = '' } = {}) => {
     const chunk = Buffer.alloc(chunkBytes, payload);
     const state = { emitted: 0, cancelled: 0, response: null };
@@ -586,38 +352,6 @@ describe('owned AI provider and run routes', () => {
     return state;
   };
 
-  for (const [label, payload, options] of [
-    ['unterminated SSE', 'x', {}],
-    ['ignored SSE comments', sse(': keepalive'), {}],
-    ['malformed SSE data', sse('data: noise'), {}],
-    ['ignored SSE data', sse('data: {}'), {}],
-    ['non-SSE JSON', ' ', { type: 'application/json', tail: '{"choices":[{"message":{"content":"small output"}}]}' }],
-    ['HTTP error bodies', 'x', { status: 503, type: 'text/plain' }],
-  ]) {
-    it(`fails oversized ${label}, cancels the peer and releases run admission`, async () => {
-      await api('/api/providers', { method: 'POST', body: apiProvider() });
-      const source = oversizedResponse(payload, options);
-      providerFetch = async () => source.response;
-      const started = await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } });
-      assert.equal(started.status, 202);
-      const { runId } = started.json;
-      await waitFor(async () => (await api(`/api/runs/${runId}`)).json.isActive === false, label);
-      const failed = (await api(`/api/runs/${runId}`)).json;
-      assert.equal(failed.success, false);
-      assert.equal(failed.exitCode, 1);
-      assert.ok(failed.endTime);
-      assert.match(failed.error, /response exceeded 20971520 bytes/);
-      assert.equal(source.cancelled, 1);
-      assert.equal(source.emitted, MAX_RESPONSE_BYTES + chunkBytes);
-
-      providerFetch = async () => Response.json({ choices: [{ message: { content: 'retry works' } }] });
-      const retry = await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'retry' } });
-      assert.equal(retry.status, 202, 'failed run released its slot');
-      await waitFor(async () => (await api(`/api/runs/${retry.json.runId}`)).json.isActive === false, 'retry completion');
-      assert.equal((await api(`/api/runs/${retry.json.runId}`)).json.success, true);
-    });
-  }
-
   it('fails oversized model probes and refreshes without replacing stored models', async () => {
     await api('/api/providers', { method: 'POST', body: apiProvider() });
     for (const suffix of ['test', 'refresh-models']) {
@@ -632,16 +366,4 @@ describe('owned AI provider and run routes', () => {
       assert.deepEqual(readProvidersFile().providers.fixture.models, ['m1']);
     }
   });
-
-
-  it('retains the semantic output limit below the raw byte budget', async () => {
-    await api('/api/providers', { method: 'POST', body: apiProvider() });
-    providerFetch = async () => Response.json({ choices: [{ message: { content: 'x'.repeat(2_000_001) } }] });
-    const { runId } = (await api('/api/runs', { method: 'POST', body: { providerId: 'fixture', prompt: 'p' } })).json;
-    await waitFor(async () => (await api(`/api/runs/${runId}`)).json.isActive === false, 'semantic output limit');
-    const failed = (await api(`/api/runs/${runId}`)).json;
-    assert.equal(failed.success, false);
-    assert.match(failed.error, /Output exceeded 2000000 characters/);
-  });
-
 });

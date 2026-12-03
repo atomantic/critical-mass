@@ -17,9 +17,8 @@ const unavailable = Response.json({}, { status: 503 })
 
 it('AI Providers reports a failed providers read with Retry instead of "No providers configured"', async () => {
   let down = true
-  mockApi(['GET /api/providers', 'GET /api/runs?limit=20'], async url => {
+  mockApi(['GET /api/providers'], async url => {
     if (url === '/api/providers') return down ? unavailable : ok({ providers: [{ id: 'p1', name: 'Example API', type: 'api', enabled: true, endpoint: 'https://api.example.com' }], activeProvider: 'p1' })
-    if (url === '/api/runs?limit=20') return ok({ runs: [] })
     return ok({})
   })
   render(<AIProviders />)
@@ -35,10 +34,8 @@ it('AI Providers reports a failed sample read instead of "no samples available"'
   mockApi([
     'GET /api/providers',
     'GET /api/providers/samples',
-    'GET /api/runs?limit=20',
   ], async url => {
     if (url === '/api/providers') return ok({ providers: [], activeProvider: null })
-    if (url === '/api/runs?limit=20') return ok({ runs: [] })
     if (url === '/api/providers/samples') throw new Error('offline')
     return ok({})
   })
@@ -105,10 +102,8 @@ it('AI Providers keeps the newest sample read when an older one resolves last', 
   mockApi([
     'GET /api/providers',
     'GET /api/providers/samples',
-    'GET /api/runs?limit=20',
   ], url => {
     if (url === '/api/providers') return Promise.resolve(ok({ providers: [], activeProvider: null }))
-    if (url === '/api/runs?limit=20') return Promise.resolve(ok({ runs: [] }))
     return new Promise(resolve => samples.push(resolve))
   })
   render(<AIProviders />)
