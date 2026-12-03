@@ -1,3 +1,4 @@
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PageHeader from './ui/PageHeader'
@@ -17,6 +18,7 @@ import { apiGet } from '../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
 // The gateway lists each (exchange, pair) fund separately.
+const EMPTY_EXCHANGES = []
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
 const STATUS_REFRESH_INTERVAL_MS = 1000
 
@@ -54,12 +56,7 @@ function ObserveFundStatus({ fund, report, forget }) {
 }
 
 function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
-  const [localExchanges, setLocalExchanges] = useState([])
-  const exchanges = funds ?? localExchanges
   const [snapshotMap, setSnapshotMap] = useState({})
-  const [exchangesError, setExchangesError] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const abortControllerRef = useRef(null)
   const lastStatusRefresh = useRef(-Infinity)
   const report = useCallback((key, snapshot) => {
     if (lastStatusRefresh.current === -Infinity) lastStatusRefresh.current = Date.now()
@@ -73,24 +70,13 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     })
   }, [])
 
-  const loadFunds = useCallback(async () => {
-    abortControllerRef.current?.abort()
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-    try {
-      const result = await apiGet('/api/exchanges', { signal: controller.signal })
-      if (controller.signal.aborted) return
-      if (!result.ok) throw new Error(`Exchange list request failed (HTTP ${result.status})`)
-      const list = result.data.exchanges || []
-      setExchangesError(null)
-      setLocalExchanges(list)
-      return list
-    } catch (error) {
-      if (!controller.signal.aborted) setExchangesError(error.message || 'Failed to load exchanges')
-    } finally {
-      if (!controller.signal.aborted) setLoading(false)
-    }
-  }, [])
+  const { data: localExchanges, error: exchangesError, loading, reload: loadFunds } = useOwnedResource(async options => {
+    const result = await apiGet('/api/exchanges', options)
+    return result.ok
+      ? { ok: true, data: result.data.exchanges || [] }
+      : { ok: false, error: `Exchange list request failed (HTTP ${result.status})` }
+  }, { key: '/api/exchanges', enabled: !funds })
+  const exchanges = funds ?? localExchanges ?? EMPTY_EXCHANGES
 
   const retryFund = (key) => snapshotMap[key]?.reload()
   const reloadStatuses = (list, options) => {
@@ -101,14 +87,6 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     const refreshed = await (refreshFunds ?? loadFunds)()
     if (refreshed) reloadStatuses(refreshed, { replace: true })
   }
-
-  const loadStandaloneOnMount = useEffectEvent(() => {
-    if (!funds) loadFunds()
-  })
-  useEffect(() => {
-    loadStandaloneOnMount()
-    return () => abortControllerRef.current?.abort()
-  }, [])
 
   const reconcileStatuses = useEffectEvent(() => {
     if ((!funds || fundsLoaded) && exchanges.length) reloadStatuses(exchanges)

@@ -7,7 +7,6 @@ import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import AIProviders from '../src/components/ai/Providers'
 import KeysConfig from '../src/components/KeysConfig'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-vi.mock('../src/hooks/useSentinelSocket', () => ({ default: () => ({ connected: true }) }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 const trade = { id: 7, date: '2026-09-09', direction: 'up', cost: 500, returnAmount: 600 }

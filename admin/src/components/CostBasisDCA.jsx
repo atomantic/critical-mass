@@ -1,60 +1,25 @@
 import RetryBanner from './ui/RetryBanner'
 import Card from './ui/Card'
 import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
-import { useState, useEffect, useRef } from 'react'
 import { getBaseCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
-import { apiGet } from '../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
-import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
+import { useOwnedResource } from '../hooks/useOwnedResource'
 
 function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', pair }) {
   const baseCurrency = getBaseCurrency(summary?.config?.productId)
   const pairQuery = buildPairQuery(pair)
-  // null = unknown (never 0, which would render $0 value and -100% P&L)
-  const [currentPrice, setCurrentPrice] = useState(null)
-  const [priceError, setPriceError] = useState(null)
-  const [retryKey, setRetryKey] = useState(0)
-
-  const priceController = useRef(null)
-  const fetchPrice = async () => {
-    priceController.current?.abort()
-    const ctrl = new AbortController()
-    priceController.current = ctrl
-    try {
-      const res = await apiGet(`/api/${exchange}/status${pairQuery}`, { signal: ctrl.signal })
-      if (ctrl.signal.aborted) return
-      if (!res.ok) throw new Error(res.error)
-      const data = res.data
-      const price = Number(data.currentPrice)
-      setCurrentPrice(price > 0 ? price : null)
-      setPriceError(data.apiError || (price > 0 ? null : 'Price unavailable.'))
-    } catch (err) {
-      if (err?.name === 'AbortError' || ctrl.signal.aborted) return
-      console.error('Failed to fetch price:', err)
-      setCurrentPrice(null)
-      setPriceError(err.message || 'Could not load price.')
-    }
-  }
-  // Drop the previous fund's price immediately on switch (declared before the
-  // poll so it runs before the first fetch).
-  useEffect(() => {
-    setCurrentPrice(null)
-    setPriceError(null)
-  }, [exchange, pairQuery, retryKey])
-  // One read per fund, then re-read on the exchange's trade activity instead of
-  // every 10 s. DCA funds have no live price feed (#1880).
-  useEffect(() => {
-    fetchPrice()
-    return () => priceController.current?.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exchange, pairQuery, retryKey])
-  useRealtimeRefresh({
+  const url = `/api/${exchange}/status${pairQuery}`
+  const { data, error, reload: fetchPrice } = useOwnedResource(url, {
     events: ['trade:event'],
-    filter: (event) => event?.exchange === exchange,
+    filter: event => event?.exchange === exchange,
     minIntervalMs: 5000,
-    onRefresh: fetchPrice,
+    errorMessage: 'Could not load price.',
   })
+  // null = unknown (never 0, which would render $0 value and -100% P&L).
+  const reportedPrice = Number(data?.currentPrice)
+  const currentPrice = !error && reportedPrice > 0 ? reportedPrice : null
+  const priceError = error || data?.apiError || (data && !(reportedPrice > 0) ? 'Price unavailable.' : null)
 
   if (!summary?.costBasis) {
     return (
@@ -105,7 +70,7 @@ function CostBasisDCA({ summary, quoteCurrency = 'USDC', exchange = 'coinbase', 
   return (
     <div className="space-y-6">
       {priceError && (
-        <RetryBanner variant="inline" className="justify-between" message={priceError} onRetry={() => setRetryKey(k => k + 1)} size="xs" />
+        <RetryBanner variant="inline" className="justify-between" message={priceError} onRetry={fetchPrice} size="xs" />
       )}
       {/* Current Price Banner */}
       <div className="bg-gray-800 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">

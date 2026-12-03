@@ -1,3 +1,4 @@
+import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
 import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
@@ -42,9 +43,9 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const [blockMessage, setBlockMessage] = useState('')
 
   // Synchronous gate (refs, so rapid clicks before React commits are still
-  // blocked). `gen` bumps on every open/close/edit/preview request: a response
-  // or save completion from an older generation never touches the preview.
-  const gen = useRef(0)
+  // blocked). Opening, closing and editing invalidate the old preview,
+  // including when a save from an earlier edit is still running.
+  const [previewRequest] = useState(createRequestOwner)
   const saveChain = useRef(Promise.resolve())
   const queuedWrites = useRef(0)
   const failed = useRef(false) // false or the save error kind; all failures block Place
@@ -79,20 +80,20 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const canPlaceNow = () => {
     const form = getDraftState()
     return !placing.current && !failed.current && !form.dirty && queuedWrites.current === 0 &&
-      previewGen.current === gen.current && requestedSettings.current === JSON.stringify(form.draft)
+      previewRequest.owns(previewGen.current) && requestedSettings.current === JSON.stringify(form.draft)
   }
 
   const fetchLadderPreview = useCallback(async (myGen) => {
     const form = getDraftState()
-    if (failed.current || form.dirty) return
+    if (!previewRequest.owns(myGen) || failed.current || form.dirty) return
     const settingsAtRequest = JSON.stringify(form.draft)
     requestedSettings.current = settingsAtRequest
     setPanelState('loading')
     try {
-      const result = await apiGet(`/api/${exchange}/regime/preview-ladder${pairQuery}`)
+      const result = await apiGet(`/api/${exchange}/regime/preview-ladder${pairQuery}`, { signal: previewRequest.getSignal() })
       if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
-      if (myGen !== gen.current || settingsAtRequest !== JSON.stringify(getDraftState().draft)) return
+      if (!previewRequest.owns(myGen) || settingsAtRequest !== JSON.stringify(getDraftState().draft)) return
       if (result.ok && data.success) {
         previewGen.current = (data.preview?.levels?.length ?? 0) > 0 ? myGen : -1
         setLadderPreview(data.preview)
@@ -103,19 +104,21 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
         addToast?.({ type: 'error', title: 'Preview Failed', message: result.error || describeActionFailure(result.status, data) })
       }
     } catch (err) {
-      if (myGen !== gen.current) return
+      if (!previewRequest.owns(myGen)) return
       setLadderPreview(null)
       setPanelState('previewFailed')
       addToast?.({ type: 'error', title: 'Preview Failed', message: err.message })
     }
-  }, [addToast, exchange, getDraftState, pairQuery])
+  }, [addToast, exchange, getDraftState, pairQuery, previewRequest])
+
+  useEffect(() => () => previewRequest.invalidate(), [exchange, pairQuery, previewRequest])
 
   // Invalidate the shown preview's authority to place, then reload it.
   const refreshPreview = useCallback(() => {
-    const myGen = ++gen.current
+    const myGen = previewRequest.claim()
     setLadderPreview(null)
     return fetchLadderPreview(myGen)
-  }, [fetchLadderPreview])
+  }, [fetchLadderPreview, previewRequest])
 
   useEffect(() => {
     if (showLadderPanel && !dirty && !saving && queuedWrites.current === 0 &&
@@ -158,7 +161,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
 
   const saveLadderEdits = (edits = getDraftState().draft) => {
     if (placing.current || (failed.current && failed.current !== 'rejected')) return
-    const myGen = ++gen.current
+    const myGen = previewRequest.claim()
     setLadderPreview(null)
     if (failed.current === 'rejected') {
       edits = { ...getDraftState().draft, ...edits }
@@ -171,7 +174,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       try {
         if (failed.current) return
         const ok = await submit({ patch: edits, context: edits })
-        if (ok && myGen === gen.current && !failed.current && !getDraftState().dirty) await fetchLadderPreview(myGen)
+        if (ok && previewRequest.owns(myGen) && !failed.current && !getDraftState().dirty) await fetchLadderPreview(myGen)
       } finally {
         queuedWrites.current--
       }
@@ -180,7 +183,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
 
   const editNumber = (key, raw) => {
     if (placing.current) return
-    gen.current++
+    previewRequest.invalidate()
     setLadderPreview(null)
     if (!failed.current) setPanelState('editing')
     setLadderNumberDraft(previous => ({ ...previous, [key]: raw }))
@@ -241,7 +244,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       if (result.ok && data.success) {
         addToast?.({ type: 'success', title: 'Ladder Placed', message: data.message })
         fetchStatus?.()
-        gen.current++
+        previewRequest.invalidate()
         previewGen.current = -1
         setShowLadderPanel(false)
         setLadderPreview(null)
@@ -261,7 +264,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
     if (placing.current) return
     const opening = !showLadderPanel
     setShowLadderPanel(opening)
-    const myGen = ++gen.current // closing also supersedes in-flight previews
+    const myGen = previewRequest.claim() // closing also supersedes in-flight previews
     previewGen.current = -1
     setLadderPreview(null)
     if (opening) {
@@ -273,7 +276,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       }
       setPanelState('loading')
       // A save still in flight from before the panel was closed must settle first.
-      saveChain.current.then(() => myGen === gen.current && fetchLadderPreview(myGen))
+      saveChain.current.then(() => previewRequest.owns(myGen) && fetchLadderPreview(myGen))
     }
   }
 

@@ -1,3 +1,4 @@
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
@@ -8,7 +9,6 @@ import { getBaseCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import ManualTrades from './ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
-import { apiGet } from '../utils/apiClient'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useFundStatus } from '../hooks/useFundStatus'
@@ -31,7 +31,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
   const [searchQuery, setSearchQuery] = useState({ selection: null, value: '' })
   const [sortField, setSortField] = useState('timestamp')
   const [sortDir, setSortDir] = useState('desc')
-  const [productId, setProductId] = useState(null)
   const [page, setPage] = useState(0)
   const reader = useMemo(createTransactionsReader, [])
   const revision = useRef(null)
@@ -52,11 +51,11 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
     return () => clearTimeout(timer)
   }, [cycleSearch, settledCycleSearch, selection])
 
-  // Config is stable between edits. Leaving/re-entering Config remounts this
-  // route, and a fund change explicitly invalidates it; polling never fetches it.
+  // Config is stable between edits. A fund change explicitly invalidates it;
+  // polling never fetches it.
+  const { data: config } = useOwnedResource(`/api/${exchange}/config${pairQuery}`)
+  const productId = config?.config?.productId || config?.productId
   useEffect(() => {
-    const controller = new AbortController()
-    setProductId(null)
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
     setOpenOrders([])
     setOrdersError(null)
@@ -65,14 +64,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
     setCycleSearch('')
     setCycleFilter('all')
     revision.current = null
-    apiGet(`/api/${exchange}/config${pairQuery}`, { signal: controller.signal })
-      .then(result => {
-        if (!controller.signal.aborted && activeFund.current === fund && result.ok) {
-          setProductId(result.data.config?.productId || result.data.productId || null)
-        }
-      }).catch(() => {})
-    return () => controller.abort()
-  }, [exchange, pairQuery, fund])
+  }, [fund])
 
   const fetchData = useCallback(async () => {
     const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })

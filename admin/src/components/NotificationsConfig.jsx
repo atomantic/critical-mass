@@ -7,9 +7,10 @@ import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
-import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
+import { useOwnedResource } from '../hooks/useOwnedResource'
+import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { useNotify } from './useToast'
 
 const EVENT_GROUPS = {
@@ -47,22 +48,25 @@ function NotificationsConfig() {
   const [error, setError] = useState(null)
   const [testing, setTesting] = useState(false)
   const notify = useNotify()
-  const [stats, setStats] = useState(null)
+  const { data: stats, reload: fetchStats } = useOwnedResource('/api/notifications/stats', {
+    events: ['notifications:stats'],
+    minIntervalMs: 5000,
+  })
   const [refreshError, setRefreshError] = useState(null)
 
-  const configRequest = useRef(0)
-  const statsRequest = useRef(0)
+  const [configRequest] = useState(createRequestOwner)
 
   // A silent refresh leaves the controls on screen. A write invalidates any
   // config read started before it, and supplies its own readback on success.
-  const fetchConfig = async ({ silent = false } = {}) => {
-    const request = ++configRequest.current
-    const current = () => request === configRequest.current
+  const fetchConfig = useCallback(async ({ silent = false } = {}) => {
+    const request = configRequest.claim()
+    const current = () => configRequest.owns(request)
     if (!silent) {
       setLoading(true)
       setError(null)
     }
-    const result = await apiGet('/api/notifications/config')
+    const result = await apiGet('/api/notifications/config', { signal: configRequest.getSignal() })
+      .catch(error => ({ ok: false, status: 0, error: error.message }))
     if (!current()) return null
     if (!silent) setLoading(false)
     if (result.ok) {
@@ -74,31 +78,15 @@ function NotificationsConfig() {
     const fail = silent ? setRefreshError : setError
     fail(result.status === 0 ? result.error : `Failed to load notifications config (HTTP ${result.status})`)
     return null
-  }
-
-  const fetchStats = async () => {
-    // A failed stats fetch is ignored so it never blocks the page.
-    const request = ++statsRequest.current
-    const result = await apiGet('/api/notifications/stats')
-    if (request === statsRequest.current && result.ok) setStats(result.data)
-  }
+  }, [configRequest])
 
   useEffect(() => {
     fetchConfig()
-  }, [])
-  // Delivery and queue changes can occur long after the originating trade event.
-  useEffect(() => {
-    fetchStats()
-    return () => { statsRequest.current += 1 }
-  }, [])
-  useRealtimeRefresh({
-    events: ['notifications:stats'],
-    minIntervalMs: 5000,
-    onRefresh: fetchStats,
-  })
+    return () => configRequest.invalidate()
+  }, [fetchConfig, configRequest])
 
   const saveConfig = async ({ rawToken, ...config }) => {
-    configRequest.current += 1
+    configRequest.invalidate()
     const { depth_pause, entry_filled, ...events } = config.events || {}
     const { botToken: _maskedToken, ...telegram } = config.telegram || {}
     const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }

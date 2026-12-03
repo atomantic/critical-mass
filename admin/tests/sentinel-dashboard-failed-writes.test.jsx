@@ -5,10 +5,6 @@ import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/hooks/useSentinelSocket.js', () => ({
-  default: () => ({ connected: true, latestAlert: null }),
-}))
-
 const sentinelStatus = {
   running: true,
   config: { enabled: true, feeds: [{ name: 'Market News', url: 'https://news.example/rss', enabled: true }] },

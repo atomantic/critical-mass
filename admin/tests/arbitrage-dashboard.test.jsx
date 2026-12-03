@@ -1,3 +1,4 @@
+import { fakeRealtime } from './fixtures/fakeRealtime'
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -254,4 +255,34 @@ it('confirms clearing history and serializes the delete while it is pending', as
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('No closed alerts yet.')).toBeTruthy()
   expect(screen.getByText('Opportunity')).toBeTruthy()
+})
+
+it('discards a slow monitor snapshot when a newer realtime refresh finishes first', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const olderRead = Promise.withResolvers()
+  const newerRead = Promise.withResolvers()
+  replyToApi
+    .mockImplementationOnce(() => olderRead.promise)
+    .mockImplementationOnce(async () => ok(snapshot))
+    .mockImplementationOnce(async () => ok({ items: [] }))
+    .mockImplementationOnce(() => newerRead.promise)
+    .mockImplementationOnce(async () => ok(snapshot))
+    .mockImplementationOnce(async () => ok({ items: [] }))
+  try {
+    render(<ArbitrageDashboard />)
+    await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(3))
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', {}))
+    await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(6))
+    await act(async () => newerRead.resolve(ok({ ...status, config: { ...config, alertMinNetBps: 75 } })))
+    const field = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+    expect(field.value).toBe('75')
+    await act(async () => olderRead.resolve(ok({ ...status, config: { ...config, alertMinNetBps: 5 } })))
+    expect(field.value).toBe('75')
+  } finally {
+    clock.mockRestore()
+  }
 })

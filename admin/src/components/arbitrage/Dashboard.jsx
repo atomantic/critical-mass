@@ -8,11 +8,10 @@ import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useEffect, useCallback, useRef } from 'react'
-import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
+import { useState, useRef } from 'react'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
-import { createRequestOwner } from '../../utils/requestOwner.mjs'
-import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
 
@@ -63,21 +62,20 @@ const SETTINGS_FIELDS = [
   { key: 'closeAfterPolls', label: 'Polls to close', step: 1 },
 ]
 
-function useArbitrageSocketStatus() {
-  const [connected, setConnected] = useState(false)
-  useEffect(() => {
-    const socket = getRealtimeClient()
-    const onConnect = () => setConnected(true)
-    const onDisconnect = () => setConnected(false)
-    socket.on('connect', onConnect)
-    socket.on('disconnect', onDisconnect)
-    setConnected(socket.connected)
-    return () => {
-      socket.off('connect', onConnect)
-      socket.off('disconnect', onDisconnect)
-    }
-  }, [])
-  return connected
+async function readMonitor(options) {
+  const [status, snapshot, alerts] = await Promise.all([
+    apiGet('/api/arbitrage/status', options),
+    apiGet('/api/arbitrage/snapshot', options),
+    apiGet('/api/arbitrage/alerts?limit=200', options),
+  ])
+  return {
+    ok: status.ok && snapshot.ok && alerts.ok,
+    data: {
+      status: status.data,
+      snapshot: snapshot.data,
+      alerts: Array.isArray(alerts.data?.items) ? alerts.data.items : [],
+    },
+  }
 }
 
 function OpportunityCard({ alert, onDismiss }) {
@@ -226,12 +224,8 @@ function settingsDraft(config) {
 }
 
 export default function ArbitrageDashboard() {
-  const connected = useArbitrageSocketStatus()
+  const connected = useRealtimeConnection()
   const notify = useNotify()
-  const [status, setStatus] = useState(null)
-  const [snapshot, setSnapshot] = useState(null)
-  const [alerts, setAlerts] = useState(null)
-  const [loadError, setLoadError] = useState(null)
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearingHistory, setClearingHistory] = useState(false)
@@ -239,40 +233,17 @@ export default function ArbitrageDashboard() {
   const [configWriting, setConfigWriting] = useState(false)
   const configWriteActive = useRef(false)
   const confirmedConfig = useRef(null)
-  const [refreshOwner] = useState(createRequestOwner)
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
 
-  const refresh = useCallback(async () => {
-    const token = refreshOwner.claim()
-    const options = { signal: refreshOwner.getSignal() }
-    const results = await Promise.all([
-      apiGet('/api/arbitrage/status', options),
-      apiGet('/api/arbitrage/snapshot', options),
-      apiGet('/api/arbitrage/alerts?limit=200', options),
-    ]).catch(error => {
-      if (error.name === 'AbortError') return null
-      throw error
-    })
-    if (!results || !refreshOwner.owns(token)) return null
-    const [s, snap, list] = results
-    if (!s.ok || !snap.ok || !list.ok) {
-      setLoadError('Could not load the arbitrage monitor.')
-      return null
-    }
-    confirmedConfig.current = s.data?.config
-    setLoadError(null)
-    setStatus(s.data)
-    setSnapshot(snap.data)
-    setAlerts(Array.isArray(list.data?.items) ? list.data.items : [])
-    return s.data?.config
-  }, [refreshOwner])
-
-  useEffect(() => {
-    refresh()
-    return () => refreshOwner.invalidate()
-  }, [refresh, refreshOwner])
-  useRealtimeRefresh({ events: EVENTS, rooms: [ROOM], minIntervalMs: 2000, onRefresh: refresh })
+  const { data, error: loadError, reload: refresh, setData } = useOwnedResource(readMonitor, {
+    events: EVENTS,
+    rooms: [ROOM],
+    minIntervalMs: 2000,
+    errorMessage: 'Could not load the arbitrage monitor.',
+    onData: monitor => { confirmedConfig.current = monitor.status?.config },
+  })
+  const { status, snapshot, alerts } = data ?? {}
 
   const config = status?.config
   const saveConfig = async updates => {
@@ -283,7 +254,6 @@ export default function ArbitrageDashboard() {
       const result = await apiPut('/api/arbitrage/config', updates)
       const persisted = result.data?.persistence?.configSaved === true && result.data.config
       if (!result.ok && !persisted) throw new Error(describeMutationFailure(result, 'Could not save settings'))
-      refreshOwner.invalidate()
       if (result.data?.persistence?.alertStateSaved === false) {
         setConfigWarning(result.error || 'Configuration saved, but alert state could not be written.')
       }
@@ -295,7 +265,7 @@ export default function ArbitrageDashboard() {
         }
       }
       confirmedConfig.current = confirmed
-      setStatus(prev => ({ ...prev, config: confirmed }))
+      setData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
       await refresh()
       return confirmedConfig.current ?? confirmed
     } finally {

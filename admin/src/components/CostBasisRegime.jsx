@@ -1,3 +1,4 @@
+import { createRequestOwner } from '../utils/requestOwner.mjs'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
@@ -72,12 +73,12 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
     // A change that lands mid-read must not be lost: read again once this one ends.
     if (session.inFlight) { session.rerun = true; return }
     session.inFlight = true
-    const controller = new AbortController()
-    session.controller = controller
+    const token = session.owner.claim()
+    const signal = session.owner.getSignal()
 
     const read = async (endpoint, name, revision) => {
       const conditionalQuery = revision ? `${pairQuery ? '&' : '?'}revision=${encodeURIComponent(revision)}` : ''
-      const result = await apiGet(`/api/${exchange}/${endpoint}${pairQuery}${conditionalQuery}`, { signal: controller.signal })
+      const result = await apiGet(`/api/${exchange}/${endpoint}${pairQuery}${conditionalQuery}`, { signal })
       if (!result.ok) throw new Error(result.status ? `${name} fetch failed: HTTP ${result.status}` : result.error)
       return result
     }
@@ -89,7 +90,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
         read('regime/fills/cycles', 'Fill cycles', session.aggregates?.revision),
         session.config ? Promise.resolve({ data: session.config }) : read('config', 'Config'),
       ])
-      if (!session.active) return
+      if (!session.owner.owns(token)) return
       const failure = results.find(result => result.status === 'rejected')
       if (failure) throw failure.reason
       const [fillsData, configData] = results.map(result => result.value.data)
@@ -109,7 +110,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
       setError(null)
       setStale(false)
     } catch (err) {
-      if (!session.active) return
+      if (!session.owner.owns(token)) return
       if (!session.hasSnapshot) {
         setError(err.message || 'Failed to load regime cost basis')
       } else {
@@ -126,7 +127,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
   }, [exchange, pairQuery])
 
   useEffect(() => {
-    const session = { active: true, inFlight: false, hasSnapshot: false, config: null, aggregates: null, controller: null }
+    const session = { active: true, inFlight: false, hasSnapshot: false, config: null, aggregates: null, owner: createRequestOwner() }
     readState.current = session
     setFillAggregates(null)
     setProductId(null)
@@ -135,7 +136,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
     setLoading(true)
     return () => {
       session.active = false
-      session.controller?.abort()
+      session.owner.invalidate()
     }
   }, [fetchData])
   // Declared after the reset effect so each restart reseeds the session first.

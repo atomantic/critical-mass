@@ -1,3 +1,4 @@
+import { createRequestOwner } from '../utils/requestOwner.mjs'
 import Card from './ui/Card'
 import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice, formatDateTime } from '../utils/format.mjs'
@@ -123,7 +124,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   const [recovering, setRecovering] = useState({})
   const [resumingImport, setResumingImport] = useState(null)
   const resumeImportRef = useRef(null)
-  const tradesGeneration = useRef(0)
+  const [tradesRequest] = useState(createRequestOwner)
 
   const pairQuery = buildPairQuery(pair)
   // Orders are labelled with this fund's own asset and quote currency, not a fixed BTC/USD.
@@ -132,17 +133,17 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
 
   // Each fetch takes a generation; a newer fetch, a fund switch or unmount
   // supersedes it so a stale scan never commits its result (issue #966).
-  const scanGeneration = useRef(0)
+  const [scanRequest] = useState(createRequestOwner)
   useEffect(() => () => {
-    scanGeneration.current += 1
+    scanRequest.invalidate()
     setLoading(false)
     setScanProgress(null)
-  }, [exchange, pairQuery])
+  }, [exchange, pairQuery, scanRequest])
 
   const fetchUnaccounted = useCallback(async () => {
     if (!startDate) return
-    const generation = ++scanGeneration.current
-    const isCancelled = () => scanGeneration.current !== generation
+    const generation = scanRequest.claim()
+    const isCancelled = () => !scanRequest.owns(generation)
     setLoading(true)
     setScanProgress(null)
     setError(null)
@@ -163,15 +164,16 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     }
     setScanProgress(null)
     setLoading(false)
-  }, [exchange, pairQuery, startDate])
+  }, [exchange, pairQuery, startDate, scanRequest])
 
   const fetchManualTrades = useCallback(async () => {
     if (resumeImportRef.current) return null
-    const generation = ++tradesGeneration.current
-    const current = () => generation === tradesGeneration.current
+    const generation = tradesRequest.claim()
+    const current = () => tradesRequest.owns(generation)
     setTradesLoading(true)
     try {
-      const result = await apiGet(`/api/${exchange}/regime/manual-trades${pairQuery}`)
+      const result = await apiGet(`/api/${exchange}/regime/manual-trades${pairQuery}`, { signal: tradesRequest.getSignal() })
+        .catch(error => ({ ok: false, error: error.message }))
       if (!current()) return null
       if (result.ok && Array.isArray(result.data.trades)) {
         setManualTrades(result.data.trades)
@@ -184,7 +186,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
       if (current()) setTradesLoading(false)
     }
     return null
-  }, [exchange, pairQuery])
+  }, [exchange, pairQuery, tradesRequest])
 
   // Load tracked trades with the page, not on first expand, so an outstanding
   // recovery is visible (and expanded) after a cold reload (issue #1034).
@@ -193,8 +195,8 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     fetchManualTrades().then((trades) => {
       if (active && (!trades || trades.some(needsAttention))) setExpanded(true)
     })
-    return () => { active = false; tradesGeneration.current += 1 }
-  }, [fetchManualTrades])
+    return () => { active = false; tradesRequest.invalidate() }
+  }, [fetchManualTrades, tradesRequest])
 
   const handleExpand = () => {
     const next = !expanded
@@ -325,7 +327,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   const handleResumeImport = async (tradeId) => {
     if (resumeImportRef.current) return
     resumeImportRef.current = tradeId
-    tradesGeneration.current += 1 // An older read must not resurrect a completed intent.
+    tradesRequest.invalidate() // An older read must not resurrect a completed intent.
     setTradesLoading(false)
     setResumingImport(tradeId)
     setRowNotice(tradeId, null)

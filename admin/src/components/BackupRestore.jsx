@@ -1,3 +1,5 @@
+import { createRequestOwner } from '../utils/requestOwner.mjs'
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
@@ -5,7 +7,7 @@ import PageHeader from './ui/PageHeader'
 import { FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
@@ -85,9 +87,6 @@ function BackupRestore() {
   // configuration manifest, which funds it would restore, and whether that
   // replays cleanly onto THIS machine's base config. Read-only — fetched when
   // the operator selects an archive, before any restore is submitted.
-  const [compatibility, setCompatibility] = useState(null)
-  const [compatibilityLoading, setCompatibilityLoading] = useState(false)
-  const [compatibilityError, setCompatibilityError] = useState(null)
   const [deleting, setDeleting] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [refreshError, setRefreshError] = useState(null)
@@ -99,15 +98,15 @@ function BackupRestore() {
   const [fundStateBlockedBy, setFundStateBlockedBy] = useState(null)
 
   const pendingRestore = useRef(false)
-  const dataRequest = useRef(0)
+  const [dataRequest] = useState(createRequestOwner)
   const configWriteEpoch = useRef(0)
 
   // `silent` refreshes run after a completed action: they must never swap the page
   // for the loading/error gate (which would unmount the page mid-action).
-  const fetchData = async ({ silent = false } = {}) => {
-    const request = ++dataRequest.current
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
+    const request = dataRequest.claim()
     const epoch = configWriteEpoch.current
-    const current = () => request === dataRequest.current
+    const current = () => dataRequest.owns(request)
     if (!silent) {
       setLoading(true)
       setError(null)
@@ -116,7 +115,8 @@ function BackupRestore() {
       if (current()) (silent ? setRefreshError : setError)(text)
     }
     try {
-      const { ok, status, data, error } = await apiGet('/api/backups')
+      const { ok, status, data, error } = await apiGet('/api/backups', { signal: dataRequest.getSignal() })
+        .catch(error => ({ ok: false, status: 0, error: error.message }))
       if (ok) {
         if (!current()) return
         setBackups(data.backups || [])
@@ -129,31 +129,18 @@ function BackupRestore() {
     } finally {
       if (!silent && current()) setLoading(false)
     }
-  }
+  }, [dataRequest])
 
   useEffect(() => {
     fetchData()
-  }, [])
+    return () => dataRequest.invalidate()
+  }, [fetchData, dataRequest])
 
-  useEffect(() => {
-    if (!restoreTarget) {
-      setCompatibility(null)
-      setCompatibilityError(null)
-      return
-    }
-    let cancelled = false
-    setCompatibilityLoading(true)
-    setCompatibility(null)
-    setCompatibilityError(null)
-    apiGet(`/api/backups/${restoreTarget}/compatibility`)
-      .then(({ ok, data, error }) => {
-        if (cancelled) return
-        if (ok && data.success) setCompatibility(data)
-        else setCompatibilityError(error || 'Request failed')
-      })
-      .finally(() => { if (!cancelled) setCompatibilityLoading(false) })
-    return () => { cancelled = true }
-  }, [restoreTarget])
+  const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
+  const { data: compatibility, loading: compatibilityLoading, error: compatibilityError } = useOwnedResource(async options => {
+    const result = await apiGet(compatibilityUrl, options)
+    return { ...result, ok: result.ok && result.data?.success }
+  }, { key: compatibilityUrl, enabled: Boolean(restoreTarget), errorMessage: 'Request failed' })
 
   const saveConfig = async config => {
     // Invalidate the config portion of reads started before or during the

@@ -6,7 +6,7 @@ import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useNotify } from '../useToast'
 import { ScreenshotQuote } from './AppQuoteForm'
-import { useState, useEffect, useRef, useCallback, useId } from 'react'
+import { memo, useState, useEffect, useRef, useCallback, useId } from 'react'
 import { FileText, Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
@@ -97,7 +97,7 @@ function getContractRevision(c) {
   return null
 }
 
-export default function ContractSetup({ initialContract }) {
+function ContractSetup({ initialContract }) {
   const providerSelectId = useId()
   const modelSelectId = useId()
   const directionId = useId()
@@ -688,3 +688,5 @@ export default function ContractSetup({ initialContract }) {
     </div>
   )
 }
+
+export default memo(ContractSetup)

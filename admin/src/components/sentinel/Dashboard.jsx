@@ -6,14 +6,13 @@ import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { DurationInput, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
-import useSentinelSocket from '../../hooks/useSentinelSocket'
-import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
-import { createRequestOwner } from '../../utils/requestOwner.mjs'
+import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { completePagedItems } from '../../utils/pagedList.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
@@ -154,14 +153,10 @@ function SentinelSettings({ config, blocked, saveConfig }) {
   )
 }
 
+const SENTINEL_EVENTS = ['sentinel:alert', 'sentinel:status']
+
 export default function SentinelDashboard() {
-  const { connected } = useSentinelSocket()
-  const [status, setStatus] = useState(null)
-  const [statusError, setStatusError] = useState(null)
-  // The alert list remembers which filter it answers, so a filter switch never
-  // shows the previous filter's alerts (or a failed read) as the new selection.
-  const [alertsView, setAlertsView] = useState(null)
-  const [alertsError, setAlertsError] = useState(null)
+  const connected = useRealtimeConnection()
   const [filter, setFilter] = useState('all')
   const [polling, setPolling] = useState(false)
   const notify = useNotify()
@@ -172,12 +167,6 @@ export default function SentinelDashboard() {
   const [configUncertain, setConfigUncertain] = useState(false)
   const [configWarning, setConfigWarning] = useState(null)
   const configWriteBlocked = configWritePending || configUncertain
-  // The poll, socket alerts, filter switches and post-action refreshes overlap;
-  // only the newest read of each snapshot may commit.
-  const [statusOwner] = useState(createRequestOwner)
-  const [alertsOwner] = useState(createRequestOwner)
-  const alerts = alertsView?.filter === filter ? alertsView.alerts : null
-
   const [confirmation, setConfirmation] = useState(null)
   const [confirmationError, setConfirmationError] = useState('')
 
@@ -185,42 +174,38 @@ export default function SentinelDashboard() {
   const [newFeedName, setNewFeedName] = useState('')
   const [newFeedUrl, setNewFeedUrl] = useState('')
 
-  const fetchStatus = useCallback(async () => {
-    const { token, data, error } = await statusOwner.read('/api/sentinel/status')
-    if (!statusOwner.owns(token)) return null
-    if (data?.success === false || !Array.isArray(data?.config?.feeds)) {
-      setStatusError(error || 'Could not load Sentinel status.')
-      return null
-    }
-    confirmedConfig.current = data.config
-    setStatusError(null)
-    setStatus(data)
-    if (configReadbackRequired.current) {
-      configReadbackRequired.current = false
-      setConfigUncertain(false)
-    }
-    return data.config
-  }, [statusOwner])
-
-  const fetchAlerts = useCallback(async () => {
-    const url = filter !== 'all' ? `/api/sentinel/alerts?severity=${filter}` : '/api/sentinel/alerts'
-    const { token, signal, data, error } = await alertsOwner.read(url)
-    if (!alertsOwner.owns(token)) return
-    if (!Array.isArray(data?.items)) {
-      setAlertsError(error || 'Could not load alerts.')
-      return
-    }
-    let items
+  const { data: status, error: statusError, reload: fetchStatus, setData: setStatus, invalidate: invalidateStatus } = useOwnedResource(async options => {
+    const result = await apiGet('/api/sentinel/status', options)
+    return { ...result, ok: result.ok && Array.isArray(result.data?.config?.feeds) }
+  }, {
+    key: '/api/sentinel/status',
+    refreshKey: filter,
+    events: SENTINEL_EVENTS,
+    rooms: ['sentinel'],
+    errorMessage: 'Could not load Sentinel status.',
+    onData: data => {
+      confirmedConfig.current = data.config
+      if (configReadbackRequired.current) {
+        configReadbackRequired.current = false
+        setConfigUncertain(false)
+      }
+    },
+  })
+  const alertsUrl = filter === 'all' ? '/api/sentinel/alerts' : `/api/sentinel/alerts?severity=${filter}`
+  const { data: alerts, error: alertsError, reload: fetchAlerts, setData: setAlerts } = useOwnedResource(async options => {
+    const result = await apiGet(alertsUrl, options)
+    if (!result.ok || !Array.isArray(result.data?.items)) return { ...result, ok: false }
     try {
-      items = await completePagedItems(url, data, { signal })
+      return { ok: true, data: await completePagedItems(alertsUrl, result.data, options) }
     } catch {
-      if (alertsOwner.owns(token)) setAlertsError('Could not load alerts.')
-      return
+      return { ok: false }
     }
-    if (!alertsOwner.owns(token)) return
-    setAlertsError(null)
-    setAlertsView({ filter, alerts: items })
-  }, [filter, alertsOwner])
+  }, {
+    key: alertsUrl,
+    events: SENTINEL_EVENTS,
+    rooms: ['sentinel'],
+    errorMessage: 'Could not load alerts.',
+  })
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
   const request = async (label, send, { throwOnError = false } = {}) => {
@@ -231,25 +216,6 @@ export default function SentinelDashboard() {
     notify('error', message)
     return false
   }
-
-  useEffect(() => {
-    setAlertsError(null)
-  }, [fetchStatus, fetchAlerts, statusOwner, alertsOwner])
-  // One read per filter/owner, then re-read when the gateway reports a new
-  // alert or a status change (poll finished, dismiss, clear) (#1880).
-  useEffect(() => {
-    fetchStatus()
-    fetchAlerts()
-    return () => {
-      statusOwner.invalidate()
-      alertsOwner.invalidate()
-    }
-  }, [fetchStatus, fetchAlerts, statusOwner, alertsOwner])
-  useRealtimeRefresh({
-    events: ['sentinel:alert', 'sentinel:status'],
-    rooms: ['sentinel'],
-    onRefresh: () => { fetchStatus(); fetchAlerts() },
-  })
 
   const handleForcePoll = async () => {
     setPolling(true)
@@ -265,15 +231,14 @@ export default function SentinelDashboard() {
 
   const handleDismiss = async (alertId) => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
-      setAlertsView(prev => prev && { ...prev, alerts: prev.alerts.map(a => a.id === alertId ? { ...a, dismissed: true } : a) })
+      setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
       fetchStatus()
     }
   }
 
   const handleClearAll = async () => {
     await request('Could not clear alerts', () => apiDelete('/api/sentinel/alerts'), { throwOnError: true })
-    alertsOwner.invalidate()
-    setAlertsView({ filter, alerts: [] })
+    setAlerts([])
     fetchStatus()
   }
 
@@ -287,7 +252,7 @@ export default function SentinelDashboard() {
       const result = await apiPut('/api/sentinel/config', updates).catch(error => ({ ok: false, status: 0, error: error.message }))
       const saved = result.ok || (result.data?.persistence?.configSaved === true && Array.isArray(result.data?.config?.feeds))
       // Revoke reads started before the outcome, including polls during the PUT.
-      statusOwner.invalidate()
+      invalidateStatus()
       if (result.data?.persistence?.alertStateSaved === false || (!result.ok && result.data?.persistence?.configSaved === true)) {
         setConfigWarning(result.data?.error || 'Configuration saved, but Sentinel alert state could not be written.')
       }

@@ -6,7 +6,6 @@ import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import { mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/hooks/useSentinelSocket', () => ({ default: () => ({ connected: true }) }))
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
