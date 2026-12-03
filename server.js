@@ -67,9 +67,7 @@ const { createCandleCache } = require('./src/candle-cache');
 const { createBtcFeedService } = require('./src/btc-feed/btc-feed-service');
 const { acceptsBtcTick } = require('./src/btc-tick-filter');
 const { createProviderStore } = require('./src/ai/provider-store');
-const { createSentinelService } = require('./src/sentinel/sentinel-service');
-const { getSentinelConfig, updateSentinelConfig, getArbitrageConfig, updateArbitrageConfig } = require('./src/config-utils');
-const { createArbitrageService } = require('./src/arbitrage/arbitrage-service');
+const { createGatewayFeatures } = require('./src/gateway-features');
 const { createRuntimeHealthMonitor } = require('./src/runtime-health');
 const { createOperatorAuth } = require('./src/operator-auth');
 const { resolveListenHosts, createCorsMiddleware, createSecurityHeadersMiddleware, bindGatewayListeners, watchTailscaleListeners } = require('./src/gateway-listen');
@@ -126,10 +124,6 @@ const LISTEN_HOSTS = resolveListenHosts(process.env.HOST, undefined, { allowRemo
 // not need a CORS grant; any cross-origin UI must be listed in full.
 const CORS_ORIGINS = (process.env.CORS_ORIGINS || `http://localhost:${PORT},http://localhost:5571`).split(',').map(s => s.trim());
 
-// Rooms a client may subscribe to: engine events forwarded over IPC with a
-// room, and the UpDown, Sentinel, Arbitrage and BTC 1s feeds.
-const REALTIME_ROOMS = [...exchanges.map(({ name }) => name), 'updown', 'sentinel', 'arbitrage', 'btc-feed'];
-
 // Admin realtime bus (src/realtime-bus.js). Upgrades are refused while the
 // gateway drains and need an operator session or bearer password from this
 // gateway's own origin; inbound client events are dropped while stopping.
@@ -137,7 +131,7 @@ const io = createRealtimeBus({
   httpServer: server,
   authorize: operatorAuth.authorizeUpgrade,
   isStopping: () => gatewayShutdown.isStopping(),
-  rooms: REALTIME_ROOMS,
+  rooms: [...exchanges.map(({ name }) => name), 'updown', 'btc-feed'],
   log,
 });
 
@@ -169,9 +163,8 @@ const gatewayShutdown = createGatewayShutdown({
     const ownedByMaintenance = (isRunning) => isMaintenanceActive() && !isRunning();
     const failures = [];
     for (const [name, stop] of [
-      ...[['UpDown', updownService], ['Sentinel', sentinelService], ['Arbitrage', arbitrageService]]
-        .filter(([, service]) => !ownedByMaintenance(() => service.getStatus().running))
-        .map(([serviceName, service]) => [serviceName, () => service.stop()]),
+      ...(!ownedByMaintenance(() => updownService.getStatus().running) ? [['UpDown', () => updownService.stop()]] : []),
+      ...features.stopSteps(),
       ...[{ name: 'UpDown paper book', book: upDipPaper }, { name: 'UpDown shadow book', book: upDipShadow }]
         .filter(({ book }) => !ownedByMaintenance(() => book.isRunning()))
         .map(({ name, book }) => [name, () => book.stop()]),
@@ -469,23 +462,19 @@ ipcEventListeners.push((name, msg) => {
   }
 });
 
-// ============ Sentinel Service ============
+// ============ Gateway Features and Routes ============
 
 const providers = createProviderStore({ dataDir: DATA_DIR });
-const sentinelService = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, getSentinelConfig, providers });
+const featureContext = { io, readJSON, writeJSON, DATA_DIR, providers };
+const features = createGatewayFeatures([
+  require('./src/sentinel').createFeature(featureContext),
+  require('./src/arbitrage').createFeature(featureContext),
+]);
 
-// ============ Cross-pair Arbitrage Monitor ============
-// Public order books only; alerts, never orders.
-
-const arbitrageService = createArbitrageService(io, { readJSON, writeJSON, DATA_DIR, getArbitrageConfig });
-
-// ============ Route Modules ============
-
-const gatewayServices = { updownService, sentinelService, arbitrageService, upDipPaper, upDipShadow, btcFeedService };
+const gatewayServices = { updownService, featureWriters: features.writers, upDipPaper, upDipShadow, btcFeedService };
 const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
-require('./src/routes/sentinel-routes')(routes, { ...sharedDeps, sentinelService, getSentinelConfig, updateSentinelConfig });
-require('./src/routes/arbitrage-routes')(routes, { arbitrageService, getArbitrageConfig, updateArbitrageConfig });
+features.register(routes, io);
 require('./src/routes/ai-routes')(routes, { ...sharedDeps, providers });
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
@@ -507,7 +496,7 @@ const runtimeHealthMonitor = createRuntimeHealthMonitor({
   getConfiguredFunds,
   getEnabledFunds,
   getUpDownStatus: () => updownService.getStatus(),
-  getSentinelStatus: () => sentinelService.getStatus(),
+  getFeatureHealth: features.health,
 });
 
 routes.get('/api/health', asyncRoute(async (req, res) => {
@@ -566,7 +555,7 @@ tradeEvents.on('trade', (event) => {
   io.emit('trade:event', event);
 });
 
-// Room subscriptions (REALTIME_ROOMS) are handled by the bus itself.
+// The bus handles room subscriptions.
 io.on('connection', (socket) => {
   log('INFO', `WebSocket client connected: ${socket.id}`);
   socket.on('disconnect', () => {
@@ -726,8 +715,7 @@ const startGatewayServices = () => {
   candleCache.seedAll();
 
   gatewayShutdown.track(updownService.start()).catch((err) => log('ERROR', `UpDown startup failed: ${err.message}`));
-  sentinelService.start();
-  arbitrageService.start();
+  features.start();
   btcFeedService.start();
   upDipCandles.start();
   cryptocomCandles.start();

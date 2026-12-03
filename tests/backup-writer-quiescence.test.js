@@ -1,4 +1,5 @@
 const { describe, it, afterEach } = require('node:test');
+const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -372,7 +373,7 @@ describe('gateway backup writers', () => {
       performBackup, exchangeIPCMap: { coinbase: ipc() }, getConfiguredExchanges: () => ['coinbase'], drainPendingWrites, SCORECARD_JOURNAL_WRITE_LABEL: 'journal',
       createGatewayWriters, createContextLogger: () => logger,
       gatewayServices: {
-        updownService: service, sentinelService: service, arbitrageService: service,
+        updownService: service, featureWriters: gatewayFeatures({ Sentinel: service, Arbitrage: service }).writers,
         upDipPaper: book('paper', true), upDipShadow: book('shadow', false),
         btcFeedService: { pauseHistory: async () => { events.push('pause'); }, resumeHistory: () => { events.push('resume'); }, pauseSeconds: async () => {}, resumeSeconds: () => {} },
       },

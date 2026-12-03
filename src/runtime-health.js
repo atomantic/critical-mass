@@ -125,21 +125,6 @@ const summarizeUpDown = (s) => {
 };
 
 /**
- * Evaluate Sentinel (in-process) health.
- */
-const summarizeSentinel = (s) => ({
-  status: !s.running ? 'stopped'
-    : (s.feedState === 'unavailable' || s.feedState === 'degraded') ? 'degraded' : 'ok',
-  running: s.running,
-  activeAlerts: s.activeAlerts || 0,
-  lastPollAt: s.lastPollAt || null,
-  feedState: s.feedState,
-  enabledFeeds: s.enabledFeeds,
-  failedFeeds: s.failedFeeds,
-  lastSuccessfulFetchAt: s.lastSuccessfulFetchAt,
-});
-
-/**
  * Build the full health payload.
  *
  * @param {Object} deps
@@ -147,11 +132,11 @@ const summarizeSentinel = (s) => ({
  * @param {() => Array<{exchange: string, pair: string}>} deps.getConfiguredFunds
  * @param {() => Array<{exchange: string, pair: string}>} deps.getEnabledFunds
  * @param {() => *} deps.getUpDownStatus
- * @param {() => *} deps.getSentinelStatus
+ * @param {() => Record<string, import('./gateway-features').FeatureHealth>} deps.getFeatureHealth
  * @param {number} [deps.timeoutMs]
  */
 const buildRuntimeHealth = async ({
-  exchangeIPCMap, getConfiguredFunds, getEnabledFunds, getUpDownStatus, getSentinelStatus,
+  exchangeIPCMap, getConfiguredFunds, getEnabledFunds, getUpDownStatus, getFeatureHealth,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 }) => {
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
@@ -223,11 +208,12 @@ const buildRuntimeHealth = async ({
   const failedSweep = exchangeSweeps.find((result) => result.status === 'rejected');
   if (failedSweep) throw failedSweep.reason;
 
-  engines.updown = summarizeUpDown(getUpDownStatus());
-  if (engines.updown.status === 'degraded') failures.push('updown');
-  engines.sentinel = summarizeSentinel(getSentinelStatus());
-  if (engines.sentinel.status === 'degraded') failures.push('sentinel');
-  relevant.push(engines.updown.status, engines.sentinel.status);
+  const featureHealth = { updown: summarizeUpDown(getUpDownStatus()), ...getFeatureHealth() };
+  for (const [name, report] of Object.entries(featureHealth)) {
+    engines[name] = report;
+    if (report.status === 'degraded') failures.push(name);
+    relevant.push(report.status);
+  }
 
   let status = failures.length > 0 ? 'degraded' : 'ok';
   const downLike = new Set(['unreachable', 'timeout', 'error', 'stopped']);

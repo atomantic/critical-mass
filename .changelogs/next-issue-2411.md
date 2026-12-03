@@ -1,0 +1,1 @@
+- Sentinel and Arbitrage now use a shared gateway lifecycle to register their dashboards, preserve alerts during backups, and resume from restored settings.

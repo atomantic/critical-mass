@@ -12,6 +12,7 @@
  * bind and every service it starts; no socket, file or exchange is reachable.
  */
 const { describe, it } = require('node:test');
+const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -53,8 +54,10 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
     exchangeIPCMap: { coinbase: { connect: recorder('ipc.connect:coinbase') }, gemini: { connect: recorder('ipc.connect:gemini') } },
     candleCache: { seedAll: recorder('candleCache.seedAll') },
     updownService: { start: () => { started.push('updown.start'); return Promise.resolve(); } },
-    sentinelService: { start: recorder('sentinel.start') },
-    arbitrageService: { start: recorder('arbitrage.start') },
+    features: gatewayFeatures({
+      Sentinel: { start: recorder('sentinel.start') },
+      Arbitrage: { start: recorder('arbitrage.start') },
+    }),
     btcFeedService: { start: recorder('btcFeed.start') },
     upDipCandles: { start: recorder('upDipCandles.start') },
     cryptocomCandles: { start: recorder('cryptocomCandles.start') },

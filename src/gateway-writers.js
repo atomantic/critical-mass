@@ -2,13 +2,11 @@
 
 /** @typedef {{stop: () => unknown, start: () => unknown}} Lifecycle */
 /** @typedef {Lifecycle & {getStatus: () => {running: boolean}, reloadState: () => void}} StatefulService */
-/** @typedef {StatefulService & {stop: (options?: {preserveAlerts: boolean}) => unknown}} AlertMonitor */
 /** @typedef {Lifecycle & {isRunning: () => boolean, reload: () => void}} PaperBook */
 /**
  * @typedef {object} GatewayServices
  * @property {StatefulService} [updownService]
- * @property {AlertMonitor} [sentinelService]
- * @property {AlertMonitor} [arbitrageService]
+ * @property {() => import('./gateway-features').FeatureWriter[]} [featureWriters]
  * @property {PaperBook} [upDipPaper]
  * @property {PaperBook} [upDipShadow]
  * @property {{pauseHistory: () => unknown, resumeHistory: () => unknown, pauseSeconds: () => unknown, resumeSeconds: () => unknown}} [btcFeedService]
@@ -20,13 +18,13 @@
  * @param {{reloadOnResume: boolean}} options
  */
 const createGatewayWriters = (services, { reloadOnResume }) => {
-  const { updownService, sentinelService, arbitrageService, upDipPaper, upDipShadow, btcFeedService } = services;
+  const { updownService, featureWriters, upDipPaper, upDipShadow, btcFeedService } = services;
 
   /**
    * @param {string} name
-   * @param {{stop: () => unknown, start: () => unknown, isRunning: () => boolean, reload: (wasRunning: boolean) => void, configGated?: boolean}} hooks
+   * @param {{stop: () => unknown, start: () => unknown, isRunning: () => boolean, reload: (wasRunning: boolean) => void}} hooks
    */
-  const statefulWriter = (name, { stop, isRunning, reload, start, configGated = false }) => {
+  const statefulWriter = (name, { stop, isRunning, reload, start }) => {
     let wasRunning = false;
     return {
       name,
@@ -37,20 +35,10 @@ const createGatewayWriters = (services, { reloadOnResume }) => {
       },
       resume: () => {
         if (reloadOnResume) reload(wasRunning);
-        // Configuration restored from disk can enable a previously disabled monitor.
-        if (wasRunning || (reloadOnResume && configGated)) return start();
+        if (wasRunning) return start();
       },
     };
   };
-
-  /** @param {string} name @param {AlertMonitor} monitor */
-  const monitorWriter = (name, monitor) => statefulWriter(name, {
-    stop: () => monitor.stop({ preserveAlerts: true }),
-    isRunning: () => monitor.getStatus().running,
-    reload: () => monitor.reloadState(),
-    start: () => monitor.start(),
-    configGated: true,
-  });
 
   /** @param {string} name @param {PaperBook} book */
   const paperWriter = (name, book) => statefulWriter(name, {
@@ -68,8 +56,11 @@ const createGatewayWriters = (services, { reloadOnResume }) => {
       reload: (wasRunning) => { if (!wasRunning) updownService.reloadState(); },
       start: () => updownService.start(),
     }),
-    sentinelService && monitorWriter('Sentinel', sentinelService),
-    arbitrageService && monitorWriter('Arbitrage', arbitrageService),
+    ...(featureWriters?.() ?? []).map((writer) => ({
+      name: writer.name,
+      stop: () => writer.pause(),
+      resume: () => writer.resume({ reload: reloadOnResume }),
+    })),
     upDipPaper && paperWriter('UpDown paper book', upDipPaper),
     upDipShadow && paperWriter('UpDown shadow book', upDipShadow),
     // Append-only files hold new lines while the directory is replaced.
