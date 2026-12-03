@@ -1,0 +1,206 @@
+import React from 'react'
+import { afterEach, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import ManualTrades from '../src/components/ManualTrades'
+import { mockApi } from './fixtures/mockApi'
+import { renderWithToasts as render } from './renderWithToasts'
+
+afterEach(cleanup)
+
+const cancelledTrade = (overrides = {}) => ({
+  id: 'trade-1',
+  tradeType: 'sell_first',
+  status: 'buy_cancelled',
+  sellOrderId: 'sell-order-1',
+  sellPrice: 100000,
+  sellSize: 0.003,
+  buyOrderId: 'buy-order-1',
+  buyPrice: 95000,
+  buySize: 0.001,
+  recoveryAttempts: [{ orderId: 'buy-order-1', outcome: 'cancelled', filledSize: 0.001 }],
+  lastCheck: { at: 1, error: null, message: 'Recovery buy buy-order-1 was CANCELLED after executing 0.001; 0.002 still to recover' },
+  note: '',
+  ...overrides,
+})
+
+const pendingImport = (overrides = {}) => ({
+  id: 'import-1', tradeType: 'buy_first', status: 'buy_recorded',
+  buyOrderId: 'imported-buy-1', buyPrice: 50000, buySize: 0.002,
+  bodyIntent: { phase: 'pending', bodyId: 'imported-body-1' },
+  ...overrides,
+})
+const completedImport = () => pendingImport({
+  status: 'tp_pending', bodyId: 'imported-body-1',
+  bodyIntent: { phase: 'committed', bodyId: 'imported-body-1' },
+})
+
+
+const pair = '?pair=BTC-USDC'
+const base = '/api/coinbase/regime'
+const retry = `POST ${base}/manual-trade/trade-1/retry${pair}`
+const resume = `POST ${base}/manual-trade/import-1/resume${pair}`
+const check = `POST ${base}/manual-trade/trade-1/check${pair}`
+const trades = (...rows) => ({ success: true, trades: rows })
+const button = name => screen.getByRole('button', { name })
+const click = name => fireEvent.click(button(name))
+const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const writes = ({ calls }) => calls.filter(call => call.method === 'POST')
+
+async function mount(read, routes = {}) {
+  const api = mockApi({ [`GET ${base}/manual-trades${pair}`]: read, ...routes })
+  await act(async () => { render(<ManualTrades pair="BTC-USDC" />) })
+  return api
+}
+
+it('loads on mount and expands to show a cancelled recovery with its controls and last check', async () => {
+  await mount(trades(cancelledTrade()))
+  expect(document.getElementById('manual-trades-content')).toBeTruthy()
+  expect(screen.getByText('Recovery Cancelled')).toBeTruthy()
+  expect(screen.getByText(/Recovered 0\.00100000 of 0\.00300000/)).toBeTruthy()
+  expect(screen.getByText(/0\.002 still to recover/)).toBeTruthy()
+  expect(button('Retry recovery')).toBeTruthy()
+  expect(button('Link replacement')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Check Status' })).toBeNull()
+})
+
+it('stays collapsed when nothing is outstanding', async () => {
+  await mount(trades(cancelledTrade({ status: 'completed', lastCheck: null })))
+  expect(document.getElementById('manual-trades-content')).toBeNull()
+})
+
+it('submits Retry recovery for the existing trade and reports a refusal without losing the row', async () => {
+  let trade = cancelledTrade()
+  let refuse = true
+  const api = await mount(() => trades(trade), {
+    [retry]: () => {
+      if (refuse) return { success: false, error: 'Failed to place recovery buy: INSUFFICIENT_FUNDS' }
+      trade = cancelledTrade({ status: 'buy_pending', buyOrderId: 'buy-order-2' })
+      return { success: true, placed: true, trade }
+    },
+  })
+  click('Retry recovery')
+  change('Recovery Buy Limit Price (USDC)', '94000')
+  click('Place Recovery Buy')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/INSUFFICIENT_FUNDS/)
+  expect(await writes(api)[0].json()).toEqual({ recoveryBuyPrice: 94000 })
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
+  expect(button('Link replacement')).toBeTruthy()
+  refuse = false
+  click('Place Recovery Buy')
+  expect(await screen.findByText(/Placed recovery buy buy-order-2/)).toBeTruthy()
+  expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
+})
+
+it('links a replacement order id through the same row action', async () => {
+  let trade = cancelledTrade()
+  const api = await mount(() => trades(trade), {
+    [retry]: () => {
+      trade = cancelledTrade({ status: 'buy_pending', buyOrderId: 'manual-buy-9' })
+      return { success: true, linked: true, trade }
+    },
+  })
+  click('Link replacement')
+  change('Replacement Buy Order ID', ' manual-buy-9 ')
+  await act(async () => { click('Link Buy') })
+  expect(await writes(api)[0].json()).toEqual({ existingBuyOrderId: 'manual-buy-9' })
+})
+
+it('shows a failed status check on a pending row and keeps Check Status available', async () => {
+  await mount(trades(cancelledTrade({
+    status: 'buy_pending', lastCheck: null, recoveryAttempts: [{ orderId: 'buy-order-1', outcome: null }],
+  })), { [check]: { success: false, error: 'Failed to check buy order: 503 upstream' } })
+  click('Check Status')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/503 upstream/)
+  expect(button('Check Status')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
+})
+
+it('expands a cold-loaded pending import with its full identities and resume action', async () => {
+  await mount(trades(pendingImport()))
+  expect(document.getElementById('manual-trades-content')).toBeTruthy()
+  expect(screen.getByText('Import unfinished')).toBeTruthy()
+  expect(screen.getByText(/Buy imported-buy-1.*body imported-body-1/)).toBeTruthy()
+  expect(screen.getByText(/may place its take-profit sell/)).toBeTruthy()
+  expect(button('Resume import')).toBeTruthy()
+})
+
+it('does not treat an intentional ledger-only buy as an interrupted import', async () => {
+  await mount(trades(pendingImport({ bodyIntent: null })))
+  expect(document.getElementById('manual-trades-content')).toBeNull()
+})
+
+it('keeps failed recovery visible after a reload and retries the same trade', async () => {
+  let trade = pendingImport()
+  let refuse = true
+  const api = await mount(() => trades(trade), {
+    [resume]: () => {
+      if (refuse) return { success: false, error: 'Body publication unavailable' }
+      trade = completedImport()
+      return { success: true, trade }
+    },
+  })
+  click('Resume import')
+  expect(await screen.findByText(/Body publication unavailable/)).toBeTruthy()
+  expect(button('Resume import')).toBeTruthy()
+  cleanup()
+  await act(async () => { render(<ManualTrades pair="BTC-USDC" />) })
+  expect(screen.getByText('Import unfinished')).toBeTruthy()
+  refuse = false
+  click('Resume import')
+  expect(await screen.findByText(/Import completed/)).toBeTruthy()
+  expect(writes(api)).toHaveLength(2)
+  expect(writes(api).every(request => request.body === null)).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Resume import' })).toBeNull()
+})
+
+it('prevents duplicate submissions while the server is finishing the import', async () => {
+  const pending = Promise.withResolvers()
+  let trade = pendingImport()
+  const api = await mount(() => trades(trade), { [resume]: () => pending.promise })
+  const submit = button('Resume import')
+  fireEvent.click(submit)
+  fireEvent.click(submit)
+  expect(writes(api)).toHaveLength(1)
+  expect(button('Resuming import...').disabled).toBe(true)
+  trade = completedImport()
+  await act(async () => { pending.resolve({ success: true, trade }) })
+})
+
+it('preserves successful completion when the follow-up read fails', async () => {
+  let resumed = false
+  await mount(() => {
+    if (resumed) throw new Error('Status unavailable')
+    return trades(pendingImport())
+  }, { [resume]: () => {
+    resumed = true
+    return { success: true, trade: completedImport() }
+  } })
+  click('Resume import')
+  expect(await screen.findByText(/Import completed, but status could not refresh/)).toBeTruthy()
+  expect(screen.queryByText(/Import recovery failed/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Resume import' })).toBeNull()
+})
+
+it('cannot resurrect a pending intent from a read started before resume', async () => {
+  let reads = 0
+  const old = Promise.withResolvers()
+  let trade = pendingImport()
+  await mount(() => ++reads === 2 ? old.promise : trades(trade), {
+    [resume]: () => {
+      trade = completedImport()
+      return { success: true, trade }
+    },
+  })
+  click('Refresh')
+  expect(reads).toBe(2)
+  await act(async () => { click('Resume import') })
+  await act(async () => { old.resolve(trades(pendingImport())) })
+  expect(screen.queryByText(/Import unfinished/)).toBeNull()
+  expect(screen.getByText('TP Pending')).toBeTruthy()
+})
+
+it('makes an unavailable cold-load status visible with a refresh exit', async () => {
+  await mount({ success: false, error: 'Engine disconnected' })
+  expect(screen.getByText(/Engine disconnected/)).toBeTruthy()
+  expect(button('Refresh')).toBeTruthy()
+})
