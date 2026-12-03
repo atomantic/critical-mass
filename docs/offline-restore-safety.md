@@ -1,36 +1,67 @@
-# Offline restore boundary (not yet available)
+# Offline restore (native PM2)
 
-Critical Mass still uses the existing coordinated live restore. These writer
-registrations are groundwork, not a command to perform an offline restore.
+`npm run restore:offline -- <archive>` (`scripts/offline-restore.js`,
+`src/offline-restore.js`) applies a backup archive exactly once with every
+writer down. The dashboard's live restore (`src/restore-coordinator.js`) is
+unchanged and remains the only path for Docker and `npm run dev`.
 
-The gateway, native exchange engines, mutating DCA CLI, PM2 start wrapper, and
-bundled repair/backfill writers register against the canonical data directory.
-A reserved directory refuses these starts before they can load or change
-accounting state. Registrations and reservations are not archive contents.
+## Sequence
 
-An empty registry is **not** enough to restore a real installation. Older
-binaries, another checkout running older code, Docker volume preparation, and
-external tools do not necessarily participate. Native PM2 status covers only
-one PM2 daemon, and port availability is insufficient: the application can
-write before opening a port. Offline restore must remain disabled until the
-deployment can establish exclusive authority over the data root and verify
-it is running only participating writers. Arbitrary scripts targeting a custom
-path into that root remain outside the managed contract.
+1. Stage and validate the archive with `stageRestore(..., { stopRestoredFunds: true })`.
+   A refusal stops nothing.
+2. Stop the gateway, then the engines (`createStack().stopAll()` in
+   `scripts/pm2-stack.js`). PM2 must confirm every registration stayed stopped.
+3. Reserve the data directory (`reserveForOfflineMaintenance`). Reservation
+   fails while any `.maintenance-fence-writer-*` registration exists; every
+   participating start (gateway, engines, `npm start`, mutating CLI, bundled
+   writers) refuses while it is held. PM2 is checked again under the
+   reservation.
+4. Publish a recovery archive with `createBackup()`. Failure aborts with no
+   destination change.
+5. `applyStaged` under the existing rollback journal. `stopRestoredFunds`
+   removes each restored fund's `regime-engine-running.json` in the same
+   transaction, so no restart resumes trading from restored state.
+6. Release the reservation and run `npm start` if the stack was running.
 
-A clean process exit removes its own writer marker. A crash or forced kill
-may leave a marker even though the process is gone. Its PID is diagnostic
-only and may have been reused or come from another namespace. Do not purge
-these directories based on age or an empty process listing. A future managed
-recovery flow must prove those owners are stopped before clearing them. The
-existing restore journal is still only for completing cleanup or rolling back
-an interrupted apply, never a queue for applying a pending archive.
+## Supported boundary
 
-## Testing writer coverage
+The supported topology is the native PM2 stack started by `npm start` from
+this checkout. Cold start enables writer registration
+(`.maintenance-fence-evidence`) only after PM2 confirms the whole stack is
+stopped, so every process it launches registers for its lifetime. Offline
+restore refuses when registration is not enabled, inside a container
+(`/.dockerenv`), or while any registration remains.
 
-In a disposable data directory, create the empty
-`.maintenance-fence-evidence` directory **before** launching the participating
-processes. Their `.maintenance-fence-writer-*` entries show which PIDs
-registered; stop those processes normally to observe the entries disappear.
-Do not enable evidence mid-run and interpret the result as a full census.
-This opt-in is only for diagnostics and does not enable an apply command.
-An ordinary installation does not record writer markers.
+Unsupported during an offline restore: Docker (its bootstrap writes before Node
+entry points start), `npm run dev`, a second checkout or PM2 daemon, and
+ad-hoc tools pointed at the same `CRITICAL_MASS_DATA_DIR`. This is a
+single-operator system. Proving that no uncooperative process can write the
+root would need a dedicated OS account owning the data directory. That is
+deliberately out of scope (issue #2408).
+
+## Crash recovery
+
+- **Killed before the reservation:** nothing changed. Stage directories
+  are swept at the next boot.
+- **Killed while reserved:** the reservation, which holds an owner record
+  (`owner.json` with a random id), stays. Every participating start refuses
+  before reading state, so a mixed generation never loads. A retry refuses,
+  and so does the boot guard. `--recover <id>` requires the matching id, a
+  PM2-confirmed stopped stack and no registrations. It then runs
+  `recoverIncompleteRestore`, which rolls back an applying journal or
+  finishes a committed one's cleanup, and releases the reservation. The
+  journal never applies an archive.
+- **Stale registrations** (forced kill): `--clear-stale-writers` removes
+  them only while PM2 confirms the stack stopped, on explicit operator
+  request. A PID or a marker's age is never treated as proof.
+
+Registrations and reservations are restore bookkeeping and never enter
+archives or restore destinations.
+
+## Testing
+
+`tests/offline-restore.test.js` runs the whole sequence on disposable installs
+with real archives and a PM2 stub. It covers a registered writer refusing,
+new writers refused while reserved, a failed stop, relaunch and recovery
+archive, a real process SIGKILLed mid-apply, retry refusal, recovery by id,
+and restored funds left stopped.

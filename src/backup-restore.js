@@ -14,6 +14,7 @@ const { BASE_SNAPSHOT_FILENAME } = require('./config-base-drift');
 const path = require('path');
 const { applyStagedFiles, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('./legacy-namespace-migration');
+const { RUNNING_FLAG } = require('./engine-liveness');
 const {
   buildConfigSnapshot,
   reconstructConfigOverride,
@@ -453,12 +454,29 @@ const finishRestore = ({ applied, filename, logger, override, legacy, droppedFie
 };
 
 /**
+ * An archive taken while a fund traded carries its running flag. A restore
+ * applied with the stack down must not resume those funds at the next boot:
+ * drop the staged flag and remove the live one in the same transaction.
+ * @param {string} stageDir
+ * @param {Array<{exchange: string, pair: string}>} funds
+ */
+const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => {
+  if (![exchange, pair].every((segment) => typeof segment === 'string' && /^[A-Za-z0-9._-]+$/.test(segment) && !/^\.\.?$/.test(segment))) {
+    throw new Error('Unsafe fund identity in restore plan');
+  }
+  const dest = path.join(exchange, pair, RUNNING_FLAG);
+  fs.rmSync(path.join(stageDir, dest), { force: true });
+  return { dest, operation: 'remove' };
+});
+
+/**
  * @typedef {Object} RestoreOptions
  * @property {{ dataDir?: string, baseConfigFile?: string}} [paths]
  * @property {Object|null} [legacyBaseConfig]
  * @property {boolean} [acceptLegacyWithoutBase]
  * @property {boolean} [acceptFundRemoval]
  * @property {string[]|null} [acknowledgedRemovedFunds]
+ * @property {boolean} [stopRestoredFunds] - Remove every restored fund's running flag in the transaction
  * @property {{info: Function, warn: Function, error: Function}} [logger]
  */
 
@@ -523,6 +541,7 @@ const stageRestore = async (filename, options = {}) => {
     if (compatible.ok === false) return { ok: false, code: 'payload-incompatible',
       error: `Archive accounting is not readable by this build: ${compatible.error}. No files were changed.` };
     const absent = planAbsentFundState(tempDir, restoredFunds);
+    if (options.stopRestoredFunds) absent.push(...planStoppedFunds(tempDir, live.restoredFunds));
     const absentPaths = absent.map(file => file.dest);
     const aliases = checkDestinationAliases(dataDir, absentPaths);
     if (aliases.ok === false) return aliases;

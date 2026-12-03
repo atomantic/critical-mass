@@ -8,6 +8,7 @@ const PREFIX = '.maintenance-fence-';
 const WRITER_PREFIX = PREFIX + 'writer-';
 const OFFLINE_NAME = PREFIX + 'offline';
 const EVIDENCE_NAME = PREFIX + 'evidence';
+const OWNER_FILE = 'owner.json';
 
 const OFFLINE_RESERVED = 'Offline maintenance has reserved the data directory. No state was loaded; check the maintenance operation before restarting.';
 
@@ -52,9 +53,9 @@ function registerDataWriter(dataDir = DATA_DIR) {
 }
 
 /**
- * Startup only collects lifetime evidence where explicitly enabled against the
- * data root. An ordinary install must not accumulate stale forensic markers
- * for an offline restore command that does not exist yet.
+ * Startup collects lifetime evidence only where it is enabled against the data
+ * root. Native `npm start` enables it while the whole stack is stopped; dev and
+ * Docker launches do not, so they never accumulate markers.
  * @param {string} [dataDir]
  * @returns {undefined | (() => void)}
  */
@@ -82,34 +83,123 @@ function holdDataWriterUntilExit() {
 }
 
 /**
+ * Create the evidence marker. Call only while the whole supervised stack is
+ * confirmed stopped, so every process started afterwards is in the census.
+ * @param {string} dataDir
+ */
+function enableWriterEvidence(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  if (evidenceEnabled(dataDir)) return;
+  fs.mkdirSync(path.join(dataDir, EVIDENCE_NAME), { mode: 0o700 });
+}
+
+/** @param {string} dataDir @returns {string[]} */
+function listWriterRegistrations(dataDir) {
+  return fs.readdirSync(dataDir).filter((name) => name.startsWith(WRITER_PREFIX)).sort();
+}
+
+/**
  * Atomically reserve the root and reject if any registration already exists.
+ * The reservation is published already holding its owner record, so a killed
+ * owner always leaves an identifiable reservation for explicit recovery.
  * Callers must establish the compatibility boundary separately: an empty
  * registry is not evidence that an older or uninstrumented writer is absent.
  * @param {string} dataDir
+ * @param {{purpose?: string}} [owner]
+ * @returns {(() => void) & {id: string}}
  */
-function reserveForOfflineMaintenance(dataDir) {
+function reserveForOfflineMaintenance(dataDir, { purpose = 'offline maintenance' } = {}) {
   const root = fs.realpathSync(dataDir);
   if (!evidenceEnabled(root)) throw new Error('Writer evidence is not enabled. Offline maintenance refused.');
   const marker = path.join(root, OFFLINE_NAME);
-  fs.mkdirSync(marker, { mode: 0o700 });
+  const id = randomUUID();
+  const candidate = path.join(root, `${OFFLINE_NAME}.new-${id}`);
+  fs.mkdirSync(candidate, { mode: 0o700 });
+  try {
+    const record = JSON.stringify({ id, pid: process.pid, purpose, reservedAt: new Date().toISOString() });
+    fs.writeFileSync(path.join(candidate, OWNER_FILE), record, { mode: 0o600, flag: 'wx' });
+    // rename() cannot replace a populated directory, so a second reserver
+    // fails. Some platforms replace an empty one: refuse that case explicitly.
+    if (fs.lstatSync(marker, { throwIfNoEntry: false })) throw Object.assign(new Error('reserved'), { code: 'EEXIST' });
+    fs.renameSync(candidate, marker);
+  } catch (error) {
+    fs.rmSync(candidate, { recursive: true, force: true });
+    if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) {
+      throw Object.assign(new Error('The data directory is already reserved for offline maintenance.'), { code: 'EEXIST' });
+    }
+    throw error;
+  }
   let released = false;
   const release = () => {
     if (released) return;
-    fs.rmdirSync(marker);
+    retireReservation(root, id);
     released = true;
   };
   try {
-    if (fs.readdirSync(root).some((name) => name.startsWith(WRITER_PREFIX))) {
+    if (listWriterRegistrations(root).length) {
       throw new Error('Data writer registrations remain. Offline maintenance refused.');
     }
-    return release;
+    return Object.assign(release, { id });
   } catch (error) {
     release();
     throw error;
   }
 }
 
+/**
+ * @param {string} dataDir
+ * @returns {null | {id: string | null, pid?: number, purpose?: string, reservedAt?: string}}
+ *   null when unreserved; id null when the owner record is unreadable.
+ */
+function readOfflineReservation(dataDir) {
+  const marker = path.join(fs.realpathSync(dataDir), OFFLINE_NAME);
+  if (!fs.lstatSync(marker, { throwIfNoEntry: false })) return null;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(marker, OWNER_FILE), 'utf8'));
+    return typeof owner?.id === 'string' ? owner : { id: null };
+  } catch {
+    return { id: null };
+  }
+}
+
+/** Remove a reservation only when it still carries the expected owner. */
+function retireReservation(root, id) {
+  const marker = path.join(root, OFFLINE_NAME);
+  const owner = readOfflineReservation(root);
+  if (!owner || owner.id !== id) throw new Error('The offline reservation is not owned by this operation.');
+  fs.unlinkSync(path.join(marker, OWNER_FILE));
+  fs.rmdirSync(marker);
+}
+
+/**
+ * Explicit operator recovery for a reservation whose owner was killed. The
+ * caller must have proven the stack is stopped and the journal coherent; the
+ * id must match, so a stale command cannot retire a later reservation. A PID
+ * is never consulted.
+ * @param {string} dataDir
+ * @param {string} id
+ */
+function releaseAbandonedReservation(dataDir, id) {
+  retireReservation(fs.realpathSync(dataDir), id);
+}
+
+/**
+ * Remove the named registrations after the operator has confirmed that their
+ * processes are gone. Names must still be listed and are never inferred.
+ * @param {string} dataDir
+ * @param {string[]} names
+ */
+function clearStaleWriterRegistrations(dataDir, names) {
+  const root = fs.realpathSync(dataDir);
+  const present = new Set(listWriterRegistrations(root));
+  for (const name of names) {
+    if (!present.has(name)) throw new Error(`${name} is not a data writer registration.`);
+    fs.rmdirSync(path.join(root, name));
+  }
+}
+
 module.exports = {
   PREFIX, WRITER_PREFIX, OFFLINE_NAME, EVIDENCE_NAME,
-  registerConfiguredDataWriter, holdDataWriterUntilExit, reserveForOfflineMaintenance,
+  registerConfiguredDataWriter, holdDataWriterUntilExit, enableWriterEvidence, listWriterRegistrations,
+  reserveForOfflineMaintenance, readOfflineReservation, releaseAbandonedReservation, clearStaleWriterRegistrations,
 };

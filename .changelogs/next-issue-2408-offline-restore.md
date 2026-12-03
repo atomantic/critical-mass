@@ -1,0 +1,2 @@
+- Native PM2 installs can restore a backup with the stack offline using `npm run restore:offline -- <backup>.zip`. It checks the archive before stopping anything and saves the current data as a new backup before applying. Restored funds stay stopped until you start them. An interrupted run blocks startup until you run `--recover <id>`. The dashboard restore is unchanged.
+- `npm start` now records which Critical Mass processes are running, so an offline restore can confirm none are. Run `npm start` once before your first offline restore.

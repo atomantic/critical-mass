@@ -173,7 +173,8 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
   });
   const calls = fs.existsSync(path.join(root, 'calls.jsonl'))
     ? fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  return { ...result, calls, lock, lockExists: fs.existsSync(lock), state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
+  const evidence = fs.existsSync(path.join(dataDir, require('../src/data-writer-fence').EVIDENCE_NAME));
+  return { ...result, calls, lock, lockExists: fs.existsSync(lock), evidence, state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
 }
 
 test('npm start confirms gateway stop before engines, recreates in dependency order, and saves only this stack', { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -217,8 +218,11 @@ test('each distinct advertised PM2 action uses ordered stop; stop preserves regi
       assert.equal(mutations.length, 2);
       assert.equal(result.lockExists, true);
       assert.equal(result.state.filter(app => names.includes(app.name) && app.pm2_env.status === 'stopped').length, 5);
+      assert.equal(result.evidence, false);
     } else {
       assert.equal(result.lockExists, false);
+      // Cold start enables lifetime writer registration for the processes it launches.
+      assert.equal(result.evidence, true);
       assert.ok(result.stdout.includes(`Cleared stale lock at cold start: ${result.lock}`));
     }
   }

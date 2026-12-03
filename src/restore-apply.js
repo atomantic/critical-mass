@@ -767,6 +767,7 @@ const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, owne
 
 module.exports = {
   applyStagedFiles,
+  recoverIncompleteRestore,
   isRestoreBookkeeping,
   RESTORE_BOOKKEEPING_PREFIXES,
   RESTORE_TMP_SUFFIX,
