@@ -261,6 +261,24 @@ const loadFundRegimeStateReadOnly = (exchange, pair) => {
   });
 };
 
+/**
+ * Non-throwing, cached read-only variant for status listings (GET /api/exchanges).
+ * One corrupt or unreadable fund must not fail the whole listing, so the error
+ * is returned as an operator-facing message instead of thrown. Healthy funds use
+ * the stat-keyed read-only cache. Error results are not cached, so a repaired
+ * file is picked up on the next call.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {{state: Object|null, error: string|null}}
+ */
+const loadFundRegimeStateReadOnlySafe = (exchange, pair) => {
+  try {
+    return { state: loadFundRegimeStateReadOnly(exchange, pair), error: null };
+  } catch (err) {
+    return { state: null, error: err.message };
+  }
+};
+
 /** Drop a fund's read-only cache entry (fund started running or was removed). */
 const evictFundRegimeStateReadOnly = (exchange, pair) =>
   fundStateStorage.evictReadOnlyRegimeState(exchange, pair);
@@ -309,6 +327,7 @@ module.exports = {
   loadRegimeState,
   loadFundRegimeState,
   loadFundRegimeStateReadOnly,
+  loadFundRegimeStateReadOnlySafe,
   evictFundRegimeStateReadOnly,
   loadRegimeStateSafe,
   saveRegimeState,

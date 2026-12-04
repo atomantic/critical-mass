@@ -98,9 +98,10 @@ module.exports = (app, deps) => {
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
       const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render
-      // Draining/Closed badges without an extra round-trip.
-      const regimeState = regimeStateStore.loadFundRegimeState(exchange, pair);
-      const lifecycle = regimeState?.position?.lifecycle || 'active';
+      // Draining/Closed badges without an extra round-trip. A corrupt fund file
+      // reports lifecycle 'unknown' with stateError rather than failing the list.
+      const { state: regimeState, error: stateError } = regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+      const lifecycle = stateError ? 'unknown' : (regimeState?.position?.lifecycle || 'active');
       return {
         name: exchange,
         exchange,
@@ -116,6 +117,7 @@ module.exports = (app, deps) => {
         lifecycle,
         lifecycleChangedAt: regimeState?.position?.lifecycleChangedAt || null,
         lifecycleReason: regimeState?.position?.lifecycleReason || null,
+        stateError,
       };
     });
 
