@@ -18,7 +18,7 @@ const unsupportedDirectorySync = (t, code) => {
   });
 };
 
-test('config save flushes bytes before publication and directory afterward, preserving mode', (t) => {
+test('config save flushes bytes before publication and directory afterward with owner-only mode', (t) => {
   const file = path.join(fixture(t), 'config.json');
   fs.writeFileSync(file, '{}', { mode: 0o640 });
   const operations = [];
@@ -31,7 +31,7 @@ test('config save flushes bytes before publication and directory afterward, pres
   t.mock.method(fs, 'renameSync', (...args) => { operations.push('rename'); return rename(...args); });
   require('../src/config-utils').writeUserConfigFile({ saved: true }, file);
   assert.deepEqual(operations, ['file-fsync', 'rename', 'directory-fsync']);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { saved: true });
 });
 

@@ -112,16 +112,14 @@ const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => {
 const toStoredConfig = ({ [CONFIG_FORMAT_KEY]: _payloadFormat, ...config }) => ({ [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION, ...config });
 
 /**
- * Atomically replace data/config.json with `value`, preserving its mode
- * (0600 for a new file, since it can hold the Telegram token).
+ * Atomically replace data/config.json with `value` using owner-only permissions.
  * @param {Object} value - Object to persist
  * @param {string} [file] - Target path; defaults to the live data/config.json
- * @param {{preserveMode?: boolean}} [options] - `preserveMode: false` publishes 0600
  * @returns {void}
  */
-const writeUserConfigFile = (value, file = getUserConfigFile(), { preserveMode = true } = {}) => {
+const writeUserConfigFile = (value, file = getUserConfigFile()) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  atomicWriteSync(file, JSON.stringify(value, null, 2), { preserveMode });
+  atomicWriteSync(file, JSON.stringify(value, null, 2));
 };
 
 /**
@@ -705,7 +703,7 @@ const initializeConfig = ({ dataDir = pathsModule.DATA_DIR, baseConfigFile = res
     if (source !== 'complete') {
       // 0600 whatever the old override's mode: the complete file now carries
       // the base's credentials too.
-      writeUserConfigFile(toStoredConfig(config), userConfigFile, { preserveMode: false });
+      writeUserConfigFile(toStoredConfig(config), userConfigFile);
       invalidateConfigCache();
       configLogger.info(source === 'seed'
         ? '✅ [config] Created data/config.json from the base configuration; edit settings in the admin UI from now on'

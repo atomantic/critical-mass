@@ -2,6 +2,8 @@
 
 ## Minimum data layout: v3.1.0
 
+After a successful upgrade past v3.1.0, delete any `keys.json.migrated` file left in the repository root.
+
 Modern per-fund installs can use the routine upgrade below. If this release
 refuses to start because it finds a legacy on-disk layout, use the exact
 [v3.1.0 release](https://github.com/atomantic/critical-mass/releases/tag/v3.1.0)
