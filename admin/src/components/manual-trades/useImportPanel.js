@@ -3,6 +3,28 @@ import { apiPost, describeMutationFailure as mutationError } from '../../utils/a
 import { useNotify } from '../useToast'
 import { computeMatchSuggestions } from './tradeRules'
 
+// Default to 3% below avg price, rounded to a precision appropriate for
+// the price magnitude. Math.floor() destroyed sub-dollar prices (CRO etc.)
+// to "0" → a $0 GTC limit buy, and even $2.50 → $2 (#111).
+const defaultRecoveryBuyPrice = (order) => {
+  if (order.side !== 'sell') return ''
+  const raw = order.avgPrice * 0.97
+  const decimals = raw >= 100 ? 2 : raw >= 1 ? 4 : 6
+  return raw > 0 ? raw.toFixed(decimals) : ''
+}
+
+// The draft one Import click starts from.
+const newImportDraft = (order) => ({
+  order,
+  importTab: 'orphan', // 'orphan' | 'pair'
+  selectedMatch: null, // paired order
+  importMode: 'place', // orphan sell: 'place' or 'link'
+  recoveryBuyPrice: defaultRecoveryBuyPrice(order),
+  existingBuyOrderId: '',
+  createBody: true, // orphan buy
+  importNote: '',
+})
+
 /**
  * The import panel's draft, submission and error. The container calls this
  * hook, so they outlive the panel: collapsing the section keeps the draft, and
@@ -11,58 +33,63 @@ import { computeMatchSuggestions } from './tradeRules'
  */
 export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported }) {
   const notify = useNotify()
-  const [importModal, setImportModal] = useState(null) // { order } or null
-  const [importTab, setImportTab] = useState('orphan') // 'orphan' | 'pair'
-  const [selectedMatch, setSelectedMatch] = useState(null) // paired order
-
-  // Orphan sell fields (existing flow)
-  const [importMode, setImportMode] = useState('place') // 'place' or 'link'
-  const [recoveryBuyPrice, setRecoveryBuyPrice] = useState('')
-  const [existingBuyOrderId, setExistingBuyOrderId] = useState('')
-
-  // Orphan buy fields
-  const [createBody, setCreateBody] = useState(true)
-
-  // Shared
-  const [importNote, setImportNote] = useState('')
+  const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
 
-  const openImportModal = (order) => {
+  const order = importDraft?.order ?? null
+  const updateDraft = (changes) => setImportDraft(draft => ({ ...draft, ...changes }))
+
+  const open = (nextOrder) => {
     setImportError(null)
-    setImportModal(order)
-    setImportTab('orphan')
-    setSelectedMatch(null)
-    setImportNote('')
-    setCreateBody(true)
-    if (order.side === 'sell') {
-      // Default to 3% below avg price, rounded to a precision appropriate for
-      // the price magnitude. Math.floor() destroyed sub-dollar prices (CRO etc.)
-      // to "0" → a $0 GTC limit buy, and even $2.50 → $2 (#111).
-      const raw = order.avgPrice * 0.97
-      const decimals = raw >= 100 ? 2 : raw >= 1 ? 4 : 6
-      setRecoveryBuyPrice(raw > 0 ? raw.toFixed(decimals) : '')
-      setImportMode('place')
-    }
-    setExistingBuyOrderId('')
+    setImportDraft(newImportDraft(nextOrder))
   }
+  const close = () => setImportDraft(null)
 
   // Match suggestions for the currently selected order
   const matchSuggestions = useMemo(() => {
-    if (!importModal) return []
-    return computeMatchSuggestions(importModal, unaccountedOrders)
-  }, [importModal, unaccountedOrders])
+    if (!order) return []
+    return computeMatchSuggestions(order, unaccountedOrders)
+  }, [order, unaccountedOrders])
 
-  const toggleMatchSelection = (suggestion) => {
-    setSelectedMatch(current => current?.orderId === suggestion.orderId ? null : suggestion)
+  const submitImport = async (path, body, importedIds) => {
+    setImporting(true)
+    try {
+      const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
+      if (result.ok) {
+        close()
+        onImported(importedIds)
+      } else {
+        notify('error', mutationError(result, 'Import failed'))
+      }
+    } finally {
+      setImporting(false)
+    }
   }
 
-  // Handle orphan sell import (existing flow)
-  const handleImportOrphanSell = async () => {
-    if (!importModal) return
+  const submit = () => {
+    if (!importDraft) return
+    const { importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = importDraft
+    if (importTab === 'pair') {
+      if (!selectedMatch) return
+      const buyOrder = order.side === 'buy' ? order : selectedMatch
+      const sellOrder = order.side === 'sell' ? order : selectedMatch
+      return submitImport('manual-trade-pair', {
+        buyOrderId: buyOrder.orderId,
+        sellOrderId: sellOrder.orderId,
+        note: importNote,
+      }, [buyOrder.orderId, sellOrder.orderId])
+    }
+    if (order.side === 'buy') {
+      return submitImport('manual-trade-buy', {
+        buyOrderId: order.orderId,
+        note: importNote,
+        createBody,
+      }, [order.orderId])
+    }
     const body = {
-      sellOrderId: importModal.orderId,
+      sellOrderId: order.orderId,
       note: importNote,
     }
     if (importMode === 'place') {
@@ -75,81 +102,18 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     } else if (existingBuyOrderId) {
       body.existingBuyOrderId = existingBuyOrderId
     }
-
-    setImporting(true)
-    try {
-      const result = await apiPost(`/api/${exchange}/regime/manual-trade${pairQuery}`, body)
-      if (result.ok) {
-        setImportModal(null)
-        onImported([importModal.orderId])
-      } else {
-        notify('error', mutationError(result, 'Import failed'))
-      }
-    } finally {
-      setImporting(false)
-    }
-  }
-
-  // Handle orphan buy import
-  const handleImportOrphanBuy = async () => {
-    if (!importModal) return
-    setImporting(true)
-    try {
-      const result = await apiPost(`/api/${exchange}/regime/manual-trade-buy${pairQuery}`, {
-        buyOrderId: importModal.orderId,
-        note: importNote,
-        createBody,
-      })
-      if (result.ok) {
-        setImportModal(null)
-        onImported([importModal.orderId])
-      } else {
-        notify('error', mutationError(result, 'Import failed'))
-      }
-    } finally {
-      setImporting(false)
-    }
-  }
-
-  // Handle paired import
-  const handleImportPaired = async () => {
-    if (!importModal || !selectedMatch) return
-    setImporting(true)
-    try {
-      const buyOrder = importModal.side === 'buy' ? importModal : selectedMatch
-      const sellOrder = importModal.side === 'sell' ? importModal : selectedMatch
-
-      const result = await apiPost(`/api/${exchange}/regime/manual-trade-pair${pairQuery}`, {
-        buyOrderId: buyOrder.orderId,
-        sellOrderId: sellOrder.orderId,
-        note: importNote,
-      })
-      if (result.ok) {
-        setImportModal(null)
-        setSelectedMatch(null)
-        onImported([buyOrder.orderId, sellOrder.orderId])
-      } else {
-        notify('error', mutationError(result, 'Import failed'))
-      }
-    } finally {
-      setImporting(false)
-    }
-  }
-
-  const handleImport = () => {
-    if (importTab === 'pair') return handleImportPaired()
-    if (importModal?.side === 'buy') return handleImportOrphanBuy()
-    return handleImportOrphanSell()
+    return submitImport('manual-trade', body, [order.orderId])
   }
 
   // Determine import button disabled state and label
-  const getImportButtonState = () => {
+  const getButtonState = () => {
     if (importing) return { disabled: true, label: 'Importing...' }
+    const { importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody } = importDraft
     if (importTab === 'pair') {
       if (!selectedMatch) return { disabled: true, label: 'Select a match' }
       return { disabled: false, label: 'Import Pair' }
     }
-    if (importModal?.side === 'buy') {
+    if (order.side === 'buy') {
       return { disabled: false, label: createBody ? 'Import & Create Body' : 'Import Buy' }
     }
     // Sell orphan
@@ -158,14 +122,22 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     return { disabled: false, label: importMode === 'place' ? 'Import & Place Buy' : 'Import & Link Buy' }
   }
 
-  const importBtnState = importModal ? getImportButtonState() : { disabled: true, label: 'Import' }
-
   return {
-    importModal, setImportModal, openImportModal,
-    importTab, setImportTab, selectedMatch, setSelectedMatch,
-    importMode, setImportMode, recoveryBuyPrice, setRecoveryBuyPrice,
-    existingBuyOrderId, setExistingBuyOrderId, createBody, setCreateBody,
-    importNote, setImportNote, importError, setImportError,
-    matchSuggestions, toggleMatchSelection, handleImport, importBtnState,
+    draft: importDraft,
+    importError,
+    matchSuggestions,
+    buttonState: importDraft ? getButtonState() : { disabled: true, label: 'Import' },
+    open,
+    close,
+    updateDraft,
+    toggleMatch: (suggestion) => setImportDraft(draft => ({
+      ...draft,
+      selectedMatch: draft.selectedMatch?.orderId === suggestion.orderId ? null : suggestion,
+    })),
+    editRecoveryPrice: (recoveryBuyPrice) => {
+      updateDraft({ recoveryBuyPrice })
+      setImportError(null)
+    },
+    submit,
   }
 }

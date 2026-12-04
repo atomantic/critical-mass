@@ -1,0 +1,177 @@
+import React from 'react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
+import ManualTrades from '../src/components/manual-trades/ManualTrades'
+import { inputClassName } from '../src/components/ui/FormControls'
+import { mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
+import { renderWithToasts as render } from './renderWithToasts'
+
+
+const pair = '?pair=BTC-USDC'
+const base = '/api/coinbase/regime'
+const tradesRead = `GET ${base}/manual-trades${pair}`
+const sellOrder = { orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1.5, avgPrice: 2.5, totalUsdc: 3.75, time: '2026-09-01T12:00:00Z' }
+const buyOrder = { ...sellOrder, orderId: 'buy-order-0987654321', side: 'buy', avgPrice: 2.4, time: '2026-09-01T13:00:00Z' }
+const completedTrade = { id: 'trade-1', tradeType: 'paired', status: 'completed', sellOrderId: 'sell-1', buyPrice: 1, sellPrice: 2, sellSize: 1 }
+const trades = (...rows) => ({ success: true, trades: rows })
+const click = name => fireEvent.click(screen.getByRole('button', { name }))
+const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const reads = api => api.calls.filter(call => call.method === 'GET' && call.url.includes('/manual-trades')).length
+const posts = (api, path) => api.calls.filter(call => call.method === 'POST' && new URL(call.url).pathname === `${base}/${path}`)
+
+async function mount(routes) {
+  const api = mockApi({ [tradesRead]: trades(), ...routes })
+  await act(async () => { render(<ManualTrades pair="BTC-USDC" />) })
+  return api
+}
+
+async function openImport(orders, routes = {}) {
+  const api = await mount({ [`POST ${base}/unaccounted-fills${pair}`]: { success: true, pending: false, unaccountedOrders: orders }, ...routes })
+  click(/Manual Trades/)
+  change('Start Date for Unaccounted Fills', '2026-09-01')
+  click('Fetch')
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
+  return api
+}
+
+it('reads tracked trades once on mount and again when the section expands', async () => {
+  const api = await mount()
+  expect(reads(api)).toBe(1)
+  await act(async () => { click(/Manual Trades/) })
+  expect(reads(api)).toBe(2)
+})
+
+it('keeps the last good list on screen when a refresh fails', async () => {
+  let fail = false
+  await mount({
+    [tradesRead]: () => fail
+      ? Response.json({ success: false, error: 'Engine unavailable' }, { status: 503 })
+      : trades(completedTrade),
+  })
+  await act(async () => { click(/Manual Trades/) })
+  expect(screen.getByText('Completed')).toBeTruthy()
+  fail = true
+  await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Refresh' })) })
+  expect(screen.getByRole('alert').textContent).toContain('Engine unavailable')
+  expect(screen.getByText('Completed')).toBeTruthy()
+})
+
+it('starts every Import click from a fresh draft with the recovery price 3% below the average', async () => {
+  await openImport([sellOrder])
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.4250')
+  change('Note (optional)', 'first try')
+  click('Link Existing Buy')
+  change('Existing Buy Order ID', 'buy-xyz')
+
+  click('Import')
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.4250')
+  expect(screen.getByLabelText('Note (optional)').value).toBe('')
+  expect(screen.queryByLabelText('Existing Buy Order ID')).toBeNull()
+})
+
+it('flags an invalid recovery price on the field and clears it on the next edit', async () => {
+  const api = await openImport([sellOrder])
+  change('Recovery Buy Limit Price (USDC)', '0')
+  click('Import & Place Buy')
+  const price = screen.getByLabelText('Recovery Buy Limit Price (USDC)')
+  expect(screen.getByRole('alert').textContent).toBe('Recovery buy price must be a positive number')
+  expect(price.getAttribute('aria-invalid')).toBe('true')
+  expect(price.getAttribute('aria-describedby')).toBe('manual-trade-import-error')
+  expect(posts(api, 'manual-trade')).toHaveLength(0)
+
+  change('Recovery Buy Limit Price (USDC)', '2.3')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(price.getAttribute('aria-invalid')).toBe('false')
+})
+
+it('places a recovery buy for an orphan sell with the same request body, then closes and re-reads', async () => {
+  const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: { success: true } })
+  change('Note (optional)', 'rebalance')
+  await act(async () => { click('Import & Place Buy') })
+  const [request] = posts(api, 'manual-trade')
+  expect(await request.text()).toBe('{"sellOrderId":"sell-order-1234567890","note":"rebalance","recoveryBuyPrice":2.425}')
+  expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(reads(api)).toBe(3)
+})
+
+it('links an existing buy for an orphan sell with the same request body', async () => {
+  const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: { success: true } })
+  click('Link Existing Buy')
+  change('Existing Buy Order ID', 'buy-xyz')
+  await act(async () => { click('Import & Link Buy') })
+  expect(await posts(api, 'manual-trade')[0].text()).toBe('{"sellOrderId":"sell-order-1234567890","note":"","existingBuyOrderId":"buy-xyz"}')
+})
+
+it('imports a pair with the same request body', async () => {
+  const api = await openImport([buyOrder, sellOrder], {
+    [`POST ${base}/manual-trade-pair${pair}`]: { success: true },
+  })
+  click(/Pair with Match/)
+  click(`Select order ${sellOrder.orderId}`)
+  await act(async () => { click('Import Pair') })
+  expect(await posts(api, 'manual-trade-pair')[0].text()).toBe('{"buyOrderId":"buy-order-0987654321","sellOrderId":"sell-order-1234567890","note":""}')
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+})
+
+it('imports an orphan buy with its create-body choice', async () => {
+  const api = await openImport([buyOrder], { [`POST ${base}/manual-trade-buy${pair}`]: { success: true } })
+  await act(async () => { click('Import & Create Body') })
+  expect(await posts(api, 'manual-trade-buy')[0].text()).toBe('{"buyOrderId":"buy-order-0987654321","note":"","createBody":true}')
+})
+
+it('gives the five Manual Trades fields the shared field style', async () => {
+  await openImport([sellOrder])
+  const shared = inputClassName('compact')
+  expect(screen.getByLabelText('Start Date for Unaccounted Fills').className).toBe(shared)
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').className).toContain(shared)
+  expect(screen.getByLabelText('Note (optional)').className).toContain(shared)
+  click('Link Existing Buy')
+  const orderId = screen.getByLabelText('Existing Buy Order ID')
+  expect(orderId.className).toContain(shared)
+  expect(orderId.className).toContain('font-mono')
+})
+
+it('keeps an import in flight from being submitted again when its order is reopened', async () => {
+  const pending = deferred()
+  const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: () => pending.promise })
+  click('Import & Place Buy')
+  click('Import')
+  expect(screen.getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Importing...' }))
+  expect(posts(api, 'manual-trade')).toHaveLength(1)
+  await act(async () => { pending.resolve({ success: true }) })
+  expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
+})
+
+it('keeps the import draft when the section is collapsed and reopened', async () => {
+  await openImport([sellOrder])
+  change('Recovery Buy Limit Price (USDC)', '2.31')
+  change('Note (optional)', 'keep me')
+  click(/Manual Trades/)
+  await act(async () => { click(/Manual Trades/) })
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.31')
+  expect(screen.getByLabelText('Note (optional)').value).toBe('keep me')
+})
+
+it('reports a recovery that fails while the section is collapsed and keeps its form', async () => {
+  const pending = deferred()
+  const cancelled = {
+    id: 'trade-1', tradeType: 'sell_first', status: 'buy_cancelled', sellOrderId: 'sell-1', sellSize: 0.003,
+    buyOrderId: 'buy-1', recoveryAttempts: [], lastCheck: null,
+  }
+  await mount({
+    [tradesRead]: trades(cancelled),
+    [`POST ${base}/manual-trade/trade-1/retry${pair}`]: () => pending.promise,
+  })
+  click('Retry recovery')
+  change('Recovery Buy Limit Price (USDC)', '94000')
+  click('Place Recovery Buy')
+  click(/Manual Trades/)
+  expect(document.getElementById('manual-trades-content')).toBeNull()
+  await act(async () => { pending.resolve(Response.json({ success: false, error: 'INSUFFICIENT_FUNDS' }, { status: 400 })) })
+  await act(async () => { click(/Manual Trades/) })
+  expect(screen.getByRole('alert').textContent).toMatch(/INSUFFICIENT_FUNDS/)
+  expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
+})
