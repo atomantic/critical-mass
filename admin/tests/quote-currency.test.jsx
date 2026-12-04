@@ -63,7 +63,7 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
     quoteCurrency: 'USD', exchange: 'gemini', pairQuery: '?pair=BTC-USD',
     status: { isRunning: true, config: { entryMode: 'ladder' } },
   }
-  mockApi(['GET /api/gemini/regime/preview-ladder?pair=BTC-USD', 'PUT /api/gemini/regime/config?pair=BTC-USD'], async (url, options) => {
+  mockApi(['GET /api/gemini/regime/preview-ladder?pair=BTC-USD', 'PUT /api/gemini/config?pair=BTC-USD'], async (url, options) => {
     if (options.method === 'PUT') {
       writes(JSON.parse(options.body))
       return new Promise(resolve => { finishWrite = resolve })
@@ -94,10 +94,10 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
 
   fireEvent.change(field, { target: { value: '86' } })
   fireEvent.blur(field)
-  await waitFor(() => expect(writes).toHaveBeenCalledExactlyOnceWith({ ladderMaxAthDropPct: 86 }))
+  await waitFor(() => expect(writes).toHaveBeenCalledExactlyOnceWith({ regime: { ladderMaxAthDropPct: 86 } }))
   expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
   expect(screen.queryByRole('button', { name: 'Place 1 Order' })).toBeNull()
-  await act(async () => finishWrite(Response.json({ success: true })))
+  await act(async () => finishWrite(Response.json({ success: true, applied: true })))
   expect(addToast).toHaveBeenCalledWith({ type: 'success', message: 'Settings saved.' })
   await screen.findByRole('button', { name: 'Place 1 Order' })
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)

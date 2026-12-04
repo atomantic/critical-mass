@@ -6,9 +6,10 @@ import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
+import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiGet, apiPost, apiPut } from '../../utils/apiClient'
+import { apiGet, apiPost } from '../../utils/apiClient'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 
@@ -132,13 +133,12 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   async function persist(submitted, _baseline, edits) {
     let problem
     try {
-      const result = await apiPut(`/api/${exchange}/regime/config${pairQuery}`, edits)
-      if (result.ok) {
+      const result = await saveFundConfig(exchange, pairQuery, { regime: edits })
+      if (result.kind === 'applied') {
         await fetchConfig?.()
         return submitted
       }
-      const data = result.status ? result.data ?? {} : { message: result.error || 'Network error' }
-      problem = describeConfigSaveError(result.status || null, data)
+      problem = result
     } catch (error) {
       problem = describeConfigSaveError(null, error)
     }

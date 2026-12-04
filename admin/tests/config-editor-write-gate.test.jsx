@@ -37,19 +37,18 @@ describe('ConfigEditor shared write gate (#455)', () => {
     fireEvent.click(save)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(writes('PUT')).toHaveLength(1)
-    expect(writes('PATCH')).toHaveLength(0)
     // Global preset editing is outside the gate.
     fireEvent.click(screen.getByRole('button', { name: /Conservative/ }))
     expect(screen.getByLabelText('k Factor').matches(':disabled')).toBe(false)
-    await act(async () => put.resolve(response(200, {})))
+    await act(async () => put.resolve(response(200, { success: true, applied: true })))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Dry Run' }).disabled).toBe(false))
     expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(false)
     expect(save.disabled).toBe(true)
   })
 
   it('a pending toggle autosave locks Save, the other toggle and the DCA fields, and releases them when it settles', async () => {
-    const patch = deferred()
-    mockApi(['PATCH /api/coinbase/config'], async (url, o = {}) => o.method === 'PATCH' ? patch.promise : response(200, {}))
+    const toggle = deferred()
+    mockApi(['PUT /api/coinbase/config'], async (url, o = {}) => o.method === 'PUT' ? toggle.promise : response(200, {}))
     render(<ConfigEditor config={{ productId: 'BTC-USD', dryRun: false, enabled: false, intervalType: 'daily' }} strategy="dca" />)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
@@ -57,9 +56,9 @@ describe('ConfigEditor shared write gate (#455)', () => {
     expect(screen.getByLabelText('Product ID').matches(':disabled')).toBe(true)
     fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
-    expect(writes('PATCH')).toHaveLength(1)
-    expect(writes('PUT')).toHaveLength(0)
-    await act(async () => patch.resolve(response(200, {})))
+    expect(writes('PUT')).toHaveLength(1)
+    expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ dryRun: true })
+    await act(async () => toggle.resolve(response(200, { success: true, applied: true })))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
     expect(screen.getByLabelText('Product ID').matches(':disabled')).toBe(false)
   })
@@ -67,11 +66,10 @@ describe('ConfigEditor shared write gate (#455)', () => {
   it('keeps an acknowledged Dry Run toggle when an older status arrives during an unrelated draft edit', async () => {
     mockApi([
       'GET /api/presets/aggressiveness',
-      'PATCH /api/coinbase/config',
       'PUT /api/coinbase/config',
     ], async (url, options) => String(url).includes('presets')
       ? response(200, { presets })
-      : response(200, options.method === 'PATCH' ? { config: { dryRun: true } } : {}))
+      : response(200, JSON.parse(options.body).dryRun === true ? { success: true, applied: true, config: { dryRun: true } } : { success: true, applied: true }))
     const { rerender } = render(<ConfigEditor config={regimeConfig} strategy="regime" />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
@@ -82,8 +80,9 @@ describe('ConfigEditor shared write gate (#455)', () => {
     rerender(<ConfigEditor config={{ ...regimeConfig }} strategy="regime" />)
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByLabelText('Min Order Size ($)').value).toBe('9')
+    expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ dryRun: true })
     fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
-    expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ regime: { minOrderSizeUsdc: 9 } })
+    expect(JSON.parse(writes('PUT')[1][1].body)).toEqual({ regime: { minOrderSizeUsdc: 9 } })
     await screen.findByText('Settings saved.')
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
   })
@@ -96,7 +95,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ regime: { minOrderSizeUsdc: 9 } })
-    await act(async () => put.resolve(response(200, {})))
+    await act(async () => put.resolve(response(200, { success: true, applied: true })))
   })
 })
 

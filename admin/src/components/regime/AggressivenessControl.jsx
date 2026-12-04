@@ -2,7 +2,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { CONFIG_FIELD_LABELS, describeConfigSaveError } from '../../utils/configSaveError.mjs'
-import { apiPut } from '../../utils/apiClient'
+import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useState, useMemo } from 'react'
 import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams, formatInterval } from './aggressiveness'
 
@@ -25,19 +25,15 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
       const params = computeAggressivenessParams(level, presets)
       const updates = { aggressiveness: level, ...params }
 
-      const result = await apiPut(`/api/${exchange}/regime/config${pairQuery}`, updates)
-      if (result.status === 0) throw new Error(result.error || 'Network error')
-      if (result.ok) {
+      const { kind, message } = await saveFundConfig(exchange, pairQuery, { regime: updates })
+      if (kind === 'applied') {
+        onConfigUpdate()
+      } else if (kind === 'notApplied') {
+        // Saved to disk but not applied live: show the saved level, not the old one.
+        addToast?.({ type: 'warning', title: 'Aggressiveness saved, not applied', message })
         onConfigUpdate()
       } else {
-        const err = result.data ?? {}
-        if (err.persisted === true) {
-          // Saved to disk but not applied live: show the saved level, not the old one.
-          addToast?.({ type: 'warning', title: 'Aggressiveness saved, not applied', message: describeConfigSaveError(result.status, err).message })
-          onConfigUpdate()
-        } else {
-          addToast?.({ type: 'error', title: 'Could not update aggressiveness', message: describeConfigSaveError(result.status, err).message })
-        }
+        addToast?.({ type: 'error', title: 'Could not update aggressiveness', message })
       }
     } catch (err) {
       addToast?.({ type: 'error', title: 'Could not update aggressiveness', message: describeConfigSaveError(null, err).message })

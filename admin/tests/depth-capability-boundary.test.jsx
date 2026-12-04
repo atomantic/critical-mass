@@ -22,7 +22,7 @@ for (const entryMode of ['reactive', 'ladder']) {
   it(`explains the unavailable depth guard for ${entryMode} without writing depth keys`, async () => {
     const config = { productId: 'BTC-USDC', regime: { enabled: true, entryMode, minDepthUsdc: 4321, depthPauseMs: 12345,
       maxSpreadBps: 40, spreadPauseMs: 7000, flashMoveMult: 2, flashCooldownMs: 8000, cancelEntriesOnFlash: false } }
-    const calls = await renderConfig(config, entryMode === 'reactive' ? { [saveRoute]: {} } : {})
+    const calls = await renderConfig(config, entryMode === 'reactive' ? { [saveRoute]: { success: true, applied: true } } : {})
     expect(screen.getByText(/Depth-based entry protection is unavailable in this build/)).toBeTruthy()
     expect(screen.queryByLabelText(/Min Depth \(USDC\)|Depth Pause \(ms\)/)).toBeNull()
     const save = button('Save Configuration')
@@ -47,7 +47,7 @@ it.each([
   ['still sends maxUsdcDeployed when the operator edits it', /^Max Deployed/, '1500', { maxUsdcDeployed: 1500 }],
 ])('%s', async (_name, label, value, patch) => {
   const config = { productId: 'BTC-USDC', dryRun: false, regime: { enabled: true, entryMode: 'reactive', baseSizeUsdc: 50, maxUsdcDeployed: 1000 } }
-  const calls = await renderConfig(config, { [saveRoute]: {} })
+  const calls = await renderConfig(config, { [saveRoute]: { success: true, applied: true } })
   change(label, value)
   fireEvent.click(button('Save Configuration'))
   await screen.findByText('Settings saved.')

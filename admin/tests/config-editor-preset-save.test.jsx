@@ -31,7 +31,7 @@ describe('ConfigEditor preset save lifecycle', () => {
     const fetchMock = vi.fn(async (url, options = {}) => {
       if (String(url).includes('/presets/aggressiveness') && options.method === 'GET') return response(200, { presets: initialPresets })
       if (String(url).includes('/presets/aggressiveness')) return save.promise
-      if (options.method === 'PUT') return response(200, { config })
+      if (options.method === 'PUT') return response(200, { success: true, applied: true, config })
       return response(200, {})
     })
     mockApi([

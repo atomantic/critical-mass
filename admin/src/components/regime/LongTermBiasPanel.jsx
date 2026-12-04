@@ -1,7 +1,7 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
-import { apiPut } from '../../utils/apiClient'
+import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import LongTermBiasDetails from './LongTermBiasDetails'
 import React, { useEffect, useRef, useState } from 'react'
 import { detectAggressivenessLevel, computeAggressivenessParams, AGGRESSIVENESS_LEVEL_META } from './aggressiveness'
@@ -44,9 +44,8 @@ export default function LongTermBiasPanel({ bias, autoAggressiveness, config, pr
     try {
       const params = computeAggressivenessParams(suggested, presets)
       const updates = { aggressiveness: suggested, ...params }
-      const result = await apiPut(`/api/${exchange}/regime/config${pairQuery || ''}`, updates)
-      if (result.status === 0) throw new Error(result.error || 'Network error')
-      if (result.ok) {
+      const { kind, message } = await saveFundConfig(exchange, pairQuery || '', { regime: updates })
+      if (kind === 'applied') {
         addToast?.({
           type: 'success',
           title: 'Aggressiveness applied',
@@ -54,14 +53,14 @@ export default function LongTermBiasPanel({ bias, autoAggressiveness, config, pr
         })
         onConfigUpdate()
       } else {
-        const err = result.data ?? {}
-        // persisted: saved to disk but not applied live — refetch so the saved level shows.
+        // notApplied: saved to disk but not applied live — refetch so the saved level shows.
+        const notApplied = kind === 'notApplied'
         addToast?.({
-          type: err.persisted === true ? 'warning' : 'error',
-          title: err.persisted === true ? 'Suggested level saved, not applied' : 'Could not apply suggested level',
-          message: describeConfigSaveError(result.status, err).message,
+          type: notApplied ? 'warning' : 'error',
+          title: notApplied ? 'Suggested level saved, not applied' : 'Could not apply suggested level',
+          message,
         })
-        if (err.persisted === true) onConfigUpdate()
+        if (notApplied) onConfigUpdate()
       }
     } catch (err) {
       addToast?.({ type: 'error', title: 'Could not apply suggested level', message: describeConfigSaveError(null, err).message })

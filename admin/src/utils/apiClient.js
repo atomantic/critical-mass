@@ -65,7 +65,6 @@ export async function apiRequest(method, url, { body, rawBody, contentType, sign
 export const apiGet = (url, opts) => apiRequest('GET', url, opts)
 export const apiPost = (url, body, opts) => apiRequest('POST', url, { ...opts, body })
 export const apiPut = (url, body, opts) => apiRequest('PUT', url, { ...opts, body })
-export const apiPatch = (url, body, opts) => apiRequest('PATCH', url, { ...opts, body })
 export const apiDelete = (url, opts) => apiRequest('DELETE', url, opts)
 
 // Operator-facing reason for a failed mutation. status 0 means no reply was
