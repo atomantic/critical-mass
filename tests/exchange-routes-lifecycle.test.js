@@ -83,10 +83,10 @@ const setupFsMocks = (base) => {
     return realFs.readFileSync(filePath, ...rest);
   });
   let mtime = 0;
-  mock.method(fs, 'statSync', (filePath) => {
+  mock.method(fs, 'statSync', (filePath, ...rest) => {
     if (filePath === USER_CONFIG_FILE && userData !== null) return { mtimeMs: ++mtime, mode: 0o600 };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime, mode: 0o600 };
-    return realFs.statSync(filePath);
+    return realFs.statSync(filePath, ...rest);
   });
   mock.method(fs, 'writeFileSync', (filePath, data, ...rest) => {
     if (filePath === USER_CONFIG_FILE || String(filePath).startsWith(USER_CONFIG_FILE + '.')) {
