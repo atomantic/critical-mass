@@ -14,6 +14,7 @@ on:
       - admin/postcss.config.js
       - admin/index.html
       - ecosystem.config.cjs
+      - engines/exchange-engine.js
       - config.example.json
       - shared/**
       - scripts/docker-*.sh

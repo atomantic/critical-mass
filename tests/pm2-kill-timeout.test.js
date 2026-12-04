@@ -12,7 +12,7 @@ const {
 } = require('../src/engine-shutdown');
 
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-const watchdogMs = Number(/const SHUTDOWN_WATCHDOG_MS = (\d+);/.exec(read('engines/exchange-engine.js'))[1]);
+const { SHUTDOWN_WATCHDOG_MS: watchdogMs } = require('../src/engine-main');
 const compose = read('docker-compose.yml');
 const graceMs = (() => {
   const m = /stop_grace_period:\s*(\d+)(s|m)/.exec(compose);

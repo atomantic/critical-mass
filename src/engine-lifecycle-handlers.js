@@ -7,7 +7,7 @@
  * real production callbacks instead of only through HTTP-proxy tests (which
  * stub IPC) or isolated service tests (which never invoke these handlers at
  * all). Automatic and manual starts share the same supervision and cleanup.
- * engines/exchange-engine.js is the only production registration, shared by
+ * src/engine-main.js is the only production registration, shared by
  * every exchange in src/exchanges.js, so every exchange gets the same injected
  * dependencies.
  *

@@ -125,7 +125,8 @@ the new source. Nothing in the feed reaches an engine or an order.
 
 ## Engine Processes (`engines/`)
 
-All three PM2 processes run `engines/exchange-engine.js` with
+All three PM2 processes run `engines/exchange-engine.js` (a shim over
+`src/engine-main.js`, which holds the engine body) with
 `EXCHANGE_NAME` and `EXCHANGE_IPC_PORT` set from `src/exchanges.js`.
 Each runs the regime engine, market data service, and chart buffer.
 
@@ -258,7 +259,7 @@ restart, drain the gateway before stopping exchange engine processes so admitted
 IPC operations can finish; stopping all engines simultaneously cannot provide
 that dependency guarantee. The exchange engines (`critical-mass-coinbase`, `-gemini`, `-cryptocom`) set
 `kill_timeout: 25000` (`ENGINE_KILL_TIMEOUT_MS`), above their 22 s in-process
-force-exit watchdog (`SHUTDOWN_WATCHDOG_MS` in `engines/exchange-engine.js`). The watchdog
+force-exit watchdog (`SHUTDOWN_WATCHDOG_MS` in `src/engine-main.js`). The watchdog
 covers the bounded pre-stop steps in `src/engine-shutdown.js` (IPC drain 3 s, fund-start and
 market-data-start joins 2 s each — a hung start is abandoned, not awaited), the single 10 s
 flash-cancel/in-flight-fill wait that `regime-engine` `stop()` performs before saving state

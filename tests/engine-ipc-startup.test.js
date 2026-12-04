@@ -1,14 +1,45 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const protocol = require('../src/ipc/ipc-protocol');
 const { apps } = require('../ecosystem.config.cjs');
+const engineMainPath = require.resolve('../src/engine-main');
+const ipcServerPath = require.resolve('../src/ipc/ipc-server');
 
-// Evaluate the production modules with explicit dependency mocks. No real
-// listener, exchange adapter, config, ledger or state file is reachable here.
+// Modules the harness runs for real. Load them before any fake is installed so
+// they bind their real dependencies, and keep the real lifecycle registration
+// for the fake that wraps it.
+const { createTransactionsReadView } = require('../src/transactions-regime-query');
+const { registerEngineLifecycleHandlers: registerLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
+const { createRealtimeProxy } = require('../src/ipc/realtime-proxy');
+require('../src/unaccounted-fills-jobs');
+require('../src/ipc/regime-ipc-handlers');
+require('../src/ai-security');
+
+/**
+ * Load a production module with some of its dependencies replaced through
+ * `require.cache`. Every module first loaded inside the window (the target and
+ * any real dependency it pulls in) is evicted afterwards, so no fake leaks into
+ * a later harness or test; a module a test does not fake loads for real.
+ */
+const requireWithFakes = (target, fakes) => {
+  const before = new Set(Object.keys(require.cache));
+  const replaced = new Map();
+  for (const [request, exports] of Object.entries(fakes)) {
+    const filename = require.resolve(request);
+    replaced.set(filename, require.cache[filename]);
+    require.cache[filename] = { id: filename, filename, loaded: true, exports, children: [], paths: [] };
+  }
+  try {
+    return require(target);
+  } finally {
+    for (const key of Object.keys(require.cache)) if (!before.has(key)) delete require.cache[key];
+    for (const [filename, original] of replaced) if (original) require.cache[filename] = original;
+  }
+};
+
+// Run the production modules with explicit dependency fakes. No real listener,
+// exchange adapter, config, ledger or state file is reachable here.
 const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false) => {
   const servers = [];
   const logs = [];
@@ -34,20 +65,14 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     }
   }
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
-  const ipcModule = { exports: {} };
   const ipcDependencies = {
-    './ws-server': { WebSocketServer: MockServer, OPEN: 1 },
-    '../pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
-    './ipc-protocol': protocol,
-    '../logger': { createContextLogger: () => logger },
-    '../engine-maintenance': { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
+    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1 },
+    '../src/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
+    '../src/logger': { createContextLogger: () => logger },
+    '../src/engine-maintenance': { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/ipc/ipc-server.js'), 'utf8'), {
-    module: ipcModule,
-    Buffer,
-    require: (name) => { assert.ok(name in ipcDependencies, `unexpected IPC dependency ${name}`); return ipcDependencies[name]; },
-  });
-  const ipc = ipcModule.exports.createIPCServer(12345, 'test');
+  const { createIPCServer } = requireWithFakes(ipcServerPath, ipcDependencies);
+  const ipc = createIPCServer(12345, 'test');
   const send = (type, channel, payload = {}) => {
     const socket = new EventEmitter();
     socket.readyState = 1;
@@ -66,16 +91,12 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   let ledgerCreations = 0;
   const makePageLedger = () => {
     ledgerCreations++;
-    const { createTransactionsReadView } = require('../src/transactions-regime-query');
     const view = createTransactionsReadView(() => pageRows, () => `instance-${ledgerCreations}`);
     return { load: () => {}, getAllFills: () => pageRows,
       getFillPage: query => view.query(query), getFillAggregates: () => view.aggregates() };
   };
-  const makeRunningReadView = require('../src/transactions-regime-query').createTransactionsReadView(() => pageRows, () => 'running');
+  const makeRunningReadView = createTransactionsReadView(() => pageRows, () => 'running');
   const dependencies = {
-    '../src/runtime-env': { loadRuntimeEnv: () => {} },
-    '../src/data-writer-fence': { holdDataWriterUntilExit: () => {} },
-    path,
     '../src/logger': { createContextLogger: () => logger },
     '../src/config-utils': {
       initializeConfig: () => { calls.push('config'); },
@@ -97,13 +118,9 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     },
     '../src/chart-data-buffer': { getChartDataBuffer: () => ({ processStatus: () => {} }) },
     '../src/fill-ledger': { createFillLedger: makePageLedger },
-    '../src/transactions-regime-query': require('../src/transactions-regime-query'),
     '../src/manual-trade-import': {},
-    '../src/unaccounted-fills-jobs': require('../src/unaccounted-fills-jobs'),
-    '../src/ipc/ipc-protocol': require('../src/ipc/ipc-protocol'),
     '../src/ipc/ipc-server': { createIPCServer: () => ipc },
-    '../src/ipc/regime-ipc-handlers': require('../src/ipc/regime-ipc-handlers'),
-    '../src/ipc/realtime-proxy': { createRealtimeProxy: require('../src/ipc/realtime-proxy').createRealtimeProxy, forwardTradeEvents: () => {} },
+    '../src/ipc/realtime-proxy': { createRealtimeProxy, forwardTradeEvents: () => {} },
     '../src/shared-utils': {
       fundKey: (name, pair) => `${name}::${pair}`,
       fundLabel: (name, pair) => `${name}/${pair}`,
@@ -114,7 +131,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/engine-maintenance': { getEngineMaintenance: () => null },
     '../src/engine-backup-window': { registerEngineBackupHandlers: () => {} },
     '../src/pending-writes': { drainPendingWrites: async () => ({ drained: true }) },
-    '../src/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => require('../src/engine-lifecycle-handlers').registerEngineLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
+    '../src/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => registerLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
     '../src/engine-recalculate-handler': { registerEngineRecalculateHandler: () => {} },
     '../src/layout-preflight': {
       guardCurrentLayout: () => { calls.push('layout-preflight'); return true; },
@@ -123,24 +140,17 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
     '../src/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
     '../src/adapters': { getAdapter: () => { calls.push('adapter'); return { hasValidKeys: () => true }; } },
-    '../src/ai-security': require('../src/ai-security'),
     '../src/process-guard': { registerProcessGuards: () => {} },
     '../src/ipc-port-defaults': { resolveIpcPort: () => 12345 },
     '../src/engine-shutdown': { createEngineShutdown: () => ({ shutdown: async () => 0, isStopping: () => false }) },
-    '../package.json': { version: 'test' },
   };
   const exits = [];
   const { env } = apps.find(app => app.env.EXCHANGE_NAME === exchange);
   const processMock = { env: { ...env }, on: () => {}, exit: (code) => exits.push(code) };
-  const run = () => vm.runInNewContext(
-    fs.readFileSync(path.join(__dirname, '../engines/exchange-engine.js'), 'utf8')
-      .replace('startup().catch', 'const startupDone = startup().catch') + '\nstartupDone;',
-    { process: processMock, require: (name) => {
-      assert.ok(name in dependencies, `unexpected engine dependency ${name}`);
-      return dependencies[name];
-    } },
-  );
-  return { hooks, runningFlags, ipc, createIPCServer: ipcModule.exports.createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
+  // Each run loads a fresh engine-main bound to this harness's fakes; the
+  // module itself starts nothing until runEngine is called.
+  const run = () => requireWithFakes(engineMainPath, dependencies).runEngine({ proc: processMock });
+  return { hooks, runningFlags, ipc, createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
 };
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -298,6 +308,21 @@ describe('IPC bind ownership and exchange startup', () => {
       h.ipc.stop();
     });
   }
+});
+
+describe('engine-main module load', () => {
+  it('starts no IPC server, timer or signal handler until runEngine runs', () => {
+    const created = [];
+    const signals = ['SIGTERM', 'SIGINT', 'uncaughtException', 'unhandledRejection'];
+    const listeners = () => signals.map((name) => process.listenerCount(name));
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+    const before = { listeners: listeners(), timers: timers() };
+    const engineMain = requireWithFakes(engineMainPath, { '../src/ipc/ipc-server': { createIPCServer: () => { created.push(1); } } });
+    assert.equal(typeof engineMain.runEngine, 'function');
+    assert.equal(engineMain.SHUTDOWN_WATCHDOG_MS, 22000);
+    assert.deepEqual(created, []);
+    assert.deepEqual({ listeners: listeners(), timers: timers() }, before);
+  });
 });
 
 describe('engine regime:fills paging', () => {
