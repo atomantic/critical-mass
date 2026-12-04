@@ -13,7 +13,35 @@ const { createEngineLocks } = require('../src/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 const { createRiskManager } = require('../src/risk-manager');
-const { sizeEntry } = require('../src/regime-pure-helpers');
+const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime-pure-helpers');
+
+describe('resolveEffectiveEntryMode', () => {
+  const expanded = { realizedVol: 2, volBaseline: 1 };
+  const automatic = { entryMode: 'reactive', ladderAutoSwitch: true };
+  const flat = { totalAsset: 0 };
+  const held = { totalAsset: 1, ladderActive: false };
+
+  it('uses the configured mode without a held position and defaults to reactive', () => {
+    assert.equal(resolveEffectiveEntryMode({}, expanded, flat), 'reactive');
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, flat), 'ladder');
+  });
+
+  it('auto-switches on a positive baseline at or above the threshold', () => {
+    assert.equal(resolveEffectiveEntryMode(automatic, expanded, flat), 'ladder');
+    assert.equal(resolveEffectiveEntryMode(automatic, { ...expanded, volBaseline: 0 }, flat), 'reactive');
+    assert.equal(resolveEffectiveEntryMode(
+      { ...automatic, ladderAutoSwitchVolMult: 3 }, expanded, flat,
+    ), 'reactive');
+  });
+
+  it('uses the active cycle mode once a position is held', () => {
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, held), 'reactive');
+    assert.equal(resolveEffectiveEntryMode(automatic, expanded, held), 'reactive');
+    assert.equal(resolveEffectiveEntryMode(
+      { entryMode: 'reactive' }, expanded, { ...held, ladderActive: true },
+    ), 'ladder');
+  });
+});
 
 const make = (overrides = {}) => {
   const calls = [];

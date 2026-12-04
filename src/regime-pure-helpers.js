@@ -10,6 +10,37 @@
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { floorToIncrement } = require('./shared-utils');
 
+/** @typedef {{entryMode?: string, ladderAutoSwitch?: boolean, ladderAutoSwitchVolMult?: number}} EntryModeConfig */
+/** @typedef {Pick<import('./types').MarketState, 'realizedVol'|'volBaseline'>} EntryVolatility */
+
+/**
+ * @param {EntryModeConfig} config
+ * @param {EntryVolatility} marketState
+ */
+const getLadderAutoSwitch = (config, marketState) => {
+  if (!config.ladderAutoSwitch) return null;
+  const hasBaseline = marketState.volBaseline > 0;
+  const volExpansion = hasBaseline ? marketState.realizedVol / marketState.volBaseline : 0;
+  const threshold = config.ladderAutoSwitchVolMult || 2.0;
+  return { volExpansion, threshold, wouldTrigger: hasBaseline && volExpansion >= threshold };
+};
+
+/**
+ * Keep a held position in its cycle's mode, regardless of configuration or volatility.
+ * @param {EntryModeConfig} config
+ * @param {EntryVolatility} marketState
+ * @param {Pick<import('./types').RegimePositionState, 'totalAsset'|'ladderActive'>} positionState
+ * @returns {'ladder'|'reactive'}
+ */
+const resolveEffectiveEntryMode = (config, marketState, positionState) => {
+  if (positionState.totalAsset > 0) {
+    return positionState.ladderActive ? 'ladder' : 'reactive';
+  }
+  return config.entryMode === 'ladder' || getLadderAutoSwitch(config, marketState)?.wouldTrigger
+    ? 'ladder'
+    : 'reactive';
+};
+
 /**
  * Shape an adapter `getOrder` result into the `fillData` payload that
  * `handleOrderFill` consumes. Centralizes parseFloat coercion of numeric
@@ -401,6 +432,8 @@ const shouldSkipBuyRecommit = (ingestedCount, bodies, orderId) =>
   shouldSkipOwnedBuyRecommit({ hasBookableRows: ingestedCount !== 0, bodies, orderId });
 
 module.exports = {
+  getLadderAutoSwitch,
+  resolveEffectiveEntryMode,
   buildPartialFillData,
   makeFillDedupKey,
   resolveEntryBudget,
