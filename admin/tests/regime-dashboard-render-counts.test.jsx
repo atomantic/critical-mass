@@ -120,6 +120,23 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(screen.getByText(/1 sell across 1 cycle/).parentElement.textContent).not.toBe(totalsBefore)
   })
 
+  it('a live price push between buffer flushes does not re-render the price chart once history exists', async () => {
+    const now = Date.now()
+    stableHistory.priceHistory = [{ timestamp: now - 5000, price: 60000 }, { timestamp: now, price: 60100 }]
+    stableHistory.atrHistory = [{ timestamp: now, atr1m: 123, atr5m: 234, realizedVol: 1, volBaseline: 0.5 }]
+    try {
+      await settle()
+      const before = snapshot()
+
+      await push(statusAt(62000))
+
+      expect(snapshot().priceChart).toBe(before.priceChart)
+    } finally {
+      stableHistory.priceHistory = []
+      stableHistory.atrHistory = []
+    }
+  })
+
   it('a position-only push updates the position but still skips the fills table and charts', async () => {
     await settle()
     const before = snapshot()

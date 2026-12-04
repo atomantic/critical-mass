@@ -48,6 +48,8 @@ function RegimePriceChart({
   const [containerRef, { width: containerWidth }] = useElementSize()
   const headingId = useId()
   const summaryId = useId()
+  // useId output contains characters that are awkward inside url(#...) references; sanitize it.
+  const clipId = `regime-price-clip-${headingId.replace(/[^a-zA-Z0-9_-]/g, '')}`
 
   // Filter to last 1 hour and sort by timestamp — defense in depth against any
   // unsorted/overlapping upstream series (lines and areas draw in array order,
@@ -196,14 +198,19 @@ function RegimePriceChart({
         className="w-full"
         width={chart ? containerWidth : undefined}
         height={chart ? height : undefined}
-        style={{ height: height - 40 }}
+        style={{ height }}
       >
         {chart && (
           <g transform={`translate(${chart.margin.left},${chart.margin.top})`}>
+            <defs>
+              <clipPath id={clipId}>
+                <rect x={0} y={0} width={chart.innerWidth} height={chart.innerHeight} />
+              </clipPath>
+            </defs>
             {chart.zones.map(({ mode, x, width }, i) => (
               <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
             ))}
-            {Boolean(anchorPrice) && atr > 0 && renderTriggers()}
+            {Boolean(anchorPrice) && atr > 0 && <g clipPath={`url(#${clipId})`}>{renderTriggers()}</g>}
             <path d={chart.area} fill="rgba(96, 165, 250, 0.1)" />
             <path d={chart.line} fill="none" stroke={PRICE_BLUE} strokeWidth={2} />
             {chart.lastPoint && (
