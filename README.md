@@ -24,17 +24,7 @@ Multi-exchange crypto accumulation engine with adaptive regime detection and cel
 
 ## How It Works
 
-Critical Mass supports two trading strategies that can run independently per exchange:
-
-### DCA Strategy (Fixed Interval)
-
-A classic dollar-cost averaging approach with built-in profit-taking:
-
-1. **Buy** a fixed amount of BTC at each interval (e.g., $500/day)
-2. **Sell** 95% at a configurable markup (e.g., +10%) via post-only limit order
-3. **Hold** the remaining 5% as permanent BTC reserves
-
-When a sell fills, you net ~4.5% return on that cycle (0.95 x 1.10 = 1.045) while accumulating BTC reserves from every purchase.
+Each exchange fund runs one strategy. The **Regime strategy** is the primary, recommended mode:
 
 ### Regime Strategy (Adaptive)
 
@@ -47,23 +37,33 @@ A real-time, volatility-aware strategy that adapts to market conditions:
 - **Macro Overlay** - Factors in ATH distance and broader market context
 - **Aggressiveness Presets** - Conservative, Moderate, Aggressive, and Maximum profiles
 
+### Simple DCA (Deprecated, Legacy)
+
+The original fixed-interval dollar-cost averaging mode is deprecated and disabled by default. It still runs for existing funds during this release. In it, the engine buys a fixed amount of BTC at each interval (e.g., $500/day), places a post-only limit sell for 95% at a configurable markup (e.g., +10%), and holds the remaining 5% as BTC reserves. Plan to move existing DCA funds to Regime (see [Simple DCA is deprecated](#simple-dca-is-deprecated)).
+
 ## Features
 
+- **Regime Strategy** - Adaptive, volatility-aware trading with aggressiveness presets
+- **Auto-Aggressiveness and Long-Term Bias** - Adjusts regime aggressiveness from market conditions and a longer-horizon bias signal, shown in the dashboard
 - **Multi-Exchange** - Coinbase, Gemini, and Crypto.com with per-exchange configuration
-- **Dual Strategy** - Fixed-interval DCA or adaptive regime-based trading per exchange
+- **Multi-Pair Funds** - Create separate funds for each exchange and trading pair from the dashboard
 - **Real-Time Dashboard** - React admin UI with WebSocket-driven live updates
 - **Celestial Visualization** - Positions rendered as orbiting bodies in a solar system view
 - **Volatility Charts** - Live ATR, price, and regime timeline charts
+- **Live Logs** - Engine and gateway log viewers in the admin UI
+- **UpDown Predictions** - Tracks UpDown prediction signals and their scorecards
+- **Sentinel News Monitor** - RSS feed monitoring with AI classification of incoming items
+- **Cross-Pair Arbitrage Monitor** - Compares prices across pairs and venues to surface arbitrage opportunities
 - **Backtesting** - Simulate Simple DCA against historical data (excludes the regime strategy)
 - **Parameter Optimizer** - Compare Simple DCA settings via grid search
 - **Dry-Run Mode** - Test strategies without real trades
 - **Notifications** - Configurable alerts for fills, errors, and regime changes
-- **Backup & Restore** - Automatic state backups with pruning
-
-Simulation HTTP endpoints enforce bounded, server-side request and concurrency
-limits; see [Simulation endpoint limits](docs/simulation-limits.md).
+- **Backup & Restore** - Automatic state backups with pruning, plus restore from the dashboard or offline on native installs
 - **Health Monitor** - Tracks WebSocket connectivity, latency, rate limits, and error rates
 - **PM2 Support** - Production-ready process management
+
+Simulation HTTP endpoints enforce bounded, server-side request and concurrency
+limits, so long-running backtests and optimizer runs cannot overload the gateway.
 
 ## Requirements
 
@@ -84,40 +84,27 @@ The Docker image already installs `zip` and `unzip`. Hourly fund-state snapshots
 are separate JSON recovery points and do not use these tools; they are not a
 replacement for a full backup archive.
 
-### Offline restore (native PM2)
-
-The dashboard restores a backup with the stack running. On a native PM2
-install you can instead restore it with the stack briefly offline:
-
-```bash
-npm run restore:offline -- backup-2026-01-01T00-00-00-<id>.zip
-```
-
-The command checks the archive first and stops nothing if it is refused. It
-then stops the gateway and the engines and saves the current data as a new
-backup. Only then does it apply the archive and restart the stack if it was
-running. Restored funds stay stopped until you start them from the dashboard.
-If the archive would remove funds from your configuration, add
-`--accept-fund-removal` (or `--acknowledge-removed-fund coinbase/BTC-USDC` for
-each one), as the dashboard asks.
-
-Before the first offline restore, finish any running Critical Mass commands
-or scripts, then run `npm start` once to enable writer registration. Don't run
-`npm run dev`, a second checkout, or other scripts against the same data
-directory during the restore. Docker installs use the dashboard restore.
-
-If the command is interrupted after it reserves the data directory, the stack
-refuses to start until you run `npm run restore:offline -- --recover <id>`. That
-command rolls back the partly applied archive. The restore prints the id before
-it changes anything. If you missed it, run the restore command again: it
-refuses and prints the recovery command. If a crashed process left a stale
-registration, the restore names it, and
-`npm run restore:offline -- --clear-stale-writers` removes it once that process
-has exited.
-
 ## Installation
 
-Development uses the Node major pinned in `.nvmrc` (`26`). Run `nvm use` (or `fnm use`) in the repo root to pick it up before `npm ci`.
+Clone the repository and install both the server and admin UI dependencies:
+
+```bash
+git clone https://github.com/atomantic/critical-mass.git
+cd critical-mass
+nvm use                                # or: fnm use (picks up the Node major in .nvmrc, 26)
+npm run install:all                    # Install both server and admin UI dependencies
+cp config.example.json config.json     # Copy example config and customize
+```
+
+Build the admin UI, then start the stack (see [Usage](#usage) for the dashboard and PM2 commands):
+
+```bash
+npm run build
+npm install -g pm2   # One-time prerequisite for a native install; Docker includes PM2
+npm run pm2:start
+```
+
+Then open http://localhost:5570 and complete [operator authentication](#operator-authentication).
 
 ### Operator authentication
 
@@ -138,17 +125,6 @@ For a direct local connection, opt in to setup without the secret with `OPERATOR
 Sign-in attempts are throttled per peer (5 failures per minute); successful sign-ins do not count. Behind a reverse proxy or published Docker port every client shares one socket address, so set `OPERATOR_TRUST_PROXY=true` to key the budget on the last `X-Forwarded-For` hop (the address your trusted proxy wrote; earlier hops are client-controlled).
 
 Docker Compose and Umbrel must bind the container interface for their local proxy. On a fresh container start, the entrypoint therefore generates the one-time credential at `data/operator-bootstrap-secret` with owner-only permissions; read that file from the mounted app data directory and enter it in the setup screen. Successful enrollment deletes the file. You can instead supply a fresh `OPERATOR_BOOTSTRAP_SECRET` explicitly.
-
-Save an OpenAI-compatible HTTP or HTTPS endpoint in AI Providers to test its connection and refresh its model list. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers.
-
-Sentinel RSS feeds use public destinations by default. To add a trusted LAN or Tailscale feed, select **Private LAN or Tailscale feed** and enter its numeric IP address (an RFC 1918 IPv4 or Tailscale address; the API/config field is `allowPrivate: true` on that feed). Private feeds may redirect only within that same origin (scheme, IP, and port).
-
-```bash
-git clone https://github.com/atomantic/critical-mass.git
-cd critical-mass
-npm run install:all   # Install both server and admin UI dependencies
-cp config.example.json config.json  # Copy example config and customize
-```
 
 ### Docker Compose on Linux
 
@@ -178,7 +154,7 @@ run it against an Umbrel-managed `APP_DATA_DIR`; Umbrel owns those host paths.
 
 ### API Keys
 
-> **Tip:** You can also configure exchange API keys directly in the admin dashboard UI (the **API Keys** tab) instead of editing files by hand. The UI writes the same `data/<exchange>-keys.json` files described below.
+> **Tip:** You can configure exchange API keys directly in the admin dashboard (the **API Keys** tab) instead of editing files by hand. The UI writes the same `data/<exchange>-keys.json` files described below.
 
 Create exchange-specific key files in the `data/` directory:
 
@@ -211,7 +187,7 @@ Create exchange-specific key files in the `data/` directory:
 
 ### Bot Settings (`config.json`)
 
-Each exchange can run either the fixed DCA strategy or the adaptive regime strategy:
+Each exchange can run either the regime strategy or the deprecated fixed DCA strategy:
 
 ```json
 {
@@ -248,20 +224,22 @@ false for a regime-only installation. Review every enabled DCA fund's budget
 and `dryRun` setting before enabling it; the switch applies across exchanges.
 Restart the gateway after editing the base configuration.
 
-**Simple DCA is deprecated.** Scheduled DCA, Backtest, Optimizer and the legacy
-CLI continue to work during this release. Before upgrading past it, check the
-gateway startup log for legacy funds and locally tracked orders. Verify actual
-open orders in each exchange, resolve any pending DCA buy, and review the
-**Convert DCA** action before moving a fund to Regime. The startup inventory
-does not query the exchange or change fund state; it does not replace checking
-the exchange. The converter remains available.
+### Simple DCA is deprecated
 
-Run `node scripts/check-dca-removal.js` from the installation to check
-readiness without restarting the gateway. It returns a nonzero status for
-local blockers, including disabled or removed funds that still have DCA
-state, corrupt files and interrupted conversions. Run it again immediately
-before upgrading, after draining the old DCA scheduler. Even a successful
-check cannot verify balances or orders at the exchange.
+Scheduled DCA, Backtest, Optimizer and the legacy CLI continue to work during
+this release. Before upgrading past it:
+
+- Check the gateway startup log for legacy funds and locally tracked orders.
+- Verify actual open orders on each exchange and resolve any pending DCA buy.
+- Review the **Convert DCA** action before moving a fund to Regime. The converter remains available.
+
+The startup inventory does not query the exchange or change fund state, so it
+does not replace checking the exchange. Run `node scripts/check-dca-removal.js`
+from the installation to check readiness without restarting the gateway. It
+returns a nonzero status for local blockers, including disabled or removed funds
+that still have DCA state, corrupt files and interrupted conversions. Run it
+again immediately before upgrading, after draining the old DCA scheduler. Even a
+successful check cannot verify balances or orders at the exchange.
 
 ### Configuration Options
 
@@ -296,7 +274,48 @@ check cannot verify balances or orders at the exchange.
 | `maxAssetExposure` | Maximum base asset exposure (0 = uncapped) |
 | `ladderSizeMode` | Ladder sizing: `flat`, `linear`, `sqrt`, `fibonacci` |
 
-For regime `holdbackRatio`, gross TP profit is position quantity × (target price − average cost). The engine multiplies the configured ratio by the body tier’s `holdbackScale`, caps the effective share at 0.95, and converts that share of profit to asset at the target price; the rest of the position is sized for sale. For example, with 0.01 BTC at an average cost of $100,000/BTC, a target of $110,000/BTC, ratio 0.5 and tier scale 1, gross profit is $100: $50 represents about 0.00045455 BTC of retained value, leaving about 0.00954545 BTC to sell (about 4.55% retained). This illustration excludes fees and rounds quantities to eight decimals; actual placement also applies quantity rounding, a minimum holdback, fee floors and exchange minimums. It is not a guaranteed net return. Simple DCA’s separate `holdbackPercent` setting retains its own meaning.
+For regime `holdbackRatio`, gross TP profit is position quantity × (target price − average cost). The engine multiplies the configured ratio by the body tier's `holdbackScale`, caps the effective share at 0.95, and converts that share of profit to asset at the target price; the rest of the position is sized for sale. For example, with 0.01 BTC at an average cost of $100,000/BTC, a target of $110,000/BTC, ratio 0.5 and tier scale 1, gross profit is $100: $50 represents about 0.00045455 BTC of retained value, leaving about 0.00954545 BTC to sell (about 4.55% retained). This illustration excludes fees and rounds quantities to eight decimals; actual placement also applies quantity rounding, a minimum holdback, fee floors and exchange minimums. It is not a guaranteed net return. Simple DCA's separate `holdbackPercent` setting retains its own meaning.
+
+### AI Providers
+
+Save an OpenAI-compatible HTTP or HTTPS endpoint in **AI Providers** to test its connection and refresh its model list. Local providers work with their usual endpoints, such as `http://localhost:11434/v1` for Ollama. Sentinel AI classification and UpDown screenshot analysis also use saved providers.
+
+### Sentinel RSS feeds
+
+Sentinel RSS feeds use public destinations by default. To add a trusted LAN or Tailscale feed, select **Private LAN or Tailscale feed** and enter its numeric IP address (an RFC 1918 IPv4 or Tailscale address; the API/config field is `allowPrivate: true` on that feed). Private feeds may redirect only within that same origin (scheme, IP, and port).
+
+## Backups
+
+### Offline restore (native PM2)
+
+The dashboard restores a backup with the stack running. On a native PM2
+install you can instead restore it with the stack briefly offline:
+
+```bash
+npm run restore:offline -- backup-2026-01-01T00-00-00-<id>.zip
+```
+
+The command checks the archive first and stops nothing if it is refused. It
+then stops the gateway and the engines and saves the current data as a new
+backup. Only then does it apply the archive and restart the stack if it was
+running. Restored funds stay stopped until you start them from the dashboard.
+If the archive would remove funds from your configuration, add
+`--accept-fund-removal` (or `--acknowledge-removed-fund coinbase/BTC-USDC` for
+each one), as the dashboard asks.
+
+Before the first offline restore, finish any running Critical Mass commands
+or scripts, then run `npm start` once to enable writer registration. Don't run
+`npm run dev`, a second checkout, or other scripts against the same data
+directory during the restore. Docker installs use the dashboard restore.
+
+If the command is interrupted after it reserves the data directory, the stack
+refuses to start until you run `npm run restore:offline -- --recover <id>`. That
+command rolls back the partly applied archive. The restore prints the id before
+it changes anything. If you missed it, run the restore command again: it
+refuses and prints the recovery command. If a crashed process left a stale
+registration, the restore names it, and
+`npm run restore:offline -- --clear-stale-writers` removes it once that process
+has exited.
 
 ## Usage
 
@@ -314,9 +333,9 @@ processes with fresh values. `npm run pm2:start` and `npm run pm2:restart` use t
 same sequence: stop and confirm the gateway first while engines remain available
 for its drain, then stop the engines and development UI, recreate the processes,
 and save the PM2 list only after all four report online. Engines are launched
-before the gateway; this does not wait for fund initialization or migration, so
-follow [UPGRADE.md](UPGRADE.md) when upgrading on-disk state. A failed stop or
-port check aborts startup; inspect the error and PM2 status before retrying.
+before the gateway; this does not wait for fund initialization or migration. When
+upgrading on-disk state, use `npm run upgrade` (see [PM2 (Production)](#pm2-production)).
+A failed stop or port check aborts startup; inspect the error and PM2 status before retrying.
 `npm run pm2:stop` uses the same shutdown order and keeps process registrations.
 Production PM2 uses the ports in `ecosystem.config.cjs`. The development launcher accepts port overrides.
 
@@ -336,11 +355,11 @@ repository root. In a worktree with linked installs, reinstall in the checkout
 that owns the dependency directories. Set `CRITICAL_MASS_SKIP_INSTALL_CHECK=1`
 for an intentionally different install.
 
-`npm run dev` (`scripts/dev.js`) starts exactly two children: the gateway
-(`server.js`) and the Vite UI. It does not start any exchange engine. The gateway
-reaches the engines over IPC, so without running engines the dashboard loads but
-regime commands fail with HTTP 503 `Engine unavailable: IPC not connected`.
-Start the three engines first, with PM2 selecting only them:
+`npm run dev` starts exactly two children: the gateway (`server.js`) and the Vite UI.
+It does not start any exchange engine. The gateway reaches the engines over IPC,
+so without running engines the dashboard loads but regime commands fail with
+HTTP 503 `Engine unavailable: IPC not connected`. Start the three engines first,
+with PM2 selecting only them:
 
 ```bash
 npm install -g pm2   # One-time prerequisite
@@ -358,7 +377,6 @@ pm2 delete critical-mass-coinbase critical-mass-gemini critical-mass-cryptocom
 Warnings:
 - The production gateway and development gateway share port 5570 by default. Set `PORT` to override the development gateway port, `VITE_PORT` for Vite, and `VITE_API_PORT` if Vite should proxy to a different gateway. `npm run dev:server` and `npm run dev:ui` launch the two independently.
 - Engines auto-resume configured funds on start. Use a separate development checkout/configuration with funds disabled or `dryRun: true` so no real orders are placed.
-- See [docs/pm2-architecture.md](docs/pm2-architecture.md#development-topology) for the topology.
 
 **Production**
 
@@ -403,62 +421,22 @@ npm run pm2:restart    # Restart
 npm run pm2:stop       # Stop
 ```
 
-Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Review the [upgrade notes](UPGRADE.md#routine-upgrade) for any version-specific operator actions.
+Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Read its output for any version-specific operator actions before the upgrade finishes.
 
 ## Testing
 
+Developer quick reference (contributor details live in `CLAUDE.md`):
+
 ```bash
-npm test                                   # whole backend suite
-npm test -- --test-reporter=spec           # full Node test output (default shows failures and a summary)
-npm test -- tests/fill-ledger.test.js      # one file (or a directory) instead of the suite
-npm test -- tests/fill-ledger.test.js --test-name-pattern="holdback"
-npm run test:watch                         # re-run on change (combine with a file path)
-npm run test:changed                       # tests changed vs origin/main, plus tests that
-                                           # mention a changed src/, shared/ or engines/ file
-npm run test:admin                         # admin (Vitest) suite after npm ci --prefix admin
-npm run test:browser-smoke                  # optional React 19 smoke in local Chromium
-npm run test:all                           # backend, then admin
-npm run lint:admin                         # ESLint on admin/ with zero warnings allowed
-npm run typecheck                          # tsc over backend, engines, shared modules and tooling
-npm run check                              # test:all, lint:admin, typecheck, then the admin build
+npm run check              # full gate: backend + admin tests, admin lint, typecheck, admin build
+npm test                   # backend suite (npm test -- tests/<file>.test.js to run one file)
+npm run test:admin         # admin (Vitest) suite
+npm run lint:admin         # ESLint on admin/
+npm run typecheck          # ratcheted TypeScript check
 ```
 
-Backend tests time out individually after two minutes by default. Pass
-`--test-timeout=<milliseconds>` after `npm test --` to override that limit.
-The entire backend run has a 15-minute limit. Set
-`CRITICAL_MASS_TEST_RUN_TIMEOUT_MS` to override it in milliseconds or set it to
-`0` to disable it. Watch mode has no whole-run limit.
-
-**Typecheck ratchet.** `jsconfig.json` enables `checkJs`, and `npm run typecheck`
-(`scripts/typecheck.js`) runs `tsc --noEmit -p jsconfig.json` and compares the
-per-file error counts with `typecheck-baseline.json` (`{ "<posix path>": <count> }`,
-counts only). It fails when a file has more errors than its baseline or a file not in
-the baseline gains any; it does not fail when counts drop, it asks you to lower the
-baseline. After fixing errors, run `npm run typecheck -- --update` to lower the
-baseline when convenient; this is optional for pull requests. `--update --force`
-rewrites it to exactly the current counts; use it only when a toolchain bump
-legitimately shifts counts, or when a
-baselined file was renamed or split (the new path counts as a clean file), and say so in
-the PR after checking that the baseline diff only moves the existing errors. `typescript` and `@types/node` are exact-pinned devDependencies, so the image
-(`npm ci --omit=dev`) is unaffected and the counts are the same on every machine.
-Errors inside `node_modules` are ignored. CI uses the same `npm run typecheck` command and accepts improvements while still rejecting regressions.
-
-File or directory arguments replace the default file list; `--test-*` and other
-options keep forwarding to `node --test`. Every launch goes through the runner,
-so tests always run against a disposable temp data root with the quiet-console,
-isolated-data-root and skip-fsync preloads and can never resolve the real
-`data/`. Do not run `node --test` directly: it refuses to start without that
-isolation. The backend suite needs only the root `npm ci`. `test:changed`
-follows static relative imports from changed files to their tests, including
-imports through scripts, entry points and test helpers. It falls back to the
-full suite when a changed backend file has no known test dependency, or a
-runner-wide input such as a preload changes.
-Set `TEST_CONSOLE=1` to keep console output that the quiet-console preload
-otherwise suppresses.
-
-The gateway retains Express as an accepted framework dependency; see the
-[HTTP framework decision](docs/gateway-http-dependency.md) for its scope,
-maintenance obligations and criteria for revisiting it.
+Always run tests through `npm test`, not `node --test` directly. Backend tests
+run against a disposable data directory, so they never touch your real `data/`.
 
 ## Safety Features
 
@@ -514,7 +492,7 @@ drawdown, and capital checks still apply to new ladders.
 
 1. Go to [Crypto.com Exchange API Settings](https://exchange.crypto.com/settings/api)
 2. Create new API key with **Trade** permissions (leave withdrawals off)
-3. Copy the API key and secret to `data/cryptocom-keys.json`
+3. Save the API key and secret via the admin UI (**API Keys** tab) or copy them to `data/cryptocom-keys.json`
 
 ## License
 
