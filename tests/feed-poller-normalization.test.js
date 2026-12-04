@@ -11,8 +11,8 @@ const fetchXML = async (xml) => {
   const warnings = [];
   const context = {
     module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-    require: (id) => id === '../url-validator'
-      ? { safeFetch: async () => ({ ok: true, text: async () => xml }) }
+    require: (id) => id === '../bounded-fetch'
+      ? { BoundedFetchEndpointError: Error, fetchBounded: async () => ({ ok: true, text: async () => xml }) }
       : id === '../logger'
         ? { createContextLogger: () => ({ warn: (...args) => warnings.push(args) }) }
         : realRequire(id),
@@ -60,8 +60,8 @@ describe('feed item normalization', () => {
     const responseCaps = [];
     const context = {
       module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-      require: (id) => id === '../url-validator'
-        ? { safeFetch: async (url, options) => {
+      require: (id) => id === '../bounded-fetch'
+        ? { BoundedFetchEndpointError: Error, fetchBounded: async (url, _init, options) => {
           active++;
           peak = Math.max(peak, active);
           responseCaps.push(options.maxResponseBytes);
