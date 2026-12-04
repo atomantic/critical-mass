@@ -357,6 +357,9 @@ const createTpPlacement = ({
       // that resets it). No-op for the live executor, which already tracks
       // cost basis on `body.costBasis` independently of order placement.
       result = await getOrderExecutor().placeBodyTpOrder(sellQty, tpPrice, body.id, body.avgPrice, {
+        // Dry-run executor derives cost basis (fees once) and holdback from these.
+        bodyAssetQty: body.assetQty,
+        bodyCostBasis: body.costBasis,
         // Guarded: the order is already resting, so a failed save must not
         // turn it into a pending placement the executor stops tracking; the
         // failure counts toward the health monitor's persistence limit instead.

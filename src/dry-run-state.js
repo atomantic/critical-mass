@@ -53,6 +53,7 @@ const pendingStates = new Map();
  * @property {boolean} isDryRun - Whether dry-run mode is enabled
  * @property {DryRunExecutorState} executor - Executor state
  * @property {import('./types').RegimePositionState} position - Position state
+ * @property {Object<string, number>} [configOverrides] - Paper-tuned config values (never written to config.json)
  * @property {ReturnType<ReturnType<typeof import('./tp-optimizer').createTpOptimizer>['exportState']>} [tpOptimizer]
  * @property {ReturnType<ReturnType<typeof import('./size-optimizer').createSizeOptimizer>['exportState']>} [sizeOptimizer]
  */
