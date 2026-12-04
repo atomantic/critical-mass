@@ -18,8 +18,12 @@ vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => <div>Celestial visualization</div> }))
 
-beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
-afterEach(() => { vi.clearAllMocks() })
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.clearAllMocks()
+})
 
 const config = { productId: 'BTC-USDC', maxCycleBuys: 3, baseSizeUsdc: 100, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative' }
 
@@ -157,6 +161,21 @@ describe('app Simple DCA banner', () => {
     await waitFor(() => expect(api.fetch).toHaveBeenCalled())
     await act(async () => {})
     expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()
+  })
+
+  it('re-reads the inventory after trade activity', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let funds = [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 0, sells: 0, pendingBuy: 0, placements: 1 }]
+    const api = mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds }) })
+    renderBanner()
+    expect(await screen.findByRole('link', { name: 'coinbase/BTC-USDC' })).toBeTruthy()
+    funds = []
+    await act(async () => {
+      socket.emit('trade:event', { exchange: 'coinbase', pair: 'BTC-USDC' })
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull())
+    expect(api.fetch).toHaveBeenCalledTimes(2)
   })
 
   it('re-reads the inventory after a conversion and when the selected fund changes', async () => {

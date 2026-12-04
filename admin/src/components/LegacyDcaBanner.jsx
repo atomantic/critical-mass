@@ -10,9 +10,12 @@ import { LEGACY_DCA_CHANGED_EVENT, describeLegacyDcaCounts } from '../utils/lega
  * switching funds re-reads the inventory.
  */
 export default function LegacyDcaBanner({ fundKey = '' }) {
+  // Trade activity (fills, sells, resolved placements) can change the counts.
   const { data, error, reload } = useOwnedResource('/api/legacy-dca', {
     refreshKey: fundKey,
     errorMessage: 'Could not load the Simple DCA inventory.',
+    events: ['trade:event'],
+    minIntervalMs: 5000,
   })
 
   useEffect(() => {

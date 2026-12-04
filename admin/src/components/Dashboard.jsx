@@ -238,6 +238,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
           pair={pair}
           onResolved={async (data) => {
             setLiveData(previous => ({ ...previous, placementIntents: data.placementIntents }))
+            window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
             if (!await fetchLive()) throw new Error('Status unavailable')
           }}
         />

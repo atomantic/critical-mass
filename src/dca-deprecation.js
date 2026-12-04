@@ -7,7 +7,7 @@ const { DATA_DIR } = require('./paths');
 const { resolveFundPath } = require('./fund-paths');
 const { log: writeLog } = require('./logger');
 const { fundLabel } = require('./shared-utils');
-const { describePlacementIntents } = require('./placement-intent-storage');
+const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('./placement-intent-document');
 const { LEGACY_DCA_ORDER_STATUSES, countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../shared/legacy-dca.mjs');
 
 const FOLLOW_UP = 'Verify open orders in the exchange and review Convert DCA before upgrading past the deprecation release.';
@@ -17,7 +17,28 @@ const FOLLOW_UP = 'Verify open orders in the exchange and review Convert DCA bef
 const orderStatuses = new Set(LEGACY_DCA_ORDER_STATUSES);
 
 /** @param {string} exchange @param {string} pair */
-const stateFilePath = (exchange, pair) => join(resolveFundPath(resolveFundPath(DATA_DIR, exchange), pair), 'state.json');
+const fundDirPath = (exchange, pair) => resolveFundPath(resolveFundPath(DATA_DIR, exchange), pair);
+
+/** @param {string} exchange @param {string} pair */
+const stateFilePath = (exchange, pair) => join(fundDirPath(exchange, pair), 'state.json');
+
+/**
+ * A fund's persisted placement intents, read without creating any directory
+ * (placement-intent-storage resolves its path through a creating helper).
+ * A missing or unreadable file yields no rows; the fund dashboard's
+ * Unresolved Placements panel already reports an unreadable one.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {Array<any>}
+ */
+const readPlacementIntents = (exchange, pair) => {
+  const file = join(fundDirPath(exchange, pair), PLACEMENT_INTENTS_FILENAME);
+  try {
+    return parsePlacementIntentsDocument(readFileSync(file, 'utf8'), file);
+  } catch {
+    return [];
+  }
+};
 
 /**
  * Read one Simple DCA state file without changing it. A missing file is not an
@@ -68,7 +89,7 @@ function inspectDcaState(sources) {
 const inventoryLegacyDca = ({
   configuredFunds = getConfiguredFunds(),
   stateFile = stateFilePath,
-  describeIntents = describePlacementIntents,
+  describeIntents = readPlacementIntents,
 } = {}) => configuredFunds.flatMap(/** @returns {LegacyDcaEntry[]} */ ({ exchange, pair }) => {
   const label = fundLabel(exchange, pair);
   let file;
@@ -103,7 +124,7 @@ const reportDcaDeprecation = ({
   configuredFunds = getConfiguredFunds(),
   enabled = getGlobalConfig().simpleDcaEnabled,
   stateFile = stateFilePath,
-  describeIntents = describePlacementIntents,
+  describeIntents = readPlacementIntents,
   log = writeLog,
 } = {}) => {
   if (enabled) {
