@@ -40,7 +40,10 @@ const { tradeEvents } = require('./trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
 const { trimLadderToLimits } = require('./ladder-calculator');
-const { resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps } = require('./regime-pure-helpers');
+const {
+  resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
+  getLadderAutoSwitch, resolveEffectiveEntryMode,
+} = require('./regime-pure-helpers');
 
 /**
  * Risk-manager block-reason prefixes that are cap conditions, mapped to the
@@ -123,33 +126,14 @@ const createEntryEvaluator = ({
     // operations all keep running; only NEW entries are held.
     if (blockingPlacementIntents().length > 0) return;
 
-    // Determine effective entry mode
-    let effectiveMode = config.entryMode || 'reactive';
-
-    // Auto-switch to ladder mode if enabled and volatility is expanded
-    if (config.ladderAutoSwitch && getMarketState().volBaseline > 0) {
-      const volExpansion = getMarketState().realizedVol / getMarketState().volBaseline;
-      const volThreshold = config.ladderAutoSwitchVolMult || 2.0;
-      if (volExpansion >= volThreshold) {
-        if (effectiveMode !== 'ladder') {
-          logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${volThreshold}x threshold, rVol=${getMarketState().realizedVol.toFixed(4)} baseline=${getMarketState().volBaseline.toFixed(4)})`);
-        }
-        effectiveMode = 'ladder';
-      }
+    const marketState = getMarketState();
+    const autoSwitch = getLadderAutoSwitch(config, marketState);
+    if (config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
+      const { volExpansion, threshold } = autoSwitch;
+      logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${marketState.realizedVol.toFixed(4)} baseline=${marketState.volBaseline.toFixed(4)})`);
     }
 
-    // Don't switch modes mid-cycle if we have an active position
-    // (prevents inconsistent behavior during a trade cycle)
-    if (positionState.totalAsset > 0) {
-      // If ladder is active, stay in ladder mode
-      if (positionState.ladderActive) {
-        effectiveMode = 'ladder';
-      } else {
-        // Otherwise stay in reactive mode
-        effectiveMode = 'reactive';
-      }
-    }
-
+    const effectiveMode = resolveEffectiveEntryMode(config, marketState, positionState);
     if (effectiveMode === 'ladder') {
       await evaluateLadderEntry();
     } else {

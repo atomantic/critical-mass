@@ -9,6 +9,7 @@ const { describePlacementIntents } = require('./placement-intent-storage');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
+const { getLadderAutoSwitch, resolveEffectiveEntryMode } = require('./regime-pure-helpers');
 
 /**
  * Build the dashboard pendingOrders payload: enrich the executor's tracked
@@ -86,6 +87,7 @@ const buildRegimeEngineStatus = ({
   const pendingEntry = isDryRun
     ? dryRunState.pendingOrders.find(order => order.type === 'entry')
     : executorOrders.find(order => order.type === 'entry');
+  const autoSwitch = getLadderAutoSwitch(config, marketState);
   return {
     isRunning,
     isDryRun,
@@ -137,22 +139,10 @@ const buildRegimeEngineStatus = ({
       mergeProximityScale: config.mergeProximityScale ?? 1.0,
       macroEnabled: config.macroEnabled || false,
     },
-    // Effective entry mode (may differ from config due to auto-switch)
-    entryMode: (() => {
-      let mode = config.entryMode || 'reactive';
-      if (config.ladderAutoSwitch && marketState.volBaseline > 0) {
-        const volExpansion = marketState.realizedVol / marketState.volBaseline;
-        if (volExpansion >= (config.ladderAutoSwitchVolMult || 2.0)) {
-          mode = 'ladder';
-        }
-      }
-      return mode;
-    })(),
-    // Auto-switch debug info
-    autoSwitch: config.ladderAutoSwitch ? {
-      volExpansion: marketState.volBaseline > 0 ? parseFloat((marketState.realizedVol / marketState.volBaseline).toFixed(2)) : 0,
-      threshold: config.ladderAutoSwitchVolMult || 2.0,
-      wouldTrigger: marketState.volBaseline > 0 && (marketState.realizedVol / marketState.volBaseline) >= (config.ladderAutoSwitchVolMult || 2.0),
+    entryMode: resolveEffectiveEntryMode(config, marketState, positionState),
+    autoSwitch: autoSwitch ? {
+      ...autoSwitch,
+      volExpansion: parseFloat(autoSwitch.volExpansion.toFixed(2)),
     } : null,
     ladder: positionState.ladderActive ? {
       active: true,

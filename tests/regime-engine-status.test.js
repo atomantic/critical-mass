@@ -25,6 +25,20 @@ after(() => {
 });
 
 describe('engine status projection', () => {
+  it('reports the held cycle mode when it differs from the configured mode (#2714)', () => {
+    const engine = makeEngine();
+    const position = engine._getPositionState();
+    const config = engine._getConfig();
+
+    position.totalAsset = 1;
+    config.entryMode = 'ladder';
+    assert.equal(engine.getStatus().entryMode, 'reactive');
+
+    position.ladderActive = true;
+    config.entryMode = 'reactive';
+    assert.equal(engine.getStatus().entryMode, 'ladder');
+  });
+
   it('values the held position at the snapshot price after a fill between ticks (#2642)', () => {
     const engine = makeEngine();
     const position = engine._getPositionState();
