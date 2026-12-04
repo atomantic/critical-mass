@@ -1,0 +1,1 @@
+- The UpDown form fields (app quote, your contract, position tracker, trade history and AI provider) now share the admin's field style and keyboard focus ring.

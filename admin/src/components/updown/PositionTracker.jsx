@@ -1,5 +1,6 @@
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import { FormInput } from '../ui/FormControls'
 import { useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
@@ -93,29 +94,8 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
       <div className="space-y-3">
         {error && <div className="text-xs text-red-400" role="alert">{error}</div>}
         <div role="status" className={confirmation ? 'text-xs text-green-400' : 'sr-only'}>{confirmation}</div>
-        <div>
-          <label htmlFor="entry-price" className="text-xs text-gray-400 block mb-1">Entry Price ($)</label>
-          <input
-            id="entry-price"
-            type="number"
-            value={entryPrice}
-            onChange={e => setEntryPrice(e.target.value)}
-            placeholder="97500"
-            className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white placeholder-gray-400 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="contracts" className="text-xs text-gray-400 block mb-1">Contracts (0.01 BTC each)</label>
-          <input
-            id="contracts"
-            type="number"
-            value={amount}
-            onChange={e => setAmount(e.target.value)}
-            placeholder="1"
-            className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white placeholder-gray-400 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-          />
-        </div>
+        <FormInput id="entry-price" label="Entry Price ($)" type="number" rawNumber value={entryPrice} onChange={setEntryPrice} placeholder="97500" />
+        <FormInput id="contracts" label="Contracts (0.01 BTC each)" type="number" rawNumber value={amount} onChange={setAmount} placeholder="1" />
 
         {/* Computed P&L */}
         {hasPosition && pnl != null && (

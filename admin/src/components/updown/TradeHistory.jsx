@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import { FormInput } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { memo, Fragment, useState, useId } from 'react'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -29,18 +30,6 @@ function contractLine(t) {
   return parts.join(' · ')
 }
 
-function amountInputClass(readOnly, invalid) {
-  const base = 'w-full border rounded-sm px-2 py-1 text-xs focus:outline-hidden focus-visible:ring-2'
-  if (readOnly) {
-    return `${base} bg-gray-900/60 border-gray-700/60 text-gray-400 cursor-not-allowed focus-visible:ring-gray-400`
-  }
-  const editable = 'bg-gray-800 text-white placeholder-gray-400'
-  const border = invalid
-    ? 'border-red-500 focus:border-red-500 focus-visible:ring-red-400'
-    : 'border-gray-700 focus:border-emerald-500 focus-visible:ring-emerald-400'
-  return `${base} ${editable} ${border}`
-}
-
 function isExpression(str) {
   return typeof str === 'string' && str.includes('+')
 }
@@ -61,12 +50,9 @@ async function readTrades(options) {
 }
 
 function TradeHistory() {
-  const dateId = useId()
   const costId = useId()
   const returnId = useId()
-  const noteId = useId()
   const directionId = useId()
-  const boughtId = useId()
   const costErrorId = useId()
   const returnErrorId = useId()
   const importedAmountsId = useId()
@@ -251,33 +237,22 @@ function TradeHistory() {
           <div className="text-xs font-medium text-emerald-400 mb-1">
             {editId != null ? 'Edit Trade' : 'New Trade'}
           </div>
-          <div>
-            <label htmlFor={dateId} className="text-2xs text-gray-400 block mb-0.5">Date</label>
-            <input
-              id={dateId}
-              disabled={busy}
-              type="date"
-              value={form.date}
-              onChange={e => setForm({ ...form, date: e.target.value })}
-              className="w-full min-w-0 bg-gray-800 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-400"
-            />
-          </div>
+          <FormInput label="Date" type="date" disabled={busy} value={form.date} onChange={date => setForm({ ...form, date })} controlClassName="min-w-0" />
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label htmlFor={costId} className="text-2xs text-gray-400 block mb-0.5">Cost (Open)</label>
-              <input
+              <FormInput
                 id={costId}
+                label="Cost (Open)"
                 disabled={busy}
                 readOnly={editingImported}
                 type="text"
                 inputMode="decimal"
                 value={form.cost}
-                onChange={e => updateAmount('cost', e.target.value)}
+                onChange={value => updateAmount('cost', value)}
                 placeholder={editingImported ? undefined : '200+300'}
                 required={!editingImported}
                 aria-invalid={Boolean(validationErrors.cost)}
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.cost ? costErrorId : undefined}
-                className={amountInputClass(editingImported, validationErrors.cost)}
               />
               {validationErrors.cost && (
                 <div id={costErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.cost}</div>
@@ -287,20 +262,19 @@ function TradeHistory() {
               )}
             </div>
             <div>
-              <label htmlFor={returnId} className="text-2xs text-gray-400 block mb-0.5">Return (Close)</label>
-              <input
+              <FormInput
                 id={returnId}
+                label="Return (Close)"
                 disabled={busy}
                 readOnly={editingImported}
                 type="text"
                 inputMode="decimal"
                 value={form.returnAmount}
-                onChange={e => updateAmount('returnAmount', e.target.value)}
+                onChange={value => updateAmount('returnAmount', value)}
                 placeholder={editingImported ? undefined : '300+350'}
                 required={!editingImported}
                 aria-invalid={Boolean(validationErrors.returnAmount)}
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.returnAmount ? returnErrorId : undefined}
-                className={amountInputClass(editingImported, validationErrors.returnAmount)}
               />
               {validationErrors.returnAmount && (
                 <div id={returnErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.returnAmount}</div>
@@ -315,17 +289,7 @@ function TradeHistory() {
               Amounts come from app fills. Re-import to change them.
             </p>
           )}
-          <div>
-            <label htmlFor={boughtId} className="text-2xs text-gray-400 block mb-0.5">Bought at (optional — teaches the dip-buy detector your entry)</label>
-            <input
-              id={boughtId}
-              disabled={busy}
-              type="time"
-              value={form.boughtTime}
-              onChange={e => setForm({ ...form, boughtTime: e.target.value })}
-              className="w-full bg-gray-800 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-400"
-            />
-          </div>
+          <FormInput label="Bought at (optional — teaches the dip-buy detector your entry)" type="time" disabled={busy} value={form.boughtTime} onChange={boughtTime => setForm({ ...form, boughtTime })} />
           <div>
             <span id={directionId} className="text-2xs text-gray-400 block mb-0.5">Direction</span>
             <div role="group" aria-labelledby={directionId} className="flex gap-1">
@@ -343,18 +307,7 @@ function TradeHistory() {
               ))}
             </div>
           </div>
-          <div>
-            <label htmlFor={noteId} className="text-2xs text-gray-400 block mb-0.5">Note (optional)</label>
-            <input
-              id={noteId}
-              disabled={busy}
-              type="text"
-              value={form.note}
-              onChange={e => setForm({ ...form, note: e.target.value })}
-              placeholder="e.g. Up $500 range, hit target"
-              className="w-full bg-gray-800 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white placeholder-gray-400 focus:outline-hidden focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-400"
-            />
-          </div>
+          <FormInput label="Note (optional)" type="text" disabled={busy} value={form.note} onChange={note => setForm({ ...form, note })} placeholder="e.g. Up $500 range, hit target" />
           {form.cost && form.returnAmount && !Number.isNaN(parsedCost) && !Number.isNaN(parsedReturnAmount) && (
             <div className="text-xs">
               <span className="text-gray-400">P&L: </span>

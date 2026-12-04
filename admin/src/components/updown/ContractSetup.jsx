@@ -1,7 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import { FormInput, FormSelect } from '../ui/FormControls'
+import { FormInput, FormSelect, inputClassName } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useNotify } from '../useToast'
@@ -390,7 +390,7 @@ function ContractSetup({ initialContract }) {
             aria-label="AI Provider"
             value={selectedProvider}
             onChange={e => setSelectedProvider(e.target.value)}
-            className="bg-gray-900 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-purple-500 focus-visible:ring-2 focus-visible:ring-purple-400"
+            className={inputClassName('compact')}
           >
             <option value="">Provider...</option>
             {(providers || []).map(p => (
@@ -403,7 +403,7 @@ function ContractSetup({ initialContract }) {
             value={selectedModel}
             onChange={e => setSelectedModel(e.target.value)}
             disabled={!currentProviderModels.length}
-            className="bg-gray-900 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-purple-500 focus-visible:ring-2 focus-visible:ring-purple-400 disabled:opacity-50"
+            className={`${inputClassName('compact')} disabled:opacity-50`}
           >
             <option value="">Model...</option>
             {currentProviderModels.map(m => (

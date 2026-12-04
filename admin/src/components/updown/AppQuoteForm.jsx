@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../ui/Button'
+import { FormInput, FormSelect } from '../ui/FormControls'
 import { apiDelete, apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread } from '../../utils/format.mjs'
 
@@ -7,7 +8,6 @@ import { formatSpread } from '../../utils/format.mjs'
 // listed contracts, so nothing is recorded without a click.
 
 const URL = '/api/updown/app-quotes'
-const FIELD = 'w-full bg-gray-900 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400'
 const localMs = (value) => (value ? new Date(value).getTime() : undefined)
 
 async function send(body) {
@@ -69,14 +69,13 @@ export function ScreenshotQuote({ extracted }) {
       <div role="status" className={quote && recorded ? 'text-gray-200' : 'sr-only'}>
         {quote && recorded && `Spread ${formatSpread(quote.halfSpread)} a side recorded`}
       </div>
-      <label className="block text-2xs text-gray-400">Captured (only if this is an older screenshot)
-        <input type="datetime-local" step="1" value={captured} disabled={saving} onChange={(e) => setCaptured(e.target.value)} className={FIELD} />
-      </label>
+      <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} disabled={saving} onChange={setCaptured} />
       {quote && !recorded && <Button onClick={save} disabled={saving} variant="primary" size="compact-xs" className="w-full">Record quote</Button>}
     </div>
   )
 }
 
+const RANGE_OPTIONS = [{ value: '2000', label: '$2,000' }, { value: '500', label: '$500' }]
 const EMPTY = { range: '2000', shown: '', up: '', down: '', floor: '', captured: '', expiry: '' }
 
 const n = (value) => value.toLocaleString('en-US')
@@ -90,8 +89,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
   const field = (name) => ({
     value: form[name],
     disabled: saving,
-    onChange: (e) => setForm((f) => ({ ...f, [name]: e.target.value })),
-    className: FIELD,
+    onChange: (v) => setForm((f) => ({ ...f, [name]: v })),
   })
 
   const save = async () => {
@@ -130,13 +128,13 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
       <summary className="min-h-11 py-3.5 cursor-pointer text-gray-400">Record an app quote</summary>
       <div className="grid grid-cols-2 gap-1.5 mt-1.5">
         <p className="text-2xs text-gray-400 col-span-2">Enter the captured time to the second (from the screenshot), and import the app&apos;s order history after trading — they show which price the app uses.</p>
-        <label className="text-2xs text-gray-400">Range<select {...field('range')}><option value="2000">$2,000</option><option value="500">$500</option></select></label>
-        <label className="text-2xs text-gray-400">Bitcoin price<input type="number" {...field('shown')} /></label>
-        <label className="text-2xs text-gray-400">Up<input type="number" {...field('up')} /></label>
-        <label className="text-2xs text-gray-400">Down<input type="number" {...field('down')} /></label>
-        <label className="text-2xs text-gray-400">Stop (floor, with Up selected)<input type="number" {...field('floor')} /></label>
-        <label className="text-2xs text-gray-400 col-span-2">Expiry (blank: this Saturday)<input type="date" {...field('expiry')} className={`${FIELD} min-w-0`} /></label>
-        <label className="text-2xs text-gray-400 col-span-2">Captured (blank: now)<input type="datetime-local" step="1" {...field('captured')} /></label>
+        <FormSelect label="Range" options={RANGE_OPTIONS} {...field('range')} />
+        <FormInput label="Bitcoin price" type="number" rawNumber {...field('shown')} />
+        <FormInput label="Up" type="number" rawNumber {...field('up')} />
+        <FormInput label="Down" type="number" rawNumber {...field('down')} />
+        <FormInput label="Stop (floor, with Up selected)" type="number" rawNumber {...field('floor')} />
+        <FormInput label="Expiry (blank: this Saturday)" type="date" className="col-span-2" controlClassName="min-w-0" {...field('expiry')} />
+        <FormInput label="Captured (blank: now)" type="datetime-local" step="1" className="col-span-2" {...field('captured')} />
         {error && <div role="alert" className="text-red-400 col-span-2">{error}</div>}
         <div role="status" className={done ? 'text-gray-200 col-span-2' : 'sr-only'}>
           {done && `Spread ${formatSpread(done.halfSpread)} a side recorded`}
