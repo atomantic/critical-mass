@@ -532,7 +532,7 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
 // marker.
 // ---------------------------------------------------------------------------
 
-const { isFullTpExecution, pruneStaleTpCancelMarkers } = require('../src/regime-engine');
+const { isFullTpExecution, pruneStaleTpCancelMarkers } = require('../src/regime-pure-helpers');
 
 const buyFill = (orderId, size = '0.01') => [{
   tradeId: `${orderId}-t1`, orderId, side: 'buy', price: '50000', size,

@@ -39,7 +39,8 @@ adapters.getAdapter = () => ({
 });
 
 
-const { createRegimeEngine, collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime-engine');
+const { collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime-pure-helpers');
 const { createOrderExecutor } = require('../src/order-executor');
 
 const TEST_PAIR = '__testpartial__';

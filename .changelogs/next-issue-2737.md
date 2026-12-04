@@ -1,0 +1,1 @@
+- Keep the regime engine interface focused on engine creation and require callers to provide the trading pair explicitly.

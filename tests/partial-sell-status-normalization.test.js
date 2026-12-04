@@ -21,7 +21,7 @@ const crypto = require('crypto');
 
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
-const { cancelPartialFillOrder } = require('../src/regime-engine');
+const { cancelPartialFillOrder } = require('../src/regime-fill-handler');
 const { useVirtualClock } = require('./virtual-clock');
 
 const PRODUCT_ID = 'BTC-USD';

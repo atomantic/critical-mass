@@ -138,33 +138,13 @@ const MIN_FILL_DRIFT_SWEEP_MS = 60_000;
 /**
  * Create regime engine instance.
  *
- * Two signatures (string-typed second arg disambiguates):
- *   createRegimeEngine(exchange, exchangeConfig, callbacks)
- *   createRegimeEngine(exchange, pair, exchangeConfig, callbacks)
- *
  * @param {string} exchange
- * @param {string|Object} pairOrExchangeConfig
- * @param {Object} [exchangeConfigOrCallbacks]
- * @param {Object} [maybeCallbacks]
+ * @param {string} pair
+ * @param {Object} exchangeConfig
+ * @param {Object} [callbacks]
  * @returns {Object}
  */
-const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCallbacks, maybeCallbacks) => {
-  let pair;
-  let exchangeConfig;
-  let callbacks;
-  if (typeof pairOrExchangeConfig === 'string') {
-    pair = pairOrExchangeConfig;
-    exchangeConfig = exchangeConfigOrCallbacks || {};
-    callbacks = maybeCallbacks || {};
-  } else {
-    pair = null;
-    exchangeConfig = pairOrExchangeConfig || {};
-    callbacks = exchangeConfigOrCallbacks || {};
-  }
-
-  const { getDefaultPair } = require('./config-utils');
-  if (!pair) pair = getDefaultPair(exchange) || exchangeConfig.productId || 'default';
-
+const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const { productId } = exchangeConfig;
   const config = getRegimeConfig(exchange, pair);
   const baseCurrency = getBaseCurrency(productId);
@@ -3085,22 +3065,4 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
 module.exports = {
   createRegimeEngine,
-  createInitialMarketState,
-  createInitialPositionState,
-  restorePersistedCycleId,
-  repairHistoricalFillAnnotations,
-  planBodyGrowthFromRecoveredBuyRows,
-  cancelPartialFillOrder,
-  buildPartialFillData,
-  makeFillDedupKey,
-  resolveEntryBudget,
-  isBuyAlreadyCommitted,
-  isUnsettledBuyRow,
-  collectBuyBookingBatch,
-  boundRecoveredBuyRows,
-  measureUnbookedOrderQty,
-  shouldSkipBuyRecommit,
-  isStrandedDustBody,
-  isFullTpExecution,
-  pruneStaleTpCancelMarkers,
 };

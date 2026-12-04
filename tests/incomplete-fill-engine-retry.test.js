@@ -33,7 +33,8 @@ const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
-const { createRegimeEngine, buildPartialFillData } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime-engine');
+const { buildPartialFillData } = require('../src/regime-pure-helpers');
 
 const TEST_PAIR = '__testincompletefillretry__';
 
