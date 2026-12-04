@@ -272,7 +272,13 @@ it('shows a failed history clear inline in the open dialog and clears it on retr
   const alert = await within(dialog).findByRole('alert')
   expect(alert.textContent).toContain('Disk full')
   failDelete = false
+  const retry = Promise.withResolvers()
+  replyToApi.mockImplementationOnce(() => retry.promise)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Clear History' }))
+  // Retry clears the stale error while the dialog is still open and pending.
+  await waitFor(() => expect(within(dialog).queryByRole('alert')).toBeNull())
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  await act(async () => retry.resolve(ok({ success: true })))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
