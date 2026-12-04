@@ -310,18 +310,17 @@ module.exports = (app, deps) => {
         });
       },
     });
-    if (!prepared.valid) return sendValidationErrors(res, prepared.errors);
+    if (!prepared.valid) {
+      if (prepared.status === 409) {
+        logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected Dry Run change while the fund is flagged running`, {
+          action: 'update-config', dryRun: updates.dryRun,
+        });
+        return res.status(409).json({ success: false, error: prepared.error });
+      }
+      return sendValidationErrors(res, prepared.errors);
+    }
 
     const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange));
-    if (result.restartRequired) {
-      logger.warn(`⚠️ [${exchange}/${pair}] Config persisted; dry-run mode requires an engine restart`, {
-        action: 'update-config', persisted: true, applied: false, restartRequired: true,
-      });
-      return res.json({
-        success: true, persisted: true, applied: false, restartRequired: true,
-        config: getFundConfig(exchange, pair),
-      });
-    }
     if (!result.applied) {
       logger.error(`❌ 🚨 [${exchange}/${pair}] Config persisted but live engine update failed: ${result.error}`, {
         action: 'update-config', channel: IPC_CHANNELS.REGIME_UPDATE_CONFIG,

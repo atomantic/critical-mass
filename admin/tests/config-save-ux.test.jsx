@@ -104,7 +104,7 @@ describe('config save response handling', () => {
   })
 
   it.each([
-    ['regime', 'Saved settings are applied to the running engine immediately. A Dry Run change takes effect after the engine restarts.'],
+    ['regime', 'Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.'],
     ['dca', 'Changes take effect on the next run. The bot will not make additional trades this interval if it has already run.'],
   ])('tells %s funds when a saved change takes effect', (strategy, text) => {
     stubSave(200, {})
@@ -143,18 +143,41 @@ describe('config save response handling', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['toggle', 'full save'])('warns on a successful %s that requires a restart before engine status is available', async (action) => {
-    const saved = { ...config, dryRun: true, regime: { ...config.regime, minOrderSizeUsdc: 12 } }
-    stubSave(200, { success: true, persisted: true, applied: false, restartRequired: true, config: saved })
+  it('disables Dry Run on a running regime fund with a hint, and sends no write', () => {
+    stubSave(200, { success: true, applied: true })
+    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning />)
+    const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
+    expect(dryRun.disabled).toBe(true)
+    expect(screen.getByText('Stop the fund to change Dry Run.')).toBeTruthy()
+    expect(dryRun.getAttribute('aria-describedby')).toBeTruthy()
+    dryRun.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+    expect(screen.getByRole('switch', { name: 'Enabled' }).disabled).toBe(false)
+  })
+
+  it.each([
+    ['a stopped regime fund', 'regime', false],
+    ['a regime fund whose engine status is unknown', 'regime', null],
+    ['a Simple DCA fund', 'dca', true],
+  ])('keeps the Dry Run switch working on %s', async (_label, strategy, engineRunning) => {
+    stubSave(200, { success: true, applied: true, config: { ...config, dryRun: false } })
+    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy={strategy} engineRunning={engineRunning} />)
+    const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
+    expect(dryRun.disabled).toBe(false)
+    expect(screen.queryByText('Stop the fund to change Dry Run.')).toBeNull()
+    fireEvent.click(dryRun)
+    await screen.findByText('Dry Run saved')
+    expect(dryRun.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('shows the server refusal when Dry Run changes on a fund the server sees as running', async () => {
+    stubSave(409, { success: false, error: 'Stop the fund before changing Dry Run. The mode is chosen when the engine starts.' })
     const onSave = vi.fn()
-    render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" onSave={onSave} />)
-    if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
-    fireEvent.click(action === 'toggle'
-      ? screen.getByRole('switch', { name: 'Dry Run' })
-      : screen.getByRole('button', { name: /Save Configuration/ }))
-    await screen.findByText(/Restart the engine to apply it/)
-    expect(onSave).toHaveBeenCalledTimes(1)
+    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning={false} onSave={onSave} />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
+    await screen.findByText('Stop the fund before changing Dry Run. The mode is chosen when the engine starts.')
     expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
+    expect(onSave).not.toHaveBeenCalled()
   })
 
   describe.each([
@@ -296,100 +319,10 @@ describe('config save response handling', () => {
   })
 })
 
-describe('dry-run restart', () => {
-  const stubLifecycle = (stop, start) => mockApi([
-    'GET /api/coinbase/regime/status',
-    'GET /api/presets/aggressiveness',
-    'POST /api/coinbase/regime/start',
-    'POST /api/coinbase/regime/stop',
-  ], async (url) => {
-    if (url.includes('/regime/stop')) return stop
-    if (url.includes('/regime/start')) return start
-    if (url.includes('/regime/status')) return response(200, { status: { isRunning: true, isDryRun: true } })
-    return response(200, { presets: {} })
-  })
-  const renderPendingRestart = () => {
-    const onRestart = vi.fn()
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning engineDryRun={false} onRestart={onRestart} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }))
-    return onRestart
-  }
-
-  const STALE = /Restart the engine to apply it/
-  // PUT /config answers per `save`; the lifecycle endpoints always succeed.
-  const stubSaveThenRestart = (save) => mockApi([
-    'GET /api/coinbase/regime/status',
-    'GET /api/presets/aggressiveness',
-    'POST /api/coinbase/regime/start',
-    'POST /api/coinbase/regime/stop',
-    'PUT /api/coinbase/config',
-  ], async (url, options = {}) => {
-    if (url.includes('/regime/status')) return response(200, { status: { isRunning: true, isDryRun: true } })
-    if (url.includes('/regime/')) return response(200, { success: true })
-    if (options.method === 'PUT') return save()
-    return response(200, { presets: {} })
-  })
-  const saveEdit = (value = '12') => {
-    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value } })
-    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
-  }
-
-  it('dismisses the sticky restart warning once the restart succeeds', async () => {
-    stubSaveThenRestart(() => response(503, { persisted: true, applied: false, error: 'engine unavailable' }))
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning engineDryRun={false} />)
-    saveEdit()
-    await screen.findByText(STALE)
-    fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }))
-    await screen.findByText('Engine restarted — change applied')
-    expect(screen.queryByText(STALE)).toBeNull()
-  })
-
-  it('dismisses the sticky restart warning when a later save applies cleanly, and never stacks duplicates', async () => {
-    let applied = false
-    stubSaveThenRestart(() => applied
-      ? response(200, { success: true, applied: true, config })
-      : response(503, { persisted: true, applied: false, error: 'engine unavailable' }))
-    render(<ConfigEditor config={config} strategy="regime" />)
-    saveEdit()
-    await screen.findByText(STALE)
-    saveEdit('13')
-    await waitFor(() => expect(fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')).toHaveLength(2))
-    await waitFor(() => expect(screen.getAllByText(STALE)).toHaveLength(1))
-    applied = true
-    saveEdit('14')
-    await screen.findByText('Settings saved.')
-    expect(screen.queryByText(STALE)).toBeNull()
-  })
-
-  it('reports why the stop failed and does not try to start a still-running engine', async () => {
-    stubLifecycle(response(400, { success: false, error: 'Fund writers are still draining' }), response(200, { success: true }))
-    const onRestart = renderPendingRestart()
-    await screen.findByText(/Could not stop the engine to apply the change \(Fund writers are still draining\)/)
-    expect(fetch.mock.calls.some(([url]) => url.includes('/regime/start'))).toBe(false)
-    expect(onRestart).toHaveBeenCalledTimes(1)
-  })
-
-  it('starts an engine that had already stopped', async () => {
-    stubLifecycle(response(400, { success: false, error: 'Regime engine not running for this fund' }), response(200, { success: true }))
-    renderPendingRestart()
-    await screen.findByText('Engine restarted — change applied')
-  })
-
-  it('says the engine is stopped when the start after a successful stop fails', async () => {
-    stubLifecycle(response(200, { success: true }), response(503, { success: false, error: 'Engine unavailable: IPC request timeout' }))
-    renderPendingRestart()
-    await screen.findByText('Engine stopped but did not start again (Engine unavailable: IPC request timeout) — start it manually from the dashboard.')
-  })
-})
-
-
-describe('configuration and restart serialization (issue #1747)', () => {
-  const initial = { ...config, dryRun: true }
-  const renderMismatch = () => render(<ConfigEditor config={initial} strategy="regime" exchange="gemini" pair="BTC-USD" engineRunning engineDryRun={false} />)
-  const lifecycleCalls = () => fetch.mock.calls.filter(([url]) => /regime\/(stop|start)/.test(url))
+describe('fund-config write serialization (issue #1747)', () => {
   const writeCalls = () => fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')
 
-  it.each(['Dry Run', 'Enabled', 'full save'])('blocks restart throughout a pending %s write', async action => {
+  it.each(['Dry Run', 'Enabled', 'full save'])('sends one write and locks the other controls throughout a pending %s write', async action => {
     const write = deferred()
     mockApi([
       'GET /api/presets/aggressiveness',
@@ -398,90 +331,20 @@ describe('configuration and restart serialization (issue #1747)', () => {
       if (options.method === 'PUT') return write.promise
       return response(200, { presets: {} })
     })
-    renderMismatch()
-    const restart = screen.getByRole('button', { name: 'Restart Engine' })
-    if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
-    const control = action === 'full save' ? screen.getByRole('button', { name: 'Save Configuration' }) : screen.getByRole('switch', { name: action })
-    act(() => {
-      control.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      restart.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(restart.disabled).toBe(true)
-    expect(lifecycleCalls()).toHaveLength(0)
-    expect(writeCalls()).toHaveLength(1)
-    await act(async () => write.resolve(response(200, { success: true, applied: true })))
-    if (action === 'Dry Run') expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
-    else expect(restart.disabled).toBe(false)
-  })
-
-  it('keeps unacknowledged and failed Dry Run changes out of the restart banner', async () => {
-    let write = deferred()
-    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => options.method === 'PUT' ? write.promise : response(200, { presets: {} }))
-    render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" engineRunning engineDryRun={false} />)
-    fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
-    expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
-    await act(async () => write.resolve(response(400, { error: 'Save rejected' })))
-    expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
-    write = deferred()
-    fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
-    expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
-    await act(async () => write.resolve(response(200, { success: true, applied: true, config: { ...config, dryRun: true } })))
-    expect(screen.getByRole('button', { name: 'Restart Engine' })).toBeTruthy()
-  })
-
-  it('allows one Stop/Start and excludes same-turn writes until refreshed status confirms the saved mode', async () => {
-    const stop = deferred(), start = deferred(), status = deferred()
-    mockApi([
-      'GET /api/gemini/regime/status?pair=BTC-USD',
-      'GET /api/presets/aggressiveness',
-      'POST /api/gemini/regime/start?pair=BTC-USD',
-      'POST /api/gemini/regime/stop?pair=BTC-USD',
-    ], async url => {
-      if (url.includes('/regime/stop')) return stop.promise
-      if (url.includes('/regime/start')) return start.promise
-      if (url.includes('/regime/status')) return status.promise
-      return response(200, { presets: {} })
-    })
-    renderMismatch()
-    const restart = screen.getByRole('button', { name: 'Restart Engine' })
+    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" exchange="gemini" pair="BTC-USD" engineRunning={false} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     const save = screen.getByRole('button', { name: 'Save Configuration' })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     const enabled = screen.getByRole('switch', { name: 'Enabled' })
+    const control = action === 'full save' ? save : action === 'Dry Run' ? dryRun : enabled
     act(() => {
-      for (const button of [restart, restart, save, dryRun, enabled]) button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      control.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      for (const other of [save, dryRun, enabled]) other.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(lifecycleCalls().map(([url]) => url)).toEqual(['/api/gemini/regime/stop?pair=BTC-USD'])
-    expect(writeCalls()).toHaveLength(0)
-    for (const button of [restart, save, dryRun, enabled]) expect(button.disabled).toBe(true)
-    await act(async () => stop.resolve(response(200, { success: true })))
-    expect(lifecycleCalls().map(([url]) => url)).toEqual(['/api/gemini/regime/stop?pair=BTC-USD', '/api/gemini/regime/start?pair=BTC-USD'])
-    await act(async () => start.resolve(response(200, { success: true })))
-    expect(screen.queryByText('Engine restarted — change applied')).toBeNull()
-    expect(save.disabled).toBe(true)
-    expect(fetch.mock.calls.some(([url]) => url === '/api/gemini/regime/status?pair=BTC-USD')).toBe(true)
-    await act(async () => status.resolve(response(200, { status: { isRunning: true, isDryRun: true } })))
-    expect(screen.getByText('Engine restarted — change applied')).toBeTruthy()
-    expect(save.disabled).toBe(false)
-    expect(writeCalls()).toHaveLength(0)
-  })
-
-  it.each([
-    [200, { status: { isRunning: true, isDryRun: false } }],
-    [200, { status: { isRunning: false, isDryRun: true } }],
-    [200, { status: { isRunning: true } }],
-    [503, { error: 'unavailable' }],
-  ])('warns instead of claiming application success for unconfirmed status %j %j', async (code, body) => {
-    mockApi([
-      'GET /api/gemini/regime/status?pair=BTC-USD',
-      'GET /api/presets/aggressiveness',
-      'POST /api/gemini/regime/start?pair=BTC-USD',
-      'POST /api/gemini/regime/stop?pair=BTC-USD',
-    ], async url => url.includes('/regime/status') ? response(code, body) : response(200, { success: true, presets: {} }))
-    renderMismatch()
-    fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }))
-    await screen.findByText(/Restart requested, but the running engine could not be confirmed/)
-    expect(screen.queryByText('Engine restarted — change applied')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Restart Engine' }).disabled).toBe(false)
+    expect(writeCalls()).toHaveLength(1)
+    for (const button of [save, dryRun, enabled]) expect(button.disabled).toBe(true)
+    await act(async () => write.resolve(response(200, { success: true, applied: true })))
+    expect(dryRun.disabled).toBe(false)
+    expect(enabled.disabled).toBe(false)
   })
 })

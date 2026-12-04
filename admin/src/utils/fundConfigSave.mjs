@@ -8,9 +8,8 @@ import { describeConfigSaveError } from './configSaveError.mjs'
  *
  * Resolves (never throws for an HTTP or network failure) to
  * `{ kind, message, config, status, data }`:
- * - `applied`: saved and live. Status ok, `success` true, `applied` not false and no `restartRequired`.
- * - `notApplied`: saved to disk (`persisted: true`) but the live engine did not take it: the 503 path, or a
- *   `restartRequired` reply.
+ * - `applied`: saved and live. Status ok, `success` true and `applied` not false.
+ * - `notApplied`: saved to disk (`persisted: true`) but the live engine did not take it (the 503 path).
  * - `rejected`: the server refused the values with `errors[]`; the draft can be fixed.
  * - `failed`: anything else, including a reply that was never read (status 0).
  * `message` is the operator-facing reason (empty when applied), `config` the nested fund config the
@@ -20,7 +19,7 @@ export async function saveFundConfig(exchange, pairQuery, body) {
   const res = await apiPut(`/api/${exchange}/config${pairQuery || ''}`, body, { allowEmpty: true })
   const data = res.data
   const config = data?.config && typeof data.config === 'object' ? data.config : null
-  const applied = res.ok && data?.success === true && data.applied !== false && data.restartRequired !== true
+  const applied = res.ok && data?.success === true && data.applied !== false
   if (applied) return { kind: 'applied', message: '', config, status: res.status, data }
   // A reply that was never read has no body; the client's own message stands in for it.
   const described = res.status

@@ -9,9 +9,12 @@ const {
 } = require('../config-utils');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
+const { shouldAutoResumeRegime } = require('../shared-utils');
 
 // These fields belong to the fund block, but are also part of the engine view.
 const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
+
+const DRY_RUN_WHILE_RUNNING_ERROR = 'Stop the fund before changing Dry Run. The mode is chosen when the engine starts.';
 
 const buildClientConfig = (exchange, pair) => {
   const config = { ...getRegimeConfig(exchange, pair) };
@@ -22,9 +25,11 @@ const buildClientConfig = (exchange, pair) => {
 
 /**
  * `updates` are the fund-level fields of a body that has already passed the
- * exchange schema; `rawRegime` is its nested `regime` block, if any. Product
- * identity is checked first, before the regime values, so a rejected save
- * writes nothing.
+ * exchange schema; `rawRegime` is its nested `regime` block, if any. A Dry Run
+ * change on a fund flagged as running is refused first (409): the engine picks
+ * its paper or live executor when it starts, so the mode can only change while
+ * the fund is stopped. Product identity is checked next, before the regime
+ * values, so a rejected save writes nothing.
  */
 const prepareConfigUpdate = ({
   exchange, pair, updates, rawRegime,
@@ -32,6 +37,11 @@ const prepareConfigUpdate = ({
   onProductRejected = (/** @type {{productId: unknown, errors: string[]}} */ _rejection) => {},
 }) => {
   const fundUpdates = { ...updates };
+  if (Object.hasOwn(fundUpdates, 'dryRun')
+    && (fundUpdates.dryRun === true) !== (getFundConfig(exchange, pair).dryRun === true)
+    && shouldAutoResumeRegime(exchange, pair)) {
+    return { valid: false, status: 409, error: DRY_RUN_WHILE_RUNNING_ERROR, errors: [] };
+  }
   if (Object.hasOwn(fundUpdates, 'productId')) {
     const errors = checkFundProduct(exchange, pair, fundUpdates.productId);
     if (errors.length) {
@@ -72,9 +82,6 @@ const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
     try {
       const result = await ipc.request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, engineUpdates, exchange, pair);
       if (result?.success === false) throw new Error(result.error || result.message || 'Engine rejected config update');
-      if (result?.restartRequired === true) {
-        return { persisted: true, applied: false, restartRequired: true };
-      }
       if (result?.applied === false) throw new Error(result.error || result.message || 'Engine did not apply config update');
     } catch (err) {
       return { persisted: true, applied: false, error: err.message };

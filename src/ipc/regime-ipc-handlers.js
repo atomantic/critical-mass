@@ -227,19 +227,22 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: true, applied: true, restartRequired: false };
+    if (!engine) return { success: true, applied: true };
 
-    // dryRun selects the executor when the engine is constructed. Never copy a
-    // new value into the generic live config while the old executor remains
-    // installed: callers must restart before treating that part of the save as
-    // applied. Other settings in the same request remain safe to hot-apply.
+    // dryRun selects the executor when the engine is constructed, so the gateway
+    // refuses a Dry Run change while the fund is flagged running. A loaded engine
+    // can still see one in a start/save race: refuse the whole request so none of
+    // its keys apply and the engine keeps the mode it started with.
     const updates = { ...payload };
-    const hasDryRunUpdate = Object.hasOwn(updates, 'dryRun');
-    const restartRequired = hasDryRunUpdate && updates.dryRun !== engine.isDryRun;
-    if (hasDryRunUpdate) delete updates.dryRun;
+    if (Object.hasOwn(updates, 'dryRun')) {
+      if (updates.dryRun !== engine.isDryRun) {
+        return { success: false, error: 'Dry Run can only change while the fund is stopped' };
+      }
+      delete updates.dryRun;
+    }
     if (Object.keys(updates).length > 0) engine.updateConfig(updates);
 
-    return { success: true, applied: !restartRequired, restartRequired };
+    return { success: true, applied: true };
   });
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_CHART_DATA, async (payload, exchange, pair) => {

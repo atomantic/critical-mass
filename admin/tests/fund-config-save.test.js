@@ -32,8 +32,8 @@ describe('saveFundConfig', () => {
     expect(result.data.config).toBe(result.config)
   })
 
-  it('maps a 200 restartRequired reply to notApplied', async () => {
-    const result = await saveWith(200, { success: true, persisted: true, applied: false, restartRequired: true, config: nested })
+  it('maps a 200 persisted reply with applied false to notApplied', async () => {
+    const result = await saveWith(200, { success: true, persisted: true, applied: false, config: nested })
     expect(result).toMatchObject({ kind: 'notApplied', status: 200, config: nested })
     expect(result.message).toContain('Restart the engine')
   })

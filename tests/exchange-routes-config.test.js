@@ -607,14 +607,15 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     });
   }
 
-  it('answers restart-required when the running executor mode differs', async () => {
-    const result = await runSave({ dryRun: false, regime: { baseSizeUsdc: 25 } }, { success: true, applied: false, restartRequired: true });
-    assert.equal(result.res.statusCode, 200);
-    assert.deepEqual(result.res.body, {
-      success: true, persisted: true, applied: false, restartRequired: true, config: result.saved,
-    });
-    assert.equal(result.saved.dryRun, false);
-    assert.equal(result.saved.regime.baseSizeUsdc, 25);
+  it('reports a start/save race, where the engine refuses a different dryRun, as saved but not applied', async () => {
+    const result = await runSave({ dryRun: false, regime: { baseSizeUsdc: 25 } },
+      { success: false, error: 'Dry Run can only change while the fund is stopped' });
+    assert.equal(result.res.statusCode, 503);
+    assert.equal(result.res.body.success, false);
+    assert.equal(result.res.body.persisted, true);
+    assert.equal(result.res.body.applied, false);
+    assert.match(result.res.body.error, /Dry Run can only change while the fund is stopped/);
+    assert.equal('restartRequired' in result.res.body, false);
   });
 
   it('never falls back to another exchange\'s engine when the requested one is missing', async () => {
