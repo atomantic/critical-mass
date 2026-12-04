@@ -267,7 +267,8 @@ describe('PUT /api/notifications/config', () => {
   // not sent while sentinel_critical still is. The notifier reads the stored
   // config from config-utils, so this exercises the whole persistence path.
   it('a following sentinel_warning event is not sent while sentinel_critical still is', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    // Keep the five-second event flush away from the 20:00 local daily summary.
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2026, 0, 15, 12).getTime() });
     const { app } = setup();
     const put = await invoke(app, 'PUT /api/notifications/config', {
       body: { events: { sentinel_warning: false } },
