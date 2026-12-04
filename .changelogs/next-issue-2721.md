@@ -1,0 +1,1 @@
+- Reduce chart history disk saves to every five minutes and append samples in place while keeping history bounded.

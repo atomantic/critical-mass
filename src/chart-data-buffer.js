@@ -23,8 +23,11 @@ const MIN_SAMPLE_INTERVAL_MS = 1000;
 // Hard cap on array length as safety net (1 hour at 1 sample/sec = 3600, add buffer)
 const MAX_POINTS = 4000;
 
-// Save to disk every 30 seconds
-const SAVE_INTERVAL_MS = 30 * 1000;
+// Chart history is disposable and is rebuilt from live samples. Graceful
+// shutdown and backup pauses still flush the latest samples immediately.
+const SAVE_INTERVAL_MS = 5 * 60 * 1000;
+// Let arrays grow by at most 10% beyond one hour between reads or saves.
+const TRIM_THRESHOLD = Math.ceil((MAX_RETENTION_MS / MIN_SAMPLE_INTERVAL_MS) * 1.1);
 
 /**
  * Get the file path for persisted chart data.
@@ -54,15 +57,15 @@ const createChartDataBuffer = (exchange, pair) => {
   /**
    * Trim old data from an array (time-based + hard cap)
    * @param {Array} data - Data array
-   * @returns {Array} Trimmed array
+   * @returns {Array} The same array, trimmed in place
    */
   const trimOldData = (data) => {
     const cutoff = Date.now() - MAX_RETENTION_MS;
-    const filtered = data.filter(d => d.timestamp > cutoff);
-    if (filtered.length > MAX_POINTS) {
-      return filtered.slice(-MAX_POINTS);
-    }
-    return filtered;
+    let firstValid = 0;
+    while (firstValid < data.length && data[firstValid].timestamp <= cutoff) firstValid++;
+    if (firstValid > 0) data.splice(0, firstValid);
+    if (data.length > MAX_POINTS) data.splice(0, data.length - MAX_POINTS);
+    return data;
   };
 
   /**
@@ -160,7 +163,8 @@ const createChartDataBuffer = (exchange, pair) => {
         atr5m: market.atr5m || 0,
       };
 
-      priceHistory = [...trimOldData(priceHistory), pricePoint];
+      priceHistory.push(pricePoint);
+      if (priceHistory.length > TRIM_THRESHOLD) trimOldData(priceHistory);
       dirty = true;
     }
 
@@ -174,25 +178,24 @@ const createChartDataBuffer = (exchange, pair) => {
         volBaseline: market.volBaseline || 0,
       };
 
-      atrHistory = [...trimOldData(atrHistory), atrPoint];
+      atrHistory.push(atrPoint);
+      if (atrHistory.length > TRIM_THRESHOLD) trimOldData(atrHistory);
       dirty = true;
     }
 
     // Track regime changes (only add when regime mode changes)
     if (regime?.mode) {
-      const trimmed = trimOldData(regimeHistory);
-      const lastRegime = trimmed[trimmed.length - 1];
+      trimOldData(regimeHistory);
+      const lastRegime = regimeHistory[regimeHistory.length - 1];
 
       // Only add if regime mode changed or this is the first entry
       if (!lastRegime || lastRegime.mode !== regime.mode) {
-        regimeHistory = [...trimmed, {
+        regimeHistory.push({
           timestamp: now,
           mode: regime.mode,
           since: regime.since,
-        }];
+        });
         dirty = true;
-      } else {
-        regimeHistory = trimmed;
       }
     }
   };
@@ -201,13 +204,12 @@ const createChartDataBuffer = (exchange, pair) => {
    * Get current buffered chart data
    * @returns {Object} Chart data
    */
-  const getData = () => ({
-    priceHistory: trimOldData(priceHistory),
-    atrHistory: trimOldData(atrHistory),
-    regimeHistory: trimOldData(regimeHistory),
-    exchange,
-    timestamp: Date.now(),
-  });
+  const getData = () => {
+    trimOldData(priceHistory);
+    trimOldData(atrHistory);
+    trimOldData(regimeHistory);
+    return { priceHistory, atrHistory, regimeHistory, exchange, timestamp: Date.now() };
+  };
 
   /**
    * Clear all buffered data
