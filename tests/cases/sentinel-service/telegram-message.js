@@ -21,10 +21,7 @@ const captureTradeEvents = () => {
   return { events, stop: () => tradeEvents.off('trade', listener) };
 };
 
-const makeService = (item, keywords) => {
-  // Isolated state dir so the poll neither reads nor moves aside the shared
-  // tmpdir state file.
-  const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-telegram-test-'));
+const makeService = (item, keywords, DATA_DIR) => {
   const io = { to: () => ({ emit: () => {} }) };
   return createSentinelService(io, {
     readJSON: () => null,
@@ -60,9 +57,14 @@ describe('Sentinel Telegram messages are Markdown-marker-free (issue #2493)', ()
   afterEach(() => capture?.stop());
 
   for (const { type, headline, severity, item, keywords } of CASES) {
-    it(`sends ${headline} with no asterisks for a ${severity} alert`, async () => {
+    it(`sends ${headline} with no asterisks for a ${severity} alert`, async (t) => {
+      // Isolated state dir so the poll neither reads nor moves aside the shared
+      // tmpdir state file; removed even if the poll or an assertion fails.
+      const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-telegram-test-'));
+      t.after(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
+
       capture = captureTradeEvents();
-      const service = makeService(item, keywords);
+      const service = makeService(item, keywords, DATA_DIR);
       await service.forcePoll();
 
       const event = capture.events.find(e => e.type === type);
