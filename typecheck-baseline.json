@@ -1,5 +1,4 @@
 {
-  "index.js": 4,
   "scripts/adopt-untracked-asset.js": 4,
   "scripts/backfill-missing-fills.js": 1,
   "scripts/backtest-flush-setup.js": 1,
