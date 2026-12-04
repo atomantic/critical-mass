@@ -1,6 +1,4 @@
 {
-  "scripts/adopt-untracked-asset.js": 4,
-  "scripts/backfill-missing-fills.js": 1,
   "src/closed-trades.js": 16,
   "src/restore-coordinator.js": 32,
   "src/routes/settings-routes.js": 2
