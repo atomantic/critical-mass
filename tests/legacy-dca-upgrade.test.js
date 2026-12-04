@@ -81,7 +81,7 @@ for (const generation of GENERATIONS) {
       // The fund list no longer reports a Simple DCA strategy or the global
       // flag (#2697); the stored keys stay in each fund config above, and the
       // flag reaches the banner through GET /api/legacy-dca below.
-      assert.deepEqual(result.exchanges.bodyKeys, ['enabled', 'exchanges']);
+      assert.deepEqual(result.exchanges.bodyKeys, ['exchanges']);
       assert.equal(result.exchanges.fundsWithStrategy, 0);
 
       // Startup report: one WARN per affected fund, none for the regime-only fund.

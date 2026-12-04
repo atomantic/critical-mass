@@ -87,7 +87,6 @@ const buildRemovedFundsReport = (dataDir, removed) => removed.map(({ exchange, p
   pair,
   productId: fund?.productId ?? pair,
   totalAllocation: fund?.totalAllocation ?? null,
-  enabled: fund?.enabled === true,
   dryRun: fund?.dryRun !== false,
   hasStateOnDisk: hasFundStateOnDisk(dataDir, exchange, pair),
 }));
@@ -152,7 +151,6 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
         pair,
         productId: fund?.productId ?? pair,
         totalAllocation: fund?.totalAllocation ?? null,
-        enabled: fund?.enabled === true,
         dryRun: fund?.dryRun !== false,
       });
     }

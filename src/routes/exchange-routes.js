@@ -9,7 +9,6 @@ const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const {
   getFundConfig,
   getConfiguredFunds,
-  getEnabledExchanges,
   resolveConfiguredPair,
   getRegimeConfig,
   addFund,
@@ -74,7 +73,6 @@ module.exports = (app, deps) => {
   // groups by exchange when needed but iterates funds 1:1 with this array.
   app.get('/api/exchanges', (req, res) => {
     const funds = getConfiguredFunds();
-    const enabled = getEnabledExchanges();
 
     const exchanges = funds.map(({ exchange, pair }) => {
       const config = getFundConfig(exchange, pair);
@@ -89,7 +87,6 @@ module.exports = (app, deps) => {
         name: exchange,
         exchange,
         pair,
-        enabled: config.enabled,
         dryRun: config.dryRun,
         productId: config.productId,
         regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
@@ -102,7 +99,7 @@ module.exports = (app, deps) => {
       };
     });
 
-    res.json({ exchanges, enabled });
+    res.json({ exchanges });
   });
 
   // ========= Fund Management =========

@@ -340,25 +340,6 @@ const isDryRunFund = (exchange, pair) => {
 const getExchangeConfig = (exchange) => getFundConfig(exchange);
 
 /**
- * Get list of enabled exchanges (any exchange with at least one enabled fund).
- * @returns {string[]} List of enabled exchange names
- */
-const getEnabledExchanges = () => {
-  const config = loadConfig();
-  const enabled = new Set();
-  for (const [name, block] of Object.entries(config.exchanges || {})) {
-    const normalized = normalizeExchangeBlock(block);
-    for (const fund of Object.values(normalized.pairs || {})) {
-      if (fund.enabled === true) {
-        enabled.add(name);
-        break;
-      }
-    }
-  }
-  return Array.from(enabled);
-};
-
-/**
  * Funds meant to be trading now: those whose regime running flag is set (the
  * flag Start sets and Stop clears). A stored fund-level `enabled` does not
  * count; it only governed the removed Simple DCA engine. This is the set whose
@@ -749,7 +730,6 @@ module.exports = {
   invalidateConfigCache,
   _resetConfigCacheForTests,
   getExchangeConfig,
-  getEnabledExchanges,
   getConfiguredExchanges,
   updateExchangeConfig,
   setExchangeEnabled,

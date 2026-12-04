@@ -9,7 +9,6 @@ const { log } = require('./logger');
 const { asyncRoute } = require('./routes/route-utils');
 const { errorMiddleware } = require('./error-middleware');
 const {
-  getEnabledExchanges,
   getRequiredFunds,
   getConfiguredFunds,
   getConfiguredExchanges,
@@ -373,14 +372,11 @@ const createGateway = () => {
   const startGatewayServices = () => {
     if (gatewayShutdown.isStopping()) return;
 
-    const enabledExchanges = getEnabledExchanges();
-
     const { version } = require('../package.json');
     log('INFO', `\n⚛  Critical Mass v${version}\n·  ·  · ◉ ·  ·  ·\nBTC Accumulation Engine\n`);
     log('INFO', `Critical Mass running on ${LISTEN_HOSTS.map((h) => `http://${h}:${PORT}`).join(' ')}`);
     watchLateTailscale();
     log('INFO', `Configured exchanges: ${getConfiguredExchanges().join(', ')}`);
-    log('INFO', `Enabled exchanges: ${enabledExchanges.length > 0 ? enabledExchanges.join(', ') : 'none'}`);
 
     // Notifier first, so every event the starts below emit is delivered.
     notifier.start();
