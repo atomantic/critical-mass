@@ -210,7 +210,7 @@ describe('scorecard.resetHistory', () => {
 })
 
 /** A service over real temp files: state, scorecard, trades and quotes. */
-const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, writeState = writeJSON } = {}) => {
+const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, writeState = writeJSON, upDipBooks = {} } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
   /** @type {any} */
@@ -260,6 +260,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
     setPriceSource: (name) => { selected = name },
     isMaintenanceActive,
     journalDrainMs,
+    upDipBooks: () => upDipBooks,
     createSignalEngine: engine,
     createScorecard: () => ({
       start: () => { calls.scorecardStart++; return Promise.resolve() },
@@ -515,6 +516,95 @@ describe('switchPriceSource', () => {
   })
 })
 
+describe('resetPaperBook', () => {
+  const archives = (h) => {
+    const dir = path.join(h.DATA_DIR, 'updown', 'archive')
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : []
+  }
+
+  it('archives the perp book, empties it and keeps position, contract and trades', async t => {
+    const h = harness(t, { state: coinbaseState })
+    await h.service.start()
+    const trades = fs.readFileSync(h.tradesPath)
+
+    const { archivePath, summary } = h.service.resetPaperBook('perp')
+
+    assert.equal(path.basename(archivePath), 'perp-2026-01-01T00-00-00-000Z.json')
+    assert.equal(summary.realizedPnl, 4.25)
+    const archived = JSON.parse(fs.readFileSync(archivePath, 'utf8'))
+    assert.equal(archived.state.realizedPnl, 4.25)
+    assert.equal(archived.state.lots.length, 1)
+    const saved = h.saved()
+    assert.deepEqual(saved.perpBook.lots, [])
+    assert.equal(saved.perpBook.realizedPnl, 0)
+    assert.deepEqual(saved.position, coinbaseState.position)
+    assert.deepEqual(saved.contract, coinbaseState.contract)
+    assert.deepEqual(fs.readFileSync(h.tradesPath), trades)
+    assert.equal(h.service.getStatus().running, true, 'no restart')
+  })
+
+  it('hands an Up-dip book to its own reset', async t => {
+    const resets = []
+    const upDipBooks = {
+      main: { reset: ({ now }) => { resets.push(['main', now]); return { archivePath: '/a', summary: { book: 'up-dip-paper' } } } },
+      shadow: { reset: () => { resets.push(['shadow']); return { archivePath: '/b', summary: {} } } },
+    }
+    const h = harness(t, { state: coinbaseState, upDipBooks })
+    await h.service.start()
+    assert.deepEqual(h.service.resetPaperBook('main'), { archivePath: '/a', summary: { book: 'up-dip-paper' } })
+    h.service.resetPaperBook('shadow')
+    assert.deepEqual(resets, [['main', T0], ['shadow']])
+  })
+
+  it('refuses an unknown book and one that is not running', async t => {
+    const h = harness(t, { state: coinbaseState })
+    await h.service.start()
+    assert.throws(() => h.service.resetPaperBook('spot'), (err) => err.code === 'UPDOWN_UNKNOWN_BOOK')
+    assert.throws(() => h.service.resetPaperBook(undefined), (err) => err.code === 'UPDOWN_UNKNOWN_BOOK')
+    assert.throws(() => h.service.resetPaperBook('main'), (err) => err.code === 'UPDOWN_BOOK_UNAVAILABLE')
+  })
+
+  it('writes nothing under a backup or restore', async t => {
+    let maintenance = true
+    let resets = 0
+    const h = harness(t, { state: coinbaseState, isMaintenanceActive: () => maintenance, upDipBooks: { main: { reset: () => { resets++; return { archivePath: '', summary: {} } } } } })
+    await h.service.start()
+    const before = fs.readFileSync(h.statePath, 'utf8')
+    for (const book of ['perp', 'main']) {
+      assert.throws(() => h.service.resetPaperBook(book), (err) => err.code === 'UPDOWN_MAINTENANCE', book)
+    }
+    assert.equal(resets, 0)
+    assert.deepEqual(archives(h), [])
+    assert.equal(fs.readFileSync(h.statePath, 'utf8'), before)
+    maintenance = false
+    h.service.resetPaperBook('perp')
+    assert.equal(archives(h).length, 1)
+  })
+
+  it('writes nothing under a source hold', async t => {
+    let resets = 0
+    const h = harness(t, { setting: 'cryptocom', state: coinbaseState, upDipBooks: { main: { reset: () => { resets++; return { archivePath: '', summary: {} } } } } })
+    await h.service.start()
+    assert.equal(h.service.getStatus().pauseReason, 'source-mismatch')
+    const before = fs.readFileSync(h.statePath, 'utf8')
+    for (const book of ['perp', 'main']) {
+      assert.throws(() => h.service.resetPaperBook(book), (err) => err.code === 'UPDOWN_HELD', book)
+    }
+    assert.equal(resets, 0)
+    assert.deepEqual(archives(h), [])
+    assert.equal(fs.readFileSync(h.statePath, 'utf8'), before)
+  })
+
+  it('keeps the perp book when the archive cannot be written', async t => {
+    const h = harness(t, { state: coinbaseState })
+    await h.service.start()
+    fs.writeFileSync(path.join(h.DATA_DIR, 'updown', 'archive'), 'a file where the archive directory goes')
+    assert.throws(() => h.service.resetPaperBook('perp'))
+    assert.equal(h.saved().perpBook.realizedPnl, 4.25)
+    assert.equal(h.service.getStatus().perp.realizedPnl, 4.25)
+  })
+})
+
 describe('UpDown config routes', () => {
   const setup = (t, service) => {
     const DATA_DIR = tempDir(t)
@@ -597,6 +687,29 @@ describe('UpDown config routes', () => {
       assert.equal(res.statusCode, 409, key)
       assert.deepEqual(res.body, { success: false, error: 'UpDown is paused (source-mismatch): ...' })
     }
+  })
+
+  it('POST /api/updown/paper/reset maps the service refusals', async t => {
+    const seen = []
+    let failure = null
+    const { call } = setup(t, { resetPaperBook: (book) => {
+      seen.push(book)
+      if (failure) throw failure
+      return { archivePath: '/data/updown/archive/perp-x.json', summary: { book } }
+    } })
+    const ok = await call('POST /api/updown/paper/reset', { book: 'perp' })
+    assert.equal(ok.statusCode, 200)
+    assert.deepEqual(ok.body, { success: true, archivePath: '/data/updown/archive/perp-x.json', summary: { book: 'perp' } })
+    for (const [code, status] of [['UPDOWN_UNKNOWN_BOOK', 400], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409]]) {
+      failure = tagged('refused', code)
+      const res = await call('POST /api/updown/paper/reset', { book: 'main' })
+      assert.equal(res.statusCode, status, code)
+      assert.deepEqual(res.body, { success: false, error: 'refused', code })
+    }
+    failure = new Error('disk full')
+    await assert.rejects(call('POST /api/updown/paper/reset', { book: 'main' }), /disk full/)
+    await call('POST /api/updown/paper/reset', undefined).catch(() => {})
+    assert.equal(seen.at(-1), undefined)
   })
 
   it('other edit failures still throw', async t => {

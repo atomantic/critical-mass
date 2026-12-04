@@ -7,7 +7,9 @@
  * Candle aggregation is delegated to the shared candle-cache.
  */
 
+const fs = require('fs');
 const path = require('path');
+const { atomicWriteSync } = require('../durable-write');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
 const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');
 const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
@@ -97,13 +99,14 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {{get: (name: string) => import('./price-source').PriceSource | undefined}} deps.priceSources - price-source.js
  * @param {() => string | null} deps.getPriceSource - selected source name; throws (with the reason) or returns null when the setting is unreadable
  * @param {(name: string) => void} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSource)
+ * @param {() => Record<string, any>} [deps.upDipBooks] - the Up-dip paper books by name (`main`, `shadow`), read at reset time
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {
-  const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS } = deps;
+  const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
   const TICK_BUFFER_SIZE = 60;
@@ -965,6 +968,45 @@ const createUpDownService = (io, deps) => {
     }
   };
 
+  const PAPER_BOOKS = ['main', 'shadow', 'perp'];
+
+  /**
+   * Archive one paper book under data/updown/archive/ and start it empty, in place.
+   * Paper only: no orders. Refused under a source hold or a backup/restore, as a
+   * price source switch is, so nothing is written while state is not saved.
+   * @param {string} book - `main`, `shadow` or `perp`
+   * @returns {{archivePath: string, summary: Object}}
+   */
+  const resetPaperBook = (book) => {
+    if (!PAPER_BOOKS.includes(book)) {
+      throw codedError(`Unknown paper book ${JSON.stringify(book)}; expected one of ${PAPER_BOOKS.join(', ')}`, 'UPDOWN_UNKNOWN_BOOK');
+    }
+    assertStateWritable();
+    if (isMaintenanceActive()) {
+      throw codedError('A gateway backup or restore is running; reset the book when it finishes', 'UPDOWN_MAINTENANCE');
+    }
+    const now = Date.now();
+    let result;
+    if (book === 'perp') {
+      const serialized = perpBook.serialize();
+      const summary = { book: 'perp', archivedAt: now, realizedPnl: Math.round((Number(serialized.realizedPnl) || 0) * 100) / 100, openContracts: perpBook.snapshot().contracts };
+      const archiveDir = path.join(DATA_DIR, 'updown', 'archive');
+      const archivePath = path.join(archiveDir, `perp-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
+      fs.mkdirSync(archiveDir, { recursive: true });
+      atomicWriteSync(archivePath, JSON.stringify({ summary, state: serialized }, null, 2), { exclusive: true });
+      perpBook.hydrate({});
+      persistState();
+      result = { archivePath, summary };
+    } else {
+      const paper = upDipBooks()[book];
+      if (!paper) throw codedError(`The ${book} Up-dip paper book is not running`, 'UPDOWN_BOOK_UNAVAILABLE');
+      result = paper.reset({ now });
+    }
+    updownLogger.info(`ℹ️ 📊 UpDown paper book reset book=${book} archive=${result.archivePath}`, { action: 'reset-paper-book', book, archivePath: result.archivePath });
+    io.to('updown').emit(book === 'perp' ? 'updown:changed' : 'updown:up-dip', book === 'perp' ? { field: 'perpBook' } : {});
+    return result;
+  };
+
   return {
     start,
     stop,
@@ -976,6 +1018,7 @@ const createUpDownService = (io, deps) => {
     setPosition,
     clearPosition,
     switchPriceSource,
+    resetPaperBook,
     getTradeContext,
     getPriceAt,
     getCandleHistory,

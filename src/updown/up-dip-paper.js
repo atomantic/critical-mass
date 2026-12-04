@@ -19,7 +19,7 @@
  * State lives in its own file (default data/updown/up-dip-paper.json), stamped with
  * how it was priced. A book that traded under other pricing, or that cannot be read,
  * is frozen: it evaluates the market but writes and trades nothing until it is reset
- * (scripts/reset-up-dip-paper.js), so two kinds of P&L are never added together. An
+ * (the dashboard's Reset book button, which archives it first), so two kinds of P&L are never added together. An
  * optional `entryFilter` post-processes each decision (the shadow book's
  * daily-trend filter in up-dip-trend-filter.js); without it the book is the
  * plain rule.
@@ -36,6 +36,7 @@ const path = require('path');
 const { UP_DIP_PARAMS, computeUpDipFeatures, decideUpDip, markPosition, pickContract } = require('./up-dip-setup');
 const { settlementProceeds } = require('./app-order-history');
 const { entryCost, exitProceeds, effectiveHalfSpread } = require('./app-pricing');
+const { atomicWriteSync } = require('../durable-write');
 
 const MINUTE_MS = 60_000;
 // Stay well within the 180-minute buffer so a restart can replay uncheckpointed bars.
@@ -65,6 +66,20 @@ const readArchived = (archiveDir, statePath) => {
   } catch {
     return null;
   }
+};
+
+/** The open position as the book itself would have marked it. */
+const summarizePosition = (state) => {
+  const p = state.position;
+  if (!p) return null;
+  const price = state.latest?.features?.price;
+  const marked = Number.isFinite(price);
+  return {
+    contract: p.contract, contracts: p.contracts, cost: r2(p.cost),
+    markBtc: marked ? price : null,
+    pnl: marked ? r2(markPosition(p, price, p.halfSpread ?? 0).pnl) : null,
+    markedAt: marked ? state.latest.at : null,
+  };
 };
 
 /**
@@ -387,10 +402,57 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     return stop;
   };
 
+  /**
+   * Archive the whole book, open position and mark included, then start it empty and
+   * resume trading. The archive is written exclusively first, so a failed write
+   * changes nothing. A frozen book archives the bytes on disk (an unreadable file is
+   * kept raw), because its in-memory state is only what it last evaluated.
+   * @param {{now?: number}} [options]
+   * @returns {{archivePath: string, summary: Object}}
+   */
+  const reset = ({ now = Date.now() } = {}) => {
+    if (!archiveDir) throw new Error(`${label} has no archive directory`);
+    let raw = null;
+    /** @type {any} */
+    let snapshot = state;
+    if (needsReset) {
+      try { raw = fs.readFileSync(statePath, 'utf8'); } catch { raw = null; }
+      if (raw !== null) {
+        try {
+          const parsed = JSON.parse(raw);
+          snapshot = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+        } catch { snapshot = null; }
+      }
+    }
+    const book = path.basename(statePath, '.json');
+    const pnls = (snapshot?.cycles || []).map((/** @type {any} */ c) => c.pnl);
+    const summary = snapshot
+      ? {
+          book, archivedAt: now, pricing: snapshot.pricing ?? null,
+          closedCycles: snapshot.totals?.cycles ?? pnls.length,
+          wins: snapshot.totals?.wins ?? pnls.filter((/** @type {number} */ p) => p > 0).length,
+          pnl: snapshot.totals?.pnl ?? r2(pnls.reduce((/** @type {number} */ a, /** @type {number} */ b) => a + b, 0)),
+          openPosition: summarizePosition(snapshot),
+        }
+      : { book, archivedAt: now, unreadable: true };
+    const archivePath = path.join(archiveDir, `${book}-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
+    fs.mkdirSync(archiveDir, { recursive: true });
+    atomicWriteSync(archivePath, JSON.stringify(snapshot ? { summary, state: snapshot } : { summary, raw }, null, 2), { exclusive: true });
+    state = { ...emptyState(), totals: { cycles: 0, wins: 0, losses: 0, pnl: 0, worst: null } };
+    needsReset = false;
+    frozen = { lastBarTs: 0, latest: null, lastEntrySignal: null };
+    archived = summary;
+    durableChange = true; // a failed save below is retried by the next step
+    checkpointBarTs = 0;
+    save();
+    onChange?.();
+    return { archivePath, summary };
+  };
+
   /** Re-read the state file (after a restore) so in-memory state never overwrites it. */
   const reload = () => { load(); };
 
-  return { step, getStatus, start, stop, reload, isRunning: () => timer !== null };
+  return { step, getStatus, start, stop, reload, reset, isRunning: () => timer !== null };
 };
 
 module.exports = { createUpDipPaper, emptyState, hasTraded, isStamped };

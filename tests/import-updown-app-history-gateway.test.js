@@ -1,0 +1,63 @@
+// @ts-check
+/** import-updown-app-history --apply refuses while the gateway listens, whatever its PM2 name. */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const script = path.join(__dirname, '..', 'scripts', 'import-updown-app-history.js');
+const FILL = { n: 1, range: [68800, 70800], expiry: '2026-03-14', pnl: 39.02, fills: [
+  { side: 'buy', qty: 1, btc: 70221, amount: 712.49, time: '2026-03-12T11:51:44-07:00' },
+  { side: 'sell', qty: 1, btc: 70307, amount: 751.51, time: '2026-03-12T11:59:00-07:00', exit: 'closed' },
+] };
+
+const listen = () => new Promise((resolve) => {
+  const server = net.createServer((socket) => socket.destroy());
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+const run = (args, env) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [script, ...args], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.on('close', (status) => resolve({ status, stdout, stderr }));
+});
+
+describe('import-updown-app-history --apply gateway check', () => {
+  it('refuses while the gateway port is held, under a non-default PM2_PROCESS_NAME, and writes nothing', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-'));
+    const server = await listen();
+    t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const history = path.join(dir, 'history.jsonl');
+    fs.writeFileSync(history, `${JSON.stringify(FILL)}\n`);
+    const env = { CRITICAL_MASS_DATA_DIR: dir, PORT: String(/** @type {any} */ (server.address()).port), PM2_PROCESS_NAME: 'my-gateway' };
+
+    const refused = await run(['--file', history, '--apply'], env);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /refusing --apply: the gateway is accepting connections/);
+    assert.equal(fs.existsSync(path.join(dir, 'updown-trades.json')), false);
+  });
+
+  it('applies once nothing listens, and still dry-runs while the gateway is up', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-'));
+    const history = path.join(dir, 'history.jsonl');
+    fs.writeFileSync(history, `${JSON.stringify(FILL)}\n`);
+    const probe = await listen();
+    const port = /** @type {any} */ (probe.address()).port;
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const env = { CRITICAL_MASS_DATA_DIR: dir, PORT: String(port) };
+
+    const dry = await run(['--file', history], env);
+    assert.equal(dry.status, 0, dry.stderr);
+    probe.close();
+    await new Promise((resolve) => probe.once('close', resolve));
+
+    const applied = await run(['--file', history, '--apply'], env);
+    assert.equal(applied.status, 0, applied.stderr + applied.stdout);
+    assert.equal(fs.existsSync(path.join(dir, 'updown-trades.json')), true);
+  });
+});

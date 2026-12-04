@@ -52,6 +52,8 @@ const createFeature = (ctx, built) => {
     },
     setPriceSource: setUpDownPriceSource,
     isMaintenanceActive,
+    // Built below; read when a reset is requested.
+    upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow }),
   });
   btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
 

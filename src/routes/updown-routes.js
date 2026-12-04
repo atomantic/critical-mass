@@ -36,6 +36,8 @@ const SWITCH_REFUSAL_STATUS = {
   UPDOWN_SWITCH_BUSY: 409,
   UPDOWN_MAINTENANCE: 409,
   UPDOWN_HELD: 409,
+  UPDOWN_UNKNOWN_BOOK: 400,
+  UPDOWN_BOOK_UNAVAILABLE: 503,
 };
 
 /**
@@ -367,6 +369,19 @@ module.exports = (app, deps) => {
         error: err.message,
       });
       res.status(500).json({ success: false, error: `Price source switch failed; ${current} is still active: ${err.message}` });
+    }
+  });
+
+  // Archive a paper book (main, shadow or perp) and start it empty without a restart.
+  app.post('/api/updown/paper/reset', (req, res) => {
+    const book = req.body?.book;
+    try {
+      const { archivePath, summary } = updownService.resetPaperBook(book);
+      res.json({ success: true, archivePath, summary });
+    } catch (err) {
+      const status = SWITCH_REFUSAL_STATUS[err?.code];
+      if (!status) throw err;
+      res.status(status).json({ success: false, error: err.message, code: err.code });
     }
   });
 
