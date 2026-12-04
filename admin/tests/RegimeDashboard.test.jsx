@@ -210,6 +210,16 @@ describe('RegimeDashboard position ledger coverage', () => {
     expect(screen.queryByText(/Position ledger gap/)).toBeNull()
   })
 
+  it('says when the listed own order ids are only part of the total', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger }
+    fixture.status.fillDrift = { checkedAt, fills: 30, orders: 30, own: { fills: 30, orders: 30, netAsset: 0.3, usd: 750, orderIds: ['ord-1', 'ord-2'] }, unknownOrders: 0 }
+    await renderDashboard()
+
+    const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
+    expect(banner.textContent).toContain("30 of this fund's own orders have fills missing from the ledger (showing 2): ord-1, ord-2")
+    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' })).toBeTruthy()
+  })
+
   it('stays quiet for foreign-only drift', async () => {
     fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger }
     fixture.status.fillDrift = {

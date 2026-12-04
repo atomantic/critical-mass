@@ -476,6 +476,38 @@ describe('ledger drift ownership classification', () => {
     assert.equal(new Set(lookups).size, 50, 'no order was fetched twice');
   });
 
+  it('lets failing lookups yield their budget so older orders still get classified', async () => {
+    const lookups = [];
+    const failing = new Set(Array.from({ length: 20 }, (_, i) => `new-${i}`));
+    const eng = makeSweepEngine(async (id) => {
+      lookups.push(id);
+      if (failing.has(id)) throw new Error('lookup failed');
+      return { clientOrderId: ownTag() };
+    });
+    // Newest first: the 20 failing orders sort ahead of the 5 older, healthy ones.
+    stubbedExchangeFills = [
+      ...Array.from({ length: 20 }, (_, i) => missingFill(`new-${i}`)),
+      ...Array.from({ length: 5 }, (_, i) => missingFill(`old-${i}`)),
+    ];
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 0, 'the first sweep spends its budget on the failing orders');
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 5, 'the next sweep reaches the older orders');
+  });
+
+  it('re-reads fund state each sweep, so a cached foreign verdict flips to own once the fund tracks the order', async () => {
+    const eng = makeSweepEngine(async () => ({ clientOrderId: null }));
+    stubbedExchangeFills = [missingFill('late-tracked')];
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 0);
+
+    eng._getPositionState().pendingEntryOrders = [{ orderId: 'late-tracked', sizeUsdc: 10 }];
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 1);
+  });
+
   it('leaves an order unknown when its lookup fails, and retries it next sweep', async () => {
     let failing = true;
     const eng = makeSweepEngine(async () => {

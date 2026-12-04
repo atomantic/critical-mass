@@ -11,7 +11,12 @@ function OwnMissingFills({ own, exchange, pair }) {
   return (
     <div className="text-yellow-200 text-xs mt-1">
       {count} of this fund&apos;s own {count === 1 ? 'order has' : 'orders have'} fills missing from the ledger
-      {own.orderIds?.length > 0 && <>: <span className="font-mono break-all">{own.orderIds.join(', ')}</span></>}
+      {own.orderIds?.length > 0 && (
+        <>
+          {own.orderIds.length < count && <> (showing {own.orderIds.length})</>}
+          : <span className="font-mono break-all">{own.orderIds.join(', ')}</span>
+        </>
+      )}
       {'. '}
       <Link to={`/${exchange}/${pair}/transactions`} className="text-blue-300 hover:underline">
         Review in Manual Trades
