@@ -207,8 +207,8 @@ describe('validateConfigUpdate', () => {
 describe('sanitizeRegimeConfig', () => {
   it('keeps canonical regime fields and reports stale keys', () => {
     const result = sanitizeRegimeConfig({ enabled: true, baseSizeUsdc: 25, cancelRateLimitMs: 500, obsoleteField: 1 });
-    assert.deepStrictEqual(result.value, { enabled: true, baseSizeUsdc: 25 });
-    assert.deepStrictEqual(result.droppedKeys, ['cancelRateLimitMs', 'obsoleteField']);
+    assert.deepStrictEqual(result.value, { baseSizeUsdc: 25 });
+    assert.deepStrictEqual(result.droppedKeys, ['enabled', 'cancelRateLimitMs', 'obsoleteField']);
   });
 
   it('returns an empty sanitized object for non-object input', () => {

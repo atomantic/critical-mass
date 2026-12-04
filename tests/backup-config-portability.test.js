@@ -967,6 +967,22 @@ describe('backup config portability — newer-build archives (#567)', () => {
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
   });
 
+  it('restores a v1 archive containing the retired regime enabled flag', async () => {
+    const source = makeInstall('source', SOURCE_BASE);
+    const created = await createBackup({ paths: source.paths });
+    remanifest(source, created.filename, (config) => {
+      config.exchanges.coinbase.pairs['ETH-USDC'].regime.enabled = true;
+    });
+
+    const dest = makeInstall('dest', DEST_BASE);
+    transferArchive(source, dest, created.filename);
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.configRestored, true);
+    assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
+  });
+
   it('restores an older archive containing the retired celestial setting', async () => {
     const source = makeInstall('source', SOURCE_BASE);
     const created = await createBackup({ paths: source.paths });

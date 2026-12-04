@@ -150,6 +150,7 @@ describe('GET /api/exchanges with a corrupt fund state file', () => {
     assert.match(btc.stateError, /corrupted or unreadable/);
     assert.equal(eth.lifecycle, 'draining');
     assert.equal(eth.stateError, null);
+    assert.ok(!('regimeEnabled' in eth), 'the retired Ready marker is no longer reported (#2639)');
   });
 
   it('serves repeated healthy listings from the stat-keyed read-only cache', async () => {

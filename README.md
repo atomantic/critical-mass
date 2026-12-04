@@ -265,7 +265,6 @@ successful check cannot verify balances or orders at the exchange.
 
 | Setting | Description |
 |---------|-------------|
-| `enabled` | Enable adaptive regime strategy |
 | `aggressiveness` | Preset: `conservative`, `moderate`, `aggressive`, `maximum` |
 | `baseSizeUsdc` | Base order size in quote currency |
 | `atrPeriod` | ATR calculation period |

@@ -505,8 +505,8 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     ['{dryRun}', { dryRun: false }, { dryRun: false }, (saved) => assert.equal(saved.dryRun, false)],
     ['{productId} quote-only change', { productId: 'BTC-USD' }, { productId: 'BTC-USD' },
       (saved) => assert.equal(saved.productId, 'BTC-USD')],
-    ['{regime: {enabled, baseSizeUsdc}}', { regime: { enabled: false, baseSizeUsdc: 25 } }, { enabled: false, baseSizeUsdc: 25 },
-      (saved) => { assert.equal(saved.regime.enabled, false); assert.equal(saved.regime.baseSizeUsdc, 25); }],
+    ['{regime: {enabled, baseSizeUsdc}} (retired enabled is dropped, the stored value left alone)', { regime: { enabled: false, baseSizeUsdc: 25 } }, { baseSizeUsdc: 25 },
+      (saved) => { assert.equal(saved.regime.enabled, true); assert.equal(saved.regime.baseSizeUsdc, 25); }],
     ['{regime: {depositedCapital, maxUsdcDeployed}}', { regime: { depositedCapital: 900, maxUsdcDeployed: 22500 } },
       { depositedCapital: 900, maxUsdcDeployed: 22500 },
       (saved) => { assert.equal(saved.regime.depositedCapital, 900); assert.equal(saved.regime.maxUsdcDeployed, 22500); }],
@@ -518,7 +518,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
         for (const [key, value] of Object.entries(DEFAULT_AGGRESSIVENESS_PRESETS.conservative)) assert.equal(saved.regime[key], value, key);
       }],
     ['every field with an unknown regime key', { dryRun: false, productId: 'BTC-USD', regime: { enabled: true, baseSizeUsdc: 25, obsoleteThreshold: 999 } },
-      { dryRun: false, productId: 'BTC-USD', enabled: true, baseSizeUsdc: 25 },
+      { dryRun: false, productId: 'BTC-USD', baseSizeUsdc: 25 },
       (saved) => { assert.equal(saved.regime.obsoleteThreshold, undefined); assert.equal(saved.regime.baseSizeUsdc, 25); }],
   ]) {
     it(`persists ${label} before sending the same engine payload`, async () => {
@@ -539,7 +539,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
     assert.equal(result.res.body.applied, true);
     assert.equal(result.saved.enabled, false);
-    assert.equal(result.saved.regime.enabled, true, 'the regime toggle is a separate field');
+    assert.equal(result.saved.regime.enabled, true, 'a stored retired regime.enabled is left untouched');
     assert.deepEqual(result.calls, [], 'enabled is not part of the engine view');
   });
 

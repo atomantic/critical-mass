@@ -27,7 +27,7 @@ vi.mock('../src/components/Dashboard', () => ({ default: () => null }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 
 let socket
-const fund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime', regimeEnabled: true })
+const fund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime' })
 const runningStatus = (lastPrice = 60000) => ({
   isRunning: true, isDryRun: false, lifecycle: { lifecycle: 'active' },
   market: { lastPrice }, position: { totalAsset: 0.1 }, pendingOrders: [],

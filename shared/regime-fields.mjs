@@ -23,13 +23,6 @@ export const AGGRESSIVENESS_LEVELS = /** @type {const} */ (['conservative', 'mod
 // Editor copy can interpolate the fund currencies and the declared bounds.
 /** @satisfies {readonly RegimeFieldDefinition[]} */
 export const REGIME_FIELDS = /** @type {const} */ ([
-  // Activation
-  {
-    key: 'enabled', default: false, type: 'boolean',
-    card: 'activation', input: 'toggle', editable: true, label: 'Enabled',
-    hint: 'Shows the fund as Ready in the fund list. Does not start or stop trading; use Start / Stop in the fund header.',
-  },
-
   // Aggressiveness
   {
     key: 'aggressiveness', default: 'moderate', type: 'string', enum: AGGRESSIVENESS_LEVELS,

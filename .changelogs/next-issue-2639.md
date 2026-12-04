@@ -1,0 +1,1 @@
+- Removed the Enabled switch from the regime Config page and the "Ready" badge from the fund list. Neither ever started, stopped or resumed trading; a fund that is not running now simply shows "Off". Simple DCA funds keep their Enabled switch. Saved configs and backups that still carry the old setting load and restore as before, and the value is ignored.

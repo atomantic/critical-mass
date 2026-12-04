@@ -63,7 +63,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     config.exchanges = {};
     for (const [exchange, pair] of FUNDS) {
       config.exchanges[exchange] ||= { pairs: {} };
-      config.exchanges[exchange].pairs[pair] = { productId: pair, enabled: false, dryRun: true, dcaStrategy: 'regime', totalAllocation: 10000, regime: { enabled: false, depositedCapital: 10000 } };
+      config.exchanges[exchange].pairs[pair] = { productId: pair, enabled: false, dryRun: true, dcaStrategy: 'regime', totalAllocation: 10000, regime: { depositedCapital: 10000 } };
     }
     config.global = { simpleDcaEnabled: false, backup: { enabled: false }, sentinel: { enabled: false } };
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));

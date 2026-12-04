@@ -258,7 +258,7 @@ describe('API error response contract', () => {
   const providers = require('../src/ai/provider-store').createProviderStore({ dataDir: DATA_DIR });
   const deps = { DATA_DIR, readJSON, writeJSON, providers };
   const pair = '?pair=BTC-USDC';
-  const invalidRegime = { enabled: 'yes', kFactor: 'fast' };
+  const invalidRegime = { atrPeriod: 'yes', kFactor: 'fast' };
 
   for (const [moduleName, method, route, expectedStatus, requestBody] of [
     ['ai-routes', 'POST', '/api/providers', 400, {}],

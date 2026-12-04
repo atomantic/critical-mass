@@ -37,7 +37,6 @@ it('uses complete static badge classes for every engine status in the dropdown',
     [{ lifecycle: 'closed' }, 'Closed', 'bg-red-700/50', 'text-red-200'],
     [{ regimeRunning: true, dryRun: true }, 'Dry-Run', 'bg-purple-600/50', 'text-purple-200'],
     [{ regimeRunning: true }, 'Running', 'bg-green-700/50', 'text-green-200'],
-    [{ regimeEnabled: true }, 'Ready', 'bg-blue-600/50', 'text-blue-200'],
     [{}, 'Off', 'bg-gray-600/50', 'text-gray-300'],
   ]
   render(<ExchangeSelector

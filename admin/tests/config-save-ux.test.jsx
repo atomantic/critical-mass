@@ -68,29 +68,24 @@ describe('config save response handling', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /Available: \$500/ }))
   })
 
-  it('keeps labelled header switches and the regime explanation through dirty, pending and reset states', async () => {
+  it('keeps the labelled Dry Run switch through dirty, pending and reset states, and a regime fund has no Enabled switch', async () => {
     let finishToggle
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], (url, options = {}) => options.method === 'PUT'
       ? new Promise(resolve => { finishToggle = () => resolve(response(200, { success: true, applied: true })) })
       : Promise.resolve(response(200, { presets: {} })))
     const onSave = vi.fn()
     const view = render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" onSave={onSave} />)
-    const enabled = screen.getByRole('switch', { name: 'Enabled' })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
-    const hint = 'Shows the fund as Ready in the fund list. Does not start or stop trading; use Start / Stop in the fund header.'
-    expect(document.getElementById(enabled.getAttribute('aria-describedby')).textContent).toBe(hint)
+    expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Base Size (USD)'), { target: { value: '9' } })
     expect(screen.getByText('Unsaved changes')).toBeTruthy()
     fireEvent.click(dryRun)
-    expect(enabled.disabled).toBe(true)
     expect(dryRun.disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Discard', exact: true }).disabled).toBe(true)
-    expect(screen.getByText(hint)).toBeTruthy()
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
     await act(async () => finishToggle())
 
-    expect(enabled.disabled).toBe(false)
     expect(dryRun.disabled).toBe(false)
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('Base Size (USD)').value).toBe('9')
@@ -115,7 +110,7 @@ describe('config save response handling', () => {
   it('shows the humanized Enabled rejection and restores the unsaved switch', async () => {
     stubSave(400, { errors: ['enabled: expected boolean'] })
     const onSave = vi.fn()
-    render(<ConfigEditor config={config} strategy="regime" onSave={onSave} />)
+    render(<ConfigEditor config={config} strategy="dca" onSave={onSave} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
     await screen.findByText('Enabled: expected boolean')
     expect(screen.getByRole('switch', { name: 'Enabled' }).getAttribute('aria-checked')).toBe('false')
@@ -132,14 +127,14 @@ describe('config save response handling', () => {
   })
 
   it.each(['toggle', 'full save'])('keeps saved state and refreshes after persisted-not-applied %s', async (action) => {
-    const saved = { ...config, regime: { ...config.regime, enabled: true } }
+    const saved = { ...config, dryRun: true }
     stubSave(503, { persisted: true, applied: false, config: saved, error: 'engine unavailable' })
     const onSave = vi.fn()
     render(<ConfigEditor config={config} strategy="regime" onSave={onSave} />)
     if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
-    fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Enabled' }) : screen.getByRole('button', { name: /Save Configuration/ }))
+    fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Dry Run' }) : screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(/Restart the engine to apply it/)
-    expect(screen.getByRole('switch', { name: 'Enabled' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
     expect(onSave).toHaveBeenCalledTimes(1)
   })
 
@@ -152,7 +147,6 @@ describe('config save response handling', () => {
     expect(dryRun.getAttribute('aria-describedby')).toBeTruthy()
     dryRun.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
-    expect(screen.getByRole('switch', { name: 'Enabled' }).disabled).toBe(false)
   })
 
   it.each([
@@ -182,7 +176,6 @@ describe('config save response handling', () => {
 
   describe.each([
     ['regime', 'Dry Run'],
-    ['regime', 'Enabled'],
     ['dca', 'Dry Run'],
     ['dca', 'Enabled'],
   ])('%s %s autosave preserves the draft', (strategy, toggle) => {
@@ -192,12 +185,9 @@ describe('config save response handling', () => {
           ...config, dryRun: false, enabled: false, minOrderSize: 5,
           regime: { ...config.regime, minOrderSizeUsdc: 5 },
         }
-        const regimeEnabled = strategy === 'regime' && toggle === 'Enabled'
         const field = toggle === 'Dry Run' ? 'dryRun' : 'enabled'
         const persisted = outcome !== 'unpersisted failure'
-        const saved = regimeEnabled
-          ? { ...initial, regime: { ...initial.regime, enabled: true } }
-          : { ...initial, [field]: true }
+        const saved = { ...initial, [field]: true }
         let writes = 0
         mockApi([
           'GET /api/presets/aggressiveness',
@@ -234,7 +224,7 @@ describe('config save response handling', () => {
         await screen.findByText('Save rejected for test')
         const puts = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')
         expect(puts.map(([url]) => url)).toEqual(['/api/coinbase/config', '/api/coinbase/config'])
-        expect(JSON.parse(puts[0][1].body)).toEqual(regimeEnabled ? { regime: { enabled: true } } : { [field]: true })
+        expect(JSON.parse(puts[0][1].body)).toEqual({ [field]: true })
         const [, request] = puts[1]
         expect(JSON.parse(request.body)).toEqual(strategy === 'regime'
           ? { regime: { baseSizeUsdc: 9, minOrderSizeUsdc: 17 } }
@@ -322,7 +312,7 @@ describe('config save response handling', () => {
 describe('fund-config write serialization (issue #1747)', () => {
   const writeCalls = () => fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')
 
-  it.each(['Dry Run', 'Enabled', 'full save'])('sends one write and locks the other controls throughout a pending %s write', async action => {
+  it.each(['Dry Run', 'full save'])('sends one write and locks the other controls throughout a pending %s write', async action => {
     const write = deferred()
     mockApi([
       'GET /api/presets/aggressiveness',
@@ -335,16 +325,14 @@ describe('fund-config write serialization (issue #1747)', () => {
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     const save = screen.getByRole('button', { name: 'Save Configuration' })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
-    const enabled = screen.getByRole('switch', { name: 'Enabled' })
-    const control = action === 'full save' ? save : action === 'Dry Run' ? dryRun : enabled
+    const control = action === 'full save' ? save : dryRun
     act(() => {
       control.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      for (const other of [save, dryRun, enabled]) other.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      for (const other of [save, dryRun]) other.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(writeCalls()).toHaveLength(1)
-    for (const button of [save, dryRun, enabled]) expect(button.disabled).toBe(true)
+    for (const button of [save, dryRun]) expect(button.disabled).toBe(true)
     await act(async () => write.resolve(response(200, { success: true, applied: true })))
     expect(dryRun.disabled).toBe(false)
-    expect(enabled.disabled).toBe(false)
   })
 })
