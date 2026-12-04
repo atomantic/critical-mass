@@ -26,6 +26,7 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
 const { createRegimeEngine } = require('../src/regime-engine');
+const { createPositionSizer } = require('../src/position-sizer');
 
 const TEST_PAIR = '__test196__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);
@@ -1450,6 +1451,142 @@ describe('TP safety net — long deferral warning (review round 1, M5)', () => {
       await tick(60_000);
       await tick(9 * 60_000);
       assert.equal(deferralWarnings().length, 2, 'a fresh deferral starts its own 10 minutes');
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
+});
+
+// #2486: the metrics and reconcile intervals start in the same tick and stay
+// phase-locked, so the metrics tick's safety net always found the reconcile
+// lock held (a pass waits on one getOrder per body TP) and never ran. The
+// safety net now also runs right after each reconcile pass settles.
+describe('TP safety net runs after each reconcile pass (#2486)', () => {
+  const recovery = { reconcile: async () => ({ updated: false }) };
+  /** Flush real macrotasks until `done()` holds (bounded). */
+  const settle = async (done = () => false) => {
+    for (let i = 0; i < 50 && !done(); i++) await tick();
+  };
+
+  it('places a missing TP within one reconcile period while the metrics tick finds the lock held', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const heldGetOrder = deferred();
+    const placedFor = [];
+    const eng = makeEngine({
+      bodies: [makeBody('held', 50000, 0.01, 'tp-held'), makeBody('bare', 49000, 0.01, null)],
+      adapter: {
+        getOrder: async (orderId) => {
+          if (orderId === 'tp-held') await heldGetOrder.promise;
+          return { filledSize: 0, status: 'OPEN' };
+        },
+        getCandles: async () => { throw new Error('candles offline'); },
+      },
+      executor: {
+        placeBodyTpOrder: async (_qty, _price, bodyId) => {
+          placedFor.push(bodyId);
+          return { success: true, orderId: `tp-2486-${bodyId}` };
+        },
+      },
+      recovery,
+    });
+    // Size the held TP as reconcile expects, so the pass only checks it.
+    const held = eng._getPositionState().celestialBodies[0];
+    const holdbackScale = require('../src/celestial-hierarchy').getTierConfig(held.tier).holdbackScale;
+    held.assetOnOrder = createPositionSizer('coinbase', eng._getConfig())
+      .calculateTakeProfitSize(held.assetQty, held.avgPrice, held.tpPrice, holdbackScale).sellQty;
+
+    eng._test.scheduleReconciliation();
+    t.mock.timers.tick(eng._getConfig().reconcileIntervalMs);
+    await settle();
+    assert.equal(eng._test.getFlags().reconcileInProgress, true, 'the pass holds the lock on the pending body-TP getOrder');
+
+    // The metrics tick reaches the safety net while the pass still holds the lock.
+    await eng._test.updateMetrics();
+    assert.deepEqual(placedFor, [], 'the metrics-path safety net defers to the reconcile pass');
+
+    heldGetOrder.resolve();
+    await settle(() => placedFor.length > 0);
+    assert.equal(eng._test.getFlags().reconcileInProgress, false);
+    assert.deepEqual(placedFor, ['bare'], 'the post-reconcile safety net placed the TP with no further timer tick');
+    assert.equal(eng._getPositionState().celestialBodies.find(b => b.id === 'bare').tpOrderId, 'tp-2486-bare');
+  });
+
+  it('an overlapping metrics-path and reconcile-path call place exactly one TP per body', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const gate = deferred();
+    const started = deferred();
+    const attempts = [];
+    const eng = makeEngine({
+      bodies: [makeBody('ov-a', 49000, 0.01, null), makeBody('ov-b', 50000, 0.01, null)],
+      executor: {
+        placeBodyTpOrder: async (_qty, _price, bodyId) => {
+          attempts.push(bodyId);
+          if (bodyId === 'ov-a') {
+            started.resolve();
+            await gate.promise;
+          }
+          return { success: true, orderId: `tp-ov-${bodyId}` };
+        },
+      },
+      recovery,
+    });
+
+    // The metrics-path pass is mid-placement for the first body...
+    const metricsPass = eng._test.ensureTakeProfitPlaced();
+    await started.promise;
+
+    // ...when a reconcile pass runs and its safety net follows.
+    eng._test.scheduleReconciliation();
+    t.mock.timers.tick(eng._getConfig().reconcileIntervalMs);
+    await settle(() => !eng._test.getFlags().reconcileInProgress);
+    await settle();
+    assert.deepEqual(attempts, ['ov-a'], 'the reconcile-path call does not start a second pass');
+
+    gate.resolve();
+    await metricsPass;
+    assert.deepEqual(attempts, ['ov-a', 'ov-b'], 'one placement per body');
+
+    await eng._test.ensureTakeProfitPlaced();
+    assert.deepEqual(attempts, ['ov-a', 'ov-b'], 'nothing left without a TP');
+  });
+
+  it('still warns after 10 minutes while a merge genuinely holds the lock across reconcile and metrics ticks', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 2_000_000 });
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (line) => warnings.push(String(line));
+    try {
+      const placedFor = [];
+      const eng = makeEngine({
+        bodies: [makeBody('merge-held', 50000, 0.01, null)],
+        executor: {
+          placeBodyTpOrder: async (_qty, _price, bodyId) => {
+            placedFor.push(bodyId);
+            return { success: true, orderId: `tp-mh-${bodyId}` };
+          },
+        },
+        recovery,
+      });
+      eng._test.setMergeInProgress(true);
+      eng._test.scheduleReconciliation();
+      const deferralWarnings = () => warnings.filter(w => w.includes('TP safety net deferred'));
+      const minute = async () => {
+        t.mock.timers.tick(60_000); // the reconcile tick (skipped under the merge), then its safety net
+        await settle();
+        await eng._test.ensureTakeProfitPlaced(); // the metrics tick
+      };
+
+      await eng._test.ensureTakeProfitPlaced();
+      for (let i = 0; i < 9; i++) await minute();
+      assert.equal(deferralWarnings().length, 0, 'under 10 minutes: no warning');
+      await minute();
+      assert.equal(deferralWarnings().length, 1, 'at 10 minutes: one warning');
+      assert.match(deferralWarnings()[0], /merge/);
+      assert.deepEqual(placedFor, [], 'no TP while the merge holds the lock');
+
+      eng._test.setMergeInProgress(false);
+      await minute();
+      assert.deepEqual(placedFor, ['merge-held'], 'placed once the merge ends');
     } finally {
       console.warn = originalWarn;
     }
