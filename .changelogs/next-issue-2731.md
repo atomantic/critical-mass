@@ -1,0 +1,1 @@
+- Admin: the Cost Basis tab, Sentinel alert banner, Dashboard presets/candles/chart reads, UpDown signal history, price-source archive stamp and Simple DCA state now load through the shared owned-read hook, so a response for a previous fund is never shown and failed reads show Retry.

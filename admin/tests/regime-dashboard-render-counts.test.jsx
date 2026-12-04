@@ -92,7 +92,7 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     await push(statusAt(60000))
     await screen.findByText(/1 sell across 1 cycle/)
     // let the config/fills/chart reads finish committing
-    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    await act(async () => { await new Promise(r => setTimeout(r, 200)) })
   }
 
   it('a price-only push re-renders neither the fills table, nor the other charts, orders or config, yet price still updates', async () => {
