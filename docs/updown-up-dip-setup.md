@@ -131,7 +131,7 @@ automate it.
 
 ## Selection research (2026-11; script removed)
 
-The research script was removed once this investigation finished. Its last version is at commit a94cb59a.
+The research script `scripts/research-up-selection.js` was removed once this investigation finished. Its last version is at commit a94cb59a.
 
 Features at each entry: MA20/50/200 distance and slope on 1m–1d, drawdown from the
 1h/4h/24h high, 1h/24h realized volatility, RSI on 5m/15m/1h, calendar, days to

@@ -4,7 +4,7 @@
  *       dedupe-dropped, so a partial boundary candle won forever.
  * #213A incremental refresh of aggregated interval types aggregated by array
  *       index (offset-sensitive) instead of wall-clock time bucket.
- * #566  scripts/backtest-updown.js and backtest-engine.js wrote two
+ * #566  the retired offline backtest and backtest-engine.js wrote two
  *       incompatible envelopes ({candles} vs {prices}) to the same cache
  *       path, so whichever tool ran last silently destroyed the other's
  *       candle corpus.
