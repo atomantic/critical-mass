@@ -130,7 +130,8 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @typedef {Object} PairedSell
  * @property {string} orderId
  * @property {number} size
- * @property {number} proceeds
+ * @property {number} proceeds - total net sale proceeds
+ * @property {number} pnlProceeds - net proceeds used to derive a priced sell's P&L and cost basis
  * @property {number} quote
  * @property {number} fee
  * @property {number|null} costBasis
@@ -253,6 +254,7 @@ function pairedSellOf(sell) {
     orderId: sell.orderId,
     size: sell.size,
     proceeds: sell.proceeds,
+    pnlProceeds: sell.proceeds,
     quote: sell.quote,
     fee: sell.fee,
     costBasis: sell.costBasis,
@@ -342,7 +344,8 @@ function priceSells(sells) {
     if (sell.hasPnlAnnotation) {
       sell.pnl = sell.annotatedPnl;
     } else if (sell.linkedSize > 0 && sell.size > sell.linkedSize + SIZE_EPSILON) {
-      sell.pnl = sell.proceeds * (sell.linkedSize / sell.size) - sell.linkedCost;
+      sell.pnlProceeds = sell.proceeds * (sell.linkedSize / sell.size);
+      sell.pnl = sell.pnlProceeds - sell.linkedCost;
       unpairedSellQty += sell.size - sell.linkedSize;
       sell.holdback = 0;
     } else if (paired) {
