@@ -98,9 +98,9 @@ const upgradeStatus = (host, headers = {}, pathname = '/realtime') => new Promis
  * Open a client and wait for the bus's `open` frame. Records every frame;
  * answers pings unless `pong: false`.
  */
-const connect = (t, host, { headers = {}, pong = true, scoped = false } = {}) => new Promise((resolve, reject) => {
+const connect = (t, host, { headers = {}, pong = true } = {}) => new Promise((resolve, reject) => {
   // @ts-ignore Node's WebSocket accepts { headers }
-  const ws = new WebSocket(`ws://${host}/realtime${scoped ? "?scopedRegimeStatus=1" : ""}`, { headers });
+  const ws = new WebSocket(`ws://${host}/realtime`, { headers });
   const client = { ws, frames: /** @type {any[]} */ ([]), id: null, closed: null };
   t.after(() => ws.close());
   ws.addEventListener('message', ({ data }) => {
@@ -131,23 +131,23 @@ const roundTrip = async (client) => {
   assert.ok(events(client, 'test:synced').includes(marker), 'server echoed the sync marker');
 };
 
-describe('scoped regime statuses', () => {
-  it('preserves legacy broadcasts, isolates pairs and deduplicates overlapping rooms', async (t) => {
+describe('regime status rooms', () => {
+  it('sends no status to sockets without a status room, isolates pairs and deduplicates overlapping rooms', async (t) => {
     const { bus, hosts: [host] } = await startBus(t, { rooms: ['updown'] });
-    const legacy = await connect(t, host);
-    const config = await connect(t, host, { scoped: true });
-    const dashboard = await connect(t, host, { scoped: true });
-    const overview = await connect(t, host, { scoped: true });
+    const plain = await connect(t, host);
+    const config = await connect(t, host);
+    const dashboard = await connect(t, host);
+    const overview = await connect(t, host);
     send(dashboard, { t: 'sub', r: 'regime:status:gemini:BTCUSD' });
     send(overview, { t: 'sub', r: 'regime:status:all' });
     send(overview, { t: 'sub', r: 'regime:status:gemini:BTCUSD' });
-    await Promise.all([legacy, config, dashboard, overview].map(roundTrip));
+    await Promise.all([plain, config, dashboard, overview].map(roundTrip));
     const statuses = ['BTCUSD', 'ETHUSD'].map(pair => ({ exchange: 'gemini', pair, status: { running: true } }));
     for (const status of statuses) bus.emit('regime:status', status);
     bus.emit('trade:event', { id: 1 });
     bus.emit('alert', { id: 2 });
-    await Promise.all([legacy, config, dashboard, overview].map(roundTrip));
-    assert.deepEqual(events(legacy, 'regime:status'), statuses);
+    await Promise.all([plain, config, dashboard, overview].map(roundTrip));
+    assert.deepEqual(events(plain, 'regime:status'), [], 'a socket with no status room gets no status');
     assert.deepEqual(events(config, 'regime:status'), []);
     assert.deepEqual(events(dashboard, 'regime:status'), [statuses[0]]);
     assert.deepEqual(events(overview, 'regime:status'), statuses);
@@ -164,7 +164,7 @@ describe('scoped regime statuses', () => {
 describe('compact regime state notifications', () => {
   it('broadcasts auto-close and reopen to sockets without a full status subscription', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
-    const client = await connect(t, host, { scoped: true });
+    const client = await connect(t, host);
     const fund = { exchange: 'gemini', pair: 'BTCUSD' };
     const uncachedFund = { exchange: 'gemini', pair: 'ETHUSD' };
     const dryRunFund = { exchange: 'gemini', pair: 'SOLUSD' };
@@ -195,8 +195,8 @@ describe('compact regime state notifications', () => {
 
   it('announces header state to every socket only when it changes', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
-    const legacy = await connect(t, host);
-    const config = await connect(t, host, { scoped: true });
+    const plain = await connect(t, host);
+    const config = await connect(t, host);
     const status = (isRunning, extra = {}) => ({ exchange: 'gemini', pair: 'BTCUSD', status: { isRunning, isDryRun: false, lifecycle: { lifecycle: 'active' }, big: 'x'.repeat(1000), ...extra } });
     bus.emit('regime:status', status(true));
     bus.emit('regime:status', status(true, { lastPrice: 2 }));
@@ -206,7 +206,7 @@ describe('compact regime state notifications', () => {
     bus.emit('regime:status', status(false));
     bus.emit('regime:status', { exchange: 'gemini', pair: 'BTCUSD', status: { regime: 'range' } });
     bus.emit('regime:status', { exchange: 'gemini', status: { isRunning: true } });
-    await Promise.all([legacy, config].map(roundTrip));
+    await Promise.all([plain, config].map(roundTrip));
     const expected = [
       { exchange: 'gemini', pair: 'BTCUSD', isRunning: true, isDryRun: false, lifecycle: 'active' },
       { exchange: 'gemini', pair: 'BTCUSD', isRunning: true, isDryRun: true, lifecycle: 'active' },
@@ -215,13 +215,13 @@ describe('compact regime state notifications', () => {
       { exchange: 'gemini', pair: 'BTCUSD', isRunning: false, isDryRun: false, lifecycle: 'active' },
     ];
     assert.deepEqual(events(config, 'regime:state'), expected);
-    assert.deepEqual(events(legacy, 'regime:state'), expected);
+    assert.deepEqual(events(plain, 'regime:state'), expected);
     assert.deepEqual(events(config, 'regime:status'), [], 'the full status stays room-scoped');
   });
 
   it('announces every lost fund as unreachable and recovers on the next status', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
-    const client = await connect(t, host, { scoped: true });
+    const client = await connect(t, host);
     const status = (exchange, isRunning) => ({ exchange, pair: 'P', status: { isRunning, isDryRun: false } });
     bus.emit('regime:status', status('gemini', true));
     bus.emit('regime:status', status('coinbase', true));
@@ -242,7 +242,7 @@ describe('compact regime state notifications', () => {
 describe('fund data change notifications', () => {
   it('announces order, partial-fill and cycle changes per fund, not price ticks or the first baseline', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
-    const client = await connect(t, host, { scoped: true });
+    const client = await connect(t, host);
     const status = (pair, { price = 1, orders = ['a'], cycles = 1, pnl = 0, held = 0 } = {}) => ({
       exchange: 'gemini', pair,
       status: {
