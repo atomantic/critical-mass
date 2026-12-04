@@ -149,6 +149,7 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
       lifecycleClosedCycle: position?.lifecycleClosedCycle || null,
     },
     celestial,
+    config: { maxCycleBuys: config?.maxCycleBuys },
     // Unresolved placement intents must be visible precisely when the engine is
     // NOT running — a crash inside the dispatch window is the case that leaves
     // one behind (#472).

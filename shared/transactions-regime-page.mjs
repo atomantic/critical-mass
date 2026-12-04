@@ -21,21 +21,25 @@ export function sortFills(fills, sortField, sortDir) {
 
 /** Totals over the complete (filtered) history, independent of page. */
 export function summarizeFills(fills) {
-  let totalBuys = 0, totalSells = 0, totalAssetBought = 0, totalBtcSold = 0
+  let totalBuyFills = 0, totalSellFills = 0, totalAssetBought = 0, totalBtcSold = 0
   let totalFees = 0, totalPnL = 0, totalHoldbackBtc = 0
+  const buyOrders = new Set(), sellOrders = new Set()
   for (const f of fills) {
     if (f.side === 'buy') {
-      totalBuys++
+      buyOrders.add(f.orderId ?? f.tradeId ?? f)
+      totalBuyFills++
       totalAssetBought += f.size
     } else {
-      totalSells++
+      sellOrders.add(f.orderId ?? f.tradeId ?? f)
+      totalSellFills++
       totalBtcSold += f.size
     }
     totalFees += feeOf(f)
     if (f.pnl !== null) totalPnL += f.pnl
     if (f.holdbackAsset !== null) totalHoldbackBtc += f.holdbackAsset
   }
-  return { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue: totalHoldbackBtc === 0 ? 0 : null }
+  const totalBuys = buyOrders.size, totalSells = sellOrders.size
+  return { totalBuys, totalSells, totalBuyFills, totalSellFills, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue: totalHoldbackBtc === 0 ? 0 : null }
 }
 
 /** Number of pages (always >= 1, so an empty history is "page 1 of 1"). */

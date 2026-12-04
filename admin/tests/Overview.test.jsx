@@ -657,3 +657,19 @@ it('renders and totals the ready fund while another status read is pending', asy
   expect(screen.queryByText('Loading status…')).toBeNull()
   expect(within(screen.getByText('Capital').parentElement).getByText('$1,000.00')).toBeTruthy()
 })
+
+it('shows position.cyclesCompleted, not celestial bodiesCompleted, and stopped maxCycleBuys', async () => {
+  replyToApi.mockImplementation(async () => Response.json({
+    status: {
+      ...status(100, 0),
+      isRunning: false,
+      position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 0, cyclesCompleted: 4, cycleBuys: 2 },
+      celestial: { bodiesCompleted: 11, bodiesActive: 0, bodies: [] },
+      apy: { engineStartTime: 1, elapsedDays: 2, cyclesPerDay: 1 },
+      config: { maxCycleBuys: 5 },
+    },
+  }))
+  render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
+  await screen.findByText('Cycles: 4')
+  expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Buys 2/5')).toBeTruthy()
+})

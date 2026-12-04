@@ -170,3 +170,20 @@ for (const first of ['aggregates', 'query']) test(`${first}-first reads preserve
     previousAggregate = aggregate;
   }
 });
+
+test('one TP order filled in three partials counts as one sell order and three fills', () => {
+  const rows = [
+    { side: 'buy', orderId: 'b1', tradeId: 't0', size: 1, price: 100, timestamp: 1, cycleId: 'c1' },
+    { side: 'sell', orderId: 's1', tradeId: 't1', size: 0.3, price: 110, timestamp: 2, cycleId: 'c1', sellOrderId: 's1' },
+    { side: 'sell', orderId: 's1', tradeId: 't2', size: 0.3, price: 110, timestamp: 3, cycleId: 'c1', sellOrderId: 's1' },
+    { side: 'sell', orderId: 's1', tradeId: 't3', size: 0.3, price: 110, timestamp: 4, cycleId: 'c1', sellOrderId: 's1' },
+  ];
+  const summary = summarizeFills(rows.map(r => ({ ...r, pnl: null, holdbackAsset: null })));
+  assert.equal(summary.totalSells, 1);
+  assert.equal(summary.totalSellFills, 3);
+  assert.equal(summary.totalBuys, 1);
+  const agg = aggregateRegimeFills(rows);
+  assert.equal(agg.sellOrderCount, 1);
+  assert.equal(agg.sellCount, 3);
+  assert.equal(agg.buyOrderCount, 1);
+});

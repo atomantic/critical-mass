@@ -235,8 +235,9 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
   const position = status?.position || {}
   const regime = status?.regime || {}
   const dryRunFilled = isDryRun ? (status?.dryRun?.filledOrders ?? EMPTY_ORDERS) : EMPTY_ORDERS
-  const buyCount = isDryRun ? dryRunFilled.filter(f => f.side === 'buy').length : fillAggregates?.buyCount || 0
-  const sellCount = isDryRun ? dryRunFilled.filter(f => f.side === 'sell').length : fillAggregates?.sellCount || 0
+  const countOrders = side => new Set(dryRunFilled.filter(f => f.side === side).map(f => f.orderId ?? f.tradeId ?? f)).size
+  const buyCount = isDryRun ? countOrders("buy") : fillAggregates?.buyOrderCount || 0
+  const sellCount = isDryRun ? countOrders("sell") : fillAggregates?.sellOrderCount || 0
 
   // Calculate cumulative P&L distribution from fills aligned with cycle-pairing ruleset
   const pnlData = useMemo(() => {
