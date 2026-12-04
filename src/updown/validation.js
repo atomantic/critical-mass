@@ -54,7 +54,7 @@ function generateDecisions(candles) {
     now = c.timestamp + TF_MS['1m']
     seedCompletedCandles(aggregator, tf, now, ALL_SIGNAL_TFS)
     const signal = engine.computeSignals()
-    return { timestamp: now, type: signal.type, score: signal.score }
+    return { timestamp: now, type: signal.type, score: signal.score, source: signal.source }
   })
 }
 
@@ -83,7 +83,7 @@ function evaluatePolicy(candles, decisions, start, end, options) {
   for (let i = start; i < end; i++) {
     const c = candles[i], d = decisions[i - 1]
     if (!d || d.timestamp !== c.timestamp || !Number.isFinite(d.score)) throw new Error('Noncausal or invalid decision')
-    const type = buyAndHold ? 'BUY' : isBuyType(d.type) && d.score < minScore ? 'NEUTRAL' : d.type
+    const type = buyAndHold ? 'BUY' : isBuyType(d.type) && minScore > 0 && d.source !== 'flush-setup' && d.score < minScore ? 'NEUTRAL' : d.type
     fill(type, c.open, c.timestamp)
     maxContracts = Math.max(maxContracts, book.contracts())
     if (book.isLong()) exposureMinutes++

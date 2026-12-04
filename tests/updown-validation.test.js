@@ -100,3 +100,17 @@ test('legacy baseline reports dollar drawdown and does not evaluate warmup-only 
   assert.equal(stats.maxDrawdownUsd, 12.34)
   assert.equal(stats.maxDrawdownPct, undefined)
 })
+
+test('minScore 0 is an ungated baseline; positive minScore gates all but flush-setup BUYs', () => {
+  const c = candles(4)
+  c[2].open = 110
+  c[2].close = 110
+  const mk = (source, score) => c.map((v, i) => ({ timestamp: v.timestamp + 60000,
+    type: i < 2 ? 'BUY' : 'SELL', score: i < 2 ? score : 0, source }))
+  const opts = { feePerContract: 0, slippageBps: 0 }
+  assert.equal(evaluatePolicy(c, mk('flush-setup', -20), 1, 3, opts).trades, 1)
+  assert.equal(evaluatePolicy(c, mk('composite', -20), 1, 3, opts).trades, 1)
+  assert.equal(evaluatePolicy(c, mk('composite', -20), 1, 3, { ...opts, minScore: 10 }).trades, 0)
+  assert.equal(evaluatePolicy(c, mk('flush-setup', -20), 1, 3, { ...opts, minScore: 10 }).trades, 1)
+  assert.equal(evaluatePolicy(c, mk('composite', 5), 1, 3, { ...opts, minScore: 10 }).trades, 0)
+})
