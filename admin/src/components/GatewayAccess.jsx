@@ -1,17 +1,13 @@
-import LoadingState from './ui/LoadingState'
-import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from '../lib/router'
 import { KeyRound, RotateCcw, ScrollText } from './icons'
-import { apiDelete, apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
+import { apiDelete, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
 
 export default function GatewayAccess() {
-  const [required, setRequired] = useState(null)
-  const [statusError, setStatusError] = useState(false)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
@@ -41,16 +37,6 @@ export default function GatewayAccess() {
     }
   }
 
-  const refresh = async () => {
-    setRequired(null)
-    setStatusError(false)
-    const result = await apiGet('/api/auth/session')
-    if (result.ok) setRequired(true)
-    else setStatusError(true)
-  }
-
-  useEffect(() => { refresh() }, [])
-
   const handleSet = async (event) => {
     event.preventDefault()
     setValidationError(null)
@@ -62,7 +48,6 @@ export default function GatewayAccess() {
     try {
       const result = await apiPut('/api/auth/password', { password, currentPassword }, { notifyUnauthorized: false })
       if (result.ok) {
-        setRequired(true)
         setPassword('')
         setConfirm('')
         setCurrentPassword('')
@@ -98,17 +83,8 @@ export default function GatewayAccess() {
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold">Operator password</h2>
-          {required === null
-            ? <LoadingState as="span" message="Checking…" className="text-xs font-mono" />
-            : <span className="text-xs font-mono text-green-400">Password set</span>}
+          <span className="text-xs font-mono text-green-400">Password set</span>
         </div>
-
-        {required === null ? (
-          statusError ? (
-            <RetryBanner variant="inline" message="Could not read gateway status — reload to retry." onRetry={refresh} size="compact" />
-          ) : null
-        ) : (
-        <>
 
         {validationError && (
           <div role="alert" className="mb-3 text-sm rounded px-3 py-2 bg-red-900/30 text-red-300">
@@ -172,8 +148,6 @@ export default function GatewayAccess() {
             </Button>
           </div>
         </form>
-        </>
-        )}
       </div>
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 flex items-center justify-between gap-3">

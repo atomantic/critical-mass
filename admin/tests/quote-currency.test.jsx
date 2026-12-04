@@ -106,14 +106,11 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
 it('keeps mixed-fund overview quote totals and card suffixes distinct', async () => {
   const exchanges = ['BTCUSD', 'BTC-USDC', 'BTC_USDT'].map(pair => ({ name: 'gemini', pair, productId: pair }))
   mockApi([
-    'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
     'GET /api/gemini/regime/status?pair=BTCUSD',
     'GET /api/gemini/regime/status?pair=BTC_USDT',
-  ], async url => Response.json(url === '/api/exchanges'
-    ? { exchanges }
-    : { status: { position: { realizedPnL: 12, totalCostBasis: 100 }, market: { lastPrice: 100 }, apy: { elapsedDays: 30, depositedCapital: 100, estimatedDailyUsdc: 2, estimatedApy: 5 }, isRunning: true } }))
-  render(<Overview />)
+  ], async () => Response.json({ status: { position: { realizedPnL: 12, totalCostBasis: 100 }, market: { lastPrice: 100 }, apy: { elapsedDays: 30, depositedCapital: 100, estimatedDailyUsdc: 2, estimatedApy: 5 }, isRunning: true } }))
+  render(<Overview funds={exchanges} fundsLoaded refreshFunds={async () => exchanges} />)
   await screen.findAllByText('$12.00 USDT')
   for (const quote of ['USD', 'USDC', 'USDT']) {
     expect(screen.getAllByText(`$12.00 ${quote}`).length).toBe(2)

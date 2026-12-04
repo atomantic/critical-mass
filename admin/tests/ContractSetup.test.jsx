@@ -272,6 +272,31 @@ describe('ContractSetup failure recovery', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('ignores a late AI provider response once a newer Retry read has answered', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    const reads = []
+    mockApi(['GET /api/updown/providers'], () => {
+      const read = deferred()
+      reads.push(read)
+      return read.promise
+    })
+    const providers = (id, name) => Response.json({ success: true, providers: [{ id, name, models: [`${id}-model`] }] })
+    render(<ContractSetup />)
+    await waitFor(() => expect(reads).toHaveLength(1))
+    await act(async () => reads[0].resolve(new Response('Invalid JSON', { status: 502 })))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+
+    fireEvent.click(retry)
+    fireEvent.click(retry)
+    await waitFor(() => expect(reads).toHaveLength(3))
+    await act(async () => reads[2].resolve(providers('provider-b', 'Provider B')))
+    expect(await screen.findByRole('option', { name: 'Provider B' })).toBeTruthy()
+
+    await act(async () => reads[1].resolve(providers('provider-a', 'Provider A')))
+    expect(screen.getByRole('option', { name: 'Provider B' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: 'Provider A' })).toBeNull()
+  })
+
   it('re-enables Save and explains the unsaved form when Apply cannot reach the server', async () => {
     const values = new Map([['updown-screenshot-provider', 'provider-a']])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })

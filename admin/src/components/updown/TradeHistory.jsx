@@ -2,15 +2,15 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { TOUCH_TARGET } from '../ui/touchTarget'
-import { memo, Fragment, useState, useEffect, useCallback, useId } from 'react'
+import { memo, Fragment, useState, useId } from 'react'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { plural } from '../../utils/plural.mjs'
 import { History, Plus, Trash2, Edit3, Check, X, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
 import { useToast } from '../useToast'
 import { runDashboardAction } from '../../utils/dashboardAction.mjs'
-import { apiDelete, apiRequest } from '../../utils/apiClient'
+import { apiDelete, apiGet, apiRequest } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
-import { createRequestOwner } from '../../utils/requestOwner.mjs'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { parseTradeAmountExpression } from './tradeAmountExpression'
 import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 
@@ -46,6 +46,19 @@ function isExpression(str) {
 }
 
 const INVALID_AMOUNT_MESSAGE = 'Enter a finite number or sum, such as 200+300.'
+const LOAD_ERROR = 'Could not load trade history.'
+
+// The whole list or nothing: a failed page keeps the last good list on screen.
+async function readTrades(options) {
+  const first = await apiGet('/api/updown/trades', options)
+  if (!first.data?.success || !Array.isArray(first.data.items)) return { ok: false, error: first.error || first.data?.error }
+  try {
+    const items = await completePagedItems('/api/updown/trades', first.data, options)
+    return { ok: true, data: { items, summary: first.data.summary ?? null } }
+  } catch {
+    return { ok: false, error: LOAD_ERROR }
+  }
+}
 
 function TradeHistory() {
   const dateId = useId()
@@ -60,13 +73,12 @@ function TradeHistory() {
   const { addToast } = useToast()
   const [deleteTrade, setDeleteTrade] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [trades, setTrades] = useState([])
-  const [summary, setSummary] = useState(null)
-  const [loaded, setLoaded] = useState(false)
-  const [loadError, setLoadError] = useState(null)
-  // The mount read and post-save/delete refreshes overlap; only the newest
-  // read may commit, so an older list cannot replace a newer one.
-  const [tradesOwner] = useState(createRequestOwner)
+  // A failed read keeps the last good list and reports the failure, so an
+  // outage is never shown as "No trades recorded yet".
+  const { data, error: loadError, reload: fetchTrades } = useOwnedResource(readTrades, { errorMessage: LOAD_ERROR })
+  const loaded = data != null
+  const trades = data?.items ?? []
+  const summary = data?.summary ?? null
   const [showForm, setShowForm] = useState(false)
   const [editId, setEditId] = useState(null)
   const [editingImported, setEditingImported] = useState(false)
@@ -75,34 +87,6 @@ function TradeHistory() {
   const [expandedId, setExpandedId] = useState(null)
   const parsedCost = parseTradeAmountExpression(form.cost)
   const parsedReturnAmount = parseTradeAmountExpression(form.returnAmount)
-
-  // A failed read keeps the last good list and reports the failure, so an
-  // outage is never shown as "No trades recorded yet".
-  const fetchTrades = useCallback(async () => {
-    const { token, signal, data, error } = await tradesOwner.read('/api/updown/trades')
-    if (!tradesOwner.owns(token)) return
-    if (data?.success && Array.isArray(data.items)) {
-      let items
-      try {
-        items = await completePagedItems('/api/updown/trades', data, { signal })
-      } catch {
-        if (tradesOwner.owns(token)) setLoadError('Could not load trade history.')
-        return
-      }
-      if (!tradesOwner.owns(token)) return
-      setTrades(items)
-      setSummary(data.summary ?? null)
-      setLoaded(true)
-      setLoadError(null)
-    } else {
-      setLoadError(error || data?.error || 'Could not load trade history.')
-    }
-  }, [tradesOwner])
-
-  useEffect(() => {
-    fetchTrades()
-    return () => tradesOwner.invalidate()
-  }, [fetchTrades, tradesOwner])
 
   const resetForm = () => {
     // Local calendar date: "Bought at" is a local time on this date, and the

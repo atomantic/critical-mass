@@ -1,4 +1,3 @@
-import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 // Fund cards use a static SVG miniature: no WebGL context, no Three.js chunk on `/`.
@@ -16,11 +15,9 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
-import { apiGet } from '../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
 // The gateway lists each (exchange, pair) fund separately.
-const EMPTY_EXCHANGES = []
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
 const STATUS_REFRESH_INTERVAL_MS = 1000
 
@@ -56,7 +53,7 @@ function ObserveFundStatus({ fund, report, forget }) {
   return null
 }
 
-function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
+function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [snapshotMap, setSnapshotMap] = useState({})
   const lastStatusRefresh = useRef(-Infinity)
   const report = useCallback((key, snapshot) => {
@@ -71,14 +68,6 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     })
   }, [])
 
-  const { data: localExchanges, error: exchangesError, loading, reload: loadFunds } = useOwnedResource(async options => {
-    const result = await apiGet('/api/exchanges', options)
-    return result.ok
-      ? { ok: true, data: result.data.exchanges || [] }
-      : { ok: false, error: `Exchange list request failed (HTTP ${result.status})` }
-  }, { key: '/api/exchanges', enabled: !funds })
-  const exchanges = funds ?? localExchanges ?? EMPTY_EXCHANGES
-
   // Stable so a push for one fund does not re-render every memoized card.
   const snapshotMapRef = useRef(snapshotMap)
   useLayoutEffect(() => { snapshotMapRef.current = snapshotMap }, [snapshotMap])
@@ -88,12 +77,12 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     for (const ex of list) snapshotMap[fundKey(ex)]?.reload(options)
   }
   const load = async () => {
-    const refreshed = await (refreshFunds ?? loadFunds)()
+    const refreshed = await refreshFunds()
     if (refreshed) reloadStatuses(refreshed, { replace: true })
   }
 
   const reconcileStatuses = useEffectEvent(() => {
-    if ((!funds || fundsLoaded) && exchanges.length) reloadStatuses(exchanges)
+    if (fundsLoaded && exchanges.length) reloadStatuses(exchanges)
   })
   const initialLoadCoversConnect = useEffectEvent(() =>
     Date.now() - lastStatusRefresh.current < STATUS_REFRESH_INTERVAL_MS &&
@@ -311,8 +300,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const totalAnnualAssetUsd = Object.values(annualAssetBreakdown).reduce((sum, a) => sum + a.usd, 0)
   const totalAnnualLiquid = totalAnnualUsdc + totalAnnualAssetUsd
 
-  const listError = funds ? fundsError : exchangesError
-  if (funds ? !fundsLoaded && !fundsError : loading) {
+  if (!fundsLoaded && !fundsError) {
     return (
       <>
         <PageHeader title="Funds" />
@@ -340,8 +328,8 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
         Celestial visualization showcase
       </Link>
 
-      {listError && (
-        <RetryBanner message={`Unable to load exchanges: ${listError}`} onRetry={load} size="compact" />
+      {fundsError && (
+        <RetryBanner message={`Unable to load exchanges: ${fundsError}`} onRetry={load} size="compact" />
       )}
 
       {/* Aggregate summary bar */}
@@ -444,7 +432,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
         </div>
       )}
 
-      {cards.length === 0 && !listError && (
+      {cards.length === 0 && !fundsError && (
         <div className="text-center text-gray-400 py-12">
           No exchanges configured. Add an exchange to get started.
         </div>

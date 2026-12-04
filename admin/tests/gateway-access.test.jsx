@@ -10,44 +10,32 @@ vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a h
 
 
 describe('GatewayAccess', () => {
-  it('shows loading and a retry control when the session status cannot be read', async () => {
-    let resolveSession
+  it('shows the password form at once without reading the session', async () => {
     const fetch = vi.fn()
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveSession = resolve }))
-      .mockResolvedValueOnce(Response.json({ required: true }))
-    mockApi(['GET /api/auth/session'], fetch)
+    mockApi([], fetch)
 
     render(<GatewayAccess />)
-    expect(screen.queryByRole('link', { name: 'Celestial visualization showcase' })).toBeNull()
-    expect(screen.getByRole('status').textContent).toBe('Checking…')
-    expect(screen.queryByLabelText('Current password')).toBeNull()
 
-    resolveSession(Response.json({}, { status: 500 }))
-    expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.queryByLabelText('Current password')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-
-    expect(await screen.findByLabelText('Current password')).toBeTruthy()
+    expect(screen.getByLabelText('Current password')).toBeTruthy()
     expect(screen.getByText('Password set')).toBeTruthy()
+    expect(screen.queryByText('Checking…')).toBeNull()
     expect(screen.queryByText('open')).toBeNull()
     expect(screen.queryByText('Require sign-in')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('sends the current password for changes and omits the reset control', async () => {
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ required: true }))
-      .mockResolvedValueOnce(Response.json({}))
-    mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetch)
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({}))
+    mockApi(['PUT /api/auth/password'], fetch)
 
     render(<GatewayAccess />)
-    await screen.findByLabelText('Current password')
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'old-secret' } })
     fireEvent.change(screen.getByLabelText('New password (min 8 characters)'), { target: { value: 'new-secret' } })
     fireEvent.change(screen.getByLabelText('Confirm'), { target: { value: 'new-secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
 
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ password: 'new-secret', currentPassword: 'old-secret' })
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ password: 'new-secret', currentPassword: 'old-secret' })
     expect(await screen.findByText('Password changed.')).toBeTruthy()
 
     expect(screen.queryByRole('button', { name: 'Reset password' })).toBeNull()
@@ -57,14 +45,9 @@ describe('GatewayAccess', () => {
 
 describe('gateway restart confirmation', () => {
   async function openRestartDialog(requestRestart) {
-    mockApi([
-      'GET /api/auth/session',
-      'POST /api/gateway/restart',
-    ], async (url, init) => url === '/api/gateway/restart'
-      ? requestRestart(init)
-      : Response.json({ required: true }))
+    mockApi(['POST /api/gateway/restart'], async (_url, init) => requestRestart(init))
     render(<GatewayAccess />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Restart gateway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart gateway' }))
     return screen.getByRole('dialog', { name: 'Restart the gateway?' })
   }
 
