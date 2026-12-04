@@ -378,7 +378,6 @@ describe('fund targeting from the stop route to the engine lifecycle callback', 
       createEngineCallbacks: () => ({}),
       startMarketDataService: async () => ({ success: true }),
       fenceMarketDataService: async () => ({ drained: true }),
-      wireMarketDataCallbacks: () => {},
       invalidateStandaloneLedger: () => {},
       saveRegimeRunningFlag: (exchange, pair, isRunning) => { runningFlags.set(fundKey(exchange, pair), isRunning); },
     });

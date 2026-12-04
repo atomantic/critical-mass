@@ -39,7 +39,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
-    fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks,
+    fenceMarketDataService, startMarketDataService,
     isStartInFlight, convertingFunds, isDcaImportPending = hasPendingDcaImport,
     isDryRunFund = configUtils.isDryRunFund,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
@@ -439,8 +439,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const label = fundLabel(exchange, pair);
     const warn = (error) => fundLogger.warn(`⚠️ [${label}] Standalone market-data-service not available after DCA import (${error || 'unknown'}) — fund has no WS service while stopped`, { error: error || 'unknown' });
     void startMarketDataService(exchange, pair).then((result) => {
-      if (!result?.success) return warn(result?.error);
-      wireMarketDataCallbacks(exchange, pair);
+      if (!result?.success) warn(result?.error);
     }).catch((err) => warn(err.message));
   };
 

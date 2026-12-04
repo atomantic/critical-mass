@@ -57,7 +57,6 @@ const createHarness = ({ fence = async () => ({ drained: true }), start = async 
       calls.push('start-standalone');
       return start(exchange, pair);
     },
-    wireMarketDataCallbacks: () => calls.push('wire'),
     isStartInFlight, isDcaImportPending, convertingFunds,
   });
   mock.method(dcaConverter, 'executeConversion', () => {
@@ -88,7 +87,7 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
 
       assert.equal(result.success, true);
       assert.equal(result.preview, false);
-      assert.deepEqual(h.calls, ['fence', 'invalidate', entry, 'invalidate', 'start-standalone', 'wire']);
+      assert.deepEqual(h.calls, ['fence', 'invalidate', entry, 'invalidate', 'start-standalone']);
       assert.equal(h.convertingFunds.size, 0, 'the fund claim is released');
     });
   }
@@ -118,7 +117,7 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
     await flush();
 
     assert.deepEqual(result, { success: false, exchange: EXCHANGE, pair: PAIR, error: 'staging aborted', recoveryPending: false });
-    assert.deepEqual(h.calls, ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone', 'wire']);
+    assert.deepEqual(h.calls, ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone']);
   });
 
   it('keeps the consumer stopped while an interrupted publication is recoverable, then restarts after recovery', async () => {
@@ -147,7 +146,7 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
     await flush();
 
     assert.equal(retried.success, true);
-    assert.deepEqual(h.calls.slice(4), ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone', 'wire']);
+    assert.deepEqual(h.calls.slice(4), ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone']);
   });
 
   it('keeps the consumer stopped when published files still have a journal', async () => {
@@ -234,7 +233,7 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
 
       assert.equal(result.success, false);
       assert.match(result.error, /gateway deadline — nothing was changed/);
-      assert.deepEqual(h.calls, ['fence', 'invalidate', 'start-standalone', 'wire']);
+      assert.deepEqual(h.calls, ['fence', 'invalidate', 'start-standalone']);
     });
 
     for (const deadlineAt of ['soon', null, Number.NaN, Infinity]) {
@@ -309,13 +308,13 @@ const createEngineProcess = ({ fence }) => {
     },
     createEngineCallbacks: () => ({}),
     startMarketDataService, fenceMarketDataService,
-    wireMarketDataCallbacks: () => {}, invalidateStandaloneLedger: () => {}, saveRegimeRunningFlag: () => {},
+    invalidateStandaloneLedger: () => {}, saveRegimeRunningFlag: () => {},
     isConverting: (exchange, pair) => convertingFunds.has(fundKey(exchange, pair)),
   });
   registerRegimeIpcHandlers(registry, {
     regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
     readBooleanFlag, invalidateStandaloneLedger: () => {},
-    fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks: () => {},
+    fenceMarketDataService, startMarketDataService,
     isStartInFlight: lifecycle.isStartInFlight, isDcaImportPending: () => false, convertingFunds,
   });
   mock.method(dcaConverter, 'executeConversion', () => { calls.push('executeConversion'); return { success: true }; });
@@ -391,7 +390,6 @@ describe('regime:convert-dca with the real market-data registry (issue #2100)', 
       readBooleanFlag, invalidateStandaloneLedger: () => {},
       fenceMarketDataService: registry.fenceMarketDataService,
       startMarketDataService: registry.startMarketDataService,
-      wireMarketDataCallbacks: () => {},
       isStartInFlight: () => false, isDcaImportPending: () => false, convertingFunds: new Set(),
     });
     mock.method(dcaConverter, 'executeConversion', () => {

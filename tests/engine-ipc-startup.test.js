@@ -12,6 +12,12 @@ const ipcServerPath = require.resolve('../src/ipc/ipc-server');
 const { createTransactionsReadView } = require('../src/transactions-regime-query');
 const { registerEngineLifecycleHandlers: registerLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
 const { createRealtimeProxy } = require('../src/ipc/realtime-proxy');
+const { createMarketDataRegistry } = require('../src/market-data-registry');
+const { registerEngineBackupHandlers } = require('../src/engine-backup-window');
+const engineMaintenance = require('../src/engine-maintenance');
+const chartData = require('../src/chart-data-buffer');
+const { createIsolatedDataDir } = require('./test-data-dir');
+const { useVirtualClock } = require('./virtual-clock');
 require('../src/unaccounted-fills-jobs');
 require('../src/ipc/regime-ipc-handlers');
 require('../src/ai-security');
@@ -38,9 +44,9 @@ const requireWithFakes = (target, fakes) => {
   }
 };
 
-// Run the production modules with explicit dependency fakes. No real listener,
-// exchange adapter, config, ledger or state file is reachable here.
-const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false) => {
+// Run the engine with fake listeners, exchange adapters, config and ledgers.
+// The stopped-fund fixture can opt into real backup handlers and chart buffering.
+const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false, { marketData } = {}) => {
   const servers = [];
   const logs = [];
   const calls = [];
@@ -69,7 +75,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1 },
     '../src/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
-    '../src/engine-maintenance': { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
+    '../src/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
   };
   const { createIPCServer } = requireWithFakes(ipcServerPath, ipcDependencies);
   const ipc = createIPCServer(12345, 'test');
@@ -100,7 +106,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/logger': { createContextLogger: () => logger },
     '../src/config-utils': {
       initializeConfig: () => { calls.push('config'); },
-      getRegimeConfig: () => ({}),
+      getRegimeConfig: () => marketData ? { enabled: true } : {},
       getFundConfig: () => { calls.push('fund-config'); return {}; },
       getFundsForExchange: () => { calls.push('funds'); return failFirst ? ['BTC-USD', 'ETH-USD'] : ['BTC-USD']; },
       resolveConfiguredPair: (_, pair) => ({ pair }),
@@ -110,13 +116,13 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       hooks.engineCallbacks = callbacks;
       return { start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
     } },
-    '../src/market-data-service': {
+    '../src/market-data-service': marketData || {
       getMarketDataService: () => null,
       stopMarketDataService: () => {},
       fenceMarketDataService: async () => ({ drained: true }),
       startMarketDataService: async () => {},
     },
-    '../src/chart-data-buffer': { getChartDataBuffer: () => ({ processStatus: () => {} }) },
+    '../src/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
     '../src/fill-ledger': { createFillLedger: makePageLedger },
     '../src/manual-trade-import': {},
     '../src/ipc/ipc-server': { createIPCServer: () => ipc },
@@ -129,7 +135,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     },
     '../src/engine-stop-all': { createEngineStopAllHandler: () => async () => ({ success: true }) },
     '../src/engine-maintenance': { getEngineMaintenance: () => null },
-    '../src/engine-backup-window': { registerEngineBackupHandlers: () => {} },
+    '../src/engine-backup-window': { registerEngineBackupHandlers: marketData ? registerEngineBackupHandlers : () => {} },
     '../src/pending-writes': { drainPendingWrites: async () => ({ drained: true }) },
     '../src/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => registerLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
     '../src/engine-recalculate-handler': { registerEngineRecalculateHandler: () => {} },
@@ -156,6 +162,65 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('IPC bind ownership and exchange startup', () => {
+  it('reconnects stopped-fund status and chart updates after a backup', async (t) => {
+    const clock = useVirtualClock(t);
+    const isolated = createIsolatedDataDir('cm-backup-stopped-status');
+    const fund = { exchange: 'coinbase', pair: 'BTC-USD' };
+    const marketData = createMarketDataRegistry({
+      createMarketDataService: () => {
+        let onStatusUpdate = null;
+        return {
+          start: async () => ({ success: true }),
+          stop: () => { onStatusUpdate = null; },
+          setOnStatusUpdate: (callback) => { onStatusUpdate = callback; },
+          hasStatusCallback: () => onStatusUpdate !== null,
+          emitStatus: (status) => onStatusUpdate?.(status),
+        };
+      },
+      isSupported: (exchange) => exchange === fund.exchange,
+      serviceKey: (exchange, pair) => `${exchange}::${pair}`,
+    });
+    const h = createHarness(fund.exchange, false, true, { marketData });
+    t.after(() => {
+      h.ipc.stop();
+      marketData.stopAllMarketDataServices();
+      chartData.removeAllChartDataBuffers();
+      isolated.cleanup();
+      engineMaintenance.setEngineMaintenance({ active: false });
+      engineMaintenance.setEngineBackupPaused(false);
+    });
+    const done = h.run();
+    h.servers[0].bind();
+    await done;
+    await settle();
+
+    const frames = h.send('ping', 'ping');
+    const request = async (channel, payload) => {
+      const response = h.send('request', channel, payload);
+      await settle();
+      return response.find((frame) => frame.type === 'response')?.payload;
+    };
+    const bootService = marketData.getMarketDataService(fund.exchange, fund.pair);
+    assert.equal(bootService?.hasStatusCallback(), true, 'the boot service publishes stopped status');
+    const beforeBackup = { isRunning: false, market: { lastPrice: 60000 } };
+    bootService.emitStatus(beforeBackup);
+    assert.equal((await request('engine:maintenance', { active: true, kind: 'backup' })).success, true);
+    assert.deepEqual(await request('engine:backup-pause'), { success: true, quiesced: true });
+    assert.equal(marketData.getMarketDataService(fund.exchange, fund.pair), undefined);
+    assert.equal((await request('engine:backup-resume')).success, true);
+    assert.equal((await request('engine:maintenance', { active: false })).success, true);
+
+    const restarted = marketData.getMarketDataService(fund.exchange, fund.pair);
+    assert.equal(restarted?.hasStatusCallback(), true, 'the restarted service publishes stopped status');
+    assert.notEqual(restarted, bootService);
+    await clock.advance(1000);
+    const afterBackup = { isRunning: false, market: { lastPrice: 60001 } };
+    restarted.emitStatus(afterBackup);
+    assert.deepEqual(frames.filter((frame) => frame.channel === 'regime:status').map((frame) => frame.payload),
+      [{ ...fund, status: beforeBackup }, { ...fund, status: afterBackup }]);
+    assert.deepEqual(chartData.getChartData(fund.exchange, fund.pair).priceHistory.map((point) => point.price), [60000, 60001]);
+  });
+
   it('publishes fund health and status frames without a separate regime change broadcast', async (t) => {
     const h = createHarness();
     const done = h.run();
