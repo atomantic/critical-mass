@@ -104,7 +104,7 @@ module.exports = (app, deps) => {
     if (isMaskedSecret(updates.telegram?.botToken)) delete updates.telegram.botToken;
 
     updateNotificationConfig(updates);
-    notifier.updateConfig(updates);
+    notifier.updateConfig();
     res.json({ success: true });
   });
 

@@ -5,37 +5,16 @@
  * back-edge and keep every settings update on the shared config write lock.
  */
 
+const { notificationEventDefaults } = require('../../shared/notification-events.mjs');
+
 /**
- * Default notification configuration
+ * Default notification configuration. The event switches (and the schema
+ * keys derived from them below) come from the shared event catalog.
  */
 const NOTIFICATION_DEFAULTS = {
   enabled: false,
   telegram: { botToken: '', chatId: '' },
-  events: {
-    buy_filled: true,
-    entry_filled: true, // Keep accepting this key in saved configs.
-    tp_filled: true,
-    regime_change: true,
-    flash_move: true,
-    safe_mode: true,
-    active_mode: true,
-    cap_reached: true,
-    cycle_reset: true,
-    error: true,
-    sell_placed: false,
-    tp_placed: false,
-    spread_pause: false,
-    depth_pause: false,
-    regime_hourly: false,
-    aggressiveness_suggestion: false,
-    orders_consolidated: false,
-    arbitrage_opportunity: true,
-    arbitrage_dislocation: true,
-    arbitrage_closed: false,
-    fatal_error: true,
-    sentinel_critical: true,
-    sentinel_warning: true,
-  },
+  events: notificationEventDefaults(),
   rateLimitMs: 5000,
   dailySummaryHour: 20,
   quietHours: { enabled: false, start: 23, end: 7 },

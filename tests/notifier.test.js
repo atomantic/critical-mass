@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 
 const configUtils = require('../src/config-utils');
+const { NOTIFICATION_DEFAULTS } = require('../src/config-settings/notification');
 const { tradeEvents } = require('../src/trade-events');
 const {
   createNotifier,
@@ -279,6 +280,47 @@ describe('TP notification switches cover celestial body events (issue #1031)', (
   });
 });
 
+// issue #2619 — these emitted types had no switch, so they were always delivered.
+describe('notification switches for the formerly unmutable events (issue #2619)', () => {
+  const NEW_SWITCHES = [
+    'api_key_denied', 'entry_placed', 'ladder_placed', 'body_rollup',
+    'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed',
+  ];
+  const cfg = (events) => ({
+    enabled: true,
+    telegram: { botToken: 'FAKE:TOKEN', chatId: 'chat-1' },
+    events,
+    quietHours: { enabled: false, start: 23, end: 7 },
+  });
+
+  for (const eventType of NEW_SWITCHES) {
+    it(`${eventType} is on by default and its switch suppresses it`, () => {
+      assert.equal(NOTIFICATION_DEFAULTS.events[eventType], true);
+      assert.equal(shouldSendEvent(cfg({ ...NOTIFICATION_DEFAULTS.events }), eventType), true);
+      assert.equal(shouldSendEvent(cfg({ ...NOTIFICATION_DEFAULTS.events, [eventType]: false }), eventType), false);
+    });
+  }
+
+  it('only api_key_denied is critical: it passes quiet hours like safe_mode', () => {
+    const quiet = { ...cfg({}), quietHours: { enabled: true, start: 1, end: 5 } };
+    const night = new Date(2024, 0, 1, 3, 0);
+    assert.equal(shouldSendEvent(quiet, 'api_key_denied', night), true);
+    for (const eventType of NEW_SWITCHES.filter((type) => type !== 'api_key_denied')) {
+      assert.equal(shouldSendEvent(quiet, eventType, night), false, eventType);
+    }
+  });
+
+  it('a saved config without the new keys gets their defaults through the merge', () => {
+    const merged = { ...NOTIFICATION_DEFAULTS.events, ...{ buy_filled: false } };
+    for (const eventType of NEW_SWITCHES) assert.equal(merged[eventType], true);
+  });
+
+  it('aggressiveness_suggestion still needs an explicit opt-in, even for a partial config', () => {
+    assert.equal(shouldSendEvent(cfg({}), 'aggressiveness_suggestion'), false);
+    assert.equal(shouldSendEvent(cfg({ aggressiveness_suggestion: true }), 'aggressiveness_suggestion'), true);
+  });
+});
+
 describe('computeDailySummaryDelay (pure)', () => {
   it('is finite and positive for every hour 0-23, whether already passed or still ahead today', () => {
     const now = new Date(2024, 0, 1, 12, 0, 0, 0);
@@ -383,6 +425,42 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       assert.ok(!calls[0].body.text.includes('BODY-PLACED-MARK'));
       assert.ok(calls[0].body.text.includes('BODY-FILLED-MARK'));
     });
+  });
+
+  it('body_tp_filled shows the TP emoji, and the fund pair when the event names one (issue #2619)', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    tradeEvents.emit('trade', {
+      type: 'body_tp_filled', exchange: 'coinbase', message: 'TP-MARK', data: { pair: 'BTC-USDC' }, timestamp: new Date().toISOString(),
+    });
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    return flushMicrotasks().then(() => {
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0].body.text.startsWith('💰 *coinbase*'), calls[0].body.text);
+      assert.ok(calls[0].body.text.includes('BTC'));
+    });
+  });
+
+  it('sendTest reports success, and Telegram\'s error description on failure (issue #2619)', async () => {
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch(async () => ({ ok: true, status: 200, statusText: 'OK', json: async () => ({}) }));
+    notifier = createNotifier();
+    assert.deepEqual(await notifier.sendTest(), { success: true });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.chat_id, 'chat-1');
+    assert.ok(calls[0].body.text.includes('Test notification'));
+
+    global.fetch = async () => ({
+      ok: false, status: 400, statusText: 'Bad Request', json: async () => ({ description: 'Bad Request: chat not found' }),
+    });
+    assert.deepEqual(await notifier.sendTest(), { success: false, error: 'Bad Request: chat not found' });
+
+    global.fetch = async () => { throw new Error('socket hang up'); };
+    assert.deepEqual(await notifier.sendTest(), { success: false, error: 'socket hang up' });
   });
 
   // issue #2493 — the Sentinel producer previously wrapped its headline in
@@ -825,7 +903,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     // notify the running notifier. Without the reschedule fix, the original
     // timer (fired at the 2h mark) would still be pending at the 1h mark.
     setupFsMocks({ ...RUNNING_CONFIG, dailySummaryHour: 9 });
-    notifier.updateConfig({ dailySummaryHour: 9 });
+    notifier.updateConfig();
 
     t.mock.timers.tick(60 * 60 * 1000); // advance exactly 1h
     return flushMicrotasks().then(() => {

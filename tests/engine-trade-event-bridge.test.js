@@ -170,7 +170,7 @@ it('holds engine trade events raised with no gateway connected and replays them 
 
   // Engine boot (or a gateway restart): alerts fire before any gateway attaches.
   engineEvents.safeMode('coinbase', 'startup_recovery_failed', { pair: 'BTC-USDC' });
-  engineEvents.tpFilled('coinbase', 0.01, 50000, 12.5, 3);
+  engineEvents.emitTradeEvent('tp_filled', 'coinbase', 'TP filled: 0.01000000 BTC @ $50000.00, PnL: $12.50', { assetAmount: 0.01, price: 50000, pnl: 12.5, cyclesCompleted: 3 });
   server.broadcast('regime:status', { pair: 'BTC-USDC' }); // transient status is never held
   assert.equal(server.getHeldEventCount(), 2);
 
