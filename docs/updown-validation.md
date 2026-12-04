@@ -28,7 +28,7 @@ Do not promote a threshold because aggregate P&L or hit rate looks good. Require
 
 ## Offline evidence summary (2026-09-05 baseline check)
 
-On 20,162 contiguous 1m candles (Aug 2026, 7d warmup, 3 test folds): at $0.15/contract + 1 bp slippage, baseline netted +$21.48 vs buy-and-hold +$153.85 (45 trades, 2 of 3 folds negative, threshold tuning underperformed at +$15.18); at $0.30/contract + 3 bps slippage, baseline flipped to -$4.83 and selected to -$10.59. Apparent aggregate edge is cost-sensitive; do not promote speculative weight or threshold tweaks without multi-regime unseen validation. Use `scripts/validate-updown.js` (not the zero-cost `backtest-updown.js`) for execution-cost comparisons.
+On 20,162 contiguous 1m candles (Aug 2026, 7d warmup, 3 test folds): at $0.15/contract + 1 bp slippage, baseline netted +$21.48 vs buy-and-hold +$153.85 (45 trades, 2 of 3 folds negative, threshold tuning underperformed at +$15.18); at $0.30/contract + 3 bps slippage, baseline flipped to -$4.83 and selected to -$10.59. Apparent aggregate edge is cost-sensitive; do not promote speculative weight or threshold tweaks without multi-regime unseen validation. Use `scripts/validate-updown.js` for execution-cost comparisons.
 
 ## Flush-reversal setup (operator dip buy)
 

@@ -90,16 +90,6 @@ test('direction evaluation uses disjoint windows and matched baseline samples', 
 })
 
 
-test('legacy baseline reports dollar drawdown and does not evaluate warmup-only data', () => {
-  const { runSimulation, computeStats } = require('../scripts/backtest-updown')
-  const c = candles(3)
-  const result = runSimulation(c, { '1m': c }, { evalStartMs: 999999 })
-  assert.equal(result.diagnostics.totalSteps, 0)
-  assert.equal(result.trades.length, 0)
-  const stats = computeStats([], 0, 12.34)
-  assert.equal(stats.maxDrawdownUsd, 12.34)
-  assert.equal(stats.maxDrawdownPct, undefined)
-})
 
 test('minScore 0 is an ungated baseline; positive minScore gates all but flush-setup BUYs', () => {
   const c = candles(4)

@@ -7,7 +7,6 @@ const path = require('path');
 const { upDipPath } = require('./helpers/up-dip-path');
 const golden = require('./fixtures/up-dip-backtest-golden.json');
 const { buildFeatures, simulate, gridPicker, parseArgs, main } = require('../scripts/backtest-up-dip');
-const { standalone } = require('../scripts/research-up-selection');
 const { UP_DIP_PARAMS, decideUpDip } = require('../src/updown/up-dip-setup');
 const { createUpDipPaper } = require('../src/updown/up-dip-paper');
 
@@ -65,19 +64,6 @@ describe('Up dip backtest costs', () => {
     assert.notDeepEqual(run(4).cycles, baseline(4, 0).cycles);
   });
 
-  it('charges a standalone research trade too', () => {
-    const params = { ...UP_DIP_PARAMS, minDropPct: 0.3 };
-    let compared = 0;
-    for (let i = 2000; i < candles.length - 2 && compared < 5; i++) {
-      if (decideUpDip({ features: features[i], position: null, now: candles[i].timestamp + 60_000, halfSpread: 0, params }).action !== 'ENTER') continue;
-      const free = standalone(candles, features, i, params, 0);
-      const real = standalone(candles, features, i, params, 35);
-      if (!free || !real || free.closedAt !== real.closedAt) continue;
-      assert.ok([17.5, 35].includes(r6(free.pnl - real.pnl)));
-      compared++;
-    }
-    assert.ok(compared > 0);
-  });
 });
 
 describe('listed floors in a backtest', () => {

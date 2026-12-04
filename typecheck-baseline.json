@@ -10,7 +10,6 @@
   "scripts/lib/perf-browser-fixture.js": 2,
   "scripts/lib/perf-fixture.js": 4,
   "scripts/perf-route-audit.js": 3,
-  "scripts/research-up-selection.js": 11,
   "scripts/test.js": 1,
   "server.js": 7,
   "src/adapters/base-adapter.js": 14,

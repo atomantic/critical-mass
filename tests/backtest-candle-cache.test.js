@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { aggregateCandles, isCompleteBucket, upsertCandles, readPriceCache, writePriceCache, getCacheFile } = require('../src/backtest-engine');
+const { aggregateCandles, isCompleteBucket, upsertCandles, readPriceCache, writePriceCache } = require('../src/backtest-engine');
 
 const FIVE_MIN = 5 * 60 * 1000;
 const TEN_MIN = 10 * 60 * 1000;
@@ -191,11 +191,3 @@ describe('#566 readPriceCache/writePriceCache — single-format shared cache', (
   });
 });
 
-describe('#566 scripts/backtest-updown.js resolves the shared cache path via getCacheFile', () => {
-  it('CACHE_FILE equals getCacheFile(\'1min\', \'coinbase\', \'BTC-USDC\')', () => {
-    // Requiring the script only evaluates its top-level consts (no side effects
-    // beyond that at require-time); it exports CACHE_FILE for this assertion.
-    const { CACHE_FILE } = require('../scripts/backtest-updown');
-    assert.equal(CACHE_FILE, getCacheFile('1min', 'coinbase', 'BTC-USDC'));
-  });
-});

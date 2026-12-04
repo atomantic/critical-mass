@@ -3,7 +3,6 @@ const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { seedCompletedCandles, TF_MS } = require('../src/updown/replay-candles')
 const { scorecardRecordKey, withHistoricalClock } = require('../scripts/backfill-scorecard')
-const { findCandleGaps } = require('../scripts/backtest-updown')
 
 describe('UpDown replay integrity', () => {
   it('shares the completed-candle boundary across historical replay tools', () => {
@@ -37,9 +36,18 @@ describe('UpDown replay integrity', () => {
     )
   })
 
-  it('detects internal gaps instead of backtesting discontinuous history', () => {
-    const minute = TF_MS['1m']
-    const candles = [{ timestamp: 0 }, { timestamp: minute }, { timestamp: 3 * minute }]
-    assert.deepEqual(findCandleGaps(candles), [{ after: minute, before: 3 * minute, missing: 1 }])
+  it('never seeds an unfinished bucket on any signal timeframe', () => {
+    const decisionTs = Date.UTC(2026, 0, 1, 12)
+    const tfCandles = {}
+    for (const [tf, tfMs] of Object.entries(TF_MS)) {
+      // Buckets starting before and well after the decision time on every TF
+      tfCandles[tf] = Array.from({ length: 20 }, (_, i) => ({ timestamp: decisionTs - (10 - i) * tfMs, close: i }))
+    }
+    const seeded = {}
+    seedCompletedCandles({ seedCandles: (tf, rows) => { seeded[tf] = rows } }, tfCandles, decisionTs)
+    for (const [tf, rows] of Object.entries(seeded)) {
+      assert.ok(rows.length > 0, tf)
+      for (const c of rows) assert.ok(c.timestamp + TF_MS[tf] <= decisionTs, `${tf} bucket ${c.timestamp} is unfinished`)
+    }
   })
 })
