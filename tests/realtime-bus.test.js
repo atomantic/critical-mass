@@ -247,7 +247,7 @@ describe('fund data change notifications', () => {
       exchange: 'gemini', pair,
       status: {
         isRunning: true, market: { lastPrice: price },
-        orders: { total: orders.length, entries: orders.length, takeProfits: 0, bodies: 0 },
+        orders: { total: orders.length, entries: orders.length, bodies: 0 },
         pendingOrders: orders.map((orderId) => ({ orderId })),
         position: { cyclesCompleted: cycles, cycleBuys: 1, realizedPnL: pnl, realizedAssetPnL: 0, totalAsset: held, totalCostBasis: held * 100 },
         closedTradesSummary: { count: cycles, totalPnl: pnl },

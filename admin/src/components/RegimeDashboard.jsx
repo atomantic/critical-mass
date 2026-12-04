@@ -34,7 +34,6 @@ import RiskLimitsPanel from './regime/RiskLimitsPanel'
 import MacroRegimePanel from './regime/MacroRegimePanel'
 import ConfigurationSummary from './regime/ConfigurationSummary'
 import PlacementIntentsPanel from './regime/PlacementIntentsPanel'
-import OptimalTpAnalysis from './regime/OptimalTpAnalysis'
 import LongTermBiasPanel from './regime/LongTermBiasPanel'
 import LiveStatusBar from './regime/LiveStatusBar'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
@@ -150,9 +149,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
             {/* Fill Time Stats */}
             <FillTimeStats fillTimeStats={status?.fillTimeStats} effectiveStaleMs={status?.effectiveStaleMs} pendingEntryStaleMs={status?.pendingEntryStaleMs} orderStaleMs={config?.orderStaleMs} />
-
-            {/* Optimal TP Analytics (dry-run) */}
-            <OptimalTpAnalysis isDryRun={isDryRun} optimalTpAnalytics={dryRunState?.optimalTpAnalytics} tpMinPercent={config?.tpMinPercent} tpMaxPercent={config?.tpMaxPercent} />
 
             {/* Risk Limits */}
             <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />

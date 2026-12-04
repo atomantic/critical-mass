@@ -40,7 +40,7 @@ describe('engine status projection', () => {
     engine._test.setOrderExecutor({
       capabilities: { liveReconciliation: true },
       getPendingOrdersList: () => orders,
-      getPendingCounts: () => ({ entries: 1, takeProfits: 1, total: 2 }),
+      getPendingCounts: () => ({ entries: 1, total: 2 }),
       getEffectiveStaleMs: () => 1234,
     });
 

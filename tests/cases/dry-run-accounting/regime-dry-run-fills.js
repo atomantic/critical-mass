@@ -16,7 +16,6 @@ const makeHarness = () => {
     getPendingCounts: () => ({ total: 0 }),
     cancelBodyTpOrder: async (...a) => { calls.push(['cancel', ...a]); return { cancelled: true }; },
     removeBodyTracking: (id) => calls.push(['removeTracking', id]),
-    getOptimalTpAnalytics: () => null,
   };
   const handlers = createDryRunFillHandlers({
     core: {
@@ -70,13 +69,13 @@ describe('regime dry-run fill handlers', () => {
     assert.equal(h.calls.at(-1)[0], 'save');
   });
 
-  it('onSellFill with an unknown order takes the untracked fallback path', async () => {
+  it('onSellFill for a sell no body owns closes no cycle and grows no capital (live untracked rule)', async () => {
     const h = makeHarness();
     Object.assign(h.getState(), { totalAsset: 2, avgCostBasis: 100, totalCostBasis: 200, cycleBuys: 2 });
     await h.handlers.onSellFill('unknown', 1, 101, 101, 3);
-    assert.equal(h.getState().cyclesCompleted, 1);
-    assert.equal(h.config.maxUsdcDeployed, 1003);
-    assert.ok(h.events.some(e => e[0] === 'tp_filled'));
-    assert.ok(h.calls.some(c => c[0] === 'reset'));
+    assert.equal(h.getState().cyclesCompleted, 0);
+    assert.equal(h.config.maxUsdcDeployed, 1000);
+    assert.ok(!h.events.some(e => e[0] === 'tp_filled'));
+    assert.ok(!h.calls.some(c => c[0] === 'reset'));
   });
 });

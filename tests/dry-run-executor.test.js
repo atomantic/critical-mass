@@ -105,9 +105,8 @@ describe('dry-run body-TP cost basis — per-body avgBuyPrice, not cross-body dr
     const exec = createDryRunExecutor('coinbase', config, marketState(), {}, 'BTC-USD');
     exec.setPriceIncrement(0.01);
 
-    // Body 1 buys at 100k. In a celestial-hierarchy engine no legacy TP ever
-    // fills to reset currentCycleTracking, so by the time body 2 buys the
-    // running cross-body average has already drifted toward 100k.
+    // Body 1 buys at 100k, so by the time body 2 buys the running cross-body
+    // average has already drifted toward 100k.
     const placed1 = await exec.placeEntryBid(1000, 100_000, 100_010);
     exec.checkEntryFills(placed1.price);
     await exec.placeBodyTpOrder(placed1.assetQty, 110_000, 'body-1', 100_000);
@@ -142,71 +141,6 @@ describe('dry-run body-TP cost basis — per-body avgBuyPrice, not cross-body dr
   });
 });
 
-describe('dry-run multi-entry weighted entry price — per-cycle, not global (#152)', () => {
-  // Fill an entry at `price` and return its filled asset qty.
-  const fillEntry = async (exec, sizeUsdc, price) => {
-    const placed = await exec.placeEntryBid(sizeUsdc, price, price * 1.0001);
-    assert.ok(placed.success);
-    exec.checkEntryFills(placed.price);
-    return placed.assetQty;
-  };
-
-  it('weights the 2nd+ entry of a later cycle by that cycle\'s volume only', async () => {
-    const config = baseConfig();
-    const exec = createDryRunExecutor('coinbase', config, marketState(), {}, 'BTC-USD');
-    exec.setPriceIncrement(0.01);
-
-    // --- Cycle 1: two entries, then close via a body TP so the cycle resets. ---
-    const q1a = await fillEntry(exec, 1000, 100_000);
-    const q1b = await fillEntry(exec, 1000, 100_000);
-    const cycle1Qty = q1a + q1b; // stays in the GLOBAL simulatedTotalBought after the sell
-
-    const tpRes = await exec.placeTakeProfitOrder(cycle1Qty, 110_000, { forceUpdate: true });
-    assert.ok(tpRes.success);
-    exec.checkTpFills(110_000); // take_profit fill records cycle analytics + resets tracking
-    // Cycle closed: currentCycleTracking reset, but global cumulative bought retained.
-    assert.equal(exec.getOptimalTpAnalytics().currentCycle, null);
-
-    // --- Cycle 2: two entries at different prices. ---
-    const q2a = await fillEntry(exec, 1000, 50_000);
-    const q2b = await fillEntry(exec, 1000, 70_000);
-
-    // Correct weighted average uses ONLY cycle 2's accumulated quantity.
-    const expected = (50_000 * q2a + 70_000 * q2b) / (q2a + q2b);
-
-    // Buggy value (pre-#152): weights by the GLOBAL cumulative bought, which still
-    // includes cycle 1's volume — inflating the basis on the 2nd entry.
-    const buggy = (50_000 * (cycle1Qty + q2a) + 70_000 * q2b) / (cycle1Qty + q2a + q2b);
-
-    const entryPrice = exec.getOptimalTpAnalytics().currentCycle.entryPrice;
-    assert.ok(
-      Math.abs(entryPrice - expected) < 1e-6,
-      `cycle-2 entry price ${entryPrice} should be the per-cycle weighted avg ${expected}`,
-    );
-    // Regression guard: must NOT match the global-weighted (buggy) value.
-    assert.ok(
-      Math.abs(entryPrice - buggy) > 1e-6,
-      `cycle-2 entry price ${entryPrice} must not use global cumulative bought (${buggy})`,
-    );
-  });
-
-  it('first-cycle multi-entry average is unchanged (no regression)', async () => {
-    const config = baseConfig();
-    const exec = createDryRunExecutor('coinbase', config, marketState(), {}, 'BTC-USD');
-    exec.setPriceIncrement(0.01);
-
-    const qa = await fillEntry(exec, 1000, 80_000);
-    const qb = await fillEntry(exec, 1000, 120_000);
-    const expected = (80_000 * qa + 120_000 * qb) / (qa + qb);
-
-    const entryPrice = exec.getOptimalTpAnalytics().currentCycle.entryPrice;
-    assert.ok(
-      Math.abs(entryPrice - expected) < 1e-6,
-      `first-cycle entry price ${entryPrice} should equal weighted avg ${expected}`,
-    );
-  });
-});
-
 it('dry-run blocks zero and crossed books with the live rejection reason', async () => {
   const exec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {}, 'BTC-USD');
   for (const [bid, ask] of [[0, 100], [100, 0], [101, 100]]) {
@@ -237,19 +171,11 @@ describe('dry-run entry fills only at or below the limit price (#154)', () => {
 
     // Market 0.05% ABOVE the limit — inside the old +0.1% tolerance that wrongly filled.
     exec.checkEntryFills(placed.price * 1.0005);
-    assert.equal(
-      exec.getOptimalTpAnalytics().currentCycle,
-      null,
-      'entry must not fill while price is above the limit',
-    );
+    assert.equal(exec.getFilledOrders().length, 0, 'entry must not fill while price is above the limit');
 
     // Even right at the old tolerance edge (+0.1%) it must stay unfilled.
     exec.checkEntryFills(placed.price * 1.001);
-    assert.equal(
-      exec.getOptimalTpAnalytics().currentCycle,
-      null,
-      'entry must not fill at the +0.1% tolerance edge',
-    );
+    assert.equal(exec.getFilledOrders().length, 0, 'entry must not fill at the +0.1% tolerance edge');
   });
 
   it('fills exactly at the limit price (parity with the TP-side check)', async () => {
@@ -262,9 +188,9 @@ describe('dry-run entry fills only at or below the limit price (#154)', () => {
     assert.ok(placed.success);
 
     exec.checkEntryFills(placed.price);
-    const cycle = exec.getOptimalTpAnalytics().currentCycle;
-    assert.ok(cycle, 'entry fills when the market reaches the limit');
-    assert.equal(cycle.entryPrice, placed.price, 'fill price is the limit price');
+    const [fill] = exec.getFilledOrders();
+    assert.ok(fill, 'entry fills when the market reaches the limit');
+    assert.equal(fill.fillPrice, placed.price, 'fill price is the limit price');
   });
 
   it('fills when the market trades below the limit', async () => {
@@ -277,10 +203,7 @@ describe('dry-run entry fills only at or below the limit price (#154)', () => {
     assert.ok(placed.success);
 
     exec.checkEntryFills(placed.price * 0.999);
-    assert.ok(
-      exec.getOptimalTpAnalytics().currentCycle,
-      'entry fills when price drops below the limit',
-    );
+    assert.equal(exec.getFilledOrders().length, 1, 'entry fills when price drops below the limit');
   });
 });
 
@@ -329,5 +252,55 @@ describe('dry-run per-order adaptive stale timeout', () => {
       !exec.getPendingEntries().has(placed.orderId),
       'order without staleMs must expire on the global timeout',
     );
+  });
+});
+
+describe('dry-run drops the retired legacy take-profit state (#2577)', () => {
+  it('loads an old save with the legacy keys and writes none of them back', () => {
+    const exec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {}, 'BTC-USD');
+    exec.setPriceIncrement(0.01);
+    exec.importState({
+      pendingOrders: [
+        { orderId: 'old-tp', type: 'take_profit', side: 'sell', price: 110_000, size: 0.01, status: 'open' },
+        { orderId: 'old-entry', type: 'entry', side: 'buy', price: 90_000, size: 0.01, status: 'open' },
+      ],
+      filledOrders: [{ orderId: 'old-fill', type: 'take_profit', side: 'sell', price: 105_000, size: 0.01, status: 'filled' }],
+      activeTpOrderId: 'old-tp',
+      lastTpPrice: 110_000,
+      lastTpSize: 0.01,
+      currentCycleTracking: { entryPrice: 90_000, entryTime: 1, maxPrice: 95_000, maxPriceTime: 2, minPrice: 89_000, cycleQty: 0.01 },
+      cycleAnalytics: [{ optimalTpPct: 1, actualTpPct: 1 }],
+      simulatedRealizedPnL: 12,
+    });
+    exec.checkTpFills(200_000);
+
+    assert.equal(exec.getPendingCounts().total, 1, 'only the entry order survives');
+    assert.equal(exec.getFilledOrders().length, 1, 'historical filled rows stay');
+    assert.equal(exec.getSimulatedPnL().legacyRealizedPnL, 12);
+    const saved = exec.exportState();
+    for (const key of ['activeTpOrderId', 'lastTpPrice', 'lastTpSize', 'currentCycleTracking', 'cycleAnalytics']) {
+      assert.ok(!(key in saved), `${key} is no longer saved`);
+    }
+    assert.ok(!('optimalTpAnalytics' in exec.getDryRunState()));
+  });
+
+  it('a body take-profit fill still books the body through the sell callback', async () => {
+    const sells = [];
+    const bodyExec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {
+      onSellFill: (...args) => sells.push(args),
+    }, 'BTC-USD');
+    bodyExec.setPriceIncrement(0.01);
+    const placed = await bodyExec.placeEntryBid(1000, 100_000, 100_010);
+    bodyExec.checkEntryFills(placed.price);
+    const tp = await bodyExec.placeBodyTpOrder(placed.assetQty, 110_000, 'body-1', placed.price);
+    bodyExec.checkTpFills(109_999);
+    assert.equal(sells.length, 0, 'no fill below the TP price');
+    bodyExec.checkTpFills(110_000);
+
+    assert.equal(sells.length, 1);
+    assert.equal(sells[0][0], tp.orderId);
+    assert.ok(sells[0][4] > 0, 'body pnl is positive');
+    assert.ok(bodyExec.getSimulatedPnL().bodyRealizedPnL > 0);
+    assert.equal(bodyExec.isBodyTpOrder(tp.orderId), false, 'body tracking removed after the fill');
   });
 });

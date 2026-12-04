@@ -143,13 +143,17 @@ describe('Order Executor Contract - Interface Parity', () => {
     }
   });
 
-  it('the live executor has no legacy single take-profit (#2576)', () => {
+  it('neither executor has a legacy single take-profit (#2576, #2577)', () => {
     const liveExec = createOrderExecutor('coinbase', baseConfig(), makeMockAdapter(), TEST_PAIR, {}, TEST_PAIR);
+    const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
     for (const method of ['placeTakeProfitOrder', 'cancelTpOrder', 'isTrackedTpOrder']) {
       assert.ok(!REQUIRED_EXECUTOR_METHODS.includes(method), `${method} should not be contract-required`);
       assert.equal(liveExec[method], undefined, `Live executor still exposes ${method}`);
+      assert.equal(dryRunExec[method], undefined, `Dry-run executor still exposes ${method}`);
     }
     assert.equal(liveExec._test.getActiveTpOrderId, undefined);
+    assert.equal(dryRunExec._test.getActiveTpOrderId, undefined);
+    assert.equal(dryRunExec.getOptimalTpAnalytics, undefined);
   });
 
   it('both live and dry-run executors implement every required contract method', () => {
@@ -181,7 +185,7 @@ describe('Order Executor Contract - Interface Parity', () => {
     const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
 
-    const expectedKeys = ['bodies', 'entries', 'ladderEntries', 'takeProfits', 'total'];
+    const expectedKeys = ['bodies', 'entries', 'ladderEntries', 'total'];
 
     const liveCounts = liveExec.getPendingCounts();
     const dryRunCounts = dryRunExec.getPendingCounts();
@@ -467,8 +471,8 @@ describe('Order Executor Contract - Order state policies', () => {
         exec.importState({ pendingOrders: orders });
       }
       assert.deepEqual(exec.getPendingCounts(), mode === 'live'
-        ? { entries: 2, ladderEntries: 3, takeProfits: 1, bodies: 1, total: 7 }
-        : { entries: 1, ladderEntries: 2, takeProfits: 0, bodies: 0, total: 7 });
+        ? { entries: 2, ladderEntries: 3, bodies: 1, total: 7 }
+        : { entries: 1, ladderEntries: 2, bodies: 0, total: 6 }); // a restored legacy take_profit is dropped by the dry-run
       const entries = exec.getPendingEntries();
       assert.deepEqual([...entries.keys()], mode === 'live' ? ['entry-open', 'entry-filled'] : ['entry-open']);
       assert.equal(entries.get('entry-open'), orders[0], 'views retain the tracked order identity');
@@ -483,7 +487,7 @@ describe('Order Executor Contract - Order state policies', () => {
       assert.equal(exec.getOrderPlacedAt('entry-filled'), 1000);
       exec.handleOrderCancel('entry-open');
       exec.handleOrderCancel('entry-open');
-      assert.equal(exec.getPendingCounts().total, 6);
+      assert.equal(exec.getPendingCounts().total, mode === 'live' ? 6 : 5);
       assert.equal(orders[0].status, mode === 'live' ? 'open' : 'cancelled');
     });
 
@@ -535,33 +539,27 @@ describe('Order Executor Contract - Order state policies', () => {
     exec.restorePendingOrder('external', order('external', 'entry'));
     assert.equal(exec.getPendingCounts().total, 0);
     const entry = await exec.placeEntryBid(100, 50000, 50010);
-    const tp = await exec.placeTakeProfitOrder(0.002, 52000, { forceUpdate: true });
+    const tp = await exec.placeBodyTpOrder(0.002, 52000, 'body-b', 50000);
     exec.restoreBodyTpOrder('body-a', 'body-tp-a', 0.003, 53000, 1234);
     exec.handleOrderFill(entry.orderId);
     exec.handleOrderFill(tp.orderId);
     exec.handleOrderFill('body-tp-a');
-    exec.markSettled('offline-tp', 'take_profit');
+    exec.markSettled('offline-tp', 'body_tp');
     assert.equal(exec.getPendingCounts().total, 3);
-    assert.equal(exec.isTrackedTpOrder('offline-tp'), false);
-    assert.equal(exec._test.getActiveTpOrderId(), tp.orderId);
     assert.equal(exec.getFilledOrders().length, 0);
     const state = exec.exportState();
     const restored = makeExecutor('dry-run');
     restored.importState(state);
     assert.deepEqual(restored.exportState(), state);
-    assert.equal(restored._test.getActiveTpOrderId(), tp.orderId);
     assert.equal(restored._test.getBodyByTpOrderId('body-tp-a').bodyId, 'body-a');
     restored.checkEntryFills(49000);
     restored.checkTpFills(54000);
     assert.equal(restored.getPendingCounts().total, 0);
     assert.equal(restored.getFilledOrders().length, 3);
-    assert.equal(restored._test.getActiveTpOrderId(), null);
-    assert.equal(restored.isTrackedTpOrder(tp.orderId), false, 'simulation does not retain live settlement memory');
     assert.equal(restored.isBodyTpOrder('body-tp-a'), false);
     restored.importState(state);
     restored.resetDryRunState();
-    assert.deepEqual(restored.getPendingCounts(), { entries: 0, ladderEntries: 0, takeProfits: 0, bodies: 0, total: 0 });
-    assert.equal(restored._test.getActiveTpOrderId(), null);
+    assert.deepEqual(restored.getPendingCounts(), { entries: 0, ladderEntries: 0, bodies: 0, total: 0 });
     assert.equal(restored.isBodyTpOrder('body-tp-a'), false);
     assert.equal(restored.getFilledOrders().length, 0);
     assert.deepEqual(restored.exportState().bodyTpOrders, []);

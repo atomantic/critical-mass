@@ -176,7 +176,7 @@ const createRealtimeBus = ({
       ? status.pendingOrders.map((order) => order?.orderId ?? order?.id ?? '').join(',')
       : '';
     const signature = [
-      status.orders?.total, status.orders?.entries, status.orders?.takeProfits, status.orders?.bodies, orderIds,
+      status.orders?.total, status.orders?.entries, status.orders?.bodies, orderIds,
       position.cyclesCompleted, position.cycleBuys, position.realizedPnL, position.realizedAssetPnL,
       // Held quantity and cost move on every fill, including a partial one that keeps its order id.
       position.totalAsset, position.totalCostBasis, position.assetOnOrder, position.heldAssetCostBasis,

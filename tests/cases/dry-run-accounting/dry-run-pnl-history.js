@@ -2,7 +2,7 @@
 /**
  * Dry-run executor fixes:
  *   #213D getSimulatedPnL omitted body-TP realized P&L (the primary TP path)
- *   #213E filledOrders grew unbounded; getAverageEntryPrice averaged all cycles
+ *   #213E filledOrders grew unbounded; getAverageEntryPrice averaged the buy fills
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -73,28 +73,18 @@ describe('#213E filledOrders is bounded', () => {
   });
 });
 
-describe('#213E getAverageEntryPrice is scoped to the current cycle', () => {
-  it('does not blend a previous cycle entry into the current cycle average', async () => {
+describe('#213E getAverageEntryPrice averages the retained buy fills', () => {
+  it('is the quantity-weighted average of the filled entries', async () => {
     const config = baseConfig();
     const exec = createDryRunExecutor('coinbase', config, marketState(), {}, 'BTC-USD');
     exec.setPriceIncrement(0.01);
 
-    // Cycle 1: entry at 100k, then a legacy TP fill closes the cycle.
     const qty1 = await fillEntry(exec, 100_000, 1000);
     assert.ok(Math.abs(exec.getSimulatedPnL().avgEntryPrice - 100_000) < 1e-6);
 
-    await exec.placeTakeProfitOrder(qty1, 110_000, { forceUpdate: true });
-    exec.checkTpFills(110_000); // resets cycle tracking
-
-    // Cycle 2: entry at a much lower 50k. The current-cycle average must be 50k,
-    // NOT the lifetime cross-cycle blend (~75k) that would overstate P&L on a
-    // new cycle's TP in a trending market.
-    await fillEntry(exec, 50_000, 1000);
-
+    const qty2 = await fillEntry(exec, 50_000, 1000);
+    const expected = (100_000 * qty1 + 50_000 * qty2) / (qty1 + qty2);
     const avg = exec.getSimulatedPnL().avgEntryPrice;
-    assert.ok(
-      Math.abs(avg - 50_000) < 1e-6,
-      `current-cycle avg entry ${avg} should be 50000, not a cross-cycle blend`,
-    );
+    assert.ok(Math.abs(avg - expected) < 1e-6, `avg entry ${avg} should be ${expected}`);
   });
 });
