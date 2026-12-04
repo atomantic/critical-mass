@@ -1,13 +1,13 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
-import { apiGet } from '../src/utils/apiClient'
+import { apiGet, apiPost } from '../src/utils/apiClient'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
-vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn() }))
+vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }))
 
 const alerts = (items) => ({ ok: true, data: { items, total: items.length, limit: 500, offset: 0 } })
 const status = (criticalAlerts, warningAlerts) => ({ ok: true, data: { criticalAlerts, warningAlerts } })
@@ -50,4 +50,25 @@ it('shows a yellow WARNING with the newest warning title when no critical alert 
   expect(link.textContent).toContain('WARNING')
   expect(link.textContent).toContain('Newest warning')
   expect(link.textContent).toContain('(+2 more)')
+})
+
+it('shows no banner when the status read fails with no known alerts', async () => {
+  apiGet.mockResolvedValue({ ok: false })
+  render(<AlertBanner />)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(screen.queryByText(/Active alert details unavailable/)).toBeNull()
+  expect(screen.queryByRole('link', { name: /View details/ })).toBeNull()
+})
+
+it('dismisses active alerts inline from the banner', async () => {
+  let dismissed = false
+  apiGet.mockImplementation(async (url) => url.endsWith('/status')
+    ? status(0, dismissed ? 0 : 1)
+    : alerts(dismissed ? [] : [{ id: 'w1', title: 'Lone warning', severity: 'warning' }]))
+  apiPost.mockImplementation(async () => { dismissed = true; return { ok: true, data: {} } })
+  render(<AlertBanner />)
+  await screen.findByText('Lone warning')
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  await waitFor(() => expect(screen.queryByText('Lone warning')).toBeNull())
+  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss/w1')
 })

@@ -337,6 +337,9 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
           + Add Fund
         </Button>
       } />
+      <Link to="/systems" className="mb-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
+        Celestial visualization showcase
+      </Link>
 
       {listError && (
         <RetryBanner message={`Unable to load exchanges: ${listError}`} onRetry={load} size="compact" />

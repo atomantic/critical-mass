@@ -64,8 +64,8 @@ function ArchivedBook({ archived }) {
   )
 }
 
-function NeedsReset({ command }) {
-  return <div role="alert" className="text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">Needs reset: run {command}</div>
+function NeedsReset({ book }) {
+  return <div role="alert" className="text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">The {book} paper book is paused because it was priced differently. It needs a reset before it can resume.</div>
 }
 
 function BacktestLine({ label, s }) {
@@ -120,7 +120,7 @@ function ShadowBook({ book }) {
         <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">Shadow · paper only · daily-trend filter</span>
       </div>
       <div className="text-2xs text-amber-300/80 mb-2">This filter was found after seeing held-out results and is under live test.</div>
-      {book.needsReset && <NeedsReset command="scripts/reset-up-dip-paper.js --book shadow" />}
+      {book.needsReset && <NeedsReset book="shadow" />}
 
       {f && (
         <div className={`text-xs rounded-sm px-2 py-1 mb-2 border ${f.blocking ? 'border-amber-700 bg-amber-900/20' : 'border-gray-700 bg-gray-900'}`}>
@@ -218,7 +218,7 @@ function UpDipPanel({ data, error, load }) {
         <span className="text-2xs uppercase tracking-wide text-amber-300 border border-amber-700 rounded-sm px-1.5 py-0.5">Paper only</span>
       </div>
 
-      {data?.needsReset && <NeedsReset command="scripts/reset-up-dip-paper.js" />}
+      {data?.needsReset && <NeedsReset book="Up-dip" />}
       {data?.candles && !data.candles.ready && <div className="text-xs text-amber-300 mb-2">Waiting for candle history</div>}
       {data?.candles?.ready && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {formatDateTime(data.candles.waitingFor)}</div>}
 

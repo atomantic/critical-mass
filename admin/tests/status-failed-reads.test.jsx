@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
@@ -61,31 +61,25 @@ describe('Sentinel dashboard failed reads', () => {
     expect(screen.queryByText(/No alerts yet/)).toBeNull()
   })
 
-  it('keeps the selected filter when an older alerts response lands last', async () => {
-    let releaseAll
+  it('filters alerts client-side without any network request', async () => {
     mockApi([
       'GET /api/sentinel/alerts',
-      'GET /api/sentinel/alerts?severity=critical',
       'GET /api/sentinel/status',
     ], (url) => {
       if (url === '/api/sentinel/status') return Promise.resolve(ok(sentinelStatus))
-      if (url === '/api/sentinel/alerts') {
-        return new Promise(resolve => { releaseAll = () => resolve(ok({ items: [{ id: 'a', severity: 'info', title: 'Info alert' }] })) })
-      }
-      if (url === '/api/sentinel/alerts?severity=critical') {
-        return Promise.resolve(ok({ items: [{ id: 'c', severity: 'critical', title: 'Critical alert' }] }))
-      }
-      return Promise.resolve(ok({}))
+      return Promise.resolve(ok({ items: [
+        { id: 'a', severity: 'info', title: 'Info alert' },
+        { id: 'c', severity: 'critical', title: 'Critical alert' },
+      ] }))
     })
     render(<SentinelDashboard />)
-    await waitFor(() => expect(releaseAll).toBeTypeOf('function'))
+    await screen.findByText('Critical alert')
+    const calls = fetch.mock.calls.length
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'critical' } })
-    expect(await screen.findByText('Critical alert')).toBeTruthy()
-    releaseAll()
-    await new Promise(resolve => setTimeout(resolve, 0))
     expect(screen.queryByText('Info alert')).toBeNull()
     expect(screen.getByText('Critical alert')).toBeTruthy()
+    expect(fetch.mock.calls.length).toBe(calls)
   })
 })
 
