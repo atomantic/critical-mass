@@ -243,15 +243,18 @@ or check the exchange and record the outcome before upgrading. Then run
 `node scripts/check-dca-removal.js` on that release. It exits nonzero while any
 local blocker remains.
 
-**Before upgrading from v3.2.x or older.** Run
-`node scripts/check-dca-removal.js` while still on the old release, resolve what
+**Before upgrading from v3.2.x.** Run
+`node scripts/check-dca-removal.js` while still on that release, resolve what
 it reports, and stop the old scheduler (set `global.simpleDcaEnabled` to
 `false`) before upgrading. The script still exists after the upgrade and
 reports the same local blockers. Even a successful check cannot verify balances
 or orders at the exchange.
 
 **Upgrading from v3.1.0 or older.** These releases never showed the deprecation
-warning. The steps are the same. The new release reports their funds in the same
+warning and do not include `scripts/check-dca-removal.js`. Upgrade to v3.2.x
+first, run the check there as described above, then upgrade again. If you
+upgrade directly, the steps are the same, but the pre-upgrade check is not
+available. The new release reports their funds in the same
 way, and Convert DCA reads their older state fields.
 
 ### Configuration Options
