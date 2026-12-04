@@ -385,6 +385,30 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     });
   });
 
+  // issue #2493 — the Sentinel producer previously wrapped its headline in
+  // Markdown bold markers, which the flood-style event escape rendered as
+  // literal \*NEWS ALERT\* on Telegram. The marker-free headline must survive
+  // the notifier's Markdown path unchanged.
+  it('a sentinel_critical event sends text containing NEWS ALERT with no asterisks', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    // Message as the fixed Sentinel producer emits it: no Markdown markers.
+    emit('sentinel_critical', 'NEWS ALERT\nSome headline\nSome summary\nAction: reduce risk', 'sentinel');
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    return flushMicrotasks().then(() => {
+      assert.equal(calls.length, 1);
+      const text = calls[0].body.text;
+      const idx = text.indexOf('NEWS ALERT');
+      assert.ok(idx >= 0, `sent text must contain NEWS ALERT: ${text}`);
+      const message = text.slice(idx);
+      assert.ok(!message.includes('*'), `message must not carry asterisks: ${message}`);
+    });
+  });
+
   it('a batch exceeding MAX_MESSAGE_LENGTH splits into multiple sequential fetch calls without dropping messages', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     setupFsMocks(RUNNING_CONFIG);
@@ -601,7 +625,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
 
       // Telegram recovers; the stuck batch retries, then the next interval flushes the queue
       down = false;
-      emit('sentinel_critical', 'NEWEST CRITICAL');
+      emit('fatal_error', 'NEWEST CRITICAL');
       while (releaseSleep.length) releaseSleep.shift()();
       await flushMicrotasks();
       t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
@@ -631,7 +655,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       assert.equal(releaseSleep.length, 1, 'batch A is sleeping before its retry');
 
       // The process-guard path: a fatal-fault alert is flushed while A is still backing off
-      emit('sentinel_critical', 'fatal fault');
+      emit('fatal_error', 'fatal fault');
       const fatalFlush = notifier.flush();
       await flushMicrotasks();
       assert.equal(calls.length, 2, 'the urgent batch is sent without waiting for A');

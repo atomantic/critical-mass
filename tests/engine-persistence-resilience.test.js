@@ -402,7 +402,7 @@ describe('process guards report a fatal fault before exiting', () => {
     assert.equal(recorded.logs[0].meta.source, 'coinbase-engine');
     assert.ok(recorded.logs[0].meta.stack, 'the stack is the whole point of a last-resort reporter');
     assert.equal(recorded.events.length, 1);
-    assert.equal(recorded.events[0].type, 'sentinel_critical', 'bypasses Telegram quiet hours');
+    assert.equal(recorded.events[0].type, 'fatal_error', 'bypasses Telegram quiet hours');
     assert.equal(recorded.flushes, 1, 'the queued notification must leave the box before the exit');
     assert.deepEqual(recorded.exits, [1], 'reporter of last resort, not a swallow');
   });

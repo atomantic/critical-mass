@@ -90,7 +90,7 @@ it('delivers engine faults over IPC to Telegram and the realtime bus exactly onc
   const event = await delivery;
   await notifier.flush();
 
-  assert.equal(event.type, 'sentinel_critical');
+  assert.equal(event.type, 'fatal_error');
   assert.equal(event.exchange, 'coinbase-engine');
   assert.deepEqual(exits, [1], 'the engine still exits after its IPC frame drains');
   assert.equal(socketEvents.length, 1, 'the IPC path must not emit a second UI copy');

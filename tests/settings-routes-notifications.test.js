@@ -15,6 +15,11 @@ const path = require('path');
 
 const configUtils = require('../src/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
+const { createNotifier } = require('../src/notifier');
+const { tradeEvents } = require('../src/trade-events');
+
+/** Let queued microtasks (fetch mock resolution, .json() await, etc) settle. */
+const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
@@ -165,6 +170,7 @@ describe('PUT /api/notifications/config', () => {
     { label: 'events: non-object', body: { events: [] } },
     { label: 'events: unknown key', body: { events: { unexpected: true } } },
     { label: 'events: non-boolean value', body: { events: { buy_filled: 'yes' } } },
+    { label: 'events: non-boolean sentinel filter', body: { events: { sentinel_critical: 'yes' } } },
     { label: 'unknown top-level key', body: { dailySummaryHour: 9, unexpected: true }, field: 'unexpected' },
     { label: 'quietHours: unknown key', body: { quietHours: { typo: 9 } }, field: 'quietHours.typo' },
   ];
@@ -204,6 +210,58 @@ describe('PUT /api/notifications/config', () => {
     assert.equal(stored.rateLimitMs, 15000);
     assert.deepStrictEqual(stored.quietHours, { enabled: true, start: 22, end: 6 });
     assert.equal(getUpdateConfigCalls(), 1);
+  });
+
+  // Issue #2493 — sentinel_critical/sentinel_warning (and the fatal_error
+  // split) are event filters since the News Sentinel toggles shipped. They
+  // must be accepted (previously the schema rejected them as unknown fields,
+  // which made the filter unusable).
+  it('accepts sentinel filter updates and persists them', async () => {
+    const { app } = setup();
+    const res = await invoke(app, 'PUT /api/notifications/config', {
+      body: { events: { sentinel_warning: false, sentinel_critical: true, fatal_error: true } },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    const stored = configUtils.getNotificationConfig();
+    assert.equal(stored.events.sentinel_warning, false);
+    assert.equal(stored.events.sentinel_critical, true);
+    assert.equal(stored.events.fatal_error, true);
+  });
+
+  // Issue #2493 acceptance: after the PUT, the next sentinel_warning event is
+  // not sent while sentinel_critical still is. The notifier reads the stored
+  // config from config-utils, so this exercises the whole persistence path.
+  it('a following sentinel_warning event is not sent while sentinel_critical still is', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { app } = setup();
+    const put = await invoke(app, 'PUT /api/notifications/config', {
+      body: { events: { sentinel_warning: false } },
+    });
+    assert.equal(put.statusCode, 200);
+
+    const calls = [];
+    const originalFetch = global.fetch;
+    global.fetch = async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
+    };
+    t.after(() => { global.fetch = originalFetch; });
+
+    const notifier = createNotifier();
+    notifier.start();
+    t.after(() => notifier.stop());
+
+    const emit = (type, message) => tradeEvents.emit('trade', { type, exchange: 'sentinel', message, data: {}, timestamp: new Date().toISOString() });
+    emit('sentinel_warning', 'News Warning\nW-MARK');
+    emit('sentinel_critical', 'NEWS ALERT\nC-MARK');
+    t.mock.timers.tick(5000);
+    await flushMicrotasks();
+
+    assert.equal(calls.length, 1);
+    assert.ok(!calls[0].body.text.includes('W-MARK'), 'suppressed sentinel_warning must not be sent');
+    assert.ok(calls[0].body.text.includes('NEWS ALERT'));
+    assert.ok(calls[0].body.text.includes('C-MARK'));
   });
 
   it('saves Buy Filled changes with an existing legacy Entry Filled setting', async () => {

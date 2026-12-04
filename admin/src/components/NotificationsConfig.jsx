@@ -19,6 +19,7 @@ const EVENT_GROUPS = {
     { key: 'error', label: 'Errors' },
     { key: 'flash_move', label: 'Flash Moves' },
     { key: 'cap_reached', label: 'Cap Reached' },
+    { key: 'fatal_error', label: 'Fatal Errors' },
   ],
   'Trading': [
     { key: 'buy_filled', label: 'Buy Filled' },
@@ -39,6 +40,10 @@ const EVENT_GROUPS = {
     { key: 'arbitrage_opportunity', label: 'Executable Opportunity Opened' },
     { key: 'arbitrage_dislocation', label: 'Non-executable Price Dislocation' },
     { key: 'arbitrage_closed', label: 'Opportunity Closed' },
+  ],
+  'News Sentinel': [
+    { key: 'sentinel_critical', label: 'Critical News Alerts' },
+    { key: 'sentinel_warning', label: 'News Warnings' },
   ],
 }
 
@@ -341,7 +346,7 @@ function NotificationsConfig() {
               <div key={group}>
                 <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h4>
                 {group === 'Critical' && (
-                  <p className="mb-2 text-xs text-gray-400">Sentinel critical alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
+                  <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (

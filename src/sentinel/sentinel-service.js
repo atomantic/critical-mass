@@ -322,13 +322,13 @@ const createSentinelService = (io, deps) => {
         tradeEvents.emit('trade', {
           type: 'sentinel_critical',
           exchange: 'sentinel',
-          message: `*NEWS ALERT*\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}`,
+          message: `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}`,
         });
       } else if (alert.severity === 'warning') {
         tradeEvents.emit('trade', {
           type: 'sentinel_warning',
           exchange: 'sentinel',
-          message: `*News Warning*\n${tgTitle}\n${tgSummary}`,
+          message: `News Warning\n${tgTitle}\n${tgSummary}`,
         });
       }
     }
