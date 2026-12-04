@@ -245,10 +245,9 @@ describe('IPC bind ownership and exchange startup', () => {
       const h = createHarness(exchange);
       let mutations = 0;
       h.ipc.onRequest('mutate', async () => { mutations++; return { success: true }; });
-      h.ipc.onRequest('config_update', async () => { mutations++; });
       const refusals = [];
       h.hooks.onRecovery = () => {
-        for (const [type, channel] of [['request', 'mutate'], ['request', 'regime:fills'], ['request', 'regime:stop'], ['request', 'regime:status'], ['request', 'engine:maintenance'], ['config_update', 'config_update']]) {
+        for (const [type, channel] of [['request', 'mutate'], ['request', 'regime:fills'], ['request', 'regime:stop'], ['request', 'regime:status'], ['request', 'engine:maintenance']]) {
           refusals.push(h.send(type, channel)[0]?.payload?.code);
         }
         assert.equal(h.send('ping', 'ping')[0].type, 'pong');
@@ -257,7 +256,7 @@ describe('IPC bind ownership and exchange startup', () => {
       assert.deepEqual(h.calls, []);
       h.servers[0].emit('listening');
       await settle();
-      assert.deepEqual(refusals, Array(6).fill('engine-initializing'));
+      assert.deepEqual(refusals, Array(5).fill('engine-initializing'));
       assert.equal(mutations, 0);
       assert.deepEqual(h.calls, ['restore', 'layout-preflight', 'base-config', 'funds', 'running-flag', 'state', 'adapter', 'fund-config', 'construct', 'trade']);
       await done;

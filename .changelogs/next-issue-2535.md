@@ -1,0 +1,1 @@
+- Removed the unused IPC `CONFIG_UPDATE` channel, unused Coinbase/Gemini adapter methods, and simplified Sentinel seen-item tracking to a bounded FIFO.

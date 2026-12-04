@@ -91,10 +91,8 @@ describe('IPC process-only upgrade boundary', () => {
   for (const origin of ['https://untrusted.example', 'same-origin', 'null', '']) {
     it(`rejects ${JSON.stringify(origin)} Origin before admitting requests or events`, async () => {
       let requests = 0;
-      let updates = 0;
       const { server, url } = await startEngineIpc((ipc) => {
         ipc.onRequest('test:echo', async () => { requests++; return { success: true }; });
-        ipc.onRequest('config_update', async () => { updates++; });
       });
       onCleanup(() => server.stop());
       const originHeader = origin === 'same-origin' ? url.replace('ws:', 'http:') : origin;
@@ -108,13 +106,11 @@ describe('IPC process-only upgrade boundary', () => {
       browser.addEventListener('open', () => {
         opened = true;
         browser.send(JSON.stringify(createMessage(MSG_TYPE.REQUEST, 'test:echo', {})));
-        browser.send(JSON.stringify(createMessage(MSG_TYPE.CONFIG_UPDATE, 'config_update', {})));
       });
       await new Promise((resolve) => browser.addEventListener('error', resolve, { once: true }));
       server.broadcast('test:event', { private: true });
       assert.equal(opened, false);
       assert.equal(requests, 0);
-      assert.equal(updates, 0);
       assert.deepEqual(messages, []);
       // A rejected handshake must not prevent the production process client.
       const client = createIPCClient(url, 'origin-boundary');
