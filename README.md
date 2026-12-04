@@ -37,9 +37,9 @@ A real-time, volatility-aware strategy that adapts to market conditions:
 - **Macro Overlay** - Factors in ATH distance and broader market context
 - **Aggressiveness Presets** - Conservative, Moderate, Aggressive, and Maximum profiles
 
-### Simple DCA (Deprecated, Legacy)
+### Simple DCA (Removed)
 
-The original fixed-interval dollar-cost averaging mode is deprecated and disabled by default. It still runs for existing funds during this release. In it, the engine buys a fixed amount of BTC at each interval (e.g., $500/day), places a post-only limit sell for 95% at a configurable markup (e.g., +10%), and holds the remaining 5% as BTC reserves. Plan to move existing DCA funds to Regime (see [Simple DCA is deprecated](#simple-dca-is-deprecated)).
+The original fixed-interval DCA mode, its Backtest and its Optimizer have been removed. Existing Simple DCA records are kept and can be moved into the regime engine with **Convert DCA**. See [Simple DCA was removed](#simple-dca-was-removed).
 
 ## Features
 
@@ -54,16 +54,11 @@ The original fixed-interval dollar-cost averaging mode is deprecated and disable
 - **UpDown Predictions** - Tracks UpDown prediction signals and their scorecards
 - **Sentinel News Monitor** - RSS feed monitoring with AI classification of incoming items
 - **Cross-Pair Arbitrage Monitor** - Compares prices across pairs and venues to surface arbitrage opportunities
-- **Backtesting** - Simulate Simple DCA against historical data (excludes the regime strategy)
-- **Parameter Optimizer** - Compare Simple DCA settings via grid search
 - **Dry-Run Mode** - Test strategies without real trades
 - **Notifications** - Configurable alerts for fills, errors, and regime changes
 - **Backup & Restore** - Automatic state backups with pruning, plus restore from the dashboard or offline on native installs
 - **Health Monitor** - Tracks WebSocket connectivity, latency, rate limits, and error rates
 - **PM2 Support** - Production-ready process management
-
-Simulation HTTP endpoints enforce bounded, server-side request and concurrency
-limits, so long-running backtests and optimizer runs cannot overload the gateway.
 
 ## Requirements
 
@@ -191,75 +186,82 @@ ones that arrive with an upgrade, do not change an existing installation. To
 edit `data/config.json` by hand, stop the gateway and then the engines first,
 as described in [UPGRADE.md](UPGRADE.md).
 
-Each exchange can run either the regime strategy or the deprecated fixed DCA strategy:
+Each fund runs the regime strategy:
 
 ```json
 {
   "exchanges": {
     "coinbase": {
-      "enabled": true,
       "dryRun": true,
       "productId": "BTC-USDC",
-      "totalAllocation": 10000,
-      "intervalsToSpread": 60,
-      "intervalType": "daily",
-      "sellMarkupPercent": 10,
-      "holdbackPercent": 5,
-      "minOrderSize": 1,
-      "maxBuyPrice": 250000,
       "regime": {
-        "enabled": false,
         "baseSizeUsdc": 100,
         "aggressiveness": "moderate"
       }
     }
-  },
-  "global": {
-    "simpleDcaEnabled": true,
-    "schedulerInterval": 30000
   }
 }
 ```
 
-Simple DCA is disabled by default. The example explicitly opts in with
-`global.simpleDcaEnabled: true`; an exchange's `enabled: true` alone does not
-enable scheduled DCA trades or the DCA trade API/CLI. Keep the global switch
-false for a regime-only installation. Review every enabled DCA fund's budget
-and `dryRun` setting before enabling it; the switch applies across exchanges.
+Configs from older versions can still hold Simple DCA settings (`intervalType`,
+`sellMarkupPercent`, `holdbackPercent`, `dcaStrategy`, `global.simpleDcaEnabled`
+and similar). They are kept so older backups restore, but nothing reads them
+except Convert DCA.
 
-### Simple DCA is deprecated
+### Simple DCA was removed
 
-Scheduled DCA, Backtest, Optimizer and the legacy CLI continue to work during
-this release. Before upgrading past it:
+The original fixed-interval Simple DCA mode, its Backtest and its Optimizer are
+gone. Use this section if your install still holds Simple DCA records, for
+example because you skipped the release that announced the removal.
 
-- Check the gateway startup log for legacy funds and locally tracked orders.
-- Verify actual open orders on each exchange and resolve any pending DCA buy.
-- Review the **Convert DCA** action before moving a fund to Regime. The converter remains available.
+**What is gone.** Nothing schedules, places, retries or tracks Simple DCA
+orders. The Simple DCA dashboard, the Charts, Backtest and Optimizer tabs, the
+`run` and `status` CLI commands and the Simple DCA trade endpoints are removed.
 
-The startup inventory does not query the exchange or change fund state, so it
-does not replace checking the exchange. Run `node scripts/check-dca-removal.js`
-from the installation to check readiness without restarting the gateway. It
-returns a nonzero status for local blockers, including disabled or removed funds
-that still have DCA state, corrupt files and interrupted conversions. Run it
-again immediately before upgrading, after draining the old DCA scheduler. Even a
-successful check cannot verify balances or orders at the exchange.
+**What stays.**
+
+- Each fund's `state.json` and `transactions.tsv` are left in place, unchanged.
+- Open Simple DCA sells on the exchange are not cancelled.
+- Setting `global.simpleDcaEnabled` has no effect except a startup warning.
+
+**How you are told.** The gateway logs each fund with unconverted Simple DCA
+records on every start, and the dashboard shows a "Simple DCA records need
+converting" banner. The counts are local and are not confirmed against the
+exchange.
+
+**What to do, for each listed fund:**
+
+1. Check its open orders on the exchange.
+2. Stop the fund, open its dashboard, and use **Convert DCA**.
+3. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
+4. Once every fund is converted, set `global.simpleDcaEnabled` to `false`.
+
+**A buy awaiting fill recovery.** Convert DCA refuses a fund whose Simple DCA
+buy is still awaiting fill recovery. Resolve it first with **Resume buy
+recovery** on that fund's Simple DCA dashboard on the previous release (v3.2.x),
+or check the exchange and record the outcome before upgrading. Then run
+`node scripts/check-dca-removal.js` on that release. It exits nonzero while any
+local blocker remains.
+
+**Before upgrading from v3.2.x or older.** Run
+`node scripts/check-dca-removal.js` while still on the old release, resolve what
+it reports, and stop the old scheduler (set `global.simpleDcaEnabled` to
+`false`) before upgrading. The script still exists after the upgrade and
+reports the same local blockers. Even a successful check cannot verify balances
+or orders at the exchange.
+
+**Upgrading from v3.1.0 or older.** These releases never showed the deprecation
+warning. The steps are the same. The new release reports their funds in the same
+way, and Convert DCA reads their older state fields.
 
 ### Configuration Options
 
-**DCA Settings:**
+**Fund Settings:**
 
 | Setting | Description |
 |---------|-------------|
-| `enabled` | Enable/disable the exchange |
 | `dryRun` | Simulate trades without executing |
 | `productId` | Trading pair (e.g., `BTC-USDC`, `BTCUSD`, `CRO_USD`) |
-| `totalAllocation` | Budget limit in quote currency |
-| `intervalsToSpread` | Number of intervals to spread buys across |
-| `intervalType` | Trade frequency: `5min`, `10min`, `30min`, `1hour`, `4hour`, `daily` |
-| `sellMarkupPercent` | Sell price markup (10 = +10%) |
-| `holdbackPercent` | BTC kept as reserves (5 = 5%) |
-| `minOrderSize` | Minimum order in quote currency |
-| `maxBuyPrice` | Skip buys above this price |
 
 **Regime Settings** (`regime` sub-object):
 
@@ -324,7 +326,7 @@ has exited.
 ### Native environment settings
 
 For native installs, copy `.env.example` to `.env` in the repository root and
-edit the settings before starting. PM2, `node server.js`, `node index.js`, and
+edit the settings before starting. PM2, `node server.js`, `node index.js` (the `debug` and `exchanges` commands), and
 `npm run dev` load that file before reading configuration, regardless of the
 launch directory. Existing shell environment values take precedence. A missing
 file is allowed; an unreadable file stops startup without printing its values.
@@ -396,21 +398,31 @@ The production gateway serves the built admin UI. Use `npm run dev:ui` for Vite,
 
 ### CLI Commands
 
-`run` and `status` write the fund's `state.json`, so they refuse while the gateway is running (it owns those writes — use the dashboard instead, or stop the stack first). `run` also requires Simple DCA to be enabled, matching the gateway's scheduler.
+The CLI has two commands. `node index.js` with no command prints this usage:
+
+```
+Usage: node index.js <command> [--exchange <exchange>]
+
+Commands:
+  debug      - Show raw account information
+  exchanges  - List all configured exchanges
+
+Options:
+  --exchange, -e <name>  - Specify exchange (default: coinbase)
+
+Examples:
+  node index.js debug --exchange gemini
+  node index.js exchanges
+```
 
 ```bash
-# Complete one interval cycle for an exchange (places trades unless dry-run)
-node index.js run --exchange coinbase
-node index.js run -e gemini
-
-# Check status without placing new trades (may reconcile and save existing fills)
-node index.js status --exchange coinbase
-
 # List all configured exchanges
 node index.js exchanges
 
 # Debug - show account balances
 node index.js debug --exchange coinbase
+# or
+npm run cli:debug
 ```
 
 ### PM2 (Production)
@@ -442,16 +454,14 @@ run against a disposable data directory, so they never touch your real `data/`.
 
 ## Safety Features
 
-- **Max price threshold** - Skips buys above `maxBuyPrice`
 - **Capital limits** - `maxUsdcDeployed` and `maxAssetExposure` caps
 - **Drawdown protection** - Pauses trading if drawdown exceeds threshold
 - **Flash crash detection** - Detects extreme price moves; when `cancelEntriesOnFlash` is enabled, cancels resting reactive entries
 - **Spread monitoring** - Pauses new reactive entries if bid-ask spread is too wide
 - **Rate limit tracking** - Backs off when approaching exchange limits
 - **Stale data protection** - Pauses if market data feed goes stale
-- **Duplicate prevention** - Only runs once per interval (DCA mode)
 - **Dry-run mode** - Test configuration without real trades
-- **Order execution** - Simple DCA sells and regime entries use post-only limits. Regime body take-profit sells allow taker execution, and legacy regime take-profit sells can retry without post-only after a maker rejection; maker fees are not guaranteed for those exits.
+- **Order execution** - Regime entries use post-only limits. Regime body take-profit sells allow taker execution, and legacy regime take-profit sells can retry without post-only after a maker rejection; maker fees are not guaranteed for those exits.
 - **Auto-sync** - Detects filled sell orders and updates fund balance
 - **Fee accounting** - Accurate cost basis including fees and rebates
 - **Automatic backups** - Periodic state backups with configurable retention

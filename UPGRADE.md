@@ -56,6 +56,21 @@ already admitted. It starts the engines before the gateway so IPC is available
 when the gateway starts. Check expected fund status on the dashboard after the
 upgrade. See [PM2 architecture](docs/pm2-architecture.md) for shutdown timing.
 
+## Simple DCA Removed (vX.Y.Z)
+
+This release removes Simple DCA, its Backtest and its Optimizer. It does not
+migrate, delete or rewrite any Simple DCA state or config: each fund's
+`state.json`, `transactions.tsv` and the Simple DCA config keys stay as they
+are. `layout-preflight` is unchanged, so the v3.1.0 bridge rule above still
+applies.
+
+The upgrade procedure is the checklist in the README section
+[Simple DCA was removed](README.md#simple-dca-was-removed): run
+`node scripts/check-dca-removal.js` on the old release, check each fund's open
+orders on the exchange, then stop the fund and use **Convert DCA**. An
+interrupted Convert DCA import (`.dca-import-journal.json`) still recovers on
+fund start.
+
 ## Node.js minimum (26)
 
 Update native Node.js installations to Node.js 26 or newer before upgrading

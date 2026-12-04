@@ -87,11 +87,7 @@ and the dry-run executor's `checkEntryFills` (`order.staleMs ?? config.orderStal
 so live and dry-run regime entries use the same adaptive window. Dry-run fills
 are still price-check simulations, not exchange execution guarantees.
 
-The Backtest and Parameter Optimizer tools use `src/backtest-engine.js`, a
-separate Simple DCA simulation that buys at each candle's midpoint. They do not
-run the regime engine, resting reactive bids, or adaptive stale timers. Their
-results cannot validate this timeout or predict regime entry fill rates. Use a
-dry-run regime fund to observe adaptive entry behavior without placing live orders.
+Use a dry-run regime fund to observe adaptive entry behavior without placing live orders. Dry-run fills are price-check simulations, so they cannot validate this timeout or predict live entry fill rates.
 
 ## Preset changes
 

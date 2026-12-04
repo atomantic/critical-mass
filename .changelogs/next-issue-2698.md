@@ -1,0 +1,1 @@
+- The README, upgrade notes and Umbrel description now describe the release without Simple DCA. The README has a "Simple DCA was removed" checklist for installs that still hold Simple DCA records.
