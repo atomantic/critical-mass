@@ -686,7 +686,7 @@ describe('full restore stages and validates before quiescence', () => {
     const filename = 'backup-duplicate-intents.zip';
     assert.equal(spawnSync('zip', ['-q', path.join(backups, filename), legacy, fund], { cwd: staging }).status, 0);
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    const inspection = inspectBackup(filename, { paths: dest.paths });
+    const inspection = await inspectBackup(filename, { paths: dest.paths });
     assert.deepEqual(inspection.layoutConflicts, [{ artifact: legacy, existing: fund }]);
     const check = await checkStaging(filename, options);
     assert.equal(check.code, 'legacy-layout-placement-intents-conflict');
@@ -726,7 +726,7 @@ describe('full restore stages and validates before quiescence', () => {
       const check = await checkStaging(filename, options);
       assert.equal(check.code, 'archive-unsafe-paths');
       assert.match(check.error, /conflicting members/);
-      assert.equal(inspectBackup(filename, { paths: dest.paths }).code, check.code);
+      assert.equal((await inspectBackup(filename, { paths: dest.paths })).code, check.code);
       const calls = [];
       const result = await performRestore({
         filename,
@@ -778,7 +778,7 @@ describe('full restore stages and validates before quiescence', () => {
       assert.deepEqual(calls, []);
       assert.equal((await restoreBackup(filename, options)).code, code);
     }
-    assert.deepEqual(inspectBackup('backup-prefixed-intents.zip', { paths: dest.paths }).layoutConflicts, [
+    assert.deepEqual((await inspectBackup('backup-prefixed-intents.zip', { paths: dest.paths })).layoutConflicts, [
       { artifact: 'coinbase/placement-intents.json', existing: 'coinbase/ETH-USDC/placement-intents.json' },
     ]);
   });
@@ -795,7 +795,7 @@ describe('full restore stages and validates before quiescence', () => {
       { name: './coinbase/ETH-USDC/state.json', content: JSON.stringify(state) },
     ]);
     const options = { paths: dest.paths };
-    const report = inspectBackup(filename, options);
+    const report = await inspectBackup(filename, options);
     assert.equal(report.success, true);
     assert.equal(report.legacy, false);
     assert.equal(report.compatible, true);
@@ -809,7 +809,7 @@ describe('full restore stages and validates before quiescence', () => {
     archiveWithMembers(path.join(backups, legacy), [{ name: './state.json', content: JSON.stringify(state) }]);
     const legacyOptions = { paths: dest.paths, acceptLegacyWithoutBase: true };
     assert.deepEqual(await checkStaging(legacy, legacyOptions), { ok: true });
-    assert.equal(inspectBackup(legacy, { paths: dest.paths }).rootTranslation.files[0].target, 'coinbase/ETH-USDC/state.json');
+    assert.equal((await inspectBackup(legacy, { paths: dest.paths })).rootTranslation.files[0].target, 'coinbase/ETH-USDC/state.json');
     assert.equal((await restoreBackup(legacy, legacyOptions)).success, true);
   });
 
@@ -832,7 +832,7 @@ describe('full restore stages and validates before quiescence', () => {
       const check = await checkStaging(filename, options);
       assert.equal(check.code, 'archive-unsafe-paths');
       assert.match(check.error, /symbolic links/);
-      assert.equal(inspectBackup(filename, options).code, check.code);
+      assert.equal((await inspectBackup(filename, options)).code, check.code);
       assert.equal((await restoreBackup(filename, options)).code, check.code);
       assert.equal(fs.readFileSync(victim, 'utf8'), '{"sentinel":"untouched"}');
     }
@@ -860,7 +860,7 @@ describe('full restore stages and validates before quiescence', () => {
     const check = await checkStaging(filename, options);
     assert.equal(check.code, 'archive-unsafe-paths');
     assert.match(check.error, /local and central member names or flags differ/);
-    assert.equal(inspectBackup(filename, options).error, check.error);
+    assert.equal((await inspectBackup(filename, options)).error, check.error);
     const restored = await restoreBackup(filename, options);
     assert.equal(restored.code, check.code);
     assert.equal(restored.error, check.error);
@@ -895,7 +895,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(created.success, true, created.error);
     const dest = makeInstall('dest-ordinary-names', BASE);
     transfer(source, dest, created.filename);
-    assert.equal(inspectBackup(created.filename, { paths: dest.paths }).compatible, true);
+    assert.equal((await inspectBackup(created.filename, { paths: dest.paths })).compatible, true);
     assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
     const result = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(result.success, true, result.error);
@@ -911,7 +911,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(created.success, true, created.error);
     const dest = makeInstall('dest-bom-name', BASE);
     transfer(source, dest, created.filename);
-    assert.equal(inspectBackup(created.filename, { paths: dest.paths }).compatible, true);
+    assert.equal((await inspectBackup(created.filename, { paths: dest.paths })).compatible, true);
     assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
     const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
@@ -932,7 +932,7 @@ describe('full restore stages and validates before quiescence', () => {
       { name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[]}', dos: true },
     ]);
     const options = { paths: dest.paths };
-    assert.equal(inspectBackup(filename, options).compatible, true);
+    assert.equal((await inspectBackup(filename, options)).compatible, true);
     assert.deepEqual(await checkStaging(filename, options), { ok: true });
     const restored = await restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
@@ -948,7 +948,7 @@ describe('full restore stages and validates before quiescence', () => {
       { name: 'coinbase/ETH-USDC/state.json', content: '{"orders":[]}' },
     ], { zip64: true });
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    assert.equal(inspectBackup(filename, options).legacy, true);
+    assert.equal((await inspectBackup(filename, options)).legacy, true);
     assert.deepEqual(await checkStaging(filename, options), { ok: true });
     const restored = await restoreBackup(filename, options);
     assert.equal(restored.success, true, restored.error);
@@ -980,7 +980,7 @@ describe('full restore stages and validates before quiescence', () => {
     const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
     const check = await checkStaging(filename, options);
     assert.equal(check.code, 'destination-path-unsafe');
-    assert.equal(inspectBackup(filename, options).code, check.code);
+    assert.equal((await inspectBackup(filename, options)).code, check.code);
     const calls = [];
     const result = await performRestore({
       filename, exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
@@ -1048,7 +1048,7 @@ describe('full restore stages and validates before quiescence', () => {
       } else {
         assert.equal(check.code, 'destination-path-unsafe', name);
       }
-      assert.equal(inspectBackup(filename, options).code, check.code, name);
+      assert.equal((await inspectBackup(filename, options)).code, check.code, name);
       assert.equal((await restoreBackup(filename, options)).code, check.code, name);
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), { value: 'keep' });

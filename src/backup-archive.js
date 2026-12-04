@@ -5,16 +5,15 @@
  * Reads a backup ZIP's central directory and refuses unsafe or ambiguous member
  * paths, reads and validates the configuration manifest, and decides whether an
  * archive is restorable (integrity, manifest, DCA-import journals, accounting
- * payloads). Interactive inspection reads metadata synchronously. Archive creation,
- * staging, listing and the schedule anchor use the async reader.
+ * payloads). Every reader is async so no request path blocks the event loop.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
 const { PassThrough } = require('node:stream');
+const { spawn } = require('child_process');
 const { crc32 } = require('node:zlib');
-const { spawn, spawnSync } = require('child_process');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
 const { isPlainObject } = require('./value-guards');
 const { legacyRootArtifactTarget } = require('./migration');
@@ -444,9 +443,12 @@ const checkArchivedDcaImports = (entries) => {
  * @param {string} zipPath
  * @param {{entries: string[], members: Map<string, string>}} archive
  */
-const checkArchiveRestorableAsync = async (zipPath, { entries, members }) => {
+const checkArchiveRestorableAsync = async (zipPath, { entries, members }, { deep = true } = {}) => {
   const refusal = checkArchivedDcaImports(entries);
   if (refusal) return { ok: false, ...refusal };
+  // Listing skips the per-member read (one unzip spawn per accounting file);
+  // creation and restore staging still validate every payload.
+  if (!deep) return { ok: true };
   for (const { entry, target } of archivePayloadMembers(entries)) {
     const read = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))]);
     const verdict = payloadMemberVerdict(entry, target, read);
@@ -459,7 +461,7 @@ const checkArchiveRestorableAsync = async (zipPath, { entries, members }) => {
  * Validate an archive. Only listing may admit the supported pre-manifest format.
  * @returns {Promise<{ok: boolean, error?: string, code?: string}>}
  */
-const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false } = {}) => {
+const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep = true } = {}) => {
   const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
   const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
   if (integrityFailure) return integrityFailure;
@@ -468,16 +470,16 @@ const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false } = {})
   const manifestName = archive.members.get(MANIFEST_FILENAME);
   const manifestRead = manifestName ? await spawnAsync('unzip', ['-p', zipPath, unzipMember(manifestName)]) : null;
   const evaluated = evaluateArchive({ archive, allowLegacy, readManifest: () => parseManifestRead(manifestRead) });
-  return evaluated.ok ? checkArchiveRestorableAsync(zipPath, archive) : evaluated;
+  return evaluated.ok ? checkArchiveRestorableAsync(zipPath, archive, { deep }) : evaluated;
 };
 
 /**
  * Read an archive's manifest without extracting the archive.
  * @param {string} zipPath
- * @returns {{present: boolean, manifest?: Object, error?: string}}
+ * @returns {Promise<{present: boolean, manifest?: Object, error?: string}>}
  */
-const readArchiveManifest = (zipPath, member = MANIFEST_FILENAME) =>
-  parseManifestRead(spawnSync('unzip', ['-p', zipPath, unzipMember(member)], { timeout: SPAWN_TIMEOUT_MS }));
+const readArchiveManifestAsync = async (zipPath, member = MANIFEST_FILENAME) =>
+  parseManifestRead(await spawnAsync('unzip', ['-p', zipPath, unzipMember(member)]));
 
 function parseManifestRead(result) {
   if (result.error) return { present: false, error: result.error.message };
@@ -518,7 +520,7 @@ const readManifestSnapshot = (manifest) => {
 };
 
 module.exports = {
-  inspectArchivePaths,
+  inspectArchivePathsAsync,
   extractArchiveToStage,
   checkDestinationAliases,
   checkTailFailure,
@@ -526,6 +528,6 @@ module.exports = {
 
 
   validateBackupArchiveAsync,
-  readArchiveManifest,
+  readArchiveManifestAsync,
   readManifestSnapshot,
 };

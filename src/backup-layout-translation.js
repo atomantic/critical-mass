@@ -8,11 +8,10 @@
  * from an archive's entry listing alone. Nothing here writes to disk.
  */
 
-const { spawnSync } = require('child_process');
 const { LEGACY_EXCHANGE, isLegacyRootArtifact } = require('./legacy-namespace-migration');
 const { normalizeExchangeBlock } = require('./config-utils');
 const { isPerFundFile, legacyRootArtifactTarget, legacyRootArtifactCandidates, PAIR_MIGRATION_CONFLICT_FILES } = require('./migration');
-const { ROOT_COMPARE_MAX_BYTES, SPAWN_TIMEOUT_MS, unzipMember } = require('./backup-common');
+const { ROOT_COMPARE_MAX_BYTES, spawnAsync, unzipMember } = require('./backup-common');
 
 const { FUND_STATE_FILENAMES } = require('./fund-paths');
 
@@ -152,18 +151,18 @@ const planLayoutTranslation = ({ exchangeFiles, rootFiles = [], snapshot, destin
  * @param {Object} params
  * @param {string[]} params.entries
  * @param {{pair: string|null, files: Array<{name: string}>}|null} params.rootTranslation
- * @param {(entry: string) => Buffer|null} params.readEntry
- * @returns {Array<{artifact: string, existing: string}>}
+ * @param {(entry: string) => Promise<Buffer|null>} params.readEntry
+ * @returns {Promise<Array<{artifact: string, existing: string}>>}
  */
-const findRootCollisions = ({ entries, rootTranslation, readEntry }) => {
+const findRootCollisions = async ({ entries, rootTranslation, readEntry }) => {
   if (!rootTranslation) return [];
   const present = new Set(entries);
   const collisions = [];
   for (const { name } of rootTranslation.files) {
-    const rootBytes = readEntry(name);
+    const rootBytes = await readEntry(name);
     for (const candidate of legacyRootArtifactCandidates(name, rootTranslation.pair)) {
       if (!present.has(candidate)) continue;
-      const other = readEntry(candidate);
+      const other = await readEntry(candidate);
       if (!rootBytes || !other || !rootBytes.equals(other)) collisions.push({ artifact: name, existing: candidate });
     }
   }
@@ -212,11 +211,11 @@ const projectedArchivePaths = (entries, { translations, rootTranslation }) => {
  * @param {{entries: string[], members: Map<string, string>}} params.archive
  * @param {Object|null} params.snapshot - Archive configuration snapshot, if any
  * @param {Object} params.destinationConfig - Destination's effective configuration
- * @returns {{legacyLayout: boolean, layoutTranslations: Array<{exchange: string, pair: string}>,
+ * @returns {Promise<{legacyLayout: boolean, layoutTranslations: Array<{exchange: string, pair: string}>,
  *   rootTranslation: Object|null, layoutConflicts: Array<{artifact: string, existing: string}>,
- *   unresolvableLayoutExchanges: string[]}}
+ *   unresolvableLayoutExchanges: string[]}>}
  */
-const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConfig }) => {
+const describeLayoutTranslation = async ({ zipPath, archive, snapshot, destinationConfig }) => {
   const { entries, members } = archive;
   const { translations, unresolvable, rootTranslation } = planLayoutTranslation({
     exchangeFiles: groupExchangeFiles(entries),
@@ -224,12 +223,12 @@ const describeLayoutTranslation = ({ zipPath, archive, snapshot, destinationConf
     snapshot,
     destinationConfig,
   });
-  const layoutConflicts = [...findLegacyIntentCollisions({ entries, translations }), ...findRootCollisions({
+  const layoutConflicts = [...findLegacyIntentCollisions({ entries, translations }), ...await findRootCollisions({
     entries,
     rootTranslation,
-    readEntry: (entry) => {
-      const result = spawnSync('unzip', ['-p', zipPath, unzipMember(members.get(entry))], { timeout: SPAWN_TIMEOUT_MS, maxBuffer: ROOT_COMPARE_MAX_BYTES });
-      return result.error || result.status !== 0 ? null : result.stdout;
+    readEntry: async (entry) => {
+      const result = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))]);
+      return result.error || result.status !== 0 || result.stdout.length > ROOT_COMPARE_MAX_BYTES ? null : result.stdout;
     },
   })];
   return {

@@ -1,0 +1,1 @@
+- Fixed the Backups page stalling the gateway: listing backups no longer extracts every accounting file from every archive, the restore compatibility check no longer blocks the event loop, and hourly fund-state snapshot listings are cached until a snapshot changes. Restore still validates every payload before touching live files.

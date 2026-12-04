@@ -278,7 +278,7 @@ describe('backup config portability — manifest round-trip (#430)', () => {
 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    const report = inspectBackup(created.filename, { paths: dest.paths });
+    const report = await inspectBackup(created.filename, { paths: dest.paths });
     assert.equal(report.compatible, true, report.error);
     assert.equal(report.snapshotFieldRevision, null);
     assert.deepEqual(report.removedFunds.map(({ pair }) => pair), ['BTC-USDC']);
@@ -761,7 +761,7 @@ describe('backup config portability — inspectBackup pre-flight (#430)', () => 
       assert.equal(created.success, true, created.error);
       replaceManifest(source, created.filename, JSON.stringify(manifest));
 
-      const report = inspectBackup(created.filename, { paths: source.paths });
+      const report = await inspectBackup(created.filename, { paths: source.paths });
       assert.equal(report.success, true);
       assert.equal(report.legacy, false);
       assert.equal(report.compatible, false);
@@ -775,7 +775,7 @@ describe('backup config portability — inspectBackup pre-flight (#430)', () => 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    const report = inspectBackup(created.filename, { paths: dest.paths });
+    const report = await inspectBackup(created.filename, { paths: dest.paths });
     assert.equal(report.success, true);
     assert.equal(report.legacy, false);
     assert.equal(report.compatible, true);
@@ -798,7 +798,7 @@ describe('backup config portability — inspectBackup pre-flight (#430)', () => 
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, filename);
 
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.success, true);
     assert.equal(report.legacy, true);
     assert.equal(report.compatible, false);
@@ -807,8 +807,8 @@ describe('backup config portability — inspectBackup pre-flight (#430)', () => 
   });
 
   it('rejects an invalid filename', async () => {
-    assert.deepEqual(inspectBackup('../evil.zip'), { success: false, error: 'Invalid filename' });
-    assert.deepEqual(inspectBackup('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
+    assert.deepEqual(await inspectBackup('../evil.zip'), { success: false, error: 'Invalid filename' });
+    assert.deepEqual(await inspectBackup('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
   });
 });
 
@@ -842,7 +842,7 @@ describe('backup config portability — disclosing and gating removed funds (#53
     writeJson(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), { position: 'live' });
     transferArchive(source, dest, created.filename);
 
-    const report = inspectBackup(created.filename, { paths: dest.paths });
+    const report = await inspectBackup(created.filename, { paths: dest.paths });
     assert.equal(report.success, true);
     assert.deepEqual(
       [...report.removedFunds].sort((a, b) => a.pair.localeCompare(b.pair)),
@@ -1058,7 +1058,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    const report = inspectBackup(created.filename, { paths: dest.paths });
+    const report = await inspectBackup(created.filename, { paths: dest.paths });
     assert.equal(report.success, true);
     assert.equal(report.compatible, true);
     assert.equal(report.error, undefined);
@@ -1077,7 +1077,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
 
-    assert.deepEqual(inspectBackup(created.filename, { paths: dest.paths }).droppedFields, []);
+    assert.deepEqual((await inspectBackup(created.filename, { paths: dest.paths })).droppedFields, []);
     const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(result.success, true, result.error);
     assert.deepEqual(result.droppedFields, []);

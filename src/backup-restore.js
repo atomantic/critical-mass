@@ -55,9 +55,9 @@ const {
 const {
   checkArchivedDcaImports,
   checkDestinationAliases,
-  inspectArchivePaths,
+  inspectArchivePathsAsync,
   extractArchiveToStage,
-  readArchiveManifest,
+  readArchiveManifestAsync,
   readManifestSnapshot,
 } = require('./backup-archive');
 
@@ -115,20 +115,20 @@ const checkProjectedDestinationAliases = (dataDir, entries, layout, snapshot) =>
  *
  * @param {string} filename - Backup filename
  * @param {{ paths?: { dataDir?: string, baseConfigFile?: string}}} [options]
- * @returns {{ success: boolean, filename?: string, legacy?: boolean, compatible?: boolean,
+ * @returns {Promise<{ success: boolean, filename?: string, legacy?: boolean, compatible?: boolean,
  *   manifestVersion?: number|null, snapshotVersion?: number|null,
  *   snapshotFieldRevision?: number|null, droppedFields?: Array<string>,
- *   createdAt?: string, funds?: Array<Object>, removedFunds?: Array<Object>, error?: string, code?: string}}
+ *   createdAt?: string, funds?: Array<Object>, removedFunds?: Array<Object>, error?: string, code?: string}>}
  */
-const inspectBackup = (filename, { paths: pathOverrides } = {}) => {
+const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
   const paths = resolvePaths(pathOverrides);
   const resolved = resolveArchivePath(filename, paths.backupsDir);
   if (resolved.ok === false) return { success: false, error: resolved.error };
 
-  const archive = inspectArchivePaths(resolved.zipPath);
+  const archive = await inspectArchivePathsAsync(resolved.zipPath);
   if (archive.ok === false) return { success: false, code: archive.code, error: archive.error };
-  const inspectLayout = (snapshot, destinationConfig) => {
-    const layout = describeLayoutTranslation({ zipPath: resolved.zipPath, archive, snapshot, destinationConfig });
+  const inspectLayout = async (snapshot, destinationConfig) => {
+    const layout = await describeLayoutTranslation({ zipPath: resolved.zipPath, archive, snapshot, destinationConfig });
     const aliases = checkProjectedDestinationAliases(paths.dataDir, archive.entries, {
       translations: layout.layoutTranslations,
       rootTranslation: layout.rootTranslation,
@@ -136,13 +136,13 @@ const inspectBackup = (filename, { paths: pathOverrides } = {}) => {
     return { layout, aliases };
   };
   const manifestName = archive.members.get(MANIFEST_FILENAME);
-  const read = manifestName ? readArchiveManifest(resolved.zipPath, manifestName) : { present: false };
+  const read = manifestName ? await readArchiveManifestAsync(resolved.zipPath, manifestName) : { present: false };
   if (read.error) {
     return { success: true, filename, legacy: !read.present, compatible: false, manifestVersion: null, funds: [], removedFunds: [], error: read.error };
   }
   if (!read.present) {
     const destination = readEffectiveConfig(paths);
-    const { layout, aliases } = inspectLayout(null, destination.ok ? destination.config : {});
+    const { layout, aliases } = await inspectLayout(null, destination.ok ? destination.config : {});
     if (aliases.ok === false) return { success: false, code: aliases.code, error: aliases.error };
     return {
       success: true,
@@ -193,7 +193,7 @@ const inspectBackup = (filename, { paths: pathOverrides } = {}) => {
     paths.dataDir,
     diffSnapshotAgainstConfig({ snapshot: envelope.snapshot, effectiveConfig: effective.config }),
   );
-  const { layout, aliases } = inspectLayout(envelope.snapshot, effective.config);
+  const { layout, aliases } = await inspectLayout(envelope.snapshot, effective.config);
   if (aliases.ok === false) return { success: false, code: aliases.code, error: aliases.error };
 
   return {
