@@ -87,6 +87,16 @@ describe('up-dip paper reset', () => {
     assert.equal(archives().length, 1);
   });
 
+  it('refuses to reset a frozen book whose file cannot be read', () => {
+    fs.writeFileSync(statePath, '{half a fi');
+    const paper = open({ logger: { warn: () => {} } });
+    fs.rmSync(statePath);
+    fs.mkdirSync(statePath); // reading a directory fails with EISDIR, not ENOENT
+    assert.throws(() => paper.reset({ now: NOW }), /EISDIR/);
+    assert.equal(paper.getStatus().needsReset, true);
+    assert.deepEqual(archives(), []);
+  });
+
   it('needs an archive directory', () => {
     const paper = open({ archiveDir: undefined });
     assert.throws(() => paper.reset({ now: NOW }), /archive directory/);

@@ -133,6 +133,8 @@ function MarketStatus({ connected, status, subscribe, actions }) {
 
 export default function UpDownDashboard() {
   const { connected, subscribeTicks, indicators: rawIndicators, signal, scorecard: socketScorecard } = useUpDownSocket()
+  // After a perp reset the refreshed status is the truth: an earlier indicator packet still holds the old book.
+  const [perpWasReset, setPerpWasReset] = useState(false)
   // Flatten indicators.timeframes[tf].indicators into indicators[tf] for child components
   const indicators = useMemo(() => {
     if (!rawIndicators?.timeframes) return null
@@ -387,7 +389,7 @@ export default function UpDownDashboard() {
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
           <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
-              {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={rawIndicators?.perp || tick?.perp || status.perp} onPerpReset={fetchStatus} />}
+              {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={(perpWasReset ? null : rawIndicators?.perp) || tick?.perp || status.perp} onPerpReset={() => { setPerpWasReset(true); fetchStatus() }} />}
             </LiveTick>
           </Disclosure>
         </div>

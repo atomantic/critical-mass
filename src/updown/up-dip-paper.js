@@ -416,7 +416,10 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     /** @type {any} */
     let snapshot = state;
     if (needsReset) {
-      try { raw = fs.readFileSync(statePath, 'utf8'); } catch { raw = null; }
+      // A file that cannot be read cannot be archived, and the save below would replace it: refuse.
+      try { raw = fs.readFileSync(statePath, 'utf8'); } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
       if (raw !== null) {
         try {
           const parsed = JSON.parse(raw);
