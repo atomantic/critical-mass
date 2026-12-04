@@ -114,15 +114,14 @@ const makeBody = (id, avgPrice, qty, tpOrderId = null) => ({
 
 /**
  * Build a running engine with mock deps and the given bodies.
- * @param {{ bodies?: Array, adapter?: Object, executor?: Object, recovery?: Object }} [opts]
+ * @param {{ bodies?: Array, adapter?: Object, executor?: Object }} [opts]
  */
-const makeEngine = ({ bodies = [], adapter, executor, recovery } = {}) => {
+const makeEngine = ({ bodies = [], adapter, executor } = {}) => {
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);
   eng._test.setProductDetails(PRODUCT_DETAILS);
   eng._test.setAdapter(makeAdapter(adapter || {}));
   eng._test.setOrderExecutor(makeExecutor(executor || {}));
-  if (recovery) eng._test.setRecoveryModule(recovery);
   const pos = eng._getPositionState();
   pos.celestialBodies = bodies;
   pos.totalAsset = bodies.reduce((s, b) => s + b.assetQty, 0);
@@ -709,40 +708,47 @@ describe('merge-snapshot sell fill — failed live TP cancellation', () => {
 
 describe('#196 reconcileTick — holds the lock until every dispatched chain settles', () => {
   it('keeps reconcileInProgress true until the slowest pending chain resolves', async () => {
-    const recoveryDeferred = deferred();
+    const pollDeferred = deferred();
     const eng = makeEngine({
-      bodies: [], // no body TP polling; pending = checkPendingOrderFills + recovery.reconcile
-      executor: { checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }) },
-      recovery: { reconcile: () => recoveryDeferred.promise.then(() => ({ updated: false })) },
+      bodies: [], // no body TP polling; the entry-fill poll is the only pending chain
+      executor: {
+        capabilities: { liveReconciliation: true },
+        checkPendingOrderFills: () => pollDeferred.promise.then(() => ({ polled: 0, filled: 0, cancelled: 0 })),
+        getPendingOrdersList: () => [],
+      },
     });
     eng._getPositionState().activeTpOrderId = null; // skip the legacy-TP getOrder chain
 
     eng._test.reconcileTick();
     assert.equal(eng._test.getFlags().reconcileInProgress, true, 'lock taken synchronously');
 
-    // Flush microtasks: checkPendingOrderFills has resolved, but recovery is still
-    // pending, so the allSettled finally must NOT have released the lock yet.
+    // Flush microtasks: the entry-fill poll is still pending, so the
+    // allSettled finally must NOT have released the lock yet.
     await tick();
     await tick();
     assert.equal(eng._test.getFlags().reconcileInProgress, true, 'lock held while a chain is still pending');
 
     // Resolve the slow chain; the lock releases on the next allSettled microtask.
-    recoveryDeferred.resolve();
+    pollDeferred.resolve();
     await tick();
     await tick();
     assert.equal(eng._test.getFlags().reconcileInProgress, false, 'lock released after all chains settle');
   });
 
   it('skips the tick (no double-entry) when a merge is in progress', async () => {
-    let recoveryCalls = 0;
+    let pollCalls = 0;
     const eng = makeEngine({
       bodies: [],
-      recovery: { reconcile: async () => { recoveryCalls++; return { updated: false }; } },
+      executor: {
+        capabilities: { liveReconciliation: true },
+        checkPendingOrderFills: async () => { pollCalls++; return { polled: 0, filled: 0, cancelled: 0 }; },
+        getPendingOrdersList: () => [],
+      },
     });
     eng._test.setMergeInProgress(true);
     eng._test.reconcileTick();
     await tick();
-    assert.equal(recoveryCalls, 0, 'reconcile must defer while a merge holds the lock');
+    assert.equal(pollCalls, 0, 'reconcile must defer while a merge holds the lock');
     assert.equal(eng._test.getFlags().reconcileInProgress, false, 'no lock taken on a skipped tick');
   });
 });
@@ -1462,7 +1468,6 @@ describe('TP safety net — long deferral warning (review round 1, M5)', () => {
 // lock held (a pass waits on one getOrder per body TP) and never ran. The
 // safety net now also runs right after each reconcile pass settles.
 describe('TP safety net runs after each reconcile pass (#2486)', () => {
-  const recovery = { reconcile: async () => ({ updated: false }) };
   /** Flush real macrotasks until `done()` holds (bounded). */
   const settle = async (done = () => false) => {
     for (let i = 0; i < 50 && !done(); i++) await tick();
@@ -1487,7 +1492,6 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
           return { success: true, orderId: `tp-2486-${bodyId}` };
         },
       },
-      recovery,
     });
     // Size the held TP as reconcile expects, so the pass only checks it.
     const held = eng._getPositionState().celestialBodies[0];
@@ -1528,7 +1532,6 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
           return { success: true, orderId: `tp-ov-${bodyId}` };
         },
       },
-      recovery,
     });
 
     // The metrics-path pass is mid-placement for the first body...
@@ -1565,7 +1568,6 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
             return { success: true, orderId: `tp-mh-${bodyId}` };
           },
         },
-        recovery,
       });
       eng._test.setMergeInProgress(true);
       eng._test.scheduleReconciliation();

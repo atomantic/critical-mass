@@ -14,8 +14,8 @@
  * (refreshRealizedFromCyclePairs) — nothing here accumulates it.
  *
  * `positionState` is passed directly: the engine keeps one object identity
- * (replacePositionState, #1594). `getAdapter`, `getOrderExecutor`,
- * `getRecoveryModule` and `getPriceIncrement` are accessors because the engine
+ * (replacePositionState, #1594). `getAdapter`, `getOrderExecutor` and
+ * `getPriceIncrement` are accessors because the engine
  * reassigns those bindings (tests swap the exchange deps; start() sets the
  * price increment from product details).
  */
@@ -56,7 +56,6 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
  * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
- * @property {() => ReturnType<typeof import('./recovery').createRecoveryModule>} getRecoveryModule
  * @property {() => import('./types').ProductDetails} getProductDetails
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
@@ -91,7 +90,7 @@ const createStartupRecovery = ({
   },
   replacePositionState, createInitialPositionState,
   closedTrades, completedMergeTpOrders,
-  getRecoveryModule, getProductDetails,
+  getProductDetails,
   restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
@@ -378,10 +377,12 @@ const createStartupRecovery = ({
    */
   const bookStartupOpenEntryPartial = async (order, placedAt, label) => {
     const fillArgs = { status: order.status || 'OPEN', isPartialFill: true, placedAt };
-    // Rows no body ever booked were ingested by the pre-#671 startup path.
-    // The normal pass below would dedup them away and build the body from
-    // only the newer tranches, so commit them into a body first, on their
-    // own. Rows a body already booked are settled and never rebooked.
+    // Rows no body ever booked were ingested without booking — by the
+    // stopped-fund order tracker while the engine was down, or by an older
+    // release's startup ingest. The normal pass below would dedup them away
+    // and build the body from only the newer tranches, so commit them into a
+    // body first, on their own. Rows a body already booked are settled and
+    // never rebooked.
     const legacyRows = isBuyAlreadyCommitted(positionState.celestialBodies, order.orderId)
       ? []
       : fillLedger.getFillsForOrder(order.orderId)
@@ -990,8 +991,8 @@ const createStartupRecovery = ({
       } else {
         const status = await lookupOrNull('getOrder', staleOrderId, getAdapter().getOrder(staleOrderId));
         if (isTerminalStatus(status)) {
-          // Recovery already ingested the recent exchange fills. Keep this
-          // identity for another pass if they don't cover the terminal size yet.
+          // Keep this identity for another pass while the ledger does not
+          // yet cover the terminal size.
           if (status.filledSize > fillLedger.getRecordedSizeForOrder(staleOrderId)) {
             logger.warn(`⚠️ [${exchange}] Stale order ${staleOrderId} still has unrecorded execution`);
             continue;
@@ -1496,8 +1497,10 @@ const createStartupRecovery = ({
       restorePersistedCycleId(fillLedger, positionState, logger, exchange);
     }
 
-    // Then recover/validate from exchange (source of truth)
-    const { position } = await getRecoveryModule().recoverState(fillLedger, getOrderExecutor());
+    // Rebuild the current cycle's position from the fill ledger. Exchange
+    // fills of the fund's own orders are booked below through the fill
+    // pipeline; nothing here ingests other orders' fills (issue #2572).
+    const position = fillLedger.rebuildPositionFromFills();
 
     reconcileStartupPosition(position, hasSavedState);
 

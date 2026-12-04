@@ -24,7 +24,7 @@ after(() => {
   isolatedData.cleanup();
 });
 
-const makeEngine = ({ adapter = {}, executor = {}, recovery } = {}) => {
+const makeEngine = ({ adapter = {}, executor = {} } = {}) => {
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);
   eng._test.setAdapter(adapter);
@@ -35,7 +35,6 @@ const makeEngine = ({ adapter = {}, executor = {}, recovery } = {}) => {
     markSettled: () => {},
     ...executor,
   });
-  eng._test.setRecoveryModule(recovery || { reconcile: async () => ({ updated: false }) });
   engines.push(eng);
   return eng;
 };

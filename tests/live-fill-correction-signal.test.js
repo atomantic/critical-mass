@@ -61,10 +61,6 @@ for (const side of ['buy', 'sell']) {
       cancelAllLadderOrders: async () => {},
       clearTimers() {},
     });
-    engine._test.setRecoveryModule({ recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(), discrepancies: [],
-    }) });
 
     try {
       assert.equal((await engine.start()).success, true);

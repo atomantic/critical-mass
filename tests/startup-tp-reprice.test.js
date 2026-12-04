@@ -123,13 +123,6 @@ const makeEngine = (pair, adapterOverrides, executorOverrides = {}) => {
     handleOrderCancel: () => {},
     ...executorOverrides,
   });
-  eng._test.setRecoveryModule({
-    recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(),
-      discrepancies: [],
-    }),
-  });
   engines.push(eng);
   return { eng, cancels, placed, restores };
 };

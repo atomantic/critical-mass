@@ -78,15 +78,6 @@ const makeEngine = (pair, adapter, executor = {}, config = {}, storedRegime = {}
     handleOrderCancel: () => {},
     ...executor,
   });
-  // No prior saved state — recovery starts from a clean slate; the target
-  // saved entry is injected onto positionState directly below.
-  eng._test.setRecoveryModule({
-    recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(),
-      discrepancies: [],
-    }),
-  });
   engines.push(eng);
   return eng;
 };
@@ -339,24 +330,28 @@ describe('startup recovered position reconciliation', () => {
       saveRegimeState(saved, null, 'coinbase', null, null, pair);
       const statePath = path.join(isolatedData.fundDir('coinbase', pair), 'regime-state.json');
       const durableBefore = fs.readFileSync(statePath, 'utf8');
-      eng._test.setRecoveryModule({
-        recoverState: async () => {
-          assert.equal(ledger.getCurrentCycleId(), saved.activeCycleId, 'durable boundary restored before recovery');
-          return { position: { totalAsset: 0.01, totalCostBasis: 20, avgCostBasis: 2000,
-            cycleBuys: 7, lastEntryPrice: 0, lastEntryTime: 5678, anchorPrice: 0 } };
-        },
-      });
+      // The startup position is the ledger's current-cycle rebuild. Pin the
+      // merge rules against fixed rebuilt values on the first (startup) call.
+      const rebuild = ledger.rebuildPositionFromFills;
+      let rebuilds = 0;
+      ledger.rebuildPositionFromFills = (...args) => {
+        const rebuilt = rebuild(...args);
+        if (rebuilds++ > 0) return rebuilt;
+        assert.equal(ledger.getCurrentCycleId(), saved.activeCycleId, 'durable boundary restored before the rebuild');
+        return { ...rebuilt, totalAsset: 0.01, totalCostBasis: 20, avgCostBasis: 2000,
+          cycleBuys: 7, lastEntryPrice: 0, lastEntryTime: 5678, anchorPrice: 0 };
+      };
       await assert.rejects(eng.start(), err => err === priceFailure);
       const position = eng._getPositionState();
       assert.equal(position.totalAsset, scenario.active ? 0.01 : 0);
       assert.equal(position.totalCostBasis, scenario.active ? 20 : 0);
       assert.equal(position.avgCostBasis, scenario.active ? 2000 : 0);
-      assert.equal(position.cycleBuys, scenario.active ? 1 : 0, 'ledger count overrides both saved and recovered counters');
+      assert.equal(position.cycleBuys, scenario.active ? 1 : 0, 'ledger count overrides both saved and rebuilt counters');
       assert.equal(position.cyclesCompleted, 3);
       assert.equal(position.activeTpOrderId, 'saved-tp');
       assert.equal(position.lastTpPrice, 2050);
-      assert.equal(position.lastEntryPrice, 1900, 'zero recovered price preserves saved price');
-      assert.equal(position.lastEntryTime, 5678, 'nonzero recovered time supersedes saved time');
+      assert.equal(position.lastEntryPrice, 1900, 'zero rebuilt price preserves saved price');
+      assert.equal(position.lastEntryTime, 5678, 'nonzero rebuilt time supersedes saved time');
       assert.equal(position.anchorPrice, 1800);
       assert.equal(position.originalCapital, 1000);
       await eng.stop();

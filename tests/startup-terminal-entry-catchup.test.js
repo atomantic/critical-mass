@@ -118,15 +118,6 @@ const makeEngine = (pair, adapterOverrides) => {
     cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
-  // No prior saved state — recovery starts from a clean slate; the target
-  // saved entry is injected onto positionState directly below.
-  eng._test.setRecoveryModule({
-    recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(),
-      discrepancies: [],
-    }),
-  });
   engines.push(eng);
   fillReads.set(eng, () => reads);
   return eng;

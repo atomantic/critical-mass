@@ -38,7 +38,6 @@ const { createRiskManager, computeFundEquity } = require('./risk-manager');
 const { createOrderExecutor } = require('./order-executor');
 const { createDryRunExecutor } = require('./dry-run-executor');
 const { validateExecutor } = require('./executor-contract');
-const { createRecoveryModule } = require('./recovery');
 const { createTpOptimizer } = require('./tp-optimizer');
 const { createSizeOptimizer } = require('./size-optimizer');
 const { validateSizingFields } = require('./regime-sizing-contract');
@@ -463,10 +462,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       }, pair);
 
   validateExecutor(orderExecutor, isDryRun ? 'dry-run' : 'live');
-
-  // `let` so the #196 reconcile lock-release test can inject a mock with a
-  // controllable deferred promise; no production reassignment.
-  let recoveryModule = createRecoveryModule(exchange, adapter, productId);
 
   // Create TP optimizer for dynamic TP adjustment
   const tpOptimizer = createTpOptimizer(exchange, config, {
@@ -1168,7 +1163,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    * WS feeds / SIGUSR1 handlers / TPs. The isStarting flag closes that window
    * without disturbing the recovery path that relies on isRunning being false
    * until ready. The try/finally is essential: startImpl awaits unguarded work
-   * (recoverState, getCurrentPrice, connectWebSocket) that can reject on a
+   * (startup recovery, getCurrentPrice, connectWebSocket) that can reject on a
    * transient exchange error — clearing isStarting in finally keeps a failed
    * start RETRYABLE instead of permanently bricking the engine instance (#113).
    * @returns {Promise<{success: boolean, error?: string}>}
@@ -2607,13 +2602,12 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // declared and before startup recovery, which takes catchUpTerminalEntry.
   const {
     catchUpTerminalEntry, reconcileEntryFills, sweepOrphanedSavedOrders,
-    reconcileLegacyTp, reconcileBodyTps, reconcileRecoveredPosition, reconcileTick,
+    reconcileLegacyTp, reconcileBodyTps, reconcileTick,
   } = createReconcileLoop({
     core,
     healthMonitor,
     recentlyProcessedFills, incompleteFillRetries,
     getIsRunning: () => isRunning,
-    getRecoveryModule: () => recoveryModule,
     restoredEntryStaleMs, stampKnownFilledSize,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
     reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
@@ -2627,7 +2621,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     core,
     replacePositionState, createInitialPositionState,
     closedTrades, completedMergeTpOrders,
-    getRecoveryModule: () => recoveryModule,
     getProductDetails: () => productDetails,
     restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
@@ -2992,7 +2985,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       handleTicker: (data) => handleTicker(data),
       evaluateEntryTrigger: () => evaluateEntryTrigger(),
       evaluateLadderEntry: () => evaluateLadderEntry(),
-      setRecoveryModule: (v) => { recoveryModule = v; },
       startMetricsUpdater: () => startMetricsUpdater(),
       scheduleReconciliation: () => scheduleReconciliation(),
       setMergeInProgress: engineLocks._test.setMergeInProgress,
@@ -3027,7 +3019,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       sweepOrphanedSavedOrders,
       reconcileLegacyTp,
       reconcileBodyTps,
-      reconcileRecoveredPosition,
       reconcilePendingPlacements,
       checkOfflineOrderFills: () => startupRecovery.checkOfflineOrderFills(),
       // Background persistence guards (issue #532)

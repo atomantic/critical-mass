@@ -55,8 +55,8 @@ const createEntryTrancheRecovery = ({
       }
     }
     // A still-tracked entry or ladder rung no live body owns can hold rows
-    // ingested at boot without booking (the pre-#671 startup path, the
-    // recovery module; issue #756). They are unsold — this boot books them
+    // ingested without booking (the stopped-fund order tracker, or an older
+    // release's startup ingest; issue #756). They are unsold — this boot books them
     // into a body (bookStartupOpenEntryPartial, or the orphan-buy recovery)
     // — so they are open, not part of what an earlier tranche's sale closed.
     const trackedOrderIds = [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]

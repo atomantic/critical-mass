@@ -25,7 +25,6 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
 const { createRegimeEngine } = require('../src/regime-engine');
-const { createRecoveryModule } = require('../src/recovery');
 const { createFillLedger } = require('../src/fill-ledger');
 
 const engines = [];
@@ -155,56 +154,6 @@ describe('fill ledger writes per order are independent of row/tranche count', ()
     assert.equal(reloaded.getFillsForOrder(TP_ORDER_ID).length, 12, 'every execution row reached disk');
     const linked = reloaded.getAllFills().filter(f => f.side === 'buy' && f.sellOrderId === TP_ORDER_ID);
     assert.equal(linked.length, 5, 'every source buy link reached disk');
-  });
-
-  it('startup recovery ingests its recent fills with one ledger write', async () => {
-    const pair = '__testbatchrecovery__';
-    const rowsFor = (orderId, n) => Array.from({ length: n }, (_, i) => ({
-      tradeId: `${orderId}-t${i}`, orderId, side: 'buy', price: '50000', size: '0.001',
-      totalCommission: '0', rebate: '0', tradeTime: new Date(T0 + i * 1000).toISOString(),
-    }));
-    const adapter = {
-      getOpenOrders: async () => [{ orderId: 'rec-a', filledSize: 0.006 }, { orderId: 'rec-b', filledSize: 0.006 }],
-      getOrderFills: async (orderId) => rowsFor(orderId, 6),
-      getAccountBalance: async () => ({ available: 0, hold: 0 }),
-    };
-    const ledger = createFillLedger('coinbase', pair, pair);
-    ledger.setCurrentCycleId('cycle-1', T0);
-    const before = ledger._test.getWriteCount();
-
-    const result = await createRecoveryModule('coinbase', adapter, pair).recoverState(ledger, {});
-
-    assert.ok(result.position);
-    assert.equal(ledger.getAllFills().length, 12, 'every recovered row reached the ledger');
-    assert.equal(ledger._test.getWriteCount() - before, 1);
-  });
-
-  it('startup recovery surfaces the ingest error, not a failed flush, and propagates a lone flush failure', async () => {
-    const adapter = {
-      getOpenOrders: async () => [{ orderId: 'rec-x', filledSize: 0.001 }],
-      getOrderFills: async () => [{ tradeId: 'rec-x-t', orderId: 'rec-x', side: 'buy', price: '50000', size: '0.001' }],
-      getAccountBalance: async () => ({ available: 0, hold: 0 }),
-    };
-    const makeLedger = (over) => ({
-      ingestFill: () => ({ ingested: true }),
-      persist: () => {},
-      getCurrentCycleFills: () => [],
-      rebuildPositionFromFills: () => ({ totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0 }),
-      ...over,
-    });
-    const recovery = createRecoveryModule('coinbase', adapter, '__testbatchflush__');
-
-    await assert.rejects(
-      recovery.recoverState(makeLedger({
-        ingestFill: () => { throw new Error('ingest root cause'); },
-        persist: () => { throw new Error('disk full'); },
-      }), {}),
-      /ingest root cause/,
-    );
-    await assert.rejects(
-      recovery.recoverState(makeLedger({ persist: () => { throw new Error('disk full'); } }), {}),
-      /disk full/,
-    );
   });
 
   it('live fill ingest surfaces the ingest error when the flush also fails', async () => {

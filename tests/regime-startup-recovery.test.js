@@ -28,6 +28,7 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
   const log = (name, value) => (...args) => { calls.push(name); return typeof value === 'function' ? value(...args) : value; };
   const positionState = createInitialRegimePositionState();
   const fillLedger = createFillLedger('coinbase', TEST_PAIR, TEST_PAIR);
+  fillLedger.rebuildPositionFromFills = log('rebuildPositionFromFills', fillLedger.rebuildPositionFromFills);
   const replacePositionState = (next) => {
     for (const key of Object.keys(positionState)) delete positionState[key];
     Object.assign(positionState, next);
@@ -62,9 +63,6 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     pendingMergeTpOrders: new Map(), completedMergeTpOrders: new Map(),
     getAdapter: () => adapter,
     getOrderExecutor: () => executor,
-    getRecoveryModule: () => ({
-      recoverState: log('recoverState', async () => ({ position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0 } })),
-    }),
     getPriceIncrement: () => 0.01,
     getProductDetails: () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
@@ -114,7 +112,7 @@ describe('createStartupRecovery (issue #1601)', () => {
     assert.equal(await api.restoreAll(), null);
     assert.deepEqual(calls, [
       'loadLiveState',
-      'recoverState',
+      'rebuildPositionFromFills',
       'recoverUnbookedOwnedEntryTranches',
       'sealLegacyClosure',
       'getOpenOrders', // offline-fill snapshot
