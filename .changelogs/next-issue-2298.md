@@ -1,1 +1,0 @@
-- Admin notifications now identify the affected fund when it enters SAFE mode, pauses after an API key denial, or returns to ACTIVE, from any page.

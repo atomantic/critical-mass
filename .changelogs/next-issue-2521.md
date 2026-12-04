@@ -1,1 +1,0 @@
-- Faster fill ingestion, sell booking and startup on large fill ledgers: fill lookups no longer rescan the whole ledger, and the closed-trades file is written at most once (and not at all when unchanged) at startup.

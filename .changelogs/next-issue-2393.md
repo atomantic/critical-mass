@@ -1,1 +1,0 @@
-- Very old on-disk layouts now stop with upgrade instructions instead of migrating during startup. Use v3.1.0 as a bridge before upgrading an affected install. Restoring older backup archives still works.

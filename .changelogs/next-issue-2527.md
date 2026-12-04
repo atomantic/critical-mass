@@ -1,2 +1,0 @@
-- Fixed the regime price chart clipping its bottom X-axis labels, and clipped the ATR trigger bands to the plot area so they no longer spill past the chart edges.
-- The regime price chart and its ATR trigger lines now update on the 5-second chart refresh instead of every live price tick, reducing re-renders on the Regime dashboard.

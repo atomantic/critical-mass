@@ -1,1 +1,0 @@
-- UpDown held-contract advice no longer flags a stale pre-entry wick from a 15m/1h candle, paper and app exits never book negative proceeds at the floor, and the perp book keeps accurate lifetime win/loss stats beyond 200 trades.

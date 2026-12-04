@@ -1,1 +1,0 @@
-- Add News Sentinel settings for RSS poll cadence, alert retention, AI classification limits, and keywords by severity.

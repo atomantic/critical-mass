@@ -1,1 +1,0 @@
-- UpDown writes new scorecard history to the configured journal directory, so custom locations retain predictions and outcomes across restarts.

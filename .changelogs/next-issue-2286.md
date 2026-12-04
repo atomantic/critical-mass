@@ -1,1 +1,0 @@
-- Keep operator credential contents out of gateway startup logs when the auth file is malformed, while preserving the recovery instructions.

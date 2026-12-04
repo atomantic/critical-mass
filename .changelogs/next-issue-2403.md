@@ -1,1 +1,0 @@
-- Share entry pricing and take-profit update thresholds between live and dry-run trading. Dry-run now rejects zero or crossed order books just as live trading does.

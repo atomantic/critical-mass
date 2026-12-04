@@ -1,5 +1,0 @@
-- UpDown scorecard no longer drops a contract prediction when an exchange tick arrives stamped slightly before it; the prediction settles on a later tick or at expiry.
-- After a restart, UpDown scorecard streaks and "last prediction" reflect the newest settlement instead of an outcome backfilled from the downtime.
-- The UpDown time-of-day accuracy table now covers a rolling 7 days while running, so it no longer drifts on weeks-old outcomes or jumps on restart.
-- UpDown scorecard samples now record exactly the signal the dashboard shows (type, score and timeframes from the same cycle), and stop sampling while the signal cycle is paused.
-- Switching the UpDown price source now refreshes daily pivot levels immediately, and a restart or switch no longer publishes a flush-setup BUY from a flush that happened hours earlier.

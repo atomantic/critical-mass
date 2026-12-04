@@ -1,4 +1,0 @@
-- Regime take-profit editor keeps full price precision on sub-dollar pairs such as CRO/USD and allows sub-cent limit prices.
-- Regime ATR (1m) on the charts page shows sub-dollar values accurately instead of `$0.00`.
-- Regime position card shows signed Realized and Unrealized USD and displays negative reserve draws from stale take-profit oversells.
-- Regime cost basis falls back to the fund's pair for the base currency and its "Total Value" help text matches the figures shown.

@@ -1,3 +1,0 @@
-- UpDown time-of-day weighting now uses each UTC hour's prediction accuracy across the last several days (reloaded from the scorecard journals on restart) instead of only the last few hours.
-- An UpDown contract settlement no longer pushes recent window outcomes out of the scorecard, so window accuracy and the adaptive indicator weights keep their full history when a contract expires or is knocked out.
-- Pending UpDown contract predictions now use less memory while waiting for expiry.

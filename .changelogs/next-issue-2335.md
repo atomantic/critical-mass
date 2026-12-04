@@ -1,1 +1,0 @@
-- Batch scorecard restart recovery records into one journal append after history hydration releases its maintenance lock.

@@ -1,1 +1,0 @@
-- Standardize admin data refreshes so slow responses cannot replace newer snapshots, and keep UpDown price ticks from re-rendering trade history or contract setup.

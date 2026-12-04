@@ -1,3 +1,0 @@
-- Reject below-minimum Coinbase sell and limit orders before dispatch and preserve the original client order ID when Crypto.com rejects a limit order locally.
-- Keep Gemini orders unresolved when the exchange reports an invalid execution quantity, and use consistent timestamps and maker/taker classification when tracking and reconciling fills.
-- Count equivalent Coinbase fill duplicates once and refuse conflicting copies before they can affect inventory.

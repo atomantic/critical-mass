@@ -1,1 +1,0 @@
-- Limit buys and limit take-profit sells on Gemini and Crypto.com no longer fail when the public ticker is briefly unavailable, and all three exchanges reuse cached instrument increments (refreshed hourly per product) instead of re-downloading them for every order.

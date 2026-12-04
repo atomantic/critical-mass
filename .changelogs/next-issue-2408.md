@@ -1,1 +1,0 @@
-- Native stack stop and restart now refuse to continue if PM2 loses track of a process it was stopping or a Critical Mass process reappears before startup. This does not change how backups are restored.

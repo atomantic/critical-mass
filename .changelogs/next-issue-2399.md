@@ -1,1 +1,0 @@
-- Private exchange reads now retry transient failures with bounded backoff and honor `Retry-After`. Coinbase rejects malformed read envelopes, and Crypto.com rejects malformed balance containers. An uncertain order placement remains a single submission for reconciliation by client order ID.

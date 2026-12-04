@@ -1,1 +1,0 @@
-- Cut gateway memory for the Scorecard Analysis page: a 30-day view no longer caches every prediction's full timeframe payload, roughly halving its retained heap (about 160 MB down to about 70 MB at full retention).

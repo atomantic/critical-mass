@@ -1,1 +1,0 @@
-- The admin UI shows negative dollar amounts with the minus sign before the dollar sign and uses a consistent placeholder for missing dollar amounts.

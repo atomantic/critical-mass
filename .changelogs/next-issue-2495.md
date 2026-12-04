@@ -1,1 +1,0 @@
-- Arbitrage: a gateway restart no longer closes open alerts as "monitor stopped" and re-sends their Telegram alert; the dashboard "Open opportunities" count now excludes dismissed alerts.

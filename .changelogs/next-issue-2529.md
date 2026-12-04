@@ -1,1 +1,0 @@
-- `GET /api/exchanges` no longer fails for every fund when one fund's `regime-state.json` is corrupt. The damaged fund is listed with `lifecycle: 'unknown'` and a `stateError` message, healthy funds load normally, and unchanged state files are served from the read-only cache.

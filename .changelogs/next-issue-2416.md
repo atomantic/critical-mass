@@ -1,3 +1,0 @@
-- Exercise the real admin UI and API client in form, accounting, order disclosure, and realtime tests, using shared network fixtures.
-- Complete the browser-rendered admin test migration for recovery, settings, cost basis, and regime dashboard forms. Use the production API client and realtime hooks in these suites.
-- Migrate the remaining admin fetch and socket tests to explicit API routes and the shared realtime transport. Run the browser smoke fixture through the same API router.

@@ -1,2 +1,0 @@
-- Sentinel Telegram alerts no longer show literal `*NEWS ALERT*` / `*News Warning*` asterisks, and the Notifications page gains a "News Sentinel" group with "Critical News Alerts" and "News Warnings" toggles (enabled by default).
-- Fatal process errors now carry their own `fatal_error` event type with a "Fatal Errors" toggle in the Critical group, so turning off news critical alerts no longer silences the last-resort fatal-fault alert.

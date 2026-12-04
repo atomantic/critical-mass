@@ -1,1 +1,0 @@
-- Report missing and outdated dependencies before running development, test, typecheck, lint, and build commands.

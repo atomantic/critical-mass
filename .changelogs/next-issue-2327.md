@@ -1,1 +1,0 @@
-- Keep tracking take-profit orders when the exchange cannot confirm they are off the order book, avoiding duplicate sells during reconciliation and startup recovery.

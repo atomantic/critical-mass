@@ -1,1 +1,0 @@
-- Restore portable global settings from the backup, including the default Coinbase source for UpDown, while preserving destination credentials.

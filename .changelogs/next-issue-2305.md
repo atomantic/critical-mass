@@ -1,1 +1,0 @@
-- Reject blank product IDs when saving fund settings and use the fund pair in new backups when an older configuration contains a blank ID.

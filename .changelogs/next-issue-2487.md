@@ -1,1 +1,0 @@
-- Keep the time-based cycle-buys auto-reset across engine restarts, so a fund that reset after hitting its buy limit is no longer paused again at boot.

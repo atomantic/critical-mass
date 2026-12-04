@@ -1,1 +1,0 @@
-- Regime settings and preset editors now use the backend field declarations for labels, controls, and validation ranges. New settings appear in their assigned card automatically.
