@@ -3,7 +3,6 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
-import CostBasisRegime from '../src/components/CostBasisRegime'
 import Overview from '../src/components/Overview'
 import RiskLimitsPanel from '../src/components/regime/RiskLimitsPanel'
 import LadderPanel from '../src/components/regime/LadderPanel'
@@ -39,10 +38,6 @@ it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels
   expect(screen.getByText(`Max Deployed (${quote})`)).toBeTruthy()
   expect(config.container.textContent).toContain(`capped by Max Deployed and available ${quote}`)
   config.unmount()
-  const cost = render(<CostBasisRegime exchange="gemini" pair={pair} productId={pair} />)
-  expect(await screen.findByText(`${quote} Profit:`)).toBeTruthy()
-  expect(cost.container.textContent).toContain(`${quote} profit from completed cycles`)
-  cost.unmount()
   const risk = render(<RiskLimitsPanel quoteCurrency={quote} risk={{}} position={{}} config={{}} asset="BTC" />)
   expect(screen.getByText(quote, { exact: true })).toBeTruthy()
   risk.unmount()

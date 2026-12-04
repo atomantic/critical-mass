@@ -51,8 +51,8 @@ export function aggregateRegimeFills(rows) {
       buyOrderIds.add(row.orderId ?? row.tradeId ?? row)
       cycle.entryCount++
       cycle.totalBought += row.size || 0
-      // Match the Cost Basis view's existing raw-fill formula. Its cycle
-      // breakdown is distinct from paired realized P&L above.
+      // Raw-fill total cost behind the Filled Orders cycle rows' average entry.
+      // This per-cycle breakdown is distinct from paired realized P&L above.
       cycle.totalCost += quoteOf(row) + (row.netFee || 0)
       const key = buyPairKey(row)
       if (!buysByKey.has(key)) buysByKey.set(key, [])

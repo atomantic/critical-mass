@@ -39,3 +39,30 @@ it('does not present a capped orphan sample as the full open-buy quantity', () =
   expect(screen.getByText(/Unpaired buy details exceed the display limit/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Orphaned buy details' })).toBeNull()
 })
+
+it('shows each cycle row\'s total cost, average entry and average exit from the server cycle totals', () => {
+  render(<FilledOrdersSection
+    liveFills={[]}
+    fillAggregates={{
+      fillCount: 4, cycleCount: 2, sellOrderCount: 1, latestCycleId: 'cycle-2',
+      totalPnl: 8, totalHoldback: 0,
+      cycles: [
+        { cycleId: 'cycle-2', entryCount: 1, exitCount: 0, totalBought: 0.5, totalCost: 52, totalSold: 0, totalProceeds: 0 },
+        { cycleId: 'cycle-1', entryCount: 2, exitCount: 1, totalBought: 2, totalCost: 200, totalSold: 1.5, totalProceeds: 165 },
+      ],
+      fillCycleGroups: [
+        { cycleId: 'cycle-2', sellCount: 0, buyCount: 1, totalSize: 0, totalPnl: 0, totalHoldback: 0, minTs: 3, maxTs: 3 },
+        { cycleId: 'cycle-1', sellCount: 1, buyCount: 2, totalSize: 1.5, totalPnl: 8, totalHoldback: 0, minTs: 1, maxTs: 2 },
+      ],
+      fillCycleCount: 2,
+    }}
+    isDryRun={false} dryRunFilled={[]} pendingOrdersList={[]}
+    asset="BTC"
+  />)
+  const line = label => [...document.querySelectorAll('span')].filter(span => span.firstChild?.textContent === label)
+    .map(span => span.lastChild.textContent)
+  expect(line('Total cost ')).toEqual(['$52.00', '$200.00'])
+  expect(line('Avg entry ')).toEqual(['$104.00', '$100.00'])
+  // The open cycle has no sells, so only the closed cycle shows an exit.
+  expect(line('Avg exit ')).toEqual(['$110.00'])
+})

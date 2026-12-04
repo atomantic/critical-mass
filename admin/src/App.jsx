@@ -12,7 +12,7 @@ import RetryBanner from './components/ui/RetryBanner'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  CostBasisRegime, Overview, KeysConfig, NotificationsConfig,
+  Overview, KeysConfig, NotificationsConfig,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
@@ -26,7 +26,6 @@ import useFundController from './hooks/useFundController'
 
 const fundPageTitles = [
   [routePaths.fund, 'Fund Dashboard'],
-  [routePaths.costBasis, 'Cost Basis'],
   [routePaths.transactions, 'Transactions'],
   [routePaths.config, 'Configuration'],
   [routePaths.logs, 'Engine Logs'],
@@ -266,14 +265,12 @@ function AppContent() {
                     <Route path={routePaths.fund} element={
                       <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                     } />
-                    <Route path={routePaths.costBasis} element={
-                      <CostBasisRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
-                    } />
                     <Route path={routePaths.transactions} element={
                       <TransactionsRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                     } />
-                    {/* The Simple DCA Charts tab is gone; old bookmarks land on the dashboard. */}
+                    {/* The Charts and Cost Basis tabs are gone; old bookmarks land on the dashboard. */}
                     <Route path={routePaths.charts} element={<Navigate to={buildPath('')} replace />} />
+                    <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={fetchExchanges} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
 
                     {/* API Keys - in sub-nav tabs */}
