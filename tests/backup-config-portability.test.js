@@ -942,7 +942,7 @@ describe('backup config portability — newer-build archives (#567)', () => {
   it('emits both markers and keeps the field revision in step with the allowlists', async () => {
     assert.equal(
       CONFIG_SNAPSHOT_FIELD_REVISION,
-      SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length + 2,
+      SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length + 4,
     );
     const snapshot = buildConfigSnapshot({});
     assert.equal(snapshot.version, CONFIG_SNAPSHOT_VERSION);
@@ -980,6 +980,23 @@ describe('backup config portability — newer-build archives (#567)', () => {
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
     assert.doesNotMatch(overrideText(dest), /celestialEnabled/);
+  });
+
+  it('restores an older archive containing the retired TP Update Threshold setting', async () => {
+    const source = makeInstall('source', SOURCE_BASE);
+    const created = await createBackup({ paths: source.paths });
+    remanifest(source, created.filename, (config) => {
+      config.fieldRevision = CONFIG_SNAPSHOT_FIELD_REVISION - 2;
+      config.exchanges.coinbase.pairs['ETH-USDC'].regime.tpUpdateThresholdPct = 0.5;
+    });
+
+    const dest = makeInstall('dest', DEST_BASE);
+    transferArchive(source, dest, created.filename);
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.configRestored, true);
+    assert.doesNotMatch(overrideText(dest), /tpUpdateThresholdPct/);
   });
 
   it('restores a higher-revision archive, dropping and reporting the fields it does not know', async () => {

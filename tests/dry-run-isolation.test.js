@@ -106,7 +106,7 @@ describe('dry-run paper config lives in dry-run state (#2516)', () => {
 });
 
 describe('dry-run body TP: fees once, holdback from body qty (#2516)', () => {
-  const config = { entryOffsetBps: 0, orderStaleMs: 60_000, tpUpdateThresholdPct: 0.5, holdbackRatio: 0.5, maxOpenOrders: 100, feeRate: 0.001 };
+  const config = { entryOffsetBps: 0, orderStaleMs: 60_000, holdbackRatio: 0.5, maxOpenOrders: 100, feeRate: 0.001 };
 
   it('prorates the body fee-inclusive cost to the TP size and holds back body.assetQty - sellQty', async () => {
     const exec = createDryRunExecutor('coinbase', { ...config }, { lastPrice: 0, regime: 'NEUTRAL' }, {}, 'BTC-USD');

@@ -43,7 +43,6 @@ after(() => {
 const baseConfig = (overrides = {}) => ({
   entryOffsetBps: 0,
   orderStaleMs: 60_000,
-  tpUpdateThresholdPct: 0.5,
   holdbackRatio: 0.5,
   maxOpenOrders: 100,
   feeRate: 0.001,

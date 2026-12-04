@@ -536,11 +536,6 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Max total open orders (entries, ladder rungs, and take-profit sells)',
   },
   {
-    key: 'tpUpdateThresholdPct', default: 0.5, type: 'number', min: 0.01, max: 50,
-    card: 'orderExecution', input: 'number', editable: true, label: 'TP Update Threshold %',
-    hint: 'Min price change before updating TP order',
-  },
-  {
     key: 'reconcileIntervalMs', default: 60000, type: 'number', min: 5000, max: MAX_TIMER_DELAY_MS, integer: true,
     card: 'orderExecution', input: 'duration', editable: true, label: 'Reconcile Interval',
     hint: 'How often to sync local state with exchange',

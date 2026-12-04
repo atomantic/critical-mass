@@ -12,7 +12,6 @@ const { createDryRunExecutor } = require('../../../src/dry-run-executor');
 const baseConfig = (overrides = {}) => ({
   entryOffsetBps: 0,
   orderStaleMs: 60_000,
-  tpUpdateThresholdPct: 0.5,
   holdbackRatio: 0.5,
   maxOpenOrders: 100_000,
   feeRate: 0.001,

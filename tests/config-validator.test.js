@@ -302,7 +302,6 @@ describe('regime unknown-to-validated boundary (#495)', () => {
     ['maxOpenOrders', 1, 1000, true],
     ['harvestScale', 0, 10, false],
     ['tpMult', 0.1, 10, false],
-    ['tpUpdateThresholdPct', 0.01, 50, false],
     ['liquidityFactorCap', 1, 10, false],
     ['cycleResetHours', 0, 720, false],
     ['entryMaxRetries', 0, 20, true],
