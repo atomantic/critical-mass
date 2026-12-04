@@ -61,6 +61,9 @@ const createPollMonitor = ({
   /** @type {NodeJS.Timeout|null} */
   let initialPollTimeout = null;
   let running = false;
+  // `enabled` as of the last start/applyConfig. The route saves the new config
+  // before applyConfig runs, so the previous value has to be remembered here.
+  let configEnabled = Boolean(getConfig().enabled);
   let lifecycleGeneration = 0;
   /** @type {{generation: number, promise: Promise<void>}|null} */
   let activePoll = null;
@@ -209,12 +212,18 @@ const createPollMonitor = ({
   };
 
   const applyConfig = () => {
+    // A settings save must not resume a monitor the operator stopped. Restart
+    // only if it was running, or if this save turned the service on.
+    const wasRunning = running;
+    const wasEnabled = configEnabled;
     pausePolling();
     try {
       onConfigChange?.(getAlertContext());
       persistState();
     } finally {
-      start();
+      const enabled = Boolean(getConfig().enabled);
+      configEnabled = enabled;
+      if (wasRunning || (!wasEnabled && enabled)) start();
       if (onConfigChange) emitStatus();
     }
   };

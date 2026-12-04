@@ -29,7 +29,7 @@ it.each(['success', 'failure'])('keeps the completed Critical selection when an 
     'GET /api/sentinel/alerts?severity=critical',
     'GET /api/sentinel/status',
   ], (url, options) => {
-    if (url.includes('/status')) return Promise.resolve(ok({ config: { feeds: [] } }))
+    if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
     if (url.includes('offset=')) { laterSignal = options.signal; return held.promise }
     if (url.includes('severity=')) return Promise.resolve(ok(page([alert(3, 'Current critical')])))
     firstSignal = options.signal
@@ -84,7 +84,7 @@ it.each([['alerts', SentinelDashboard], ['trades', TradeHistory]])('aborts the e
     'GET /api/updown/trades',
     'GET /api/updown/trades?offset=1',
   ], (url, options) => {
-    if (url.includes('/status')) return Promise.resolve(ok({ config: { feeds: [] } }))
+    if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
     if (url.includes('offset=')) { signal = options.signal; return held.promise }
     return Promise.resolve(ok(page([kind === 'alerts' ? alert(1, 'Old') : trade(1, 'Old')], 3)))
   })
@@ -107,7 +107,7 @@ it('clearing alerts invalidates a later page of a refresh even when it ignores a
     'POST /api/sentinel/poll',
   ], (url, options) => {
     if (options?.method && options.method !== 'GET') return Promise.resolve(ok({ success: true }))
-    if (url.includes('/status')) return Promise.resolve(ok({ config: { feeds: [] } }))
+    if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
     if (url.includes('offset=')) { signal = options.signal; return held.promise }
     return Promise.resolve(ok(page([alert(1, 'Visible alert')], ++reads === 2 ? 2 : 1)))
   })
