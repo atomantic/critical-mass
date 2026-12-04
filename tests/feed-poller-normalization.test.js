@@ -8,7 +8,7 @@ const fetchXML = async (xml) => {
     fetchBounded: async () => ({ ok: true, text: async () => xml }),
     warn: (...args) => warnings.push(args),
   });
-  const items = await poller.fetchFeed({ name: 'fixture', url: 'https://example.com/feed' });
+  const { items } = await poller.fetchFeedOutcome({ name: 'fixture', url: 'https://example.com/feed' });
   return { items: JSON.parse(JSON.stringify(items)), warnings };
 };
 

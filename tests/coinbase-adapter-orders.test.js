@@ -120,8 +120,9 @@ it('retains a Coinbase placement rejection code when its message is missing or b
   }
 });
 
-it('sends the supplied market-buy client order id and generates one when omitted', async () => {
+it('sends the supplied limit-buy client order id and generates one when omitted', async () => {
   const adapter = createCoinbaseAdapter(keysPath);
+  adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
   const sentIds = [];
   global.fetch = async (url, options) => {
     assert.equal(new URL(url).pathname, '/api/v3/brokerage/orders');
@@ -130,8 +131,8 @@ it('sends the supplied market-buy client order id and generates one when omitted
   };
 
   const suppliedId = '4a9948a3-ed57-4aa3-be38-f15fd5dd4266';
-  const supplied = await adapter.placeMarketBuy('BTC-USDC', 100, { clientOrderId: suppliedId });
-  const generated = await adapter.placeMarketBuy('BTC-USDC', 100);
+  const supplied = await adapter.placeLimitBuy('BTC-USDC', 1, 100, { clientOrderId: suppliedId });
+  const generated = await adapter.placeLimitBuy('BTC-USDC', 1, 100);
 
   assert.equal(supplied.success, true);
   assert.equal(generated.success, true);
@@ -146,18 +147,6 @@ it('sends the supplied market-buy client order id and generates one when omitted
 // ---------------------------------------------------------------------------
 
 describe('coinbase order-placement network-error handling (issue #199)', () => {
-  it('does NOT retry a market-buy POST on a network error and surfaces status:unknown', async () => {
-    const adapter = createCoinbaseAdapter(keysPath);
-    const { calls } = installFetchMock(() => { throw networkError(); });
-
-    await assert.rejects(
-      () => adapter.placeMarketBuy('BTC-USDC', 100),
-      (err) => err.status === 'unknown' && err.unknownOutcome === true && /reconcile/i.test(err.message)
-    );
-    // Exactly one attempt — no blind retry that could double-place.
-    assert.equal(calls.length, 1, 'order POST must be attempted exactly once');
-  });
-
   it('does NOT retry a limit-buy POST on a network error (status:unknown)', async () => {
     const adapter = createCoinbaseAdapter(keysPath);
     // Stub product details so placeLimitBuy reaches the order POST.
@@ -226,10 +215,11 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('aborts a stalled 2xx placement body read at the per-attempt deadline and surfaces unknownOutcome', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
     const { calls } = installStallingBodyFetchMock();
 
     const pending = assert.rejects(
-      () => adapter.placeMarketBuy('BTC-USDC', 100),
+      () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
       (err) => {
         assert.equal(err.status, 'unknown');
         assert.equal(err.unknownOutcome, true);
@@ -238,6 +228,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
       }
     );
 
+    await flushMicrotasks();
     mock.timers.tick(30000);
     await pending;
 
@@ -280,13 +271,15 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('aborts a stalled error-body read on a non-2xx rejection at the same deadline and keeps it a definitive (non-ambiguous) rejection', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
     installStallingBodyFetchMock({ ok: false, status: 400, statusText: 'Bad Request' });
 
     const pending = assert.rejects(
-      () => adapter.placeMarketBuy('BTC-USDC', 100),
+      () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
       (err) => err.status === 400 && err.unknownOutcome === undefined
     );
 
+    await flushMicrotasks();
     mock.timers.tick(30000);
     await pending;
   });

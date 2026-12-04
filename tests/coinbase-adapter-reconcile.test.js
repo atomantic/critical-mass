@@ -56,6 +56,7 @@ afterEach(() => {
 describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
   it('attaches the submitted client_order_id to the unknown-outcome error', async () => {
     const adapter = createCoinbaseAdapter(keysPath, { sleep: async () => {} });
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
     let sentClientOrderId;
     global.fetch = async (url, opts) => {
       sentClientOrderId = JSON.parse(opts.body).client_order_id;
@@ -63,7 +64,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
     };
 
     await assert.rejects(
-      () => adapter.placeMarketBuy('BTC-USDC', 100),
+      () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
       (err) => err.status === 'unknown'
         && err.unknownOutcome === true
         && typeof err.clientOrderId === 'string'
@@ -218,6 +219,7 @@ describe('Coinbase client order lookup evidence (issue #2317)', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     t.mock.method(fundPaths, 'getExchangeDataDir', () => path.join(root, exchange));
     const adapter = createCoinbaseAdapter(keysPath, { sleep: async () => {} });
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
     let clientOrderId;
     const { calls } = installFetchMock((url, options) => {
       if (options.method === 'POST') {
@@ -228,7 +230,7 @@ describe('Coinbase client order lookup evidence (issue #2317)', () => {
       assert.equal(url.pathname, '/api/v3/brokerage/orders/historical/batch');
       return { has_next: false, orders: [{ ...order, client_order_id: clientOrderId }] };
     });
-    const place = () => placeWithUnknownReconcile(adapter, pair, () => adapter.placeMarketBuy(pair, 100), {
+    const place = () => placeWithUnknownReconcile(adapter, pair, () => adapter.placeLimitBuy(pair, 1, 100), {
       retryDelaysMs: [],
       intent: { exchange, pair, action: 'entry_bid', side: 'buy', price: 100, size: 1 },
     });

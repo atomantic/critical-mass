@@ -2,7 +2,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { evaluateDirection, buildOutcomeRecord, computeTrainingMetrics, computeAdaptiveWeights, tallyHistory, findUnsettledPredictions, scorecardDirection } = require('../../../src/updown/scorecard');
+const {
+  evaluateDirection, buildOutcomeRecord, emptyTrainingCounts, tallyTrainingOutcome, trainingMetricsFromCounts,
+  computeAdaptiveWeights, tallyHistory, collectRecoveryJournal, classifyUnsettledWindows, scorecardDirection,
+} = require('../../../src/updown/scorecard');
 const { INDICATOR_WEIGHTS } = require('../../../src/updown/indicator-config');
 
 describe('scorecardDirection treats a gated long as a skip, not an UP call', () => {
@@ -101,7 +104,10 @@ describe('buildOutcomeRecord records both options and perp correctness', () => {
     assert.deepEqual(Object.keys(outcome.tfResults), ['1m']);
     assert.deepEqual(Object.keys(outcome.indicatorTfResults.rsi), ['1m']);
     const legacy = { window: '5m', indicatorTfResults: { rsi: { '1h': { correct: false } } } };
-    assert.deepEqual(computeTrainingMetrics([outcome, legacy]).rsi, { accuracy: 100, predictions: 1 });
+    const counts = emptyTrainingCounts();
+    tallyTrainingOutcome(counts, outcome);
+    tallyTrainingOutcome(counts, legacy);
+    assert.deepEqual(trainingMetricsFromCounts(counts).rsi, { accuracy: 100, predictions: 1 });
   });
 
   it('keeps a selective indicator at its relative base weight without enough directional samples', () => {
@@ -125,7 +131,7 @@ describe('tallyHistory counts only UP predictions as trades', () => {
   });
 });
 
-describe('findUnsettledPredictions ignores DOWN the way it ignores NEUTRAL', () => {
+describe('classifyUnsettledWindows ignores DOWN the way it ignores NEUTRAL', () => {
   it('still uses a later DOWN sample as a price point for UP backfill', () => {
     const t0 = '2026-01-01T00:00:00.000Z';
     const later = '2026-01-01T00:01:05.000Z';
@@ -138,7 +144,7 @@ describe('findUnsettledPredictions ignores DOWN the way it ignores NEUTRAL', () 
       },
     ];
     const now = Date.parse(t0) + 10 * 60_000;
-    const { elapsed } = findUnsettledPredictions(records, now);
+    const { elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     const oneMin = elapsed.find(e => e.prediction.id === 'p-up' && e.windowMs === 60_000);
     assert.equal(oneMin?.exitPrice, 101.5, 'DOWN samples still feed the price timeline');
   });
@@ -153,7 +159,7 @@ describe('findUnsettledPredictions ignores DOWN the way it ignores NEUTRAL', () 
       compositeDirection: 'down',
     }];
     const now = Date.parse(t0) + 10 * 60_000;
-    const { pending, elapsed } = findUnsettledPredictions(records, now);
+    const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     assert.equal(pending.length, 0);
     assert.equal(elapsed.length, 0);
   });

@@ -104,7 +104,7 @@ for (const c of cases) {
       };
       const handedOff = [];
       const result = await placeWithUnknownReconcile(adapter, product,
-        () => adapter.placeMarketBuy(product, 10), scopeFor(c, (accepted) => {
+        () => adapter.placeLimitBuy(product, 0.01, 100), scopeFor(c, (accepted) => {
           assert.equal(placementIntents.loadPlacementIntents(c.name, product).length, 1);
           handedOff.push(accepted.orderId);
         }));
@@ -147,7 +147,6 @@ for (const c of cases) {
 
 
 const placementMethods = [
-  ['market buy', (adapter) => adapter.placeMarketBuy(product, 10)],
   ['limit buy', (adapter) => adapter.placeLimitBuy(product, 0.01, 100, { clientOrderId: 'submitted-buy-id' })],
   ['limit sell', (adapter) => adapter.placeLimitSell(product, 0.01, 100, { clientOrderId: 'submitted-sell-id' })],
 ];

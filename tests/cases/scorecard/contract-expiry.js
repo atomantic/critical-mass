@@ -5,7 +5,8 @@ const {
   buildContractOutcomeRecord,
   buildOutcomeRecord,
   createScorecard,
-  findUnsettledContractPredictions,
+  collectRecoveryJournal,
+  planContractRecovery,
 } = require('../../../src/updown/scorecard')
 
 const makePrediction = (expiry) => ({
@@ -49,7 +50,8 @@ describe('contract scorecard settles at configured expiry', () => {
     assert.equal(buildContractOutcomeRecord(prediction, 120, {
       ts: new Date(predictionTs + 1).toISOString(),
     }), null)
-    const planned = findUnsettledContractPredictions([prediction], predictionTs + 10_000)
+    const now = predictionTs + 10_000
+    const planned = planContractRecovery(collectRecoveryJournal([prediction], now), now)
     assert.deepEqual(planned, { pending: [], elapsed: [], knockouts: new Map() })
   })
 
@@ -69,7 +71,8 @@ describe('contract scorecard settles at configured expiry', () => {
     const prediction = makePrediction(expiry)
     const before = { type: 'prediction', id: 'before', ts: new Date(expiry - 1_000).toISOString(), price: 95, compositeDirection: 'neutral' }
     const after = { type: 'prediction', id: 'after', ts: new Date(expiry + 2_000).toISOString(), price: 120, compositeDirection: 'neutral' }
-    const planned = findUnsettledContractPredictions([prediction, before, after], expiry + 10_000)
+    const now = expiry + 10_000
+    const planned = planContractRecovery(collectRecoveryJournal([prediction, before, after], now), now)
     assert.equal(planned.elapsed.length, 1)
     assert.equal(planned.elapsed[0].exitPrice, 120)
     assert.equal(planned.elapsed[0].settlementTs, expiry + 2_000)
@@ -78,14 +81,15 @@ describe('contract scorecard settles at configured expiry', () => {
       type: 'outcome', predictionId: 'p1', window: 'contract',
       ts: new Date(expiry + 2_000).toISOString(), exitPrice: 120, contractOutcome: 'win',
     }
-    assert.equal(findUnsettledContractPredictions([prediction, after, settled], expiry + 10_000).elapsed.length, 0)
+    const recovered = planContractRecovery(collectRecoveryJournal([prediction, after, settled], now), now)
+    assert.equal(recovered.elapsed.length, 0)
   })
 
   it('recovers the first recorded knockout even when the expiry mark reaches the other bound', () => {
     const prediction = makePrediction(expiry)
     const floor = { type: 'prediction', id: 'floor', ts: new Date(expiry - 3_600_000).toISOString(), price: 90, compositeDirection: 'neutral' }
     const rebound = { type: 'prediction', id: 'rebound', ts: new Date(expiry).toISOString(), price: 120, compositeDirection: 'neutral' }
-    const { elapsed: [settlement] } = findUnsettledContractPredictions([rebound, prediction, floor], expiry)
+    const { elapsed: [settlement] } = planContractRecovery(collectRecoveryJournal([rebound, prediction, floor], expiry), expiry)
     assert.equal(settlement.knockout, 'stop')
     const outcome = buildContractOutcomeRecord(prediction, settlement.exitPrice, {
       ts: new Date(settlement.settlementTs).toISOString(),
@@ -97,10 +101,11 @@ describe('contract scorecard settles at configured expiry', () => {
 
   it('includes ticks received while a restart is loading its journal', () => {
     const prediction = makePrediction(expiry)
-    const { elapsed: [settlement] } = findUnsettledContractPredictions([prediction], expiry, [
+    const journal = collectRecoveryJournal([prediction], expiry, [
       { timestamp: expiry - 15_000, price: 90 },
       { timestamp: expiry, price: 120 },
     ])
+    const { elapsed: [settlement] } = planContractRecovery(journal, expiry)
     assert.equal(settlement.knockout, 'stop')
   })
 
@@ -110,7 +115,8 @@ describe('contract scorecard settles at configured expiry', () => {
       type: 'contract_knockout', ts: new Date(predictionTs + 60_000).toISOString(),
       price: 90, contract: later.contract,
     }
-    const plan = findUnsettledContractPredictions([marker, later], predictionTs + 150_000)
+    const now = predictionTs + 150_000
+    const plan = planContractRecovery(collectRecoveryJournal([marker, later], now), now)
     assert.deepEqual(plan.pending, [])
     assert.deepEqual(plan.elapsed, [])
     assert.equal([...plan.knockouts.values()][0].knockout, 'stop')

@@ -429,7 +429,6 @@ describe('adapter order status contract', () => {
       }
       payload = fixture.placement;
       const placements = [
-        () => adapter.placeMarketBuy(pair, 100),
         () => adapter.placeLimitBuy(pair, 1, 100),
         () => adapter.placeLimitSell(pair, 1, 100),
       ];
@@ -450,11 +449,16 @@ describe('adapter order status contract', () => {
     assert.deepEqual(budgets.cryptocom, { filledMs: SIX_HOURS, cancelMs: SIX_HOURS });
   });
 
-  it('validateAdapter accepts every real adapter and rejects one missing a required method', () => {
+  it('validateAdapter requires every order and market-data method on all three adapters', () => {
+    const methods = [
+      'loadCredentials', 'hasValidKeys', 'getAccountBalance', 'getCurrentPrice', 'getProductIncrements',
+      'getBidAsk', 'placeLimitBuy', 'placeLimitSell', 'getOrder', 'findOrderByClientOrderId',
+      'getOpenOrders', 'cancelOrder', 'getOrderFills', 'getReconciliationFills', 'getCandles',
+    ];
     for (const c of cases) {
       const adapter = c.create(writeKeys(c.name));
       assert.doesNotThrow(() => validateAdapter(adapter, c.name));
-      for (const method of ['hasValidKeys', 'getBidAsk', 'placeLimitBuy', 'findOrderByClientOrderId', 'getOrderFillSummary']) {
+      for (const method of methods) {
         assert.throws(() => validateAdapter({ ...adapter, [method]: undefined }, c.name), new RegExp(method));
       }
     }

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createIPCServer } = require('../src/ipc/ipc-server');
-const { fetchFeed } = require('../src/sentinel/feed-poller');
+const { fetchFeedOutcome } = require('../src/sentinel/feed-poller');
 
 // ---------------------------------------------------------------------------
 // #314 — the non-core modules (routes, updown, sentinel, ipc, caches, notifier)
@@ -155,9 +155,9 @@ describe('support module structured logging', () => {
     // A non-http(s) URL is rejected by the bounded fetch before any socket is
     // opened, so this exercises the failure path without touching the network.
     const feed = { name: 'Bad Scheme Feed', url: 'ftp://example.com/blocked.xml' };
-    const { result, lines } = await captureLogs(() => fetchFeed(feed));
+    const { result, lines } = await captureLogs(() => fetchFeedOutcome(feed));
 
-    assert.deepStrictEqual(result, []);
+    assert.deepStrictEqual(result.items, []);
     const { context, message } = contextFor(lines, `⚠️ Sentinel: failed to fetch ${feed.name}`);
     assert.equal(message, `⚠️ Sentinel: failed to fetch ${feed.name}: ${context.error}`);
     assert.match(context.error, /^Feed must use http or https/);

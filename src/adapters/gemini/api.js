@@ -24,7 +24,6 @@ const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
  * @typedef {import('../../types').ProductIncrements} ProductIncrements
- * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').LimitBuyResult} LimitBuyResult
  * @typedef {import('../../types').OrderDetails} OrderDetails
@@ -296,77 +295,6 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       baseMinSize: details.min_order_size?.toString() || '0.00001',
     };
   });
-
-  /**
-   * Place a market buy order
-   * Gemini doesn't have true market orders, so we use IOC limit at slightly above market
-   * @param {string} productId - Product ID
-   * @param {number} quoteAmount - Amount in quote currency to spend
-   * @param {{clientOrderId?: string}} [options] - Client order id to send (random when omitted)
-   * @returns {Promise<MarketBuyResult>} Order result
-   */
-  adapter.placeMarketBuy = async (productId, quoteAmount, options = {}) => {
-    const symbol = toGeminiSymbol(productId);
-    const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
-
-    // Fetch product increments so amount/price honor the symbol's tick sizes.
-    // Gemini rejects (InvalidQuantity/InvalidPrice) any value finer than the
-    // symbol's tick, so an un-floored amount like 0.03980002 fails on every
-    // non-1e-8-tick symbol. Mirror the limit paths' floorToIncrement rounding
-    // and min-size guard rather than the old hardcoded toFixed(8)/toFixed(2).
-    // (issue #208B)
-    const product = await adapter.getProductIncrements(productId);
-    const currentPrice = await adapter.getCurrentPrice(productId);
-    if (!(currentPrice > 0)) throw createPriceUnavailableError('gemini', productId, currentPrice);
-
-    // Aggressive IOC limit above market to simulate a market buy.
-    const slippagePrice = currentPrice * 1.005; // 0.5% slippage allowance
-    const prepared = prepareLimitOrder(product, quoteAmount / slippagePrice, slippagePrice);
-    if (prepared.rejected) {
-      return {
-        orderId: '',
-        status: ORDER_STATUS.REJECTED,
-        clientOrderId,
-        success: false,
-        errorMessage: prepared.rejected,
-        filledSize: 0,
-        filledPrice: 0,
-      };
-    }
-
-    const orderPayload = {
-      symbol,
-      amount: prepared.size,
-      price: prepared.price,
-      side: 'buy',
-      type: 'exchange limit',
-      client_order_id: clientOrderId,
-      options: ['immediate-or-cancel'], // IOC to simulate market order
-    };
-
-    const result = await makeRestRequest('/v1/order/new', orderPayload);
-
-    // An IOC that fills partially before the remainder is cancelled comes back
-    // is_cancelled:true WITH executed_amount > 0. Treat any real execution as a
-    // success and report the actual filled size/price, so the caller records
-    // the money that moved instead of throwing it away as a total failure —
-    // the "money moved, engine recorded nothing" leak class. (issue #208A)
-    const filledSize = parseFloat(result.executed_amount || 0);
-    const filledPrice = parseFloat(result.avg_execution_price || 0);
-    const success = !!result.order_id && (!result.is_cancelled || filledSize > 0);
-
-    return {
-      orderId: result.order_id,
-      status: geminiOrderStatus(result, filledSize, Number(result.original_amount)),
-      clientOrderId,
-      success,
-      filledSize,
-      filledPrice,
-      errorMessage: success
-        ? (result.is_cancelled ? `Partially filled ${filledSize}; IOC remainder cancelled` : null)
-        : (result.reason || (result.is_cancelled ? 'Order was cancelled' : null)),
-    };
-  };
 
   /**
    * Place a limit buy or sell order through Gemini's shared order/new shape.

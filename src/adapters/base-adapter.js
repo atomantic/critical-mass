@@ -6,7 +6,6 @@
 const { AsyncLocalStorage } = require('async_hooks');
 
 /**
- * @typedef {import('../types').FillSummary} FillSummary
  * @typedef {import('../types').OrderFill} OrderFill
  */
 
@@ -41,12 +40,6 @@ const restQueueTiming = new AsyncLocalStorage();
  * getProductIncrements(productId) - Get the product's order increments (cached; never reads the live price)
  *   @param {string} productId - Product ID
  *   @returns {Promise<{baseIncrement: string, quoteIncrement: string, baseMinSize: string}>}
- *
- * placeMarketBuy(productId, quoteAmount, options) - Place market buy order
- *   @param {string} productId - Product ID
- *   @param {number} quoteAmount - Amount in quote currency to spend
- *   @param {{clientOrderId?: string}} [options] - Client order id to send (random when omitted)
- *   @returns {Promise<{orderId: string, clientOrderId: string, success: boolean, errorMessage?: string}>}
  *
  * placeLimitSell(productId, baseAmount, price) - Place limit sell order
  *   @param {string} productId - Product ID
@@ -91,12 +84,10 @@ const REQUIRED_METHODS = [
   'getCurrentPrice',
   'getProductIncrements',
   'getBidAsk',
-  'placeMarketBuy',
   'placeLimitBuy',
   'placeLimitSell',
   'getOrder',
   'findOrderByClientOrderId',
-  'getOrderFillSummary',
   'getOpenOrders',
   'cancelOrder',
   'getOrderFills',
@@ -147,10 +138,9 @@ const validateAdapter = (adapter, name) => {
 };
 
 /**
- * Create a base adapter with default implementations (for optional methods)
+ * Create a base adapter with default capabilities
  * @param {string} exchangeName - Name of the exchange
- * @returns {{name: string, getOrderFillSummary: (orderId: string) => Promise<FillSummary>,
- *   getProductIncrements?: (productId: string) => Promise<Readonly<import('../types').ProductIncrements>>}} Base adapter object
+ * @returns {{name: string, capabilities: {durableOrderFills: boolean}}} Base adapter object
  */
 const createBaseAdapter = (exchangeName) => ({
   name: exchangeName,
@@ -160,37 +150,6 @@ const createBaseAdapter = (exchangeName) => ({
     // recent-trade windows that age out, so the stopped-fund tracker bounds
     // its catch-up retries for them.
     durableOrderFills: false,
-  },
-
-  /**
-   * Get aggregated fill info for an order
-   * Default implementation that works with getOrderFills
-   * @param {string} orderId - Order ID
-   * @returns {Promise<FillSummary>}
-   */
-  getOrderFillSummary: async function(orderId) {
-    const fills = await this.getOrderFills(orderId);
-
-    const summary = fills.reduce((acc, fill) => {
-      acc.totalSize += fill.size || 0;
-      acc.totalValue += (fill.size || 0) * (fill.price || 0);
-      acc.totalFees += fill.totalCommission || fill.commission || 0;
-      acc.totalRebates += fill.rebate || 0;
-      acc.netFees += fill.netFee || 0;
-      return acc;
-    }, {
-      totalSize: 0,
-      totalValue: 0,
-      totalFees: 0,
-      totalRebates: 0,
-      netFees: 0,
-    });
-
-    summary.fillCount = fills.length;
-    summary.averagePrice = summary.totalSize > 0 ? summary.totalValue / summary.totalSize : 0;
-    summary.fills = fills;
-
-    return summary;
   },
 });
 
