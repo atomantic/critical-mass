@@ -33,6 +33,8 @@ const harness = (key, declaration, stored) => {
  */
 const invalidLeaves = (defaults, schema, prefix = []) => Object.entries(defaults).flatMap(([name, fallback]) => {
   const rule = schema[name];
+  // Hand-edit-only defaults (no PUT rule) and arrays are covered separately.
+  if (!rule) return [];
   if (rule.type === 'object') return invalidLeaves(fallback, rule.fields, [...prefix, name]);
   if (rule.type === 'boolean') return [{ path: [...prefix, name], invalid: 'yes' }];
   if (rule.type === 'number') return [{ path: [...prefix, name], invalid: rule.max + 1 }];
@@ -43,11 +45,17 @@ const nest = (path, value) => path.reduceRight((inner, name) => ({ [name]: inner
 const pick = (object, path) => path.reduce((value, name) => value[name], object);
 
 describe('createSection read-time validation', () => {
-  for (const [key, declaration] of [['notifications', sections.notifications], ['backup', sections.backup]]) {
+  const minimumLeaves = { notifications: 8, backup: 6, sentinel: 5, arbitrage: 21 };
+  for (const [key, declaration] of [
+    ['notifications', sections.notifications],
+    ['backup', sections.backup],
+    ['sentinel', sections.sentinel],
+    ['arbitrage', sections.arbitrage],
+  ]) {
     const leaves = invalidLeaves(declaration.defaults, declaration.schema);
 
     it(`${key}: covers every numeric and boolean leaf`, () => {
-      assert.ok(leaves.length >= (key === 'backup' ? 6 : 8), `${key} leaves: ${leaves.length}`);
+      assert.ok(leaves.length >= minimumLeaves[key], `${key} leaves: ${leaves.length}`);
     });
 
     for (const { path, invalid } of leaves) {
@@ -124,6 +132,78 @@ describe('createSection read-time validation', () => {
     assert.deepEqual(config, sections.backup.defaults);
     config.maxBackups = 99;
     assert.equal(sections.backup.defaults.maxBackups, 7);
+  });
+});
+
+describe('createSection array fields', () => {
+  const good = { name: 'Mine', url: 'http://192.168.1.10:1200/rss', enabled: true };
+  const other = { name: 'Other', url: 'https://example.com/rss' };
+
+  it('keeps the valid feeds and drops a bad entry with exactly one warning', () => {
+    const feeds = [good, { name: 'No URL' }, other];
+    const { section, warnings } = harness('sentinel', sections.sentinel, { feeds });
+    assert.deepEqual(section.get().feeds, [good, other]);
+    assert.deepEqual(section.get().feeds, [good, other]);
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.equal(warnings[0].data.field, 'feeds[1]');
+    assert.match(warnings[0].message, /dropping the entry/);
+  });
+
+  it('never logs the value of a dropped entry', () => {
+    const { section, warnings } = harness('sentinel', sections.sentinel, {
+      feeds: [good, { name: 'secret-feed-name', url: 42 }],
+    });
+    assert.deepEqual(section.get().feeds, [good]);
+    assert.ok(!JSON.stringify(warnings).includes('secret-feed-name'));
+  });
+
+  it('keeps valid keywords and drops a non-string one', () => {
+    const { section, warnings } = harness('sentinel', sections.sentinel, { keywords: { critical: ['a', 7, 'b'] } });
+    const { keywords } = section.get();
+    assert.deepEqual(keywords.critical, ['a', 'b']);
+    assert.deepEqual(keywords.warning, sections.sentinel.defaults.keywords.warning);
+    assert.equal(warnings.length, 1);
+  });
+
+  it('reads the default list when the stored value is not an array', () => {
+    const { section, warnings } = harness('sentinel', sections.sentinel, { feeds: 'http://x' });
+    assert.deepEqual(section.get().feeds, sections.sentinel.defaults.feeds);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].data.field, 'feeds');
+  });
+
+  it('reads the default list when no stored entry is valid', () => {
+    const { section } = harness('sentinel', sections.sentinel, { feeds: [{ name: 'x' }, 5] });
+    assert.deepEqual(section.get().feeds, sections.sentinel.defaults.feeds);
+  });
+
+  it('keeps an operator-emptied feed list empty', () => {
+    const { section, warnings } = harness('sentinel', sections.sentinel, { feeds: [] });
+    assert.deepEqual(section.get().feeds, []);
+    assert.equal(warnings.length, 0);
+  });
+
+  it('keeps the first maxLength valid entries of an over-long list', () => {
+    const feeds = Array.from({ length: 52 }, (_, index) => ({ name: `f${index}`, url: `https://example.com/${index}` }));
+    const { section, warnings } = harness('sentinel', sections.sentinel, { feeds });
+    assert.deepEqual(section.get().feeds, feeds.slice(0, 50));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].message, /keeping the first 50/);
+  });
+
+  it('arbitrage quoteCurrencies keeps valid codes, and falls back below minLength', () => {
+    const one = harness('arbitrage', sections.arbitrage, { quoteCurrencies: ['USD', 'bad', 'EUR'] });
+    assert.deepEqual(one.section.get().quoteCurrencies, ['USD', 'EUR']);
+    assert.equal(one.warnings.length, 1);
+    const empty = harness('arbitrage', sections.arbitrage, { quoteCurrencies: [] });
+    assert.deepEqual(empty.section.get().quoteCurrencies, sections.arbitrage.defaults.quoteCurrencies);
+  });
+
+  it('a read leaves the stored list untouched', () => {
+    const feeds = [good, { name: 'No URL' }];
+    const { section, state } = harness('sentinel', sections.sentinel, { feeds });
+    section.get();
+    assert.deepEqual(state.config.global.sentinel.feeds, feeds);
   });
 });
 
