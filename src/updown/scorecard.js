@@ -61,6 +61,12 @@ const PRUNE_LOCK_WAIT_MS = 5_000
 // first, but never wait unboundedly on a lock a killed process left behind.
 const HISTORY_LOCK_WAIT_MS = 120_000
 const MAX_EVAL_LAG_MS = 60_000
+/**
+ * UTC days of window outcomes behind the per-hour tallies: the daily journals
+ * hydrated on restart, and the rolling window the live tallies keep.
+ */
+const HOUR_TALLY_DAYS = 7
+const DAY_MS = 86_400_000
 
 const BASE_WEIGHTS = INDICATOR_WEIGHTS
 /** A journal record or state file with no `priceSource` predates stamping and is Coinbase. */
@@ -152,15 +158,15 @@ const scorecardDirection = (result) => {
   return getDirection(result?.score)
 }
 
+/** UTC day ('YYYY-MM-DD') of a ms timestamp — the daily journal file name. */
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10)
+
 /**
  * Get today's JSONL file path
  * @param {string} directory
  * @returns {string}
  */
-const getJournalPath = (directory) => {
-  const dateStr = new Date().toISOString().slice(0, 10)
-  return path.join(directory, `${dateStr}.jsonl`)
-}
+const getJournalPath = (directory) => path.join(directory, `${utcDay(Date.now())}.jsonl`)
 
 /**
  * Build an outcome record for a prediction resolved against an exit price.
@@ -558,6 +564,9 @@ const addToHourTally = (tally, o, getCorrect) => {
   if (correct) tally[hour].correct++
 }
 
+/** Oldest UTC day the rolling per-hour tallies keep at `now`. */
+const hourTallyCutoffDay = (now) => utcDay(now - (HOUR_TALLY_DAYS - 1) * DAY_MS)
+
 /**
  * Fresh `byHour` copy of the tallies with accuracy (minimum 5 samples).
  * @param {Record<number, {correct: number, total: number}>} tally
@@ -588,6 +597,15 @@ const computeByHour = (outcomes, getCorrect = o => o.compositeCorrect) => {
   const tally = {}
   for (const o of outcomes) addToHourTally(tally, o, getCorrect)
   return hourTallyAccuracy(tally)
+}
+
+/**
+ * Order outcomes by settlement time in place (stable, so equal times keep journal order).
+ * @param {Array<{ts?: string}>} outcomes
+ */
+const sortBySettlement = (outcomes) => {
+  const settledAt = (o) => Date.parse(o.ts ?? '') || 0
+  outcomes.sort((a, b) => settledAt(a) - settledAt(b))
 }
 
 /** Window outcome of a published UP call: the set the live accuracy metrics score. */
@@ -631,12 +649,13 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   /** @type {Array<Object>} Ring buffer of contract settlements, kept out of outcomeBuffer */
   const contractOutcomes = []
   /**
-   * Per-UTC-hour perp accuracy of scored window outcomes, spanning the hydrated
-   * journals plus everything scored since. The ring spans only hours, too short
-   * for the time-of-day multiplier in signal-engine.js.
-   * @type {Record<number, {correct: number, total: number}>}
+   * Per-UTC-hour perp accuracy of scored window outcomes, kept per UTC settlement
+   * day for the newest HOUR_TALLY_DAYS days. The ring spans only hours, too short
+   * for the time-of-day multiplier in signal-engine.js; per-day buckets let the
+   * live tallies age out on the same window a restart hydrates.
+   * @type {Map<string, Record<number, {correct: number, total: number}>>}
    */
-  let hourTally = {}
+  const hourTallyByDay = new Map()
   let outcomeVersion = 0
   let cachedOutcomeMetrics = null
 
@@ -764,6 +783,42 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     if (ring.length > size) ring.splice(0, ring.length - size)
   }
 
+  const addToHourTallies = (o) => {
+    const settledAt = Date.parse(o.ts ?? o.predictionTs)
+    if (!Number.isFinite(settledAt)) return
+    const day = utcDay(settledAt)
+    if (day < hourTallyCutoffDay(Date.now())) return
+    let tally = hourTallyByDay.get(day)
+    if (!tally) hourTallyByDay.set(day, tally = {})
+    addToHourTally(tally, o, resolvePerpCorrect)
+  }
+
+  /** Drop days that left the rolling window; true when any did. */
+  const evictStaleHourTallies = () => {
+    const cutoff = hourTallyCutoffDay(Date.now())
+    let evicted = false
+    for (const day of hourTallyByDay.keys()) {
+      if (day < cutoff) {
+        hourTallyByDay.delete(day)
+        evicted = true
+      }
+    }
+    return evicted
+  }
+
+  const mergedHourTally = () => {
+    /** @type {Record<number, {correct: number, total: number}>} */
+    const merged = {}
+    for (const tally of hourTallyByDay.values()) {
+      for (const [hour, { correct, total }] of Object.entries(tally)) {
+        if (!merged[hour]) merged[hour] = { correct: 0, total: 0 }
+        merged[hour].correct += correct
+        merged[hour].total += total
+      }
+    }
+    return merged
+  }
+
   /** Route outcomes to their store: contract settlements never evict window outcomes. */
   const addOutcomes = (outcomes) => {
     for (const o of outcomes) {
@@ -772,14 +827,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         continue
       }
       outcomeBuffer.push(o)
-      if (isScoredOutcome(o)) addToHourTally(hourTally, o, resolvePerpCorrect)
+      if (isScoredOutcome(o)) addToHourTallies(o)
     }
   }
 
   const clearOutcomes = () => {
     outcomeBuffer.length = 0
     contractOutcomes.length = 0
-    hourTally = {}
+    hourTallyByDay.clear()
     outcomeVersion++
   }
 
@@ -899,13 +954,23 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       if (ts > expiry + MAX_EVAL_LAG_MS) continue
       const knockout = ts < expiry ? contractTouch(contract, price) : null
       if (ts < expiry && !knockout) continue
-      const eligible = predictions.filter(p => Date.parse(p.ts) < ts)
+      // The tick is stamped by the exchange clock and predictions by ours, so a
+      // tick can predate a prediction already in the bucket. That prediction
+      // stays pending for a later tick or the expiry timer, which reads this array.
+      const eligible = []
+      const remaining = []
+      for (const p of predictions) (Date.parse(p.ts) < ts ? eligible : remaining).push(p)
       if (eligible.length === 0) continue
+      // Journal a listing's knockout once, even when its bucket settles across ticks.
+      const marker = knockout && !knockedOutContracts.has(key) ? knockoutRecord(contract, ts, price) : null
       if (knockout) knockedOutContracts.set(key, expiry)
-      cancel()
-      pendingContracts.delete(key)
-      settleContracts(eligible, price, { ts: new Date(ts).toISOString(), knockout },
-        knockout ? knockoutRecord(contract, ts, price) : null)
+      if (remaining.length === 0) {
+        cancel()
+        pendingContracts.delete(key)
+      } else {
+        predictions.splice(0, predictions.length, ...remaining)
+      }
+      settleContracts(eligible, price, { ts: new Date(ts).toISOString(), knockout }, marker)
     }
   }
 
@@ -1075,6 +1140,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   }
 
   const getMetrics = () => {
+    if (evictStaleHourTallies()) outcomeVersion++
     if (cachedOutcomeMetrics?.version !== outcomeVersion) {
       const scored = outcomeBuffer.filter(isScoredOutcome)
       const evaluated = scored.filter(o => o.compositeCorrect != null)
@@ -1108,7 +1174,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         byWindow: computeWindowMetrics(scored),
         byTimeframe: computeTimeframeMetrics(scored),
         byIndicator: computeIndicatorMetrics(scored),
-        byHour: hourTallyAccuracy(hourTally),
+        byHour: hourTallyAccuracy(mergedHourTally()),
         contractAware: computeContractMetrics(contractOutcomes),
         lastPrediction: scored.length > 0 ? {
           ts: scored[scored.length - 1].ts,
@@ -1174,9 +1240,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
     const files = await readdir(scorecardDir)
     const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
-    // Last 7 daily journals: seed the multi-day per-hour tallies. The outcome
+    // Newest daily journals: seed the multi-day per-hour tallies. The outcome
     // ring keeps only the newest BUFFER_SIZE (~8 hours) of them.
-    const recentFiles = jsonlFiles.slice(-7)
+    const recentFiles = jsonlFiles.slice(-HOUR_TALLY_DAYS)
 
     // Neutrals are skips, not predictions — tallyHistory excludes them from
     // totalPredictions so reload mirrors live counting (issue #158).
@@ -1281,6 +1347,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       })
     }
 
+    // Backfilled outcomes settled before journal records loaded after them. The
+    // streak, lastPrediction and the ring's eviction all read array order.
+    sortBySettlement(outcomeBuffer)
+    sortBySettlement(contractOutcomes)
     trimRing(outcomeBuffer, BUFFER_SIZE)
     trimRing(contractOutcomes, CONTRACT_BUFFER_SIZE)
     outcomeVersion++

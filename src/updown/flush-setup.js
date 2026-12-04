@@ -240,15 +240,35 @@ const liveBarFeatures = (c1m, idx, c15m, c1d, params) => {
   };
 };
 
+/** Back to idle after a replayed entry; `lastEntryAt` stays so its cooldown holds. */
+const STALE_ENTRY_RESET = Object.freeze({
+  phase: /** @type {const} */ ('idle'),
+  flushLow: null,
+  armedAt: null,
+  armedMetrics: null,
+  entryPrice: null,
+  enteredAt: null,
+  targetPrice: null,
+  stopPrice: null,
+});
+
 /**
  * Stateful adapter over the live candle aggregator.
  * @param {typeof FLUSH_SETUP_PARAMS} [params]
  */
 const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
   let state = createFlushSetupState();
+  // The first update after creation or setState replays the seeded history
+  // (up to ~3h of 1m bars) rather than one freshly closed bar.
+  let replaying = true;
 
   /**
    * Process every completed 1m candle newer than the last one seen.
+   *
+   * Replayed history may arm the setup or close a trade carried in by setState,
+   * but an entry on any bar before the newest is already stale: its entry price
+   * is from the past while its exits would trade the current tape. That entry
+   * is dropped (its cooldown still applies), so it never publishes a live BUY.
    * @param {{getCandles: (tf: string) => Array}} candleAggregator
    * @returns {{state: FlushSetupState, events: Array<'armed'|'entered'|'exited'>}}
    */
@@ -257,12 +277,19 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
     /** @type {NonNullable<ReturnType<typeof stepFlushSetup>['event']>[]} */
     const events = [];
     if (c1m.length === 0) return { state, events };
+    const isReplay = replaying;
+    replaying = false;
     const c15m = candleAggregator.getCandles('15m') || [];
     const c1d = candleAggregator.getCandles('1d') || [];
+    const newest = c1m.length - 1;
     for (let i = 0; i < c1m.length; i++) {
       if (c1m[i].timestamp <= state.lastBarTs) continue;
       const step = stepFlushSetup(state, liveBarFeatures(c1m, i, c15m, c1d, params), params);
       state = step.state;
+      if (isReplay && step.event === 'entered' && i < newest) {
+        state = { ...state, ...STALE_ENTRY_RESET };
+        continue;
+      }
       if (step.event) events.push(step.event);
     }
     return { state, events };
@@ -273,6 +300,7 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
   const setState = (next) => {
     if (!next || typeof next !== 'object') return;
     state = { ...createFlushSetupState(), ...next };
+    replaying = true;
   };
 
   return { update, getState, setState };
