@@ -1,6 +1,7 @@
 import { formatPriceByMagnitude } from '../../utils/format.mjs'
 import React, { useState, useEffect } from 'react'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { formatCountdown } from '../../utils/countdown.mjs'
 import { formatDuration } from './regimeFormat'
 import EntryStatusCard from './EntryStatusCard'
@@ -141,8 +142,8 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
         <div className="col-span-1">
           <LiveTimer
             label="Max Interval Timer"
-            targetTime={position.lastEntryTime ? position.lastEntryTime + (config?.maxIntervalMs || 3600000) : null}
-            total={config?.maxIntervalMs || 3600000}
+            targetTime={position.lastEntryTime ? position.lastEntryTime + fieldValue(config, 'maxIntervalMs') : null}
+            total={fieldValue(config, 'maxIntervalMs')}
             variant="countdown"
           />
         </div>

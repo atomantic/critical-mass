@@ -1,3 +1,5 @@
+import { detectPresetLevel } from '../../../../shared/regime-fields.mjs'
+
 export const AGGRESSIVENESS_LEVEL_META = {
   conservative: { label: 'Conservative', color: 'green' },
   moderate: { label: 'Moderate', color: 'blue' },
@@ -16,28 +18,12 @@ export const computeAggressivenessParams = (levelId, presets) => {
   return presets[levelId] ? { ...presets[levelId] } : null
 }
 
-// Detect current aggressiveness level from config based on actual parameter values
+// Detect the current level from the config's actual parameter values; the
+// match is shared with the server (shared/regime-fields.mjs). A customized
+// config is 'custom'; null means there is nothing to detect from yet.
 export const detectAggressivenessLevel = (config, presets) => {
   if (!config || !presets) return null
-
-  const levels = buildAggressivenessLevels(presets)
-  const firstPreset = levels[0]
-  if (!firstPreset?.params) return config.aggressiveness || null
-
-  const presetKeys = Object.keys(firstPreset.params)
-  const hasAllKeys = presetKeys.every(key => config[key] !== undefined)
-  if (!hasAllKeys) return config.aggressiveness || null
-
-  for (const level of levels) {
-    const expected = level.params
-    const allMatch = Object.entries(expected).every(([key, value]) => {
-      const current = config[key]
-      return Math.abs(current - value) < 0.01 || (key.endsWith('Ms') && current === value)
-    })
-    if (allMatch) return level.id
-  }
-
-  return 'custom'
+  return detectPresetLevel(config, presets) ?? 'custom'
 }
 
 // Format interval in human readable form

@@ -1,3 +1,4 @@
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
@@ -56,10 +57,10 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const previewGen = useRef(-1) // generation with a preview that has orders to place
 
   const saved = {
-    ladderMaxAthDropPct: config?.ladderMaxAthDropPct ?? status?.config?.ladderMaxAthDropPct ?? 80,
-    ladderSpacingMode: config?.ladderSpacingMode ?? status?.config?.ladderSpacingMode ?? 'sqrt',
-    ladderSizeMode: config?.ladderSizeMode ?? status?.config?.ladderSizeMode ?? 'fibonacci',
-    ladderMinSpacingPct: config?.ladderMinSpacingPct ?? status?.config?.ladderMinSpacingPct ?? 0.5,
+    ladderMaxAthDropPct: config?.ladderMaxAthDropPct ?? fieldValue(status?.config, 'ladderMaxAthDropPct'),
+    ladderSpacingMode: config?.ladderSpacingMode ?? fieldValue(status?.config, 'ladderSpacingMode'),
+    ladderSizeMode: config?.ladderSizeMode ?? fieldValue(status?.config, 'ladderSizeMode'),
+    ladderMinSpacingPct: config?.ladderMinSpacingPct ?? fieldValue(status?.config, 'ladderMinSpacingPct'),
   }
   const { draft: ladderEdits, setField, dirty, saving, reset, submit, getDraftState } = useDraftConfig({
     saved,

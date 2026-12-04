@@ -7,6 +7,7 @@ import CapitalAdjust from '../src/components/regime/CapitalAdjust'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import { CONFIG_FIELD_LABELS, humanizeConfigError } from '../src/utils/configSaveError.mjs'
+import { REGIME_DEFAULTS } from '../../shared/regime-fields.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
 
@@ -97,7 +98,7 @@ describe('config save response handling', () => {
     view.rerender(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" onSave={onSave} />)
     fireEvent.blur(screen.getByLabelText('Base Size (USD)')) // a number field shows its typed text until blurred
     fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }))
-    expect(screen.getByLabelText('Base Size (USD)').value).toBe('')
+    expect(screen.getByLabelText('Base Size (USD)').value).toBe(String(REGIME_DEFAULTS.baseSizeUsdc))
     expect(screen.queryByText('Unsaved changes')).toBeNull()
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
   })

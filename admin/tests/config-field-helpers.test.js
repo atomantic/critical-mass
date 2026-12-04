@@ -8,21 +8,20 @@ import { buildSavePayload } from '../src/utils/configSavePayload.mjs'
 const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config-utils')
 
 describe('regime field helpers', () => {
-  it('fieldValue shows a saved 0 or false as saved and an absent field as the server default', () => {
-    const defaults = { harvestScale: 1, trendScale: 0.5, ladderAutoSwitch: true, kFactor: 0.65 }
-    expect(fieldValue({ harvestScale: 0 }, defaults, 'harvestScale')).toBe(0)
-    expect(fieldValue({ ladderAutoSwitch: false }, defaults, 'ladderAutoSwitch')).toBe(false)
-    expect(fieldValue({}, defaults, 'kFactor')).toBe(0.65)
-    expect(fieldValue(undefined, defaults, 'trendScale')).toBe(0.5)
-    expect(fieldValue({ kFactor: null }, defaults, 'kFactor')).toBe(0.65)
-    expect(fieldValue({}, undefined, 'kFactor')).toBeUndefined()
+  it('fieldValue shows a saved 0 or false as saved and an absent field as the shared default', () => {
+    expect(fieldValue({ harvestScale: 0 }, 'harvestScale')).toBe(0)
+    expect(fieldValue({ ladderAutoSwitch: false }, 'ladderAutoSwitch')).toBe(false)
+    expect(fieldValue({ maxUsdcDeployed: 0 }, 'maxUsdcDeployed')).toBe(0)
+    expect(fieldValue({}, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
+    expect(fieldValue(undefined, 'maxCycleBuys')).toBe(15)
+    expect(fieldValue({ kFactor: null }, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
   })
 
   it('an untouched form diffs to an empty save payload, with defaults shown for absent fields', () => {
     const baseline = { productId: 'BTC-USDC', dryRun: true, regime: { baseSizeUsdc: 0, harvestScale: 0 } }
     const draft = structuredClone(baseline)
     expect(buildSavePayload(draft, baseline)).toEqual({})
-    expect(fieldValue(draft.regime, REGIME_DEFAULTS, 'harvestScale')).toBe(0)
-    expect(fieldValue(draft.regime, REGIME_DEFAULTS, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
+    expect(fieldValue(draft.regime, 'harvestScale')).toBe(0)
+    expect(fieldValue(draft.regime, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
   })
 })

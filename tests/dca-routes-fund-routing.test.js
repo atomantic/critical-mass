@@ -234,7 +234,7 @@ describe('GET /api/:exchange/summary strategy routing', () => {
         const res = await invoke(app, 'GET /api/:exchange/summary', {
           params: { exchange: 'coinbase' }, query: { pair: OTHER_PAIR },
         });
-        assert.deepEqual(Object.keys(res.body).sort(), ['config', 'exchange', 'regimeDefaults'],
+        assert.deepEqual(Object.keys(res.body).sort(), ['config', 'exchange'],
           'regime summary serves only the Config tab payload');
         assert.equal(res.body.state, undefined);
         assert.equal(res.body.stats, undefined);
@@ -242,7 +242,7 @@ describe('GET /api/:exchange/summary strategy routing', () => {
         assert.equal(res.body.nextTrade, undefined);
         assert.equal(res.body.transactions, undefined);
         assert.ok(res.body.config, 'config is present for the Config tab');
-        assert.ok(res.body.regimeDefaults, 'regimeDefaults is present (#1983)');
+        assert.equal(res.body.regimeDefaults, undefined);
       } finally {
         BASE_CONFIG.global.simpleDcaEnabled = true;
         delete fund.dcaStrategy;

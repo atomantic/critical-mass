@@ -1,11 +1,11 @@
 // @ts-check
 /**
  * Fund summary for the Simple DCA dashboards and the regime Config tab.
- * A regime fund's summary is only { exchange, config, regimeDefaults }; its
+ * A regime fund's summary is only { exchange, config }; its
  * state, fills and P&L are served by the regime routes.
  */
 
-const { getFundConfig, getGlobalConfig, REGIME_DEFAULTS } = require('./config-utils');
+const { getFundConfig, getGlobalConfig } = require('./config-utils');
 const { loadState } = require('./dca-state');
 const { getLogFile } = require('./logger');
 const { parseTSV, calculateCostBasis, getNextTradeInfo } = require('./shared-utils');
@@ -73,11 +73,9 @@ function buildActiveFundSummary(exchange, pair) {
   }
   // Regime funds serve only what the Config tab reads. Their state, fills and
   // P&L come from the regime routes. `config.regime` is the fund's stored block
-  // only (a field never saved is absent). The Config form shows these server
-  // defaults for absent fields instead of carrying its own copies. Kept beside
-  // `config`, not merged into it, so the form's baseline and save diff are
-  // unchanged.
-  return { exchange, config, regimeDefaults: { ...REGIME_DEFAULTS } };
+  // only (a field never saved is absent); the admin fills those from the shared
+  // REGIME_DEFAULTS.
+  return { exchange, config };
 }
 
 module.exports = {

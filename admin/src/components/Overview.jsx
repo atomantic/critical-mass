@@ -11,6 +11,7 @@ import { Link } from '../lib/router'
 import { getRealtimeClient } from '../lib/realtime'
 import { ExternalLink } from './icons'
 import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
+import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
@@ -176,6 +177,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const realizedPnL = realizedUsdcPnL + (realizedAssetPnL * lastPrice)
     const availableCapital = apy?.availableCapital ?? 0
     const estimatedApy = apy?.estimatedApy ?? 0
+    // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
     const depositedCapital = apy?.depositedCapital ?? apy?.initialCapital ?? 0
     const elapsedDays = apy?.elapsedDays ?? 0
     const cyclesPerDay = apy?.cyclesPerDay ?? 0
@@ -185,7 +187,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const totalLiquidValuePercent = depositedCapital > 0 ? 100 * realizedPnL / depositedCapital : null
     const engineStartTime = apy?.engineStartTime
     const cycleBuys = position?.cycleBuys ?? position?.ladderStep ?? 0
-    const maxCycleBuys = status?.config?.maxCycleBuys ?? 10
+    const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
     const cyclesCompleted = position?.cyclesCompleted ?? 0
     const bodiesActive = celestial?.bodiesActive ?? 0
     const tierSummary = celestial?.tierSummary || ''
@@ -245,6 +247,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       tierSummary,
       celestial,
       totalAssetCostBasis,
+      // eslint-disable-next-line no-restricted-syntax -- the fund cap falling back to the apy total, not a regime default
       maxUsdcDeployed: status?.config?.maxUsdcDeployed ?? apy?.maxUsdcDeployed ?? 0,
     }
   })

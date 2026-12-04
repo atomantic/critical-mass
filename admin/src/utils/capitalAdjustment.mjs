@@ -36,7 +36,9 @@ export function computeCapitalAdjustment(apy, newAvailable) {
     return { ok: true, noop: true, delta: 0 }
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
   const currentDeposited = apy?.depositedCapital || apy?.initialCapital || 0
+  // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
   const currentMax = apy?.maxUsdcDeployed || 0
   const rawDeposited = currentDeposited + delta
   const rawMax = currentMax + delta

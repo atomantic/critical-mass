@@ -1,17 +1,9 @@
 // @ts-check
-const LEVELS = ['conservative', 'moderate', 'aggressive', 'maximum'];
+const { AGGRESSIVENESS_LEVELS: LEVELS, detectPresetLevel } = require('../shared/regime-fields.mjs');
 
-// Match the dashboard's effective-preset detection; a customized fund has no
-// discrete current step and must never receive a misleading preset suggestion.
-const detectCurrentLevel = (config, presets) => {
-  const keys = Object.keys(presets.conservative || {});
-  if (!keys.length || !keys.every(key => config[key] !== undefined)) {
-    return LEVELS.includes(config.aggressiveness) ? config.aggressiveness : null;
-  }
-  return LEVELS.find(level => Object.entries(presets[level] || {}).every(
-    ([key, value]) => Math.abs(config[key] - value) < 0.01 || (key.endsWith('Ms') && config[key] === value)
-  )) || null;
-};
+// A customized fund has no discrete current step and must never receive a
+// misleading preset suggestion. The match itself is shared with the dashboard.
+const detectCurrentLevel = detectPresetLevel;
 
 // State belongs to one exchange/pair. Require the SAME current/suggested pair
 // continuously: flapping, missing data and long observation gaps restart dwell.

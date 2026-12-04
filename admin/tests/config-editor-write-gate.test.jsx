@@ -1,5 +1,4 @@
 import React from 'react'
-import { createRequire } from 'node:module'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -9,7 +8,6 @@ import { deferred } from './fixtures/deferred'
 
 // Replaces the source-text assertions of tests/config-editor-write-gate.test.js
 // (issues #455, #868, #1983) with behaviour checks on the rendered editor.
-const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config-utils')
 
 const response = (status, body) => jsonReply(body, status)
 const presets = { conservative: { kFactor: 0.8 }, moderate: { kFactor: 1 }, aggressive: { kFactor: 1.2 }, maximum: { kFactor: 1.4 } }
@@ -100,7 +98,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
 
 describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
   it('shows the server default for every absent regime field and never invents an empty one', () => {
-    const { container } = render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} regimeDefaults={REGIME_DEFAULTS} strategy="regime" />)
+    const { container } = render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} strategy="regime" />)
     const empty = [...container.querySelectorAll('fieldset input[type="number"], fieldset input[type="text"], fieldset select')]
       .filter(el => el.value === '' && el.id !== 'productId' && el.type !== 'hidden')
       .map(el => el.id || el.name || el.getAttribute('aria-label'))
@@ -110,7 +108,7 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
 
   it('a saved 0 is shown as 0 rather than the default, and an untouched form cannot be saved', async () => {
     mockApi(['GET /api/presets/aggressiveness'], async (url, o = {}) => response(200, o.method ? {} : { presets }))
-    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { harvestScale: 0, trendScale: 0 } }} regimeDefaults={REGIME_DEFAULTS} strategy="regime" />)
+    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { harvestScale: 0, trendScale: 0 } }} strategy="regime" />)
     expect(screen.getByLabelText('Trend Scale').value).toBe('0')
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     expect(save.disabled).toBe(true)

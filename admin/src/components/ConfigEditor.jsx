@@ -9,18 +9,22 @@ import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
 import { apiGet, apiPost, apiPut } from '../utils/apiClient'
+import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
 import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useLayoutEffect, useRef } from 'react'
 import { useDraftConfig } from '../hooks/useDraftConfig'
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 
+// Tailwind needs the full class names, so the shared level colours map here.
+const LEVEL_TEXT_CLASS = { green: 'text-green-400', blue: 'text-blue-400', yellow: 'text-yellow-400', red: 'text-red-400' }
 const activationField = REGIME_FIELDS.find(field => field.key === 'enabled')
 
 function editableFund(config) {
@@ -36,7 +40,7 @@ const instantSettings = config => ({
   regimeEnabled: config?.regime?.enabled,
 })
 
-function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, engineDryRun = null, onRestart, loadError, onRetry }) {
+function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, engineDryRun = null, onRestart, loadError, onRetry }) {
   const [savedConfig, setSavedConfig] = useState(initialConfig)
   const [savedToggles, setSavedToggles] = useState(() => instantSettings(initialConfig))
   const [optimisticToggle, setOptimisticToggle] = useState(null)
@@ -57,8 +61,6 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     restartWarningRef.current = notify('warning', message, { sticky: true })
   }
   const [errorKeys, setErrorKeys] = useState([])
-  const [presets, setPresets] = useState(null)
-  const [presetsError, setPresetsError] = useState(null)
   const [expandedPresets, setExpandedPresets] = useState(new Set())
   // Fund saves, immediate toggles and restarts share a synchronous transport
   // gate. An older background poll cannot replace a write's acknowledged values.
@@ -76,6 +78,13 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
       if (type !== 'success' || restartWarningRef.current === null) notify(type, message)
     },
   })
+  const isRegime = strategy === 'regime'
+  const { data: presetsData, error: presetsLoadError, loading: presetsLoading, reload: loadPresets, setData: setPresetsData } = useOwnedResource('/api/presets/aggressiveness', {
+    enabled: isRegime,
+    errorMessage: 'request failed',
+  })
+  const presets = presetsData?.presets ?? null
+  const presetsError = presetsLoadError ? `Presets unavailable: ${presetsLoadError}` : (presetsData && !presets && !presetsLoading ? 'Presets unavailable' : null)
   const {
     draft: editingPresets, dirty: presetsDirty, saving: savingPresets,
     setField: setPreset, reset: resetPresets, submit: submitPresets,
@@ -89,7 +98,6 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     if (changed || !getDraftState().dirty) setSavedToggles(instantSettings(initialConfig))
   }, [getDraftState, initialConfig, scope])
 
-  const isRegime = strategy === 'regime'
   const regimeEnabled = optimisticToggle?.key === 'regimeEnabled' ? optimisticToggle.value : savedToggles.regimeEnabled
   const config = draft && {
     ...draft,
@@ -101,24 +109,6 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
 
   // The live engine can still be running in the previous mode until restarted.
   const restartNeeded = isRegime && engineRunning === true && typeof engineDryRun === 'boolean' && savedToggles.dryRun !== engineDryRun
-
-  // Fetch aggressiveness presets for regime mode
-  const loadPresets = useCallback(async (isStale = () => false) => {
-    const result = await apiGet('/api/presets/aggressiveness')
-    if (isStale()) return
-    const data = result.ok ? result.data : null
-    if (data?.presets) {
-      setPresets(data.presets)
-      setPresetsError(null)
-    } else if (result.ok) setPresetsError('Presets unavailable')
-    else setPresetsError(result.status >= 400 ? `Presets unavailable (HTTP ${result.status})` : 'Presets unavailable: request failed')
-  }, [])
-  useEffect(() => {
-    if (!isRegime) return
-    let stale = false
-    loadPresets(() => stale)
-    return () => { stale = true }
-  }, [isRegime, loadPresets])
 
   // Do not render editable defaults or retain a previous draft when this fund's
   // summary has not arrived. All hooks stay above this gate so Retry can mount
@@ -153,7 +143,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     const result = await apiPut('/api/presets/aggressiveness', draft, { allowEmpty: true })
     if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
     const confirmed = result.data?.presets ?? draft
-    setPresets(confirmed)
+    setPresetsData(previous => ({ ...previous, presets: confirmed }))
     return confirmed
   }
 
@@ -173,7 +163,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   }
 
   const regimeConfig = config.regime || {}
-  const disclosure = { regimeConfig, baseline: baseline?.regime, defaults: regimeDefaults, errorKeys }
+  const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
 
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline)
@@ -594,19 +584,19 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
         {/* Regime Engine Settings - 2-column card grid */}
         {isRegime && (
           <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <VolatilityClockCard config={config} regimeConfig={regimeConfig} defaults={regimeDefaults} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(initialConfig?.productId)} />
-            <RegimeScalingCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} />
-            <EntryModeLadderCard regimeConfig={regimeConfig} defaults={regimeDefaults} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <TakeProfitCard regimeConfig={regimeConfig} defaults={regimeDefaults} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-            <RegimeDetectionCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <CelestialHierarchyCard regimeConfig={regimeConfig} defaults={regimeDefaults} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-            <MacroRegimeCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <TpAutoManagementCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} />
-            <SizeAutoManagementCard regimeConfig={regimeConfig} defaults={regimeDefaults} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <RiskCapsCard regimeConfig={regimeConfig} defaults={regimeDefaults} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <OrderExecutionCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <SafetyTailEventsCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <SystemHealthCard regimeConfig={regimeConfig} defaults={regimeDefaults} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+            <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(initialConfig?.productId)} />
+            <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
+            <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+            <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
+            <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+            <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
+            <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+            <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
+            <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+            <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+            <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+            <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+            <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
           </fieldset>
         )}
       </Card>
@@ -614,7 +604,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
       {isRegime && (
         <section aria-label="Global presets" className="mt-6 bg-gray-800 rounded-lg p-4">
           {presetsError && !editingPresets && (
-            <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={() => loadPresets()} size="xs" />
+            <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
           )}
           {editingPresets && (
             <SectionCard title="Global Aggressiveness Presets">
@@ -623,12 +613,8 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
               </div>
               <fieldset disabled={savingPresets} className="contents">
                 <div className="space-y-2">
-                  {[
-                    { id: 'conservative', label: 'Conservative', color: 'text-green-400' },
-                    { id: 'moderate', label: 'Moderate', color: 'text-blue-400' },
-                    { id: 'aggressive', label: 'Aggressive', color: 'text-yellow-400' },
-                    { id: 'maximum', label: 'Maximum', color: 'text-red-400' },
-                  ].map(({ id, label, color }) => {
+                  {Object.entries(AGGRESSIVENESS_LEVEL_META).map(([id, { label, color: levelColor }]) => {
+                    const color = LEVEL_TEXT_CLASS[levelColor]
                     const isExpanded = expandedPresets.has(id)
                     const params = editingPresets[id] || {}
                     return (
