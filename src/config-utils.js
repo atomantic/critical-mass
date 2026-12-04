@@ -466,7 +466,7 @@ const addFund = (exchange, pair, initialConfig = {}) => {
   //   BASE-QUOTE (Coinbase, e.g. BTC-USDC)
   //   BASE_QUOTE (Crypto.com, e.g. BTC_USD)
   //   BASEQUOTE  (Gemini, e.g. BTCUSD)
-  // The actual product validity is checked downstream via adapter.getProductDetails.
+  // The actual product validity is checked downstream via adapter.getProductIncrements.
   if (!STRICT_PAIR_RE.test(pair)) {
     throw new Error(`Invalid pair format: ${pair} (expected e.g. BTC-USDC, ETHUSD, BTC_USD)`);
   }

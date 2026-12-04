@@ -381,7 +381,7 @@ describe('fund lifecycle routes', () => {
     it('rejects creation when the adapter cannot verify the product (400, config never written)', async () => {
       mock.method(adapters, 'getAdapter', () => ({
         hasValidKeys: () => true,
-        getProductDetails: async () => null,
+        getProductIncrements: async () => null,
       }));
       const { app, fsMocks } = setup();
 
@@ -395,10 +395,10 @@ describe('fund lifecycle routes', () => {
       assert.ok(!JSON.stringify(fsMocks.user() || {}).includes('SOL-USDC'), 'unverified fund must not be persisted');
     });
 
-    it('rejects creation when the product-details lookup throws (400, config never written)', async () => {
+    it('rejects creation when the product-increments lookup throws (400, config never written)', async () => {
       mock.method(adapters, 'getAdapter', () => ({
         hasValidKeys: () => true,
-        getProductDetails: async () => { throw new Error('exchange API timeout'); },
+        getProductIncrements: async () => { throw new Error('exchange API timeout'); },
       }));
       const { app, fsMocks } = setup();
 
@@ -412,11 +412,41 @@ describe('fund lifecycle routes', () => {
       assert.ok(!JSON.stringify(fsMocks.user() || {}).includes('SOL-USDC'), 'unverified fund must not be persisted');
     });
 
+    for (const [name, factory, instruments] of /** @type {Array<[string, string, (url: string) => any]>} */ ([
+      ['gemini', 'createGeminiAdapter', (url) => (url.includes('/v1/symbols/details/')
+        ? { tick_size: 0.01, quote_increment: 0.00001, min_order_size: '1' } : null)],
+      ['cryptocom', 'createCryptocomAdapter', (url) => (url.includes('public/get-instruments')
+        ? { code: 0, result: { data: [{ symbol: 'CRO_USD', qty_tick_size: '0.01', price_tick_size: '0.00001', min_quantity: '1' }] } } : null)],
+    ])) {
+      it(`verifies the product on ${name} even while the public ticker is failing`, async () => {
+        const originalFetch = global.fetch;
+        global.fetch = /** @type {any} */ (async (/** @type {any} */ url) => {
+          const body = instruments(String(url));
+          if (!body) throw new Error('ticker 503');
+          return { ok: true, status: 200, statusText: 'OK', json: async () => body, text: async () => JSON.stringify(body) };
+        });
+        try {
+          const real = require(`../src/adapters/${name}/api`)[factory](path.join(tempRoot, 'missing-keys.json'));
+          mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => true, getProductIncrements: real.getProductIncrements }));
+          const { app } = setup();
+
+          const res = await invoke(app, 'POST /api/:exchange/funds', {
+            params: { exchange: 'coinbase' },
+            body: { pair: 'CRO-USD' },
+          });
+
+          assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+        } finally {
+          global.fetch = originalFetch;
+        }
+      });
+    }
+
     describe('base-asset identity guard (mirrors PUT /api/:exchange/config)', () => {
       it('rejects a productId trading a different base asset (400, zero writes, no adapter lookup)', async () => {
         const getAdapterMock = mock.fn(() => ({
           hasValidKeys: () => true,
-          getProductDetails: mock.fn(async () => ({})),
+          getProductIncrements: mock.fn(async () => ({})),
         }));
         mock.method(adapters, 'getAdapter', getAdapterMock);
         const { app, fsMocks } = setup();
@@ -435,7 +465,7 @@ describe('fund lifecycle routes', () => {
       it('accepts a same-asset productId (quote-only difference)', async () => {
         mock.method(adapters, 'getAdapter', () => ({
           hasValidKeys: () => true,
-          getProductDetails: async () => ({}),
+          getProductIncrements: async () => ({}),
         }));
         const { app } = setup();
 

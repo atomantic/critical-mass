@@ -490,7 +490,7 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
 const INSTRUMENTED_REST_METHODS = [
   'getCandles', 'getOrder', 'getOpenOrders', 'getOrderFills', 'getOrderFillSummary',
   'placeMarketBuy', 'placeLimitBuy', 'placeLimitSell',
-  'cancelOrder', 'getAccountBalance', 'getCurrentPrice', 'getBidAsk', 'getProductDetails',
+  'cancelOrder', 'getAccountBalance', 'getCurrentPrice', 'getBidAsk', 'getProductIncrements',
 ];
 
 /**
@@ -506,7 +506,7 @@ const isRateLimitError = (err) =>
  * Subset of INSTRUMENTED_REST_METHODS that require a valid API key. A SUCCESS on
  * one of these proves auth is working again, so it's the only signal allowed to
  * auto-clear AUTH_DENIED. Public methods (getCandles/getCurrentPrice/getBidAsk/
- * getProductDetails) succeed even while the key's IP is blocked, so a success
+ * getProductIncrements) succeed even while the key's IP is blocked, so a success
  * there must NOT clear the denial.
  */
 const AUTHENTICATED_REST_METHODS = new Set([

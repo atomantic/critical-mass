@@ -98,83 +98,94 @@ describe('Crypto.com getCurrentPrice', () => {
   }
 });
 
-// getProductDetails reports an unusable ticker as price:null (limit placements
-// only need the increments); the one caller that prices off it, placeMarketBuy,
-// must then refuse with PRICE_UNAVAILABLE without touching the order endpoint.
-describe('Gemini getProductDetails / placeMarketBuy with an unusable ticker', () => {
-  const route = (ticker, orderCalls) => async (url) => {
-    const u = String(url);
-    if (u.includes('/v1/symbols/details/')) {
-      return okJson({ tick_size: 0.0001, quote_increment: 0.01, min_order_size: '0.001' });
-    }
-    if (u.includes('/v1/pubticker/')) return okJson(ticker);
-    if (u.includes('/v1/order/new')) { orderCalls.push(u); return okJson({}); }
-    throw new Error(`unexpected endpoint ${u}`);
+// getProductIncrements is the one product-metadata method: it never reads the
+// ticker, so a failing ticker cannot block rounding. The one caller that prices
+// off the ticker, placeMarketBuy, reads increments and then the price (the same
+// two endpoints, in that order) and must refuse with PRICE_UNAVAILABLE without
+// touching the order endpoint.
+describe('getProductIncrements shape and market buys', () => {
+  const adapters = {
+    coinbase: {
+      productId: 'BTC-USDC',
+      expected: { baseIncrement: '0.00000001', quoteIncrement: '0.01', baseMinSize: '0.00000001' },
+      // Coinbase's product payload also carries quote_min_size and a price; neither may leak out.
+      route: () => async () => okJson({
+        base_increment: '0.00000001', quote_increment: '0.01', base_min_size: '0.00000001', quote_min_size: '1', price: '50000',
+      }),
+    },
+    gemini: {
+      productId: 'ETH-USD',
+      expected: { baseIncrement: '0.0001', quoteIncrement: '0.01', baseMinSize: '0.001' },
+      route: (ticker, calls = []) => async (url) => {
+        const u = String(url);
+        calls.push(u);
+        if (u.includes('/v1/symbols/details/')) return okJson({ tick_size: 0.0001, quote_increment: 0.01, min_order_size: '0.001' });
+        if (u.includes('/v1/pubticker/')) return okJson(ticker);
+        if (u.includes('/v1/order/new')) return okJson({ order_id: '1', executed_amount: '0', original_amount: '0.04', is_cancelled: true });
+        throw new Error(`unexpected endpoint ${u}`);
+      },
+      usable: { last: '2500.25' },
+      unusable: [['blank last', { last: '' }], ['zero last', { last: '0.00' }]],
+    },
+    cryptocom: {
+      productId: 'BTC-USDT',
+      expected: { baseIncrement: '0.0001', quoteIncrement: '0.1', baseMinSize: '0.001' },
+      route: (ticker, calls = []) => async (url) => {
+        const u = String(url);
+        calls.push(u);
+        if (u.includes('public/get-instruments')) {
+          return okJson({ code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: '0.0001', price_tick_size: '0.1', min_quantity: '0.001' }] } });
+        }
+        if (u.includes('public/get-tickers')) return okJson({ code: 0, result: { data: [{ i: 'BTC_USDT', ...ticker }] } });
+        if (u.includes('private/create-order')) return okJson({ code: 0, result: { order_id: '1' } });
+        throw new Error(`unexpected endpoint ${u}`);
+      },
+      usable: { a: '61000.5' },
+      unusable: [['no price fields', {}], ['zero price', { a: '0', b: '0' }]],
+    },
   };
+  const byName = () => ({ coinbase, gemini, cryptocom });
 
-  it('returns the increments and a numeric price when the ticker is usable', async () => {
-    global.fetch = route({ last: '2500.25' }, []);
-    const details = await gemini.getProductDetails('ETH-USD');
-    assert.equal(details.price, 2500.25);
-    assert.equal(details.baseIncrement, '0.0001');
-    assert.equal(details.baseMinSize, '0.001');
-  });
-
-  for (const [label, ticker] of [['blank last', { last: '' }], ['zero last', { last: '0.00' }]]) {
-    it(`returns price:null instead of throwing on ${label}, and placeMarketBuy throws PRICE_UNAVAILABLE`, async () => {
-      const orderCalls = [];
-      global.fetch = route(ticker, orderCalls);
-      const details = await gemini.getProductDetails('ETH-USD');
-      assert.equal(details.price, null);
-      assert.equal(details.baseIncrement, '0.0001');
-      assert.equal(details.quoteIncrement, '0.01');
-
-      await assert.rejects(() => gemini.placeMarketBuy('ETH-USD', 100), { code: 'PRICE_UNAVAILABLE' });
-      assert.deepEqual(orderCalls, [], 'no order may be sent without a price');
-    });
-  }
-});
-
-describe('Crypto.com getProductDetails / placeMarketBuy with an unusable ticker', () => {
-  const route = (ticker, orderCalls) => async (url) => {
-    const u = String(url);
-    if (u.includes('public/get-instruments')) {
-      return okJson({ code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: '0.0001', price_tick_size: '0.1', min_quantity: '0.001' }] } });
-    }
-    if (u.includes('public/get-tickers')) return okJson({ code: 0, result: { data: [{ i: 'BTC_USDT', ...ticker }] } });
-    if (u.includes('private/create-order')) { orderCalls.push(u); return okJson({ code: 0, result: { order_id: '1' } }); }
-    throw new Error(`unexpected endpoint ${u}`);
-  };
-
-  it('returns the increments and a numeric price when the ticker is usable', async () => {
-    global.fetch = route({ a: '61000.5' }, []);
-    const details = await cryptocom.getProductDetails('BTC-USDT');
-    assert.equal(details.price, 61000.5);
-    assert.equal(details.baseIncrement, '0.0001');
-    assert.equal(details.quoteIncrement, '0.1');
-    assert.equal(details.baseMinSize, '0.001');
-  });
-
-  for (const [label, ticker] of [['no price fields', {}], ['zero price', { a: '0', b: '0' }]]) {
-    it(`returns price:null instead of throwing on ${label}, and placeMarketBuy throws PRICE_UNAVAILABLE`, async () => {
-      const orderCalls = [];
-      global.fetch = route(ticker, orderCalls);
-      const details = await cryptocom.getProductDetails('BTC-USDT');
-      assert.equal(details.price, null);
-      assert.equal(details.baseIncrement, '0.0001');
-      assert.equal(details.quoteIncrement, '0.1');
-
-      await assert.rejects(() => cryptocom.placeMarketBuy('BTC-USDT', 100), { code: 'PRICE_UNAVAILABLE' });
-      assert.deepEqual(orderCalls, [], 'no order may be sent without a price');
+  for (const [name, spec] of Object.entries(adapters)) {
+    it(`${name} returns exactly {baseIncrement, quoteIncrement, baseMinSize} and no longer defines getProductDetails`, async () => {
+      const adapter = byName()[name];
+      global.fetch = spec.route({ last: '1', a: '1' });
+      assert.deepEqual(await adapter.getProductIncrements(spec.productId), spec.expected);
+      assert.equal(adapter.getProductDetails, undefined);
     });
   }
 
-  it('still propagates a non-price failure from the ticker lookup', async () => {
-    global.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('public/get-instruments')) return okJson({ code: 0, result: { data: [{ symbol: 'BTC_USDT' }] } });
-      return okJson({ code: 0, result: { data: [] } });
-    };
-    await assert.rejects(() => cryptocom.getProductDetails('BTC-USDT'), /Ticker not found/);
-  });
+  for (const name of ['gemini', 'cryptocom']) {
+    const spec = adapters[name];
+
+    it(`${name} getProductIncrements never reads the ticker, so a failing ticker cannot block it`, async () => {
+      const calls = [];
+      const inner = spec.route(spec.usable, calls);
+      global.fetch = async (url) => {
+        if (String(url).includes('pubticker') || String(url).includes('get-tickers')) throw new Error('ticker 503');
+        return inner(url);
+      };
+      assert.deepEqual(await byName()[name].getProductIncrements(spec.productId), spec.expected);
+      assert.equal(calls.length, 1, 'only the instrument endpoint is requested');
+    });
+
+    it(`${name} placeMarketBuy requests the increments then the ticker, then the order`, async () => {
+      const calls = [];
+      global.fetch = spec.route(spec.usable, calls);
+      await byName()[name].placeMarketBuy(spec.productId, 100);
+      const order = (u) => (name === 'gemini'
+        ? ['/v1/symbols/details/', '/v1/pubticker/', '/v1/order/new']
+        : ['public/get-instruments', 'public/get-tickers', 'private/create-order']).findIndex((needle) => u.includes(needle));
+      assert.deepEqual(calls.map(order), [0, 1, 2]);
+    });
+
+    for (const [label, ticker] of spec.unusable) {
+      it(`${name} placeMarketBuy throws PRICE_UNAVAILABLE on ${label} without sending an order`, async () => {
+        const calls = [];
+        global.fetch = spec.route(ticker, calls);
+        await assert.rejects(() => byName()[name].placeMarketBuy(spec.productId, 100), { code: 'PRICE_UNAVAILABLE' });
+        assert.ok(!calls.some((u) => u.includes('order/new') || u.includes('create-order')), 'no order may be sent without a price');
+      });
+    }
+  }
 });

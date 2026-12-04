@@ -195,10 +195,10 @@ const main = async () => {
     console.log(`Hold: ${baseBalance.hold.toFixed(8)}`);
     console.log(`Total: ${baseBalance.total.toFixed(8)}`);
 
-    // Show product details
+    // Show product increments
     console.log(`\n--- Product: ${config.productId} ---`);
-    const productDetails = await adapter.getProductDetails(config.productId);
-    console.log(JSON.stringify(productDetails, null, 2));
+    const productIncrements = await adapter.getProductIncrements(config.productId);
+    console.log(JSON.stringify(productIncrements, null, 2));
 
     return;
   }

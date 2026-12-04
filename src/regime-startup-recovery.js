@@ -54,7 +54,7 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
  * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
- * @property {() => import('./types').ProductDetails} getProductDetails
+ * @property {() => import('./types').ProductIncrements} getProductDetails
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill

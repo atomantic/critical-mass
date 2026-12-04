@@ -64,7 +64,7 @@ const PRICE = 2000;
 const { createEngineClientOrderId } = require('../src/engine-client-order-id');
 
 const makeAdapter = (over = {}) => ({
-  getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+  getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
   getCurrentPrice: async () => PRICE,
   getOpenOrders: async () => [{
     orderId: ORPHAN_ORDER_ID,

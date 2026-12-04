@@ -21,7 +21,7 @@ const { deferred } = require('./helpers/deferred');
 
 const makeRunningEngine = async (pair) => {
   const engine = createRegimeEngine('coinbase', pair, { dryRun: true, productId: pair }, {});
-  engine._test.setAdapter({ getProductDetails: async () => null, loadCredentials: () => ({}) });
+  engine._test.setAdapter({ getProductIncrements: async () => null, loadCredentials: () => ({}) });
   assert.equal((await engine.start()).success, true);
   return engine;
 };

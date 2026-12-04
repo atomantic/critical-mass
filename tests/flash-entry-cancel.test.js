@@ -51,7 +51,7 @@ const makeAdapter = () => {
   const adapter = {
     hold: false,
     held,
-    getProductDetails: async () => null,
+    getProductIncrements: async () => null,
     loadCredentials: () => ({}),
     getCandles: async () => { throw new Error('offline (test)'); },
     getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),

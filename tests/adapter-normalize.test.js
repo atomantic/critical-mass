@@ -11,9 +11,10 @@ it('rejects below-minimum limit orders locally and returns the caller client ord
 
   for (const adapter of adapters) {
     await t.test(adapter.name, async () => {
-      adapter.getProductIncrements = adapter.getProductDetails = async () => ({
-        baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.002', quoteMinSize: '1', price: 100,
+      adapter.getProductIncrements = async () => ({
+        baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.002',
       });
+      adapter.getCurrentPrice = async () => 100;
       const clientOrderId = 'below-minimum-2422';
       for (const placeLimit of [adapter.placeLimitBuy, adapter.placeLimitSell]) {
         const result = await placeLimit('ETH-USD', 0.0019, 100.019, { clientOrderId });

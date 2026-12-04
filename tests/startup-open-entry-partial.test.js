@@ -70,7 +70,7 @@ const OPEN_PARTIAL = {
 const makeEngine = (pair, fillSource, openOrder = OPEN_PARTIAL, adapterOver = {}) => {
   const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
   eng._test.setAdapter({
-    getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+    getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     getCurrentPrice: async () => 50000,
     // Engine entries carry the fund tag; startup only acts on tagged orphans (#2574).
     getOpenOrders: async () => [{ clientOrderId: createEngineClientOrderId('coinbase', pair), ...openOrder }],

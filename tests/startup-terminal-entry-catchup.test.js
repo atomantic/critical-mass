@@ -83,7 +83,7 @@ const startEngine = (eng, waits = [2000]) =>
  * @returns {Object}
  */
 const makeAdapter = (over = {}) => ({
-  getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+  getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
   getCurrentPrice: async () => 2000,
   getOpenOrders: async () => [],
   getAccountBalance: async () => ({ available: 0, hold: 0 }),

@@ -32,7 +32,7 @@ const roundAndFormat = (value, increment, tick = parseFloat(increment)) => {
 };
 
 /**
- * @param {import('../types').ProductDetails} product
+ * @param {import('../types').ProductIncrements} product
  * @param {number} baseAmount
  * @returns {{roundedAmount: number, minimum: number, baseIncrement: number, size?: string, rejected?: string}}
  */
@@ -48,7 +48,7 @@ const prepareOrderSize = (product, baseAmount) => {
 };
 
 /**
- * @param {import('../types').ProductDetails} product
+ * @param {import('../types').ProductIncrements} product
  * @param {number} baseAmount
  * @param {number} price
  */

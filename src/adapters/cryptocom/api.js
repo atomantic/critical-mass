@@ -20,7 +20,7 @@ const { createIncrementsCache } = require('../increments-cache');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
- * @typedef {import('../../types').ProductDetails} ProductDetails
+ * @typedef {import('../../types').ProductIncrements} ProductIncrements
  * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').OrderDetails} OrderDetails
@@ -352,7 +352,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * in-flight deduplication. Never reads the live ticker, so a failing public
    * ticker cannot block limit placement.
    * @param {string} productId - Product ID
-   * @returns {Promise<Readonly<Pick<ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}
+   * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
     const instrument = toCryptocomSymbol(productId);
@@ -372,26 +372,6 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   });
 
   /**
-   * Get product details: cached increments plus the live price.
-   * A ticker without a usable price is reported as price:null; only the
-   * market-buy path (which needs a price) refuses on it.
-   * @param {string} productId - Product ID
-   * @returns {Promise<ProductDetails>} Product details
-   */
-  adapter.getProductDetails = async (productId) => {
-    const increments = await adapter.getProductIncrements(productId);
-    const price = await adapter.getCurrentPrice(productId).catch((err) => {
-      if (err?.code === 'PRICE_UNAVAILABLE') return null;
-      throw err;
-    });
-    return {
-      ...increments,
-      quoteMinSize: (parseFloat(increments.baseMinSize) * price).toString(),
-      price,
-    };
-  };
-
-  /**
    * Place a market buy order using notional (quote amount)
    * @param {string} productId - Product ID
    * @param {number} quoteAmount - Amount in quote currency to spend
@@ -402,9 +382,9 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const instrument = toCryptocomSymbol(productId);
     const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
 
-    // Get product details for quantity precision
-    const details = await adapter.getProductDetails(productId);
-    const price = details.price;
+    // Get product increments for quantity precision
+    const details = await adapter.getProductIncrements(productId);
+    const price = await adapter.getCurrentPrice(productId);
     if (!(price > 0)) throw createPriceUnavailableError('cryptocom', productId, price);
 
     const qtyTickSize = parseFloat(details.baseIncrement) || 1;

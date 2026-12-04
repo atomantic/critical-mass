@@ -52,10 +52,11 @@ afterEach(() => {
 
 const adapterFor = (c) => {
   const adapter = c.create(keysPath);
-  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = async () => ({
     baseIncrement: '0.001', quoteIncrement: '0.01',
-    baseMinSize: '0.001', quoteMinSize: '1', price: 100,
+    baseMinSize: '0.001',
   });
+  adapter.getCurrentPrice = async () => 100;
   return adapter;
 };
 const installFailure = (c, status) => {

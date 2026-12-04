@@ -18,7 +18,7 @@ dryRunState.forceSave = () => { saved++; };
 after(() => { configUtils.updateRegimeConfig = oldUpdate; feedModule.createWebSocketFeed = oldFeed; dryRunState.forceSave = oldForceSave; isolated.cleanup(); });
 const makeEngine = (pair) => {
   const engine = createRegimeEngine('coinbase', pair, { dryRun: true, productId: pair }, {});
-  engine._test.setAdapter({ getProductDetails: async () => null, loadCredentials: () => ({}) });
+  engine._test.setAdapter({ getProductIncrements: async () => null, loadCredentials: () => ({}) });
   return engine;
 };
 
@@ -41,7 +41,7 @@ it('stop waits for a pending start, then clears the resources created by its lat
   let finishConnect;
   const pending = new Promise(resolve => { finishConnect = resolve; });
   connect = () => {};
-  engine._test.setAdapter({ getProductDetails: () => pending, loadCredentials: () => ({}) });
+  engine._test.setAdapter({ getProductIncrements: () => pending, loadCredentials: () => ({}) });
   const started = engine.start();
   await new Promise(resolve => setImmediate(resolve));
   let stopped = false;

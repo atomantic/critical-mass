@@ -88,7 +88,7 @@ const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrd
   const cancelled = new Set();
   const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
   const adapter = {
-    getProductDetails: async () => productDetails,
+    getProductIncrements: async () => productDetails,
     getCurrentPrice: async () => 92000,
     getOpenOrders: async () => openOrders(),
     getAccountBalance: async () => ({ available: 0, hold: 0 }),

@@ -142,7 +142,7 @@ describe('findPlacementOnExchange', () => {
     // 512.6 @ qty tick 1 to 512 (0.12%, past the 0.1% size tolerance).
     const coarse = { baseIncrement: '1', quoteIncrement: '0.00001' };
     const croIntent = intent({ side: 'sell', price: 0.1234567, size: 512.6 });
-    const withIncrements = (adapter, details = coarse) => ({ ...adapter, getProductDetails: async () => details });
+    const withIncrements = (adapter, details = coarse) => ({ ...adapter, getProductIncrements: async () => details });
     const searchCro = (adapter) => search(adapter, { intent: croIntent });
 
     it('matches a resting order at the floored price and size', async () => {
@@ -160,7 +160,7 @@ describe('findPlacementOnExchange', () => {
     });
 
     it('stays inconclusive when the product increments cannot be read', async () => {
-      const adapter = { ...makeAdapter(), getProductDetails: async () => { throw new Error('503'); } };
+      const adapter = { ...makeAdapter(), getProductIncrements: async () => { throw new Error('503'); } };
       assert.equal((await searchCro(adapter)).verdict, 'inconclusive');
     });
   });

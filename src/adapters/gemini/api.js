@@ -22,7 +22,7 @@ const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
- * @typedef {import('../../types').ProductDetails} ProductDetails
+ * @typedef {import('../../types').ProductIncrements} ProductIncrements
  * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').LimitBuyResult} LimitBuyResult
@@ -305,7 +305,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * in-flight deduplication. Never reads the live ticker, so a failing public
    * ticker cannot block limit placement.
    * @param {string} productId - Product ID
-   * @returns {Promise<Readonly<Pick<ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}
+   * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
     const details = await makePublicRequest(`/v1/symbols/details/${toGeminiSymbol(productId)}`);
@@ -315,26 +315,6 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       baseMinSize: details.min_order_size?.toString() || '0.00001',
     };
   });
-
-  /**
-   * Get product details: cached increments plus the live price.
-   * A ticker without a usable price is reported as price:null; only the
-   * market-buy path (which needs a price) refuses on it.
-   * @param {string} productId - Product ID
-   * @returns {Promise<ProductDetails>} Product details
-   */
-  adapter.getProductDetails = async (productId) => {
-    const increments = await adapter.getProductIncrements(productId);
-    const price = await adapter.getCurrentPrice(productId).catch((err) => {
-      if (err?.code === 'PRICE_UNAVAILABLE') return null;
-      throw err;
-    });
-    return {
-      ...increments,
-      quoteMinSize: (parseFloat(increments.baseMinSize) * price).toString(),
-      price,
-    };
-  };
 
   /**
    * Place a market buy order
@@ -348,14 +328,14 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const symbol = toGeminiSymbol(productId);
     const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
 
-    // Fetch product details so amount/price honor the symbol's tick sizes.
+    // Fetch product increments so amount/price honor the symbol's tick sizes.
     // Gemini rejects (InvalidQuantity/InvalidPrice) any value finer than the
     // symbol's tick, so an un-floored amount like 0.03980002 fails on every
     // non-1e-8-tick symbol. Mirror the limit paths' floorToIncrement rounding
     // and min-size guard rather than the old hardcoded toFixed(8)/toFixed(2).
     // (issue #208B)
-    const product = await adapter.getProductDetails(productId);
-    const currentPrice = product.price;
+    const product = await adapter.getProductIncrements(productId);
+    const currentPrice = await adapter.getCurrentPrice(productId);
     if (!(currentPrice > 0)) throw createPriceUnavailableError('gemini', productId, currentPrice);
 
     // Aggressive IOC limit above market to simulate a market buy.

@@ -58,13 +58,12 @@ const installStatusMock = (status, statusText, body, headers = {}, only = () => 
 };
 
 const stubProductDetails = (adapter) => {
-  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = async () => ({
     baseIncrement: '0.00000001',
     quoteIncrement: '0.01',
     baseMinSize: '0.00001',
-    quoteMinSize: '0.1',
-    price: 50000,
   });
+  adapter.getCurrentPrice = async () => 50000;
 };
 
 describe('coinbase HTTP 429 / 5xx handling on GET requests', () => {

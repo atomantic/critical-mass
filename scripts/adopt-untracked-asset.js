@@ -148,7 +148,7 @@ async function main() {
 
   const fifo = fifoRemaining(fills);
   // Dust below what the exchange can trade is not a real open position.
-  const product = await adapter.getProductDetails(PAIR).catch(() => null);
+  const product = await adapter.getProductIncrements(PAIR).catch(() => null);
   const tolerance = Number(product?.baseMinSize) || 0;
   const costBasis = roundUSDC(untracked * fifo.unit);
 

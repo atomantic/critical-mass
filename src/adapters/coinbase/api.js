@@ -18,7 +18,7 @@ const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
- * @typedef {import('../../types').ProductDetails} ProductDetails
+ * @typedef {import('../../types').ProductIncrements} ProductIncrements
  * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').LimitBuyResult} LimitBuyResult
@@ -345,7 +345,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * in-flight deduplication. Never reads the live price, so order placement
    * does not depend on the price being fresh.
    * @param {string} productId - Product ID
-   * @returns {Promise<Readonly<Omit<ProductDetails, 'price'>>>}
+   * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
     const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`);
@@ -353,25 +353,8 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       baseIncrement: data.base_increment,
       quoteIncrement: data.quote_increment,
       baseMinSize: data.base_min_size,
-      quoteMinSize: data.quote_min_size,
     };
   });
-
-  /**
-   * Get product details including base/quote increments
-   * @param {string} productId - Product ID
-   * @returns {Promise<ProductDetails>} Product details
-   */
-  adapter.getProductDetails = async (productId) => {
-    const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`);
-    return {
-      baseIncrement: data.base_increment,
-      quoteIncrement: data.quote_increment,
-      baseMinSize: data.base_min_size,
-      quoteMinSize: data.quote_min_size,
-      price: parseFloat(data.price),
-    };
-  };
 
   /**
    * Place a market buy order using quote currency (USDC)

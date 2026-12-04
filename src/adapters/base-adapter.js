@@ -38,9 +38,9 @@ const restQueueTiming = new AsyncLocalStorage();
  *   @param {string} productId - Product ID (e.g., 'BTC-USDC', 'BTCUSD')
  *   @returns {Promise<number>}
  *
- * getProductDetails(productId) - Get product trading details
+ * getProductIncrements(productId) - Get the product's order increments (cached; never reads the live price)
  *   @param {string} productId - Product ID
- *   @returns {Promise<{baseIncrement: string, quoteIncrement: string, baseMinSize: string, quoteMinSize: string, price: number}>}
+ *   @returns {Promise<{baseIncrement: string, quoteIncrement: string, baseMinSize: string}>}
  *
  * placeMarketBuy(productId, quoteAmount, options) - Place market buy order
  *   @param {string} productId - Product ID
@@ -88,7 +88,7 @@ const REQUIRED_METHODS = [
   'loadCredentials',
   'getAccountBalance',
   'getCurrentPrice',
-  'getProductDetails',
+  'getProductIncrements',
   'placeMarketBuy',
   'placeLimitSell',
   'getOrder',
@@ -145,7 +145,7 @@ const validateAdapter = (adapter, name) => {
  * Create a base adapter with default implementations (for optional methods)
  * @param {string} exchangeName - Name of the exchange
  * @returns {{name: string, getOrderFillSummary: (orderId: string) => Promise<FillSummary>,
- *   getProductIncrements?: (productId: string) => Promise<Readonly<Pick<import('../types').ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}} Base adapter object
+ *   getProductIncrements?: (productId: string) => Promise<Readonly<import('../types').ProductIncrements>>}} Base adapter object
  */
 const createBaseAdapter = (exchangeName) => ({
   name: exchangeName,

@@ -66,7 +66,7 @@ const TP_ORDER_ID = 'tp-manual-old';
  * the per-test override for the restored body's TP order lookup.
  */
 const makeAdapter = (over = {}) => ({
-  getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+  getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
   getCurrentPrice: async () => 92000,
   getOpenOrders: async () => [],
   getAccountBalance: async () => ({ available: 0, hold: 0 }),

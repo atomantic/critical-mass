@@ -276,7 +276,7 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
       pair,
       cancelResult: EXECUTION,
       adapter: {
-        getProductDetails: async () => ({ ...PRODUCT_DETAILS, quoteIncrement: '0.01' }),
+        getProductIncrements: async () => ({ ...PRODUCT_DETAILS, quoteIncrement: '0.01' }),
         getCurrentPrice: async () => 50000,
         getAccountBalance: async () => ({ available: 0, hold: 0 }),
         loadCredentials: () => ({ apiKey: 'test', apiSecret: 'test' }),
@@ -445,7 +445,7 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
         pair,
         cancelResult: { cancelled: true, filled: false, filledSize: 0 },
         adapter: {
-          getProductDetails: async () => ({ ...PRODUCT_DETAILS, quoteIncrement: '0.01' }),
+          getProductIncrements: async () => ({ ...PRODUCT_DETAILS, quoteIncrement: '0.01' }),
           getCurrentPrice: async () => 50000,
           getAccountBalance: async () => ({ available: 0, hold: 0 }),
           loadCredentials: () => ({ apiKey: 'test', apiSecret: 'test' }),

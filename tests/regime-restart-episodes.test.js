@@ -33,7 +33,7 @@ const makeEngine = (pair, dryRun = true, adapterOverrides = {}) => {
     macroRegimeEnabled: false,
   });
   eng._test.setAdapter({
-    getProductDetails: async () => null, loadCredentials: () => ({}),
+    getProductIncrements: async () => null, loadCredentials: () => ({}),
     getCandles: async () => [], getCurrentPrice: async () => 100,
     getAccountBalance: async () => ({ available: 0, hold: 0 }),
     getOpenOrders: async () => [], getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),

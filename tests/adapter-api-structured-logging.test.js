@@ -73,12 +73,12 @@ describe('adapter API structured logging', () => {
         apiSecret: 'test-api-secret-456',
       }));
       const cryptocom = createCryptocomAdapter(cryptocomKeys);
-      cryptocom.getProductIncrements = cryptocom.getProductDetails = async () => ({
+      cryptocom.getProductIncrements = async () => ({
         baseIncrement: '0.001',
         quoteIncrement: '0.01',
         baseMinSize: '0.01',
-        price: 100,
       });
+      cryptocom.getCurrentPrice = async () => 100;
       await cryptocom.placeLimitSell('BTC-USD', 0.0099, 100);
 
       const geminiKeys = path.join(tempDir, 'gemini.json');
