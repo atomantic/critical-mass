@@ -1,0 +1,1 @@
+- Show trimmed engine handler errors when no exchange key file exists, while keeping credential lookup failures fail-closed.
