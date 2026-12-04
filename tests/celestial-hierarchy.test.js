@@ -695,8 +695,7 @@ describe('createInitialCelestialState', () => {
   it('returns zeroed state with version 1', () => {
     const state = createInitialCelestialState();
     assert.equal(state.bodiesCompleted, 0);
-    assert.equal(state.bodiesRealizedPnL, 0);
-    assert.equal(state.bodiesRealizedAssetPnL, 0);
+    assert.deepEqual(Object.keys(state).sort(), ['bodiesCompleted', 'stateVersion']);
     assert.equal(state.stateVersion, 1);
   });
 });
@@ -973,13 +972,11 @@ describe('buildCelestialPayload', () => {
   it('returns the full status shape for a populated position', () => {
     const position = {
       celestialBodies: [baseBody],
-      celestialState: { bodiesCompleted: 7, bodiesRealizedPnL: 123.45, bodiesRealizedAssetPnL: 0.01 },
+      celestialState: { bodiesCompleted: 7 },
     };
     const payload = buildCelestialPayload(position);
     assert.equal(payload.bodiesActive, 1);
     assert.equal(payload.bodiesCompleted, 7);
-    assert.equal(payload.bodiesRealizedPnL, 123.45);
-    assert.equal(payload.bodiesRealizedAssetPnL, 0.01);
     assert.ok(Array.isArray(payload.bodies));
     assert.ok(payload.tierSummary);
   });
@@ -1015,8 +1012,6 @@ describe('buildCelestialPayload', () => {
     const empty = buildCelestialPayload(null);
     assert.equal(empty.bodiesActive, 0);
     assert.equal(empty.bodiesCompleted, 0);
-    assert.equal(empty.bodiesRealizedPnL, 0);
-    assert.equal(empty.bodiesRealizedAssetPnL, 0);
     assert.deepEqual(empty.bodies, []);
   });
 

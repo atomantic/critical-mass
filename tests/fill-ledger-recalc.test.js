@@ -319,7 +319,7 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
     return { call: handlers.get('regime:recalculate'), calls };
   };
   const newState = () => ({
-    position: { cyclesCompleted: 0, realizedPnL: 0, realizedAssetPnL: 0, cycleBuys: 0, ...LIVE, celestialState: { bodiesRealizedPnL: 0 } },
+    position: { cyclesCompleted: 0, realizedPnL: 0, realizedAssetPnL: 0, cycleBuys: 0, ...LIVE, celestialState: { bodiesCompleted: 0 } },
     regime: { mode: 'HARVEST' },
   });
 

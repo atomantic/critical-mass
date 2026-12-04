@@ -54,8 +54,6 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
 /**
  * @typedef {Object} CelestialState
  * @property {number} bodiesCompleted - Total body TP fills (all time)
- * @property {number} bodiesRealizedPnL - Cumulative USD P&L
- * @property {number} bodiesRealizedAssetPnL - Cumulative BTC holdback reserves
  * @property {number} stateVersion - Schema version
  */
 
@@ -510,8 +508,6 @@ const migrateFromLegacy = (positionState, maxUsdcDeployed) => {
  */
 const createInitialCelestialState = () => ({
   bodiesCompleted: 0,
-  bodiesRealizedPnL: 0,
-  bodiesRealizedAssetPnL: 0,
   stateVersion: 1,
 });
 
@@ -596,8 +592,6 @@ const buildCelestialPayload = (position) => {
     }),
     bodiesActive: bodies.length,
     bodiesCompleted: position?.celestialState?.bodiesCompleted || 0,
-    bodiesRealizedPnL: position?.celestialState?.bodiesRealizedPnL || 0,
-    bodiesRealizedAssetPnL: position?.celestialState?.bodiesRealizedAssetPnL || 0,
     tierSummary: getTierSummary(bodies),
   };
 };

@@ -2537,7 +2537,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       exchange, pair, isRunning, isDryRun, config, marketState, positionState,
       regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
       orderExecutor, fillDrift, positionCoverage, calculateApyMetrics,
-      tpOptimizer, sizeOptimizer, fillLedger, closedTrades,
+      tpOptimizer, sizeOptimizer, fillLedger,
     });
   };
 
@@ -2883,10 +2883,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     const derived = fillLedger.getDerivedRealizedPnL();
     next.realizedPnL = derived.realizedPnL;
     next.realizedAssetPnL = derived.realizedAssetPnL;
-    if (next.celestialState) {
-      next.celestialState.bodiesRealizedPnL = derived.realizedPnL;
-      next.celestialState.bodiesRealizedAssetPnL = derived.realizedAssetPnL;
-    }
     saveFundRegimeState(exchange, pair, { position: next, regime: regimeDetector.getState(),
       tpOptimizer: tpOptimizer.exportState(), sizeOptimizer: sizeOptimizer.exportState() });
     const bodies = positionState.celestialBodies;

@@ -38,18 +38,22 @@ const valueHeldPosition = (position, price) => {
 };
 
 /**
- * Calculate APY and return metrics.
+ * Capital figures every return percentage is measured against.
  *
- * Glossary (capital fields are unfortunately overloaded — fixing names
- * elsewhere is a bigger refactor, so each is documented here):
- *   - depositedCapital: USD the user actually moved into the bot. The
- *     denominator for ALL return percentages — this is your principal.
- *   - maxUsdcDeployed: budget cap the bot can deploy at any time. May exceed
- *     depositedCapital if the user has authorized leveraging realized profits.
- *   - initialCapital, originalCapital, currentCapital: legacy aliases kept
- *     for compatibility; do not use for new computations.
- *
- * Return decomposition:
+ * @param {Object} positionState
+ * @param {Object} config
+ * @returns {{maxUsdcDeployed: number, depositedCapital: number, initialCapital: number}}
+ */
+const resolveCapitalBasis = (positionState, config) => {
+  const maxUsdcDeployed = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
+  const autoDerivedCapital = Math.max(0, roundUSDC(maxUsdcDeployed - (positionState.realizedPnL || 0)));
+  const depositedCapital = resolveDepositedCapital(positionState, config) || autoDerivedCapital;
+  const initialCapital = positionState.initialCapital || config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
+  return { maxUsdcDeployed, depositedCapital, initialCapital };
+};
+
+/**
+ * Return decomposition (pure, unrounded):
  *   - realizedReturn (USD): position.realizedPnL — proceeds − cost on sells
  *     already executed. Locked in.
  *   - unrealizedReturn (USD): the held position's unrealized P&L
@@ -57,15 +61,58 @@ const valueHeldPosition = (position, price) => {
  *     price (reserves are zero-cost). Moves with the market; not yet locked in.
  *   - totalReturn = realizedReturn + unrealizedReturn — the user's true
  *     economic gain over the principal.
+ *   - Percentages are over depositedCapital (falling back to initialCapital).
+ *   - priceUnknown: there is open inventory but no usable price. Open inventory
+ *     would mark to $0 and the whole cost basis would read as a loss, so
+ *     unrealizedReturn is reported as 0 instead.
  *
- * Old totalLiquidValue (= realizedPnL + reserves_value_at_current_price)
- * double-counted reserves: it treated the full market value of held BTC as
- * "return" instead of subtracting the cost the bot paid for that BTC.
+ * @param {Object} positionState
+ * @param {Object} config
+ * @param {Object} marketState
+ * @returns {{realizedReturn: number, unrealizedReturn: number, totalReturn: number,
+ *   realizedReturnPercent: number, unrealizedReturnPercent: number,
+ *   totalReturnPercent: number, priceUnknown: boolean}}
+ */
+const decomposeReturns = (positionState, config, marketState) => {
+  const { depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
+  const realizedReturn = positionState.realizedPnL || 0;
+  const currentPrice = marketState?.lastPrice || 0;
+  // Reserves are zero-cost (their cost is implicitly written off,
+  // docs/pnl-architecture.md), so their whole market value is return.
+  const reservesQty = positionState.realizedAssetPnL || 0;
+  const held = valueHeldPosition(positionState, currentPrice);
+  const priceUnknown = !(currentPrice > 0) && (reservesQty + held.qty > 0 || held.cost > 0);
+  // The held position is valued exactly as the engine tick values it, so APY,
+  // Overview, Cost Basis and the position card all agree.
+  const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + reservesQty * currentPrice;
+  const totalReturn = realizedReturn + unrealizedReturn;
+  const denom = depositedCapital || initialCapital || 1;
+  return {
+    realizedReturn,
+    unrealizedReturn,
+    totalReturn,
+    realizedReturnPercent: (realizedReturn / denom) * 100,
+    unrealizedReturnPercent: (unrealizedReturn / denom) * 100,
+    totalReturnPercent: (totalReturn / denom) * 100,
+    priceUnknown,
+  };
+};
+
+/**
+ * Calculate APY and return metrics. Returns exactly the keys the admin reads.
  *
- * APY math: time-weighted compounding. Given a total return r over t years,
- * APY = (1 + r)^(1/t) − 1. The old form (1 + r/t/365)^365 conflated
- * "extrapolate daily return" with "compound it daily" — and could only be
- * tamed by a 10%/day clamp and a 99,999% APY ceiling.
+ * Glossary (capital fields are unfortunately overloaded — fixing names
+ * elsewhere is a bigger refactor, so each is documented here):
+ *   - depositedCapital: USD the user actually moved into the bot. The
+ *     denominator for ALL return percentages — this is your principal.
+ *   - maxUsdcDeployed: budget cap the bot can deploy at any time. May exceed
+ *     depositedCapital if the user has authorized leveraging realized profits.
+ *   - initialCapital: legacy starting capital; only a fallback denominator.
+ *
+ * APY math: time-weighted compounding over decomposeReturns().totalReturnPercent.
+ * Given a total return r over t years, APY = (1 + r)^(1/t) − 1. The old form
+ * (1 + r/t/365)^365 conflated "extrapolate daily return" with "compound it
+ * daily" — and could only be tamed by a 10%/day clamp and a 99,999% APY ceiling.
  *
  * @param {Object} positionState - Current position state
  * @param {Object} config - Regime config
@@ -75,13 +122,8 @@ const valueHeldPosition = (position, price) => {
 const calculateApyMetrics = (positionState, config, marketState) => {
   const now = Date.now();
   const startTime = positionState.engineStartTime;
-  const maxUsdcDeployed = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
-  const realizedReturn = positionState.realizedPnL || 0;
-
-  const autoDerivedCapital = Math.max(0, roundUSDC(maxUsdcDeployed - realizedReturn));
-  const depositedCapital = resolveDepositedCapital(positionState, config) || autoDerivedCapital;
-
-  const initialCapital = positionState.initialCapital || config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
+  const { maxUsdcDeployed, depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
+  const { realizedReturn, totalReturnPercent, priceUnknown } = decomposeReturns(positionState, config, marketState);
 
   // Cost basis of currently-held position (bodies + reserves).
   const bodyCost = (positionState.celestialBodies || [])
@@ -93,37 +135,9 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const additionalCycleCost = Math.max(0, (positionState.totalCostBasis || 0) - bodyCost);
   const deployedInPosition = bodyCost + pendingEntryCost + pendingLadderCost + additionalCycleCost;
   const availableCapital = Math.max(0, maxUsdcDeployed - deployedInPosition);
-  const currentPrice = marketState.lastPrice || 0;
 
-  // Legacy aliases
-  const currentCapital = maxUsdcDeployed;
-  const deployedCapital = deployedInPosition;
-  const originalCapital = depositedCapital;
-
-  // Asset breakdown: position split into "held in bodies" vs "reserves".
-  // Reserves are zero-cost (their cost is implicitly written off,
-  // docs/pnl-architecture.md), so their whole market value is return.
   const reservesQty = positionState.realizedAssetPnL || 0;
-  const held = valueHeldPosition(positionState, currentPrice);
-  const activeQty = held.qty;
-  const totalHeldQty = reservesQty + activeQty;
-  const assetValueUsd = reservesQty * currentPrice;  // legacy field — "what reserves are worth now"
-
-  // Without a usable price, open inventory marks to $0 and the whole cost basis
-  // would read as a loss (-100% return / APY). Report no unrealized P&L instead.
-  const priceAvailable = currentPrice > 0;
-  const priceUnknown = !priceAvailable && (totalHeldQty > 0 || held.cost > 0);
-  // The held position is valued exactly as the engine tick values it, so APY,
-  // Overview, Cost Basis and the position card all agree.
-  const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + assetValueUsd;
-
-  // Total economic return over principal: realized + unrealized.
-  const totalReturn = realizedReturn + unrealizedReturn;
-  // Legacy "totalLiquidValue" — kept for compatibility with consumers that
-  // expect realized USD + market value of reserves. Marked deprecated.
-  const totalLiquidValue = realizedReturn + assetValueUsd;
-
-  const denom = depositedCapital || initialCapital || 1;
+  const activeQty = valueHeldPosition(positionState, marketState?.lastPrice || 0).qty;
 
   const hasEnoughData = Boolean(startTime && now - startTime >= 24 * 60 * 60 * 1000);
   // Projections need both enough history and a price to value open inventory.
@@ -133,19 +147,13 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const zeroMetrics = {
     engineStartTime: startTime,
     depositedCapital, maxUsdcDeployed, deployedInPosition, availableCapital,
-    originalCapital, initialCapital, currentCapital, deployedCapital,
-    elapsedMs: startTime ? now - startTime : 0,
+    initialCapital,
     elapsedDays: 0,
-    totalUsdcReturn: 0, totalUsdcReturnPercent: 0, estimatedDailyUsdc: 0,
-    totalAssetReturn: 0, assetValueUsd: 0, estimatedDailyAsset: 0,
-    totalLiquidValue: 0, totalLiquidValuePercent: 0,
-    realizedReturn: 0, realizedReturnPercent: 0,
-    unrealizedReturn: 0, unrealizedReturnPercent: 0,
-    totalReturn: 0, totalReturnPercent: 0,
-    dailyReturnPercent: 0, estimatedAnnualReturn: 0, estimatedApy: 0,
-    cyclesPerDay: 0, avgPnlPerCycle: 0,
+    estimatedDailyUsdc: 0,
+    estimatedDailyAsset: 0,
+    estimatedApy: 0,
+    cyclesPerDay: 0,
     isApyClamped: false,
-    priceAvailable,
     projectionReady: hasEnoughData,
   };
 
@@ -153,14 +161,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     return zeroMetrics;
   }
 
-  const elapsedMs = now - startTime;
-  const elapsedDays = elapsedMs / (1000 * 60 * 60 * 24);
-
-  const realizedReturnPercent = (realizedReturn / denom) * 100;
-  const unrealizedReturnPercent = (unrealizedReturn / denom) * 100;
-  const totalReturnPercent = (totalReturn / denom) * 100;
-  const totalLiquidValuePercent = (totalLiquidValue / denom) * 100;
-  const totalUsdcReturnPercent = realizedReturnPercent; // legacy alias
+  const elapsedDays = (now - startTime) / (1000 * 60 * 60 * 24);
 
   // Time-weighted APY: if return r over y years, APY = (1+r)^(1/y) − 1.
   // Uses totalReturnPercent (realized + unrealized) as the basis since that's
@@ -180,24 +181,12 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     }
   }
 
-  // Linear daily/annual extrapolation — useful as a "current run rate" but
-  // doesn't compound. Always shown alongside estimatedApy for context.
-  const dailyReturnPercent = canProject && elapsedDays > 0
-    ? totalReturnPercent / elapsedDays
-    : 0;
-  const estimatedAnnualReturn = canProject ? dailyReturnPercent * 365 : 0;
-
   const cyclesPerDay = hasEnoughData && elapsedDays > 0
     ? positionState.cyclesCompleted / elapsedDays
     : 0;
 
-  const avgPnlPerCycle = positionState.cyclesCompleted > 0
-    ? realizedReturn / positionState.cyclesCompleted
-    : 0;
-
   const estimatedDailyUsdc = hasEnoughData && elapsedDays > 0 ? realizedReturn / elapsedDays : 0;
   const estimatedDailyAsset = hasEnoughData && elapsedDays > 0 ? reservesQty / elapsedDays : 0;
-  const estimatedDailyLiquid = canProject && elapsedDays > 0 ? totalReturn / elapsedDays : 0;
 
   return {
     engineStartTime: startTime,
@@ -205,39 +194,14 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     maxUsdcDeployed: roundUSDC(maxUsdcDeployed),
     deployedInPosition: roundUSDC(deployedInPosition),
     availableCapital: roundUSDC(availableCapital),
-    originalCapital: roundUSDC(originalCapital),
     initialCapital: roundUSDC(initialCapital),
-    currentCapital: roundUSDC(currentCapital),
-    deployedCapital: roundUSDC(deployedCapital),
-    elapsedMs,
     elapsedDays: roundUSDC(elapsedDays * 100) / 100,
-    // Realized: locked-in USD profit (paired sells in the ledger).
-    realizedReturn: roundUSDC(realizedReturn),
-    realizedReturnPercent: roundUSDC(realizedReturnPercent * 100) / 100,
-    // Unrealized: market value − cost basis of currently-held BTC.
-    unrealizedReturn: roundUSDC(unrealizedReturn),
-    unrealizedReturnPercent: roundUSDC(unrealizedReturnPercent * 100) / 100,
-    // Total economic return: realized + unrealized.
-    totalReturn: roundUSDC(totalReturn),
-    totalReturnPercent: roundUSDC(totalReturnPercent * 100) / 100,
-    // Legacy aliases (do not use for new code — see top-of-file comment).
-    totalUsdcReturn: roundUSDC(realizedReturn),
-    totalUsdcReturnPercent: roundUSDC(realizedReturnPercent * 100) / 100,
-    totalAssetReturn: roundAsset(reservesQty),
-    assetValueUsd: roundUSDC(assetValueUsd),
-    totalLiquidValue: roundUSDC(totalLiquidValue),
-    totalLiquidValuePercent: roundUSDC(totalLiquidValuePercent * 100) / 100,
     estimatedDailyUsdc: roundUSDC(estimatedDailyUsdc),
     estimatedDailyAsset: roundAsset(estimatedDailyAsset),
-    estimatedDailyLiquid: roundUSDC(estimatedDailyLiquid),
-    dailyReturnPercent: roundUSDC(dailyReturnPercent * 100) / 100,
-    estimatedAnnualReturn: roundUSDC(estimatedAnnualReturn * 100) / 100,
     estimatedApy: roundUSDC(estimatedApy * 100) / 100,
     isApyClamped,
-    priceAvailable,
     projectionReady: canProject,
     cyclesPerDay: roundUSDC(cyclesPerDay * 100) / 100,
-    avgPnlPerCycle: roundUSDC(avgPnlPerCycle),
   };
 };
 
@@ -332,4 +296,4 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
   );
 };
 
-module.exports = { valueHeldPosition, calculateApyMetrics, initializeApyTracking, backfillEngineStart };
+module.exports = { valueHeldPosition, decomposeReturns, calculateApyMetrics, initializeApyTracking, backfillEngineStart };

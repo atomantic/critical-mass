@@ -107,7 +107,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             const assetUsd = assetPnL * (market.lastPrice || 0)
             // Percent should match the displayed USD figure: realized USD over what was actually deposited.
             // Don't conflate with held-asset value at current price (volatile, grows with BTC price).
-            const denom = apy.depositedCapital || apy.originalCapital || apy.initialCapital || 0
+            const denom = apy.depositedCapital || apy.initialCapital || 0
             const pct = denom > 0 ? (usdPnL / denom) * 100 : 0
             return <>
               <div className="text-gray-400 truncate">Realized USD {pct ? `(${pct.toFixed(2)}%)` : ''}</div>
@@ -229,8 +229,8 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       {apy.engineStartTime && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: {formatUsd(apy.depositedCapital || apy.originalCapital || apy.initialCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
-            <span className="text-green-400">Max: {formatUsd(apy.maxUsdcDeployed || apy.currentCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+            <span>Deposited: {formatUsd(apy.depositedCapital || apy.initialCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+            <span className="text-green-400">Max: {formatUsd(apy.maxUsdcDeployed, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
             <CapitalAdjust apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
             <span>Total-return APY: {projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
