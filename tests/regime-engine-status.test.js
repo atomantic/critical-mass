@@ -25,6 +25,25 @@ after(() => {
 });
 
 describe('engine status projection', () => {
+  it('values the held position at the snapshot price after a fill between ticks (#2642)', () => {
+    const engine = makeEngine();
+    const position = engine._getPositionState();
+    engine._test.setOrderExecutor({
+      capabilities: { liveReconciliation: true },
+      getPendingOrdersList: () => [],
+      getPendingCounts: () => ({ total: 0 }),
+      getEffectiveStaleMs: () => 0,
+    });
+    engine._getMarketState().lastPrice = 70;
+    // The last tick valued 3 coins / $160 at $70; a sell then left 2 coins / $110.
+    position.unrealizedPnL = 50;
+    position.celestialBodies = [{ id: 'b1', tier: 'MOON', assetQty: 2, costBasis: 110, avgPrice: 55 }];
+    position.totalAsset = 2;
+    position.totalCostBasis = 110;
+    const status = engine.getStatus();
+    assert.equal(status.position.unrealizedPnL, 30);
+  });
+
   it('enriches live body TPs and retains each untracked persisted TP once', () => {
     const engine = makeEngine();
     const position = engine._getPositionState();
