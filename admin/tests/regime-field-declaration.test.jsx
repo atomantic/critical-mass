@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRequire } from 'node:module'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { REGIME_DEFAULTS, REGIME_FIELD_RULES } from '../../shared/regime-fields.mjs'
@@ -19,7 +19,6 @@ vi.mock('../../shared/regime-fields.mjs', async importOriginal => {
 })
 
 const { validateConfigUpdate } = createRequire(import.meta.url)('../../src/schema-validate')
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('renders, validates and saves a new card field from its declaration alone', async () => {
   const fetchMock = vi.fn(async (url, options) => Response.json(options.method === 'PUT' ? {} : { presets: {} }))

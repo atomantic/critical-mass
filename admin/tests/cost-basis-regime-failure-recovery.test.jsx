@@ -1,14 +1,14 @@
 import React from 'react'
 import { createRequire } from 'node:module'
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const { createTransactionsReadView } = createRequire(import.meta.url)('../../src/transactions-regime-query')
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers() })
 
 const revisions = [
   '11111111-1111-4111-8111-111111111111:0',

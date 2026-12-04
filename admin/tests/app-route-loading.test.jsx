@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import OperatorLogin from '../src/components/OperatorLogin'
 import { BrowserRouter } from '../src/lib/router'
@@ -54,9 +54,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  cleanup()
   window.history.replaceState({}, '', '/')
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 

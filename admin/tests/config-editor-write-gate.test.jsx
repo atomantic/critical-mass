@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRequire } from 'node:module'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -11,7 +11,6 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config-utils')
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const response = (status, body) => jsonReply(body, status)
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const presets = { conservative: { kFactor: 0.8 }, moderate: { kFactor: 1 }, aggressive: { kFactor: 1.2 }, maximum: { kFactor: 1.4 } }

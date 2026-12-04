@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
 import { apiGet } from '../src/utils/apiClient'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -32,7 +32,6 @@ async function refreshAgain() {
 }
 
 afterEach(() => {
-  cleanup()
   vi.useRealTimers()
 })
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 let socket
 const emit = (event, payload) => socket.emit(event, payload)
@@ -10,7 +10,6 @@ import Optimizer from '../src/components/Optimizer'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 const LOST = /Lost contact with the optimizer run/
 
@@ -35,7 +34,7 @@ beforeEach(() => {
   // Keep transport liveness independent of the optimizer progress deadline.
   socket.latest().accept({ pingInterval: 1_000_000 })
 })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers() })
 
 it('re-enables controls and shows the message when the socket disconnects mid-run', async () => {
   await startRun()

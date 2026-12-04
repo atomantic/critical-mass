@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import ManualTrades from '../src/components/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const sellOrder = { orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1.5, avgPrice: 2.5, totalUsdc: 3.75, time: '2026-09-01T12:00:00Z' }
 const buyOrder = { ...sellOrder, orderId: 'buy-order-0987654321', side: 'buy', avgPrice: 2.4 }

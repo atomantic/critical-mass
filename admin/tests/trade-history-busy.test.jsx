@@ -1,13 +1,12 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import { mockApi } from './fixtures/vitestApi'
 
 // Replaces the 'binds every form and row control to mutation busy state'
 // source-text test in tests/updown-trade-actions.test.js.
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const ok = data => Response.json(data)
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test', direction: 'up' }
 

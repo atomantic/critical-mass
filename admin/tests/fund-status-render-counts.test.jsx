@@ -1,8 +1,8 @@
 // One render per status push (#2490): the admin shell follows the compact
 // `regime:state` event, and a fund tab renders once per full `regime:status` push.
 import React from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import App from '../src/App'
 import Overview from '../src/components/Overview'
 import { useFundStatus } from '../src/hooks/useFundStatus'
@@ -10,7 +10,6 @@ import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 const renders = vi.hoisted(() => ({ shell: 0, logs: 0, config: 0, cards: {} }))
 vi.mock('../src/components/shell/FundSubNav', async () => {
@@ -54,7 +53,6 @@ beforeEach(() => {
     return jsonReply({ success: true })
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const mountAt = path => {
   window.history.replaceState({}, '', path)

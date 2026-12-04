@@ -14,6 +14,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    setupFiles: ['./tests/setup.js'],
+    unstubGlobals: true,
     // Keep headroom for render-heavy tests on hosts running other workloads (#1507).
     testTimeout: 20000,
     projects: [

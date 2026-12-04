@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useToast } from '../src/components/useToast'
 
 beforeEach(() => vi.useFakeTimers())
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers() })
 
 function Trigger({ toast }) {
   const { addToast } = useToast()

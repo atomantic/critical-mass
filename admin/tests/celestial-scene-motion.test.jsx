@@ -1,5 +1,5 @@
 import React from 'react'
-import { cleanup, render } from '@testing-library/react'
+import { render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 // Issue #539: the scene stops auto-rotating under reduced motion, and the
@@ -20,13 +20,12 @@ vi.mock('../src/components/celestial/IncomingOrder', () => ({ default: () => nul
 import CelestialScene from '../src/components/celestial/CelestialScene'
 import Starfield from '../src/components/celestial/Starfield'
 
-afterEach(() => { cleanup(); fiber.controls.length = 0; vi.restoreAllMocks() })
+afterEach(() => { fiber.controls.length = 0; vi.restoreAllMocks() })
 
 it('auto-rotates only when motion is not reduced', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   render(<CelestialScene bodies={[]} reducedMotion={false} />)
   expect(fiber.controls.at(-1)).toBe(true)
-  cleanup()
   render(<CelestialScene bodies={[]} reducedMotion />)
   expect(fiber.controls.at(-1)).toBe(false)
 })

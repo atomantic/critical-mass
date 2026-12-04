@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import LadderPanel from '../src/components/regime/LadderPanel'
@@ -9,7 +9,6 @@ import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
 const base = '/api/coinbase/regime'
 const pair = '?pair=BTC-USD'

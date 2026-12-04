@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { mockApi } from './fixtures/vitestApi'
@@ -39,8 +39,6 @@ vi.mock('../src/components/charts/CumulativePnlChart', () => ({
 }))
 
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   chartCaptures.priceChartProps = null
   chartCaptures.timelineProps = null

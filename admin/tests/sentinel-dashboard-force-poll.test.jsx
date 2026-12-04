@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -22,7 +22,6 @@ const useStatus = (enabled) => {
   })
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('Sentinel dashboard Force Poll', () => {
   it('is disabled while Sentinel is disabled', async () => {

@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRequire } from 'node:module'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -23,7 +23,7 @@ const useSearchClock = () => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', '
 const require = createRequire(import.meta.url)
 const { createTransactionsReadView } = require('../../src/transactions-regime-query.js')
 const response = (body, status = 200) => jsonReply(body, status)
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers() })
 
 it('coalesces a burst of cycle-search edits into one ledger read', async () => {
   useSearchClock()

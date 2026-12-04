@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import { mockApi } from './fixtures/vitestApi'
 
@@ -15,9 +15,6 @@ vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => nul
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => null }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => null }))
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const buy = (orderId, extra) => ({ orderId, side: 'buy', size: 1, price: 100, quoteAmount: 100, timestamp: 1, ...extra })
 

@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { mockApi } from './fixtures/vitestApi'
@@ -38,8 +38,6 @@ const config = { productId: 'BTC-USDC', maxCycleBuys: 3, macroEnabled: true, bas
 const presets = { conservative: { kFactor: 0.6 }, moderate: { kFactor: 0.8 }, aggressive: { kFactor: 1 }, maximum: { kFactor: 1.2 } }
 
 // jsdom has no native modal top layer; expose the dialog while exercising its real component.
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
 let socket
 beforeEach(() => {
@@ -62,7 +60,7 @@ beforeEach(() => {
     return {}
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 async function renderDashboard() {
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
@@ -205,7 +203,7 @@ describe('RegimeDashboard behavior pin', () => {
     await renderDashboard()
     expect(screen.getByText(/Timeout: 10\.0s/)).toBeTruthy()
 
-    cleanup()
+    unmountRendered()
     await act(async () => {}) // let the unmounted fund's status entry go before reading anew
     fixture.status = { ...fixture.status, pendingEntryStaleMs: 600000 }
     await renderDashboard()

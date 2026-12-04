@@ -1,6 +1,6 @@
 import React from 'react'
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 
 // /systems holds one WebGL context (the showcase); Body Types cards are static
 // SVG so the page stays under Safari's 8-context limit.
@@ -24,7 +24,6 @@ vi.mock('../src/components/celestial/OrbitControlsLite', () => ({ default: React
 import Systems from '../src/components/Systems'
 import { TIER_ORDER } from '../src/components/celestial/celestialConstants'
 
-afterEach(() => cleanup())
 
 it('renders each body type as a static SVG and only one WebGL canvas', () => {
   render(<Systems />)

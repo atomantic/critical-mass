@@ -1,12 +1,8 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import Backtest from '../src/components/Backtest'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 const fund = (productId, holdbackPercent) => ({
   config: { productId, holdbackPercent, totalAllocation: 1000 },

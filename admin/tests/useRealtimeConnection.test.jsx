@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRealtimeConnection } from '../src/hooks/useTradeEvents'
@@ -15,7 +15,7 @@ beforeEach(() => {
   on = vi.spyOn(client, 'on')
   off = vi.spyOn(client, 'off')
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('useRealtimeConnection', () => {
   it('tracks connection changes without subscribing to status events', () => {

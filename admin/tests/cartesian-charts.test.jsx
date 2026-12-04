@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BrowserRouter } from '../src/lib/router'
 import { TooltipContent } from '../src/components/charts/primitives/Tooltip'
@@ -34,8 +34,6 @@ const axes = (container) => [...container.querySelectorAll('svg.cartesian-chart 
 const tooltipRows = (container) => [...container.querySelectorAll('.chart-tooltip li')].map((li) => li.textContent)
 
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 

@@ -1,9 +1,8 @@
-import { act, cleanup, renderHook, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, renderHook, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useDraftConfig } from '../src/hooks/useDraftConfig'
 
-afterEach(cleanup)
 
 function deferred() {
   let resolve, reject

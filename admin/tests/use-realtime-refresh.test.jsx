@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import useRealtimeRefresh from '../src/hooks/useRealtimeRefresh'
 import { getRealtimeClient, reconnectRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -11,7 +11,7 @@ function Probe(props) {
 }
 
 beforeEach(() => { vi.useFakeTimers() })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 async function mount(props) {
   const realtime = fakeRealtime({ shared: true })

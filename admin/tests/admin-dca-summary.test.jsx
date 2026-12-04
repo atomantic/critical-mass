@@ -1,13 +1,12 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { act, cleanup, screen, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, screen, within, cleanup as unmountRendered } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import CostBasisDCA from '../src/components/CostBasisDCA'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
 async function renderDashboard(realizedProfit, costBasis = {}, assetReserves = 0.002) {
   const summary = {
@@ -44,7 +43,7 @@ it('continues to display a measured zero or nonzero realized profit', async () =
   await renderDashboard(0, {}, 0)
   expect(within(screen.getByText('Realized').parentElement).getByText('+$0.00')).toBeTruthy()
   expect(screen.queryByText(/Unavailable for Simple DCA/)).toBeNull()
-  cleanup()
+  unmountRendered()
   await renderDashboard(12.34, {}, 0)
   expect(within(screen.getByText('Realized').parentElement).getByText('+$12.34')).toBeTruthy()
 })
@@ -56,7 +55,7 @@ it('keeps unavailable Fibonacci holdings costs out of both accounting surfaces',
   expect(floating.getByText('—')).toBeTruthy()
   expect(screen.getAllByText(/Unavailable for Fibonacci DCA/).length).toBeGreaterThan(0)
   expect(screen.getAllByText(/Cost: —/).length).toBeGreaterThan(0)
-  cleanup()
+  unmountRendered()
   await act(async () => {
     render(<CostBasisDCA pair="ETH-USDC" summary={{ config: { dcaStrategy: 'fibonacci' }, costBasis: null }} />)
   })

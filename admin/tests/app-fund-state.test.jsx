@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import App from '../src/App'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { BrowserRouter } from '../src/lib/router'
@@ -8,7 +8,6 @@ import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 // Keep App, router, fund selector and ConfigEditor real. Socket traffic is the
 // only mocked UI boundary: all HTTP below is synthetic and never leaves jsdom.
@@ -68,7 +67,7 @@ beforeAll(async () => {
     await screen.findByRole('button', { name: 'Retry engine status' })
     warmupApi.assertComplete()
   } finally {
-    cleanup()
+    unmountRendered()
     warmupSocket.close()
   }
 })
@@ -117,7 +116,7 @@ beforeEach(() => {
     'PUT /api/gemini/config?pair=BTC-USDC',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 const mount = () => render(<BrowserRouter><App /></BrowserRouter>)
 const selectorTrigger = () => document.querySelector('.exchange-selector > button')

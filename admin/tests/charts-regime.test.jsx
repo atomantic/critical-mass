@@ -1,6 +1,6 @@
 import React, { Component } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { deriveFillMarker } from '../src/utils/regimeFillMarker.mjs'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
@@ -33,8 +33,6 @@ class RenderBoundary extends Component {
 }
 
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
   fixture.pushed = null

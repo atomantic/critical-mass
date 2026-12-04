@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import { formatTimestamp } from '../src/components/regime/regimeFormat'
 
-afterEach(() => cleanup())
 
 const baseProps = (overrides = {}) => ({
   pendingOrdersList: [],

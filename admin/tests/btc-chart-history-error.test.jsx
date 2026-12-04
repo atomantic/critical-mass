@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import BTCPriceChart from '../src/components/charts/BTCPriceChart'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks() })
 
 const now = Math.floor(Date.now() / 1000)
 const okBody = { candles: { '1m': Array.from({ length: 5 }, (_, i) => ({ time: now - (5 - i) * 60, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 })) } }

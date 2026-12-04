@@ -1,6 +1,6 @@
 import React, { useCallback } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render } from '@testing-library/react'
 import { useTradeEvents } from '../src/hooks/useTradeEvents'
 import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES } from '../src/utils/tradeEventToToast.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -16,7 +16,6 @@ function Listener({ addToast }) {
 
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
-afterEach(() => cleanup())
 
 describe('trade event toasts', () => {
   it('maps regime take-profit fills to a success toast carrying the event message', () => {

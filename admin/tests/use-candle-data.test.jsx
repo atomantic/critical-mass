@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import useCandleData, { evictOldest } from '../src/hooks/useCandleData'
 import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -649,7 +647,6 @@ it('shares one history read and one missing-timeframe retry across 11 charts', a
     expect(transport).toHaveBeenCalledTimes(2)
     expect(missing.slice(1).every(hook => hook.result.current.chartData.length === 1)).toBe(true)
   } finally {
-    cleanup()
     vi.useRealTimers()
   }
 })
@@ -680,7 +677,6 @@ it('keeps idle chart data stable and flushes buffered ticks when the tab returns
     act(() => document.dispatchEvent(new Event('visibilitychange')))
     expect(result.current.chartData[0].price).toBe(120)
   } finally {
-    cleanup()
     vi.useRealTimers()
   }
 })

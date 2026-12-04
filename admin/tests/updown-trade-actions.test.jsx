@@ -1,13 +1,11 @@
 import React from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
-HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
 
 const tradesPath = '/api/updown/trades'
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test note', direction: 'up' }

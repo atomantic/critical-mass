@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, cleanup as unmountRendered } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Issue #539: the celestial visualization honours prefers-reduced-motion, gives
@@ -49,7 +49,7 @@ beforeEach(() => {
   fiber.canvasProps.length = 0
   fiber.scene.length = 0
 })
-afterEach(() => { cleanup(); delete window.matchMedia })
+afterEach(() => { delete window.matchMedia })
 
 it('defaults to paused, demand-driven rendering when the OS prefers reduced motion', () => {
   osReduced = true
@@ -71,7 +71,7 @@ it('animates by default and lets the operator pause, persisting the explicit cho
   expect(screen.getByRole('button', { name: 'Paused' }).getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
   expect(window.localStorage.getItem('celestial-motion-paused')).toBe('true')
-  cleanup()
+  unmountRendered()
 
   // A stored "false" beats an OS preference for reduced motion on the next visit.
   window.localStorage.setItem('celestial-motion-paused', 'false')

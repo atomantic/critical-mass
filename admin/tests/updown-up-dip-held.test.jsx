@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import UpDipHeld from '../src/components/updown/UpDipHeld.jsx'
 
 const api = vi.hoisted(() => ({ put: vi.fn(), del: vi.fn() }))
@@ -8,7 +8,7 @@ vi.mock('../src/utils/apiClient', () => ({
   apiPut: api.put, apiDelete: api.del,
   describeMutationFailure: (res, fallback) => res.data?.error || fallback,
 }))
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 const held = { contract: { floor: 59800, ceiling: 61800, expiryDate: '2026-11-28' }, contracts: 1, cost: 751.99, entryPrice: 61300, pnl: 33.52,
   decision: { action: 'EXIT', reasons: ['up 4.46% of cost after fees'] } }

@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import Systems from '../src/components/Systems'
 import { CelestialHierarchyCard } from '../src/components/config/RegimeConfigCards'
@@ -14,7 +14,6 @@ vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
 }))
 vi.mock('../src/components/celestial/CelestialScene', () => ({ default: () => null }))
-afterEach(cleanup)
 
 it('Open Orders tier badge tooltip comes from the shared tier table', () => {
   const nebula = TIERS.find(t => t.name === 'nebula')

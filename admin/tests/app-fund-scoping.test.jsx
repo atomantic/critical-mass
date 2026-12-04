@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 // Warm the real lazy route before testing its requests and rendered values.
@@ -66,7 +66,6 @@ beforeEach(() => {
     'GET /api/presets/aggressiveness',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const mount = (path) => {
   window.history.replaceState({}, '', path)

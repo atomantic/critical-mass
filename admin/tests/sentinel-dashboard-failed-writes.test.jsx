@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -15,8 +15,6 @@ const sentinelStatus = {
 const sentinelAlert = { id: 'alert-1', severity: 'warning', source: 'Market News', title: 'Test alert', publishedAt: Date.now() }
 
 // jsdom does not implement <dialog> modality; the destructive confirmation relies on it.
-HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
 function success(body = {}) { return Response.json(body) }
 function failure(status, body) { return jsonReply(body, status) }
@@ -37,7 +35,7 @@ beforeEach(() => {
     'PUT /api/sentinel/config',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 async function renderDashboard() {
   render(<SentinelDashboard />)

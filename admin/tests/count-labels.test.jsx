@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import TransactionsDCA from '../src/components/TransactionsDCA'
 import TimeframeGrid from '../src/components/updown/TimeframeGrid'
 
-afterEach(cleanup)
 
 it('counts a single DCA transaction in the singular', () => {
   render(<TransactionsDCA transactions={[{ Date: '2026-09-01', Type: 'buy', 'BTC Amount': 0.1, 'USDC Amount': 100, Price: 1000 }]} />)

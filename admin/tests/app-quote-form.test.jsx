@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AppQuoteForm, { ScreenshotQuote } from '../src/components/updown/AppQuoteForm.jsx'
 
 const api = vi.hoisted(() => ({ post: vi.fn(), del: vi.fn() }))
@@ -14,7 +14,7 @@ const bodies = () => api.post.mock.calls.map(([, body]) => body)
 const record = () => screen.getByRole('button', { name: /record quote/i })
 
 beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(NOW); api.post.mockResolvedValue(ok()) })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); api.post.mockReset() })
+afterEach(() => { vi.restoreAllMocks(); api.post.mockReset() })
 
 describe('quote from a screenshot', () => {
   it('shows the spread it would record, and records nothing until clicked', async () => {

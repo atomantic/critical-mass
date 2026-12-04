@@ -1,11 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import ChartDataAlternative from '../src/components/charts/ChartDataAlternative'
 import RegimePriceChart from '../src/components/charts/RegimePriceChart'
 import RegimeTimeline from '../src/components/charts/RegimeTimeline'
 import VolatilityChart from '../src/components/charts/VolatilityChart'
 
-afterEach(cleanup)
 
 it('formats just the open page and retains pagination across a collapsed update', () => {
   const formatRow = vi.fn(value => ({ value }))

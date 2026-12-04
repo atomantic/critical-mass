@@ -1,6 +1,6 @@
 import React from 'react'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -13,7 +13,6 @@ vi.mock('../src/utils/apiClient', () => ({
     : { ok: true, data: { items: [{ id: 'a1', title: 'Feed down', severity: 'critical' }], total: 1, limit: 500, offset: 0 } }),
 }))
 
-afterEach(() => cleanup())
 
 it('keeps a zero-height slot before and after alerts arrive and pins the banner to the bottom edge, below toasts', async () => {
   render(<AlertBanner />)

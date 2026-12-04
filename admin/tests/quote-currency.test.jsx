@@ -1,6 +1,6 @@
 import React from 'react'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import CostBasisRegime from '../src/components/CostBasisRegime'
@@ -15,7 +15,6 @@ vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: 
 vi.mock('../src/lib/routerContext', async (importOriginal) => ({ ...await importOriginal(), useNavigate: () => vi.fn() }))
 vi.mock('../src/lib/router', () => ({ Link: ({ children }) => <div>{children}</div> }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels %s using its quote currency', async (pair, quote) => {
   mockApi([

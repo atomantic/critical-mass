@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
@@ -9,9 +9,6 @@ import { completePagedItems } from '../src/utils/pagedList.mjs'
 import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const ok = data => Response.json(data)
 const unavailable = Response.json({}, { status: 503 })
 const page = (items, total = items.length, summary) => ({ success: true, items, total, summary })

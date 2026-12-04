@@ -1,12 +1,11 @@
 import React from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MacroRegimeCard } from '../src/components/config/RegimeConfigCards'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import { CONFIG_TOOLTIPS, LONG_TERM_BIAS_TOOLTIP, REGIME_TOOLTIPS } from '../src/components/regime/regimeTooltips'
 
 afterEach(() => {
-  cleanup()
   sessionStorage.clear()
 })
 

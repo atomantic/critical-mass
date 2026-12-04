@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import { shareStructure } from '../src/utils/structuralShare.mjs'
 import { mockApi } from './fixtures/vitestApi'
@@ -74,7 +74,6 @@ beforeEach(() => {
     return {}
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('shareStructure', () => {
   it('reuses unchanged subtrees and replaces changed ones', () => {

@@ -1,12 +1,11 @@
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import React from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ArbitrageDashboard from '../src/components/arbitrage/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 const config = {
   enabled: true, pollIntervalMs: 60000, notionalUsd: 1000, alertMinNetBps: 50, minAlertNotionalUsd: 500,
@@ -61,7 +60,6 @@ beforeEach(() => {
     'PUT /api/arbitrage/config',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('shows the open opportunity, the venue pair table and saves settings changes', async () => {
   render(<ArbitrageDashboard />)

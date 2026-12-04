@@ -1,22 +1,12 @@
 import React, { useState } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import {
   CancelLadderConfirmation, CollapseAllConfirmation, ResetCycleConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from '../src/components/regime/RegimeActionConfirmations'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import DcaConvertDialog from '../src/components/regime/DcaConvertDialog'
 import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
-
-beforeEach(() => {
-  HTMLDialogElement.prototype.showModal = function () {
-    this.open = true
-    // Model the browser's default focus on the first enabled control.
-    this.querySelector('input:not(:disabled), button:not(:disabled)')?.focus()
-  }
-  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-})
-afterEach(() => { cleanup(); delete HTMLDialogElement.prototype.showModal; delete HTMLDialogElement.prototype.close })
 
 const preview = { merge: false, productId: 'ETH-USDC', existingBodies: 0, pending: 2, filled: 1, pendingBaseQty: 1, pendingCostBasis: 2000, totalBaseQty: 2, totalCostBasis: 4000 }
 const rollUp = { bodyId: 'b1', bodyLabel: 'one', targetLabel: 'two' }

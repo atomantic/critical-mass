@@ -1,14 +1,12 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import AIProviders from '../src/components/ai/Providers'
 import KeysConfig from '../src/components/KeysConfig'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 const trade = { id: 7, date: '2026-09-09', direction: 'up', cost: 500, returnAmount: 600 }
 let alerts, writes, fail, failMessage, release, providers
 beforeEach(() => {
@@ -34,7 +32,6 @@ beforeEach(() => {
     return Response.json(url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts })
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function escape() {
   const dialog = screen.getByRole('dialog')
   const event = new Event('cancel', { cancelable: true })

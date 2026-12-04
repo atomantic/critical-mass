@@ -1,11 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen, cleanup as unmountRendered } from '@testing-library/react'
 import ManualTrades from '../src/components/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
 const cancelledTrade = (overrides = {}) => ({
   id: 'trade-1',
@@ -142,7 +141,7 @@ it('keeps failed recovery visible after a reload and retries the same trade', as
   click('Resume import')
   expect(await screen.findByText(/Body publication unavailable/)).toBeTruthy()
   expect(button('Resume import')).toBeTruthy()
-  cleanup()
+  unmountRendered()
   await act(async () => { render(<ManualTrades pair="BTC-USDC" />) })
   expect(screen.getByText('Import unfinished')).toBeTruthy()
   refuse = false

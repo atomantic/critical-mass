@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import useBtcSeconds from '../src/hooks/useBtcSeconds'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -26,7 +26,7 @@ beforeEach(() => {
   api.calls.length = 0
   vi.useFakeTimers({ now: T0 })
 })
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers() })
 
 it('reads the window, then applies updates by second', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))

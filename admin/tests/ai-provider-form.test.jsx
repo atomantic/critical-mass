@@ -1,13 +1,11 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import Providers from '../src/components/ai/Providers'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
-HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
 
 const button = name => screen.getByRole('button', { name, exact: true })
 const change = (scope, label, value) => fireEvent.change(scope.getByLabelText(label), { target: { value } })

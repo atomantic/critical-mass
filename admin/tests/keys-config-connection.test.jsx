@@ -1,11 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import KeysConfig from '../src/components/KeysConfig'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 async function showConnectionResult(result) {
   mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], async url => Response.json(url.endsWith('/keys')

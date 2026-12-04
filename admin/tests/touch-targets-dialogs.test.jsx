@@ -1,18 +1,15 @@
 import React from 'react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
 import { mockApi } from './fixtures/vitestApi'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const TOUCH_CLASSES = ['min-h-11', 'min-w-11', 'md:pointer-fine:min-h-0', 'md:pointer-fine:min-w-0']
 const expectTouchSized = (el) => TOUCH_CLASSES.forEach(c => expect(el.className).toContain(c))

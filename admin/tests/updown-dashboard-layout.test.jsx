@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -33,7 +33,7 @@ vi.mock('../src/components/updown/UpDipPanel', () => ({
   default: ({ data }) => <div data-testid="panel" data-floor={data?.held?.contract?.floor}>UpDipPanel</div>,
 }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); socket.signal = null; socket.tick = null })
+afterEach(() => { socket.signal = null; socket.tick = null })
 
 it('mounts every dashboard panel once, in column order, and links to the analysis page', async () => {
   mockApi([
@@ -171,7 +171,7 @@ it('the live dot says paused while a price source hold is in place', async () =>
     await screen.findByRole('link', { name: 'Analysis' })
     expect(screen.getByText('Paused: price source')).toBeTruthy()
     expect(screen.queryByText('Data live')).toBeNull()
-    cleanup()
+    unmountRendered()
   }
   mockApi([
     'GET /api/updown/config',
@@ -196,7 +196,7 @@ it('header shows source and gap', async () => {
   expect(screen.getByText('BTC $90,000.00 · Crypto.com index')).toBeTruthy()
   expect(screen.getByText('Coinbase -$5.60')).toBeTruthy()
   expect(screen.getByText('PriceChart').getAttribute('data-source')).toBe('cryptocom')
-  cleanup()
+  unmountRendered()
 
   // A stale other venue shows no gap; a higher one is signed plus.
   socket.tick = { ...socket.tick, priceSource: 'coinbase', overlay: { source: 'cryptocom', price: 90_010, at: now - 120_000 } }
@@ -204,7 +204,7 @@ it('header shows source and gap', async () => {
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getByText('BTC $90,000.00 · Coinbase')).toBeTruthy()
   expect(screen.queryByText(/Crypto\.com index [+−]/)).toBeNull()
-  cleanup()
+  unmountRendered()
   socket.tick = { ...socket.tick, overlay: { source: 'cryptocom', price: 90_010, at: now } }
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })

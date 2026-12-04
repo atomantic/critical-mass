@@ -1,6 +1,6 @@
 import React from 'react'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import ConfigEditor from '../src/components/ConfigEditor'
@@ -12,7 +12,6 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 const fail = status => jsonReply({}, status)

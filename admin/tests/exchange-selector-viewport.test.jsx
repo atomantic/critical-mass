@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import ExchangeSelector from '../src/components/ExchangeSelector'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { vi.restoreAllMocks() })
 
 const exchanges = Array.from({ length: 12 }, (_, index) => ({ name: 'coinbase', pair: `ASSET${index}-USD` }))
 function setup() {

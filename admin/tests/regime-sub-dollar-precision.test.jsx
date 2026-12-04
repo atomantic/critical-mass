@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import PositionCard from '../src/components/regime/PositionCard'
 import ChartsRegime from '../src/components/ChartsRegime'
@@ -13,14 +13,6 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 // the Overview and Filled Orders surfaces.
 beforeEach(() => {
   fakeRealtime({ shared: true, startConnected: true })
-  HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  HTMLDialogElement.prototype.close = function () { this.open = false }
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  delete HTMLDialogElement.prototype.showModal
-  delete HTMLDialogElement.prototype.close
 })
 
 function TpHarness({ initial, priceDecimals }) {

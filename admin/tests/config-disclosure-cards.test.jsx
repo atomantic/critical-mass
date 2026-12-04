@@ -1,6 +1,6 @@
 import React from 'react'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -12,7 +12,6 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
 const stub = (putStatus = 200, putBody = {}) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (

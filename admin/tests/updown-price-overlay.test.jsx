@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import PriceChart from '../src/components/updown/PriceChart'
 
 const captured = vi.hoisted(() => ({ charts: [], cartesian: null, candleData: null }))
@@ -21,10 +21,8 @@ vi.mock('../src/components/charts/primitives/CartesianChart', () => ({
 }))
 
 afterEach(() => {
-  cleanup()
   captured.charts = []
   captured.cartesian = null
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -94,7 +92,7 @@ describe('PriceChart overlay toggle', () => {
     for (const props of latestCharts()) expect(props.overlay).toBeUndefined()
     expect(storage.values.get('updown.showOverlay')).toBe('false')
 
-    cleanup()
+    unmountRendered()
     captured.charts = []
     render(<PriceChart priceSource="cryptocom" subscribeTicks={subscribeTicks} />)
     expect(screen.getByRole('button', { name: 'Show Coinbase' }).getAttribute('aria-pressed')).toBe('false')
