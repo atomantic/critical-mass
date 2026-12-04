@@ -74,15 +74,19 @@ installation.
   startup copies the root `config.json`, or `config.example.json` when there is
   none, into it. Change settings in the admin UI from then on.
 - **Existing installations.** The first start of this release writes the
-  configuration the installation last ran into `data/config.json`, readable
-  only by its owner (mode `0600`). That configuration is your saved settings,
-  if any, resolved against the base recorded in
-  `data/config-base.snapshot.json`, or against the current root config when
-  there is no snapshot. Deleted funds stay deleted and restored settings stay
-  as restored. Startup then deletes the snapshot and logs `Upgraded
-  data/config.json to store the complete configuration`. Defaults that this or
-  a later release adds to `config.example.json` are not applied; a new setting
-  uses its built-in default.
+  configuration the previous release would have run on its next start into
+  `data/config.json`, readable only by its owner (mode `0600`). That is your
+  saved settings, if any, applied to the base recorded in
+  `data/config-base.snapshot.json`, plus any setting the root config added
+  since that record. Without a snapshot it is your saved settings applied to
+  the current root config. Deleted funds stay deleted and restored settings
+  stay as restored. Startup then deletes the snapshot and logs `Upgraded
+  data/config.json to store the complete configuration`.
+- **Root config values changed since the last start.** The previous release
+  applied a root `config.json` edit while running, but its next start pinned
+  any changed value back to the recorded one, and this upgrade does the same.
+  If you changed a value in the root config since the last start and want to
+  keep it, set it again in the admin UI after upgrading.
 - **Root config edits no longer apply.** Changes to `config.json` or
   `config.example.json`, including those an upgrade brings, never change an
   existing installation. To edit a setting by hand, stop the gateway and then
@@ -95,7 +99,9 @@ installation.
   updates to different keys all persist. If a crash leaves the lock behind, the
   next full start via `npm start`, `npm run upgrade`, or the Docker entrypoint
   clears it before starting any writers. A corrupt `data/config.json` or
-  snapshot blocks startup without replacing either file.
+  snapshot, or a `data/config.json` written by a newer release, blocks startup
+  and settings saves without replacing either file. A first start with neither
+  root config file fails without creating `data/config.json`.
 - **Backups.** Archives still carry the non-secret settings in their manifest
   and never include `data/config.json`, which can hold credentials. Archives
   from earlier releases restore as before. A restore writes the archived funds

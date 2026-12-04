@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const pathsModule = require('./paths');
 const { jsonReadError } = require('./json-diagnostics');
-const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');
+const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, deepMerge, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');
 const { isPlainObject } = require('./value-guards');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
@@ -68,15 +68,16 @@ const readOptionalConfigObject = (file, label) => {
  *
  * A data/config.json carrying the format marker is complete and is returned
  * without consulting any other file; a format this build does not know is
- * refused. Anything else predates #2534 and resolves to exactly the
- * configuration that install last ran: the sparse override (if any) applied to
- * the base it was last reconciled with. Pre-#2534 startups recorded that base
- * in the legacy snapshot even without an override; without a snapshot it is
- * the current seed. Legacy markers in either file (fund deletion tombstones,
- * replaced sections) are applied, so none reach the complete file.
+ * refused. Anything else predates #2534 and resolves exactly as the pre-#2534
+ * startup did. That startup kept every value its recorded base snapshot held
+ * (written even without an override), adopted only settings the current base
+ * newly introduced, and then applied the sparse override. Legacy markers
+ * (fund deletion tombstones, replaced sections) are applied, so none reach
+ * the complete file.
  *
  * @param {{userConfigFile: string, baseConfigFile: string}} paths
- * @returns {{config: Record<string, any>, source: 'complete' | 'legacy' | 'seed'}}
+ * @returns {{config: Record<string, any>, source: 'complete' | 'legacy' | 'seed' | 'empty'}}
+ *   `empty` means no stored configuration and no seed: there is nothing to persist.
  * @throws {Error} A `jsonReadError` diagnostic naming the unreadable file
  */
 const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
@@ -85,13 +86,17 @@ const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
     const { [CONFIG_FORMAT_KEY]: format, ...config } = stored;
     if (format === CONFIG_FORMAT_VERSION) return { config, source: 'complete' };
     // A newer build's format is not a legacy override; reading it as one
-    // would merge the seed back in.
-    throw Object.assign(new Error(`user config: unsupported ${CONFIG_FORMAT_KEY} ${JSON.stringify(format)} (expected ${CONFIG_FORMAT_VERSION}); upgrade critical-mass`), {
+    // would merge the seed back in. Never print a non-integer value: a
+    // misplaced object there could hold credentials.
+    const found = Number.isInteger(format) ? format : `a ${format === null ? 'null' : typeof format}`;
+    throw Object.assign(new Error(`user config: unsupported ${CONFIG_FORMAT_KEY} ${found} (expected ${CONFIG_FORMAT_VERSION}); upgrade critical-mass`), {
       code: 'ERR_CONFIG_FORMAT', configFile: 'user config',
     });
   }
   const snapshot = readOptionalConfigObject(legacySnapshotFileFor(userConfigFile), 'legacy base snapshot');
-  const base = snapshot ?? readOptionalConfigObject(baseConfigFile, 'base config') ?? {};
+  const current = readOptionalConfigObject(baseConfigFile, 'base config');
+  if (!stored && !snapshot && !current) return { config: {}, source: 'empty' };
+  const base = snapshot ? deepMerge(current ?? {}, snapshot) : current ?? {};
   return { config: materializeLegacyConfig(base, stored ?? {}), source: stored || snapshot ? 'legacy' : 'seed' };
 };
 

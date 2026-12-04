@@ -655,9 +655,13 @@ describe('backup config portability — rejected archives (#430)', () => {
 
   it('restores a legacy archive when the source base config is supplied', async () => {
     const source = makeInstall('source', SOURCE_BASE);
+    // A restore that creates data/config.json makes it private whatever the
+    // archived file's mode: it now carries the destination's credentials.
+    fs.chmodSync(path.join(source.dataDir, 'config.json'), 0o644);
     const filename = makeLegacyArchive(source, 'backup-legacy-0002.zip');
 
     const dest = makeInstall('dest', DEST_BASE);
+    fs.rmSync(path.join(dest.dataDir, 'config.json'));
     transferArchive(source, dest, filename);
 
     // DEST_BASE's coinbase/BTC-USDC fund is not in the reconstructed source
@@ -667,6 +671,7 @@ describe('backup config portability — rejected archives (#430)', () => {
     assert.equal(result.legacy, true);
     assert.equal(result.configRestored, true);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
+    assert.equal(fs.statSync(path.join(dest.dataDir, 'config.json')).mode & 0o777, 0o600);
   });
 
   it('restores legacy data while preserving the destination override byte-for-byte', async () => {

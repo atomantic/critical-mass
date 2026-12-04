@@ -147,7 +147,12 @@ const writeConfigLocked = (config) => {
  * @param {MultiExchangeConfig} config - Full configuration to save
  * @returns {void}
  */
-const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => writeConfigLocked(config));
+const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => {
+  // Never replace a corrupt or newer-format file with the caller's copy,
+  // which predates it: the fresh read throws instead.
+  configReader.loadRawConfig({ fresh: true });
+  writeConfigLocked(config);
+});
 
 /** Load a fresh deep clone for callers to edit without affecting the shared cache. */
 const loadConfig = () => configReader.loadConfig({ onReloadFailed: reportReloadFailure });
@@ -662,6 +667,7 @@ const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ 
  *
  * - A fresh install: seed it from the base config.json (or the shipped
  *   config.example.json). Later edits to either never reach this install.
+ *   With neither file, refuse rather than persist an empty configuration.
  * - A pre-#2534 install (sparse override and/or base snapshot): write the
  *   configuration it resolves to (see `readStoredConfig`), so the install
  *   keeps running exactly what it ran before the upgrade.
@@ -671,12 +677,17 @@ const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ 
  * durable; a crash in between leaves a complete file and the next start
  * finishes the removal. A corrupt file fails closed without being replaced.
  * @param {{dataDir?: string, baseConfigFile?: string}} [paths] - Overrides for tests
- * @returns {{source: 'complete' | 'legacy' | 'seed'}}
+ * @returns {{source: 'complete' | 'legacy' | 'seed' | 'empty'}}
  */
 const initializeConfig = ({ dataDir = pathsModule.DATA_DIR, baseConfigFile = resolveBaseConfigFile() } = {}) => (
   withConfigWriteLock(dataDir, () => {
     const userConfigFile = path.join(dataDir, 'config.json');
     const { config, source } = readStoredConfig({ userConfigFile, baseConfigFile });
+    if (source === 'empty') {
+      // Persisting an empty configuration would make a seed restored later
+      // ineffective, so refuse until one exists.
+      throw Object.assign(new Error(`Cannot create data/config.json: no ${path.basename(baseConfigFile)} to start from`), { code: 'ERR_CONFIG_SEED_MISSING' });
+    }
     if (source !== 'complete') {
       // 0600 whatever the old override's mode: the complete file now carries
       // the base's credentials too.

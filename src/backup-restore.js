@@ -346,8 +346,11 @@ const stageRestoreConfig = ({ tempDir, destination, acknowledgements, filename, 
   if (restoredConfig) {
     // Stage the restored configuration OVER any archived config.json so the
     // replacement is part of the same all-or-nothing application below (#431).
-    // 0600 because data/config.json can hold secrets (Telegram token).
-    fs.writeFileSync(path.join(tempDir, 'config.json'), JSON.stringify(toStoredConfig(restoredConfig), null, 2), { mode: 0o600 });
+    // 0600 because data/config.json can hold secrets (Telegram token). The
+    // mode applies only to a new file, so drop an extracted one first.
+    const stagedConfig = path.join(tempDir, 'config.json');
+    fs.rmSync(stagedConfig, { force: true });
+    fs.writeFileSync(stagedConfig, JSON.stringify(toStoredConfig(restoredConfig), null, 2), { mode: 0o600 });
   }
   return { ok: true, snapshot, restoredConfig, legacy, droppedFields };
 };

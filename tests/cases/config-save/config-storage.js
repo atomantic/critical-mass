@@ -5,7 +5,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock } = require('../../../src/config-utils');
+const pathsModule = require('../../../src/paths');
+const {
+  initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock, loadConfig, saveConfig, updateFundConfig, invalidateConfigCache,
+} = require('../../../src/config-utils');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../../../src/config-schema');
 const { readStoredConfig, LEGACY_BASE_SNAPSHOT_FILENAME } = require('../../../src/config-reader');
 
@@ -37,6 +40,17 @@ const fixture = (t, base = BASE) => {
   return { root, dataDir, baseConfigFile, userFile, snapshotFile, write, read, paths, stored, base };
 };
 
+/** Point this process's live config readers and writers at a fixture. */
+const useDataDir = (t, dataDir) => {
+  const previous = pathsModule.DATA_DIR;
+  pathsModule.DATA_DIR = dataDir;
+  invalidateConfigCache();
+  t.after(() => {
+    pathsModule.DATA_DIR = previous;
+    invalidateConfigCache();
+  });
+};
+
 test('first start seeds the complete configuration, which later base edits never reach', (t) => {
   const f = fixture(t);
   assert.deepEqual(initializeConfig(f.paths), { source: 'seed' });
@@ -50,10 +64,10 @@ test('first start seeds the complete configuration, which later base edits never
   assert.deepEqual(f.stored(), { config: f.base, source: 'complete' });
 });
 
-test('upgrade writes exactly the configuration a sparse override last ran, then retires the base snapshot', (t) => {
+test('upgrade writes exactly the configuration the pre-#2534 startup would run, then retires the base snapshot', (t) => {
   const f = fixture(t);
-  // The legacy override was last resolved against the snapshot; the base has
-  // since changed a default and added a fund the install never ran.
+  // The base has changed a default since the snapshot was recorded, which that
+  // startup kept at its recorded value, and added a fund, which it adopted.
   f.write(f.snapshotFile, f.base);
   f.write(f.baseConfigFile, {
     ...f.base,
@@ -71,6 +85,7 @@ test('upgrade writes exactly the configuration a sparse override last ran, then 
   const expected = {
     exchanges: { coinbase: { pairs: {
       'BTC-USDC': { productId: 'BTC-USDC', totalAllocation: 1000, regime: { maxDrawdownPercent: 50, maxCelestialBodies: 7 } },
+      'SOL-USDC': { productId: 'SOL-USDC' },
     } } },
     global: { schedulerInterval: 30000, updown: { priceSource: 'cryptocom' } },
   };
@@ -85,13 +100,21 @@ test('upgrade writes exactly the configuration a sparse override last ran, then 
   assert.deepEqual(f.stored(), { config: expected, source: 'complete' });
 });
 
-test('upgrade without an override keeps the recorded base, not the current seed', (t) => {
+test('upgrade without an override keeps recorded values and adopts only new settings', (t) => {
   const f = fixture(t);
   f.write(f.snapshotFile, f.base);
-  f.write(f.baseConfigFile, { exchanges: { coinbase: { pairs: { 'SOL-USDC': { productId: 'SOL-USDC' } } } } });
+  f.write(f.baseConfigFile, { ...f.base, global: { ...f.base.global, schedulerInterval: 5000, newSetting: true } });
   assert.deepEqual(initializeConfig(f.paths), { source: 'legacy' });
-  assert.deepEqual(f.stored(), { config: f.base, source: 'complete' });
+  assert.deepEqual(f.stored(), { config: { ...f.base, global: { ...f.base.global, newSetting: true } }, source: 'complete' });
   assert.equal(fs.existsSync(f.snapshotFile), false);
+});
+
+test('first start without any seed refuses instead of storing an empty configuration', (t) => {
+  const f = fixture(t);
+  fs.rmSync(f.baseConfigFile);
+  assert.deepEqual(f.stored(), { config: {}, source: 'empty' });
+  assert.throws(() => initializeConfig(f.paths), { code: 'ERR_CONFIG_SEED_MISSING' });
+  assert.deepEqual(fs.readdirSync(f.dataDir), []);
 });
 
 test('a seed stores neither its legacy tombstones nor its own format marker', (t) => {
@@ -151,6 +174,7 @@ for (const [name, contents] of [
   ['corrupt legacy base snapshot', '{"secret":"DO_NOT_LOG",'],
   ['non-object user config', '[]'],
   ['newer-format user config', '{"configFormat":3}'],
+  ['user config with a misplaced format object', '{"configFormat":{"secret":"DO_NOT_LOG"}}'],
 ]) {
   test(`${name} fails closed without rewriting either file`, (t) => {
     const f = fixture(t);
@@ -181,6 +205,39 @@ test('an interrupted snapshot removal leaves a complete file and the next start 
   assert.deepEqual(initializeConfig(f.paths), { source: 'complete' });
   assert.deepEqual(fs.readdirSync(f.dataDir), ['config.json']);
   assert.deepEqual(f.stored(), upgraded);
+});
+
+test('saveConfig never replaces a corrupt or newer-format file', (t) => {
+  const f = fixture(t);
+  initializeConfig(f.paths);
+  useDataDir(t, f.dataDir);
+  const config = loadConfig();
+  for (const contents of ['{"secret":"DO_NOT_LOG",', '{"configFormat":3}']) {
+    fs.writeFileSync(f.userFile, contents);
+    assert.throws(() => saveConfig(config), (error) => !error.stack.includes('DO_NOT_LOG') && Boolean(error.code));
+    assert.equal(fs.readFileSync(f.userFile, 'utf8'), contents);
+  }
+});
+
+// Issue #1396: the read-modify-write must happen under the lock, or a stale
+// read re-applies an old copy of another process's update and loses it.
+test('updateFundConfig reads data/config.json only while holding the write lock', (t) => {
+  const f = fixture(t);
+  initializeConfig(f.paths);
+  useDataDir(t, f.dataDir);
+  loadConfig(); // a long-running writer has a warm cache
+  const lock = path.join(f.dataDir, CONFIG_LOCK_DIR);
+  const read = fs.readFileSync;
+  const lockHeldAtRead = [];
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === f.userFile) lockHeldAtRead.push(fs.existsSync(lock));
+    return read(file, ...args);
+  });
+  updateFundConfig('coinbase', 'BTC-USDC', { totalAllocation: 1234 });
+  t.mock.restoreAll();
+  assert.ok(lockHeldAtRead.length > 0, 'the write re-reads data/config.json');
+  assert.deepEqual(lockHeldAtRead.filter(held => !held), [], 'every read holds the lock');
+  assert.equal(f.stored().config.exchanges.coinbase.pairs['BTC-USDC'].totalAllocation, 1234);
 });
 
 test('a live or abandoned lock is never stolen', (t) => {
@@ -218,10 +275,8 @@ test('concurrent startups and settings saves serialize onto one complete file', 
   assert.deepEqual(fs.readdirSync(f.dataDir), ['config.json']);
 });
 
-// Issue #1396: the read-modify-write must happen under the lock. Two writer
-// processes start together and update different funds through the public
-// writer in a tight loop; a read taken outside the lock would re-apply a stale
-// copy of the other writer's fund and lose its update.
+// Two writer processes start together and update different funds through the
+// public writer in a tight loop; neither update may be lost.
 test('concurrent updateFundConfig writers on different funds keep both updates', async (t) => {
   const f = fixture(t);
   initializeConfig(f.paths);
@@ -232,7 +287,11 @@ test('concurrent updateFundConfig writers on different funds keep both updates',
     const fs=require('fs');
     fs.writeFileSync(require('path').join(options.barrier, options.pair), '');
     const pause=new Int32Array(new SharedArrayBuffer(4));
-    while (fs.readdirSync(options.barrier).length < 2) Atomics.wait(pause, 0, 0, 5);
+    const deadline=Date.now()+10000;
+    while (fs.readdirSync(options.barrier).length < 2) {
+      if (Date.now()>deadline) throw new Error('the other writer never started');
+      Atomics.wait(pause, 0, 0, 5);
+    }
     for (let i=1;i<=${ROUNDS};i++) {
       config.loadConfig();
       config.updateFundConfig('coinbase', options.pair, { totalAllocation: 1000 + i });
