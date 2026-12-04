@@ -13,7 +13,7 @@ const {
   ENGINE_CLIENT_ORDER_ID_MAX_LENGTH,
 } = require('../src/engine-client-order-id');
 
-// Same derivation as order-manager's createDcaClientOrderId and
+// Same derivation as the former Simple DCA order manager's createDcaClientOrderId and
 // manual-trades' recoveryClientOrderId, reproduced so the test does not
 // depend on those modules' internals.
 const dcaClientOrderId = (exchange) => {

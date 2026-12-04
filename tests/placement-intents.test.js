@@ -22,7 +22,6 @@ const path = require('node:path');
 
 const fundPaths = require('../src/fund-paths');
 const placementIntents = require('../src/placement-intent-storage');
-const { placeSellOrderWithRetry } = require('../src/order-manager');
 const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
 const { createOrderExecutor } = require('../src/order-executor');
 
@@ -556,35 +555,6 @@ describe('operator adoption is exactly once', () => {
   });
 });
 
-describe('DCA operator reconcile', () => {
-  const dcaScope = () => ({ intent: { exchange: EXCHANGE, action: 'dca_buy', side: 'buy', sizeUsdc: 25 } });
-
-  // dca-engine resolves its fund by the exchange's default pair, which in a
-  // fresh tmp dir is 'default'.
-  const dcaIntents = () => placementIntents.loadPlacementIntents(EXCHANGE);
-
-  it('discards an intent the operator has verified, unblocking the cycle', async () => {
-    const dcaEngine = require('../src/dca-engine');
-    await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw unknownError('coid-dca'); }, dcaScope());
-    const [intent] = dcaIntents();
-    assert.equal(intent.status, placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED);
-
-    const result = await dcaEngine.reconcilePlacementIntent(EXCHANGE, undefined, intent.id, 'discard');
-    assert.equal(result.success, true);
-    assert.deepEqual(dcaIntents(), []);
-
-    const again = await dcaEngine.reconcilePlacementIntent(EXCHANGE, undefined, intent.id, 'discard');
-    assert.equal(again.success, false, 'a double-clicked discard must not report a second success');
-  });
-
-  it('rejects an unknown reconcile action', async () => {
-    const dcaEngine = require('../src/dca-engine');
-    const result = await dcaEngine.reconcilePlacementIntent(EXCHANGE, undefined, 'whatever', 'delete-everything');
-    assert.equal(result.success, false);
-    assert.match(result.error, /Unknown reconcile action/);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // issue #963 — accepted-order handoff. The dispatch intent is released only
 // after the owner has durably taken the accepted order; a handoff failure keeps
@@ -652,126 +622,6 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
     assert.equal(result.success, false);
     assert.equal(called, false);
     assert.deepEqual(readIntents(), []);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// issue #1886 — placeSellOrderWithRetry forwards the accepted-order handoff, so
-// a fixed-DCA sell's owner is saved before its intent is released. The handoff
-// always sees the requested size/price, including for a reconciled adoption.
-// ---------------------------------------------------------------------------
-describe('placeSellOrderWithRetry accepted-sell handoff (issue #1886)', () => {
-  const sellConfig = { productId: PRODUCT, sellMarkupPercent: 5, holdbackPercent: 10 };
-  const buyDetails = { orderId: 'buy-1', assetAmount: 1, price: 100 };
-  const fund = { exchange: EXCHANGE, pair: PAIR };
-
-  /** @param {(size: number, price: number) => Promise<Object>} placeLimitSell */
-  const sellAdapter = (placeLimitSell, extra = {}) => {
-    const calls = [];
-    return {
-      calls,
-      adapter: {
-        name: EXCHANGE,
-        getCurrentPrice: async () => 100,
-        placeLimitSell: async (_productId, size, price) => {
-          calls.push({ size, price });
-          return placeLimitSell(size, price);
-        },
-        ...extra,
-      },
-    };
-  };
-
-  it('hands an ordinary acceptance to its owner while the intent is on disk, then clears it', async () => {
-    const { adapter } = sellAdapter(async (size, price) => ({ success: true, orderId: 'sell-1', clientOrderId: 'coid-1', baseSize: size, limitPrice: price }));
-    const seen = [];
-    const result = await placeSellOrderWithRetry(sellConfig, buyDetails, adapter, 3, fund, {
-      onAccepted: (sellOrder) => { seen.push({ orderId: sellOrder.orderId, limitPrice: sellOrder.limitPrice, intents: readIntents().length }); },
-    });
-
-    assert.equal(result.orderId, 'sell-1');
-    assert.deepEqual(seen, [{ orderId: 'sell-1', limitPrice: 105, intents: 1 }]);
-    assert.deepEqual(readIntents(), []);
-  });
-
-  it('hands a reconciled adoption off with the requested size and price', async () => {
-    const { adapter } = sellAdapter(async () => { throw unknownError('coid-sell'); }, {
-      findOrderByClientOrderId: async () => ({ orderId: 'adopted-sell', status: 'OPEN' }),
-    });
-    const seen = [];
-    const result = await placeSellOrderWithRetry(sellConfig, buyDetails, adapter, 3, fund, {
-      onAccepted: (sellOrder) => { seen.push({ ...sellOrder }); },
-    });
-
-    assert.equal(result.reconciled, true);
-    assert.equal(seen.length, 1);
-    assert.equal(seen[0].orderId, 'adopted-sell');
-    assert.ok(Math.abs(seen[0].baseSize - 0.9) < 1e-12, 'size known before the owner records it');
-    assert.equal(seen[0].limitPrice, 105);
-    assert.deepEqual(readIntents(), []);
-  });
-
-  it('a failed handoff keeps the intent blocking and never retries the accepted sell', async () => {
-    const { adapter, calls } = sellAdapter(async (size, price) => ({ success: true, orderId: 'sell-1', clientOrderId: 'coid-1', baseSize: size, limitPrice: price }));
-
-    await assert.rejects(
-      () => placeSellOrderWithRetry(sellConfig, buyDetails, adapter, 3, fund, {
-        onAccepted: () => { throw new Error('ENOSPC'); },
-      }),
-      (err) => {
-        assert.equal(err.handoffFailed, true);
-        assert.equal(err.placementPending, true);
-        assert.equal(err.orderId, 'sell-1');
-        assert.ok(err.intentId);
-        return true;
-      },
-    );
-    assert.equal(calls.length, 1, 'no second sell after an accepted one');
-    const [row] = readIntents();
-    assert.equal(row.status, 'unresolved');
-    assert.equal(row.orderId, 'sell-1');
-    assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).length, 1);
-  });
-});
-
-describe('awaitBuyOutcome (issue #963)', () => {
-  const { awaitBuyOutcome } = require('../src/order-manager');
-  const fees = async () => ({ totalFees: 0.1, totalRebates: 0, netFees: 0.1, fills: [] });
-
-  it('reports a status outage as unresolved instead of throwing', async () => {
-    const outcome = await awaitBuyOutcome('o1', { getOrder: async () => { throw new Error('ECONNRESET'); } }, { maxAttempts: 3, delayMs: 0 });
-    assert.equal(outcome.outcome, 'unresolved');
-    assert.equal(outcome.statusReadFailures, 3);
-    assert.match(outcome.reason, /ECONNRESET/);
-  });
-
-  it('recovers when a later status read succeeds', async () => {
-    let reads = 0;
-    const adapter = {
-      getOrder: async (orderId) => {
-        reads += 1;
-        if (reads === 1) throw new Error('503');
-        return { orderId, status: 'FILLED', filledSize: 0.01, filledValue: 500, averageFilledPrice: 50000 };
-      },
-      getOrderFillSummary: fees,
-    };
-    const outcome = await awaitBuyOutcome('o2', adapter, { maxAttempts: 3, delayMs: 0 });
-    assert.equal(outcome.outcome, 'filled');
-    assert.equal(outcome.fill.assetAmount, 0.01);
-    assert.equal(outcome.fill.actualCost, 500.1);
-  });
-
-  it('classifies a terminal zero-fill FAILED/REJECTED order as unfilled', async () => {
-    for (const status of ['FAILED', 'REJECTED', 'EXPIRED']) {
-      const outcome = await awaitBuyOutcome('o3', { getOrder: async () => ({ status, filledSize: 0, filledValue: 0 }) }, { maxAttempts: 2, delayMs: 0 });
-      assert.deepEqual(outcome, { outcome: 'unfilled', status });
-    }
-  });
-
-  it('never treats a still-open order as unfilled', async () => {
-    const outcome = await awaitBuyOutcome('o4', { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) }, { maxAttempts: 2, delayMs: 0 });
-    assert.equal(outcome.outcome, 'unresolved');
-    assert.equal(outcome.lastStatus, 'OPEN');
   });
 });
 

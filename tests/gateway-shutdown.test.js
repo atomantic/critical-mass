@@ -1,5 +1,4 @@
 const { describe, it } = require('node:test');
-const { createDcaScheduler } = require('../src/dca-scheduler');
 const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
@@ -25,42 +24,6 @@ const makeGateway = (overrides = {}) => {
 };
 
 describe('gateway shutdown owns admitted work', () => {
-  it('production scheduler waits for a durable cycle and refuses subsequent ticks', async () => {
-    const cycle = deferred();
-    const notification = deferred();
-    let runs = 0;
-    let tick;
-    const { gateway, calls } = makeGateway({
-      cancelSchedules: () => { scheduler.stop(); calls.push('cancel'); },
-      stopNotifier: () => notification.promise,
-    });
-    const scheduler = createDcaScheduler({
-      ...gateway,
-      // A new fund on each tick would trade again without the shutdown guard.
-      config: {
-        getGlobalConfig: () => ({ simpleDcaEnabled: true }),
-        getEnabledFunds: () => [{ exchange: 'fake', pair: `BTC-${runs}` }],
-        getFundConfig: () => ({ intervalType: '1hour' }),
-      },
-      setTimer: (fn) => { tick = fn; return 'timer'; },
-      clearTimer: (handle) => { assert.equal(handle, 'timer'); },
-      runCycle: () => { runs++; return cycle.promise; }, log: () => {},
-    });
-    scheduler.start();
-    const shutdown = gateway.shutdown('SIGTERM');
-    assert.equal(gateway.shutdown('SIGINT'), shutdown);
-    tick();
-    await settle();
-    assert.equal(runs, 1);
-    assert.deepEqual(calls, ['cancel', 'producers']);
-    cycle.resolve({ status: 'booked-and-sell-ready' });
-    await settle();
-    assert.deepEqual(calls, ['cancel', 'producers', 'producers', 'disconnect'], 'IPC disconnects before the notification drain so engines hold later events');
-    notification.resolve(true);
-    assert.equal(await shutdown, 0);
-    assert.deepEqual(calls, ['cancel', 'producers', 'producers', 'disconnect', 'listeners', 'exit:0']);
-  });
-
   it('production producer stop leaves restore-owned writers alone so it cannot persist over restored files', () => {
     // A running service under maintenance belongs to a fund-state snapshot,
     // which never stops it, so shutdown must still persist it.

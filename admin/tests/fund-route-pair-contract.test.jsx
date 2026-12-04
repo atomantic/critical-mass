@@ -23,7 +23,7 @@ const funds = [
   { name: 'coinbase', pair: regimePair, productId: regimePair, strategy: 'regime', enabled: true },
   { name: 'coinbase', pair: otherPair, productId: otherPair, strategy: 'regime', enabled: true },
 ]
-const fundPaths = /^\/(?:config|state|status|summary|candles|sync|trade|resume-pending-buy|consolidate|reconcile-placement-intent|retry-failed-sell|regime\/.+)$/
+const fundPaths = /^\/(?:config|state|summary|candles|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }
 const reply = (data, status = 200) => jsonReply(data, status)
 const requests = []
@@ -98,7 +98,6 @@ beforeEach(() => {
     if (path === '/regime/manual-trades') return reply({ trades: [] })
     if (path === '/regime/chart-data') return reply({ data: {} })
     if (path === '/state' || path === '/regime/open-orders') return reply({ orders: [] })
-    if (path === '/status') return reply({ currentPrice: 100 })
     return reply({ success: true })
   })
 })

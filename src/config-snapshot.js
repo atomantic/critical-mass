@@ -33,8 +33,8 @@ const {
 const CONFIG_SNAPSHOT_VERSION = 1;
 
 /**
- * DCA consolidation settings and the value `dca-engine.js` treats exactly like
- * an absent key ("off"). A snapshot omits a key holding its off value, so an
+ * DCA consolidation settings and the value the former Simple DCA engine treated
+ * exactly like an absent key ("off"). A snapshot omits a key holding its off value, so an
  * archive written before these keys were carried (#1420) — which has neither —
  * compares equal to one whose fund has consolidation explicitly off.
  */

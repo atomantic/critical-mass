@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fundPaths = require('../src/fund-paths');
 const { fundRoute, getIPC, getSafeIPC } = require('../src/routes/route-utils');
+const { DcaBusyError } = require('../src/fund-write-queue');
 
 describe('getIPC', () => {
   it('returns only the exact exchange client', () => {
@@ -77,9 +78,9 @@ describe('configured pair boundary', () => {
     assert.deepEqual(calls, [valid.body]);
   });
 
-  it('maps a resolved DCA admission refusal to 503 without sending the normal reply', async () => {
-    const busy = { code: 'dca-busy', error: 'Queue full', retryAfter: 2 };
-    const handler = fundRoute((_req, _res, replyDca) => replyDca(busy, () => assert.fail('sent normal reply')));
+  it('maps a thrown fund write lock refusal (dca-busy) to 503 with Retry-After', async () => {
+    const busy = new DcaBusyError('Queue full');
+    const handler = fundRoute(() => { throw busy; });
     const headers = {};
     const res = {
       statusCode: 200,
@@ -91,8 +92,8 @@ describe('configured pair boundary', () => {
     await handler({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' } }, res, (error) => { throw error; });
 
     assert.equal(res.statusCode, 503);
-    assert.equal(headers['Retry-After'], '2');
-    assert.deepEqual(res.body, { success: false, ...busy });
+    assert.equal(headers['Retry-After'], '1');
+    assert.deepEqual(res.body, { success: false, code: 'dca-busy', error: 'Queue full', retryAfter: 1 });
   });
 
   it('never resolves or creates a fund directory outside its exchange directory', (t) => {

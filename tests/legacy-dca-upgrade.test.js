@@ -43,6 +43,7 @@ const GEMINI = { exchange: 'gemini', pair: 'ETHUSD' };
 const CRYPTOCOM = { exchange: 'cryptocom', pair: 'CRO_USD' };
 const COINBASE_COUNTS = { ...COINBASE, orders: 4, sells: 1, pendingBuy: 0, placements: 2 };
 const GEMINI_COUNTS = { ...GEMINI, orders: 0, sells: 1, pendingBuy: 1, placements: 0 };
+const FLAG_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below, then set global.simpleDcaEnabled to false in config.json.';
 
 for (const generation of GENERATIONS) {
   describe(`upgrading from ${generation} with unconverted Simple DCA records`, () => {
@@ -97,7 +98,7 @@ for (const generation of GENERATIONS) {
       assert.deepEqual(result.inventory, [
         { ...COINBASE_COUNTS, label: 'coinbase/BTC-USDC' }, { ...GEMINI_COUNTS, label: 'gemini/ETHUSD' },
       ]);
-      assert.deepEqual(result.legacyRoute, { status: 200, body: { success: true, funds: [COINBASE_COUNTS, GEMINI_COUNTS] } });
+      assert.deepEqual(result.legacyRoute, { status: 200, body: { success: true, funds: [COINBASE_COUNTS, GEMINI_COUNTS], simpleDcaEnabled: true } });
       assert.doesNotMatch(JSON.stringify(result.legacyRoute.body), /fixture-|\/|state\.json/);
 
       // The dashboard's state read and the conversion preview still work.
@@ -117,7 +118,7 @@ for (const generation of GENERATIONS) {
       const before = hashTree(dir);
       const gemini = run(dir, 'convert-gemini');
       assert.equal(gemini.refused, true);
-      assert.match(gemini.error, /awaiting fill recovery/);
+      assert.equal(gemini.error, 'DCA buy fixture-pending-buy-1 for gemini/ETHUSD is awaiting fill recovery, and Simple DCA can no longer resume it. Check the order on the exchange before converting; see "Simple DCA was removed" in the README.');
       assert.deepEqual(hashTree(dir), before, 'the refused conversion changed, added or removed a file');
 
       const coinbase = run(dir, 'convert-coinbase');
@@ -138,6 +139,37 @@ for (const generation of GENERATIONS) {
         { ...COINBASE_COUNTS, label: 'coinbase/BTC-USDC', orders: 0, sells: 0 },
         { ...GEMINI_COUNTS, label: 'gemini/ETHUSD' },
       ]);
+    });
+
+    it('starts the gateway with simpleDcaEnabled set and enabled DCA funds without scheduling, trading or changing a file', () => {
+      const dir = fixtureDir(generation);
+      const before = hashTree(dir);
+      const result = run(dir, 'gateway');
+      assert.deepEqual(hashTree(dir), before, 'starting the gateway or calling a removed route changed, added or removed a file');
+
+      // start() ran to its end, and nothing schedules or runs a Simple DCA cycle.
+      assert.ok(result.logs.some(({ message }) => /Critical Mass running on/.test(message)), 'start() did not run');
+      assert.deepEqual(result.intervals, [], 'start() created an interval timer');
+      assert.deepEqual(result.pendingWrites, [], 'a fund write ran during start()');
+      assert.deepEqual(result.pendingWritesAfterRoutes, [], 'a removed route ran a fund write');
+      assert.deepEqual(result.removedModules, []);
+      assert.ok(!result.logs.some(({ message }) => /Interval:|next trade in|Scheduled trade/.test(message)), 'a Simple DCA schedule line was logged');
+
+      // The flag WARN is logged once, and the per-fund WARNs follow it.
+      const dcaWarnings = result.logs.filter(({ message }) => /simpleDcaEnabled|Simple DCA/.test(message));
+      assert.ok(dcaWarnings.every(({ level }) => level === 'WARN'));
+      assert.equal(dcaWarnings[0].message, FLAG_WARNING);
+      assert.equal(dcaWarnings.filter(({ message }) => message === FLAG_WARNING).length, 1);
+      assert.deepEqual(dcaWarnings.slice(1).map(({ message }) => message.slice(0, message.indexOf(']') + 1)), [
+        '[coinbase/BTC-USDC]', '[gemini/ETHUSD]',
+      ]);
+
+      // Every removed Simple DCA route answers the gateway's JSON 404 for each DCA fund.
+      assert.equal(result.routes.length, 14);
+      for (const { fund, method, route, status, body } of result.routes) {
+        assert.equal(status, 404, `${method} ${fund} ${route}`);
+        assert.deepEqual(body, { success: false, error: 'Not found' }, `${method} ${fund} ${route}`);
+      }
     });
   });
 }

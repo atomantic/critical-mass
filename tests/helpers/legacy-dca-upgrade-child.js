@@ -6,6 +6,7 @@
  *   inspect          - config load, inventory, startup report and read routes
  *   convert-gemini   - Convert DCA on the fund with a buy awaiting fill recovery
  *   convert-coinbase - Convert DCA on the fixed-strategy fund, then re-inventory
+ *   gateway          - start the production gateway, then call each removed Simple DCA route
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -92,10 +93,91 @@ const convertCoinbase = () => {
   };
 };
 
-const steps = { inspect, 'convert-gemini': convertGemini, 'convert-coinbase': convertCoinbase };
+/** The Simple DCA fund routes this release removed, and the one GET it removed. */
+const REMOVED_FUND_ROUTES = [
+  ['POST', 'sync'], ['POST', 'trade'], ['POST', 'resume-pending-buy'], ['POST', 'consolidate'],
+  ['POST', 'reconcile-placement-intent'], ['POST', 'retry-failed-sell'], ['GET', 'status'],
+];
+
+/**
+ * Start the production gateway (createGateway() then start()) over the
+ * fixture, with fakes only for the bind, engine IPC, the notifier, public
+ * candle seeding, log rotation, backups and the gateway features. Records every
+ * interval timer start() creates and every log line, then calls each removed
+ * Simple DCA route for every DCA fund over real HTTP.
+ */
+const gatewayStart = async () => {
+  const http = require('node:http');
+  const { createTestGateway, featureFakes } = require('./gateway-features');
+  const { getPendingWrites } = require('../../src/pending-writes');
+  const logs = [];
+  const capture = (level, message) => { logs.push({ level, message: String(message) }); };
+  const inert = { start() {}, stop() {}, getStatus: () => ({ running: false }), isRunning: () => false };
+
+  // Installed before construction: a scheduler captures setInterval when it is built.
+  const intervals = [];
+  const realSetInterval = global.setInterval;
+  global.setInterval = /** @type {any} */ ((fn, ms, ...args) => { intervals.push(ms); return realSetInterval(fn, ms, ...args); });
+  const gateway = createTestGateway({
+    ...featureFakes({
+      updownService: { ...inert, start: async () => {} }, Sentinel: inert, Arbitrage: inert,
+      btcFeedService: inert, cryptocomCandles: inert, upDipPaper: inert, upDipShadow: inert,
+    }),
+    logger: (actual) => ({ ...actual, log: capture }),
+    'dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: (options = {}) => actual.reportDcaDeprecation({ ...options, log: capture }) }),
+    'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (options) => ({
+      ...actual.createOperatorAuth(options), requireAuth: (_req, _res, next) => next(),
+    }) }),
+    'gateway-listen': (actual) => ({
+      ...actual,
+      resolveListenHosts: () => ['127.0.0.1'],
+      bindGatewayListeners: async () => [],
+      watchTailscaleListeners: () => ({ scan: async () => {}, stop() {} }),
+    }),
+    notifier: (actual) => ({ ...actual, createNotifier: () => ({ start() {}, stop() {}, flush() {} }) }),
+    'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: () => ({ connect() {}, disconnect() {}, isConnected: () => false }) }),
+    'candle-cache': (actual) => ({ ...actual, createCandleCache: () => ({ seedAll() {}, stop() {} }) }),
+    'log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start() {}, stop: async () => {} }) }),
+    'backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({ reschedule() {}, stop() {}, getStatus: () => ({}) }) }),
+  });
+
+  logs.length = 0;
+  try {
+    gateway.start();
+    // Several macrotask turns: start() runs once the (faked) bind resolves.
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    global.setInterval = realSetInterval;
+  }
+  const pendingWrites = getPendingWrites().map(({ label }) => label);
+
+  const server = http.createServer(gateway.app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const routes = [];
+  try {
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+    for (const [exchange, pair] of DCA_FUNDS) {
+      for (const [method, route] of REMOVED_FUND_ROUTES) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/${exchange}/${route}?pair=${encodeURIComponent(pair)}`, {
+          method,
+          ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ orderId: 'fixture-pending-buy-1', buyOrderId: 'fixture-buy-3', intentId: 'fixture-intent-1', action: 'discard' }) } : {}),
+        });
+        routes.push({ fund: `${exchange}/${pair}`, method, route, status: res.status, body: await res.json() });
+      }
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+  }
+  const removedModules = Object.keys(require.cache).filter((file) => /[\\/]src[\\/](dca-engine|dca-scheduler|order-manager|fund-status)\.js$/.test(file));
+  return { logs, intervals, pendingWrites, routes, removedModules, pendingWritesAfterRoutes: getPendingWrites().map(({ label }) => label) };
+};
+
+const steps = { inspect, 'convert-gemini': convertGemini, 'convert-coinbase': convertCoinbase, gateway: gatewayStart };
 
 Promise.resolve(steps[process.argv[2]]()).then((result) => {
-  process.stdout.write(`\nRESULT ${JSON.stringify(result)}\n`);
+  // The gateway step leaves the (inert) realtime bus open; exit once the result is written.
+  process.stdout.write(`\nRESULT ${JSON.stringify(result)}\n`, () => process.exit(0));
 }, (error) => {
   process.stderr.write(`${error.stack}\n`);
   process.exitCode = 1;

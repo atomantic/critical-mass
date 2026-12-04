@@ -1,8 +1,7 @@
 // @ts-check
 /**
- * The fund write lock (src/fund-write-queue.js) tested directly with trivial
- * `run` functions, and the proof that the Simple DCA engine re-exports the very
- * same references so there is exactly one lock (issues #1035, #1814, #2100).
+ * The fund write lock (src/fund-write-queue.js) that Convert DCA runs under,
+ * tested directly with trivial `run` functions (issues #1035, #1814, #2100).
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,11 +40,7 @@ describe('fund-write-queue', () => {
     _test.resetOperationCounts();
   });
 
-  it('is the same lock the Simple DCA engine exports', () => {
-    const engine = require('../src/dca-engine');
-    for (const name of ['runFundWrite', 'DcaBusyError', 'isDcaBusy', 'MAX_FUND_OPERATIONS', 'MAX_GATEWAY_OPERATIONS', '_test']) {
-      assert.equal(engine[name], queue[name], name);
-    }
+  it('exports one lock and its limits', () => {
     assert.deepEqual(
       Object.keys(queue).sort(),
       ['DcaBusyError', 'MAX_FUND_OPERATIONS', 'MAX_GATEWAY_OPERATIONS', '_test', 'isDcaBusy', 'resolveFundPairOrUndefined', 'runFundWrite']

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { inspectDcaState, inventoryLegacyDca, reportDcaDeprecation } = require('../src/dca-deprecation');
+const { inspectDcaState, inventoryLegacyDca, isSimpleDcaFlagSet, reportDcaDeprecation } = require('../src/dca-deprecation');
 const { countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../shared/legacy-dca.mjs');
 
 const scratch = [];
@@ -31,7 +31,7 @@ function fixture(files, { enabled = false, intents = {} } = {}) {
   return { lines, inventory, dir };
 }
 
-it('keeps an unused regime-only install quiet, but warns when DCA is enabled', () => {
+it('keeps an unused regime-only install quiet, but warns while simpleDcaEnabled is still true', () => {
   const files = {
     'BTC-USDC': JSON.stringify({ orders: [{ status: 'migrated_to_regime' }, { status: 'consolidated' }] }),
     'ETH-USDC': null,
@@ -39,9 +39,31 @@ it('keeps an unused regime-only install quiet, but warns when DCA is enabled', (
   assert.deepEqual(fixture(files).lines, []);
   assert.deepEqual(fixture(files).inventory, []);
   const { lines } = fixture(files, { enabled: true });
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].level, 'WARN');
-  assert.match(lines[0].message, /scheduler, Backtest, Optimizer and legacy CLI still work/);
+  assert.deepEqual(lines, [{
+    level: 'WARN',
+    message: 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below, then set global.simpleDcaEnabled to false in config.json.',
+  }]);
+  // Only `true` counts as set.
+  for (const enabled of [undefined, 'true', 1]) {
+    assert.deepEqual(fixture(files, { enabled: /** @type {any} */ (enabled) }).lines, []);
+  }
+});
+
+it('reads the flag as set only when global.simpleDcaEnabled is true', () => {
+  for (const [value, expected] of [[true, true], [false, false], [undefined, false], ['true', false], [1, false]]) {
+    assert.equal(isSimpleDcaFlagSet({ simpleDcaEnabled: value }), expected, String(value));
+  }
+  assert.equal(isSimpleDcaFlagSet({}), false);
+});
+
+it('adds the flag to GET /api/legacy-dca', async () => {
+  const { createFakeApp, invoke } = require('./helpers/route-harness');
+  for (const flag of [true, false]) {
+    const app = createFakeApp();
+    require('../src/routes/legacy-dca-routes')(app, { inventory: () => [], flagSet: () => flag });
+    const res = await invoke(app, 'GET /api/legacy-dca');
+    assert.deepEqual(res.body, { success: true, funds: [], simpleDcaEnabled: flag });
+  }
 });
 
 it('reports legacy obligations even when disabled, without double-counting Fibonacci sells', () => {

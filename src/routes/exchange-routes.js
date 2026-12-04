@@ -3,13 +3,10 @@
  * Exchange Management & Per-Exchange API Routes
  */
 
-const dcaState = require('../dca-state');
 const dcaLegacyState = require('../dca-legacy-state');
 const regimeStateStore = require('../regime-state-store');
-const placementIntents = require('../placement-intent-storage');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { buildActiveFundSummary } = require('../fund-summary');
-const { buildFundStatus } = require('../fund-status');
 const {
   getFundConfig,
   getGlobalConfig,
@@ -23,14 +20,13 @@ const {
   getFundStateConflict,
 } = require('../config-utils');
 const { createContextLogger } = require('../logger');
-const { syncFundOrders, runIntervalCycle, resumePendingBuy, executeConsolidation, reconcilePlacementIntent, retryFailedSell } = require('../dca-engine');
 const { shouldAutoResumeRegime } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
 const { EXCHANGE_CONFIG_SCHEMA } = require('../config-settings/exchange');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { fundRoute, createIPCResolver, tradeResultStatusCode, sendValidationErrors } = require('./route-utils');
+const { fundRoute, createIPCResolver, sendValidationErrors } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -45,14 +41,6 @@ const tagUpstreamStatus = (status) => (err) => {
   err.status = status;
   throw err;
 };
-
-/** HTTP status for each retry-failed-sell refusal code; anything else is 400. */
-const RETRY_FAILED_SELL_STATUS = Object.freeze({
-  not_found: 404,
-  not_failed: 409,
-  placement_unresolved: 409,
-  sell_rejected: 502,
-});
 
 /**
  * Context logger for the per-exchange fund routes. Every endpoint here is
@@ -343,12 +331,6 @@ module.exports = (app, deps) => {
     res.json(state);
   }));
 
-  // Get live status for an exchange
-  app.get('/api/:exchange/status', fundRoute(async (req, res) => {
-    const { exchange, pair } = req.fund;
-    res.json(await buildFundStatus(exchange, pair, '/api/:exchange/status', 'exchange-routes'));
-  }));
-
   // Get summary for an exchange/fund.
   // Match App.jsx's strategy selection. With Simple DCA disabled, keep using
   // regime data even when the config still carries a legacy DCA strategy.
@@ -396,134 +378,4 @@ module.exports = (app, deps) => {
 
     res.json({ success: true, candles: result });
   }));
-
-  // Sync pending orders for an exchange/fund
-  app.post('/api/:exchange/sync', fundRoute(async (req, res, replyDca) => {
-    const { exchange, pair } = req.fund;
-
-    const result = await syncFundOrders(exchange, pair);
-    return replyDca(result, () => res.json({
-      success: true,
-      exchange,
-      pair,
-      filledOrders: result.filledOrders.length,
-      lastSyncTime: new Date().toISOString(),
-    }));
-  }, { requireSimpleDca: true }));
-
-  // Trigger trade for an exchange/fund
-  app.post('/api/:exchange/trade', fundRoute(async (req, res, replyDca) => {
-    const { exchange, pair } = req.fund;
-
-    exchangeLogger(exchange, pair, '/api/:exchange/trade').info(`ℹ️ [${exchange}/${pair}] Manual trade triggered via API`, { action: 'manual-trade' });
-
-    const result = await runIntervalCycle(exchange, pair);
-    return replyDca(result, () => res.status(tradeResultStatusCode(result)).json({
-      exchange, pair, ...result, triggeredAt: new Date().toISOString(), trigger: 'manual',
-    }));
-  }, { requireSimpleDca: true }));
-
-  // Recover an accepted buy by identity. Unlike /trade this cannot buy for a
-  // new interval when the original order settles (including zero-fill cancel).
-  app.post('/api/:exchange/resume-pending-buy', fundRoute(async (req, res, replyDca) => {
-    const { exchange, pair } = req.fund;
-    const { orderId } = req.body || {};
-    if (typeof orderId !== 'string' || !orderId.trim() || orderId.length > 200) {
-      return res.status(400).json({ success: false, error: 'A pending buy order id is required (at most 200 characters).' });
-    }
-    const result = await resumePendingBuy(exchange, pair, orderId);
-    return replyDca(result, () => {
-      const status = result.status === 'buy_fill_pending' ? 202 : result.success ? 200 : 409;
-      res.status(status).json({ exchange, pair, ...result });
-    });
-  }, { requireSimpleDca: true }));
-
-  // Consolidate pending orders for an exchange/fund
-  app.post('/api/:exchange/consolidate', fundRoute(async (req, res, replyDca) => {
-    const { exchange, pair } = req.fund;
-
-    const { orderIds } = req.body || {};
-    if (orderIds !== undefined) {
-      const isValidOrderIdList = Array.isArray(orderIds)
-        && orderIds.length <= 200
-        && orderIds.every(id => typeof id === 'string' && id.length > 0);
-      if (!isValidOrderIdList) {
-        return res.status(400).json({ success: false, error: 'orderIds must be an array of order id strings' });
-      }
-    }
-
-    exchangeLogger(exchange, pair, '/api/:exchange/consolidate').info(`ℹ️ [${exchange}/${pair}] Consolidation triggered via API`, {
-      action: 'consolidate',
-      orderIds,
-    });
-
-    const config = getFundConfig(exchange, pair);
-    const state = dcaState.loadState(config, exchange, pair);
-    const pendingOrders = (state.orders || []).filter(o => o.status === 'pending');
-
-    const ordersToConsolidate = orderIds && orderIds.length > 0
-      ? pendingOrders.filter(o => orderIds.includes(o.orderId))
-      : pendingOrders;
-
-    if (ordersToConsolidate.length < 2) {
-      return res.status(400).json({
-        success: false,
-        error: `Need at least 2 pending orders to consolidate, found ${ordersToConsolidate.length}`,
-      });
-    }
-
-    const result = await executeConsolidation(exchange, pair, orderIds);
-    return replyDca(result, () => res.json({
-      exchange,
-      pair,
-      ...result,
-      triggeredAt: new Date().toISOString(),
-      trigger: 'manual',
-    }));
-  }, { requireSimpleDca: true }));
-
-  // Operator reconcile of an unresolved DCA placement intent. While one exists
-  // the interval cycle refuses to place, across restarts (#472).
-  app.post('/api/:exchange/reconcile-placement-intent', fundRoute(async (req, res) => {
-    const { exchange, pair } = req.fund;
-    const { intentId, action } = req.body || {};
-    if (!intentId || typeof intentId !== 'string') {
-      return res.status(400).json({ success: false, error: 'intentId is required' });
-    }
-    if (action !== 'adopt' && action !== 'discard') {
-      return res.status(400).json({ success: false, error: "action must be 'adopt' or 'discard'" });
-    }
-
-    const result = await reconcilePlacementIntent(exchange, pair, intentId, action);
-    if (!result.success) return res.status(400).json(result);
-
-    exchangeLogger(exchange, pair, '/api/:exchange/reconcile-placement-intent').info(
-      `ℹ️ 🧾 [${exchange}/${pair}] Placement intent ${intentId} reconciled (${action})`,
-      { action: `${action}-placement-intent`, intentId },
-    );
-    res.json({ exchange, pair, ...result, placementIntents: placementIntents.describePlacementIntents(exchange, pair) });
-  }));
-
-  // Operator retry of a fixed-DCA sell whose placement failed after its buy was
-  // booked (issue #1035). Covers that original buy only — no new buy, no
-  // re-booking, no interval change — and refuses while any earlier placement
-  // outcome on the fund is unknown.
-  app.post('/api/:exchange/retry-failed-sell', fundRoute(async (req, res, replyDca) => {
-    const { exchange, pair } = req.fund;
-
-    const { buyOrderId } = req.body || {};
-    if (!buyOrderId || typeof buyOrderId !== 'string') {
-      return res.status(400).json({ success: false, error: 'buyOrderId is required' });
-    }
-
-    exchangeLogger(exchange, pair, '/api/:exchange/retry-failed-sell').info(`ℹ️ [${exchange}/${pair}] Failed sell retry triggered via API for buy ${buyOrderId}`, {
-      action: 'retry-failed-sell',
-      buyOrderId,
-    });
-
-    const result = await retryFailedSell(exchange, pair, buyOrderId);
-    return replyDca(result, () => res.status(result.success ? 200 : (RETRY_FAILED_SELL_STATUS[result.code] ?? 400))
-      .json({ exchange, ...result }));
-  }, { requireSimpleDca: true }));
-
 };

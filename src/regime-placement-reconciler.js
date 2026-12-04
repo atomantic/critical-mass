@@ -53,7 +53,7 @@ const createPlacementReconciler = ({
   // Rate limit for the "placements blocked by an unresolved intent" log line.
   let placementBlockLoggedAt = 0;
   // Short-lived cache of the intent check. evaluateEntryTrigger runs on every
-  // ticker message, and the authoritative refusal is order-manager's own fresh
+  // ticker message, and the authoritative refusal is placement-reconcile's own fresh
   // read immediately before each dispatch — so this can only delay the
   // engine-side skip (and the operator's unblock) by up to a second, never let
   // a duplicate order through.

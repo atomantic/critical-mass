@@ -1776,8 +1776,8 @@ describe('handleOrderUpdate integration: replayed CANCELLED reaches target updat
 
   it('completionPercentage >= 100 is treated as FILLED even when status is OPEN', async () => {
     // Coinbase can flip completionPercentage to 100 a tick before status
-    // flips to FILLED. order-manager.js:29 / order-executor.js:101 already
-    // treat completionPercentage>=100 as filled; the market-data-service
+    // flips to FILLED. order-executor.js already treats
+    // completionPercentage>=100 as filled; the market-data-service
     // must too, otherwise the brief window where status=OPEN but
     // completion=100 keeps the order in the partial branch and it never
     // reaches the FILLED retry/finalize path while the engine is stopped.
@@ -1927,7 +1927,7 @@ describe('handleOrderUpdate integration: replayed CANCELLED reaches target updat
   });
 
   it('CANCELLED status with completionPercentage>=100 is classified as FILLED (cancel-after-fill race)', async () => {
-    // Mirror of order-manager.js:29 / order-executor.js:101,119 ordering.
+    // Mirror of order-executor.js's ordering.
     // When a cancel races with a fill that has just completed, the
     // exchange may report status=CANCELLED with completionPercentage=100.
     // Routing this to the cancel branch would skip finalization

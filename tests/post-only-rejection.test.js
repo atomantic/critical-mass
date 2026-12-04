@@ -11,7 +11,6 @@ after(() => isolatedData.cleanup());
 
 const { isPostOnlyRejection } = require('../src/shared-utils');
 const { createOrderExecutor } = require('../src/order-executor');
-const { placeSellOrderWithRetry } = require('../src/order-manager');
 const { isEngineClientOrderId } = require('../src/engine-client-order-id');
 
 // Every regime placement carries this fund's tagged client order id; strip it
@@ -174,40 +173,5 @@ describe('post-only rejection call paths', () => {
       assert.equal(buyCalls, 1);
       assert.equal(bidAskCalls, 0);
     });
-  });
-
-  it('sell retry bumps priceMultiplier on a Gemini maker-or-cancel rejection', async (t) => {
-    const clock = useVirtualClock(t);
-    const prices = [];
-    const adapter = {
-      getCurrentPrice: async () => 50000,
-      placeLimitSell: async (_p, _q, price) => {
-        prices.push(price);
-        return prices.length === 1
-          ? { success: false, errorMessage: 'MakerOrCancelWouldTake' }
-          : { success: true, orderId: 'sell-2' };
-      },
-    };
-    const config = { productId: 'BTC-USDC', holdbackPercent: 10, sellMarkupPercent: 2 };
-    await clock.run(placeSellOrderWithRetry(config, { assetAmount: 0.01, price: 50000 }, adapter, 2));
-    assert.equal(prices.length, 2);
-    assert.ok(prices[1] > prices[0] * 1.005, `second price ${prices[1]} should be bumped above ${prices[0]}`);
-  });
-
-  it('sell retry skips (does not place) when the adapter price is NaN or 0', async (t) => {
-    const clock = useVirtualClock(t);
-    for (const bad of [NaN, 0]) {
-      let placed = 0;
-      const adapter = {
-        getCurrentPrice: async () => bad,
-        placeLimitSell: async () => { placed++; return { success: true, orderId: 'x' }; },
-      };
-      const config = { productId: 'BTC-USDC', holdbackPercent: 10, sellMarkupPercent: 2 };
-      await assert.rejects(
-        () => clock.run(placeSellOrderWithRetry(config, { assetAmount: 0.01, price: 50000 }, adapter, 1)),
-        /Invalid current price/,
-      );
-      assert.equal(placed, 0);
-    }
   });
 });

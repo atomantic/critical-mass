@@ -14,7 +14,7 @@ const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
 // ---------------------------------------------------------------------------
 // #226 — reconcile an ambiguous 'unknown' order-POST outcome by client_order_id
 //
-// Two adapter-level building blocks the order-manager reconcile path relies on:
+// Two adapter-level building blocks the placement-reconcile path relies on:
 //   1. the 'unknown' error carries the deterministic client_order_id we sent;
 //   2. findOrderByClientOrderId() locates that order on the exchange (or null).
 // Harness mirrors coinbase-adapter-orders.test.js (real EC key, mocked fetch).
