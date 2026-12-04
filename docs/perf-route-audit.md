@@ -51,8 +51,7 @@ a fund's state changes (or its engine connection is lost, which reports its runn
 shell re-reads status once per fund, on socket reconnect and when the tab becomes visible. Pages that read a fund's ledger, orders or summary (shell summary, Transactions, Cost Basis) re-read on a
 compact `regime:changed` frame the gateway derives from the status stream when a fund's orders or cycles
 change; Sentinel and UpDown pages re-read on their own events. The Config idle window asserts no HTTP reads
-at all and at most one small state frame. Other events and protocol frames can still contribute to idle traffic. Legacy clients that do not opt into scoped status continue
-to receive global status broadcasts. Synthetic engine reads/feed do not exercise exchange APIs, order
+at all and at most one small state frame. Other events and protocol frames can still contribute to idle traffic. Synthetic engine reads/feed do not exercise exchange APIs, order
 execution, realistic market timing or production latency.
 
 Exit codes: **0 PASS**, **1 FAIL** for assertion failures, **2 UNVERIFIED** for a missing browser, missing or
