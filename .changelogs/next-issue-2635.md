@@ -1,0 +1,3 @@
+- Max Backups on the Backups page can now be set up to 100. The field used to cut any value above 30 down to 30, so saving it on an install that kept more archives let the next backup run delete the extras.
+- A notification setting edited by hand to an invalid value (for example a batch window under one second) now falls back to its default, with a warning in the log, instead of reaching the notifier as written. The warning names the setting but never prints the bot token.
+- Saving the Telegram Notifications page now shows the saved settings right away, without a second load. The page also re-reads its settings when you come back to the tab, and a failed refresh leaves your settings on screen with an "out of date" warning.

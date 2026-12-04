@@ -7,81 +7,57 @@ import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useMemo } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useOwnedResource } from '../hooks/useOwnedResource'
-import { createRequestOwner } from '../utils/requestOwner.mjs'
+import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
+import { notifications, clampToRule } from '../../../shared/settings-sections.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
+// Field bounds come from the same declaration the server validates with.
+const { dailySummaryHour: SUMMARY_HOUR, rateLimitMs: BATCH_WINDOW, quietHours: { fields: QUIET_HOURS } } = notifications.schema
+const BATCH_WINDOW_HINT = `Batch rapid events over ${BATCH_WINDOW.min / 1000} second${BATCH_WINDOW.min === 1000 ? '' : 's'} to ${BATCH_WINDOW.max / 60000} minutes`
+
+const readConfig = async options => {
+  const result = await apiGet('/api/notifications/config', options)
+  return result.ok || result.status === 0
+    ? result
+    : { ...result, error: `Failed to load notifications config (HTTP ${result.status})` }
+}
 
 function NotificationsConfig() {
-  const [savedConfig, setSavedConfig] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
   const [testing, setTesting] = useState(false)
   const notify = useNotify()
   const { data: stats, reload: fetchStats } = useOwnedResource('/api/notifications/stats', {
     events: ['notifications:stats'],
     minIntervalMs: 5000,
   })
-  const [refreshError, setRefreshError] = useState(null)
-
-  const [configRequest] = useState(createRequestOwner)
-
-  // A silent refresh leaves the controls on screen. A write invalidates any
-  // config read started before it, and supplies its own readback on success.
-  const fetchConfig = useCallback(async ({ silent = false } = {}) => {
-    const request = configRequest.claim()
-    const current = () => configRequest.owns(request)
-    if (!silent) {
-      setLoading(true)
-      setError(null)
-    }
-    const result = await apiGet('/api/notifications/config', { signal: configRequest.getSignal() })
-      .catch(error => ({ ok: false, status: 0, error: error.message }))
-    if (!current()) return null
-    if (!silent) setLoading(false)
-    if (result.ok) {
-      const config = { ...result.data, rawToken: '' }
-      setSavedConfig(config)
-      setRefreshError(null)
-      return config
-    }
-    const fail = silent ? setRefreshError : setError
-    fail(result.status === 0 ? result.error : `Failed to load notifications config (HTTP ${result.status})`)
-    return null
-  }, [configRequest])
-
-  useEffect(() => {
-    fetchConfig()
-    return () => configRequest.invalidate()
-  }, [fetchConfig, configRequest])
+  // A save adopts the server's answer (setData), which also drops any read
+  // started before it.
+  const { data, error, loading, reload, setData } = useOwnedResource(readConfig, {
+    key: '/api/notifications/config',
+    errorMessage: 'Failed to load notifications config',
+  })
+  // Re-read when the gateway reconnects or the tab is shown again; a failure
+  // with settings on screen shows the inline warning instead of the page error.
+  useRealtimeRefresh({ onRefresh: reload })
+  const savedConfig = useMemo(() => data && { ...data, rawToken: '' }, [data])
 
   const saveConfig = async ({ rawToken, ...config }) => {
-    configRequest.invalidate()
     const events = Object.fromEntries(
       Object.entries(config.events || {}).filter(([key]) => !LEGACY_NOTIFICATION_EVENT_KEYS.includes(key)),
     )
     const { botToken: _maskedToken, ...telegram } = config.telegram || {}
     const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
-    const result = await apiPut('/api/notifications/config', payload, { allowEmpty: true })
+    const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
-
-    const readback = await fetchConfig({ silent: true })
+    if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
+    setData(result.data.config)
     fetchStats()
-    if (readback) return readback
-    // The write succeeded. Clear the secret and keep the configured hint
-    // visible even if the masked readback is temporarily unavailable.
-    const confirmed = {
-      ...config,
-      rawToken: '',
-      telegram: rawToken ? { ...config.telegram, botToken: '••••••••' } : config.telegram,
-    }
-    setSavedConfig(confirmed)
-    return confirmed
+    return { ...result.data.config, rawToken: '' }
   }
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
@@ -106,16 +82,18 @@ function NotificationsConfig() {
     setField('events', prev => ({ ...prev, [key]: value }))
   }
 
-  if (error) {
+  // The full-page screens are only for a page with no settings yet; a refresh
+  // never swaps loaded settings out.
+  if (!config && error) {
     return (
       <>
         <PageHeader title="Telegram Notifications" />
-        <RetryBanner variant="page" className="h-32" message={error} onRetry={() => fetchConfig()} retrying={loading} size="md" />
+        <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
       </>
     )
   }
 
-  if (loading || !config) {
+  if (!config) {
     return (
       <>
         <PageHeader title="Telegram Notifications" />
@@ -152,11 +130,11 @@ function NotificationsConfig() {
         </>}
       />
 
-      {refreshError && (
+      {error && (
         <div className="p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-          <span>Settings may be out of date: {refreshError}</span>
+          <span>Settings may be out of date: {error}</span>
           <Button
-            onClick={() => fetchConfig({ silent: true })}
+            onClick={reload}
             disabled={saving}
             variant="warning" size="sm" className="font-medium"
           >
@@ -247,7 +225,7 @@ function NotificationsConfig() {
               <div className="grid grid-cols-2 gap-4">
                 <DurationInput
                   label="Batch Window"
-                  hint="Batch rapid events over 1 second to 5 minutes"
+                  hint={BATCH_WINDOW_HINT}
                   value={config.rateLimitMs}
                   onChange={value => setField('rateLimitMs', value)}
                 />
@@ -257,10 +235,10 @@ function NotificationsConfig() {
                   density="standard"
                   type="number"
                   value={config.dailySummaryHour}
-                  onChange={value => setField('dailySummaryHour', Math.trunc(value))}
-                  min={0}
-                  max={23}
-                  hint={`Hour (0-23) for daily summary (server time, ${config.timezone || 'timezone unavailable'})`}
+                  onChange={value => setField('dailySummaryHour', clampToRule(SUMMARY_HOUR, value))}
+                  min={SUMMARY_HOUR.min}
+                  max={SUMMARY_HOUR.max}
+                  hint={`Hour (${SUMMARY_HOUR.min}-${SUMMARY_HOUR.max}) for daily summary (server time, ${config.timezone || 'timezone unavailable'})`}
                 />
               </div>
 
@@ -289,9 +267,9 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.start}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, start: Math.trunc(value) }))}
-                      min={0}
-                      max={23}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, start: clampToRule(QUIET_HOURS.start, value) }))}
+                      min={QUIET_HOURS.start.min}
+                      max={QUIET_HOURS.start.max}
                     />
                     <FormInput
                       id="quiet-hours-end"
@@ -299,9 +277,9 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.end}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, end: Math.trunc(value) }))}
-                      min={0}
-                      max={23}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, end: clampToRule(QUIET_HOURS.end, value) }))}
+                      min={QUIET_HOURS.end.min}
+                      max={QUIET_HOURS.end.max}
                     />
                   </div>
                 )}

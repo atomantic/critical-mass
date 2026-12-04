@@ -187,7 +187,7 @@ describe('NotificationsConfig', () => {
   it('saves Buy Filled without echoing retired event settings', async () => {
     const config = { ...savedConfig(), events: { buy_filled: true, entry_filled: true, depth_pause: false } }
     const fetchMock = vi.fn(async (url, options) => {
-      if (options?.method === 'PUT') return ok({ success: true })
+      if (options?.method === 'PUT') return ok({ success: true, config: { ...config, events: { ...config.events, buy_filled: false } } })
       return ok(url === '/api/notifications/config' ? config : { isRunning: true })
     })
     mockApi([

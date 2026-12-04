@@ -19,7 +19,7 @@ const CONFIG = {
 const setupRoutes = () => mockApi({
   'GET /api/notifications/config': CONFIG,
   'GET /api/notifications/stats': {},
-  'PUT /api/notifications/config': undefined,
+  'PUT /api/notifications/config': { success: true, config: CONFIG },
 })
 
 const newsSentinelGroup = async () => {

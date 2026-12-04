@@ -1,4 +1,3 @@
-import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
@@ -7,13 +6,24 @@ import PageHeader from './ui/PageHeader'
 import { FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import ConfirmDialog from './ui/ConfirmDialog'
 import Button from './ui/Button'
 import { useNotify, useToast } from './useToast'
+import { backup as backupSection, clampToRule } from '../../../shared/settings-sections.mjs'
+
+// Retention bounds come from the same declaration the server validates with.
+const { maxBackups: MAX_BACKUPS, fundStateMaxBackups: MAX_FUND_STATE_BACKUPS } = backupSection.schema
+
+const readBackups = async options => {
+  const result = await apiGet('/api/backups', options)
+  return result.ok || result.status === 0
+    ? result
+    : { ...result, error: `Failed to load backups (HTTP ${result.status})` }
+}
 
 const INTERVAL_OPTIONS = [
   { label: '6 hours', value: 6 * 60 * 60 * 1000 },
@@ -66,11 +76,15 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
 }
 
 function BackupRestore() {
-  const [savedConfig, setSavedConfig] = useState(null)
-  const [backups, setBackups] = useState([])
-  const [fundStateBackups, setFundStateBackups] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  // Reloads after an action keep the page on screen: a failure with data
+  // loaded shows the inline warning, never the full-page error.
+  const { data, error, loading, reload, setData } = useOwnedResource(readBackups, {
+    key: '/api/backups',
+    errorMessage: 'Failed to load backups',
+  })
+  const backups = data?.backups || []
+  const fundStateBackups = data?.fundStateBackups || []
+  const savedConfig = data ? data.config || {} : null
   const [creating, setCreating] = useState(false)
   const notify = useNotify()
   const { removeToast } = useToast()
@@ -89,7 +103,6 @@ function BackupRestore() {
   // the operator selects an archive, before any restore is submitted.
   const [deleting, setDeleting] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
-  const [refreshError, setRefreshError] = useState(null)
   const [fundStateRestoreConfirm, setFundStateRestoreConfirm] = useState(null)
   const [fundStateRestoring, setFundStateRestoring] = useState(false)
   // Same writer-quiescence gate as the full restore (HTTP 409
@@ -98,43 +111,6 @@ function BackupRestore() {
   const [fundStateBlockedBy, setFundStateBlockedBy] = useState(null)
 
   const pendingRestore = useRef(false)
-  const [dataRequest] = useState(createRequestOwner)
-  const configWriteEpoch = useRef(0)
-
-  // `silent` refreshes run after a completed action: they must never swap the page
-  // for the loading/error gate (which would unmount the page mid-action).
-  const fetchData = useCallback(async ({ silent = false } = {}) => {
-    const request = dataRequest.claim()
-    const epoch = configWriteEpoch.current
-    const current = () => dataRequest.owns(request)
-    if (!silent) {
-      setLoading(true)
-      setError(null)
-    }
-    const fail = text => {
-      if (current()) (silent ? setRefreshError : setError)(text)
-    }
-    try {
-      const { ok, status, data, error } = await apiGet('/api/backups', { signal: dataRequest.getSignal() })
-        .catch(error => ({ ok: false, status: 0, error: error.message }))
-      if (ok) {
-        if (!current()) return
-        setBackups(data.backups || [])
-        setFundStateBackups(data.fundStateBackups || [])
-        if (epoch === configWriteEpoch.current) setSavedConfig(data.config || {})
-        setRefreshError(null)
-      } else {
-        fail(status ? `Failed to load backups (HTTP ${status})` : error || 'Failed to load backups')
-      }
-    } finally {
-      if (!silent && current()) setLoading(false)
-    }
-  }, [dataRequest])
-
-  useEffect(() => {
-    fetchData()
-    return () => dataRequest.invalidate()
-  }, [fetchData, dataRequest])
 
   const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
   const { data: compatibility, loading: compatibilityLoading, error: compatibilityError } = useOwnedResource(async options => {
@@ -143,18 +119,14 @@ function BackupRestore() {
   }, { key: compatibilityUrl, enabled: Boolean(restoreTarget), errorMessage: 'Request failed' })
 
   const saveConfig = async config => {
-    // Invalidate the config portion of reads started before or during the
-    // write. An unrelated backup operation can still update the lists.
-    configWriteEpoch.current += 1
-    try {
-      const result = await apiPut('/api/backups/config', config)
-      if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
-      if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
-      setSavedConfig(result.data.config)
-      return result.data.config
-    } finally {
-      configWriteEpoch.current += 1
-    }
+    const result = await apiPut('/api/backups/config', config)
+    if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
+    if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
+    // Adopting the saved config drops any read started before the write, so
+    // re-read the lists that read would have refreshed.
+    setData(previous => ({ ...previous, config: result.data.config }))
+    reload()
+    return result.data.config
   }
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
@@ -170,7 +142,7 @@ function BackupRestore() {
         const created = `Backup created: ${data.filename} (${formatBytes(data.sizeBytes)})`
         if (data.warnings?.length) backupWarningRef.current = notify('warning', `${created}. ${data.warnings.join('. ')}. Check engine status before resuming trading.`, { sticky: true })
         else notify('success', created)
-        fetchData({ silent: true })
+        reload()
       } else {
         const warnings = data.warnings?.length
           ? `. ${data.warnings.join('. ')}. Check engine status before resuming trading.`
@@ -205,7 +177,7 @@ function BackupRestore() {
             ...(data.warnings || []),
           ].join(' '),
         )
-        fetchData({ silent: true })
+        reload()
       } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
         // Nothing was written. Keep the dialog open and offer the override.
         blocked = data.unconfirmed || []
@@ -234,7 +206,7 @@ function BackupRestore() {
       const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
       if (result.ok) {
         notify('success', `Deleted ${filename}`)
-        fetchData({ silent: true })
+        reload()
       } else {
         notify('error', `Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
       }
@@ -291,7 +263,7 @@ function BackupRestore() {
       pendingRestore.current = false
       setRestoring(false)
     }
-    fetchData({ silent: true })
+    reload()
   }
 
   const cancelFundStateRestore = () => {
@@ -310,16 +282,18 @@ function BackupRestore() {
     || compatibility.unresolvableLayoutExchanges?.length > 0
     || compatibility.layoutConflicts?.length > 0
 
-  if (error) {
+  // The full-page screens are only for a page with no data yet, so a reload
+  // never unmounts the page in the middle of an action.
+  if (!config && error) {
     return (
       <div className="max-w-2xl">
         <PageHeader title="Backups" />
-        <RetryBanner variant="page" className="h-32" message={error} onRetry={() => fetchData()} retrying={loading} size="md" />
+        <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
       </div>
     )
   }
 
-  if (loading || !config) {
+  if (!config) {
     return (
       <div className="max-w-2xl">
         <PageHeader title="Backups" />
@@ -371,14 +345,14 @@ function BackupRestore() {
       <Card padding="p-6">
         <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
 
-        {refreshError && (
+        {error && (
           <div className="mb-4 p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-            <span>Backup list may be out of date: {refreshError}</span>
+            <span>Backup list may be out of date: {error}</span>
             <Button
               variant="warning"
               size="sm"
               className="font-medium"
-              onClick={() => fetchData({ silent: true })}
+              onClick={reload}
             >
               Refresh
             </Button>
@@ -426,9 +400,9 @@ function BackupRestore() {
                 density="standard"
                 type="number"
                 value={config.maxBackups}
-                onChange={value => setField('maxBackups', Math.max(1, Math.min(30, Math.trunc(value))))}
-                min={1}
-                max={30}
+                onChange={value => setField('maxBackups', clampToRule(MAX_BACKUPS, value))}
+                min={MAX_BACKUPS.min}
+                max={MAX_BACKUPS.max}
                 hint="Oldest backups are pruned automatically"
               />
               <FormInput
@@ -437,9 +411,9 @@ function BackupRestore() {
                 density="standard"
                 type="number"
                 value={config.fundStateMaxBackups}
-                onChange={value => setField('fundStateMaxBackups', Math.max(1, Math.min(168, Math.trunc(value))))}
-                min={1}
-                max={168}
+                onChange={value => setField('fundStateMaxBackups', clampToRule(MAX_FUND_STATE_BACKUPS, value))}
+                min={MAX_FUND_STATE_BACKUPS.min}
+                max={MAX_FUND_STATE_BACKUPS.max}
                 hint="Hourly recovery points retained"
               />
             </div>

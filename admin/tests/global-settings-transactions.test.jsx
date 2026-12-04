@@ -1,6 +1,6 @@
 import React from 'react'
 import { TransformStream } from 'node:stream/web'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import BackupRestore from '../src/components/BackupRestore'
 import NotificationsConfig from '../src/components/NotificationsConfig'
@@ -26,6 +26,13 @@ const click = name => fireEvent.click(button(name))
 const change = (label, value) => fireEvent.change(input(label), { target: { value } })
 const locked = label => input(label).matches(':disabled')
 const toast = text => screen.getByText(text).closest('[role="alert"]')
+const configReads = calls => calls.filter(request => request.method === 'GET' && new URL(request.url).pathname === '/api/notifications/config').length
+// Showing the tab again re-reads the notification settings.
+const showTab = () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+}
 
 async function mount(Page, initialRoutes = {}) {
   let routes
@@ -48,9 +55,7 @@ for (const [Page, writeRoute, label, save, before, after, edited] of [
   it('synchronously blocks duplicate saves and edits until the write and reconciliation settle', async () => {
     const { routes, calls } = await mount(Page)
     const write = Promise.withResolvers()
-    const read = Promise.withResolvers()
     routes[writeRoute] = () => write.promise
-    if (Page === NotificationsConfig) routes[readNotifications] = () => read.promise
     const submit = button(save)
     fireEvent.click(submit)
     fireEvent.click(submit)
@@ -58,10 +63,10 @@ for (const [Page, writeRoute, label, save, before, after, edited] of [
     expect(locked(label)).toBe(true)
     expect(input(label).value).toBe(before)
     if (Page === NotificationsConfig) {
-      await act(async () => { write.resolve({ success: true }) })
-      expect(locked(label)).toBe(true)
-      expect(button('Saving...').disabled).toBe(true)
-      await act(async () => { read.resolve({ ...notificationConfig, rateLimitMs: 5500 }) })
+      const reads = configReads(calls)
+      await act(async () => { write.resolve({ success: true, config: { ...notificationConfig, rateLimitMs: 5500 } }) })
+      // The PUT answers with the saved config, so nothing re-reads it.
+      expect(configReads(calls)).toBe(reads)
     } else {
       const body = new TransformStream()
       await act(async () => { write.resolve(new Response(body.readable, { headers: { 'Content-Type': 'application/json' } })) })
@@ -93,17 +98,28 @@ for (const [Page, writeRoute, label, save, before, after, edited] of [
   })
 })
 
-describe('notification reconciliation and token ownership', () => {
-  it('clears only a successfully saved token, retains a masked display and releases controls on readback failure', async () => {
-    const { routes } = await mount(NotificationsConfig)
+describe('notification save adoption and token ownership', () => {
+  const saved = overrides => ({ success: true, config: { ...notificationConfig, ...overrides } })
+
+  it('adopts the saved config without a readback and clears only a successfully saved token', async () => {
+    const { routes, calls } = await mount(NotificationsConfig)
+    const reads = configReads(calls)
     change('Bot Token', 'synthetic-new-token')
-    routes[writeNotifications] = { success: true }
-    routes[readNotifications] = new Response(null, { status: 503 })
+    routes[writeNotifications] = saved({ telegram: { botToken: '••••••••', chatId: 'fixture-chat' } })
     await act(async () => { click('Save') })
     expect(input('Bot Token').value).toBe('')
     expect(input('Bot Token').placeholder).toBe('••••••••')
     expect(locked('Bot Token')).toBe(false)
     expect(toast('Settings saved.')).toBeTruthy()
+    expect(configReads(calls)).toBe(reads)
+    expect((await calls.find(request => request.method === 'PUT').json()).telegram.botToken).toBe('synthetic-new-token')
+  })
+
+  it('keeps the page and unsaved edits on screen when a refresh fails', async () => {
+    const { routes } = await mount(NotificationsConfig)
+    routes[readNotifications] = new Response(null, { status: 503 })
+    await act(async () => { showTab() })
+    expect(input('Batch Window').value).toBe('5')
     expect(screen.getByText(/Settings may be out of date: Failed to load notifications config \(HTTP 503\)/)).toBeTruthy()
     const read = Promise.withResolvers()
     routes[readNotifications] = () => read.promise
@@ -113,32 +129,40 @@ describe('notification reconciliation and token ownership', () => {
     await act(async () => { read.resolve(notificationConfig) })
     expect(input('Batch Window').value).toBe('6')
     expect(input('Bot Token').value).toBe('synthetic-next-token')
+    expect(screen.queryByText(/Settings may be out of date/)).toBeNull()
   })
 
-  it('ignores an older read and never sends a stored mask in the next save', async () => {
+  it('shows a network refresh failure inline', async () => {
+    const { routes } = await mount(NotificationsConfig)
+    routes[readNotifications] = () => { throw new Error('Synthetic refresh failure') }
+    await act(async () => { showTab() })
+    expect(locked('Batch Window')).toBe(false)
+    expect(screen.getByText(/Settings may be out of date: Synthetic refresh failure/)).toBeTruthy()
+  })
+
+  it('ignores an older read that answers after a newer save and never sends a stored mask', async () => {
     const { routes, calls } = await mount(NotificationsConfig)
-    routes[writeNotifications] = { success: true }
-    routes[readNotifications] = new Response(null, { status: 503 })
-    await act(async () => { click('Save') })
     const stale = Promise.withResolvers()
     routes[readNotifications] = () => stale.promise
-    click('Refresh')
+    await act(async () => { showTab() })
     change('Batch Window', '6')
-    routes[readNotifications] = { ...notificationConfig, rateLimitMs: 6000 }
+    fireEvent.blur(input('Batch Window'))
+    routes[writeNotifications] = saved({ rateLimitMs: 6000 })
     await act(async () => { click('Save') })
+    expect(toast('Settings saved.')).toBeTruthy()
     await act(async () => { stale.resolve(notificationConfig) })
     expect(input('Batch Window').value).toBe('6')
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
     expect((await calls.filter(request => request.method === 'PUT').at(-1).json()).telegram).not.toHaveProperty('botToken')
   })
 
-  it('shows a network readback failure separately from the successful save', async () => {
+  it('reports a save the server did not confirm and keeps the edit', async () => {
     const { routes } = await mount(NotificationsConfig)
+    change('Batch Window', '6')
     routes[writeNotifications] = { success: true }
-    routes[readNotifications] = () => { throw new Error('Synthetic refresh failure') }
     await act(async () => { click('Save') })
-    expect(locked('Batch Window')).toBe(false)
-    expect(toast('Settings saved.')).toBeTruthy()
-    expect(screen.getByText(/Settings may be out of date: Synthetic refresh failure/)).toBeTruthy()
+    expect(toast(/Saved settings could not be confirmed/)).toBeTruthy()
+    expect(input('Batch Window').value).toBe('6')
   })
 })
 
@@ -190,6 +214,49 @@ describe('backup list refreshes', () => {
     expect(input('Max Backups').value).toBe('9')
     expect(screen.getByText(backup.filename)).toBeTruthy()
     expect(toast('Settings saved.')).toBeTruthy()
+  })
+
+  it('an earlier list read cannot replace a later save, and the save re-reads the lists', async () => {
+    const { routes, calls } = await mount(BackupRestore)
+    routes[createBackup] = backup
+    const stale = Promise.withResolvers()
+    routes[readBackups] = () => stale.promise
+    await act(async () => { click('Create Backup Now') })
+    change('Max Backups', '9')
+    fireEvent.blur(input('Max Backups'))
+    const savedConfig = { ...backupConfig, maxBackups: 9 }
+    routes[writeBackups] = { success: true, config: savedConfig }
+    routes[readBackups] = { config: savedConfig, backups: [backup], fundStateBackups: [] }
+    await act(async () => { click('Save Settings') })
+    await act(async () => { stale.resolve(backupList()) })
+    expect(input('Max Backups').value).toBe('9')
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.getByText(backup.filename)).toBeTruthy()
+    expect(calls.filter(request => request.method === 'GET')).toHaveLength(3)
+  })
+
+  it('Max Backups accepts and saves 100', async () => {
+    const { routes, calls } = await mount(BackupRestore)
+    change('Max Backups', '100')
+    fireEvent.blur(input('Max Backups'))
+    expect(input('Max Backups').value).toBe('100')
+    expect(input('Max Backups').max).toBe('100')
+    routes[writeBackups] = { success: true, config: { ...backupConfig, maxBackups: 100 } }
+    await act(async () => { click('Save Settings') })
+    expect((await calls.find(request => request.method === 'PUT').json()).maxBackups).toBe(100)
+    expect(input('Max Backups').value).toBe('100')
+  })
+
+  it('a stored 60 Max Backups survives an unrelated edit', async () => {
+    const { routes, calls } = await mount(BackupRestore, { [readBackups]: { ...backupList(), config: { ...backupConfig, maxBackups: 60 } } })
+    expect(input('Max Backups').value).toBe('60')
+    fireEvent.click(screen.getByLabelText(/Include price cache files/))
+    routes[writeBackups] = { success: true, config: { ...backupConfig, maxBackups: 60, includePriceCache: true } }
+    await act(async () => { click('Save Settings') })
+    const body = await calls.find(request => request.method === 'PUT').json()
+    expect(body.maxBackups).toBe(60)
+    expect(body.includePriceCache).toBe(true)
+    expect(input('Max Backups').value).toBe('60')
   })
 
   it('keeps unsaved retention while deleting a backup refreshes the archive list', async () => {
