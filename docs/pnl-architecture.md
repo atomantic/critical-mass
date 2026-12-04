@@ -274,7 +274,9 @@ These all happened in production. Review the relevant entry before changing P&L 
   - APY math compounded a linearly-extrapolated daily rate:
     `(1 + dailyPct)^365`. Right formula for "return r over y years" is
     `(1 + r)^(1/y) − 1`.
-- **Fix**: switch denominator to `depositedCapital`. Decompose into
+- **Fix**: switch denominator to `depositedCapital`. Decompose (now the pure
+  `decomposeReturns` in `src/apy-calculator.js`; the status payload no longer
+  carries these return keys) into
   `realizedReturn` (USD profit), `unrealizedReturn`
   (`position.unrealizedPnL + reserves × current_price`), and
   `totalReturn = realized + unrealized`. Use time-weighted APY formula.
