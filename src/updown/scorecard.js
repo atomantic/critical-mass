@@ -13,7 +13,7 @@ const { existsSync } = require('fs')
 const path = require('path')
 const { createContextLogger } = require('../logger')
 const { UPDOWN_DATA_DIR } = require('../paths')
-const { appendScorecardRecord, parseJsonlRecords } = require('./scorecard-maintenance')
+const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
 const { buyCost, settlementProceeds } = require('./app-order-history')
@@ -1430,6 +1430,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
     // Prune old scorecard data on startup
     await pruneHistory().catch(err => retentionLogger.warn(`⚠️ 📊 Scorecard prune failed err=${err.message}`, { action: 'prune', error: err.message }))
+    if (!running || generation !== lifecycleGeneration) return
+
+    // An append from before a stop() may still be running; hydrate after it lands.
+    await appendsSettled(scorecardDir)
     if (!running || generation !== lifecycleGeneration) return
 
     // Hydrate from disk and emit initial metrics
