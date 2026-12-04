@@ -43,6 +43,7 @@ const { buildPartialFillData } = require('./regime-pure-helpers');
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
  * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['knownTpCancelExecution']} knownTpCancelExecution
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
  * @property {ReturnType<typeof import('./regime-placement-reconciler').createPlacementReconciler>['reconcilePendingPlacements']} reconcilePendingPlacements
  * @property {() => Promise<void>} completeOwedCycleReset
  * @property {() => Promise<void>} [recheckOrphanGate]
@@ -54,7 +55,7 @@ const { buildPartialFillData } = require('./regime-pure-helpers');
  */
 const createReconcileLoop = ({
   core: {
-    exchange, productId, logger, positionState, fillLedger, positionSizer,
+    exchange, productId, logger, positionState, fillLedger,
     engineLocks, getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
     saveLiveState,
     orphanGate = { blocks: () => false },
@@ -65,7 +66,7 @@ const createReconcileLoop = ({
   getIsRunning,
   restoredEntryStaleMs, stampKnownFilledSize,
   // Live fill pipeline and TP placement
-  handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
+  handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt,
   // Steps a pass runs before it dispatches its own
   reconcilePendingPlacements, completeOwedCycleReset,
   // Re-check the orphan gate (orphan-gate.js) so an entry leaves once its order ends unfilled
@@ -400,11 +401,10 @@ const createReconcileLoop = ({
               getOrderExecutor().markSettled(body.tpOrderId);
               await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', bodyStatus));
             } else {
-              // Pure stale-size detection (body merged/modified, TP placed for old size).
-              const tierCfg = celestialHierarchy.getTierConfig(body.tier);
-              const { sellQty } = positionSizer.calculateTakeProfitSize(
-                body.assetQty, body.avgPrice, body.tpPrice, tierCfg.holdbackScale
-              );
+              // Keep the working TP if the body is now too small to place a replacement.
+              const sized = sizeBodyTpAt(body, body.tpPrice);
+              if ('dust' in sized) return;
+              const { sellQty } = sized;
               if (body.needsTpReprice || Math.abs(sellQty - body.assetOnOrder) > 0.00000001) {
                 logger.warn(`⚠️ [${exchange}] Reconcile: body ${body.id.slice(-8)} TP stale (onOrder=${body.assetOnOrder}, expected=${sellQty}) — cancelling for re-place`);
                 const outcome = await cancelBodyTpForReplace(body, 'Reconcile stale-size');

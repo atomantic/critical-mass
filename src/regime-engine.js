@@ -1485,6 +1485,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     bookMergeTpCancelExecution: (body, snapshot, execution, context) =>
       bookMergeTpCancelExecution(body, snapshot, execution, context),
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
+    sizeBodyTpAt: (body, price) => sizeBodyTpAt(body, price),
     calculateDynamicTpPercent: () => calculateDynamicTpPercent(),
   });
   const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
@@ -2622,7 +2623,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     recentlyProcessedFills, incompleteFillRetries,
     getIsRunning: () => isRunning,
     restoredEntryStaleMs, stampKnownFilledSize,
-    handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
+    handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt,
     reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
     // Declared below; only called from a reconcile tick, after start().
     retryOrphanRectification: () => startupRecovery.retryOrphanRectification(),

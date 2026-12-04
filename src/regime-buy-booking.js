@@ -17,6 +17,7 @@ const {
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
  */
 
@@ -27,13 +28,13 @@ const {
  */
 const createBuyBooking = ({
   core: {
-    exchange, baseCurrency, config, logger, positionState, positionSizer, fillLedger,
+    exchange, baseCurrency, config, logger, positionState, fillLedger,
     pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     saveLiveState, cancelBodyTpForReplace, placeBodyTp,
     orphanGate = { blocks: () => false },
   },
   recentlyProcessedBuyFills, completeMergeSnapshot,
-  bookMergeTpCancelExecution, placeBodyTpWithRetry, calculateDynamicTpPercent,
+  bookMergeTpCancelExecution, placeBodyTpWithRetry, sizeBodyTpAt, calculateDynamicTpPercent,
 }) => {
   /**
    * Drop a terminal order from the persisted pending-entry / ladder lists.
@@ -404,12 +405,9 @@ const createBuyBooking = ({
       await placeBodyTpWithRetry(body, 'Merge');
       // Defense-in-depth: verify TP covers updated body size after merge
       if (body.tpOrderId && body.assetOnOrder > 0 && body.tpPrice > 0) {
-        const tierCfgCheck = celestialHierarchy.getTierConfig(body.tier);
-        const { sellQty } = positionSizer.calculateTakeProfitSize(
-          body.assetQty, body.avgPrice, body.tpPrice, tierCfgCheck.holdbackScale
-        );
-        if (Math.abs(sellQty - body.assetOnOrder) > 0.00000001) {
-          logger.warn(`⚠️ [${exchange}] Stale TP detected for body ${body.id.slice(-8)}: onOrder=${body.assetOnOrder}, expected=${sellQty} — cancelling for re-place`);
+        const sized = sizeBodyTpAt(body, body.tpPrice);
+        if (!('dust' in sized) && Math.abs(sized.sellQty - body.assetOnOrder) > 0.00000001) {
+          logger.warn(`⚠️ [${exchange}] Stale TP detected for body ${body.id.slice(-8)}: onOrder=${body.assetOnOrder}, expected=${sized.sellQty} — cancelling for re-place`);
           if (!orphanGate.blocks(body.id) && await cancelBodyTpForReplace(body, 'Post-merge stale-size') === 'cancelled') {
             await placeBodyTp(body);
           }

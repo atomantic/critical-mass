@@ -227,10 +227,9 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assert.equal(placed.length, 1);
   });
   it('post-merge stale-size re-place books the sold tranche instead of re-listing it', async () => {
-    // A baseMinSize between the holdback sell size (~0.0195) and the merged
-    // body (0.02) makes placeBodyTp sell the full body, which the post-merge
-    // defense-in-depth check then reads as a stale TP and cancels. That cancel
-    // races a 0.004 fill.
+    // The original minimum requires a full-quantity sell. Once the minimum
+    // drops during placement, holdback fits and the new TP is genuinely stale.
+    // Its cancellation races a 0.004 fill.
     let cancelCalls = 0;
     const { eng, placed } = makeEngine({
       cancelResult: null,
@@ -247,6 +246,11 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
         // First cancel: the merge target's own TP (clean). Second: the
         // post-merge stale-size re-place, which sold 0.004 during the cancel.
         cancelBodyTpOrder: async () => (++cancelCalls === 1 ? { cancelled: true, filled: false, filledSize: 0 } : EXECUTION),
+        placeBodyTpOrder: async (size, price) => {
+          placed.push([size, price]);
+          eng._test.setProductDetails(PRODUCT_DETAILS);
+          return { success: true, orderId: `tp-new-${placed.length}` };
+        },
         // Force findMergeTarget to pick the single existing body.
         getPendingCounts: () => ({ total: 1_000_000 }),
       },

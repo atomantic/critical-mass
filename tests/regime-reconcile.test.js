@@ -41,7 +41,8 @@ const make = (overrides = {}) => {
       resumeSellCorrections: () => { calls.push('resumeSellCorrections'); },
     },
     healthMonitor: { recordOrderUpdate: () => { calls.push('recordOrderUpdate'); } },
-    positionSizer: {}, engineLocks,
+    engineLocks,
+    sizeBodyTpAt: () => ({ sellQty: 1, holdbackQty: 0, fullQtyFallback: false }),
     recentlyProcessedFills: new Set(), incompleteFillRetries: new Map(),
     getIsRunning: () => live.isRunning,
     getAdapter: () => live.adapter,
@@ -61,13 +62,13 @@ const make = (overrides = {}) => {
     healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
     restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill, knownTpCancelExecution,
     bookTpCancelExecution, reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
-    retryOrphanRectification,
+    retryOrphanRectification, sizeBodyTpAt,
     ...core
   } = deps;
   const api = createReconcileLoop({
     core, healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
     restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill,
-    knownTpCancelExecution, bookTpCancelExecution, reconcilePendingPlacements,
+    knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt, reconcilePendingPlacements,
     completeOwedCycleReset, recheckOrphanGate, retryOrphanRectification,
   });
   return { api, calls, positionState, live, locks, deps };
@@ -271,7 +272,6 @@ describe('reconcileBodyTps repricing', () => {
     it(`persists the appropriate repricing state after a ${outcome} cancel`, async () => {
       const body = { id: 'body-1', tpOrderId: 'old-tp', assetOnOrder: 1, needsTpReprice: true };
       const { api, calls, positionState } = make({
-        positionSizer: { calculateTakeProfitSize: () => ({ sellQty: 1 }) },
         cancelBodyTpForReplace: async () => { calls.push('cancel'); return outcome; },
         saveLiveState: () => { calls.push(['save', body.needsTpReprice]); },
         placeBodyTp: async () => { calls.push(['place', body.needsTpReprice]); return true; },
