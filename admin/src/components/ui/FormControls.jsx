@@ -5,18 +5,28 @@ import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../.
 const fieldStyles = {
   compact: {
     label: 'block text-xs text-gray-400 mb-1',
-    input: 'w-full px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500',
+    input: 'px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'text-2xs text-gray-400 mt-0.5 leading-tight',
   },
   standard: {
     label: 'block text-sm font-medium text-gray-300 mb-1',
-    input: 'w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500',
+    input: 'px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'mt-1 text-xs text-gray-400',
   },
 }
 
+// The shared field classes, without a width: a caller adds its own layout
+// (width, height, font) and never a second background, border, padding or text
+// colour, because the stylesheet order, not the class order, picks the winner.
+// eslint-disable-next-line react-refresh/only-export-components -- a pure class helper shared with raw inputs
+export function inputClassName(density = 'compact') {
+  return fieldStyles[density].input
+}
+
+const joinClasses = (...parts) => parts.filter(Boolean).join(' ')
+
 export function FormInput({
-  id, name, label, hint, value, onChange, type = 'text', className = '',
+  id, name, label, hint, value, onChange, type = 'text', className = '', controlClassName = '',
   readOnly = false, density = 'compact', rawNumber = false, multiline = false, ...inputProps
 }) {
   const generatedId = useId()
@@ -38,7 +48,7 @@ export function FormInput({
         value={value ?? ''}
         readOnly={readOnly}
         onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
-        className={styles.input + (readOnly ? ' opacity-70 cursor-not-allowed' : '')}
+        className={joinClasses('w-full', inputClassName(density), controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
         {...inputProps}
       />
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
@@ -46,7 +56,7 @@ export function FormInput({
   )
 }
 
-export function FormSelect({ id, name, label, hint, value, onChange, options, className = '', density = 'compact', ...inputProps }) {
+export function FormSelect({ id, name, label, hint, value, onChange, options, className = '', controlClassName = '', density = 'compact', ...inputProps }) {
   const generatedId = useId()
   const selectId = id ?? generatedId
   const hintId = `${selectId}-hint`
@@ -60,7 +70,7 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
         aria-describedby={hint ? hintId : undefined}
         value={value ?? options[0]?.value}
         onChange={event => onChange(event.target.value)}
-        className={styles.input}
+        className={joinClasses('w-full', inputClassName(density), controlClassName)}
         {...inputProps}
       >
         {options.map(opt => (
@@ -76,7 +86,8 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
 // always milliseconds, so the saved payload is unchanged. Like FormInput's
 // number mode it keeps the raw text while editing and commits only parsed
 // finite values.
-export function DurationInput({ name, label, hint, value, onChange, className = '' }) {
+export function DurationInput({ name, label, hint, value, onChange, className = '', density = 'compact' }) {
+  const styles = fieldStyles[density]
   const inputId = useId()
   const hintId = `${inputId}-hint`
   const [unit, setUnit] = useState(() => pickDurationUnit(value))
@@ -105,7 +116,7 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
   const display = draft != null ? draft : msToDisplay(value, unit)
   return (
     <div className={className}>
-      <label htmlFor={inputId} className="block text-xs text-gray-400 mb-1">{label}</label>
+      <label htmlFor={inputId} className={styles.label}>{label}</label>
       <div className="flex gap-1">
         <input
           id={inputId}
@@ -116,18 +127,18 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
           value={display}
           onChange={handleChange}
           onBlur={() => setDraft(null)}
-          className="min-w-0 flex-1 px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500"
+          className={joinClasses(inputClassName(density), 'min-w-0 flex-1')}
         />
         <select
           aria-label={`${label} unit`}
           value={unit}
           onChange={(e) => { pickedRef.current = true; setDraft(null); setUnit(e.target.value) }}
-          className="px-1 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500"
+          className={inputClassName(density)}
         >
           {DURATION_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
         </select>
       </div>
-      {hint && <div id={hintId} className="text-2xs text-gray-400 mt-0.5 leading-tight">{hint}</div>}
+      {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
   )
 }

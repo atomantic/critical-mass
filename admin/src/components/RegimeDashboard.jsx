@@ -1,3 +1,4 @@
+import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
@@ -258,7 +259,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                     value={openSearchId}
                     onChange={e => setOpenSearchId(e.target.value)}
                     placeholder="Filter by ID…"
-                    className="bg-gray-700 text-gray-200 text-xs rounded-sm px-2 py-1 placeholder-gray-400 w-36"
+                    className={`${inputClassName('compact')} w-36`}
                   />
                 )}
               </div>

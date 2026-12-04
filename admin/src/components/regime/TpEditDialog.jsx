@@ -1,3 +1,4 @@
+import { inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
 import { formatUsd } from '../../utils/format.mjs'
@@ -47,7 +48,7 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, pr
               step="0.01"
               min="0.01"
               max="50"
-              className="flex-1 bg-gray-900 border border-gray-600 rounded-sm px-3 py-2 text-white font-mono text-sm focus:outline-hidden focus:border-cyan-500"
+              className={`${inputClassName('standard')} flex-1 font-mono`}
               value={tp.inputValue}
               onChange={(e) => {
                 const value = e.target.value
@@ -80,7 +81,7 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, pr
               type="number"
               step="any"
               min="0"
-              className="flex-1 bg-gray-900 border border-gray-600 rounded-sm px-3 py-2 text-white font-mono text-sm focus:outline-hidden focus:border-cyan-500"
+              className={`${inputClassName('standard')} flex-1 font-mono`}
               value={tp.priceValue}
               onChange={(e) => {
                 const value = e.target.value
