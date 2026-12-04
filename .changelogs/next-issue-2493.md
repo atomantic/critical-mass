@@ -1,0 +1,1 @@
+- Sentinel Telegram alerts no longer show literal `*NEWS ALERT*` / `*News Warning*` asterisks, and the Notifications page gains a "News Sentinel" group with "Critical News Alerts" and "News Warnings" toggles (enabled by default).

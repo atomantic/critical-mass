@@ -32,6 +32,8 @@ const NOTIFICATION_DEFAULTS = {
     arbitrage_opportunity: true,
     arbitrage_dislocation: true,
     arbitrage_closed: false,
+    sentinel_critical: true,
+    sentinel_warning: true,
   },
   rateLimitMs: 5000,
   dailySummaryHour: 20,

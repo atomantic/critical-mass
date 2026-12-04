@@ -40,6 +40,10 @@ const EVENT_GROUPS = {
     { key: 'arbitrage_dislocation', label: 'Non-executable Price Dislocation' },
     { key: 'arbitrage_closed', label: 'Opportunity Closed' },
   ],
+  'News Sentinel': [
+    { key: 'sentinel_critical', label: 'Critical News Alerts' },
+    { key: 'sentinel_warning', label: 'News Warnings' },
+  ],
 }
 
 function NotificationsConfig() {

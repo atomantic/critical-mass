@@ -385,6 +385,48 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     });
   });
 
+  // issue #2493 — the Sentinel producer previously wrapped its headline in
+  // Markdown bold markers, which the flood-style event escape rendered as
+  // literal \*NEWS ALERT\* on Telegram. The marker-free headline must survive
+  // the notifier's Markdown path unchanged.
+  it('a sentinel_critical event sends text containing NEWS ALERT with no asterisks', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    // Message as the fixed Sentinel producer emits it: no Markdown markers.
+    emit('sentinel_critical', 'NEWS ALERT\nSome headline\nSome summary\nAction: reduce risk', 'sentinel');
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    return flushMicrotasks().then(() => {
+      assert.equal(calls.length, 1);
+      const text = calls[0].body.text;
+      const message = text.slice(text.indexOf('NEWS ALERT'));
+      assert.ok(message.includes('NEWS ALERT'));
+      assert.ok(!message.includes('*'), `message must not carry asterisks: ${message}`);
+      assert.ok(!message.includes('\\*'), `message must not carry escaped asterisks: ${message}`);
+    });
+  });
+
+  it('a sentinel_warning switch-off suppresses sentinel_warning while sentinel_critical still sends', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setupFsMocks({ ...RUNNING_CONFIG, events: { sentinel_warning: false } });
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    emit('sentinel_warning', 'News Warning\nW-MARK', 'sentinel');
+    emit('sentinel_critical', 'NEWS ALERT\nC-MARK', 'sentinel');
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    return flushMicrotasks().then(() => {
+      assert.equal(calls.length, 1);
+      assert.ok(!calls[0].body.text.includes('W-MARK'), 'suppressed sentinel_warning must not be sent');
+      assert.ok(calls[0].body.text.includes('NEWS ALERT'));
+      assert.ok(calls[0].body.text.includes('C-MARK'));
+    });
+  });
+
   it('a batch exceeding MAX_MESSAGE_LENGTH splits into multiple sequential fetch calls without dropping messages', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     setupFsMocks(RUNNING_CONFIG);
