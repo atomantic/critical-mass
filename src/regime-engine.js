@@ -2029,8 +2029,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * in-memory pendingOrders map when the poll ran; lose that entry and the fill
    * is gone silently and permanently. Detection is deliberately NOT repair —
    * auto-ingesting historical fills into a live engine would re-open cycle and
-   * cost-basis accounting mid-flight. Repair stays an operator action
-   * (scripts/backfill-missing-fills.js).
+   * cost-basis accounting mid-flight. Repair stays an operator action, one order
+   * at a time: the dashboard banner links to Manual Trades, whose "Import buy"
+   * (importBuy in manual-trade-import.js) re-reads that order's fills from the
+   * exchange and books them into a body at their real cost.
    *
    * Each unaccounted order is classified own / foreign / unknown (see
    * fill-drift-classifier.js): the fund's own missed fills are published under
@@ -2552,7 +2554,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
           }
           incompleteFillRetries.delete(dedupKey);
           logger.error(
-            `❌ [${exchange}] Terminal fill processing for ${orderId} still failing after ${attempt - 1} engine-level retries — giving up automatically; operator must reconcile (scripts/backfill-missing-fills.js, and the periodic ledger-drift sweep will also surface this)`,
+            `❌ [${exchange}] Terminal fill processing for ${orderId} still failing after ${attempt - 1} engine-level retries — giving up automatically; operator must reconcile (the periodic ledger-drift sweep will surface it; repair a buy with Manual Trades "Import buy")`,
             { orderId, side: status.side, error: err.message }
           );
           return;

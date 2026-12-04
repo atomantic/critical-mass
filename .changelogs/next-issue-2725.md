@@ -1,0 +1,1 @@
+- Removed the offline `backfill-missing-fills` and `adopt-untracked-asset` repair scripts. Repair a fund's own missed buy fills from the dashboard banner's link to Manual Trades, where "Import buy" re-reads that order's fills from the exchange and books them at their real cost. The ledger drift sweep still only detects and reports.

@@ -78,9 +78,10 @@ true 1.14. The only identity that cannot lie is
 exchange balance == Σ body.assetQty + realizedAssetPnL (reserves)
 ```
 
-`sweepLedgerDrift` asserts exactly that (`⚖️ Position coverage gap`), and
-`scripts/adopt-untracked-asset.js` repairs a gap by folding the difference into a
-body at a FIFO-derived cost basis. Do not re-derive inventory from `sellOrderId`.
+`sweepLedgerDrift` asserts exactly that (`⚖️ Position coverage gap`) and stays
+detect-only. Repair is per order: Manual Trades "Import buy" (`importBuy`) re-reads
+one buy order's fills from the exchange and books them into a body at their real
+cost. Do not re-derive inventory from `sellOrderId` or from the exchange balance.
 
 **2. The partial-fill leak that created the gap.**
 `handleOrderFill`'s buy branch dropped the order from
