@@ -19,7 +19,7 @@
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { pairCycleFills, buyPairKey } = require('../shared/cycle-pairing.mjs');
+const { pairCycleFills, buyPairKey, mergeConsumedBy } = require('../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('./types').Fill} Fill
@@ -32,26 +32,6 @@ const { pairCycleFills, buyPairKey } = require('../shared/cycle-pairing.mjs');
  */
 const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
   .reduce((sum, qty) => sum + (Number.isFinite(qty) && qty > 0 ? qty : 0), 0);
-
-/**
- * Rows carry cumulative per-order consumption snapshots. When snapshots
- * differ, preserve the greatest quantity recorded for each sell instead of
- * allowing whichever row happens to be visited last to erase it.
- * @param {Object<string, number>|null} current
- * @param {Object<string, number>} incoming
- * @returns {Object<string, number>}
- */
-const mergeConsumedBy = (current, incoming) => {
-  const merged = { ...(current || {}) };
-  for (const [sellOrderId, quantity] of Object.entries(merged)) {
-    if (!Number.isFinite(quantity) || quantity < 0) delete merged[sellOrderId];
-  }
-  for (const [sellOrderId, quantity] of Object.entries(incoming || {})) {
-    if (!Number.isFinite(quantity) || quantity < 0) continue;
-    merged[sellOrderId] = Math.max(merged[sellOrderId] || 0, quantity);
-  }
-  return merged;
-};
 
 /**
  * Source-of-truth derivation: walk the ledger by buy↔sell pairing and sum

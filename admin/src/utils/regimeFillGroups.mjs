@@ -1,4 +1,4 @@
-import { pairCycleFills, buyPairKey } from '../../../shared/cycle-pairing.mjs'
+import { pairCycleFills, buyPairKey, sellPairKey } from '../../../shared/cycle-pairing.mjs'
 
 // Comparator for cycle IDs: 'current' first, numeric cycles descending, 'unknown' last
 export function compareCycleIds(a, b) {
@@ -47,7 +47,7 @@ export function deriveRegimeFillGroups(filteredFills) {
     return m
   }
   const aggBuys = aggregate(filteredFills.filter(f => f.side === 'buy'), buyPairKey)
-  const aggSellsAll = Array.from(aggregate(filteredFills.filter(f => f.side === 'sell'), f => f.orderId).values())
+  const aggSellsAll = Array.from(aggregate(filteredFills.filter(f => f.side === 'sell'), sellPairKey).values())
 
   // Display-only fallback: a sell no buy pairs with still shows its body's
   // buys. It never prices the sell — those buys are held open server-side.
@@ -61,13 +61,13 @@ export function deriveRegimeFillGroups(filteredFills) {
   const sellGroups = []
   aggSellsAll.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
   aggSellsAll.forEach(order => {
-    const priced = pairing.sells.get(order.orderId)
+    const priced = pairing.sells.get(sellPairKey(order))
     const linkedBuys = (priced?.buyKeys || []).map(key => aggBuys.get(key)).filter(Boolean)
     const buys = linkedBuys.length > 0
       ? linkedBuys
       : (order.bodyId ? buysByBodyId.get(order.bodyId) || [] : [])
     const sell = { ...order, pnl: priced?.pnl ?? null, holdback: priced?.holdback ?? 0, reservesSold: priced?.reservesSold ?? 0 }
-    sellGroups.push({ sell, buys, key: `fill-${order.orderId}` })
+    sellGroups.push({ sell, buys, key: `fill-${order.pairKey ?? order.orderId}` })
   })
   sellGroups.reverse()
 
@@ -156,9 +156,9 @@ export function deriveDryRunFillGroups(filledOrders) {
     if (order.side === 'buy') {
       pendingBuys.push(order)
     } else if (isDryRunBodySell(order)) {
-      sellGroups.push({ sell: order, buys: [], key: `fill-${order.orderId}` })
+      sellGroups.push({ sell: order, buys: [], key: `fill-${order.pairKey ?? order.orderId}` })
     } else {
-      sellGroups.push({ sell: order, buys: pendingBuys, key: `fill-${order.orderId}` })
+      sellGroups.push({ sell: order, buys: pendingBuys, key: `fill-${order.pairKey ?? order.orderId}` })
       pendingBuys = []
     }
   })

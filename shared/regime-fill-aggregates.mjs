@@ -1,4 +1,4 @@
-import { buyPairKey, pairCycleFills, quoteOf } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -70,8 +70,8 @@ export function aggregateRegimeFills(rows) {
       cycle.exitCount++
       cycle.totalSold += row.size || 0
       cycle.totalProceeds += quoteOf(row) - (row.netFee || 0)
-      if (!sellsByOrder.has(row.orderId)) sellsByOrder.set(row.orderId, [])
-      sellsByOrder.get(row.orderId).push(row)
+      if (!sellsByOrder.has(sellPairKey(row))) sellsByOrder.set(sellPairKey(row), [])
+      sellsByOrder.get(sellPairKey(row)).push(row)
     }
   }
 
@@ -133,7 +133,7 @@ export function aggregateRegimeFills(rows) {
   const add = row => {
     if (detail.size >= MAX_DETAIL_FILLS) return
     const display = project(row)
-    const paired = row.side === 'sell' ? pairing.sells.get(row.orderId) : null
+    const paired = row.side === 'sell' ? pairing.sells.get(sellPairKey(row)) : null
     if (paired) {
       if (paired.pnl != null) display.bodyPnl = paired.pnl
       display.bodyHoldbackAsset = paired.holdback

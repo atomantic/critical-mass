@@ -45,6 +45,34 @@
 export const buyPairKey = (fill) => fill.orderId || `__noorder__:${fill.tradeId}`;
 
 /**
+ * Aggregation key for a sell fill; mirrors buyPairKey so legacy sells without
+ * an orderId do not collapse under `undefined`.
+ * @param {{orderId?: string|null, tradeId?: string|null}} fill
+ * @returns {string}
+ */
+export const sellPairKey = (fill) => fill.orderId || `__noorder__:${fill.tradeId}`;
+
+/**
+ * Merge per-sell consumption snapshots. Rows carry cumulative per-order
+ * snapshots; keep the greatest quantity recorded for each sell instead of
+ * letting row order erase it. Invalid quantities are dropped.
+ * @param {Object<string, number>|null|undefined} current
+ * @param {Object<string, number>|null|undefined} incoming
+ * @returns {Object<string, number>}
+ */
+export const mergeConsumedBy = (current, incoming) => {
+  const merged = { ...(current || {}) };
+  for (const [sellOrderId, quantity] of Object.entries(merged)) {
+    if (!Number.isFinite(quantity) || quantity < 0) delete merged[sellOrderId];
+  }
+  for (const [sellOrderId, quantity] of Object.entries(incoming || {})) {
+    if (!Number.isFinite(quantity) || quantity < 0) continue;
+    merged[sellOrderId] = Math.max(merged[sellOrderId] || 0, quantity);
+  }
+  return merged;
+};
+
+/**
  * Quote value of a fill. Ledger fills always carry quoteAmount; UI payloads
  * that don't fall back to size × price.
  * @param {{quoteAmount?: number, size?: number, price?: number}} fill
@@ -98,6 +126,7 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @property {number} quote
  * @property {number} fee
  * @property {number|null} costBasis
+ * @property {boolean} untrackedSell - foreign/manual sell that closed no cycle
  * @property {string|null} bodyId
  * @property {number} timestamp - latest fill timestamp
  * @property {boolean} hasPnlAnnotation
@@ -126,16 +155,16 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @param {Iterable<any>} fills
  * @returns {Map<string, {orderId: string, size: number, quote: number, fee: number,
  *   proceeds: number, bodyId: string|null, timestamp: number, pnl: number|null,
- *   holdback: number|null, reservesSold: number, costBasis: number|null}>}
+ *   holdback: number|null, reservesSold: number, costBasis: number|null, untrackedSell: boolean}>}
  */
 export function foldSellAnnotations(fills) {
   const sells = new Map();
   for (const fill of fills) {
     if (fill.side !== 'sell') continue;
     const next = sellOrderOf(fill);
-    const previous = sells.get(fill.orderId);
+    const previous = sells.get(next.orderId);
     if (!previous) {
-      sells.set(fill.orderId, next);
+      sells.set(next.orderId, next);
       continue;
     }
     previous.size += next.size;
@@ -151,7 +180,7 @@ export function foldSellAnnotations(fills) {
 
 function sellOrderOf(fill) {
   return {
-    orderId: fill.orderId,
+    orderId: sellPairKey(fill),
     size: fill.size || 0,
     quote: quoteOf(fill),
     fee: feeOf(fill),
@@ -162,6 +191,7 @@ function sellOrderOf(fill) {
     holdback: fill.bodyHoldbackAsset ?? fill.satelliteHoldbackAsset ?? null,
     reservesSold: Number(fill.bodyReservesSoldAsset) > 0 ? Number(fill.bodyReservesSoldAsset) : 0,
     costBasis: fill.bodyCostBasis ?? fill.satelliteCostBasis ?? null,
+    untrackedSell: Boolean(fill.untrackedSell),
   };
 }
 
@@ -169,6 +199,7 @@ function mergeSellAnnotations(previous, next) {
   for (const field of ['pnl', 'holdback', 'costBasis']) {
     if (previous[field] == null) previous[field] = next[field];
   }
+  previous.untrackedSell = Boolean(previous.untrackedSell || next.untrackedSell);
   if (!(previous.reservesSold > 0) && next.reservesSold > 0) previous.reservesSold = next.reservesSold;
 }
 
@@ -180,7 +211,7 @@ function mergeBuyMetadata(buy, fill) {
   if (fill.sellOrderId && !buy.sellOrderId) buy.sellOrderId = fill.sellOrderId;
   if (fill.bodyId && !buy.bodyId) buy.bodyId = fill.bodyId;
   const consumedBy = consumedByOf(fill);
-  if (consumedBy) buy.consumedBy = { ...(buy.consumedBy || {}), ...consumedBy };
+  if (consumedBy) buy.consumedBy = mergeConsumedBy(buy.consumedBy, consumedBy);
 }
 
 /** @param {Iterable<any>} fills @returns {Map<string, PairedBuy>} */
@@ -217,6 +248,7 @@ function pairedSellOf(sell) {
     quote: sell.quote,
     fee: sell.fee,
     costBasis: sell.costBasis,
+    untrackedSell: sell.untrackedSell,
     bodyId: sell.bodyId,
     timestamp: sell.timestamp,
     annotatedPnl: sell.pnl ?? 0,

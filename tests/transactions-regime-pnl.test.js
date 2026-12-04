@@ -150,3 +150,35 @@ describe('transactionsRegimePnl.computeFillsWithPnL', () => {
   });
 });
 
+
+describe('transactionsRegimePnl untracked / uncovered sells (#2518)', () => {
+  it('gives untrackedSell sells null pnl and excludes them from totalPnL', async () => {
+    const { computeFillsWithPnL } = await import(modulePath);
+    const { summarizeFills } = await import(pathToFileURL(
+      path.join(__dirname, '..', 'shared', 'transactions-regime-page.mjs')).href);
+    const fills = [
+      { orderId: 'b1', side: 'buy', isBodyOwned: true, bodyId: 'body-1', size: 1, price: 100, quoteAmount: 100, netFee: 0, timestamp: 1 },
+      { orderId: 'manual-1', side: 'sell', untrackedSell: true, size: 1, price: 50000, quoteAmount: 50000, netFee: 0, timestamp: 2 },
+    ];
+    const rows = computeFillsWithPnL(fills);
+    assert.equal(rows.find(r => r.orderId === 'manual-1').pnl, null);
+    assert.equal(summarizeFills(rows).totalPnL, 0);
+  });
+
+  it('never assumes $0 cost basis for an uncovered non-body sell', async () => {
+    const { computeFillsWithPnL } = await import(modulePath);
+    const rows = computeFillsWithPnL([
+      { orderId: 's1', side: 'sell', size: 1, price: 50000, quoteAmount: 50000, netFee: 0, timestamp: 1 },
+    ]);
+    assert.equal(rows[0].pnl, null);
+  });
+
+  it('keeps no-orderId sells distinct by tradeId', async () => {
+    const { computeFillsWithPnL } = await import(modulePath);
+    const rows = computeFillsWithPnL([
+      { tradeId: 't1', side: 'sell', isBodyOwned: true, bodyId: 'b', size: 1, price: 110, quoteAmount: 110, netFee: 0, bodyPnl: 10, timestamp: 1 },
+      { tradeId: 't2', side: 'sell', isBodyOwned: true, bodyId: 'b', size: 1, price: 120, quoteAmount: 120, netFee: 0, bodyPnl: 20, timestamp: 2 },
+    ]);
+    assert.deepEqual(rows.map(r => r.pnl), [10, 20]);
+  });
+});

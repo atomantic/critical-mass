@@ -1,0 +1,1 @@
+- Transactions P&L no longer books foreign/manual (`untrackedSell`) or uncovered sells as 100% profit, and cycle pairing now shares one `consumedBy` merge and no-orderId sell keying with the realized-P&L ledger. (#2518)
