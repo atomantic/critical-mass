@@ -353,7 +353,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onClose={() => setRollUpConfirm(null)}
         onConfirm={handleRollUp}
       />
-      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} onSubmit={handleSetTp} />
+      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} onSubmit={handleSetTp} priceDecimals={priceDecimals} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}
         busy={converting}

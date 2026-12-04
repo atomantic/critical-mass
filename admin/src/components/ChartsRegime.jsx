@@ -1,6 +1,6 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
-import { formatUsd, formatPrice } from '../utils/format.mjs'
+import { formatUsd, formatPrice, formatPriceByMagnitude } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useChartDataBuffer } from '../hooks/useChartDataBuffer'
@@ -307,7 +307,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
           <div className="text-xs text-gray-400">Cycles</div>
         </div>
         <div className="bg-gray-800 rounded-lg p-3 text-center">
-          <div className="text-lg font-bold text-white">${market.atr1m?.toFixed(2) || '-'}</div>
+          <div className="text-lg font-bold text-white">{market.atr1m ? formatPriceByMagnitude(market.atr1m, { usd: true }) : '-'}</div>
           <div className="text-xs text-gray-400">ATR (1m)</div>
         </div>
         <div className="bg-gray-800 rounded-lg p-3 text-center">
