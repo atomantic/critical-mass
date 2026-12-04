@@ -4,7 +4,6 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
-import ChartsRegime from '../src/components/ChartsRegime'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
@@ -506,7 +505,6 @@ const fundProps = { exchange: 'coinbase', pair: 'BTC-USDC' }
 describe('status shared by mounted regime tabs', () => {
   it.each([
     ['Dashboard', RegimeDashboard],
-    ['Charts', ChartsRegime],
     ['Cost Basis', CostBasisRegime],
     ['Transactions', TransactionsRegime],
   ])('shows Engine Unreachable on %s when a running engine falls silent', async (_name, Tab) => {
@@ -538,24 +536,22 @@ describe('status shared by mounted regime tabs', () => {
     expect(screen.getByText('Engine Unreachable')).toBeTruthy()
   })
 
-  it('issues one status request while Dashboard and Charts mount in parallel', async () => {
+  it('issues one status request while Dashboard and Cost Basis mount in parallel', async () => {
     let releaseStatus
     statusResponse = () => new Promise(resolve => { releaseStatus = resolve })
-    render(<><RegimeDashboard {...fundProps} /><ChartsRegime {...fundProps} /></>)
+    render(<><RegimeDashboard {...fundProps} /><CostBasisRegime {...fundProps} /></>)
     expect(statusReads()).toBe(1)
     expect(releaseStatus).toBeTypeOf('function')
     await act(async () => releaseStatus(reply({ status: runningStatus() })))
     expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
-    expect(screen.getByText('Total Entries')).toBeTruthy()
+    expect(await screen.findByText('BTC Position')).toBeTruthy()
     expect(statusReads()).toBe(1)
   })
 
-  it('reuses the fresh snapshot while switching across all four actual tabs', async () => {
+  it('reuses the fresh snapshot while switching across the regime tabs that read status', async () => {
     const view = render(<RegimeDashboard {...fundProps} />)
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(statusReads()).toBe(1)
-    view.rerender(<ChartsRegime {...fundProps} />)
-    await screen.findByText('Total Entries')
     view.rerender(<CostBasisRegime {...fundProps} />)
     await screen.findByText('BTC Position')
     view.rerender(<TransactionsRegime {...fundProps} />)

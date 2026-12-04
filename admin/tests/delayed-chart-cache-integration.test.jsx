@@ -1,8 +1,6 @@
-import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
-import ChartsRegime from '../src/components/ChartsRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -11,38 +9,7 @@ beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true })
 // The gateway's status push for the fund under test.
 const pushStatus = status => act(() => socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status }))
 
-const chartCaptures = vi.hoisted(() => ({
-  priceChartProps: null,
-  timelineProps: null,
-}))
-
-vi.mock('../src/components/charts/RegimePriceChart', () => ({
-  default: (props) => {
-    chartCaptures.priceChartProps = props
-    return <div data-testid="regime-price-chart">Price chart ({props.data?.length} points)</div>
-  },
-}))
-
-vi.mock('../src/components/charts/VolatilityChart', () => ({
-  default: () => <div>Volatility chart</div>,
-}))
-
-vi.mock('../src/components/charts/RegimeTimeline', () => ({
-  default: (props) => {
-    chartCaptures.timelineProps = props
-    return <div data-testid="regime-timeline">Timeline ({props.data?.length} transitions)</div>
-  },
-}))
-
-vi.mock('../src/components/charts/CumulativePnlChart', () => ({
-  default: () => <div>Cumulative PnL chart</div>,
-}))
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  chartCaptures.priceChartProps = null
-  chartCaptures.timelineProps = null
-})
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('Delayed chart cache integration with useRegimeDashboardData', () => {
   it('retains live samples accumulated during loading and does not re-trigger load effect', async () => {
@@ -74,6 +41,7 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
     })
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -125,94 +93,6 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
     expect(result.current.regimeHistory[1].mode).toBe('TREND')
 
     // Initial load effect should not re-trigger: /regime/chart-data called exactly once
-    const chartDataCalls = fetchMock.mock.calls.filter(([url]) => url.includes('/regime/chart-data'))
-    expect(chartDataCalls).toHaveLength(1)
-  })
-})
-
-describe('Delayed chart cache integration with ChartsRegime', () => {
-  it('verifies a chart retains the live interval received during loading', async () => {
-    let resolveChartData
-    const chartDataPromise = new Promise((resolve) => {
-      resolveChartData = resolve
-    })
-
-    const now = Date.now()
-
-    const fetchMock = vi.fn(async (url) => {
-      if (url.includes('/regime/chart-data')) {
-        return chartDataPromise
-      }
-      if (url.includes('/regime/status')) {
-        return Response.json({
-            status: { isRunning: true, market: { lastPrice: 100 }, regime: { mode: 'HARVEST' } },
-          })
-      }
-      if (url.includes('/regime/config')) {
-        return Response.json({ config: {} })
-      }
-      if (url.includes('/regime/fills/cycles')) {
-        return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
-      }
-      if (url.includes('/candles')) {
-        return Response.json({ candles: [] })
-      }
-      return Response.json({})
-    })
-    mockApi([
-      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
-      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
-      'GET /api/coinbase/regime/config?pair=BTC-USDC',
-      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
-      'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    ], fetchMock)
-
-    // Initial render
-    render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
-    expect(screen.getByText('Loading regime charts...')).toBeTruthy()
-
-    // While /chart-data is pending, socket delivers newer tick with price 120 and TREND mode
-    pushStatus({
-      isRunning: true,
-      market: { lastPrice: 120, atr1m: 10, atr5m: 12 },
-      regime: { mode: 'TREND', since: now },
-    })
-
-    // Now resolve delayed chart data with older cache (100 / HARVEST)
-    await act(async () => {
-      resolveChartData(Response.json({
-          success: true,
-          data: {
-            priceHistory: [
-              { timestamp: now - 10000, price: 100, atr1m: 5, atr5m: 6 },
-            ],
-            atrHistory: [
-              { timestamp: now - 10000, atr1m: 5, atr5m: 6, realizedVol: 0.5, volBaseline: 0.5 },
-            ],
-            regimeHistory: [
-              { timestamp: now - 10000, mode: 'HARVEST', since: now - 10000 },
-            ],
-          },
-        }))
-    })
-
-    expect(await screen.findByText('Current Price:')).toBeTruthy()
-
-    // Verify RegimePriceChart received both cached 100 and live 120
-    expect(chartCaptures.priceChartProps).not.toBeNull()
-    const realtimePrices = chartCaptures.priceChartProps.priceData
-    expect(realtimePrices).toHaveLength(2)
-    expect(realtimePrices[0].price).toBe(100)
-    expect(realtimePrices[1].price).toBe(120)
-
-    // Verify RegimeTimeline received both cached HARVEST and live TREND
-    expect(chartCaptures.timelineProps).not.toBeNull()
-    const timelineData = chartCaptures.timelineProps.data
-    expect(timelineData).toHaveLength(2)
-    expect(timelineData[0].mode).toBe('HARVEST')
-    expect(timelineData[1].mode).toBe('TREND')
-
-    // Initial load should not re-trigger
     const chartDataCalls = fetchMock.mock.calls.filter(([url]) => url.includes('/regime/chart-data'))
     expect(chartDataCalls).toHaveLength(1)
   })

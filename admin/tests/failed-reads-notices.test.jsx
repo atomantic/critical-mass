@@ -91,6 +91,7 @@ it('regime dashboard presets failure surfaces an error, and retry() reloads pres
   let down = true
   mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USD',
+    'GET /api/coinbase/candles?pair=BTC-USD&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USD',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USD',
     'GET /api/coinbase/regime/status?pair=BTC-USD',

@@ -3,7 +3,6 @@ import { beforeEach, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import PositionCard from '../src/components/regime/PositionCard'
-import ChartsRegime from '../src/components/ChartsRegime'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -91,21 +90,6 @@ it('keeps the positive holdback presentation for reserve gains', () => {
 it('hides the holdback line when reserves are exactly zero', () => {
   renderPosition(positionFixture(0))
   expect(screen.queryByText(/Holdback:/)).toBeNull()
-})
-
-it('renders the ATR for a sub-dollar pair with its magnitude precision', async () => {
-  mockApi([
-    'GET /api/coinbase/candles?pair=CRO-USD&granularity=ONE_MINUTE&limit=60',
-    'GET /api/coinbase/regime/chart-data?pair=CRO-USD',
-    'GET /api/coinbase/regime/config?pair=CRO-USD',
-    'GET /api/coinbase/regime/fills/cycles?pair=CRO-USD',
-    'GET /api/coinbase/regime/status?pair=CRO-USD',
-  ], async () => Response.json({
-    status: { isRunning: true, market: { lastPrice: 0.0859, atr1m: 0.00234 }, position: {} },
-    config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [],
-  }))
-  render(<ChartsRegime exchange="coinbase" pair="CRO-USD" />)
-  expect(await screen.findByText('$0.00234')).toBeTruthy()
 })
 
 it('derives the base currency from the pair when the config has no productId', async () => {

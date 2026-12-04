@@ -26,6 +26,7 @@ it('keeps an older cycle\'s buy linked to its open TP when Filled Orders is narr
   const fills = [buy('old-buy', { cycleId: 'cycle-1', sellOrderId: 'tp-old' }), buy('new-buy', { cycleId: 'cycle-2' })]
   mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',

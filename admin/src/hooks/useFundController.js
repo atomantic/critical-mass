@@ -15,23 +15,23 @@ const getTabsForStrategy = (strategy) => {
     { name: 'Dashboard', path: '' },
     { name: 'Cost Basis', path: '/cost-basis' },
     { name: 'Transactions', path: '/transactions' },
-    { name: 'Charts', path: '/charts' },
     { name: 'Config', path: '/config' },
     { name: 'API Keys', path: '/keys' },
     { name: 'Logs', path: '/logs' },
   ]
 
   if (strategy === 'regime') {
-    // Regime strategy: no backtest/optimizer
+    // Regime strategy: no charts/backtest/optimizer (charts live on the Dashboard)
     return commonTabs
   }
 
-  // DCA strategies get backtest and optimizer
+  // DCA strategies get charts, backtest and optimizer
   return [
-    ...commonTabs.slice(0, 4), // Dashboard, Cost Basis, Transactions, Charts
+    ...commonTabs.slice(0, 3), // Dashboard, Cost Basis, Transactions
+    { name: 'Charts', path: '/charts' },
     { name: 'Backtest', path: '/backtest' },
     { name: 'Optimizer', path: '/optimizer' },
-    ...commonTabs.slice(4), // Config, API Keys
+    ...commonTabs.slice(3), // Config, API Keys, Logs
   ]
 }
 

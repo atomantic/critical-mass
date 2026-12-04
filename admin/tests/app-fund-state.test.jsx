@@ -100,6 +100,7 @@ beforeEach(() => {
     'GET /api/gemini/regime/config?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/chart-data?pair=BTC-USDC',
+    'GET /api/gemini/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/gemini/summary?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
     'GET /api/sentinel/status',
@@ -170,15 +171,15 @@ it('keeps an unsaved fund draft when tab navigation is cancelled and leaves when
   mount()
   const input = await screen.findByLabelText('Base Size (USDC)')
   fireEvent.change(input, { target: { value: '123' } })
-  const charts = screen.getByRole('link', { name: 'Charts' })
-  fireEvent.click(charts)
+  const logs = screen.getByRole('link', { name: 'Logs' })
+  fireEvent.click(logs)
   expect(await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
   expect(input.value).toBe('123')
   expect(window.location.pathname).toMatch(/\/config$/)
-  fireEvent.click(charts)
+  fireEvent.click(logs)
   fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
-  expect(window.location.pathname).toMatch(/\/charts$/)
+  expect(window.location.pathname).toMatch(/\/logs$/)
 })
 
 it('returns focus to the mobile link when the operator keeps an unsaved draft', async () => {
@@ -206,18 +207,20 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   const tabs = await screen.findByRole('navigation', { name: 'Fund views' })
   // Status is read once the fund list has named the fund, after the tabs render.
   await screen.findByText('DRY-RUN')
-  for (const label of ['Dashboard', 'Cost Basis', 'Transactions', 'Charts', 'Config', 'API Keys', 'Logs']) {
+  for (const label of ['Dashboard', 'Cost Basis', 'Transactions', 'Config', 'API Keys', 'Logs']) {
     expect(screen.getByRole('link', { name: label })).toBeTruthy()
   }
+  // Regime funds have no Charts tab: those charts live on the Dashboard.
+  expect(screen.queryByRole('link', { name: 'Charts' })).toBeNull()
   expect(screen.getByText('DRY-RUN')).toBeTruthy()
   expect(screen.getByText('Running')).toBeTruthy()
   expect(screen.getByText('Live')).toBeTruthy()
   for (const label of ['Reset', 'Close Fund', 'Stop']) {
     expect(screen.getByRole('button', { name: label, exact: true })).toBeTruthy()
   }
-  expect(tabs.querySelectorAll('a')).toHaveLength(7)
+  expect(tabs.querySelectorAll('a')).toHaveLength(6)
 
-  for (const [label, route] of [['Config', 'config'], ['Charts', 'charts'], ['Logs', 'logs']]) {
+  for (const [label, route] of [['Config', 'config'], ['Logs', 'logs']]) {
     fireEvent.click(screen.getByRole('link', { name: label }))
     await waitFor(() => expect(window.location.pathname).toBe(`/coinbase/BTC-USDC/${route}`))
     expect(screen.getByRole('navigation', { name: 'Fund views' })).toBeTruthy()

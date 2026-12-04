@@ -28,6 +28,7 @@ import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
 import PositionCoverageBanner from './regime/PositionCoverageBanner'
 import VolatilityMetrics from './regime/VolatilityMetrics'
+import CumulativePnlCard from './regime/CumulativePnlCard'
 import TpOptimizerPanel from './regime/TpOptimizerPanel'
 import SizeOptimizerPanel from './regime/SizeOptimizerPanel'
 import FillTimeStats from './regime/FillTimeStats'
@@ -219,6 +220,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               kFactor={config?.kFactor}
               height={280}
             />}
+
+            <CumulativePnlCard
+              isDryRun={Boolean(isDryRun)}
+              dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
+              fillAggregates={fillAggregates}
+              fillsLoading={fillsLoading}
+              fillsUnavailable={fillsUnavailable}
+            />
 
             {/* Configuration Summary */}
             <ConfigurationSummary config={config} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
