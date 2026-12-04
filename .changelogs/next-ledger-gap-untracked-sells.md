@@ -1,0 +1,1 @@
+- The position ledger gap warning no longer shows when the gap is fully explained by sells already flagged as untracked (manual or foreign), and it stays quiet after you absorb those sells into the position.

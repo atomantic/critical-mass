@@ -1931,7 +1931,11 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // consumption model says which of it is still open. Needs no exchange
     // call, so it also covers funds the balance check below cannot.
     const ledger = computeLedgerCoverage(inBodies);
-    const hasLedgerGap = Math.abs(ledger.unmodelled) > tolerance;
+    // Flagged foreign (`untrackedSell`) sells pull `unmodelled` negative by up
+    // to their size; whether the operator has since absorbed them into bodies
+    // or reserves is unknown, so a negative gap no larger than their total is
+    // explained and does not warn. Anything beyond that, or positive, does.
+    const hasLedgerGap = ledger.unmodelled > tolerance || ledger.unmodelled < -(ledger.untrackedSold + tolerance);
     const ledgerCoverage = { ledger, tolerance, hasLedgerGap };
     const reportLedgerGap = () => {
       if (!hasLedgerGap) return;
