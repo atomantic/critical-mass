@@ -127,6 +127,26 @@ describe('buildStoppedRegimeStatus — dry-run fund (#2648)', () => {
     assertLiveNeverRead();
   });
 
+  it('keeps showing a snapshot older than the engine restore limit and re-reads it after a change', () => {
+    const snapshot = (totalAsset) => ({
+      isDryRun: true,
+      executor: /** @type {any} */ ({ pendingOrders: [] }),
+      position: { ...regimeStateStore.createInitialRegimePositionState(), totalAsset },
+    });
+    dryRunState.forceSave('coinbase', snapshot(1), 'BTC-USD');
+    const file = dryRunState.getStateFile('coinbase', 'BTC-USD');
+    const write = (totalAsset, mtime) => {
+      fs.writeFileSync(file, dryRunState.serializeFundState({ ...snapshot(totalAsset), savedAt: Date.now() - 30 * 86400000 }));
+      fs.utimesSync(file, mtime, mtime);
+    };
+
+    write(1, 1_000_000);
+    assert.equal(buildStoppedRegimeStatus('coinbase', 'BTC-USD', {}).position.totalAsset, 1);
+    write(2, 2_000_000);
+    assert.equal(buildStoppedRegimeStatus('coinbase', 'BTC-USD', {}).position.totalAsset, 2);
+    assertLiveNeverRead();
+  });
+
   it('still reads the live state and ledger for a live fund', () => {
     fundDryRun = false;
     saveLiveState();

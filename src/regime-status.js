@@ -70,7 +70,7 @@ const isDryRunFund = (exchange, pair) => {
 const buildStoppedDryRunStatus = (exchange, pair, options) => {
   const { market = null, regime = null, mode = 'STOPPED', requireExistingState = false } = options;
 
-  const loaded = dryRunState.loadState(exchange, pair);
+  const loaded = dryRunState.peekState(exchange, pair);
   const saved = loaded?.isDryRun ? loaded : null;
   if (!saved && requireExistingState) return null;
 

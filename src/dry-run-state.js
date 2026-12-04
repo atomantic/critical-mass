@@ -224,6 +224,42 @@ const loadState = (exchange, pair) => {
   return fundState;
 };
 
+/** @type {Map<string, {mtimeMs: number, size: number, state: ExchangeDryRunState|null}>} */
+const peekCache = new Map();
+
+/**
+ * Read-only view of a fund's saved state for status display (#2648). Unlike
+ * `loadState` it never discards an old snapshot (the seven-day limit guards an
+ * engine restore, not a stopped fund's paper figures), never quarantines or
+ * logs, and re-parses only when the file changed, so the once-a-second stopped
+ * status stream stays cheap. The returned object is shared: callers copy what
+ * they change.
+ * @param {string} exchange - Exchange name
+ * @param {string} [pair] - Pair name
+ * @returns {ExchangeDryRunState|null}
+ */
+const peekState = (exchange, pair) => {
+  const stateFile = getStateFile(exchange, pair);
+  let stat;
+  try {
+    stat = fs.statSync(stateFile);
+  } catch {
+    peekCache.delete(stateFile);
+    return null;
+  }
+  const cached = peekCache.get(stateFile);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.state;
+  let state = null;
+  try {
+    const payload = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (payload?.version === STATE_VERSION) state = payload.state ?? null;
+  } catch {
+    state = null;
+  }
+  peekCache.set(stateFile, { mtimeMs: stat.mtimeMs, size: stat.size, state });
+  return state;
+};
+
 /**
  * Save dry-run state for a fund (exchange + pair).
  * @param {string} exchange - Exchange name
@@ -338,6 +374,7 @@ const forceSave = (exchange, exchangeState, pair) => {
 
 module.exports = {
   loadState,
+  peekState,
   saveState,
   clearState,
   forceSave,
