@@ -70,7 +70,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const orderState = createExecutorOrderState({
     mode: 'live',
     onUntrackedFill: (orderId) => {
-      logger.error(`🚨 [${exchange}] WS fill for untracked order ${orderId} — likely orphan (scan for unaccounted fills on Manual Trades)`, { orderId, orphan: true });
+      logger.error(`🚨 [${exchange}] WS fill for untracked order ${orderId} — likely orphan (check Filled Orders for recorded fills, or the Manual Trades scan for fills missing from the ledger)`, { orderId, orphan: true });
     },
   });
   const { pendingOrders, bodyTpOrders, coreTp, orderLookups, getPendingCounts, getPendingEntries,
