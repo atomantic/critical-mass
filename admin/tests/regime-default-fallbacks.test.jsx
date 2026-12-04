@@ -31,3 +31,11 @@ it('RiskLimitsPanel falls back to the shared defaults when a setting is absent',
   expect(screen.getByText('/ $10000')).toBeTruthy()
   expect(screen.getByText('/ 20%')).toBeTruthy()
 })
+
+it('RiskLimitsPanel keeps the utilization bar finite for a $0 cap with pending orders', () => {
+  const { container } = render(<RiskLimitsPanel quoteCurrency="USD" risk={{}} position={{ totalCostBasis: 0 }} config={{ maxUsdcDeployed: 0 }} committedUsdc={50} asset="BTC" setDrawdownResumeConfirm={() => {}} />)
+  const widths = [...container.querySelectorAll('[style*="width"]')].map(el => el.style.width)
+  expect(widths.length).toBeGreaterThan(0)
+  expect(widths.some(width => width.includes('NaN'))).toBe(false)
+  expect(widths).toContain('100%')
+})
