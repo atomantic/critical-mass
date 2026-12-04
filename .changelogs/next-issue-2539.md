@@ -1,0 +1,1 @@
+- Overview fund cards and the Systems body-type cards now use lightweight 2D previews. Overview no longer loads Three.js or opens WebGL contexts, and Systems keeps a single WebGL canvas (the showcase).

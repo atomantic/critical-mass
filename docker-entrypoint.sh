@@ -42,7 +42,6 @@ node -e "require('/app/src/file-lock').sweepLocksAtColdStart(require('/app/src/p
 # so create an out-of-band one-time bootstrap credential on first launch. It is
 # written only to the persistent data volume (never stdout/stderr) and deleted
 # by the gateway after successful enrollment.
-# The gateway also uses this path for enrollment after upgrading a legacy reset.
 BOOTSTRAP_SECRET_FILE=/app/data/operator-bootstrap-secret
 export OPERATOR_BOOTSTRAP_SECRET_FILE="$BOOTSTRAP_SECRET_FILE"
 if [ ! -e /app/data/operator-auth.json ] && [ -z "${OPERATOR_BOOTSTRAP_SECRET:-}" ]; then

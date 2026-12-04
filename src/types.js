@@ -813,6 +813,7 @@
  * @typedef {Object} ReconciliationScanOptions
  * @property {AbortSignal} [signal] - Cancels the scan between requests (rejects; never returns a partial result)
  * @property {(progress: ReconciliationScanProgress) => void} [onProgress] - Progress callback
+ * @property {number} [maxPages] - Page budget before the scan is reported incomplete (Coinbase; default 10000)
  * @property {number} [stepPages] - Page budget per bounded scan step (Crypto.com)
  * @property {number} [maxConsecutiveFailures] - Transient page failures retried in place before rejecting (Crypto.com)
  */

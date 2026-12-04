@@ -113,22 +113,29 @@ const computeAdaptiveWeights = (byIndicator, baseWeights, prevWeights, alpha = 0
   return result
 }
 
+const emptyTrainingCounts = () => Object.fromEntries(INDICATORS.map(ind => [ind, { correct: 0, predictions: 0 }]))
+
+/** Add (delta 1) or remove (delta -1) one outcome's timeframe/window matches. */
+const tallyTrainingOutcome = (counts, outcome, delta = 1) => {
+  if (!WINDOW_MS[outcome.window]) return
+  for (const ind of INDICATORS) {
+    const hit = outcome.indicatorTfResults?.[ind]?.[outcome.window]?.correct
+    if (hit == null) continue
+    counts[ind].predictions += delta
+    if (hit) counts[ind].correct += delta
+  }
+}
+
+const trainingMetricsFromCounts = (counts) => Object.fromEntries(INDICATORS.map(ind => {
+  const { correct, predictions } = counts[ind]
+  return [ind, { predictions, accuracy: predictions ? Math.round(correct / predictions * 10000) / 100 : null }]
+}))
+
 /** Use only timeframe/window matches, including in older multi-timeframe journal rows. */
 const computeTrainingMetrics = (outcomes) => {
-  const counts = Object.fromEntries(INDICATORS.map(ind => [ind, { correct: 0, predictions: 0 }]))
-  for (const outcome of outcomes) {
-    if (!WINDOW_MS[outcome.window]) continue
-    for (const ind of INDICATORS) {
-      const hit = outcome.indicatorTfResults?.[ind]?.[outcome.window]?.correct
-      if (hit == null) continue
-      counts[ind].predictions++
-      if (hit) counts[ind].correct++
-    }
-  }
-  return Object.fromEntries(INDICATORS.map(ind => {
-    const { correct, predictions } = counts[ind]
-    return [ind, { predictions, accuracy: predictions ? Math.round(correct / predictions * 10000) / 100 : null }]
-  }))
+  const counts = emptyTrainingCounts()
+  for (const outcome of outcomes) tallyTrainingOutcome(counts, outcome)
+  return trainingMetricsFromCounts(counts)
 }
 
 let predictionCounter = 0
@@ -673,7 +680,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   let computeSignalsFn = null
 
   let lastSampleTs = 0
-  let lastEmitTs = 0
+  // Monotonic clock: throttles real emit cost, independent of the (mockable) wall clock.
+  let lastEmitTs = -Infinity
   let lastWeightLogTs = 0
   let totalPredictions = 0
   let totalSkipped = 0
@@ -779,9 +787,16 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }
   }
 
-  const trimRing = (ring, size) => {
-    if (ring.length > size) ring.splice(0, ring.length - size)
+  // Running tally of outcomeBuffer for adaptive-weight training, so each outcome
+  // costs O(indicators) instead of rescanning the whole ring.
+  let trainingCounts = emptyTrainingCounts()
+
+  const trimRing = (ring, size, onEvict) => {
+    if (ring.length <= size) return
+    const evicted = ring.splice(0, ring.length - size)
+    if (onEvict) for (const o of evicted) onEvict(o)
   }
+  const trimOutcomeBuffer = () => trimRing(outcomeBuffer, BUFFER_SIZE, o => tallyTrainingOutcome(trainingCounts, o, -1))
 
   const addToHourTallies = (o) => {
     const settledAt = Date.parse(o.ts ?? o.predictionTs)
@@ -827,12 +842,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         continue
       }
       outcomeBuffer.push(o)
+      tallyTrainingOutcome(trainingCounts, o)
       if (isScoredOutcome(o)) addToHourTallies(o)
     }
   }
 
   const clearOutcomes = () => {
     outcomeBuffer.length = 0
+    trainingCounts = emptyTrainingCounts()
     contractOutcomes.length = 0
     hourTallyByDay.clear()
     outcomeVersion++
@@ -840,14 +857,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
   const recordOutcomesAndEmit = (outcomes, train = false) => {
     addOutcomes(outcomes)
-    trimRing(outcomeBuffer, BUFFER_SIZE)
+    trimOutcomeBuffer()
     trimRing(contractOutcomes, CONTRACT_BUFFER_SIZE)
     outcomeVersion++
 
     if (train) updateAdaptiveWeights()
 
     // Throttled emit
-    const now = Date.now()
+    const now = performance.now()
     if (now - lastEmitTs >= EMIT_THROTTLE_MS) {
       lastEmitTs = now
       io.to('updown').emit('updown:scorecard', getMetrics())
@@ -1054,7 +1071,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
   /** Advance the adaptive model exactly once for a changed training set. */
   const updateAdaptiveWeights = (alpha = 0.15, persist = true) => {
-    const byIndicator = computeTrainingMetrics(outcomeBuffer)
+    const byIndicator = trainingMetricsFromCounts(trainingCounts)
     adaptiveWeights = computeAdaptiveWeights(byIndicator, BASE_WEIGHTS, adaptiveWeights, alpha)
 
     const weightNow = Date.now()
@@ -1351,7 +1368,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     // streak, lastPrediction and the ring's eviction all read array order.
     sortBySettlement(outcomeBuffer)
     sortBySettlement(contractOutcomes)
-    trimRing(outcomeBuffer, BUFFER_SIZE)
+    trimOutcomeBuffer()
     trimRing(contractOutcomes, CONTRACT_BUFFER_SIZE)
     outcomeVersion++
 
@@ -1522,7 +1539,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     totalPredictions = 0
     totalSkipped = 0
     lastSampleTs = 0
-    lastEmitTs = 0
+    lastEmitTs = -Infinity
     adaptiveWeights = { ...BASE_WEIGHTS }
   }
 

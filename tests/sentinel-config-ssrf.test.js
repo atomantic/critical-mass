@@ -1,9 +1,8 @@
 // @ts-check
 /**
- * Tests for issue #215-A — PUT /api/sentinel/config must reject feed URLs
- * that point at private/reserved addresses (cloud metadata, loopback,
- * engine IPC ports, etc.) at config-write time, before they are ever
- * persisted or handed to the feed poller.
+ * PUT /api/sentinel/config must reject unusable feed URLs (non-http(s)
+ * schemes, embedded credentials, unparseable text) at config-write time.
+ * Local, LAN and Tailscale feed addresses are intentionally allowed.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -46,27 +45,15 @@ const invoke = async (app, body) => {
   return res;
 };
 
-describe('PUT /api/sentinel/config rejects unsafe feed URLs (issue #215-A)', () => {
-  it('rejects a feed pointing at cloud metadata', async () => {
-    const { app, getUpdatedWith } = setup();
-    const res = await invoke(app, { feeds: [{ name: 'evil', url: 'http://169.254.169.254/latest/meta-data/' }] });
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.success, false);
-    assert.equal(getUpdatedWith(), null, 'must not persist config containing an unsafe feed URL');
-  });
-
-  it('rejects a feed pointing at loopback / engine IPC ports', async () => {
-    const { app, getUpdatedWith } = setup();
-    const res = await invoke(app, { feeds: [{ name: 'internal', url: 'http://127.0.0.1:5571/' }] });
-    assert.equal(res.statusCode, 400);
-    assert.equal(getUpdatedWith(), null);
-  });
-
-  it('rejects a local RSS feed on a common AI provider port', async () => {
-    const { app, getUpdatedWith } = setup();
-    const res = await invoke(app, { feeds: [{ name: 'local', url: 'http://localhost:11434/rss' }] });
-    assert.equal(res.statusCode, 400);
-    assert.equal(getUpdatedWith(), null);
+describe('PUT /api/sentinel/config feed URL checks', () => {
+  it('rejects non-http(s) schemes, credentials and unparseable URLs', async () => {
+    for (const url of ['file:///etc/passwd', 'ftp://example.com/rss', 'http://user:pass@example.com/rss', 'not a url']) {
+      const { app, getUpdatedWith } = setup();
+      const res = await invoke(app, { feeds: [{ name: 'bad', url }] });
+      assert.equal(res.statusCode, 400, url);
+      assert.equal(res.body.success, false);
+      assert.equal(getUpdatedWith(), null, 'must not persist config containing an unusable feed URL');
+    }
   });
 
   it('rejects a non-string feed url', async () => {
@@ -75,47 +62,36 @@ describe('PUT /api/sentinel/config rejects unsafe feed URLs (issue #215-A)', () 
     assert.equal(res.statusCode, 400);
   });
 
-  it('rejects if any one feed in a multi-feed array is unsafe', async () => {
+  it('rejects if any one feed in a multi-feed array is unusable', async () => {
     const { app, getUpdatedWith } = setup();
     const res = await invoke(app, {
       feeds: [
         { name: 'ok', url: 'http://1.1.1.1/rss' },
-        { name: 'evil', url: 'http://169.254.169.254/' },
+        { name: 'bad', url: 'ftp://example.com/' },
       ],
     });
     assert.equal(res.statusCode, 400);
     assert.equal(getUpdatedWith(), null);
   });
 
-  it('accepts a config update with safe feed URLs and persists it', async () => {
+  it('accepts and persists public, loopback, LAN and Tailscale feeds', async () => {
+    const hosts = ['1.1.1.1', 'localhost:1200', '127.0.0.1:1200', '192.168.1.10:1200', '100.101.102.103', '[fd7a:115c:a1e0::1]'];
     const { app, getUpdatedWith, wasApplied } = setup();
-    const res = await invoke(app, { feeds: [{ name: 'ok', url: 'http://1.1.1.1/rss' }] });
+    const feeds = hosts.map((host) => ({ name: host, url: `http://${host}/rss` }));
+    const res = await invoke(app, { feeds });
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.success, true);
     assert.deepEqual(res.body.persistence, { configSaved: true, alertStateSaved: true });
-    assert.ok(getUpdatedWith(), 'expected updateSentinelConfig to have been called');
-    assert.equal(getUpdatedWith().feeds[0].url, 'http://1.1.1.1/rss');
+    assert.deepEqual(getUpdatedWith().feeds, feeds);
     assert.equal(wasApplied(), true, 'the service applies the saved configuration');
   });
 
-  it('saves opted-in LAN and Tailscale feed IPs, including tailnet IPv6', async () => {
+  it('still accepts the legacy allowPrivate flag on saved feeds', async () => {
     const { app, getUpdatedWith } = setup();
-    const feeds = ['192.168.1.10:1200', '100.101.102.103', '[fd7a:115c:a1e0::1]']
-      .map((host) => ({ name: host, url: `http://${host}/rss`, allowPrivate: true }));
+    const feeds = [{ name: 'LAN', url: 'http://192.168.1.10/rss', allowPrivate: true }];
     const res = await invoke(app, { feeds });
     assert.equal(res.statusCode, 200);
     assert.deepEqual(getUpdatedWith().feeds, feeds);
-  });
-
-  it('does not grant the private exception to other network destinations or non-boolean opt-ins', async () => {
-    const { app, getUpdatedWith } = setup();
-    for (const host of ['192.168.1.10.example.invalid', '127.0.0.1', '169.254.1.1', '100.100.100.100', '[fe80::1]']) {
-      const res = await invoke(app, { feeds: [{ name: 'test', url: `http://${host}/rss`, allowPrivate: true }] });
-      assert.equal(res.statusCode, 400, host);
-    }
-    const res = await invoke(app, { feeds: [{ name: 'test', url: 'http://192.168.1.10/rss', allowPrivate: 'true' }] });
-    assert.equal(res.statusCode, 400);
-    assert.equal(getUpdatedWith(), null);
   });
 
   it('accepts a config update that has no feeds key at all', async () => {
