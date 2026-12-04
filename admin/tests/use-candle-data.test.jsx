@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import useCandleData from '../src/hooks/useCandleData'
+import useCandleData, { evictOldest } from '../src/hooks/useCandleData'
 import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => {
@@ -321,7 +321,8 @@ describe('useCandleData display limit and live candle preservation', () => {
     expect(latest.haHigh).not.toBeNull()
     expect(latest.haLow).not.toBeNull()
     expect(latest.bollingerUpper).not.toBeNull()
-    expect(latest.rsi).not.toBeNull()
+    expect(latest.rsi).toBeNull()
+    expect(latest.atomokuConv).toBeNull()
   })
 
   it('updates UI projection immediately when display limits change without waiting for a new live tick', async () => {
@@ -739,5 +740,28 @@ describe('history source check', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(result.current.error).toBe('Chart history is on coinbase, not cryptocom; reload the page')
     expect(result.current.chartData).toEqual([])
+  })
+})
+
+describe('live observation eviction', () => {
+  it('drops the oldest inserted keys first without sorting', () => {
+    const map = new Map([[1000, 'a'], [2000, 'b'], [3000, 'c'], [4000, 'd']])
+    const sortSpy = vi.spyOn(Array.prototype, 'sort')
+    evictOldest(map, 2)
+    expect(sortSpy).not.toHaveBeenCalled()
+    expect([...map.keys()]).toEqual([3000, 4000])
+    evictOldest(map, 5)
+    expect(map.size).toBe(2)
+  })
+
+  it('computes optional indicator series only when requested', async () => {
+    const candles = Array.from({ length: 60 }, (_, i) => ({ timestamp: i * 60_000, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 }))
+    mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': candles }))
+    const { result } = renderHook(() => useCandleData('coinbase', { defaultInterval: '1m', maxBucketsOverride: 30, overlays: ['rsi', 'atomoku'] }))
+    await vi.waitFor(() => expect(result.current.chartData.length).toBe(30))
+    const latest = result.current.chartData.at(-1)
+    expect(latest.rsi).not.toBeNull()
+    expect(latest.stochK).toBeNull()
+    expect(latest.macdLine).toBeNull()
   })
 })
