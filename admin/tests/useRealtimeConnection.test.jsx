@@ -63,7 +63,11 @@ describe('useRealtimeConnection', () => {
       const interval = setInterval(() => {
         socket.emit('regime:status', { exchange: 'coinbase', status: { isRunning: true } })
       }, 1000)
-      await act(async () => { await vi.advanceTimersByTimeAsync(6500) })
+      // Advance one tick per act scope so React cannot batch away a per-event commit.
+      for (let elapsed = 0; elapsed < 6500; elapsed += 1000) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(1000, 6500 - elapsed)) })
+        expect(commits.length).toBe(startingCommits)
+      }
       clearInterval(interval)
     } finally {
       vi.useRealTimers()
