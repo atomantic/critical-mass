@@ -96,11 +96,19 @@ describe('fund-paths getExchangeDataDir seam (issue #1973)', () => {
     t.mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(root, exchange));
 
     const configFile = path.join(root, 'config.json');
+    const expected = path.join(root, 'coinbase', 'ETH-USDC');
+    // A not-yet-upgraded legacy override still hides a deleted first fund (#441).
+    fs.writeFileSync(configFile, JSON.stringify({
+      exchanges: { coinbase: { pairs: { 'SOL-USDC': {}, 'ETH-USDC': {} }, deletedPairs: ['SOL-USDC'] } },
+    }));
+    invalidateConfigCache();
+    assert.equal(getDefaultPair('coinbase'), 'ETH-USDC');
+    assert.equal(fundPaths.resolveFundDataDir('coinbase'), expected);
+
     fs.writeFileSync(configFile, JSON.stringify({
       configFormat: 2,
       exchanges: { coinbase: { pairs: { 'ETH-USDC': {}, 'SOL-USDC': {} } } },
     }));
-    const expected = path.join(root, 'coinbase', 'ETH-USDC');
     invalidateConfigCache();
     assert.equal(getDefaultPair('coinbase'), 'ETH-USDC');
     assert.equal(fundPaths.resolveFundDataDir('coinbase'), expected);

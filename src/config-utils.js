@@ -96,23 +96,24 @@ const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => withUnreclaim
 );
 
 /**
- * The on-disk form of a complete configuration: the format marker first, then
- * the configuration itself.
+ * The on-disk form of a complete configuration: this build's format marker
+ * first (never one carried in the payload), then the configuration itself.
  * @param {Object} config - Complete configuration
  * @returns {Object}
  */
-const toStoredConfig = (config) => ({ [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION, ...config });
+const toStoredConfig = ({ [CONFIG_FORMAT_KEY]: _payloadFormat, ...config }) => ({ [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION, ...config });
 
 /**
  * Atomically replace data/config.json with `value`, preserving its mode
  * (0600 for a new file, since it can hold the Telegram token).
  * @param {Object} value - Object to persist
  * @param {string} [file] - Target path; defaults to the live data/config.json
+ * @param {{preserveMode?: boolean}} [options] - `preserveMode: false` publishes 0600
  * @returns {void}
  */
-const writeUserConfigFile = (value, file = getUserConfigFile()) => {
+const writeUserConfigFile = (value, file = getUserConfigFile(), { preserveMode = true } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  atomicWriteSync(file, JSON.stringify(value, null, 2), { preserveMode: true });
+  atomicWriteSync(file, JSON.stringify(value, null, 2), { preserveMode });
 };
 
 /**
@@ -659,11 +660,11 @@ const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ 
  * Make data/config.json the complete configuration before anything loads
  * funds. Run once per gateway/engine start, under the config write lock.
  *
- * - No data/config.json: seed it from the base config.json (or the shipped
+ * - A fresh install: seed it from the base config.json (or the shipped
  *   config.example.json). Later edits to either never reach this install.
- * - A pre-#2534 sparse override: write the configuration it resolves to
- *   (see `readStoredConfig`), so the install keeps running exactly what it
- *   ran before the upgrade.
+ * - A pre-#2534 install (sparse override and/or base snapshot): write the
+ *   configuration it resolves to (see `readStoredConfig`), so the install
+ *   keeps running exactly what it ran before the upgrade.
  * - Complete: nothing to do.
  *
  * The retired base snapshot is removed only after the complete file is
@@ -677,7 +678,9 @@ const initializeConfig = ({ dataDir = pathsModule.DATA_DIR, baseConfigFile = res
     const userConfigFile = path.join(dataDir, 'config.json');
     const { config, source } = readStoredConfig({ userConfigFile, baseConfigFile });
     if (source !== 'complete') {
-      writeUserConfigFile(toStoredConfig(config), userConfigFile);
+      // 0600 whatever the old override's mode: the complete file now carries
+      // the base's credentials too.
+      writeUserConfigFile(toStoredConfig(config), userConfigFile, { preserveMode: false });
       invalidateConfigCache();
       configLogger.info(source === 'seed'
         ? '✅ [config] Created data/config.json from the base configuration; edit settings in the admin UI from now on'

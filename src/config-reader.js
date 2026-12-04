@@ -37,16 +37,23 @@ const _statMtimeMs = (file) => {
 };
 
 /**
- * Parse a config file that must hold a JSON object. Failures become a
- * sanitized `jsonReadError` diagnostic tagged with the file's logical name.
+ * Parse a config file that must hold a JSON object, or return null when it
+ * does not exist. Every other failure, including an unreadable file, becomes
+ * a sanitized `jsonReadError` diagnostic tagged with the file's logical name.
  * @param {string} file
  * @param {string} label - Logical name for diagnostics
- * @returns {Record<string, any>}
+ * @returns {Record<string, any> | null}
  */
-const readConfigObject = (file, label) => {
+const readOptionalConfigObject = (file, label) => {
   let text;
   let value;
   try {
+    try {
+      fs.statSync(file);
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
     text = fs.readFileSync(file, 'utf8');
     value = JSON.parse(text);
     if (!isPlainObject(value)) throw new Error('Expected a configuration object');
@@ -60,20 +67,20 @@ const readConfigObject = (file, label) => {
  * Read the stored configuration from explicit paths.
  *
  * A data/config.json carrying the format marker is complete and is returned
- * without consulting any other file. Without the marker it is a pre-#2534
- * sparse override: it resolves against the base it was last reconciled with
- * (the legacy base snapshot, falling back to the current seed) so the result
- * is exactly the configuration that install last ran. With no data/config.json
- * the seed itself is the configuration. A format this build does not know is
- * refused.
+ * without consulting any other file; a format this build does not know is
+ * refused. Anything else predates #2534 and resolves to exactly the
+ * configuration that install last ran: the sparse override (if any) applied to
+ * the base it was last reconciled with. Pre-#2534 startups recorded that base
+ * in the legacy snapshot even without an override; without a snapshot it is
+ * the current seed. Legacy markers in either file (fund deletion tombstones,
+ * replaced sections) are applied, so none reach the complete file.
  *
  * @param {{userConfigFile: string, baseConfigFile: string}} paths
  * @returns {{config: Record<string, any>, source: 'complete' | 'legacy' | 'seed'}}
  * @throws {Error} A `jsonReadError` diagnostic naming the unreadable file
  */
 const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
-  const readOptional = (file, label) => (_statMtimeMs(file) > 0 ? readConfigObject(file, label) : null);
-  const stored = readOptional(userConfigFile, 'user config');
+  const stored = readOptionalConfigObject(userConfigFile, 'user config');
   if (stored && Object.hasOwn(stored, CONFIG_FORMAT_KEY)) {
     const { [CONFIG_FORMAT_KEY]: format, ...config } = stored;
     if (format === CONFIG_FORMAT_VERSION) return { config, source: 'complete' };
@@ -83,9 +90,9 @@ const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
       code: 'ERR_CONFIG_FORMAT', configFile: 'user config',
     });
   }
-  const snapshot = stored ? readOptional(legacySnapshotFileFor(userConfigFile), 'legacy base snapshot') : null;
-  const base = snapshot ?? readOptional(baseConfigFile, 'base config') ?? {};
-  return stored ? { config: materializeLegacyConfig(base, stored), source: 'legacy' } : { config: base, source: 'seed' };
+  const snapshot = readOptionalConfigObject(legacySnapshotFileFor(userConfigFile), 'legacy base snapshot');
+  const base = snapshot ?? readOptionalConfigObject(baseConfigFile, 'base config') ?? {};
+  return { config: materializeLegacyConfig(base, stored ?? {}), source: stored || snapshot ? 'legacy' : 'seed' };
 };
 
 // In-process cache for the stored config. Invalidated when the mtime of any

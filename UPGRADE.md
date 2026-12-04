@@ -74,8 +74,9 @@ installation.
   startup copies the root `config.json`, or `config.example.json` when there is
   none, into it. Change settings in the admin UI from then on.
 - **Existing installations.** The first start of this release writes the
-  configuration the installation last ran into `data/config.json`. That
-  configuration is your saved settings resolved against the base recorded in
+  configuration the installation last ran into `data/config.json`, readable
+  only by its owner (mode `0600`). That configuration is your saved settings,
+  if any, resolved against the base recorded in
   `data/config-base.snapshot.json`, or against the current root config when
   there is no snapshot. Deleted funds stay deleted and restored settings stay
   as restored. Startup then deletes the snapshot and logs `Upgraded

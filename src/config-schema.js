@@ -190,7 +190,8 @@ const applyLegacyTombstones = (block) => {
  * Resolve a pre-#2534 sparse override into the complete configuration it
  * described: the override deep-merged onto the base it was stored against,
  * with restored global sections replacing (not merging onto) the base and
- * tombstoned funds removed. Used only to read and upgrade that legacy format.
+ * tombstoned funds removed. A seed is resolved with an empty override, since
+ * it can carry tombstones too. Used only to read and upgrade that legacy format.
  * @param {Object} base - Base configuration the override was relative to
  * @param {Object} override - Legacy sparse override
  * @returns {Record<string, any>} Complete configuration
@@ -198,6 +199,7 @@ const applyLegacyTombstones = (block) => {
 const materializeLegacyConfig = (base, override) => {
   const config = deepMerge(base, override);
   delete config[LEGACY_REPLACED_SECTIONS_KEY];
+  delete config[CONFIG_FORMAT_KEY];
   const replaced = override[LEGACY_REPLACED_SECTIONS_KEY];
   const sections = Array.isArray(replaced) ? GLOBAL_PORTABLE_SECTION_KEYS.filter((key) => replaced.includes(key)) : [];
   if (sections.length) {

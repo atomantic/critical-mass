@@ -75,11 +75,50 @@ test('upgrade writes exactly the configuration a sparse override last ran, then 
     global: { schedulerInterval: 30000, updown: { priceSource: 'cryptocom' } },
   };
   assert.deepEqual(f.stored(), { config: expected, source: 'legacy' });
+  // The complete file now holds the base's credentials too.
+  fs.chmodSync(f.userFile, 0o644);
 
   assert.deepEqual(initializeConfig(f.paths), { source: 'legacy' });
   assert.deepEqual(f.read(f.userFile), { [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION, ...expected });
+  assert.equal(fs.statSync(f.userFile).mode & 0o777, 0o600);
   assert.equal(fs.existsSync(f.snapshotFile), false);
   assert.deepEqual(f.stored(), { config: expected, source: 'complete' });
+});
+
+test('upgrade without an override keeps the recorded base, not the current seed', (t) => {
+  const f = fixture(t);
+  f.write(f.snapshotFile, f.base);
+  f.write(f.baseConfigFile, { exchanges: { coinbase: { pairs: { 'SOL-USDC': { productId: 'SOL-USDC' } } } } });
+  assert.deepEqual(initializeConfig(f.paths), { source: 'legacy' });
+  assert.deepEqual(f.stored(), { config: f.base, source: 'complete' });
+  assert.equal(fs.existsSync(f.snapshotFile), false);
+});
+
+test('a seed stores neither its legacy tombstones nor its own format marker', (t) => {
+  const f = fixture(t, {
+    [CONFIG_FORMAT_KEY]: 1,
+    exchanges: { coinbase: { ...BASE.exchanges.coinbase, deletedPairs: ['ETH-USDC'] } },
+  });
+  assert.deepEqual(initializeConfig(f.paths), { source: 'seed' });
+  assert.deepEqual(f.read(f.userFile), {
+    [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION,
+    exchanges: { coinbase: { pairs: { 'BTC-USDC': BASE.exchanges.coinbase.pairs['BTC-USDC'] } } },
+  });
+});
+
+test('an existing file is never mistaken for an absent one', (t) => {
+  const f = fixture(t);
+  initializeConfig(f.paths);
+  // An epoch timestamp is still a file; reseeding would adopt the new base.
+  fs.utimesSync(f.userFile, new Date(0), new Date(0));
+  f.write(f.baseConfigFile, {});
+  assert.deepEqual(initializeConfig(f.paths), { source: 'complete' });
+  assert.deepEqual(f.stored().config, f.base);
+  // Only a missing file is absent: an unreadable one fails closed.
+  fs.rmSync(f.userFile);
+  fs.mkdirSync(f.userFile);
+  assert.throws(() => initializeConfig(f.paths), { code: 'EISDIR', configFile: 'user config' });
+  assert.equal(fs.statSync(f.userFile).isDirectory(), true);
 });
 
 test('upgrade without a recorded snapshot resolves against the current base', (t) => {
@@ -180,19 +219,29 @@ test('concurrent startups and settings saves serialize onto one complete file', 
 });
 
 // Issue #1396: the read-modify-write must happen under the lock. Two writer
-// processes update different keys in a tight loop; a read taken outside the
-// lock would re-apply a stale copy of the other writer's key and lose it.
-test('concurrent update*Config writers on different keys keep both keys', async (t) => {
-  const f = fixture(t, { global: { schedulerInterval: 30000 } });
+// processes start together and update different funds through the public
+// writer in a tight loop; a read taken outside the lock would re-apply a stale
+// copy of the other writer's fund and lose its update.
+test('concurrent updateFundConfig writers on different funds keep both updates', async (t) => {
+  const f = fixture(t);
   initializeConfig(f.paths);
+  const barrier = path.join(f.root, 'barrier');
+  fs.mkdirSync(barrier);
   const ROUNDS = 25;
   const script = `${CHILD_PRELUDE}
+    const fs=require('fs');
+    fs.writeFileSync(require('path').join(options.barrier, options.pair), '');
+    const pause=new Int32Array(new SharedArrayBuffer(4));
+    while (fs.readdirSync(options.barrier).length < 2) Atomics.wait(pause, 0, 0, 5);
     for (let i=1;i<=${ROUNDS};i++) {
       config.loadConfig();
-      config.mutateConfig(current => { current.global[options.key] = i; });
+      config.updateFundConfig('coinbase', options.pair, { totalAllocation: 1000 + i });
     }`;
-  await runChildren(['writerA', 'writerB'].map((key) => [script, { dataDir: f.dataDir, key }]));
-  const { writerA, writerB } = f.read(f.userFile).global;
-  assert.deepEqual({ writerA, writerB }, { writerA: ROUNDS, writerB: ROUNDS });
+  await runChildren(['BTC-USDC', 'ETH-USDC'].map((pair) => [script, { dataDir: f.dataDir, barrier, pair }]));
+  const { pairs } = f.stored().config.exchanges.coinbase;
+  assert.deepEqual(
+    [pairs['BTC-USDC'].totalAllocation, pairs['ETH-USDC'].totalAllocation],
+    [1000 + ROUNDS, 1000 + ROUNDS],
+  );
   assert.equal(fs.existsSync(path.join(f.dataDir, CONFIG_LOCK_DIR)), false);
 });
