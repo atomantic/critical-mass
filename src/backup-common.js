@@ -12,13 +12,13 @@ const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
 const { spawn } = require('child_process');
 const { DATA_DIR, BACKUP_DIR } = require('./paths');
-const { BASE_SNAPSHOT_FILENAME, CONFIG_LOCK_DIR } = require('./config-base-drift');
 const { LOCK_FILENAME: LEGACY_MIGRATION_LOCK } = require('./legacy-namespace-migration');
 const {
   isRestoreBookkeeping, JOURNAL_FILENAME, RESTORE_BOOKKEEPING_PREFIXES, RESTORE_TMP_SUFFIX,
 } = require('./restore-apply');
-const { resolveBaseConfigFile } = require('./config-utils');
-const { normalizeToMultiExchange, mergeConfig } = require('./config-schema');
+const { CONFIG_LOCK_DIR } = require('./config-utils');
+const { LEGACY_BASE_SNAPSHOT_FILENAME, readStoredConfig, resolveBaseConfigFile } = require('./config-reader');
+const { normalizeToMultiExchange } = require('./config-schema');
 
 const BACKUPS_DIR = BACKUP_DIR;
 
@@ -79,11 +79,12 @@ const isKeyCredentialArtifact = (name) => name.endsWith(KEY_FILE_SUFFIX)
 
 /**
  * Archive exclusions describe Info-ZIP paths. Restore filters describe staged
- * destinations, where config.json and the base snapshot can be locally rebuilt.
+ * destinations, where config.json can be locally rebuilt. The pre-#2534 base
+ * snapshot can hold secrets and is never archived or restored.
  * Protected-segment tests also cover aliases at any depth on folded disks.
  * @type {Array<{
  *   zip: string[],
- *   skip: (name: string, isRoot: boolean, rel: string, options: {legacy: boolean, hasOverride: boolean}) => boolean,
+ *   skip: (name: string, isRoot: boolean, rel: string, options: {legacy: boolean, restoresConfig: boolean}) => boolean,
  *   protect: (folded: string) => boolean
  * }>}
  */
@@ -95,16 +96,15 @@ const NON_PORTABLE_ARTIFACTS = [
   })),
   ...[
     'operator-auth.json', 'providers.json', 'operator-bootstrap-secret', 'ipc-secret',
-    CONFIG_FILENAME, BASE_SNAPSHOT_FILENAME,
+    CONFIG_FILENAME, LEGACY_BASE_SNAPSHOT_FILENAME,
   ].map((name) => {
     const prefix = `${name}.`;
     return {
       zip: [name, `${prefix}**.tmp`],
-      skip: (segment, isRoot, _rel, { legacy, hasOverride }) => {
+      skip: (segment, isRoot, _rel, { legacy, restoresConfig }) => {
         if (!isRoot) return false;
-        if (name === BASE_SNAPSHOT_FILENAME) return segment.startsWith(prefix);
         if (segment.startsWith(prefix) && segment.endsWith('.tmp')) return true;
-        return segment === name && (name !== CONFIG_FILENAME || (legacy && !hasOverride));
+        return segment === name && (name !== CONFIG_FILENAME || (legacy && !restoresConfig));
       },
       protect: (folded) => folded === name || folded.startsWith(prefix),
     };
@@ -249,18 +249,17 @@ const readJsonFile = (file) => {
 };
 
 /**
- * Read the effective (base + user override) configuration from explicit paths,
- * bypassing the live config cache.
+ * Read the complete configuration from explicit paths, bypassing the live
+ * config cache (see `readStoredConfig`).
  * @param {{baseConfigFile: string, userConfigFile: string}} paths
- * @returns {{ok: true, config: Object, base: Object} | {ok: false, error: string}}
+ * @returns {{ok: true, config: Object} | {ok: false, error: string}}
  */
-const readEffectiveConfig = ({ baseConfigFile, userConfigFile }) => {
-  const baseRead = readJsonFile(baseConfigFile);
-  if (baseRead.ok === false) return { ok: false, error: baseRead.error };
-  const userRead = readJsonFile(userConfigFile);
-  if (userRead.ok === false) return { ok: false, error: userRead.error };
-  const base = baseRead.value || {};
-  return { ok: true, base, config: normalizeToMultiExchange(mergeConfig(base, userRead.value || {})) };
+const readEffectiveConfig = (paths) => {
+  try {
+    return { ok: true, config: normalizeToMultiExchange(readStoredConfig(paths).config) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 };
 
 // unzip treats a member argument as a glob, even when passed as a separate

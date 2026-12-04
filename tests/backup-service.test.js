@@ -510,7 +510,7 @@ describe('backup-service — credential exclusion', () => {
 });
 
 describe('backup-service — non-portable path policy', () => {
-  const portableConfig = { legacy: false, hasOverride: true };
+  const portableConfig = { legacy: false, restoresConfig: true };
 
   it('reserves run history and scorecard ownership names across filesystem casing rules', () => {
     for (const segment of ['Runs', '.Maintenance-Lock.reclaim']) {

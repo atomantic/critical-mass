@@ -2,18 +2,11 @@
 /**
  * Configuration archive snapshot (issue #430)
  *
- * data/config.json holds only the DIFF against the machine-local base
- * config.json (or, on a fresh clone, the shipped config.example.json). An
- * archive of the data directory alone therefore carries no fund identity at
- * all when the operator's funds are defined in the base file: restoring onto a
- * new machine silently adopts the destination's base — a different pair and a
- * different allocation — while the restored state files describe the original
- * fund.
- *
- * The archive fixes that by carrying a self-contained, schema-allowlisted
- * snapshot of the EFFECTIVE configuration (every value already materialized,
- * so it does not depend on any base file), which restore replays against
- * whatever base the destination has.
+ * data/config.json holds credentials (Telegram, Sentinel), so archives leave
+ * it out and instead carry a self-contained, schema-allowlisted snapshot of
+ * the effective non-secret configuration in their manifest. Restore applies
+ * that snapshot to the destination's own complete configuration, keeping the
+ * destination's credentials.
  */
 
 const { isDeepStrictEqual } = require('util');
@@ -21,22 +14,15 @@ const {
   DEFAULTS,
   GLOBAL_DEFAULTS,
   GLOBAL_PORTABLE_SECTION_KEYS,
-  GLOBAL_SECRET_KEYS,
-  REPLACED_GLOBAL_SECTIONS,
   REGIME_DEFAULTS,
   LEGACY_CELESTIAL_FLAG,
+  EXCHANGE_LEVEL_KEYS,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
   resolveFundConfig,
   resolveRegimeConfig,
-  computeConfigOverride,
-  deepMerge,
-  mergeConfig,
-  DELETED_PAIRS_KEY,
   PAIR_RE,
 } = require('./config-schema');
-const { UPDOWN_DEFAULTS } = require('./config-settings/updown');
-const { ARBITRAGE_DEFAULTS } = require('./config-settings/arbitrage');
 
 /**
  * Snapshot SHAPE version. Bump only for a breaking shape change — a field
@@ -124,11 +110,6 @@ const CONFIG_SNAPSHOT_FIELD_REVISION = SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGI
 
 // Before revision 129, the archive did not carry UpDown or arbitrage settings.
 const MONITOR_SETTINGS_REVISION = 129;
-const PORTABLE_GLOBAL_DEFAULTS = {
-  ...GLOBAL_DEFAULTS,
-  updown: UPDOWN_DEFAULTS,
-  arbitrage: ARBITRAGE_DEFAULTS,
-};
 
 /**
  * Copy only the allowlisted, defined keys of `source`, in allowlist order (so
@@ -169,8 +150,7 @@ const buildConfigSnapshot = (config) => {
       fund.regime = pickAllowed(resolveRegimeConfig(fundBlock), SNAPSHOT_REGIME_KEYS);
       pairs[pair] = fund;
     }
-    // An exchange with no live funds is represented by its absence, which is
-    // what reconstruction tombstones against the destination base.
+    // An exchange with no live funds is represented by its absence.
     if (Object.keys(pairs).length > 0) exchanges[exchange] = { pairs };
   }
   return {
@@ -196,7 +176,7 @@ const buildConfigSnapshot = (config) => {
  * unknown key is still a crafted or corrupt archive, and still fatal.
  *
  * Dropped, never passed through: the returned `snapshot` is the sanitized copy
- * `reconstructConfigOverride` replays into data/config.json, so the allowlist's
+ * `restoreConfigFromSnapshot` writes into data/config.json, so the allowlist's
  * secret-smuggling guard holds in the forward direction too.
  *
  * @param {*} snapshot - Untrusted snapshot from an archive manifest
@@ -289,174 +269,74 @@ const validateConfigSnapshot = (snapshot) => {
 };
 
 /**
- * Resolution a merged config would produce for one fund if the override
- * carried NOTHING for it. Used to drop redundant keys from the reconstructed
- * override so a restore doesn't freeze a fully-materialized copy of every
- * setting into data/config.json (which would then shadow later edits to the
- * base config.json).
+ * Build the complete destination configuration that reproduces the archived
+ * funds and portable global settings. Everything else — credentials
+ * (`notifications`, `sentinel`), exchange-level settings and any other
+ * destination-only key — stays as the destination has it.
  *
- * Note the base's LEGACY-FLAT fields are deliberately ignored: the
- * reconstructed block always carries a `pairs` map, and `normalizeExchangeBlock`
- * only synthesizes a fund from flat fields when there is no `pairs` map at all.
- *
- * @param {Object|null} baseBlock - Destination base block for the exchange
- * @param {string} pair
- * @param {Object} globalConfig - The reconstructed `global` block
- * @returns {{fund: Object, regime: Object}}
- */
-const resolveOverrideBaseline = (baseBlock, pair, globalConfig) => {
-  const basePair = isPlainObject(baseBlock?.pairs) ? baseBlock.pairs[pair] : undefined;
-  return {
-    fund: resolveFundConfig(globalConfig, basePair),
-    regime: resolveRegimeConfig(basePair),
-  };
-};
-
-/**
- * Strip fund/regime keys the destination would resolve to the same value
- * anyway. Verified by the caller — on any mismatch the unpruned target wins.
- * @param {Object} target - Full reconstructed configuration
- * @param {Object} base - Destination base configuration
- * @returns {Object} Pruned clone of `target`
- */
-const minimizeReconstructedTarget = (target, base) => {
-  const pruned = structuredClone(target);
-  for (const [exchange, block] of Object.entries(pruned.exchanges || {})) {
-    const baseBlock = isPlainObject(base.exchanges?.[exchange]) ? base.exchanges[exchange] : null;
-    for (const [pair, fund] of Object.entries(block.pairs || {})) {
-      const baseline = resolveOverrideBaseline(baseBlock, pair, pruned.global);
-      for (const key of Object.keys(fund)) {
-        if (key !== 'regime' && key !== 'productId' && isDeepStrictEqual(fund[key], baseline.fund[key])) delete fund[key];
-      }
-      for (const key of Object.keys(fund.regime || {})) {
-        if (isDeepStrictEqual(fund.regime[key], baseline.regime[key])) delete fund.regime[key];
-      }
-      if (fund.regime && Object.keys(fund.regime).length === 0) delete fund.regime;
-    }
-  }
-  return pruned;
-};
-
-/**
- * Rebuild the base-relative override file (data/config.json) that makes the
- * DESTINATION reproduce the archived configuration.
- *
- * Pure — computes and verifies the result in memory so the caller can abort
- * before mutating anything on the destination.
+ * Pure: the caller writes the result only after it reproduced the archive.
  *
  * @param {Object} args
  * @param {*} args.snapshot - Snapshot from the archive manifest (validated here)
- * @param {Object} [args.baseConfig] - Destination's raw base config.json contents
- * @param {Object} [args.destinationGlobal] - Destination's effective `global` block,
- *   read BEFORE the restore, so its credentials (Telegram, Sentinel) survive.
- * @returns {{ok: true, override: Object, droppedFields: Array<string>}
+ * @param {Object} args.destinationConfig - Destination's complete configuration, read before the restore
+ * @returns {{ok: true, config: Record<string, any>, droppedFields: Array<string>}
  *   | {ok: false, error: string}}
  */
-const reconstructConfigOverride = ({ snapshot: archivedSnapshot, baseConfig, destinationGlobal }) => {
+const restoreConfigFromSnapshot = ({ snapshot: archivedSnapshot, destinationConfig }) => {
   const validation = validateConfigSnapshot(archivedSnapshot);
   if (validation.valid === false) return { ok: false, error: validation.error };
-  // Start with the sanitized archive and materialize this build's defaults
-  // for settings added since it was written. Older version-1 archives lack
-  // those keys; comparing them directly with a newly materialized snapshot
-  // otherwise rejects every restore after an additive default is introduced.
-  // Archived values still win, and unknown newer-build fields were already
-  // dropped above before any reconstruction can persist them (#567).
+  // Materialize this build's defaults for settings added since the archive
+  // was written. Archived values still win, and unknown newer-build fields
+  // were already dropped above (#567).
   const { droppedFields } = validation;
   const snapshot = buildConfigSnapshot(validation.snapshot);
 
-  const base = isPlainObject(baseConfig) ? baseConfig : {};
-  const target = structuredClone(base);
-  target.exchanges = { ...(base.exchanges || {}) };
-
-  const exchanges = new Set([...Object.keys(base.exchanges || {}), ...Object.keys(snapshot.exchanges)]);
-  for (const exchange of exchanges) {
-    const baseBlock = isPlainObject(base.exchanges?.[exchange]) ? base.exchanges[exchange] : null;
-    const snapshotPairs = snapshot.exchanges[exchange]?.pairs || {};
-    // computeDiff only emits keys present in the target, so a pair the base
-    // defines but the source did not would merge straight back in. Tombstone it
-    // instead — the same mechanism fund deletion uses (#441).
-    // Deliberately the RAW base pairs map, not diffSnapshotAgainstConfig below:
-    // an already-tombstoned pair must stay tombstoned even though normalized
-    // reads (and buildConfigSnapshot) filter it out, or this would silently
-    // undelete it the next time an archive lacking it is restored.
-    const basePairs = isPlainObject(baseBlock?.pairs) ? Object.keys(baseBlock.pairs) : [];
-    const tombstones = basePairs.filter((pair) => !(pair in snapshotPairs));
-    const block = { ...(baseBlock || {}), pairs: structuredClone(snapshotPairs) };
-    if (tombstones.length > 0 || (Array.isArray(baseBlock?.[DELETED_PAIRS_KEY]) && baseBlock[DELETED_PAIRS_KEY].length > 0)) {
-      block[DELETED_PAIRS_KEY] = tombstones;
-    } else {
-      delete block[DELETED_PAIRS_KEY];
-    }
-    target.exchanges[exchange] = block;
+  const destination = normalizeToMultiExchange(structuredClone(isPlainObject(destinationConfig) ? destinationConfig : {}));
+  const config = { ...destination, exchanges: {}, global: { ...destination.global } };
+  // The archive's funds replace the destination's. A destination exchange the
+  // archive lacks keeps its exchange-level settings with no funds.
+  for (const exchange of new Set([...Object.keys(destination.exchanges || {}), ...Object.keys(snapshot.exchanges)])) {
+    const block = normalizeExchangeBlock(destination.exchanges?.[exchange]);
+    const exchangeLevel = Object.fromEntries(Object.entries(block).filter(([key]) => key !== 'pairs' && EXCHANGE_LEVEL_KEYS.has(key)));
+    config.exchanges[exchange] = { ...exchangeLevel, pairs: structuredClone(snapshot.exchanges[exchange]?.pairs ?? {}) };
   }
 
+  // An omitted portable setting was at its built-in default, which absence
+  // reproduces. Archives before MONITOR_SETTINGS_REVISION never carried the
+  // monitor sections, so those keep the destination's settings.
   const payloadRevision = Number.isInteger(archivedSnapshot.fieldRevision) ? archivedSnapshot.fieldRevision : 0;
-  const rawSnapshotGlobal = validation.snapshot.global ?? {};
-  const baseGlobal = base.global ?? {};
-  const destination = isPlainObject(destinationGlobal) ? destinationGlobal : baseGlobal;
-  const expectedGlobal = structuredClone(snapshot.global);
+  const archivedGlobal = validation.snapshot.global ?? {};
   for (const key of SNAPSHOT_GLOBAL_KEYS) {
-    if (Object.hasOwn(expectedGlobal, key)) continue;
     const legacyMonitor = payloadRevision < MONITOR_SETTINGS_REVISION
-      && (key === 'updown' || key === 'arbitrage') && !Object.hasOwn(rawSnapshotGlobal, key);
-    if (legacyMonitor) {
-      if (destination[key] !== undefined) expectedGlobal[key] = structuredClone(destination[key]);
-    } else if (Object.hasOwn(baseGlobal, key) && Object.hasOwn(PORTABLE_GLOBAL_DEFAULTS, key)) {
-      // An omitted setting uses its built-in default. Pin it only when the
-      // destination base would otherwise supply a value.
-      expectedGlobal[key] = structuredClone(PORTABLE_GLOBAL_DEFAULTS[key]);
-    }
+      && (key === 'updown' || key === 'arbitrage') && !Object.hasOwn(archivedGlobal, key);
+    if (Object.hasOwn(snapshot.global, key)) config.global[key] = structuredClone(snapshot.global[key]);
+    else if (!legacyMonitor) delete config.global[key];
   }
-  target.global = { ...pickAllowed(destination, GLOBAL_SECRET_KEYS), ...expectedGlobal };
 
-  // Recursive diffs cannot remove arbitrary nested fields inherited from the
-  // destination base. Mark only sections whose raw values would otherwise drift.
-  const mergedGlobal = deepMerge(baseGlobal, target.global);
-  const selected = {
-    [REPLACED_GLOBAL_SECTIONS]: GLOBAL_PORTABLE_SECTION_KEYS.filter(
-      key => !isDeepStrictEqual(mergedGlobal[key], target.global[key]),
-    ),
-  };
-
-  // An archived fund without a consolidation key had it off (the snapshot omits
-  // off values, and pre-#1420 archives never carried it). The merge would
-  // otherwise re-import an active value the destination base sets for that
-  // pair, so pin the explicit off value wherever the base resolves one.
-  for (const [exchange, { pairs }] of Object.entries(snapshot.exchanges)) {
-    const baseBlock = isPlainObject(base.exchanges?.[exchange]) ? base.exchanges[exchange] : null;
-    for (const pair of Object.keys(pairs)) {
-      const baseline = resolveOverrideBaseline(baseBlock, pair, target.global).fund;
-      const targetFund = target.exchanges[exchange].pairs[pair];
+  // A snapshot omits consolidation keys holding their off value. Pin that
+  // value where the destination's global block would otherwise turn it on.
+  for (const block of Object.values(config.exchanges)) {
+    for (const fund of Object.values(block.pairs)) {
+      const resolved = resolveFundConfig(config.global, fund);
       for (const [key, offValue] of Object.entries(CONSOLIDATION_OFF)) {
-        if (!(key in targetFund) && !isConsolidationOff(key, baseline[key])) targetFund[key] = offValue;
+        if (!(key in fund) && !isConsolidationOff(key, resolved[key])) fund[key] = offValue;
       }
     }
   }
 
-  // Prove the round trip before the caller writes anything: replay each
-  // candidate override through the exact merge+normalize path loadConfig uses
-  // and re-derive a snapshot from it. Any drift (a base pair that survived, a
-  // value the diff failed to carry) is caught before a restore can proceed.
-  // Prefer the minimized candidate, then try the fully materialized target.
-  const reproduces = (reproduced) =>
-    isDeepStrictEqual(reproduced.exchanges, snapshot.exchanges)
-    && isDeepStrictEqual(reproduced.global, expectedGlobal);
-
-  let reconstructed;
-  for (const candidate of [minimizeReconstructedTarget(target, base), target]) {
-    const override = computeConfigOverride(base, candidate, selected);
-    reconstructed = buildConfigSnapshot(mergeConfig(base, override));
-    if (reproduces(reconstructed)) return { ok: true, override, droppedFields };
+  // Prove the round trip before the caller writes anything: re-derive a
+  // snapshot through the same resolution path readers use. Restored funds
+  // replace the destination's wholesale, so only a destination global that
+  // resolves into a fund setting could make this fail.
+  const reproduced = buildConfigSnapshot(config);
+  if (!isDeepStrictEqual(reproduced.exchanges, snapshot.exchanges)) {
+    const describe = (entry) => Object.keys(entry || {}).sort().join(', ') || 'none';
+    return {
+      ok: false,
+      error: `restored configuration would not reproduce the archived funds (archived: ${describe(snapshot.exchanges)}; reconstructed: ${describe(reproduced.exchanges)}) — destination config left unchanged`,
+    };
   }
-
-  const describe = (entry) => Object.keys(entry || {}).sort().join(', ') || 'none';
-  const globalDrift = SNAPSHOT_GLOBAL_KEYS.filter(key => !isDeepStrictEqual(reconstructed.global[key], expectedGlobal[key]));
-  return {
-    ok: false,
-    error: globalDrift.length
-      ? `restored configuration would not reproduce portable global settings (${globalDrift.join(', ')}) — destination config left unchanged`
-      : `restored configuration would not reproduce the archived funds (archived: ${describe(snapshot.exchanges)}; reconstructed: ${describe(reconstructed.exchanges)}) — destination config left unchanged`,
-  };
+  return { ok: true, config, droppedFields };
 };
 
 /**
@@ -465,15 +345,12 @@ const reconstructConfigOverride = ({ snapshot: archivedSnapshot, baseConfig, des
  * runs that the snapshot does not carry — i.e. what restoring `snapshot`
  * onto `effectiveConfig` would remove.
  *
- * Effective, not base-only: a fund defined only in the override
- * (data/config.json) disappears from a restore just as completely as a
- * base-defined one, because reconstructConfigOverride above replaces the
- * override's `pairs` map wholesale rather than merging it. Reporting must
- * cover both, or an override-only fund vanishes with no warning (issue #533).
+ * Every fund the destination runs is reported, because restoreConfigFromSnapshot
+ * replaces each exchange's `pairs` map wholesale rather than merging it (#533).
  *
  * @param {Object} args
  * @param {*} args.snapshot - Snapshot from the archive manifest
- * @param {Object} args.effectiveConfig - Destination's full merged (base + override) configuration
+ * @param {Object} args.effectiveConfig - Destination's complete configuration
  * @returns {Array<{exchange: string, pair: string, fund: Object}>}
  */
 const diffSnapshotAgainstConfig = ({ snapshot, effectiveConfig }) => {
@@ -498,6 +375,6 @@ module.exports = {
   SNAPSHOT_GLOBAL_KEYS,
   buildConfigSnapshot,
   validateConfigSnapshot,
-  reconstructConfigOverride,
+  restoreConfigFromSnapshot,
   diffSnapshotAgainstConfig,
 };

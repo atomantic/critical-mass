@@ -24,7 +24,7 @@ const path = require('path');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const { createContextLogger } = require('../src/logger');
 const {
-  initializeConfigBase,
+  initializeConfig,
   getFundConfig,
   getRegimeConfig,
   getFundsForExchange,
@@ -342,7 +342,7 @@ const startup = async () => {
   guardIncompleteRestore({ processLabel: `${exchange} engine`, logger: startupLogger });
 
   guardCurrentLayout({ processLabel: `${exchange} engine`, logger: startupLogger });
-  initializeConfigBase();
+  initializeConfig();
 
   // Auto-resume each fund (exchange + pair) that was running before restart
   const fundsForExchange = getFundsForExchange(exchange);

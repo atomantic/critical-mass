@@ -93,7 +93,7 @@ git clone https://github.com/atomantic/critical-mass.git
 cd critical-mass
 nvm use                                # or: fnm use (picks up the Node major in .nvmrc, 26)
 npm run install:all                    # Install both server and admin UI dependencies
-cp config.example.json config.json     # Copy example config and customize
+cp config.example.json config.json     # Optional: customize the first-start configuration
 ```
 
 Build the admin UI, then start the stack (see [Usage](#usage) for the dashboard and PM2 commands):
@@ -183,6 +183,14 @@ Create exchange-specific key files in the `data/` directory:
 
 ### Bot Settings (`config.json`)
 
+On first start, the gateway copies `config.json` (or `config.example.json`
+when there is no `config.json`) to `data/config.json`. From then on,
+`data/config.json` holds the complete live configuration: change settings in
+the admin UI. Later edits to `config.json` or `config.example.json`, including
+ones that arrive with an upgrade, do not change an existing installation. To
+edit `data/config.json` by hand, stop the gateway and then the engines first,
+as described in [UPGRADE.md](UPGRADE.md).
+
 Each exchange can run either the regime strategy or the deprecated fixed DCA strategy:
 
 ```json
@@ -218,7 +226,6 @@ Simple DCA is disabled by default. The example explicitly opts in with
 enable scheduled DCA trades or the DCA trade API/CLI. Keep the global switch
 false for a regime-only installation. Review every enabled DCA fund's budget
 and `dryRun` setting before enabling it; the switch applies across exchanges.
-Restart the gateway after editing the base configuration.
 
 ### Simple DCA is deprecated
 

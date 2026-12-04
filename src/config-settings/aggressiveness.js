@@ -12,6 +12,19 @@ const PRESETS_CONFIG_SCHEMA = Object.fromEntries(
   Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS).map(level => [level, { type: 'object', fields: AGGRESSIVENESS_SCHEMA }])
 );
 
+/**
+ * A preset level's stored overrides: keys that differ from the shipped
+ * defaults, plus keys already stored (an explicit choice survives a later
+ * default that happens to equal it). Preset values are flat scalars.
+ * @param {Object} defaults
+ * @param {Object} requested
+ * @param {Object} stored
+ * @returns {Object}
+ */
+const presetOverrides = (defaults, requested, stored) => Object.fromEntries(
+  Object.entries(requested).filter(([key, value]) => Object.hasOwn(stored, key) || JSON.stringify(defaults[key]) !== JSON.stringify(value)),
+);
+
 class PresetValidationError extends Error {
   /** @param {string[]} errors */
   constructor(errors) {
@@ -21,7 +34,7 @@ class PresetValidationError extends Error {
 }
 
 /** Create the settings service using the facade-owned config operations. */
-const createAggressivenessSettings = ({ loadConfig, mutateConfig, computeDiff, configLogger, validateRegimeConfig }) => {
+const createAggressivenessSettings = ({ loadConfig, mutateConfig, configLogger, validateRegimeConfig }) => {
   /**
    * Whether a stored preset value satisfies the shared preset bounds. Keys with
    * no rule (e.g. historical schema-only fields) are passed through untouched.
@@ -88,9 +101,8 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, computeDiff, c
           });
           for (const error of result.errors) errors.push(`${level}.${error}`);
         }
-        // Previously pinned keys survive even when equal to the default; keys merely
-        // echoed back by the editor at their default value are not pinned.
-        const diff = computeDiff(defaults, requested, current[level] || {});
+        // Keys merely echoed back by the editor at their default value are not pinned.
+        const diff = presetOverrides(defaults, requested, current[level] || {});
         if (Object.keys(diff).length) overrides[level] = diff;
       }
 

@@ -181,7 +181,7 @@ module.exports = (app, deps) => {
 
   // Pre-flight for the restore confirmation UI: reports whether the archive
   // carries a configuration manifest, which funds it would restore, and whether
-  // reconstruction against THIS machine's base config succeeds — all without
+  // it replays cleanly onto THIS machine's configuration — all without
   // touching a single destination file (issue #430).
   app.get('/api/backups/:filename/compatibility', asyncRoute(async (req, res) => {
     const result = await inspectBackup(req.params.filename);

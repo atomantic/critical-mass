@@ -78,7 +78,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     path,
     '../src/logger': { createContextLogger: () => logger },
     '../src/config-utils': {
-      initializeConfigBase: () => { calls.push('base-config'); },
+      initializeConfig: () => { calls.push('config'); },
       getRegimeConfig: () => ({}),
       getFundConfig: () => { calls.push('fund-config'); return {}; },
       getFundsForExchange: () => { calls.push('funds'); return failFirst ? ['BTC-USD', 'ETH-USD'] : ['BTC-USD']; },
@@ -258,7 +258,7 @@ describe('IPC bind ownership and exchange startup', () => {
       await settle();
       assert.deepEqual(refusals, Array(5).fill('engine-initializing'));
       assert.equal(mutations, 0);
-      assert.deepEqual(h.calls, ['restore', 'layout-preflight', 'base-config', 'funds', 'running-flag', 'state', 'adapter', 'fund-config', 'construct', 'trade']);
+      assert.deepEqual(h.calls, ['restore', 'layout-preflight', 'config', 'funds', 'running-flag', 'state', 'adapter', 'fund-config', 'construct', 'trade']);
       await done;
       assert.deepEqual(h.exits, []);
       const frames = h.send('request', 'mutate');

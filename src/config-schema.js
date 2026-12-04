@@ -41,30 +41,6 @@ const deepMerge = (base, override) => {
   return result;
 };
 
-/**
- * Compute the diff between base and modified config.
- * Returns only keys/values that differ from base (user overrides).
- * @param {Object} base - Base configuration
- * @param {Object} modified - Modified configuration
- * @param {Object} [selected] - Existing explicit overrides to retain, even if equal
- * @returns {Object} Differences and retained selections
- */
-const computeDiff = (base, modified, selected = {}) => {
-  const diff = {};
-  for (const key of Object.keys(modified)) {
-    const baseVal = base[key];
-    const modVal = modified[key];
-    if (modVal && typeof modVal === 'object' && !Array.isArray(modVal) &&
-        baseVal && typeof baseVal === 'object' && !Array.isArray(baseVal)) {
-      const nested = computeDiff(baseVal, modVal, selected[key] && typeof selected[key] === 'object' ? selected[key] : {});
-      if (Object.keys(nested).length) diff[key] = nested;
-    } else if (Object.hasOwn(selected, key) || JSON.stringify(baseVal) !== JSON.stringify(modVal)) {
-      diff[key] = modVal;
-    }
-  }
-  return diff;
-};
-
 /** Global default configuration. */
 const GLOBAL_DEFAULTS = {
   simpleDcaEnabled: false,
@@ -172,59 +148,9 @@ const productIdMatchesPair = (pair, productId) => {
 /** Keys that stay at the exchange level (shared across all funds on that exchange) */
 const EXCHANGE_LEVEL_KEYS = new Set([
   'pairs',
-  'deletedPairs',
   'schedulerInterval',
   'aggressivenessPresets',
 ]);
-
-/**
- * Exchange-level key holding fund deletion tombstones (issue #441).
- *
- * `saveConfig` persists only `computeDiff(base, merged)`, and `computeDiff`
- * walks `Object.keys(modified)` — so a pair *removed* from the merged tree is
- * simply absent from the diff, not recorded as deleted, and the next
- * `deepMerge(base, userDiff)` restores it from the base `config.json`. Making
- * `computeDiff` emit a marker for every missing base key would be wrong: the
- * config editor deliberately drops unknown/dead `regime` keys on the way
- * through and they must stay inert in base rather than be tombstoned
- * (tests/exchange-routes-config.test.js).
- *
- * So the tombstone is narrow and explicit: a string array of deleted pair
- * names stored at the exchange level. It lives OUTSIDE `pairs` on purpose —
- * every writer round-trips the block through `normalizeExchangeBlock`, which
- * filters tombstoned pairs out of `pairs` but carries the marker list through
- * untouched, so no ordinary save can resurrect a deleted fund. It is a plain
- * JSON array, so `loadRawConfig`/`deepMerge` (arrays are replaced wholesale)
- * round-trip it without any format awareness, and older builds reading a
- * tombstoned `data/config.json` just see an unknown key rather than throwing.
- */
-const DELETED_PAIRS_KEY = 'deletedPairs';
-
-/**
- * Read an exchange block's deletion tombstones, tolerating absent/garbage values.
- * @param {Object} [exchangeBlock]
- * @returns {string[]} Deleted pair names (possibly empty)
- */
-const getDeletedPairs = (exchangeBlock) => {
-  const list = exchangeBlock?.[DELETED_PAIRS_KEY];
-  return Array.isArray(list) ? list.filter((p) => typeof p === 'string' && p) : [];
-};
-
-/**
- * Drop a pair's tombstone so a legitimate re-add isn't suppressed. Returns the
- * block unchanged (same reference) when there is nothing to clear, so ordinary
- * saves never introduce a `deletedPairs` key. Keeps an emptied list as `[]`
- * rather than deleting the key — the diff has to be able to override a
- * tombstone that lives in the base config.
- * @param {Object} exchangeBlock
- * @param {string} pair
- * @returns {Object}
- */
-const clearDeletedPair = (exchangeBlock, pair) => {
-  const list = getDeletedPairs(exchangeBlock);
-  if (!list.includes(pair)) return exchangeBlock;
-  return { ...exchangeBlock, [DELETED_PAIRS_KEY]: list.filter((p) => p !== pair) };
-};
 
 /** Credential-bearing global sections stay on the destination during restore. */
 const GLOBAL_SECRET_KEYS = Object.freeze(['notifications', 'sentinel']);
@@ -232,26 +158,50 @@ const GLOBAL_SECRET_KEYS = Object.freeze(['notifications', 'sentinel']);
 /** Global-only sections that portable backups carry. */
 const GLOBAL_PORTABLE_SECTION_KEYS = Object.freeze(['backup', 'aggressivenessPresets', 'updown', 'arbitrage']);
 
-/** Override-file metadata for restored sections that must not inherit base fields. */
-const REPLACED_GLOBAL_SECTIONS = 'replacedGlobalSections';
+/**
+ * Top-level marker of a complete data/config.json. Files without it are the
+ * pre-#2534 sparse override format, read through `materializeLegacyConfig`.
+ * The marker exists only on disk: the reader strips it and the writer adds it.
+ */
+const CONFIG_FORMAT_KEY = 'configFormat';
+const CONFIG_FORMAT_VERSION = 2;
 
-/** @param {Object} override */
-const getReplacedGlobalSections = (override) => {
-  const sections = override[REPLACED_GLOBAL_SECTIONS];
-  return Array.isArray(sections) ? GLOBAL_PORTABLE_SECTION_KEYS.filter(key => sections.includes(key)) : [];
+/** Pre-#2534 exchange-level fund deletion tombstones (#441). */
+const LEGACY_DELETED_PAIRS_KEY = 'deletedPairs';
+/** Pre-#2534 marker for restored global sections that replaced, not merged onto, the base. */
+const LEGACY_REPLACED_SECTIONS_KEY = 'replacedGlobalSections';
+
+/**
+ * Drop a legacy exchange block's tombstoned funds and the tombstone list.
+ * @param {Object} block
+ * @returns {Object}
+ */
+const applyLegacyTombstones = (block) => {
+  const { [LEGACY_DELETED_PAIRS_KEY]: tombstones, ...rest } = block;
+  const deleted = new Set(Array.isArray(tombstones) ? tombstones : []);
+  if (rest.pairs && typeof rest.pairs === 'object') {
+    return { ...rest, pairs: Object.fromEntries(Object.entries(rest.pairs).filter(([pair]) => !deleted.has(pair))) };
+  }
+  // A legacy flat block holds one fund, identified by its productId.
+  return deleted.has(rest.productId || DEFAULTS.productId) ? { ...normalizeExchangeBlock(rest), pairs: {} } : rest;
 };
 
 /**
- * Apply the on-disk override, removing the replacement metadata from the
- * effective configuration. A marked section omitted from the override is absent.
- * @param {Object} base
- * @param {Object} override
- * @returns {Object}
+ * Resolve a pre-#2534 sparse override into the complete configuration it
+ * described: the override deep-merged onto the base it was stored against,
+ * with restored global sections replacing (not merging onto) the base and
+ * tombstoned funds removed. A seed is resolved with an empty override, since
+ * it can carry tombstones too. Used only to read and upgrade that legacy format.
+ * @param {Object} base - Base configuration the override was relative to
+ * @param {Object} override - Legacy sparse override
+ * @returns {Record<string, any>} Complete configuration
  */
-const mergeConfig = (base, override) => {
+const materializeLegacyConfig = (base, override) => {
   const config = deepMerge(base, override);
-  delete config[REPLACED_GLOBAL_SECTIONS];
-  const sections = getReplacedGlobalSections(override);
+  delete config[LEGACY_REPLACED_SECTIONS_KEY];
+  delete config[CONFIG_FORMAT_KEY];
+  const replaced = override[LEGACY_REPLACED_SECTIONS_KEY];
+  const sections = Array.isArray(replaced) ? GLOBAL_PORTABLE_SECTION_KEYS.filter((key) => replaced.includes(key)) : [];
   if (sections.length) {
     config.global = { ...config.global };
     for (const key of sections) {
@@ -259,38 +209,12 @@ const mergeConfig = (base, override) => {
       else delete config.global[key];
     }
   }
+  for (const [exchange, block] of Object.entries(config.exchanges ?? {})) {
+    if (block && typeof block === 'object' && Object.hasOwn(block, LEGACY_DELETED_PAIRS_KEY)) {
+      config.exchanges[exchange] = applyLegacyTombstones(block);
+    }
+  }
   return config;
-};
-
-/**
- * Diff the effective config for storage, retaining any restored section
- * replacements across subsequent settings changes.
- * @param {Object} base
- * @param {Object} config
- * @param {Object} [selected]
- * @returns {Object}
- */
-const computeConfigOverride = (base, config, selected = {}) => {
-  const persistedConfig = structuredClone(config);
-  for (const block of Object.values(persistedConfig.exchanges || { coinbase: persistedConfig })) {
-    // Saved configs can contain either flat exchange funds or nested pairs.
-    delete block?.regime?.[LEGACY_CELESTIAL_FLAG];
-    for (const fund of Object.values(block?.pairs || {})) {
-      delete fund?.regime?.[LEGACY_CELESTIAL_FLAG];
-    }
-  }
-  const override = computeDiff(base, persistedConfig, selected);
-  const sections = getReplacedGlobalSections(selected);
-  if (sections.length) {
-    override[REPLACED_GLOBAL_SECTIONS] = sections;
-    for (const key of sections) {
-      if (Object.hasOwn(config.global ?? {}, key)) {
-        override.global ??= {};
-        override.global[key] = config.global[key];
-      }
-    }
-  }
-  return override;
 };
 
 /** Global-only sections stay out of fund configs, which API routes can return verbatim. */
@@ -380,21 +304,12 @@ const normalizeExchangeBlock = (exchangeBlock) => {
     return { pairs: {} };
   }
   if (exchangeBlock.pairs && typeof exchangeBlock.pairs === 'object') {
-    // Already in nested form — return a copy that also clones each pair block
-    // (the comment used to say "shallow copy" but returned the LIVE cached
-    // object). loadRawConfig returns the shared _configCache, and callers mutate
-    // the normalized result before saveConfig: updateFundConfig replaces
-    // pairs[pair] (a one-level pairs clone would suffice) but updateRegimeConfig
-    // does `normalized.pairs[pair].regime = merged` IN PLACE — so the inner pair
-    // objects must be cloned too, or a saveConfig throw leaves the cache showing
-    // the new value while disk doesn't (#113 / review).
-    // Tombstoned pairs are filtered out here (the single read chokepoint) but
-    // the `deletedPairs` marker list rides along in the spread, so writers that
-    // save the normalized block back keep the deletion (#441).
-    const deleted = new Set(getDeletedPairs(exchangeBlock));
+    // Already in nested form. Clone each pair block too: loadRawConfig
+    // returns the shared cache, and updateRegimeConfig assigns
+    // `normalized.pairs[pair].regime` in place, so a saveConfig throw must not
+    // leave the cache showing a value disk doesn't have (#113).
     const pairsCopy = {};
     for (const [p, block] of Object.entries(exchangeBlock.pairs)) {
-      if (deleted.has(p)) continue;
       pairsCopy[p] = (block && typeof block === 'object') ? { ...block } : block;
     }
     return { ...exchangeBlock, pairs: pairsCopy };
@@ -410,12 +325,7 @@ const normalizeExchangeBlock = (exchangeBlock) => {
       fundBlock[key] = value;
     }
   }
-  return {
-    ...exchangeLevel,
-    pairs: getDeletedPairs(exchangeBlock).includes(productId)
-      ? {}
-      : { [productId]: fundBlock },
-  };
+  return { ...exchangeLevel, pairs: { [productId]: fundBlock } };
 };
 
 module.exports = {
@@ -424,19 +334,16 @@ module.exports = {
   REGIME_DEFAULTS,
   GLOBAL_DEFAULTS,
   EXCHANGE_LEVEL_KEYS,
-  DELETED_PAIRS_KEY,
+  CONFIG_FORMAT_KEY,
+  CONFIG_FORMAT_VERSION,
   PAIR_RE,
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
   GLOBAL_PORTABLE_SECTION_KEYS,
-  REPLACED_GLOBAL_SECTIONS,
-  getReplacedGlobalSections,
-  mergeConfig,
-  computeConfigOverride,
+  materializeLegacyConfig,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   omitExcludedGlobals,
   deepMerge,
-  computeDiff,
   isMultiExchangeConfig,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
@@ -445,8 +352,6 @@ module.exports = {
   getBaseCurrency,
   getQuoteCurrency,
   productIdMatchesPair,
-  getDeletedPairs,
-  clearDeletedPair,
   maskSecret,
   isMaskedSecret,
   MERGE_PROXIMITY_BOUNDS,

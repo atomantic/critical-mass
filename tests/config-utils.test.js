@@ -679,31 +679,32 @@ describe('loadConfig', () => {
 });
 
 // ============================================================================
-// saveConfig (diff-based persistence)
+// saveConfig (complete-config persistence, #2534)
 // ============================================================================
+
+const STORED = { configFormat: 2 };
 
 describe('saveConfig', () => {
   afterEach(() => mock.restoreAll());
 
-  it('persists only the diff from base config', (t) => {
-    const baseConfig = {
+  it('persists the complete configuration, which later base edits never reach', (t) => {
+    const base = {
       exchanges: { coinbase: { enabled: false, productId: 'BTC-USDC' } },
       global: { schedulerInterval: 30000 },
     };
-    const mocks = setupPublishedConfig(t, { base: baseConfig });
+    const mocks = setupPublishedConfig(t, { base });
 
     const fullConfig = {
       exchanges: { coinbase: { enabled: true, productId: 'BTC-USDC' } },
       global: { schedulerInterval: 30000 },
     };
     saveConfig(fullConfig);
+    assert.deepStrictEqual(mocks.user(), { ...STORED, ...fullConfig });
 
-    const written = mocks.user();
-    // Only the changed field should be in the diff
-    assert.equal(written.exchanges.coinbase.enabled, true);
-    // Unchanged fields should NOT be in the diff
-    assert.equal(written.exchanges?.coinbase?.productId, undefined);
-    assert.equal(written.global, undefined);
+    base.exchanges.coinbase.productId = 'ETH-USDC';
+    base.global.schedulerInterval = 1;
+    mocks.restart();
+    assert.deepStrictEqual(loadConfig(), fullConfig);
   });
 
   it('drops the retired celestial setting on the next save in flat and nested configs', () => {
@@ -717,7 +718,7 @@ describe('saveConfig', () => {
     assert.equal(getRegimeConfig('gemini', 'BTCUSD').celestialEnabled, undefined);
     saveConfig(loadConfig());
 
-    assert.deepEqual(mocks.written(), { exchanges: {
+    assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
       coinbase: { productId: 'BTC-USDC', regime: { maxCelestialBodies: 6 } },
       gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { maxCelestialBodies: 8 } } } },
     } });
@@ -727,47 +728,35 @@ describe('saveConfig', () => {
     // A non-default seeded mode catches replacement with the 0600 fallback.
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } }, user: { global: { schedulerInterval: 2 } }, mode: 0o640 });
     saveConfig({ global: { schedulerInterval: 3 } });
-    assert.deepStrictEqual(mocks.user(), { global: { schedulerInterval: 3 } });
+    assert.deepStrictEqual(mocks.user(), { ...STORED, global: { schedulerInterval: 3 } });
     assert.equal(mocks.mode(), 0o640, 'published file must preserve the existing 0640 mode');
   });
 
   it('uses a restrictive 0600 mode for a brand-new config file', (t) => {
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } } });
     saveConfig({ global: { schedulerInterval: 3 } });
-    assert.deepStrictEqual(mocks.user(), { global: { schedulerInterval: 3 } });
+    assert.deepStrictEqual(mocks.user(), { ...STORED, global: { schedulerInterval: 3 } });
     assert.equal(mocks.mode(), 0o600, 'new published config must be 0600 (may hold secrets)');
   });
 
-  it('retains explicit pins when a later base matches them and settings are saved again', (t) => {
-    const base = { regime: { maxDrawdownPercent: 50 }, dryRun: true };
-    const files = setupPublishedConfig(t, { base, user: { regime: { maxDrawdownPercent: 50 } } });
-    saveConfig({ ...base, dryRun: false });
-    assert.deepEqual(files.user(), { regime: { maxDrawdownPercent: 50 }, dryRun: false });
-    saveConfig({ ...base, dryRun: true });
-    assert.deepEqual(files.user(), { regime: { maxDrawdownPercent: 50 }, dryRun: true });
+  it('upgrades a legacy override on its first settings write without changing the configuration', (t) => {
+    const base = { exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC', enabled: false } } } } };
+    const mocks = setupPublishedConfig(t, { base, user: { global: { schedulerInterval: 5000 } } });
+    const before = loadConfig();
+    configUtils.mutateConfig(() => {});
+    assert.deepStrictEqual(mocks.user(), { ...STORED, ...before });
   });
 
-  it('writes empty object when config matches base exactly', (t) => {
-    const baseConfig = {
-      exchanges: { coinbase: { enabled: false } },
-    };
-    const mocks = setupPublishedConfig(t, { base: baseConfig });
-    saveConfig({ exchanges: { coinbase: { enabled: false } } });
-    assert.deepStrictEqual(mocks.user(), {});
-  });
-
-  // Issue #416: loadRawConfig() guards a corrupt base-config parse (#185),
-  // but saveConfig() re-reads and re-parses the base file itself and did not
-  // — a transiently unreadable/corrupt base config would throw a raw
-  // SyntaxError out of saveConfig instead of a clear, attributable error.
-  it('surfaces a clear error instead of a raw SyntaxError when the base config is corrupt', () => {
+  // Issue #416: a transiently unreadable/corrupt seed must surface a clear,
+  // attributable error from a write rather than a raw SyntaxError.
+  it('surfaces a clear error instead of a raw SyntaxError when the seed config is corrupt', () => {
     setupFsMocks({ base: { exchanges: {} }, user: null });
     mock.method(fs, 'readFileSync', (filePath) => {
       if (filePath === BASE_CONFIG_FILE) return '{"token":"SECRET820","bad":SECRET820}';
       throw new Error(`ENOENT: no such file: ${filePath}`);
     });
     assert.throws(
-      () => saveConfig({ exchanges: { coinbase: { enabled: true } } }),
+      () => configUtils.mutateConfig(() => {}),
       (err) => err instanceof Error && !(err instanceof SyntaxError) && /base config/i.test(err.message)
         && err.code === 'ERR_INVALID_JSON' && !err.stack.includes('SECRET820') && !err.cause,
     );
@@ -1754,18 +1743,12 @@ describe('deep merge behavior (via loadRawConfig)', () => {
 });
 
 // ============================================================================
-// Fund deletion tombstones (issue #441)
-//
-// saveConfig persists only computeDiff(base, merged), and computeDiff walks
-// Object.keys(modified) — so a pair deleted outright from the merged tree is
-// absent from the diff rather than recorded as deleted, and the next
-// deepMerge(base, diff) restored it from the base config.json. Funds defined
-// in the base layer therefore "deleted" successfully and then resurrected.
-// These tests pin the tombstone contract end to end.
+// Fund deletion (#441). data/config.json is the complete configuration
+// (#2534), so a deleted fund is simply absent from it — including one that
+// was defined in the seed config.
 // ============================================================================
 
-// Both funds live in the BASE layer — the case that used to resurrect.
-const TOMBSTONE_BASE = {
+const TWO_FUND_SEED = {
   exchanges: {
     coinbase: {
       pairs: {
@@ -1776,37 +1759,26 @@ const TOMBSTONE_BASE = {
   },
 };
 
-describe('fund deletion tombstones', () => {
+describe('fund deletion', () => {
   afterEach(() => mock.restoreAll());
 
-  it('keeps a base-config fund deleted across a fresh load', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+  it('keeps a seeded fund deleted across a fresh load and stores no tombstone', (t) => {
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
 
     configUtils.removeFund('coinbase', 'ETH-USDC');
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);
 
     mocks.restart();
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC'],
-      'deleted base-config fund must not resurrect on the next load');
+      'deleted seed fund must not resurrect on the next load');
     assert.deepStrictEqual(configUtils.getConfiguredFunds(), [{ exchange: 'coinbase', pair: 'BTC-USDC' }]);
+    assert.deepStrictEqual(mocks.user(), { ...STORED, exchanges: { coinbase: { pairs: {
+      'BTC-USDC': TWO_FUND_SEED.exchanges.coinbase.pairs['BTC-USDC'],
+    } } } });
   });
 
-  it('persists the tombstone as a plain array the raw loader reads without throwing', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
-    configUtils.removeFund('coinbase', 'ETH-USDC');
-
-    assert.deepStrictEqual(mocks.user().exchanges.coinbase.deletedPairs, ['ETH-USDC']);
-
-    // deepMerge replaces arrays wholesale, so the marker survives the merge and
-    // the base definition is still present-but-suppressed (not rewritten).
-    mocks.restart();
-    const raw = configUtils.loadRawConfig();
-    assert.deepStrictEqual(raw.exchanges.coinbase.deletedPairs, ['ETH-USDC']);
-    assert.ok(raw.exchanges.coinbase.pairs['ETH-USDC'], 'base definition stays inert, not mutated');
-  });
-
-  it('never surfaces a tombstoned pair as the default pair', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+  it('never surfaces a deleted pair as the default pair', (t) => {
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     assert.equal(configUtils.getDefaultPair('coinbase'), 'BTC-USDC');
 
     configUtils.removeFund('coinbase', 'BTC-USDC');
@@ -1815,60 +1787,34 @@ describe('fund deletion tombstones', () => {
   });
 
   it('does not let an unrelated fund save resurrect a deleted fund', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     configUtils.removeFund('coinbase', 'ETH-USDC');
 
     configUtils.updateExchangeConfig('coinbase', { dryRun: true });
 
     mocks.restart();
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);
-    assert.deepStrictEqual(mocks.user().exchanges.coinbase.deletedPairs, ['ETH-USDC']);
   });
 
-  it('clears the tombstone when the pair is re-added', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+  it('re-adds a deleted pair through either fund writer', (t) => {
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     configUtils.removeFund('coinbase', 'ETH-USDC');
     mocks.restart();
-
     configUtils.addFund('coinbase', 'ETH-USDC', { productId: 'ETH-USDC' });
-    assert.deepStrictEqual(mocks.user().exchanges.coinbase.deletedPairs, [],
-      'stale marker must not suppress a legitimate re-add');
-
     mocks.restart();
     assert.ok(configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'));
     assert.equal(configUtils.getFundConfig('coinbase', 'ETH-USDC').productId, 'ETH-USDC');
-  });
 
-  it('leaves configs without tombstones byte-identical (no deletedPairs noise)', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
-    configUtils.updateFundConfig('coinbase', 'BTC-USDC', { dryRun: true });
-    assert.ok(!JSON.stringify(mocks.user()).includes('deletedPairs'),
-      'ordinary saves must not introduce a tombstone key');
-  });
-
-  // Issue #689: updateRegimeConfig used to re-implement the write topology
-  // independently of updateFundConfig and never called clearDeletedPair, so
-  // a regime update on a tombstoned pair wrote into pairs[pair].regime while
-  // normalizeExchangeBlock kept hiding that pair on every read. Both writers
-  // now share mutateFundBlock, so they must agree here.
-  it('clears the tombstone when updateRegimeConfig targets a deleted pair (matches updateFundConfig)', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    // Issue #689: updateRegimeConfig shares updateFundConfig's write topology.
     configUtils.removeFund('coinbase', 'ETH-USDC');
-    mocks.restart();
-    assert.ok(!configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'));
-
     configUtils.updateRegimeConfig('coinbase', 'ETH-USDC', { kFactor: 2 });
-    assert.deepStrictEqual(mocks.user().exchanges.coinbase.deletedPairs, [],
-      'a regime update on a re-added pair must clear the tombstone, same as updateFundConfig');
-
     mocks.restart();
-    assert.ok(configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'),
-      'the pair must be visible again after the tombstone is cleared');
+    assert.ok(configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'));
     assert.equal(configUtils.getRegimeConfig('coinbase', 'ETH-USDC').kFactor, 2);
   });
 
   it('rejects blank product IDs without writing or changing the stored fund', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     const before = JSON.stringify(mocks.user());
     for (const productId of ['', '   ']) {
       assert.throws(
@@ -1881,7 +1827,7 @@ describe('fund deletion tombstones', () => {
   });
 
   it('refuses to change an existing fund\'s traded asset (#685 defence in depth)', (t) => {
-    const mocks = setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     const before = JSON.stringify(mocks.user());
     assert.throws(
       () => configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'ETH-USDC' }),
@@ -1891,41 +1837,25 @@ describe('fund deletion tombstones', () => {
     // A quote-only change on the same asset is still allowed.
     configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'BTC-USD' });
   });
-
-  it('suppresses a tombstoned pair in a legacy flat exchange block', () => {
-    const flat = { productId: 'BTC-USDC', enabled: true, deletedPairs: ['BTC-USDC'] };
-    assert.deepStrictEqual(configUtils.normalizeExchangeBlock(flat).pairs, {});
-
-    const live = { productId: 'BTC-USDC', enabled: true, deletedPairs: ['ETH-USDC'] };
-    assert.deepStrictEqual(Object.keys(configUtils.normalizeExchangeBlock(live).pairs), ['BTC-USDC']);
-  });
-
-  it('tolerates a malformed deletedPairs value without hiding funds', () => {
-    for (const bad of ['BTC-USDC', 42, { 'BTC-USDC': true }, null]) {
-      const block = { deletedPairs: bad, pairs: { 'BTC-USDC': { productId: 'BTC-USDC' } } };
-      assert.deepStrictEqual(Object.keys(configUtils.normalizeExchangeBlock(block).pairs), ['BTC-USDC'],
-        `deletedPairs=${JSON.stringify(bad)} must be ignored, not treated as a tombstone`);
-    }
-  });
 });
 
 describe('requireFundPair', () => {
   afterEach(() => mock.restoreAll());
 
   it('returns an explicit pair as-is', (t) => {
-    setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    setupPublishedConfig(t, { base: TWO_FUND_SEED });
     assert.equal(configUtils.requireFundPair('coinbase', 'ETH-USDC'), 'ETH-USDC');
   });
 
   it('falls back to the exchange default pair when omitted', (t) => {
-    setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    setupPublishedConfig(t, { base: TWO_FUND_SEED });
     for (const empty of [undefined, null, '']) {
       assert.equal(configUtils.requireFundPair('coinbase', empty), 'BTC-USDC');
     }
   });
 
   it('throws (no "default" placeholder) when there is no pair and no default fund', (t) => {
-    setupPublishedConfig(t, { base: TOMBSTONE_BASE });
+    setupPublishedConfig(t, { base: TWO_FUND_SEED });
     assert.throws(() => configUtils.requireFundPair('nonexistent-exchange'),
       /No configured fund pair for nonexistent-exchange/);
   });
