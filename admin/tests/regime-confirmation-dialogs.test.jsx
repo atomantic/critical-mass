@@ -157,3 +157,10 @@ it('shows recovery guidance and hides reconciliation for unreadable files and in
   expect(screen.queryByRole('button', { name: /Adopt|Discard/ })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('TP editor shows a failure as an inline alert inside the dialog', () => {
+  const { rerender } = render(<TpEditDialog tp={tpState('pct')} setTp={() => {}} busy={false} onSubmit={() => {}} />)
+  expect(screen.queryByRole('alert')).toBeNull()
+  rerender(<TpEditDialog tp={tpState('pct')} setTp={() => {}} busy={false} error="Exchange rejected TP" onSubmit={() => {}} />)
+  expect(within(screen.getByRole('dialog', { name: 'Set TP Target' })).getByRole('alert').textContent).toBe('Exchange rejected TP')
+})

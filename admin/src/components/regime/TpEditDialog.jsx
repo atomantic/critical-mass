@@ -9,7 +9,7 @@ import { formatUsd } from '../../utils/format.mjs'
 // (null while closed); `setTp` is its setter, so the dialog needs no per-field
 // callbacks. The initial-focus marker is used when the dialog opens. React's
 // autoFocus handles inputs mounted by a mode switch while it is open.
-export default function TpEditDialog({ tp, setTp, busy, onSubmit, priceDecimals = 2 }) {
+export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, priceDecimals = 2 }) {
   if (!tp) return null
   const close = () => setTp(null)
   return (
@@ -106,6 +106,7 @@ export default function TpEditDialog({ tp, setTp, busy, onSubmit, priceDecimals 
           )}
         </div>
       )}
+      {error && <p role="alert" className="mt-3 text-red-300 text-sm">{error}</p>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel"
           onClick={close}

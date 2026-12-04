@@ -13,6 +13,7 @@ const { createExchangeRequester, readRetryDelay, createNetworkError, describeTra
 const { finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+const { createIncrementsCache } = require('../increments-cache');
 const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation');
 
 /**
@@ -159,6 +160,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
 
   // Start with base adapter
   const adapter = createBaseAdapter('coinbase');
+  const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'coinbase' });
 
   // Shared keys-file loader. Only ever reads `resolvedKeysPath` — no legacy
@@ -339,6 +341,23 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   };
 
   /**
+   * Static instrument increments for order rounding, cached per product with
+   * in-flight deduplication. Never reads the live price, so order placement
+   * does not depend on the price being fresh.
+   * @param {string} productId - Product ID
+   * @returns {Promise<Readonly<Omit<ProductDetails, 'price'>>>}
+   */
+  adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
+    const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`);
+    return {
+      baseIncrement: data.base_increment,
+      quoteIncrement: data.quote_increment,
+      baseMinSize: data.base_min_size,
+      quoteMinSize: data.quote_min_size,
+    };
+  });
+
+  /**
    * Get product details including base/quote increments
    * @param {string} productId - Product ID
    * @returns {Promise<ProductDetails>} Product details
@@ -397,8 +416,8 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     const clientOrderId = options.clientOrderId || crypto.randomUUID();
     const postOnly = options.postOnly !== false; // Default to true
 
-    // Get product details for proper rounding
-    const product = await adapter.getProductDetails(productId);
+    // Static increments for proper rounding (cached; no live price needed)
+    const product = await adapter.getProductIncrements(productId);
 
     const { size, price: limitPrice, roundedAmount, roundedPrice, rejected } = prepareLimitOrder(product, baseAmount, price);
     if (rejected) {
@@ -676,7 +695,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @param {import('../../types').ReconciliationScanOptions} [options]
    * @returns {Promise<import('../../types').ReconciliationFill[]>}
    */
-  adapter.getReconciliationFills = async (productId, startTimestampMs, { signal } = {}) => {
+  adapter.getReconciliationFills = async (productId, startTimestampMs, { signal, maxPages = RECONCILIATION_MAX_PAGES } = {}) => {
     const normalizedProductId = productId || 'BTC-USDC';
     const startISO = new Date(startTimestampMs).toISOString();
     const basePath = `/api/v3/brokerage/orders/historical/fills?product_id=${encodeURIComponent(normalizedProductId)}&start_sequence_timestamp=${encodeURIComponent(startISO)}&limit=500`;
@@ -685,7 +704,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       return makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull);
     }, {
       itemsKey: 'fills',
-      maxPages: RECONCILIATION_MAX_PAGES,
+      maxPages,
       // Keep the fills received on this API quirk. Should the paginator
       // report it as 'incomplete' directly once callers no longer rely on the stop?
       onMissingCursor: 'stop',
@@ -759,7 +778,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   adapter.placeStopLimitSell = async (productId, baseAmount, stopPrice, limitPrice) => {
     const clientOrderId = crypto.randomUUID();
 
-    const product = await adapter.getProductDetails(productId);
+    const product = await adapter.getProductIncrements(productId);
 
     const { size, price, roundedAmount, roundedPrice: roundedLimitPrice, rejected } =
       prepareLimitOrder(product, baseAmount, limitPrice);
@@ -801,7 +820,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   adapter.placeMarketSell = async (productId, baseAmount) => {
     const clientOrderId = crypto.randomUUID();
 
-    const product = await adapter.getProductDetails(productId);
+    const product = await adapter.getProductIncrements(productId);
     const { roundedAmount, size, rejected } = prepareOrderSize(product, baseAmount);
     if (rejected) {
       return {
@@ -831,4 +850,5 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
 
 module.exports = {
   createCoinbaseAdapter,
+  RECONCILIATION_MAX_PAGES,
 };

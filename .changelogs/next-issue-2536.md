@@ -1,0 +1,1 @@
+- Faster test suites and `npm run check` now runs its gates in parallel; the scorecard no longer rescans its full outcome ring on every outcome.

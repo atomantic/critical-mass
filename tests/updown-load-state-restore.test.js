@@ -47,7 +47,8 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     assert.equal(service.getStatus().position.entryPrice, 200)
   })
 
-  it('restores and clears the flush override on the scorecard sampler as well as the live engine', async () => {
+  it('restores and clears the flush override, and the scorecard journals the live result', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 0, 1) })
     let state = { flushSetup: { armed: true } }
     const flushStates = []
     let sample
@@ -63,24 +64,34 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
           setStabilityState() {},
           getStabilityState: () => ({}),
           setFlushSetupState: (next) => { flushStates[i] = next },
+          setIndicatorWeights() {},
           computeSignals: () => ({ type: 'BUY', source: flushStates[i].armed ? 'flush-setup' : 'composite',
-            score: 30, trendGate: { open: false } }),
+            score: 30, trendGate: { open: false }, timestamp: Date.now() }),
         }
       },
       createScorecard: () => ({
         start: (next) => { sample = next },
         stop() {},
         getMetrics: () => ({}),
+        recordPrediction() {},
+        recordPerpFill() {},
       }),
     })
+    const cycle = () => {
+      service.handlePriceTick(100, Date.now(), 'coinbase')
+      t.mock.timers.tick(5_000)
+    }
     try {
       await service.start()
-      assert.deepEqual(flushStates, [state.flushSetup, state.flushSetup])
+      assert.deepEqual(flushStates, [state.flushSetup], 'one engine serves the live cycle and the scorecard')
+      assert.equal(sample(), null, 'nothing to journal before the first live cycle')
+      cycle()
       assert.equal(scorecardDirection(sample()), 'up')
       service.stop()
       state = {}
       await service.start()
-      assert.deepEqual(flushStates, [{}, {}])
+      assert.deepEqual(flushStates, [{}])
+      cycle()
       assert.equal(scorecardDirection(sample()), 'neutral')
     } finally {
       service.stop()

@@ -16,6 +16,7 @@ const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-va
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+const { createIncrementsCache } = require('../increments-cache');
 
 const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
 
@@ -125,6 +126,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
 
   // Start with base adapter
   const adapter = createBaseAdapter('gemini');
+  const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'gemini' });
 
   // Serializes all private REST calls to ~5 req/s (issue #193).
@@ -299,26 +301,37 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   };
 
   /**
-   * Get product details
+   * Static instrument increments for order rounding, cached per product with
+   * in-flight deduplication. Never reads the live ticker, so a failing public
+   * ticker cannot block limit placement.
    * @param {string} productId - Product ID
-   * @returns {Promise<ProductDetails>} Product details
+   * @returns {Promise<Readonly<Pick<ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}
    */
-  adapter.getProductDetails = async (productId) => {
-    const symbol = toGeminiSymbol(productId);
-    const details = await makePublicRequest(`/v1/symbols/details/${symbol}`);
-    // Limit placements only need the increments; a ticker without a usable
-    // price must not block them, so it is reported as null here and rejected
-    // by the one caller that prices off it (placeMarketBuy).
-    const price = await adapter.getCurrentPrice(productId).catch((err) => {
-      if (err?.code === 'PRICE_UNAVAILABLE') return null;
-      throw err;
-    });
-
+  adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
+    const details = await makePublicRequest(`/v1/symbols/details/${toGeminiSymbol(productId)}`);
     return {
       baseIncrement: details.tick_size?.toString() || '0.00000001',
       quoteIncrement: details.quote_increment?.toString() || '0.01',
       baseMinSize: details.min_order_size?.toString() || '0.00001',
-      quoteMinSize: (parseFloat(details.min_order_size || 0.00001) * price).toString(),
+    };
+  });
+
+  /**
+   * Get product details: cached increments plus the live price.
+   * A ticker without a usable price is reported as price:null; only the
+   * market-buy path (which needs a price) refuses on it.
+   * @param {string} productId - Product ID
+   * @returns {Promise<ProductDetails>} Product details
+   */
+  adapter.getProductDetails = async (productId) => {
+    const increments = await adapter.getProductIncrements(productId);
+    const price = await adapter.getCurrentPrice(productId).catch((err) => {
+      if (err?.code === 'PRICE_UNAVAILABLE') return null;
+      throw err;
+    });
+    return {
+      ...increments,
+      quoteMinSize: (parseFloat(increments.baseMinSize) * price).toString(),
       price,
     };
   };
@@ -410,8 +423,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
     const postOnly = options.postOnly !== false; // Default to true
 
-    // Get product details for proper rounding
-    const product = await adapter.getProductDetails(productId);
+    // Static increments for proper rounding (cached; no live price needed)
+    const product = await adapter.getProductIncrements(productId);
     const prepared = prepareLimitOrder(product, baseAmount, price);
     const { roundedAmount, roundedPrice } = prepared;
     if (prepared.rejected) {

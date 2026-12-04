@@ -434,6 +434,68 @@ describe('calculateApyMetrics', () => {
 // ============================================================================
 // initializeApyTracking
 // ============================================================================
+describe('calculateApyMetrics without a usable price', () => {
+  const openPosition = () => ({
+    ...basePositionState(),
+    engineStartTime: Date.now() - 3 * MS_PER_DAY,
+    realizedPnL: 50,
+    cyclesCompleted: 4,
+    celestialBodies: [{ assetQty: 0.001, costBasis: 100 }],
+    heldAssetCostBasis: 100,
+    totalCostBasis: 100,
+  });
+
+  it('does not report a -100% unrealized loss or APY when lastPrice is 0 with open bodies', () => {
+    const result = calculateApyMetrics(openPosition(), baseConfig(), { lastPrice: 0 });
+
+    assert.equal(result.priceAvailable, false);
+    assert.equal(result.unrealizedReturn, 0);
+    assert.equal(result.unrealizedReturnPercent, 0);
+    assert.equal(result.totalReturn, 50);
+    assert.equal(result.estimatedApy, 0);
+    assert.equal(result.estimatedAnnualReturn, 0);
+    assert.equal(result.dailyReturnPercent, 0);
+    assert.equal(result.projectionReady, false);
+  });
+
+  it('treats an omitted lastPrice the same as zero', () => {
+    const result = calculateApyMetrics(openPosition(), baseConfig(), {});
+
+    assert.equal(result.priceAvailable, false);
+    assert.equal(result.unrealizedReturn, 0);
+    assert.notEqual(result.estimatedApy, -100);
+  });
+
+  it('handles open reserves (realizedAssetPnL) without a price', () => {
+    const pos = { ...openPosition(), celestialBodies: [], heldAssetCostBasis: 0, totalCostBasis: 0, realizedAssetPnL: 0.002 };
+    const result = calculateApyMetrics(pos, baseConfig(), { lastPrice: undefined });
+
+    assert.equal(result.priceAvailable, false);
+    assert.equal(result.unrealizedReturn, 0);
+    assert.equal(result.assetValueUsd, 0);
+    assert.equal(result.projectionReady, false);
+  });
+
+  it('keeps the existing unrealized math and projections when lastPrice > 0', () => {
+    const result = calculateApyMetrics(openPosition(), baseConfig(), { lastPrice: 200000 });
+
+    // 0.001 BTC at 200000 = 200 market value, minus 100 cost basis.
+    assert.equal(result.priceAvailable, true);
+    assert.equal(result.unrealizedReturn, 100);
+    assert.equal(result.projectionReady, true);
+    assert.notEqual(result.estimatedApy, 0);
+  });
+
+  it('reports zero unrealized P&L when nothing is held and the price is 0', () => {
+    const pos = { ...basePositionState(), engineStartTime: Date.now() - 3 * MS_PER_DAY, realizedPnL: 25, cyclesCompleted: 1 };
+    const result = calculateApyMetrics(pos, baseConfig(), { lastPrice: 0 });
+
+    assert.equal(result.priceAvailable, false);
+    assert.equal(result.unrealizedReturn, 0);
+    assert.equal(result.totalReturn, 25);
+  });
+});
+
 describe('initializeApyTracking', () => {
 
   it('starts fresh tracking when no filled orders and no existing start time', () => {

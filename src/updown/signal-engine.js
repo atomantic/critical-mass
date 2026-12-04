@@ -910,9 +910,11 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
   let currentIndicatorWeights = { ...INDICATOR_WEIGHTS };
   let weightsKey = 0;
 
-  // Feature 6: Pivot points cache
+  // Feature 6: Pivot points cache, per candle source and daily candle. A source
+  // switch or restart replaces the daily history behind the same day timestamp.
   let cachedPivots = null;
   let lastPivotDayTs = 0;
+  let pivotSourceKey = '';
 
   let stabilityState = createStabilityState();
 
@@ -990,6 +992,11 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     compositeScore = applyMacroTrendDampener(compositeScore, trendFilter, weeklyTrend);
 
     // Feature 6: Pivot point dampening
+    if (sourceKey !== pivotSourceKey) {
+      pivotSourceKey = sourceKey;
+      cachedPivots = null;
+      lastPivotDayTs = 0;
+    }
     const pivotResult = applyDailyPivotDampener(compositeScore, daily.candles, candleAggregator, lastPivotDayTs, cachedPivots);
     compositeScore = pivotResult.compositeScore;
     const { pivotPoints } = pivotResult;

@@ -10,6 +10,7 @@ describe('indicators config', () => require('./cases/scorecard/indicators-config
 describe('journal health', () => require('./cases/scorecard/journal-health'));
 describe('recovery lag limit', () => require('./cases/scorecard/recovery-lag-limit'));
 describe('restart backfill', () => require('./cases/scorecard/restart-backfill'));
+describe('settlement order', () => require('./cases/scorecard/settlement-order'));
 describe('source stamp', () => require('./cases/scorecard/source-stamp'));
 describe('tally history', () => require('./cases/scorecard/tally-history'));
 describe('up only', () => require('./cases/scorecard/up-only'));

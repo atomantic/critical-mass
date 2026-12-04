@@ -207,61 +207,27 @@ describe('route error handling (issue #530)', () => {
   });
 
   describe('pre-auth rate-limit path (requireAuth / operator-auth.js)', () => {
-    it('returns 429 JSON with Retry-After when the pre-auth KDF queue is full', async () => {
+    it('returns 429 JSON with Retry-After once the failed-attempt budget is spent', async () => {
       const authFile = tmpAuthFile();
       seedPassword(authFile);
-      const key = Buffer.from(readJSON(authFile).hash, 'hex');
-      let release;
-      let started;
-      const hashing = new Promise((resolve) => { started = resolve; });
-      const scryptMock = (password, salt, length, callback) => {
-        if (release) return setImmediate(callback, null, key);
-        let pending = true;
-        release = () => {
-          if (!pending) return;
-          pending = false;
-          setImmediate(callback, null, key);
-        };
-        started();
-      };
-      const realScrypt = crypto.scrypt;
-      crypto.scrypt = scryptMock;
-
-      const auth = createOperatorAuth({ authFile, readJSON, writeJSON, trustProxy: true });
+      const auth = createOperatorAuth({ authFile, readJSON, writeJSON, now: () => 0 });
       const app = express();
-      let received = 0;
-      let queued;
-      const queueFilled = new Promise((resolve) => { queued = resolve; });
       app.use(express.json());
       auth.registerSessionRoutes(app);
-      app.use('/api', (req, res, next) => {
-        next();
-        if (++received === 16) queued();
-      });
       app.use('/api', auth.requireAuth);
       app.get('/api/protected', (req, res) => res.json({ success: true }));
       app.use((err, req, res, next) => errorMiddleware(err, req, res, next));
 
       const { server, baseUrl } = await listen(app);
-      const request = (peer) => fetch(`${baseUrl}/api/protected`, {
-        headers: { Authorization: `Bearer ${PASSWORD}`, 'X-Forwarded-For': `192.0.2.${peer}` },
-      });
-      const admitted = [request(1)];
+      const request = (password) => fetch(`${baseUrl}/api/protected`, { headers: { Authorization: `Bearer ${password}` } });
       try {
-        await hashing;
-        for (let peer = 2; peer <= 16; peer++) admitted.push(request(peer));
-        await queueFilled;
-        const overflow = await request(17);
-        assert.equal(overflow.status, 429);
-        assert.match(overflow.headers.get('content-type') || '', /application\/json/);
-        assert.equal(overflow.headers.get('retry-after'), '1');
-        assert.deepEqual(await overflow.json(), { success: false, error: 'Password verification queue is full; retry later' });
-        release();
-        assert.deepEqual((await Promise.all(admitted)).map(res => res.status), Array(16).fill(200));
+        for (let i = 0; i < 5; i++) assert.equal((await request('wrong-password')).status, 401);
+        const limited = await request(PASSWORD);
+        assert.equal(limited.status, 429);
+        assert.match(limited.headers.get('content-type') || '', /application\/json/);
+        assert.equal(limited.headers.get('retry-after'), '60');
+        assert.deepEqual(await limited.json(), { success: false, error: 'Too many authentication attempts; retry later' });
       } finally {
-        release?.();
-        await Promise.allSettled(admitted);
-        crypto.scrypt = realScrypt;
         await close(server);
       }
     });

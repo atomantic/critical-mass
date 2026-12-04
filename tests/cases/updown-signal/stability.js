@@ -7,7 +7,6 @@ const {
   stabilizeSignal,
   preventTickCreatedSignal,
   clampScoreToExistingType,
-  alignJournalType,
   MIN_ENTER_MS,
   MIN_EXIT_MS,
   EXIT_BUY_SCORE,
@@ -255,26 +254,6 @@ describe('clampScoreToExistingType', () => {
 
   it('does not cap a score that was already BUY', () => {
     assert.equal(clampScoreToExistingType('BUY', 16, 20, 1), 20);
-  });
-});
-
-describe('alignJournalType — scorecard must not print a BUY the banner never showed', () => {
-  it('overrides a sampler-confirmed BUY with live HOLD', () => {
-    const sampled = { type: 'BUY', score: 15.08 };
-    const out = alignJournalType(sampled, 'NEUTRAL');
-    assert.equal(out.type, 'NEUTRAL');
-    assert.equal(out.score, 15.08, 'score snapshot stays; only the published type is aligned');
-  });
-
-  it('keeps a live BUY so the journal scores the clip the operator saw', () => {
-    const sampled = { type: 'NEUTRAL', score: 14.2 };
-    assert.equal(alignJournalType(sampled, 'BUY').type, 'BUY');
-  });
-
-  it('leaves the sampler type alone before the live cycle has published', () => {
-    const sampled = { type: 'BUY', score: 18 };
-    assert.equal(alignJournalType(sampled, null).type, 'BUY');
-    assert.equal(alignJournalType(sampled, undefined).type, 'BUY');
   });
 });
 
