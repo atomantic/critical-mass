@@ -365,3 +365,74 @@ export function pairCycleFills(fills) {
   linkBuysToSells(buys, sells, redirects);
   return { buys, sells, ...priceSells(sells) };
 }
+
+/**
+ * The buy orders a sell displays as its cycle's buys: the ones cycle pairing
+ * linked to it, else (a body TP whose buys carry no usable link) every buy
+ * stamped with the same bodyId. One rule for the per-cycle buy counts.
+ * @param {CyclePairing} pairing
+ * @returns {Map<string, string[]>} sell orderId → buy pair keys
+ */
+export function displayBuyKeysBySell(pairing) {
+  /** @type {Map<string, string[]>} */
+  const buyKeysByBody = new Map();
+  for (const buy of pairing.buys.values()) {
+    if (!buy.bodyId) continue;
+    const keys = buyKeysByBody.get(buy.bodyId);
+    if (keys) keys.push(buy.key);
+    else buyKeysByBody.set(buy.bodyId, [buy.key]);
+  }
+  return new Map([...pairing.sells.values()].map(sell =>
+    [sell.orderId, sell.buyKeys.length ? sell.buyKeys : (buyKeysByBody.get(sell.bodyId) || [])]));
+}
+
+/**
+ * @typedef {Object} CycleSellTotals
+ * @property {string} cycleId
+ * @property {number} sells - paired sell orders closing this cycle
+ * @property {number} buys - buy orders displayed against those sells
+ * @property {number} size - Σ sold quantity
+ * @property {number} pnl - Σ sell.pnl, null skipped (unrounded)
+ * @property {number} holdbackAsset - Σ (holdback − reservesSold) (unrounded)
+ */
+
+/**
+ * Per-cycle totals of a pairing's sells: the one place a sell's price is
+ * attributed to a cycle, shared by the Filled Orders aggregates and the
+ * Recalculate planner so their rows agree with the grand total by
+ * construction. A sell order belongs to the cycle of its first fill in `rows`.
+ * Every priced sell lands in exactly one cycle, so Σ pnl and Σ holdbackAsset
+ * over the result equal pairing.realizedPnL and pairing.realizedAssetPnL.
+ * Pure: reads the pairing and rows, never mutates either.
+ * @param {CyclePairing} pairing - pairCycleFills(rows)
+ * @param {Iterable<any>} rows - the fill rows the pairing was built from, in pairing order
+ * @param {(row: any) => string} cycleOf - cycle id of a row
+ * @param {Iterable<PairedSell>} [sells] - sells in the order to accumulate (default: pairing order)
+ * @returns {Map<string, CycleSellTotals>}
+ */
+export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.sells.values()) {
+  /** @type {Map<string, any>} */
+  const firstRowBySell = new Map();
+  for (const row of rows) {
+    if (row.side !== 'sell') continue;
+    const key = sellPairKey(row);
+    if (!firstRowBySell.has(key)) firstRowBySell.set(key, row);
+  }
+  const buyKeys = displayBuyKeysBySell(pairing);
+  /** @type {Map<string, CycleSellTotals>} */
+  const totals = new Map();
+  for (const sell of sells) {
+    const cycleId = cycleOf(firstRowBySell.get(sell.orderId) || {});
+    let cycle = totals.get(cycleId);
+    if (!cycle) {
+      cycle = { cycleId, sells: 0, buys: 0, size: 0, pnl: 0, holdbackAsset: 0 };
+      totals.set(cycleId, cycle);
+    }
+    cycle.sells++;
+    cycle.buys += (buyKeys.get(sell.orderId) || []).length;
+    cycle.size += sell.size;
+    cycle.pnl += sell.pnl || 0;
+    cycle.holdbackAsset += sell.holdback - sell.reservesSold;
+  }
+  return totals;
+}

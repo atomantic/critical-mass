@@ -115,3 +115,29 @@ test('#2518: no-orderId sells stay distinct and untrackedSell folds per order', 
   assert.equal(sells.get('m1').untrackedSell, true);
   assert.equal(sells.get('m1').size, 3);
 });
+
+test('#2603: sumPairedSellsByCycle books each sell in its first fill\'s cycle and sums to the pairing totals', () => {
+  const { sumPairedSellsByCycle, displayBuyKeysBySell } = require(MODULE);
+  const rows = [
+    buy('b1', { cycleId: 'c1', sellOrderId: 's1', bodyId: 'body-a' }),
+    buy('b2', { cycleId: 'c1', sellOrderId: 's1', bodyId: 'body-a' }),
+    // Two partial rows of one order: the sell belongs to the cycle of the first.
+    sell('s1', { cycleId: 'c1', size: 1, bodyPnl: 7, bodyHoldbackAsset: 0.5, bodyId: 'body-a' }),
+    sell('s1', { cycleId: 'c2', size: 1, bodyPnl: 7, bodyHoldbackAsset: 0.5, bodyId: 'body-a' }),
+    buy('b3', { cycleId: 'c3', sellOrderId: 's3', bodyId: 'body-b' }),
+    sell('s3', { cycleId: 'c3', size: 0.5, bodyPnl: 4, bodyHoldbackAsset: 0.25, bodyReservesSoldAsset: 0.1, bodyId: 'body-b' }),
+    sell('foreign', { cycleId: 'c3', untrackedSell: true, bodyPnl: 99, bodyHoldbackAsset: 9 }),
+  ];
+  const pairing = pairCycleFills(rows);
+  const totals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId);
+
+  assert.deepStrictEqual([...totals.keys()].sort(), ['c1', 'c3']);
+  assert.deepStrictEqual(totals.get('c1'), { cycleId: 'c1', sells: 1, buys: 2, size: 2, pnl: 7, holdbackAsset: 0.5 });
+  assert.equal(totals.get('c3').sells, 2, 'the foreign sell is counted but priced at zero');
+  assert.equal(totals.get('c3').pnl, 4);
+  assert.ok(Math.abs(totals.get('c3').holdbackAsset - 0.15) < 1e-12);
+  const sum = key => [...totals.values()].reduce((acc, cycle) => acc + cycle[key], 0);
+  assert.equal(sum('pnl'), pairing.realizedPnL);
+  assert.ok(Math.abs(sum('holdbackAsset') - pairing.realizedAssetPnL) < 1e-12);
+  assert.deepStrictEqual(displayBuyKeysBySell(pairing).get('s1'), ['b1', 'b2']);
+});

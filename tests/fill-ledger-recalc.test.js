@@ -64,8 +64,10 @@ const fixture = () => [
 const BODY_A = { isBodyOwned: true, bodyId: 'body-a', bodyTier: 'small' };
 
 const EXPECTED_DETAILS = [
-  { cycleId: 'cycle-2', buys: 1, sells: 2, totalAssetBought: 0.002, assetSold: 0.002, holdbackAsset: 0, avgCost: 100050, sellPrice: 104900, pnl: 9.7 },
-  { cycleId: 'cycle-1', buys: 1, sells: 1, totalAssetBought: 0.001, assetSold: 0.001, holdbackAsset: 0, avgCost: 90100, sellPrice: 93900, pnl: 3.8 },
+  { cycleId: 'cycle-2', buys: 1, sells: 1, pnl: 9.7, holdbackAsset: 0 },
+  // The recovered round trip is unlinked until apply's legacy auto-link stamps
+  // its buy, so cycle pairing (and the header) price it as an unpaired sell.
+  { cycleId: 'cycle-1', buys: 0, sells: 1, pnl: 0, holdbackAsset: 0 },
 ];
 const EXPECTED_ID_MAP = { 'cycle-300-recovered-1': 'cycle-1', 'cycle-1': 'cycle-2', 'cycle-2': 'cycle-3' };
 
@@ -74,13 +76,25 @@ let ledgerSeq = 0;
  * @param {Array<Object>} fills - Rows written as the ledger file before load
  * @returns {any}
  */
-const loadLedger = (fills) => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  const { createFillLedger, getFillLedgerPath } = require('../src/fill-ledger');
+const loadLedger = (fills) => openLedger(seedLedgerFile(fills).exchange);
+
+/**
+ * @param {Array<Object>} fills
+ * @returns {{exchange: string, file: string}}
+ */
+const seedLedgerFile = (fills) => {
+  const { getFillLedgerPath } = require('../src/fill-ledger');
   const exchange = `recalc-${++ledgerSeq}`;
   const file = getFillLedgerPath(exchange, PAIR);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(fills));
+  return { exchange, file };
+};
+
+/** @param {string} exchange @returns {any} */
+const openLedger = (exchange) => {
+  delete require.cache[require.resolve('../src/fill-ledger')];
+  const { createFillLedger } = require('../src/fill-ledger');
   return createFillLedger(exchange, PAIR, PAIR, { quiet: true });
 };
 
@@ -92,8 +106,6 @@ describe('fill-ledger-recalc (issue #1335)', () => {
 
     assert.deepStrictEqual(result, {
       cyclesCompleted: 2,
-      realizedPnL: 13.5,
-      realizedAssetPnL: 0,
       cycleDetails: EXPECTED_DETAILS,
       orphansFixed: 6,
       orphansAttributed: 4,
@@ -202,4 +214,162 @@ describe('fill-ledger-recalc (issue #1335)', () => {
     assert.equal(ledger.getCurrentCycleStartedAt(), null);
     assert.deepStrictEqual(ledger.getCurrentCycleFills().map(f => f.tradeId), ['x3']);
   });
+
+  it('returns no realizedPnL/realizedAssetPnL from either recalculate result (#2603)', () => {
+    const preview = loadLedger(fixture()).previewRecalculateCycles({ activeCycleId: 'cycle-2', activeCycleStartedAt: 4900 });
+    const applied = loadLedger(fixture()).recalculateCycles();
+    const plan = planCycleRecalculation({ fills: fixture(), liveCycleId: 'cycle-2', liveCycleStartedAt: 4900 });
+    for (const result of [preview, applied, plan]) {
+      assert.equal('realizedPnL' in result, false);
+      assert.equal('realizedAssetPnL' in result, false);
+    }
+  });
 });
+
+// Issue #2603: the Completed Cycles rows are priced by cycle pairing, like the
+// header and Filled Orders, so body-owned cycles no longer read "0 buys, $0.00".
+describe('Recalculate Completed Cycles rows (issue #2603)', () => {
+  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+  const { registerEngineRecalculateHandler } = require('../src/engine-recalculate-handler');
+  const { fundKey, readBooleanFlag } = require('../src/shared-utils');
+
+  const body = (bodyId, extra = {}) => ({ isBodyOwned: true, bodyId, bodyTier: 'small', ...extra });
+  /**
+   * Two body cycles, one core cycle, and a live cycle whose body has already
+   * sold a little (an open cycle with its own realized pnl). Synthetic data.
+   * - cycle-1: body-a, two buys then one TP with a designed holdback.
+   * - cycle-2: body-b, one buy then one TP with a designed holdback.
+   * - cycle-3: core buy then its TP, unannotated, priced from linked cost.
+   * - cycle-4 (live): body-c sold 0.001 of 0.01 bought.
+   * @returns {Array<Object>}
+   */
+  const bodyFixture = () => [
+    fill('ba1', 'buy', 'o-ba1', 0.002, 100000, 1000, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
+    fill('ba2', 'buy', 'o-ba2', 0.002, 99000, 1100, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
+    fill('sa', 'sell', 'o-tp-a', 0.0035, 104000, 2000, 'cycle-1', body('body-a', { bodyPnl: 12.5, bodyHoldbackAsset: 0.0005 })),
+    fill('bb1', 'buy', 'o-bb1', 0.001, 98000, 3000, 'cycle-2', body('body-b', { sellOrderId: 'o-tp-b' })),
+    fill('sb', 'sell', 'o-tp-b', 0.0009, 103000, 4000, 'cycle-2', body('body-b', { bodyPnl: 6, bodyHoldbackAsset: 0.0001 })),
+    fill('c1', 'buy', 'o-c1', 0.002, 90000, 5000, 'cycle-3', { sellOrderId: 'o-tp-c' }),
+    fill('sc', 'sell', 'o-tp-c', 0.002, 95000, 6000, 'cycle-3'),
+    fill('bd1', 'buy', 'o-bd1', 0.005, 97000, 7000, 'cycle-4', body('body-c', { sellOrderId: 'o-tp-d' })),
+    fill('bd2', 'buy', 'o-bd2', 0.005, 96000, 7100, 'cycle-4', body('body-c')),
+    fill('sd', 'sell', 'o-tp-d', 0.001, 101000, 8000, 'cycle-4', body('body-c', { bodyPnl: 3, bodyHoldbackAsset: 0 })),
+  ];
+  const LIVE = { activeCycleId: 'cycle-4', activeCycleStartedAt: 6900 };
+
+  it('prices body-owned cycles from cycle pairing and ties every row to Filled Orders', () => {
+    const ledger = loadLedger(bodyFixture());
+    const preview = ledger.previewRecalculateCycles(LIVE);
+
+    assert.deepStrictEqual(preview.cycleDetails, [
+      { cycleId: 'cycle-1', buys: 2, sells: 1, pnl: 12.5, holdbackAsset: 0.0005 },
+      { cycleId: 'cycle-2', buys: 1, sells: 1, pnl: 6, holdbackAsset: 0.0001 },
+      { cycleId: 'cycle-3', buys: 1, sells: 1, pnl: 9.8, holdbackAsset: 0 },
+    ]);
+
+    // Each row equals the Filled Orders group for its cycle.
+    const groups = new Map(aggregateRegimeFills(ledger.getAllFills()).fillCycleGroups.map(g => [g.cycleId, g]));
+    for (const row of preview.cycleDetails) {
+      const group = groups.get(row.cycleId);
+      assert.ok(group, row.cycleId);
+      assert.equal(row.buys, group.buyCount);
+      assert.equal(row.sells, group.sellCount);
+      assert.ok(Math.abs(row.pnl - group.totalPnl) < 0.005, `${row.cycleId} pnl`);
+      assert.ok(Math.abs(row.holdbackAsset - group.totalHoldback) < 1e-8, `${row.cycleId} holdback`);
+    }
+  });
+
+  it('completed rows plus the open cycle sum to the header', () => {
+    const ledger = loadLedger(bodyFixture());
+    const preview = ledger.previewRecalculateCycles(LIVE);
+    const derived = ledger.getDerivedRealizedPnL();
+    const open = aggregateRegimeFills(ledger.getAllFills()).fillCycleGroups.find(g => g.cycleId === 'cycle-4');
+
+    assert.equal(preview.cycleDetails.some(d => d.cycleId === 'cycle-4'), false, 'the live cycle is not completed');
+    assert.equal(open.totalPnl, 3);
+    const rowsPnl = preview.cycleDetails.reduce((sum, d) => sum + d.pnl, 0) + open.totalPnl;
+    const rowsHoldback = preview.cycleDetails.reduce((sum, d) => sum + d.holdbackAsset, 0) + open.totalHoldback;
+    assert.ok(Math.abs(rowsPnl - derived.realizedPnL) < 0.005, `${rowsPnl} vs ${derived.realizedPnL}`);
+    assert.ok(Math.abs(rowsHoldback - derived.realizedAssetPnL) < 1e-8);
+  });
+
+  it('prices an untracked foreign sell as zero in its row, like the header', () => {
+    const fills = bodyFixture();
+    fills.find(f => f.tradeId === 'sb').untrackedSell = true;
+    const ledger = loadLedger(fills);
+    const row = ledger.previewRecalculateCycles(LIVE).cycleDetails.find(d => d.cycleId === 'cycle-2');
+    assert.deepStrictEqual(row, { cycleId: 'cycle-2', buys: 1, sells: 1, pnl: 0, holdbackAsset: 0 });
+    assert.equal(ledger.getDerivedRealizedPnL().realizedPnL, 12.5 + 9.8 + 3);
+  });
+
+  const createHandler = ({ ledgerFor, engines = new Map(), state }) => {
+    const calls = [];
+    const handlers = new Map();
+    registerEngineRecalculateHandler({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+      regimeEngines: engines,
+      resolvePair: (_exchange, pair) => pair,
+      fundKey,
+      readBooleanFlag,
+      loadFundRegimeState: () => state,
+      saveFundRegimeState: () => { calls.push('saveFundRegimeState'); },
+      invalidateStandaloneLedger: () => {},
+      getStandaloneLedger: ledgerFor,
+    });
+    return { call: handlers.get('regime:recalculate'), calls };
+  };
+  const newState = () => ({
+    position: { cyclesCompleted: 0, realizedPnL: 0, realizedAssetPnL: 0, cycleBuys: 0, ...LIVE, celestialState: { bodiesRealizedPnL: 0 } },
+    regime: { mode: 'HARVEST' },
+  });
+
+  it('a stopped preview shows the body rows and leaves saved state and ledger byte-identical', async () => {
+    const { exchange, file } = seedLedgerFile(bodyFixture());
+    const state = newState();
+    const stateBefore = JSON.stringify(state);
+    const fileBefore = fs.readFileSync(file);
+    const { call, calls } = createHandler({ ledgerFor: () => openLedger(exchange), state });
+
+    const result = await call({ apply: false }, 'coinbase', PAIR);
+
+    assert.equal(result.success, true);
+    assert.equal(result.applied, false);
+    assert.deepStrictEqual(result.cycleDetails.map(d => [d.cycleId, d.buys, d.pnl]), [
+      ['cycle-1', 2, 12.5], ['cycle-2', 1, 6], ['cycle-3', 1, 9.8],
+    ]);
+    assert.equal(result.changes.realizedPnL.after, 12.5 + 6 + 9.8 + 3);
+    assert.deepStrictEqual(calls, [], 'no state save');
+    assert.equal(JSON.stringify(state), stateBefore, 'saved state untouched');
+    assert.ok(fs.readFileSync(file).equals(fileBefore), 'ledger file byte-identical');
+  });
+
+  it('a running-engine preview leaves the ledger byte-identical and apply shows the same rows', async () => {
+    const { exchange, file } = seedLedgerFile(bodyFixture());
+    const ledger = openLedger(exchange);
+    const fileBefore = fs.readFileSync(file);
+    const memoryBefore = JSON.stringify(ledger.getAllFills());
+    const state = newState();
+    const engine = {
+      getStatus: () => ({ position: state.position }),
+      getFillLedger: () => ledger,
+      recalculateAndRefresh: () => { throw new Error('a preview must never apply'); },
+    };
+    const { call, calls } = createHandler({
+      ledgerFor: () => { throw new Error('a running engine owns its ledger'); },
+      engines: new Map([[fundKey('coinbase', PAIR), engine]]),
+      state,
+    });
+
+    const preview = await call({ apply: false }, 'coinbase', PAIR);
+
+    assert.deepStrictEqual(preview.cycleDetails.map(d => d.pnl), [12.5, 6, 9.8]);
+    assert.deepStrictEqual(calls, []);
+    assert.equal(JSON.stringify(ledger.getAllFills()), memoryBefore);
+    assert.ok(fs.readFileSync(file).equals(fileBefore), 'ledger file byte-identical');
+
+    // Apply on a stopped copy of the same ledger reports the very rows the preview showed.
+    const stopped = createHandler({ ledgerFor: () => openLedger(exchange), state: newState() });
+    const applied = await stopped.call({ apply: true }, 'coinbase', PAIR);
+    assert.deepStrictEqual(applied.cycleDetails, preview.cycleDetails);
+  });
+});
+

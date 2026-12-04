@@ -133,6 +133,20 @@ unknowable, so the position model (`totalAsset`/`totalCostBasis`,
 drift sweep surfaces it as `positionCoverage.ledger.untrackedSold` against the
 negative `unmodelled` gap it opens. Reconciling it is an operator action.
 
+### Per-cycle rows
+
+Every per-cycle number is the one pairing summed by cycle: a sell order belongs
+to the cycle of its first fill, and `sumPairedSellsByCycle`
+(`shared/cycle-pairing.mjs`) totals its pnl, holdback less reserves sold, and
+linked buy orders. Filled Orders (`aggregateRegimeFills`) and the Recalculate
+preview's Completed Cycles rows (`planCycleRecalculation`, over the planned
+cycle ids) both call it, so body-owned cycles price from their per-sell
+annotations like any other and a cycle's rows plus the live cycle's own sells
+equal `realizedPnL`. The planner keeps no P&L accumulator, and neither
+`recalculateCycles()` nor `previewRecalculateCycles()` returns one. The preview
+pairs the ledger before apply's legacy auto-link stamps core buys, like its
+header; a sell unlinked until then reads as unpaired in both.
+
 ## Subordinate display sources
 
 These exist for UI/audit purposes. They may briefly diverge from the

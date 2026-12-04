@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -78,37 +78,31 @@ export function aggregateRegimeFills(rows) {
   // The existing chart dates each aggregated sell at its first partial fill.
   const firstSellTime = sell => time(sellsByOrder.get(sell.orderId)?.[0] || {})
   const orderedSells = [...pairing.sells.values()].sort((a, b) => firstSellTime(a) - firstSellTime(b))
-  const buyKeysByBody = new Map()
-  for (const buy of pairing.buys.values()) {
-    if (!buy.bodyId) continue
-    if (!buyKeysByBody.has(buy.bodyId)) buyKeysByBody.set(buy.bodyId, [])
-    buyKeysByBody.get(buy.bodyId).push(buy.key)
+  const displayBuyKeys = displayBuyKeysBySell(pairing)
+  // Per-cycle pnl, holdback and counts come from the one shared attribution
+  // (the Recalculate preview rows read it too); this loop keeps only the
+  // chart points and the per-group time ranges.
+  const cycleTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'current', orderedSells)
+  const groupTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'unknown', orderedSells)
+  for (const [id, totals] of cycleTotals) {
+    const cycle = cycles.get(id)
+    if (!cycle) continue
+    cycle.sellCount = totals.sells
+    cycle.buyCount = totals.buys
+    cycle.totalPnl = totals.pnl
+    cycle.totalHoldback = totals.holdbackAsset
   }
   const fillCycleMap = new Map()
+  for (const [id, totals] of groupTotals) {
+    fillCycleMap.set(id, { cycleId: id, totalSize: totals.size, totalPnl: totals.pnl,
+      totalHoldback: totals.holdbackAsset, buyCount: totals.buys, sellCount: totals.sells, minTs: null, maxTs: null })
+  }
   let cumulative = 0
   const allPoints = []
   for (const sell of orderedSells) {
-    const displayBuyKeys = sell.buyKeys.length ? sell.buyKeys : (buyKeysByBody.get(sell.bodyId) || [])
-    const cycle = cycles.get(sellsByOrder.get(sell.orderId)?.[0]?.cycleId || 'current')
-    if (cycle) {
-      cycle.sellCount++
-      cycle.buyCount += displayBuyKeys.length
-      cycle.totalPnl += sell.pnl || 0
-      cycle.totalHoldback += sell.holdback - sell.reservesSold
-    }
-    const groupId = sellsByOrder.get(sell.orderId)?.[0]?.cycleId || 'unknown'
-    let group = fillCycleMap.get(groupId)
-    if (!group) {
-      group = { cycleId: groupId, totalSize: 0, totalPnl: 0, totalHoldback: 0,
-        buyCount: 0, sellCount: 0, minTs: null, maxTs: null }
-      fillCycleMap.set(groupId, group)
-    }
-    group.sellCount++
-    group.totalSize += sell.size
-    group.totalPnl += sell.pnl || 0
-    group.totalHoldback += sell.holdback - sell.reservesSold
-    group.buyCount += displayBuyKeys.length
-    for (const row of [...(sellsByOrder.get(sell.orderId) || []), ...displayBuyKeys.flatMap(key => buysByKey.get(key) || [])]) {
+    const buyKeys = displayBuyKeys.get(sell.orderId) || []
+    const group = fillCycleMap.get(sellsByOrder.get(sell.orderId)?.[0]?.cycleId || 'unknown')
+    for (const row of [...(sellsByOrder.get(sell.orderId) || []), ...buyKeys.flatMap(key => buysByKey.get(key) || [])]) {
       const ts = time(row)
       if (ts > 0) {
         group.minTs = group.minTs == null ? ts : Math.min(group.minTs, ts)
@@ -143,7 +137,7 @@ export function aggregateRegimeFills(rows) {
   }
   for (const sell of [...orderedSells].reverse()) {
     const sellRows = sellsByOrder.get(sell.orderId) || []
-    const linked = (sell.buyKeys.length ? sell.buyKeys : (buyKeysByBody.get(sell.bodyId) || []))
+    const linked = (displayBuyKeys.get(sell.orderId) || [])
       .flatMap(key => buysByKey.get(key) || [])
     if (detail.size + sellRows.length + linked.length > MAX_DETAIL_FILLS) {
       if (detail.size >= MAX_DETAIL_FILLS) break

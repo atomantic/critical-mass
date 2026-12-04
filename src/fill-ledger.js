@@ -1073,13 +1073,13 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * per-cycle detail and the orphan-fix count without risking the engine's
    * periodic save persisting a recalc the operator may cancel.
    *
-   * The P&L numbers (realizedPnL/realizedAssetPnL) intentionally come from the
-   * cycle-pair source of truth (getDerivedRealizedPnL) — recalculateCycles' own
-   * avgCost-prorated totals are diagnostic. Here we surface cycleDetails and
-   * the orphan-fix count so the UI can render them.
+   * The realized totals (realizedPnL/realizedAssetPnL) come from the cycle-pair
+   * source of truth (getDerivedRealizedPnL); neither recalculate result carries
+   * its own. cycleDetails rows are priced from the same cycle pairing, so they
+   * sum to those totals together with the live cycle's own sells.
    *
    * @param {{activeCycleId?: string|null, activeCycleStartedAt?: number|null, includeBodyOwnedBuys?: boolean}} [options]
-   * @returns {{cyclesCompleted: number, cycleDetails: Array, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, projectedCycleBuys: number|null, activeCycleId: string|null, idMap: Object<string, string>}}
+   * @returns {{cyclesCompleted: number, cycleDetails: Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, projectedCycleBuys: number|null, activeCycleId: string|null, idMap: Object<string, string>}}
    */
   const previewRecalculateCycles = ({ activeCycleId, activeCycleStartedAt, includeBodyOwnedBuys } = {}) => {
     const plan = typeof activeCycleId === 'string' && /^cycle-\d+$/.test(activeCycleId)
