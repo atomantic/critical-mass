@@ -1165,6 +1165,49 @@ describe('release review restore failure boundaries', () => {
     assert.equal(response.code, 503);
   });
 
+  it('scopes a retained fund journal for engine writes and startup recovery', (t) => {
+    const { JOURNAL_FILENAME, JOURNAL_VERSION, guardIncompleteRestore } = require('../src/restore-apply');
+    const { refuseDuringMaintenance } = require('../src/engine-maintenance');
+    const { DATA_DIR } = require('../src/paths');
+    const journalPath = path.join(DATA_DIR, JOURNAL_FILENAME);
+    const dest = 'gemini/ETH-USD/fill-ledger.json';
+    const journal = {
+      journalVersion: JOURNAL_VERSION, filename: 'snapshot/gemini/ETH-USD', status: 'applying',
+      originalsDir: '.restore-originals-test', stageDir: '.restore-temp-test',
+      entries: [{ dest, existed: false, operation: 'replace' }], createdDirs: [],
+    };
+    const live = path.join(DATA_DIR, dest);
+    fs.mkdirSync(path.dirname(live), { recursive: true });
+    fs.writeFileSync(live, '[]');
+    fs.writeFileSync(journalPath, JSON.stringify(journal));
+    t.after(() => fs.rmSync(journalPath, { force: true }));
+    const previousExchange = process.env.EXCHANGE_NAME;
+    t.after(() => {
+      if (previousExchange === undefined) delete process.env.EXCHANGE_NAME;
+      else process.env.EXCHANGE_NAME = previousExchange;
+    });
+    process.env.EXCHANGE_NAME = 'coinbase';
+    assert.equal(refuseDuringMaintenance('regime:start', 'coinbase'), null);
+    assert.equal(refuseDuringMaintenance('regime:start', 'gemini').code, 'restore-incomplete-recovery');
+    const startup = (exchange) => guardIncompleteRestore({ dataDir: DATA_DIR, exchange, processLabel: exchange, logger: silentLogger, exit: assert.fail });
+    assert.equal(startup('coinbase').blocked, false);
+    assert.equal(fs.existsSync(live), true, 'unaffected engine leaves foreign rollback for its owner');
+    process.env.EXCHANGE_NAME = 'gemini';
+    assert.equal(refuseDuringMaintenance('regime:start').code, 'restore-incomplete-recovery');
+    assert.equal(startup('gemini').recovered, true);
+    assert.equal(fs.existsSync(live), false, 'owner recovered its pending journal');
+    assert.equal(refuseDuringMaintenance('regime:start'), null);
+
+    process.env.EXCHANGE_NAME = 'coinbase';
+    for (const changes of [
+      { filename: 'backup.zip' }, { entries: [{ dest: 'config.json' }] }, { createdDirs: ['coinbase'] },
+      { originalsDir: 'coinbase' }, { journalVersion: -1 },
+    ]) {
+      fs.writeFileSync(journalPath, JSON.stringify({ ...journal, ...changes }));
+      assert.equal(refuseDuringMaintenance('regime:start').code, 'restore-incomplete-recovery');
+    }
+  });
+
   it('blocks engine mutations on a durable journal even after the window closes', () => {
     const { JOURNAL_FILENAME } = require('../src/restore-apply');
     const { setEngineMaintenance, refuseDuringMaintenance } = require('../src/engine-maintenance');

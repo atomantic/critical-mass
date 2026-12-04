@@ -19,11 +19,9 @@
  * blocks mutations until recovery, even after this window expires.
  */
 
-const fs = require('fs');
-const path = require('path');
 const { DATA_DIR } = require('./paths');
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
-const { JOURNAL_FILENAME } = require('./restore-apply');
+const { hasRestoreForExchange } = require('./restore-apply');
 
 const DEFAULT_MAINTENANCE_TTL_MS = 15 * 60_000;
 const MAX_MAINTENANCE_TTL_MS = 60 * 60_000;
@@ -109,9 +107,10 @@ const setEngineMaintenance = (payload = {}) => {
  * Decide whether a request may run right now.
  *
  * @param {string} channel - IPC request channel
+ * @param {string} [requestExchange] - Exchange addressed by this request
  * @returns {{success: false, code: string, statusCode: number, error: string, heldBy: string, expiresAt: number} | null} Refusal, or null to allow
  */
-const refuseDuringMaintenance = (channel) => {
+const refuseDuringMaintenance = (channel, requestExchange) => {
   if (restoreQuiescing && ![IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.REGIME_STOP_ALL].includes(channel)) {
     return { success: false, code: 'maintenance-in-progress', statusCode: 503, error: 'Engine restore writers are still quiescing', heldBy: 'restore writer drain', expiresAt: 0 };
   }
@@ -128,7 +127,10 @@ const refuseDuringMaintenance = (channel) => {
   if (MAINTENANCE_SAFE_CHANNELS.has(channel)) return null;
   // The in-memory window expires; an unfinished restore must not. Only startup
   // recovery may consume/remove this journal before trading mutations resume.
-  if (fs.existsSync(path.join(DATA_DIR, JOURNAL_FILENAME))) {
+  const engineExchange = process.env.EXCHANGE_NAME || 'coinbase';
+  // A request addressed outside this process cannot use its scope exemption.
+  const exchange = requestExchange && requestExchange !== engineExchange ? null : engineExchange;
+  if (hasRestoreForExchange(DATA_DIR, exchange)) {
     return {
       success: false,
       code: 'restore-incomplete-recovery',

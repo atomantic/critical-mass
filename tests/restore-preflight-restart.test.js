@@ -181,19 +181,24 @@ describe('restore pre-flight runs before any engine is touched', () => {
     assert.deepEqual(calls, []);
   });
 
-  it('proceeds to stop the engines once the pre-flight passes', async () => {
+  it('leaves all engines stopped after a successful full restore', async () => {
     const calls = [];
-    const { status } = await performRestore({
+    const { status, body } = await performRestore({
       filename: 'backup-x.zip',
-      exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['BTC-USDC'], calls) },
-      configuredExchanges: ['coinbase'],
+      exchangeIPCMap: {
+        coinbase: recordingIPC('coinbase', ['BTC-USDC'], calls),
+        gemini: recordingIPC('gemini', ['ETH-USD'], calls),
+      },
+      configuredExchanges: ['coinbase', 'gemini'],
       preflight: async () => ({ ok: true }),
       restore: () => ({ success: true, filesRestored: 1 }),
       logger: silentLogger,
     });
     assert.equal(status, 200);
-    assert.deepEqual(calls, ['engine:maintenance:true coinbase', 'regime:stop-all coinbase', 'engine:maintenance:false coinbase'],
-      'a successful restore leaves restarting to the operator');
+    assert.deepEqual(calls, ['engine:maintenance:true coinbase', 'engine:maintenance:true gemini',
+      'regime:stop-all coinbase', 'regime:stop-all gemini', 'engine:maintenance:false coinbase', 'engine:maintenance:false gemini']);
+    assert.equal(body.restartedEngines, undefined);
+    assert.equal(body.message, 'Restored 1 file. Stopped engines: coinbase BTC-USDC, gemini ETH-USD. Restart engines manually from dashboard.');
   });
 });
 
@@ -286,6 +291,81 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
     assert.equal(body.restartedEngines, undefined);
     assert.deepEqual(calls.filter((c) => c.startsWith('regime:start')), [], 'never trade on a mixed generation');
     assert.equal(maintenance.isMaintenanceActive(), true, 'the gateway gate stays held');
+  });
+});
+
+describe('restoring one fund', () => {
+  const restoredFund = { exchange: 'coinbase', pair: 'ETH-USDC' };
+
+  it('restores the selected fund, closes only its window and restarts its running siblings under the lock', async () => {
+    const { DATA_DIR } = require('../src/paths');
+    const registerSettingsRoutes = require('../src/routes/settings-routes');
+    const fundDir = path.join(DATA_DIR, 'coinbase', 'ETH-USDC');
+    fs.mkdirSync(fundDir, { recursive: true });
+    const config = { exchanges: {
+      coinbase: { pairs: { 'ETH-USDC': { enabled: true } } },
+      gemini: { pairs: { 'ETH-USD': { enabled: true } } },
+    } };
+    const baseConfigFile = path.join(DATA_DIR, 'config.json');
+    fs.writeFileSync(baseConfigFile, JSON.stringify(config));
+    const ledger = path.join(fundDir, 'fill-ledger.json');
+    fs.writeFileSync(ledger, JSON.stringify(ledgerOf('snapshot')));
+    const snapshot = createFundStateBackup({ paths: { dataDir: DATA_DIR, baseConfigFile } });
+    assert.equal(snapshot.success, true, snapshot.error);
+    fs.writeFileSync(ledger, JSON.stringify(ledgerOf('later')));
+
+    let route;
+    const calls = [];
+    const app = { get() {}, put() {}, delete() {}, post(pattern, handler) {
+      if (pattern === '/api/backups/fund-state/:snapshotId/:exchange/:pair/restore') route = handler;
+    } };
+    registerSettingsRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: recordingIPC('coinbase', ['ETH-USDC', 'BTC-USDC', 'SOL-USDC'], calls, { startResult(pair) {
+          assert.equal(maintenance.isMaintenanceActive(), true);
+          return pair === 'SOL-USDC' ? { success: false, error: 'start timed out' } : { success: true };
+        } }),
+        gemini: recordingIPC('gemini', ['ETH-USD'], calls),
+      },
+      createRecoveryPoint: async () => { calls.push('archive'); return { success: true, filename: 'undo.zip' }; },
+    });
+    const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await route({ params: { snapshotId: snapshot.snapshotId, ...restoredFund }, body: {} }, res);
+    assert.equal(res.code, 200, res.body.error);
+    assert.deepEqual(JSON.parse(fs.readFileSync(ledger, 'utf8')), ledgerOf('snapshot'));
+    assert.deepEqual(calls, ['engine:maintenance:true coinbase', 'regime:stop-all coinbase', 'archive',
+      'engine:maintenance:false coinbase', 'regime:start coinbase/BTC-USDC', 'regime:start coinbase/SOL-USDC']);
+    assert.deepEqual(res.body.restartedEngines, ['coinbase BTC-USDC']);
+    assert.deepEqual(res.body.restartFailed, [{ fund: 'coinbase SOL-USDC', error: 'start timed out' }]);
+    assert.match(res.body.message, /coinbase\/ETH-USDC remains stopped/);
+    assert.match(res.body.message, /coinbase SOL-USDC \(start timed out\)/);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+
+  it('restarts the target as well as its siblings after a refused apply', async () => {
+    const calls = [];
+    const { status, body } = await performRestore({
+      filename: 'snapshot/coinbase/ETH-USDC', restoredFund,
+      configuredExchanges: ['coinbase'],
+      exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC', 'BTC-USDC'], calls) },
+      restore: () => ({ success: false, error: 'apply refused', rolledBack: true }),
+      logger: silentLogger,
+    });
+    assert.equal(status, 500);
+    assert.deepEqual(body.restartedEngines, ['coinbase ETH-USDC', 'coinbase BTC-USDC']);
+  });
+
+  it('reports no sibling restarts when the target was the only running fund', async () => {
+    const calls = [];
+    const { body } = await performRestore({
+      filename: 'snapshot/coinbase/ETH-USDC', restoredFund,
+      configuredExchanges: ['coinbase'],
+      exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
+      restore: () => ({ success: true, filesRestored: 1 }), logger: silentLogger,
+    });
+    assert.deepEqual(body.restartedEngines, []);
+    assert.equal(body.restartFailed, undefined);
+    assert.equal(calls.some((c) => c.startsWith('regime:start')), false);
   });
 });
 

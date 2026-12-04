@@ -289,6 +289,33 @@ const readJournal = (dataDir) => {
 };
 
 /**
+ * Full archives have a basename. Fund restores name snapshot/exchange/pair.
+ * Confirm every rollback destination belongs to that same fund before letting
+ * another exchange continue. Unrecognized journals keep the global gate.
+ */
+const isOtherExchangeFundRestore = (journal, exchange) => {
+  if (!exchange || typeof journal.filename !== 'string') return false;
+  const parts = journal.filename.split('/');
+  if (parts.length !== 3 || !parts.every((part) => /^[a-z0-9._-]+$/i.test(part) && part !== '.' && part !== '..')) return false;
+  const [, owner, pair] = parts;
+  if (owner.toLowerCase() === exchange.toLowerCase()) return false;
+  // Recovery also removes the staging and originals directories after rollback.
+  const artifactInRoot = (dir, prefix) => typeof dir === 'string' && path.basename(dir) === dir && dir.startsWith(prefix);
+  if (!artifactInRoot(journal.stageDir, STAGE_PREFIX) || !artifactInRoot(journal.originalsDir, ORIGINALS_PREFIX)) return false;
+  const fundDir = path.join(owner, pair);
+  return journal.entries.length > 0 && journal.entries.every((entry) =>
+    typeof entry?.dest === 'string' && path.dirname(entry.dest) === fundDir
+    && !['.', '..'].includes(path.basename(entry.dest)))
+    && Array.isArray(journal.createdDirs) && journal.createdDirs.every((dir) => dir === owner || dir === fundDir);
+};
+
+/** An unreadable journal or one without a proven foreign scope blocks writes. */
+const hasRestoreForExchange = (dataDir, exchange) => {
+  const read = readJournal(dataDir);
+  return read.present && !(read.ok === true && isOtherExchangeFundRestore(read.journal, exchange));
+};
+
+/**
  * Persist the journal at the given status, flushed before the caller acts on it.
  * @param {string} dataDir - Data directory
  * @param {Object} journal - Journal object
@@ -668,12 +695,13 @@ const sweepOrphanStageDirs = ({ dataDir, referenced, logger }) => {
  * journal is the only thing that distinguishes "these files are coherent" from
  * "these files are half archive-generation, half current-generation".
  *
- * @param {Object} [params]
+ * @param {Object} params
+ * @param {string} [params.exchange] - Exchange of a starting engine, if any
  * @param {string} [params.dataDir] - Data directory
  * @param {{info: Function, warn: Function, error: Function}} [params.logger] - Context logger
  * @returns {{pending: boolean, recovered: boolean, blocked: boolean, error?: string, recovery?: Object}} Recovery outcome
  */
-const recoverIncompleteRestoreOwned = ({ dataDir, logger }) => {
+const recoverIncompleteRestoreOwned = ({ dataDir, logger, exchange }) => {
   const read = readJournal(dataDir);
   if (!read.present) {
     sweepOrphanStageDirs({ dataDir, referenced: new Set(), logger });
@@ -687,6 +715,7 @@ const recoverIncompleteRestoreOwned = ({ dataDir, logger }) => {
   }
 
   const journal = read.journal;
+  if (isOtherExchangeFundRestore(journal, exchange)) return { pending: true, recovered: false, blocked: false };
   sweepOrphanStageDirs({ dataDir, referenced: new Set([journal.stageDir].filter(Boolean)), logger });
   if (journal.status === STATUS.COMMITTED) {
     // The transaction reached its commit point; only cleanup was interrupted.
@@ -719,8 +748,8 @@ const recoverIncompleteRestoreOwned = ({ dataDir, logger }) => {
 };
 
 /** Acquire first, then re-read: no pre-ownership journal snapshot may be used. */
-const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ownershipWaitMs = OWNER_WAIT_MS } = {}) => {
-  const result = withRestoreOwnership(dataDir, ownershipWaitMs, () => recoverIncompleteRestoreOwned({ dataDir, logger }));
+const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ownershipWaitMs = OWNER_WAIT_MS, exchange = null } = {}) => {
+  const result = withRestoreOwnership(dataDir, ownershipWaitMs, () => recoverIncompleteRestoreOwned({ dataDir, logger, exchange }));
   return result.ok ? result.value : { pending: true, recovered: false, blocked: true, code: 'restore-ownership-unavailable', error: result.error };
 };
 
@@ -733,12 +762,13 @@ const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ow
  * @param {string} params.processLabel - Who is starting ("gateway", "coinbase engine")
  * @param {{info: Function, warn: Function, error: Function}} params.logger - Context logger
  * @param {string} [params.dataDir] - Data directory
+ * @param {string} [params.exchange] - Engine whose files must be coherent before startup
  * @param {number} [params.ownershipWaitMs] - How long to wait for restore ownership
  * @param {(code: number) => any} [params.exit] - Process exit (injectable for tests)
  * @returns {{pending: boolean, recovered: boolean, blocked: boolean, error?: string, recovery?: Object}} Recovery outcome
  */
-const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, ownershipWaitMs, exit = process.exit }) => {
-  const result = recoverIncompleteRestore({ dataDir, logger, ownershipWaitMs });
+const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, ownershipWaitMs, exchange, exit = process.exit }) => {
+  const result = recoverIncompleteRestore({ dataDir, logger, ownershipWaitMs, exchange });
   if (result.blocked) {
     logger.error(`❌ 💾 Refusing to start ${processLabel}: restore recovery could not prove the data directory coherent — ${result.error}`, {
       action: 'restore-recovery', processLabel, error: result.error,
@@ -764,6 +794,7 @@ module.exports = {
   RESTORE_BOOKKEEPING_PREFIXES,
   RESTORE_TMP_SUFFIX,
   guardIncompleteRestore,
+  hasRestoreForExchange,
   JOURNAL_FILENAME,
   JOURNAL_VERSION,
   STAGE_PREFIX,
