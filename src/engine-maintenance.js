@@ -10,7 +10,8 @@
  * The gateway opens a window here (over the built-in `engine:maintenance` IPC
  * channel) once it has taken the maintenance lock, and closes it when the
  * restore finishes. Backup and restore windows also block reads while writers
- * are paused. Generic maintenance still permits the safe channels below.
+ * are paused. A request without a backup kind opens a restore window, the
+ * strictest one.
  *
  * The window ALWAYS expires on its own. A gateway that crashes mid-restore must
  * not leave an engine permanently unable to trade, and an in-memory flag cannot
@@ -28,8 +29,9 @@ const DEFAULT_MAINTENANCE_TTL_MS = 15 * 60_000;
 const MAX_MAINTENANCE_TTL_MS = 60 * 60_000;
 
 /**
- * Channels that stay available while the window is open: read-only queries, the
- * shutdown path the restore itself depends on, and the window control channel.
+ * Read-only and shutdown channels that stay reachable while a restore journal
+ * waits for recovery, plus the window control channels. The open maintenance
+ * windows gate channels on their own allowlists in `refuseDuringMaintenance`.
  *
  * This is an allowlist on purpose. A denylist silently admits every channel
  * added later, and the failure mode of getting it wrong here is a lost recovery
@@ -52,8 +54,7 @@ const MAINTENANCE_SAFE_CHANNELS = new Set([
   IPC_CHANNELS.REGIME_PREVIEW_LADDER,
 ]);
 
-/** @typedef {'backup' | 'restore' | 'generic'} MaintenanceKind */
-const MAINTENANCE_KINDS = ['backup', 'restore', 'generic'];
+/** @typedef {'backup' | 'restore'} MaintenanceKind */
 
 /** @typedef {{kind: MaintenanceKind, reason: string, startedAt: number, expiresAt: number}} MaintenanceWindow */
 
@@ -95,7 +96,8 @@ const setEngineMaintenance = (payload = {}) => {
   const startedAt = Date.now();
   const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason : 'gateway maintenance';
   window_ = {
-    kind: MAINTENANCE_KINDS.includes(payload.kind) ? payload.kind : 'generic',
+    // Only an explicit backup window is looser; anything else gets the strict restore window.
+    kind: payload.kind === 'backup' ? 'backup' : 'restore',
     reason,
     startedAt,
     expiresAt: startedAt + ttlMs,
@@ -136,16 +138,9 @@ const refuseDuringMaintenance = (channel) => {
       expiresAt: 0,
     };
   }
-  const active = getEngineMaintenance();
-  if (!active) return null;
-  return {
-    success: false,
-    code: 'maintenance-in-progress',
-    statusCode: 503,
-    error: `Engine is in maintenance (${active.reason}); "${channel}" is blocked until it completes`,
-    heldBy: active.reason,
-    expiresAt: active.expiresAt,
-  };
+  // Every open window is either 'backup' or 'restore', and both refuse every
+  // non-listed channel above, so nothing else reaches this point.
+  return null;
 };
 
 module.exports = {

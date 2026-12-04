@@ -14,7 +14,6 @@ const { fsyncFile } = require('./durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
 const { applyStagedFiles, STAGE_PREFIX } = require('./restore-apply');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('./config-utils');
-const { serializeFundState } = require('./dry-run-state');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('./dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('./placement-intent-document');
 const { ensureBackupsDir, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, SILENT_LOGGER } = require('./backup-common');
@@ -56,9 +55,8 @@ const configuredFundIdentities = (config) => Object.entries(config?.exchanges ||
 );
 
 /**
- * Complete the accounting generation for precisely the restored funds. Missing
- * sidecars mean absence, except dry-run state which needs a tombstone to prevent
- * the legacy application-root importer resurrecting a newer simulation.
+ * Complete the accounting generation for precisely the restored funds. A missing
+ * sidecar means absence, so every missing file is removed from the live fund.
  */
 const planAbsentFundState = (stageDir, funds) => funds.flatMap(({ exchange, pair }) => {
   if ([exchange, pair].some((segment) => !isSafeFundStateSegment(segment) || segment === '.' || segment === '..')) {
@@ -67,8 +65,7 @@ const planAbsentFundState = (stageDir, funds) => funds.flatMap(({ exchange, pair
   return FUND_STATE_SNAPSHOT_FILENAMES.flatMap((name) => {
     const dest = path.join(exchange, pair, name);
     if (fs.existsSync(path.join(stageDir, dest))) return [];
-    return [{ dest, operation: name === 'dry-run-state.json' ? 'reset' : 'remove',
-      ...(name === 'dry-run-state.json' ? { contents: serializeFundState() } : {}) }];
+    return [{ dest, operation: 'remove' }];
   });
 });
 

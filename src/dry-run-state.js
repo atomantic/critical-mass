@@ -61,9 +61,8 @@ const pendingStates = new Map();
 /** @typedef {DryRunStateSnapshot & {savedAt: number}} ExchangeDryRunState */
 
 /**
- * On-disk envelope for one fund. `state: null` is a tombstone written by
- * clearState — it records "this fund was deliberately reset" so a later read
- * remains distinct from an absent snapshot.
+ * On-disk envelope for one fund. `state: null` is written by clearState; readers
+ * treat it the same as a missing file.
  * @typedef {Object} FundStateFile
  * @property {number} version - State version for migration
  * @property {ExchangeDryRunState|null} state - The fund's state, or null when cleared
@@ -72,7 +71,7 @@ const pendingStates = new Map();
 const STATE_VERSION = 1;
 const STALE_STATE_DAYS = 7;
 
-/** Shared envelope for normal writes and transactional restore tombstones. */
+/** Shared envelope for normal writes and cleared state. */
 const serializeFundState = (state = null) => JSON.stringify({ version: STATE_VERSION, state }, null, 2);
 
 // Compose the key identifying a fund in logs.
@@ -152,7 +151,7 @@ const readFundStateFile = (stateFile, key, logger) => {
  * it can never take another fund down with it.
  * @param {string} exchange - Exchange name
  * @param {string} [pair] - Pair name
- * @param {ExchangeDryRunState|null} [state] - State to persist, or null for a tombstone
+ * @param {ExchangeDryRunState|null} [state] - State to persist, or null to clear it
  * @returns {string} The file written
  */
 const writeFundStateFile = (exchange, pair, state = null) => {
@@ -312,7 +311,6 @@ const clearState = (exchange, pair) => {
     pendingSave = null;
   }
 
-  // Keep the same explicit reset representation used by snapshot restores.
   const stateFile = writeFundStateFile(exchange, pair, null);
   logger.info(`🗑️ [${key}] Dry-run state cleared`, { fundKey: key, stateFile });
 };

@@ -232,22 +232,20 @@ const validateStagedSet = ({ stageDir, dataDir, files }) => {
 /**
  * Add explicit absence operations to the staged replacements. No operation may
  * escape the data root, overlap a staged file, or traverse a destination symlink.
- * Reset contents come from the caller's state-format serializer (e.g. dry-run
- * tombstones), and are journalled with exactly the same originals as removals.
+ * Removals are journalled with their originals so rollback can restore them.
  */
 const planOperations = ({ dataDir, files, dirs, absent = [] }) => {
   const operations = files.map((dest) => ({ dest, operation: 'replace' }));
   const seen = new Set(files);
   for (const entry of absent) {
-    const { dest, operation, contents } = entry;
+    const { dest, operation } = entry;
     if (typeof dest !== 'string' || path.isAbsolute(dest) || path.normalize(dest) !== dest
       || dest.split(path.sep).some((part) => !part || part === '.' || part === '..')
-      || seen.has(dest) || !['remove', 'reset'].includes(operation)
-      || (operation === 'reset' && typeof contents !== 'string')) {
+      || seen.has(dest) || operation !== 'remove') {
       throw new Error('Invalid or conflicting restore absence operation');
     }
     seen.add(dest);
-    operations.push({ dest, operation, ...(operation === 'reset' ? { contents } : {}) });
+    operations.push({ dest, operation });
   }
   const createdDirs = new Set(dirs);
   for (const entry of operations) {
@@ -443,7 +441,7 @@ const revertAndSettle = ({ dataDir, journal, logger }) => {
  * @param {string} params.stageDir - Extraction root (absolute, inside dataDir)
  * @param {string} [params.filename] - Archive filename, for journal/log context
  * @param {(name: string, isRoot: boolean, rel: string) => boolean} [params.skip] - Staged-entry filter (name, at-stage-root, path relative to stage root)
- * @param {Array<{dest: string, operation: string, contents?: string}>} [params.absent] - Authoritative missing state operations
+ * @param {Array<{dest: string, operation: string}>} [params.absent] - Authoritative missing state operations
  * @param {{info: Function, warn: Function, error: Function}} [params.logger] - Context logger
  * @returns {{success: true, filesRestored: number} |
  *   {success: false, code: string, error: string, rolledBack: boolean, recovery?: Object}} Application outcome.
@@ -564,12 +562,9 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
       fs.mkdirSync(dir, { recursive: true });
       fsyncDir(path.dirname(dir));
     }
-    for (const { dest: rel, operation, contents } of operations) {
+    for (const { dest: rel, operation } of operations) {
       const dest = path.join(dataDir, rel);
       if (operation === 'replace') replaceFileAtomic(path.join(stageDir, rel), dest);
-      else if (operation === 'reset') atomicWriteSync(dest, contents, {
-        preserveMode: true, mode: 0o600, temporaryPath: restoreTmpPath(dest),
-      });
       else {
         fs.rmSync(dest, { force: true });
         if (fs.existsSync(path.dirname(dest))) fsyncDir(path.dirname(dest));

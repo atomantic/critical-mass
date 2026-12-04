@@ -20,7 +20,6 @@ const isLegacyPriceCache = (name) => name.startsWith('btc-price-cache') && name.
 const isLegacyRootArtifact = (name) => LEGACY_FILES.includes(name) || isLegacyPriceCache(name);
 
 /** Cross-process ownership marker. Dot-prefixed so exchange/backup scans skip it. */
-const LOCK_FILENAME = '.legacy-namespace-migration.lock';
 
 /** @param {string} p @returns {fs.Stats|null} */
 const lstatOrNull = (p) => {
@@ -87,5 +86,4 @@ module.exports = {
   filesIdentical,
   lstatOrNull,
   LEGACY_EXCHANGE,
-  LOCK_FILENAME,
 };

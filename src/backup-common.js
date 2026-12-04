@@ -12,7 +12,6 @@ const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
 const { spawn } = require('child_process');
 const { DATA_DIR, BACKUP_DIR } = require('./paths');
-const { LOCK_FILENAME: LEGACY_MIGRATION_LOCK } = require('./legacy-namespace-migration');
 const {
   isRestoreBookkeeping, JOURNAL_FILENAME, RESTORE_BOOKKEEPING_PREFIXES, RESTORE_TMP_SUFFIX,
 } = require('./restore-apply');
@@ -121,10 +120,6 @@ const NON_PORTABLE_ARTIFACTS = [
       `**${RESTORE_TMP_SUFFIX}`, `**/**${RESTORE_TMP_SUFFIX}`,
     ],
     skip: isRestoreBookkeeping,
-  },
-  {
-    zip: [`${LEGACY_MIGRATION_LOCK}**`],
-    skip: (name, isRoot) => isRoot && name.startsWith(LEGACY_MIGRATION_LOCK),
   },
   {
     zip: [`${SCORECARD_LOCK_PATH}**`],

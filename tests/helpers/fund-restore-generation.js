@@ -65,7 +65,7 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
     assert.equal(fs.existsSync(path.join(fund, name)), false, `${name} must return to absence`);
   }
   assert.equal(dryRun.loadState('coinbase', 'BTC-USDC'), null, 'cold dry-run reader must see the snapshot reset');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fund, 'dry-run-state.json'), 'utf8')), { version: 1, state: null });
+  assert.equal(fs.existsSync(path.join(fund, 'dry-run-state.json')), false, 'dry-run state must be removed');
   protectedFiles.forEach((file, i) => assert.deepEqual(fs.readFileSync(file), originals[i], `${file} survives`));
 
 };

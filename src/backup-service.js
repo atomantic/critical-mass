@@ -3,8 +3,7 @@
  * Backup Service
  *
  * Handles scheduled and manual backups of trading data files.
- * Archive creation, listing and the schedule anchor use async spawn for zip/unzip;
- * restore uses spawnSync.
+ * Archive creation, listing, restore and the schedule anchor use async spawn for zip/unzip.
  * Excludes credentials, live configuration, and the backup directory from archives.
  *
  * This module owns create/list/prune and is the public entry point: the rest

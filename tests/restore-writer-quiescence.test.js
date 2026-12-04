@@ -967,10 +967,9 @@ describe('engine-side maintenance window', () => {
   const allowedFor = (kind) => ({
     restore: ['engine:maintenance', 'regime:stop-all'],
     backup: ['engine:maintenance', 'engine:backup-pause', 'engine:backup-resume'],
-    generic: [...engineMaintenance.MAINTENANCE_SAFE_CHANNELS],
   })[kind];
 
-  for (const kind of ['restore', 'backup', 'generic']) {
+  for (const kind of ['restore', 'backup']) {
     // Reasons deliberately carry NO legacy prefix: only `kind` may drive policy.
     for (const reason of ['Operator maintenance', 'Restore from backup-1.zip', 'backup ' + kind, 'restore x']) {
       it(`kind "${kind}" gates channels independent of reason text (${reason})`, () => {
@@ -986,8 +985,20 @@ describe('engine-side maintenance window', () => {
     }
   }
 
+  it('opens a restore window when the kind is missing or unknown', () => {
+    for (const payload of [{ active: true, reason: 'x' }, { active: true, kind: 'generic', reason: 'x' }]) {
+      engineMaintenance.setEngineMaintenance(payload);
+      assert.equal(engineMaintenance.getEngineMaintenance().kind, 'restore');
+      const allowed = new Set(allowedFor('restore'));
+      for (const channel of ALL_CHANNELS) {
+        assert.equal(engineMaintenance.refuseDuringMaintenance(channel) === null, allowed.has(channel), `${payload.kind}/${channel}`);
+      }
+    }
+    engineMaintenance.setEngineMaintenance({ active: false });
+  });
+
   it('allows everything again once the window is closed', () => {
-    engineMaintenance.setEngineMaintenance({ active: true, kind: 'generic', reason: 'restore' });
+    engineMaintenance.setEngineMaintenance({ active: true, kind: 'restore', reason: 'restore' });
     engineMaintenance.setEngineMaintenance({ active: false });
     assert.equal(engineMaintenance.refuseDuringMaintenance('regime:start'), null);
     assert.equal(engineMaintenance.getEngineMaintenance(), null);
@@ -996,7 +1007,7 @@ describe('engine-side maintenance window', () => {
   it('expires on its own so a gateway that dies mid-restore cannot brick the engine', (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
     t.after(() => t.mock.timers.reset());
-    engineMaintenance.setEngineMaintenance({ active: true, kind: 'generic', reason: 'restore', ttlMs: 1 });
+    engineMaintenance.setEngineMaintenance({ active: true, kind: 'restore', reason: 'restore', ttlMs: 1 });
     const { startedAt, expiresAt } = engineMaintenance.getEngineMaintenance();
     assert.equal(startedAt, 1_000_000);
     assert.equal(expiresAt, startedAt + 1);

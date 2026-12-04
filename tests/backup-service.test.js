@@ -512,8 +512,7 @@ describe('backup-service — credential exclusion', () => {
 describe('backup-service — non-portable path policy', () => {
   const portableConfig = { legacy: false, restoresConfig: true };
 
-  it('skips migration ownership and only the root backup directory', () => {
-    assert.equal(isRestoreSkippedPath('.legacy-namespace-migration.lock', true, '.legacy-namespace-migration.lock', portableConfig), true);
+  it('skips only the root backup directory', () => {
     assert.equal(isRestoreSkippedPath('backups', true, 'backups', portableConfig), true);
     assert.equal(isRestoreSkippedPath('backups', false, path.join('history', 'backups'), portableConfig), false);
   });
@@ -1038,8 +1037,7 @@ it('full restore resets a configured fund that had no accounting files yet (#170
   }
   const result = await restoreBackup(archived.filename, { paths });
   assert.equal(result.success, true, JSON.stringify(result));
-  assert.deepEqual(fs.readdirSync(fundDir), ['dry-run-state.json']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'dry-run-state.json'), 'utf8')), { version: 1, state: null });
+  assert.deepEqual(fs.readdirSync(fundDir), []);
 });
 
 // #1885: a full archive restore would refuse must not be published as a recovery
