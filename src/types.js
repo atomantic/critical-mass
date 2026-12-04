@@ -642,6 +642,29 @@
  */
 
 /**
+ * Exchange fills the ledger never recorded, from the periodic ledger drift
+ * sweep (engine status `fillDrift`). The top-level totals cover every
+ * unaccounted order on the account's history for this product (Manual Trades
+ * dismissals excluded); `own` is the subset the sweep proved this fund placed.
+ * @typedef {Object} FillDriftOwn
+ * @property {number} fills - Unrecorded fills across the fund's own orders
+ * @property {number} orders - The fund's own orders with unrecorded fills
+ * @property {number} netAsset - Net base asset (buys minus sells)
+ * @property {number} usd - Net quote amount (buys minus sells)
+ * @property {string[]} orderIds - Up to 20 order ids
+ *
+ * @typedef {Object} FillDrift
+ * @property {number} checkedAt - Milliseconds since epoch
+ * @property {number} fills
+ * @property {number} orders
+ * @property {number} netAsset
+ * @property {number} usd
+ * @property {string[]} orderIds - Up to 20 order ids
+ * @property {FillDriftOwn} own
+ * @property {number} unknownOrders - Orders whose ownership could not be determined this sweep (retried next sweep)
+ */
+
+/**
  * Progress of a long reconciliation scan (issue #966). Informational only —
  * a progress report never carries fills and never implies completeness.
  * @typedef {Object} ReconciliationScanProgress

@@ -8,6 +8,11 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [] }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: fixture.livePrices, atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
+// The dashboard renders outside a Router; keep the real router exports and stub only <Link>.
+vi.mock('../src/lib/router', async (importOriginal) => ({
+  ...(await importOriginal()),
+  Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a>,
+}))
 // Canvas/WebGL/chart engines are separately covered by the browser smoke harness.
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
@@ -189,6 +194,39 @@ describe('RegimeDashboard position ledger coverage', () => {
 
     expect(screen.getByText(/Position ledger gap/)).toBeTruthy()
     expect(screen.queryByText(/Untracked sells|unaccounted exchange fill/)).toBeNull()
+  })
+
+  it('shows the fund\'s own missing fills without a ledger gap, naming the orders and linking Manual Trades', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0 } }
+    fixture.status.fillDrift = {
+      checkedAt, fills: 3, orders: 3, own: { fills: 2, orders: 2, netAsset: 0.02, usd: 50, orderIds: ['ord-aaa', 'ord-bbb'] }, unknownOrders: 0,
+    }
+    await renderDashboard()
+
+    const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
+    expect(banner.textContent).toContain("2 of this fund's own orders have fills missing from the ledger")
+    expect(banner.textContent).toContain('ord-aaa, ord-bbb')
+    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(screen.queryByText(/Position ledger gap/)).toBeNull()
+  })
+
+  it('stays quiet for foreign-only drift', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger }
+    fixture.status.fillDrift = {
+      checkedAt, fills: 3, orders: 3, own: { fills: 0, orders: 0, netAsset: 0, usd: 0, orderIds: [] }, unknownOrders: 1,
+    }
+    await renderDashboard()
+
+    expect(screen.queryByText(/missing from the ledger/)).toBeNull()
+  })
+
+  it('adds the own-order line to the ledger gap banner', async () => {
+    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger }
+    fixture.status.fillDrift = { checkedAt, fills: 1, orders: 1, own: { fills: 1, orders: 1, netAsset: 0.01, usd: 25, orderIds: ['ord-only'] }, unknownOrders: 0 }
+    await renderDashboard()
+
+    const banner = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
+    expect(banner.textContent).toContain("1 of this fund's own order has fills missing from the ledger: ord-only")
   })
 
   it.each([undefined, null, { ledger }, { hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0.00001 } }])(
