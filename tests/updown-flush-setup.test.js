@@ -145,6 +145,54 @@ describe('flush-reversal live tracker', () => {
     assert.deepEqual(exited.lastExit, replay.entries[0].exit)
   })
 
+  it('does not open a live trade from a flush already in the seeded history on cold start (#2525)', () => {
+    const series = buildSeries()
+    const { enteredAt, exit } = replayFlushSetup(series).entries[0]
+    const bootAt = enteredAt + 10 * MIN
+    assert.ok(bootAt < exit.at, 'the replayed trade would still be open at boot')
+
+    const tracker = createFlushSetupTracker()
+    const boot = tracker.update(liveView(series, bootAt))
+    assert.equal(boot.state.phase, 'idle', 'an hours-old entry price is not a live BUY')
+    assert.equal(boot.state.entryPrice, null)
+    assert.deepEqual(boot.events.filter(e => e === 'entered'), [])
+    assert.equal(boot.state.lastEntryAt, enteredAt, 'the missed entry still starts its cooldown')
+    for (let now = bootAt + MIN; now <= exit.at; now += MIN) {
+      const { state, events } = tracker.update(liveView(series, now))
+      assert.notEqual(state.phase, 'active')
+      assert.deepEqual(events.filter(e => e === 'entered' || e === 'exited'), [])
+    }
+
+    // A source switch resets through setState and replays again under the same rule.
+    tracker.setState({})
+    assert.equal(tracker.update(liveView(series, bootAt)).state.phase, 'idle')
+  })
+
+  it('enters on cold start when the newest seeded bar is the bounce', () => {
+    const series = buildSeries()
+    const { enteredAt, entryPrice } = replayFlushSetup(series).entries[0]
+    const { state, events } = createFlushSetupTracker().update(liveView(series, enteredAt))
+    assert.equal(state.phase, 'active')
+    assert.equal(state.entryPrice, entryPrice)
+    assert.ok(events.includes('entered'))
+  })
+
+  it('still closes a restored live trade whose exit printed during the downtime', () => {
+    const series = buildSeries()
+    const { enteredAt, exit } = replayFlushSetup(series).entries[0]
+    const live = createFlushSetupTracker()
+    live.update(liveView(series, enteredAt - 90 * MIN))
+    for (let now = enteredAt - 89 * MIN; now <= enteredAt; now += MIN) live.update(liveView(series, now))
+    assert.equal(live.getState().phase, 'active')
+
+    const restored = createFlushSetupTracker()
+    restored.setState(live.getState())
+    const { state, events } = restored.update(liveView(series, exit.at + 10 * MIN))
+    assert.equal(state.phase, 'idle')
+    assert.deepEqual(state.lastExit, exit)
+    assert.ok(events.includes('exited'), 'the exit of a trade carried across the restart is live news')
+  })
+
   it('never arms on a green day even when the 1m chart flushes', () => {
     // Prior day closes at 100k; today gaps up to 103k and flushes 1.5% to ~101.5k.
     const series = buildSeries().map(c => c.timestamp >= D0 + DAY

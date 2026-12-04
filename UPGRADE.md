@@ -258,9 +258,11 @@ its current base value. Other settings remain selected.
 Snapshot and override writes are atomic, and concurrent startup/settings writes
 are serialized by `data/.config-write.lock`. Settings writes re-read
 `data/config.json` after taking the lock, so concurrent engine and gateway updates
-to different keys all persist. If a crash leaves the lock behind, the next full
-start via `npm start`, `npm run upgrade`, or the Docker entrypoint clears it before
-starting any writers.
+to different keys all persist. If a crash leaves the lock behind, the next config
+write reclaims it once the operating system reports the recorded process gone;
+a live owner is never displaced. The next full start via `npm start`,
+`npm run upgrade`, or the Docker entrypoint also clears it before starting any
+writers.
 A corrupt override or snapshot blocks startup without replacing either file.
 An unreadable base skips reconciliation and retains the existing config reader's
 last-good/cold-start failure behavior.

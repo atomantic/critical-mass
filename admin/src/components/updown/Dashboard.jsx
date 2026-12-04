@@ -6,7 +6,7 @@ import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from 'react'
 import { Link } from '../../lib/router'
 import { Play, Square, Volume2, VolumeX, BarChart3 } from '../icons'
 import { useUpDownSocket } from '../../hooks/useUpDownSocket'
@@ -34,16 +34,48 @@ import { useNotify } from '../useToast'
 
 // Subscribe at the display boundary so a price tick never renders the dashboard
 // or the independent history and configuration panels.
+// One shared 2s clock for every running LiveTick: a single interval that exists
+// only while at least one subscriber is mounted.
+const CLOCK_MS = 2000
+const clockListeners = new Set()
+let clockTimer = null
+let clockValue = 0
+const subscribeClock = (listener) => {
+  clockListeners.add(listener)
+  if (!clockTimer) {
+    clockTimer = setInterval(() => {
+      clockValue++
+      for (const l of clockListeners) l()
+    }, CLOCK_MS)
+  }
+  return () => {
+    clockListeners.delete(listener)
+    if (!clockListeners.size) {
+      clearInterval(clockTimer)
+      clockTimer = null
+    }
+  }
+}
+const getClock = () => clockValue
+const noopSubscribe = () => () => {}
+
 function LiveTick({ subscribe, running, children }) {
   const [tick, setTick] = useState(null)
-  const [, setClock] = useState(0)
   useLayoutEffect(() => subscribe?.(setTick), [subscribe])
-  useEffect(() => {
-    if (!running) return
-    const timer = setInterval(() => setClock(n => n + 1), 2000)
-    return () => clearInterval(timer)
-  }, [running])
+  useSyncExternalStore(running ? subscribeClock : noopSubscribe, getClock)
   return children(tick)
+}
+
+// Mounts children only while the disclosure is open, so a collapsed panel never
+// subscribes to ticks or re-renders.
+function Disclosure({ summary, className, children }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className={className} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="min-h-11 px-4 py-3 cursor-pointer text-sm font-semibold">{summary}</summary>
+      {open && children}
+    </details>
+  )
 }
 
 function liveMarket(tick, status) {
@@ -352,12 +384,11 @@ export default function UpDownDashboard() {
             }}
           </LiveTick>
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
-          <details className="bg-gray-800 rounded-lg border border-gray-700">
-            <summary className="min-h-11 px-4 py-3 cursor-pointer text-sm font-semibold">Scorecard &amp; perp paper book</summary>
+          <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
               {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={rawIndicators?.perp || tick?.perp || status.perp} />}
             </LiveTick>
-          </details>
+          </Disclosure>
         </div>
       </div>
 

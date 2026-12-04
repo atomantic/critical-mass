@@ -53,6 +53,7 @@ const SENTINEL_CONFIG_SCHEMA = {
       fields: {
         name: { type: 'string', required: true },
         url: { type: 'string', required: true },
+        // Legacy opt-in from when private feed addresses were blocked; ignored, kept so older saved feeds still validate.
         allowPrivate: { type: 'boolean' },
         enabled: { type: 'boolean' },
       },

@@ -37,7 +37,7 @@
     "lint:admin": "node scripts/check-install.js admin && npm run lint --prefix admin",
     "test:all": "npm test && npm run test:admin",
     "typecheck": "node scripts/typecheck.js",
-    "check": "npm run test:all && npm run lint:admin && npm run typecheck && npm run build"
+    "check": "node scripts/check.js"
   },
   "keywords": [
     "coinbase",

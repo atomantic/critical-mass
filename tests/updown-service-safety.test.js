@@ -205,6 +205,55 @@ describe('UpDown stale-price and lifecycle safety', () => {
   })
 })
 
+describe('UpDown scorecard sampling (#2525)', () => {
+  it('journals the live cycle result itself, and nothing while the cycle is paused or stalled', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 0, 1) })
+    const results = []
+    let failing = false
+    let sampler
+    const service = createUpDownService(io, {
+      readJSON: () => null,
+      writeJSON: () => {},
+      DATA_DIR: '/tmp/updown-service-sampler',
+      ...coinbase(),
+      createSignalEngine: engineFactory(() => {
+        if (failing) throw new Error('cycle failed')
+        const result = signalResult('BUY')
+        results.push(result)
+        return result
+      }),
+      createScorecard: () => scorecardStub({
+        start: (computeSignals) => { sampler = computeSignals; return Promise.resolve() },
+      }),
+    })
+    await service.start()
+    t.after(() => service.stop())
+    const cycle = () => {
+      service.handlePriceTick(100, Date.now(), 'coinbase')
+      t.mock.timers.tick(5_000)
+    }
+
+    assert.equal(sampler(), null, 'no live result yet')
+    cycle()
+    assert.equal(results.length, 1)
+    assert.equal(sampler(), results[0], 'type, score and timeframes all come from one computation')
+    assert.equal(results.length, 1, 'sampling never runs a second engine')
+
+    // The cycle keeps failing while prices stay fresh: the last result ages out.
+    failing = true
+    for (let i = 0; i < 4; i++) cycle()
+    assert.equal(service.getStatus().pauseReason, null)
+    assert.equal(sampler(), null, 'a result older than three cycles is not journaled')
+
+    failing = false
+    cycle()
+    assert.equal(sampler(), results[1])
+    t.mock.timers.tick(PRICE_STALE_MS)
+    assert.equal(service.getStatus().pauseReason, 'stale-price')
+    assert.equal(sampler(), null, 'a paused cycle is not journaled')
+  })
+})
+
 const CYCLE_START = Date.UTC(2026, 0, 1)
 
 // Observe public boundaries without exporting private cycle steps or replacing the book.
@@ -323,7 +372,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
     const { cycle, service } = await cycleHarness(t, { metrics })
     const calls = cycle({ type: 'BUY', score: 30, confidence: 0.5, noTradeZone: false, warningZone: null })
     assert.deepEqual(calls.map(c => c.name), [
-      'weights:0', 'weights:1', 'compute', 'fill-book', 'recordPerpFill', 'persist',
+      'weights:0', 'compute', 'fill-book', 'recordPerpFill', 'persist',
       'updown:scorecard', 'updown:indicators', 'prediction', 'updown:signal',
     ])
     const ts = CYCLE_START + 5_000
@@ -361,10 +410,10 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(calls.find(c => c.name === 'prediction').payload, {
       result: { ...signalResult('BUY'), timestamp: ts, noTradeZone: false, warningZone: null }, source: 'signal_change',
     })
-    assert.deepEqual(calls.slice(0, 3).map(c => c.payload), [metrics.adaptiveWeights, metrics.adaptiveWeights, { expiry: null, weights: metrics, position: null }])
+    assert.deepEqual(calls.slice(0, 2).map(c => c.payload), [metrics.adaptiveWeights, { expiry: null, weights: metrics, position: null }])
 
     const repeated = cycle({ type: 'BUY', score: 30, confidence: 0.5 })
-    assert.deepEqual(repeated.map(c => c.name), ['weights:0', 'weights:1', 'compute', 'updown:indicators'])
+    assert.deepEqual(repeated.map(c => c.name), ['weights:0', 'compute', 'updown:indicators'])
     assert.equal(repeated.at(-1).payload.action, 'HOLD')
     assert.equal(service.getTradeContext().latestSignal.action, 'HOLD')
     assert.equal(service.getStatus().perp.contracts, 1, 'same-side repeats must not fill')

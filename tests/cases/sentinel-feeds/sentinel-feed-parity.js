@@ -52,8 +52,8 @@ const fetchOutcome = async (xml) => {
   const warnings = [];
   const context = {
     module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-    require: (id) => id === '../url-validator'
-      ? { safeFetch: async () => ({ ok: true, text: async () => xml }) }
+    require: (id) => id === '../bounded-fetch'
+      ? { BoundedFetchEndpointError: Error, fetchBounded: async () => ({ ok: true, text: async () => xml }) }
       : id === '../logger'
         ? { createContextLogger: () => ({ warn: (_message, meta) => warnings.push(meta?.action) }) }
         : realRequire(id),

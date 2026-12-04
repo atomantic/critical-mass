@@ -165,6 +165,15 @@ const pruneRetention = (sourceMap, displayMap, maxBuckets) => {
 /**
  * Merge signal change annotations into bucket map by matching timestamps to nearest bucket key.
  */
+const LIVE_OBSERVATION_CAP = 5000
+
+/** O(1)-per-eviction FIFO trim: Map iterates in insertion order and live keys only grow, so the first key is the oldest. */
+export function evictOldest(map, cap) {
+  while (map.size > cap) map.delete(map.keys().next().value)
+}
+const NO_SERIES = []
+const NO_ATOMOKU = { conversionLine: NO_SERIES, baseLine: NO_SERIES, laggingSpan: NO_SERIES, leadLine1: NO_SERIES, leadLine2: NO_SERIES }
+
 const SIGNAL_PRIORITY = {
   STRONG_BUY: 5, STRONG_SELL: 5, CLOSE: 5,
   BUY: 4, SELL: 4, OPEN: 4,
@@ -216,6 +225,7 @@ const applySignalAnnotations = (map, annotations, bucketMs) => {
  * @param {(listener: Function) => Function} [options.subscribeTicks] - Subscribe to live ticks and return an unsubscribe function
  * @param {number} [options.maxBucketsOverride] - Explicit candle count
  * @param {string} [options.historyUrl] - History endpoint in place of /api/candles/:exchange
+ * @param {string[]} [options.overlays] - Optional indicator series to compute: rsi, stochastic, macd, atomoku
  * @param {string} [options.expectedSource] - Refetch once if history arrives from another venue
  */
 export default function useCandleData(exchange, options = {}) {
@@ -252,6 +262,11 @@ export default function useCandleData(exchange, options = {}) {
     }
     return Date.now()
   }, [])
+
+  // Optional indicator series (rsi, stochastic, macd, atomoku) are computed only when requested.
+  const overlayKey = [...(options.overlays ?? [])].sort().join(',')
+  const wantedOverlaysRef = useRef(new Set())
+  wantedOverlaysRef.current = new Set(overlayKey ? overlayKey.split(',') : [])
 
   // Signal annotations ref (updated from outside via options)
   const signalAnnotationsRef = useRef(options.signalAnnotations || null)
@@ -374,10 +389,11 @@ export default function useCandleData(exchange, options = {}) {
     const candleBucketKeys = sortedSourceCandles.map(c => Math.floor(c.timestamp / bucketMs) * bucketMs)
     const bollinger = computeBollingerSeries(sortedSourceCandles)
     const vwap = computeVWAPSeries(sortedSourceCandles)
-    const rsi = computeRSISeries(sortedSourceCandles)
-    const stoch = computeStochasticSeries(sortedSourceCandles)
-    const macd = computeMACDSeries(sortedSourceCandles)
-    const atomoku = computeAtomoku(sortedSourceCandles)
+    const wants = wantedOverlaysRef.current
+    const rsi = wants.has('rsi') ? computeRSISeries(sortedSourceCandles) : NO_SERIES
+    const stoch = wants.has('stochastic') ? computeStochasticSeries(sortedSourceCandles) : NO_SERIES
+    const macd = wants.has('macd') ? computeMACDSeries(sortedSourceCandles) : NO_SERIES
+    const atomoku = wants.has('atomoku') ? computeAtomoku(sortedSourceCandles) : NO_ATOMOKU
 
     for (let i = 0; i < sortedSourceCandles.length; i++) {
       const bKey = candleBucketKeys[i]
@@ -576,7 +592,7 @@ export default function useCandleData(exchange, options = {}) {
     updateFromSourceCandles()
     dirtyRef.current = true
     syncChart()
-  }, [bucketMs, maxBuckets, options.signalAnnotations, syncChart, updateFromSourceCandles])
+  }, [bucketMs, maxBuckets, options.signalAnnotations, overlayKey, syncChart, updateFromSourceCandles])
 
   // Process live ticks into source candles and buckets (ref mutation only — no re-render per tick)
   const observeTick = useCallback((tickPrice, tickTimestamp) => {
@@ -614,10 +630,7 @@ export default function useCandleData(exchange, options = {}) {
         hasLiveTicks: true,
       })
     }
-    if (liveMap.size > 5000) {
-      const sortedKeys = [...liveMap.keys()].sort((a, b) => a - b)
-      for (const k of sortedKeys.slice(0, sortedKeys.length - 5000)) liveMap.delete(k)
-    }
+    evictOldest(liveMap, LIVE_OBSERVATION_CAP)
 
     const bKey = Math.floor(now / bucketMs) * bucketMs
     const sourceMap = sourceCandlesMapRef.current

@@ -2,11 +2,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { afterEach, mock } = require('node:test');
+const { CONFIG_LOCK_DIR } = require('../../src/config-base-drift');
 
 // Capture real operations before the pathname-based config fixtures install
 // their virtual reads/writes. Durable writes still exercise real descriptors,
 // file fsync and directory fsync, exclusively in disposable fixture storage.
-const real = Object.fromEntries(['mkdtempSync', 'openSync', 'closeSync', 'writeFileSync', 'fstatSync', 'rmSync'].map((name) => [name, fs[name].bind(fs)]));
+const real = Object.fromEntries(['mkdtempSync', 'openSync', 'closeSync', 'writeFileSync', 'fstatSync', 'rmSync', 'existsSync'].map((name) => [name, fs[name].bind(fs)]));
 const roots = new Set();
 afterEach(() => {
   for (const root of roots) real.rmSync(root, { recursive: true, force: true });
@@ -25,6 +26,12 @@ const supportConfigDescriptors = (file) => {
       return fd;
     }
     if (target === path.dirname(file)) return real.openSync(root, flags, mode);
+    // saveConfig takes the real config write lock. Where a fixture's mkdirSync
+    // is virtual, its owner file lives in disposable storage too.
+    if (typeof target === 'string' && path.basename(path.dirname(target)).startsWith(`${CONFIG_LOCK_DIR}.new-`)
+      && !real.existsSync(path.dirname(target))) {
+      return real.openSync(path.join(root, path.basename(target)), flags, mode);
+    }
     return real.openSync(target, flags, mode);
   });
   mock.method(fs, 'writeFileSync', (target, data, options) => {

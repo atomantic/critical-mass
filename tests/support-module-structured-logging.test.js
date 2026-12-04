@@ -151,15 +151,15 @@ describe('support module structured logging', () => {
   });
 
   it('names the feed and error when a sentinel feed fetch fails', async () => {
-    // A loopback URL is rejected by safeFetch's SSRF guard before any socket is
+    // A non-http(s) URL is rejected by the bounded fetch before any socket is
     // opened, so this exercises the failure path without touching the network.
-    const feed = { name: 'Loopback Feed', url: 'http://127.0.0.1:9/blocked.xml' };
+    const feed = { name: 'Bad Scheme Feed', url: 'ftp://example.com/blocked.xml' };
     const { result, lines } = await captureLogs(() => fetchFeed(feed));
 
     assert.deepStrictEqual(result, []);
     const { context, message } = contextFor(lines, `⚠️ Sentinel: failed to fetch ${feed.name}`);
     assert.equal(message, `⚠️ Sentinel: failed to fetch ${feed.name}: ${context.error}`);
-    assert.match(context.error, /^Blocked endpoint/);
+    assert.match(context.error, /^Feed must use http or https/);
     assert.deepStrictEqual(context, {
       module: 'sentinel-feed-poller',
       action: 'fetch-feed',

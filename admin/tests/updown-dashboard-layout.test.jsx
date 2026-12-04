@@ -45,8 +45,13 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
   const order = screen.getAllByTestId('panel').map(el => el.textContent)
-  expect(order).toEqual(['TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'SignalBanner', 'ContractSetup', 'PositionTracker', 'UpDipPanel', 'ScorecardPanel'])
-  expect(screen.getByText('Scorecard & perp paper book').closest('details').open).toBe(false)
+  expect(order).toEqual(['TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'SignalBanner', 'ContractSetup', 'PositionTracker', 'UpDipPanel'])
+  const details = screen.getByText('Scorecard & perp paper book').closest('details')
+  expect(details.open).toBe(false)
+  expect(screen.queryByText('ScorecardPanel')).toBeNull()
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+  await screen.findByText('ScorecardPanel')
   expect(screen.getByRole('link', { name: /Analysis/ }).getAttribute('href')).toBe('/updown/analysis')
 })
 

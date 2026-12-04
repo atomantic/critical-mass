@@ -60,8 +60,10 @@ describe('byHour spans days and contract settlements stay out of the window ring
     }
     assert.ok(live.getMetrics().totalEvaluated <= 2000, 'the window ring itself stays bounded')
 
-    // Restart from the journals this run wrote.
+    // Restart from the journals this run wrote, at the moment the run stopped.
+    const stoppedAt = Date.now()
     t.mock.timers.reset()
+    t.mock.timers.enable({ apis: ['Date'], now: stoppedAt })
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-hour-tally-'))
     t.after(() => fs.rm(dir, { recursive: true, force: true }))
     const byDay = new Map()

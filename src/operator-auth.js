@@ -1,8 +1,6 @@
 const crypto = require('crypto');
-const net = require('net');
 const fs = require('fs');
 const path = require('path');
-const { atomicWriteSync } = require('./durable-write');
 const { signJwt, verifyHs256Jwt } = require('./jwt');
 const { jsonReadError } = require('./json-diagnostics');
 const { isLoopbackHost } = require('./gateway-listen');
@@ -15,11 +13,10 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_BYTES = 256;
 const ATTEMPT_WINDOW_MS = 60_000;
 const MAX_ATTEMPTS = 5;
-const MAX_TRACKED_PEERS = 1024;
-const MAX_PASSWORD_HASH_JOBS = 16;
 const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
 const BOOTSTRAP_HEADER = 'x-operator-bootstrap';
-const PROXY_HEADERS = ['x-forwarded-for', 'forwarded', 'via', 'x-real-ip', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-server'];
+// Any of these means a proxy is in front, so the socket peer is not the client.
+const FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-real-ip'];
 
 const parseCookies = (header = '') => Object.fromEntries(
   header.split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
@@ -61,37 +58,19 @@ const requestOriginMatches = (req, { websocket = false } = {}) => {
     && parsed.host.toLowerCase() === expectedHost.toLowerCase();
 };
 
+/**
+ * A direct local browser: loopback socket peer, loopback Host, a same-origin
+ * Origin (if any), and no forwarding headers. A proxy that adds no headers at
+ * all is indistinguishable from this; put such a proxy in front only after
+ * enrolling a password, or configure OPERATOR_BOOTSTRAP_SECRET.
+ */
 const isLoopbackRequest = (req) => {
-  if (!requestOriginMatches(req)) return false;
-  if (!isLoopbackHost(req?.socket?.remoteAddress)) return false;
+  if (!requestOriginMatches(req) || !isLoopbackHost(req?.socket?.remoteAddress)) return false;
   const getHeader = (name) => (typeof req?.get === 'function' ? req.get(name) : req?.headers?.[name]) || '';
   const hasHeader = (name) => (req?.headers ? name in req.headers : Boolean(getHeader(name)));
-  const isLoopbackHostHeader = (hostHeader) => {
-    const host = hostHeader.trim();
-    const hostname = host.startsWith('[')
-      ? host.slice(1, host.indexOf(']'))
-      : host.split(':')[0];
-    return isLoopbackHost(hostname);
-  };
-  const host = getHeader('host');
-  const forwardedHost = getHeader('x-forwarded-host');
-  if (!host || !host.split(',').every(isLoopbackHostHeader)) return false;
-  if (forwardedHost && !forwardedHost.split(',').every(isLoopbackHostHeader)) return false;
-
-  // A loopback proxy may preserve the original client. Forwarding headers can
-  // only downgrade trust: every reported hop must also be loopback.
-  const forwarded = getHeader('x-forwarded-for')
-    .split(',')
-    .map((address) => address.trim())
-    .filter(Boolean);
-  if (forwarded.length > 0) return forwarded.every(isLoopbackHost);
-  // Any other proxy marker (including an empty X-Forwarded-For) means a proxy
-  // is in front and the real client is unknown, so it is not a local browser.
-  if (PROXY_HEADERS.some(hasHeader)) return false;
-  // Residual limit: a proxy that adds no headers at all (e.g. bare nginx
-  // proxy_pass) is indistinguishable from a direct local browser. Such
-  // deployments must set X-Forwarded-For or use OPERATOR_BOOTSTRAP_SECRET.
-  return true;
+  const host = getHeader('host').trim();
+  const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
+  return Boolean(host) && isLoopbackHost(hostname) && !FORWARDING_HEADERS.some(hasHeader);
 };
 
 const submittedSecret = (body = {}) => {
@@ -99,33 +78,19 @@ const submittedSecret = (body = {}) => {
   return typeof value === 'string' ? value : '';
 };
 
-// Keep one active KDF across all peers, with a bounded FIFO for concurrent requests.
-let pendingPasswordHashes = 0;
-let passwordHashTail = Promise.resolve();
 const checkPasswordSize = (password) => {
   if (Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
     throw httpError(400, `Password must be at most ${MAX_PASSWORD_BYTES} bytes`);
   }
 };
-const hashPassword = async (password, saltHex) => {
+const hashPassword = (password, saltHex) => {
   checkPasswordSize(password);
-  if (pendingPasswordHashes >= MAX_PASSWORD_HASH_JOBS) {
-    throw httpError(429, 'Password verification queue is full; retry later', { 'Retry-After': '1' });
-  }
-  pendingPasswordHashes += 1;
-  const job = passwordHashTail.then(() => new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     crypto.scrypt(password, Buffer.from(saltHex, 'hex'), 32, (error, key) => {
       if (error) return reject(error);
       resolve(key.toString('hex'));
     });
-  }));
-  // Preserve the job error for its caller and let the next queued job start.
-  passwordHashTail = job.then(() => undefined, () => undefined);
-  try {
-    return await job;
-  } finally {
-    pendingPasswordHashes -= 1;
-  }
+  });
 };
 
 const makeRecord = async (password) => {
@@ -141,34 +106,11 @@ const makeRecord = async (password) => {
 };
 
 /**
- * Operator auth starts in a fail-closed bootstrap state. The first password may
- * be enrolled from loopback, or remotely with an out-of-band bootstrap secret.
- * Bootstrap credentials are only accepted while no password is enrolled.
- *
- * @param {Object} [opts]
- * @param {string} [opts.authFile]
- * @param {Function} [opts.readJSON]
- * @param {Function} [opts.writeJSON]
- * @param {string} [opts.bootstrapSecret]
- * @param {string} [opts.bootstrapSecretFile]
- * @param {string} [opts.localBootstrapSecretFile] While bootstrapping with no
- *   configured secret, a generated owner-only secret file that enrollment must
- *   present (X-Operator-Bootstrap). It never enables a remote listener.
- * @param {Function} [opts.onPasswordChanged] Called after successful credential persistence
- * @param {Function} [opts.onSessionsRevoked] Called after sign-out bumps the session epoch
- * @param {() => number} [opts.now] Clock for the peer attempt window
- * @param {(req: import('express').Request) => boolean} [opts.isTrustedBootstrapRequest]
- */
-const authFileUnreadableError = () => ({
-  success: false,
-  error: 'Operator auth file is unreadable; move data/operator-auth.json aside and restart the gateway to re-enroll',
-});
-
-/**
  * @param {string} file
  * @returns {string|null} Why the file is unreadable, or null when it is
- *   missing or holds a recognized record (a password, or the cleared
- *   marker from earlier releases). Anything else present is invalid.
+ *   missing or holds a password record. A leftover `{ state: 'bootstrap' }`
+ *   marker from earlier releases counts as "no password yet". Anything else
+ *   present is invalid.
  */
 const unreadableAuthFileReason = (file) => {
   let content;
@@ -187,78 +129,61 @@ const unreadableAuthFileReason = (file) => {
   }
 };
 
-const loadOrCreateLocalSecret = (file) => {
-  try {
-    const existing = fs.readFileSync(file, 'utf8').split('\n')[0].trim();
-    if (Buffer.byteLength(existing) >= MIN_BOOTSTRAP_SECRET_LENGTH) {
-      fs.chmodSync(file, 0o600);
-      return existing;
-    }
-  } catch { /* missing or unreadable: generate a fresh one */ }
-  return createLocalSecret(file);
-};
+const authFileUnreadableError = () => ({
+  success: false,
+  error: 'Operator auth file is unreadable; move data/operator-auth.json aside and restart the gateway to re-enroll',
+});
 
-const createLocalSecret = (file) => {
-  const secret = crypto.randomBytes(32).toString('hex');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  atomicWriteSync(file, `${secret}\n`);
-  return secret;
-};
-
+/**
+ * Operator auth starts in a fail-closed bootstrap state. The first password is
+ * enrolled either from a direct loopback connection (no secret configured, so
+ * the gateway is loopback-only) or, when OPERATOR_BOOTSTRAP_SECRET is set
+ * (Docker, Umbrel, remote binds), by presenting that secret out of band. It is
+ * only accepted while no password is enrolled.
+ *
+ * @param {Object} [opts]
+ * @param {string} [opts.authFile]
+ * @param {Function} [opts.readJSON]
+ * @param {Function} [opts.writeJSON]
+ * @param {string} [opts.bootstrapSecret]
+ * @param {string} [opts.bootstrapSecretFile] Deleted once a password is enrolled
+ * @param {Function} [opts.onPasswordChanged] Called after successful credential persistence
+ * @param {Function} [opts.onSessionsRevoked] Called after sign-out bumps the session epoch
+ * @param {() => number} [opts.now] Clock for the failed-attempt window
+ */
 const createOperatorAuth = ({
   authFile = null,
   readJSON = null,
   writeJSON = null,
   bootstrapSecret = '',
   bootstrapSecretFile = '',
-  localBootstrapSecretFile = '',
   onPasswordChanged = null,
   onSessionsRevoked = null,
-  isTrustedBootstrapRequest = isLoopbackRequest,
   now = Date.now,
-  trustProxy = process.env.OPERATOR_TRUST_PROXY === 'true',
 } = {}) => {
-  const attempts = new Map();
-  // Behind a reverse proxy every client shares the proxy's socket address, so
-  // one party could lock the operator out. With OPERATOR_TRUST_PROXY the proxy
-  // must append or overwrite X-Forwarded-For; the last hop (the one it wrote)
-  // keys the budget, since earlier hops are client-controlled.
-  const peerOf = (req) => {
-    const socketPeer = req?.socket?.remoteAddress;
-    if (!trustProxy) return socketPeer;
-    const raw = req?.headers?.['x-forwarded-for'];
-    const hops = (Array.isArray(raw) ? raw.join(',') : String(raw || '')).split(',');
-    const last = hops[hops.length - 1].trim();
-    return net.isIP(last) ? last : socketPeer;
+  // Single operator: one process-wide budget of failed credential checks per
+  // window. A budget slot is reserved before hashing (so parallel guesses
+  // cannot all pass the check) and refunded when the credential is correct.
+  let window = { count: 0, expires: 0 };
+  const reserveAttempt = () => {
+    const time = now();
+    if (time >= window.expires) window = { count: 0, expires: time + ATTEMPT_WINDOW_MS };
+    if (window.count >= MAX_ATTEMPTS) {
+      const retryAfter = String(Math.max(1, Math.ceil((window.expires - time) / 1000)));
+      throw httpError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
+    }
+    window.count += 1;
+    return window;
   };
-  // A successful credential check must not consume the failed-attempt budget.
   const refundAttempt = (req) => {
     const entry = req?.operatorAttemptEntry;
     if (!entry) return;
     req.operatorAttemptEntry = null;
     if (entry.count > 0) entry.count -= 1;
   };
-  const reserveAttempt = (peer = 'unknown') => {
-    const time = now();
-    for (const [tracked, entry] of attempts) {
-      if (time >= entry.expires) attempts.delete(tracked);
-    }
-    // Without a trusted proxy, forwarded headers never create a fresh budget. Unknown peers share one.
-    let entry = attempts.get(peer);
-    if (!entry && attempts.size < MAX_TRACKED_PEERS) {
-      entry = { count: 0, expires: time + ATTEMPT_WINDOW_MS };
-      attempts.set(peer, entry);
-    }
-    if (!entry || entry.count >= MAX_ATTEMPTS) {
-      const retryAfter = String(Math.max(1, Math.ceil(((entry?.expires || time + ATTEMPT_WINDOW_MS) - time) / 1000)));
-      throw httpError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
-    }
-    entry.count += 1;
-    return entry;
-  };
   const limitAttempts = (req, res, next) => {
     try {
-      req.operatorAttemptEntry = reserveAttempt(peerOf(req));
+      req.operatorAttemptEntry = reserveAttempt();
       req.operatorAttemptReserved = true;
       next();
     } catch (error) {
@@ -272,8 +197,8 @@ const createOperatorAuth = ({
     }
     next();
   };
+
   let record = null;
-  let legacyMarker = false;
   // A present-but-unreadable auth file must NOT look like "no password set":
   // that would reopen bootstrap enrollment. Fail closed until the operator
   // moves the file aside.
@@ -286,7 +211,6 @@ const createOperatorAuth = ({
     } else {
       const saved = readJSON(authFile, null);
       if (saved?.salt && saved?.hash) record = saved;
-      else legacyMarker = saved?.state === 'bootstrap';
     }
   }
 
@@ -296,30 +220,13 @@ const createOperatorAuth = ({
 
   const hasPassword = () => Boolean(record?.salt && record?.hash);
   const isBootstrapping = () => !hasPassword() && !authFileUnreadable;
-  const isRequired = () => true;
-  // Earlier versions could leave a marker after password removal. A configured
-  // secret or an existing file may already have been disclosed during enrollment.
-  // Leave the marker in place until enrollment replaces it, including across restarts.
-  const legacySecretFile = legacyMarker
-    ? bootstrapSecretFile || localBootstrapSecretFile || path.join(path.dirname(authFile), 'operator-bootstrap-secret')
-    : '';
-  const remoteSecret = legacyMarker
-    ? (bootstrapSecretFile ? createLocalSecret(legacySecretFile) : '')
-    : bootstrapSecret;
-  const hasRemoteBootstrap = () => Boolean(isBootstrapping() && remoteSecret);
-  const allowsTrustedBootstrap = (req) => !legacyMarker && isTrustedBootstrapRequest(req);
-  if (isBootstrapping() && !hasRemoteBootstrap() && !localBootstrapSecretFile && !legacySecretFile) {
-    log('WARN', '🔐 Operator bootstrap is open to loopback requests. A local reverse proxy must send X-Forwarded-For with the real client address; otherwise set OPERATOR_BOOTSTRAP_SECRET.');
-  }
-
-  // Locality cannot be proven from headers (a bare reverse proxy adds none), so
-  // the generated file is the only proof a host operator can give.
-  const localSecretFile = legacySecretFile || localBootstrapSecretFile;
-  let localBootstrapSecret = '';
-  if (localSecretFile && !hasRemoteBootstrap() && isBootstrapping()) {
-    localBootstrapSecret = legacyMarker ? createLocalSecret(localSecretFile) : loadOrCreateLocalSecret(localSecretFile);
-    log('WARN', `🔐 Operator enrollment requires the bootstrap secret in ${localSecretFile} (owner-only; enter it in the setup screen).`);
-  }
+  const hasRemoteBootstrap = () => Boolean(isBootstrapping() && bootstrapSecret);
+  // With a secret configured it is always required; without one the gateway is
+  // loopback-only and a direct local browser may enroll.
+  const allowsLocalBootstrap = (req) => !hasRemoteBootstrap() && isLoopbackRequest(req);
+  const canBootstrap = (req) => (hasRemoteBootstrap()
+    ? timingSafeEqual(req.get(BOOTSTRAP_HEADER), bootstrapSecret)
+    : allowsLocalBootstrap(req));
 
   // Sessions are signed with a random per-install key that is independent of the
   // password hash, and carry the epoch they were minted in. Bumping the epoch
@@ -357,28 +264,19 @@ const createOperatorAuth = ({
     return record === expected && timingSafeEqual(hash, expected.hash);
   };
 
-  const bootstrapSecretMatches = (req) => {
-    const expected = hasRemoteBootstrap() ? remoteSecret : localBootstrapSecret;
-    return Boolean(expected) && timingSafeEqual(req.get(BOOTSTRAP_HEADER), expected);
-  };
-
-  const canBootstrap = (req) => (
-    (allowsTrustedBootstrap(req) && requestOriginMatches(req)) || bootstrapSecretMatches(req)
-  );
-
   const persist = (next) => {
     if (authFile && writeJSON) writeJSON(authFile, next);
     record = next;
   };
 
-  const authenticate = async (headers = {}, peer, attemptReserved = false) => {
+  const authenticate = async (headers = {}, attemptReserved = false) => {
     if (!hasPassword()) return null;
 
     const bearer = readBearerToken(headers.authorization);
     if (bearer) {
       // Reserve before the KDF so every credential entry point shares the same
-      // peer budget. Successful automation does not accumulate failed guesses.
-      const attempt = attemptReserved ? null : reserveAttempt(peer);
+      // budget. Successful automation does not accumulate failed guesses.
+      const attempt = attemptReserved ? null : reserveAttempt();
       if (await passwordMatches(bearer)) {
         if (attempt) attempt.count -= 1;
         return { source: 'bearer' };
@@ -391,7 +289,7 @@ const createOperatorAuth = ({
   };
 
   const requireAuth = async (req, res, next) => {
-    const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
+    const auth = await authenticate(req.headers, req.operatorAttemptReserved);
     if (!auth) return res.status(401).json({ success: false, error: 'Operator authentication required' });
     if (auth.source === 'session' && !requestOriginMatches(req)) {
       return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
@@ -407,7 +305,7 @@ const createOperatorAuth = ({
   // operator's cookie.
   const authorizeUpgrade = async (req) => {
     if (!requestOriginMatches(req, { websocket: true })) return false;
-    return Boolean(await authenticate(req.headers, peerOf(req)));
+    return Boolean(await authenticate(req.headers));
   };
 
   const setSessionCookie = (req, res) => {
@@ -424,7 +322,7 @@ const createOperatorAuth = ({
 
   const registerSessionRoutes = (app) => {
     app.get('/api/auth/session', async (req, res) => {
-      const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
+      const auth = await authenticate(req.headers, req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
@@ -433,7 +331,7 @@ const createOperatorAuth = ({
         authenticated: Boolean(auth),
         required: true,
         bootstrapRequired: isBootstrapping(),
-        bootstrapSecretRequired: isBootstrapping() && !allowsTrustedBootstrap(req),
+        bootstrapSecretRequired: isBootstrapping() && !allowsLocalBootstrap(req),
         ...(authFileUnreadable && { authFileUnreadable: true }),
       });
     });
@@ -462,7 +360,7 @@ const createOperatorAuth = ({
       if (isBootstrapping() && !canBootstrap(req)) {
         return res.status(403).json({ success: false, error: 'Initial operator setup requires loopback access or a valid bootstrap secret' });
       }
-      const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
+      const auth = await authenticate(req.headers, req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
@@ -485,10 +383,8 @@ const createOperatorAuth = ({
         sessionEpoch: sessionEpoch() + 1,
       });
       onPasswordChanged?.();
-      localBootstrapSecret = '';
-      for (const file of new Set([bootstrapSecretFile, localSecretFile])) {
-        if (!file) continue;
-        try { fs.unlinkSync(file); } catch { /* a password is already enrolled */ }
+      if (bootstrapSecretFile) {
+        try { fs.unlinkSync(bootstrapSecretFile); } catch { /* already gone, or a password is enrolled */ }
       }
       setSessionCookie(req, res);
       log('INFO', '🔐 Operator password set — gateway sign-in is now required');
@@ -496,7 +392,7 @@ const createOperatorAuth = ({
     });
 
     app.delete('/api/auth/session', async (req, res) => {
-      const auth = await authenticate(req.headers, peerOf(req), req.operatorAttemptReserved);
+      const auth = await authenticate(req.headers, req.operatorAttemptReserved);
       if (auth?.source === 'session' && !requestOriginMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
@@ -518,7 +414,6 @@ const createOperatorAuth = ({
     hasPassword,
     hasRemoteBootstrap,
     isBootstrapping,
-    isRequired,
   };
 };
 

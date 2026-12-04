@@ -1,0 +1,2 @@
+- Fixed: a crash or forced kill during a settings save no longer blocks every later config write until a cold restart. The next save reclaims the lock once the crashed process is gone, while a running writer is never displaced.
+- Simplified backup restore: archives are listed and extracted by `unzip` into a private staging area, which is then checked before anything is applied. Unsafe paths, links, special files and corrupt archives are still refused before any engine is stopped.
