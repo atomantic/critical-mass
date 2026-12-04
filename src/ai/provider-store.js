@@ -19,7 +19,7 @@ const { AiEndpointError, createProviderFetch, restoreRedactedValues, scrubSecret
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
 const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const MODEL_FIELDS = ['defaultModel', 'lightModel', 'mediumModel', 'heavyModel'];
+const MODEL_FIELDS = ['defaultModel'];
 const API_PROVIDER_FIELDS = ['type', 'name', 'endpoint', 'apiKey', 'models', ...MODEL_FIELDS, 'timeout', 'enabled'];
 const DEFAULT_TIMEOUT_MS = 300000;
 const PROBE_TIMEOUT_MS = 15000;
@@ -255,9 +255,6 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
         apiKey: '',
         models: [],
         defaultModel: null,
-        lightModel: null,
-        mediumModel: null,
-        heavyModel: null,
         timeout: DEFAULT_TIMEOUT_MS,
         enabled: true,
         ...pickProviderFields(restoreRedactedValues(body, sample)),
