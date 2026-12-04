@@ -36,6 +36,13 @@ describe('UpDown replay integrity', () => {
     )
   })
 
+  it('seeds nothing for a timeframe whose only candles have not completed', () => {
+    const decisionTs = Date.UTC(2026, 0, 1, 12, 17)
+    const seeded = {}
+    seedCompletedCandles({ seedCandles: (tf, rows) => { seeded[tf] = rows } }, { '1h': [{ timestamp: decisionTs, close: 999 }] }, decisionTs, ['1h'])
+    assert.equal(seeded['1h'], undefined)
+  })
+
   it('seeds exactly the latest completed bucket on every signal timeframe, even mid-bucket', () => {
     for (const decisionTs of [Date.UTC(2026, 0, 1, 12), Date.UTC(2026, 0, 1, 12, 17)]) {
       const tfCandles = {}
