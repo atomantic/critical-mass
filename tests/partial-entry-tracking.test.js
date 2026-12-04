@@ -42,6 +42,7 @@ adapters.getAdapter = () => ({
 const { createRegimeEngine } = require('../src/regime-engine');
 const { collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime-pure-helpers');
 const { createOrderExecutor } = require('../src/order-executor');
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
 
 const TEST_PAIR = '__testpartial__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);
@@ -81,8 +82,8 @@ const makeExecutor = (over = {}) => ({
   ...over,
 });
 
-const makeEngine = (adapter, executor) => {
-  const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
+const makeEngine = (adapter, executor, callbacks = {}) => {
+  const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, callbacks);
   eng._test.setRunning(true);
   eng._test.setProductDetails(PRODUCT_DETAILS);
   eng._test.setAdapter(adapter);
@@ -362,6 +363,171 @@ describe('ledger drift sweep', () => {
     } finally {
       reconciliationOverride = null;
     }
+  });
+});
+
+describe('ledger drift ownership classification', () => {
+  const missingFill = (orderId, side = 'buy') => ({
+    tradeId: `t-${orderId}`, orderId, side, price: 2500, size: 0.01, quoteAmount: 25, fee: 0.02, timestamp: Date.now(),
+  });
+  const ownTag = () => createEngineClientOrderId('coinbase', TEST_PAIR);
+
+  // Captures what the sweep logs; the context logger writes warn to
+  // console.warn and everything else to console.log.
+  const captureLogs = (t) => {
+    const warns = [];
+    const infos = [];
+    t.mock.method(console, 'warn', (...args) => warns.push(args.join(' ')));
+    t.mock.method(console, 'log', (...args) => infos.push(args.join(' ')));
+    return { warns, infos };
+  };
+
+  // A mock adapter with ONLY getOrder: any ledger-write or order-placement call
+  // would throw, so a passing sweep proves it stayed read-only.
+  const makeSweepEngine = (getOrder, callbacks = {}) => {
+    const eng = makeEngine({ getOrder }, {}, callbacks);
+    eng._getPositionState().engineStartTime = Date.now() - 86_400_000;
+    return eng;
+  };
+
+  it('reports an order carrying the fund\'s client order id under fillDrift.own and warns', async (t) => {
+    const { warns } = captureLogs(t);
+    const eng = makeSweepEngine(async () => ({ clientOrderId: ownTag() }));
+    stubbedExchangeFills = [missingFill('own-order-1'), { ...missingFill('own-order-1'), tradeId: 't-own-2' }];
+
+    await eng._test.sweepLedgerDrift();
+
+    const drift = eng._test.getFillDrift();
+    assert.equal(drift.own.orders, 1);
+    assert.equal(drift.own.fills, 2);
+    assert.deepEqual(drift.own.orderIds, ['own-order-1']);
+    assert.ok(Math.abs(drift.own.netAsset - 0.02) < 1e-8, `own net asset, got ${drift.own.netAsset}`);
+    assert.equal(drift.unknownOrders, 0);
+    const warn = warns.find(message => message.includes('own order'));
+    assert.ok(warn, 'own missed fills are logged at warn');
+    assert.ok(warn.includes('own-order-1'), 'the warning names the order id');
+  });
+
+  it('treats untagged and other-fund orders as foreign: no warn, nothing under own', async (t) => {
+    const { warns, infos } = captureLogs(t);
+    const eng = makeSweepEngine(async (id) => ({
+      clientOrderId: id === 'other-fund' ? createEngineClientOrderId('coinbase', 'ETH-USDC') : null,
+    }));
+    stubbedExchangeFills = [missingFill('untagged'), missingFill('other-fund')];
+
+    await eng._test.sweepLedgerDrift();
+
+    const drift = eng._test.getFillDrift();
+    assert.equal(drift.orders, 2, 'both still count in the account-wide totals');
+    assert.equal(drift.own.orders, 0);
+    assert.equal(drift.unknownOrders, 0);
+    assert.equal(warns.filter(message => message.includes('own order')).length, 0);
+    assert.ok(infos.some(message => message.includes('foreign activity expected')), 'the info line is kept');
+  });
+
+  it('does not count an order dismissed in Manual Trades', async () => {
+    const lookups = [];
+    const eng = makeSweepEngine(
+      async (id) => { lookups.push(id); return { clientOrderId: ownTag() }; },
+      { getManualTradeStore: () => ({ isFillDismissed: id => id === 'dismissed-1' }) },
+    );
+    stubbedExchangeFills = [missingFill('dismissed-1')];
+
+    await eng._test.sweepLedgerDrift();
+
+    const drift = eng._test.getFillDrift();
+    assert.equal(drift.fills, 0);
+    assert.equal(drift.own.orders, 0);
+    assert.deepEqual(lookups, [], 'a dismissed order is never fetched');
+  });
+
+  it('classifies orders the ledger or fund state already references without an exchange lookup', async () => {
+    const lookups = [];
+    const eng = makeSweepEngine(async (id) => { lookups.push(id); return { clientOrderId: null }; });
+    const pos = eng._getPositionState();
+    pos.pendingEntryOrders = [{ orderId: 'pending-entry', sizeUsdc: 10 }];
+    pos.celestialBodies = [{ bodyId: 'b1', tpOrderId: 'body-tp', buyOrders: [{ orderId: 'body-buy' }] }];
+    stubbedExchangeFills = [missingFill('pending-entry'), missingFill('body-tp', 'sell'), missingFill('body-buy')];
+
+    await eng._test.sweepLedgerDrift();
+
+    assert.equal(eng._test.getFillDrift().own.orders, 3);
+    assert.deepEqual(lookups, []);
+  });
+
+  it('looks up at most 20 uncached orders per sweep and never refetches a classified one', async () => {
+    const lookups = [];
+    const eng = makeSweepEngine(async (id) => { lookups.push(id); return { clientOrderId: ownTag() }; });
+    stubbedExchangeFills = Array.from({ length: 50 }, (_, i) => missingFill(`bulk-${i}`));
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(lookups.length, 20, 'first sweep is capped');
+    assert.equal(eng._test.getFillDrift().own.orders, 20);
+    assert.equal(eng._test.getFillDrift().unknownOrders, 30);
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(lookups.length, 40);
+    await eng._test.sweepLedgerDrift();
+    assert.equal(lookups.length, 50);
+    assert.equal(eng._test.getFillDrift().own.orders, 50);
+    assert.equal(eng._test.getFillDrift().unknownOrders, 0);
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(lookups.length, 50, 'classified orders are cached');
+    assert.equal(new Set(lookups).size, 50, 'no order was fetched twice');
+  });
+
+  it('lets failing lookups yield their budget so older orders still get classified', async () => {
+    const lookups = [];
+    const failing = new Set(Array.from({ length: 20 }, (_, i) => `new-${i}`));
+    const eng = makeSweepEngine(async (id) => {
+      lookups.push(id);
+      if (failing.has(id)) throw new Error('lookup failed');
+      return { clientOrderId: ownTag() };
+    });
+    // Newest first: the 20 failing orders sort ahead of the 5 older, healthy ones.
+    stubbedExchangeFills = [
+      ...Array.from({ length: 20 }, (_, i) => missingFill(`new-${i}`)),
+      ...Array.from({ length: 5 }, (_, i) => missingFill(`old-${i}`)),
+    ];
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 0, 'the first sweep spends its budget on the failing orders');
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 5, 'the next sweep reaches the older orders');
+  });
+
+  it('re-reads fund state each sweep, so a cached foreign verdict flips to own once the fund tracks the order', async () => {
+    const eng = makeSweepEngine(async () => ({ clientOrderId: null }));
+    stubbedExchangeFills = [missingFill('late-tracked')];
+
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 0);
+
+    eng._getPositionState().pendingEntryOrders = [{ orderId: 'late-tracked', sizeUsdc: 10 }];
+    await eng._test.sweepLedgerDrift();
+    assert.equal(eng._test.getFillDrift().own.orders, 1);
+  });
+
+  it('leaves an order unknown when its lookup fails, and retries it next sweep', async () => {
+    let failing = true;
+    const eng = makeSweepEngine(async () => {
+      if (failing) throw new Error('rate limited');
+      return { clientOrderId: ownTag() };
+    });
+    stubbedExchangeFills = [missingFill('flaky-1')];
+
+    await eng._test.sweepLedgerDrift();
+    let drift = eng._test.getFillDrift();
+    assert.equal(drift.unknownOrders, 1, 'a failed lookup does not fail the sweep');
+    assert.equal(drift.own.orders, 0);
+    assert.equal(drift.orders, 1, 'the totals are still published');
+
+    failing = false;
+    await eng._test.sweepLedgerDrift();
+    drift = eng._test.getFillDrift();
+    assert.equal(drift.unknownOrders, 0);
+    assert.equal(drift.own.orders, 1);
   });
 });
 

@@ -122,7 +122,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
       <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} setResetCycleConfirm={setResetCycleConfirm} resettingCycle={resettingCycle} />
 
-      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} />
+      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
 
       {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
       <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />

@@ -208,6 +208,9 @@ const runEngine = ({ proc = process } = {}) => {
   };
 
   const createEngineCallbacks = (exchange, pair) => ({
+    // The shared per-fund store, so the ledger drift sweep sees the same
+    // dismissals the Manual Trades handlers write.
+    getManualTradeStore: () => getManualTradeStore(exchange, pair),
     onHealthChange: (mode, reason) =>
       ioProxy.emit('regime:health', { exchange, pair, mode, reason, message: reason || `Health: ${mode}` }),
     onStatusUpdate: (status) => {
