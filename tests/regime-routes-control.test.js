@@ -501,65 +501,79 @@ describe('POST /api/:exchange/regime/convert-dca', () => {
   });
 });
 
-// Issue #2100: an import rewrites state.json in the engine process, so the
-// gateway runs it under the fund's DCA write lock; a preview takes no lock.
-describe('POST /api/:exchange/regime/convert-dca gateway DCA serialization', () => {
-  const dcaEngine = require('../src/fund-write-queue');
-  const { deferred } = require('./helpers/deferred');
-  const holdFundWrite = (label = 'test-dca-cycle') => {
-    const gate = deferred();
-    const done = dcaEngine.runFundWrite(label, 'cryptocom', 'CRO_USD', () => gate.promise);
-    return { release: () => gate.resolve({ success: true }), done };
-  };
+describe('POST /api/:exchange/regime/convert-dca import admission and deadlines', () => {
   afterEach(() => mock.restoreAll());
 
-  it('waits for an in-flight DCA write on the fund before sending the import', async () => {
-    const calls = [];
+  it('forwards concurrent imports so the engine can refuse a second import for the fund', async () => {
+    const { deferred } = require('./helpers/deferred');
+    const { setImmediate: nextTurn } = require('node:timers/promises');
+    const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
+    const dcaConverter = require('../src/dca-converter');
+    const fenceEntered = deferred();
+    const finishFence = deferred();
+    const handlers = new Map();
+    const execute = mock.method(dcaConverter, 'executeConversion', () => ({ imported: 1 }));
+    registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+      resolvePair: (_exchange, pair) => pair,
+      fundKey, fundLabel, readBooleanFlag,
+      regimeEngines: new Map(),
+      convertingFunds: new Set(),
+      logger: () => ({ warn() {}, error() {} }),
+      isStartInFlight: () => false,
+      isDcaImportPending: () => false,
+      invalidateStandaloneLedger() {},
+      fenceMarketDataService: () => {
+        fenceEntered.resolve();
+        return finishFence.promise;
+      },
+      startMarketDataService: async () => ({ success: true }),
+    });
+    const app = setupApp((channel, payload, exchange, pair) => handlers.get(channel)(payload, exchange, pair));
+    const endpoint = 'POST /api/:exchange/regime/convert-dca';
+    const req = reqFor({ preview: false });
+    const first = invoke(app, endpoint, req);
+    let second;
+    try {
+      await Promise.race([fenceEntered.promise, first.then(() => assert.fail('import settled before entering the fence'))]);
+      second = invoke(app, endpoint, req);
+      const refusal = await Promise.race([
+        second,
+        nextTurn().then(() => assert.fail('the second import waited for the first import to finish')),
+      ]);
+      assert.equal(refusal.statusCode, 400);
+      assert.deepEqual(refusal.body, {
+        success: false, exchange: 'cryptocom', pair: 'CRO_USD',
+        error: 'A DCA import is already running for this fund', retryable: true,
+      });
+    } finally {
+      finishFence.resolve({ drained: true });
+      await Promise.all([first, second]);
+    }
+    const res = await first;
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body, { success: true, preview: false, exchange: 'cryptocom', pair: 'CRO_USD', imported: 1 });
+    assert.equal(execute.mock.callCount(), 1);
+  });
+
+  it('gives the engine an import deadline earlier than the IPC timeout', async () => {
+    let seen;
     const app = setupApp((op, payload, exchange, pair, timeoutMs) => {
-      calls.push({ payload, timeoutMs });
+      seen = { payload, timeoutMs };
       return Promise.resolve({ success: true, preview: false });
     });
-    const cycle = holdFundWrite();
 
-    const pending = invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false, merge: true }));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(calls.length, 0, 'the import is queued behind the DCA cycle');
-
-    const releasedAt = Date.now();
-    cycle.release();
-    await cycle.done;
-    const res = await pending;
+    const before = Date.now();
+    const res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false, merge: true }));
 
     assert.equal(res.statusCode, 200);
-    assert.equal(calls.length, 1);
-    const [{ payload, timeoutMs }] = calls;
-    assert.equal(payload.preview, false);
-    assert.equal(payload.merge, true);
-    assert.equal(timeoutMs, 50_000);
-    // The engine's deadline is measured from when the lock was acquired, and
-    // ends before the gateway's own IPC deadline releases the lock.
-    assert.ok(payload.deadlineAt >= releasedAt + 40_000 - 1_000, `deadlineAt ${payload.deadlineAt - releasedAt}ms after release`);
-    assert.ok(payload.deadlineAt <= Date.now() + 40_000);
+    assert.equal(seen.payload.preview, false);
+    assert.equal(seen.payload.merge, true);
+    assert.equal(seen.timeoutMs, 50_000);
+    assert.ok(seen.payload.deadlineAt >= before + 40_000);
+    assert.ok(seen.payload.deadlineAt <= Date.now() + 40_000);
   });
 
-  it('holds the fund lock until the engine replies, so a DCA write cannot start mid-import', async () => {
-    const reply = deferred();
-    const order = [];
-    const app = setupApp(() => reply.promise.then((result) => { order.push('import'); return result; }));
-
-    const pending = invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false }));
-    await new Promise((resolve) => setImmediate(resolve));
-    const cycle = dcaEngine.runFundWrite('test-dca-cycle', 'cryptocom', 'CRO_USD', async () => { order.push('cycle'); return {}; });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(order, [], 'the DCA write waits for the import');
-
-    reply.resolve({ success: true, preview: false });
-    await Promise.all([pending, cycle]);
-    assert.deepEqual(order, ['import', 'cycle']);
-  });
-
-  it('keeps an IPC timeout under the lock a 503, not a domain 400', async () => {
-    const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
+  it('returns 503 when the IPC import request times out', async () => {
     const app = setupApp(() => Promise.reject(Object.assign(new Error('IPC request timeout: regime:convert-dca (cryptocom)'), { code: IPC_ERROR_CODE.TIMEOUT })));
 
     const res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false }));
@@ -568,37 +582,15 @@ describe('POST /api/:exchange/regime/convert-dca gateway DCA serialization', () 
     assert.match(res.body.error, /Engine unavailable/);
   });
 
-  it('answers 503 dca-busy without calling the engine when the fund queue is saturated', async () => {
-    let called = false;
-    const app = setupApp(() => { called = true; return Promise.resolve({ success: true }); });
-    const held = Array.from({ length: dcaEngine.MAX_FUND_OPERATIONS }, () => holdFundWrite());
-    let res;
-    try {
-      res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false }));
-    } finally {
-      for (const write of held) write.release();
-      await Promise.all(held.map((write) => write.done));
-    }
-
-    assert.equal(res.statusCode, 503);
-    assert.equal(res.body.code, 'dca-busy');
-    assert.equal(called, false);
-  });
-
-  it('runs a preview without waiting on the fund lock and sends no deadline', async () => {
+  it('uses the default IPC timeout and sends no deadline for a preview', async () => {
     let seen;
     const app = setupApp((op, payload, exchange, pair, timeoutMs) => { seen = { payload, timeoutMs }; return Promise.resolve({ success: true, preview: true }); });
-    const cycle = holdFundWrite();
 
-    try {
-      const res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: true, merge: true }));
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(seen.payload, { preview: true, merge: true });
-      assert.equal(seen.timeoutMs, undefined);
-    } finally {
-      cycle.release();
-      await cycle.done;
-    }
+    const res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: true, merge: true }));
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(seen.payload, { preview: true, merge: true });
+    assert.equal(seen.timeoutMs, undefined);
   });
 });
 

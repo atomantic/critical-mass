@@ -58,9 +58,12 @@ test('exchanges prints each configured exchange', async () => {
   const { output, exitCode, calls } = await runCli(['exchanges']);
   assert.equal(exitCode, 0);
   assert.deepEqual(calls, [['layout-preflight']]);
-  assert.ok(output.includes('coinbase:'));
-  assert.ok(output.includes('  Product: BTC-USDC'));
-  assert.ok(output.includes('  Dry-Run: true'));
+  assert.deepEqual(output.split('\n').filter(Boolean), [
+    '=== Configured Exchanges ===',
+    'coinbase:',
+    '  Product: BTC-USDC',
+    '  Dry-Run: true',
+  ]);
 });
 
 test('no command prints usage, exits 0 and runs no preflight', async () => {

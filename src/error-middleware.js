@@ -20,7 +20,6 @@
 
 const { createContextLogger } = require('./logger');
 const { scrubSecretText } = require('./ai-security');
-const { sendDcaBusyResponse } = require('./routes/route-utils');
 
 // Whether a value is a usable HTTP status code for our own response — guards
 // against adapter/exchange errors whose `.status` carries a different
@@ -39,16 +38,6 @@ const routeErrorLogger = createContextLogger({ module: 'server' });
  */
 const errorMiddleware = (err, req, res, next) => {
   if (res.headersSent) return next(err);
-
-  if (err?.code === 'dca-busy') {
-    routeErrorLogger.warn(`⚠️ [503] ${req.method} ${req.originalUrl} → DCA queue full`, {
-      action: 'dca-busy',
-      method: req.method,
-      url: req.originalUrl,
-      code: 'dca-busy',
-    });
-    return sendDcaBusyResponse(res, err);
-  }
 
   const status = isHttpStatus(err?.status)
     ? err.status

@@ -149,36 +149,6 @@ const sendIpcFailure = (res, result) => {
 };
 
 /**
- * Whether an error or result is a typed DCA admission refusal (issue #1814).
- * @param {unknown} value
- * @returns {boolean}
- */
-const isDcaBusy = (value) => Boolean(
-  value && typeof value === 'object' && ('code' in value || 'name' in value) &&
-    (/** @type {any} */ (value).code === 'dca-busy' || /** @type {any} */ (value).name === 'DcaBusyError')
-);
-
-/**
- * Send a 503 response for a DCA admission refusal carrying Retry-After (issue #1814).
- * @param {import('express').Response} res
- * @param {any} failure
- */
-const sendDcaBusyResponse = (res, failure) => {
-  const retryAfter = failure?.retryAfter ?? 1;
-  if (typeof res.set === 'function') {
-    res.set('Retry-After', String(retryAfter));
-  } else if (typeof res.setHeader === 'function') {
-    res.setHeader('Retry-After', String(retryAfter));
-  }
-  return res.status(503).json({
-    success: false,
-    code: 'dca-busy',
-    error: failure?.message || failure?.error || 'DCA engine queue is full; retry after outstanding operations complete',
-    retryAfter: Number(retryAfter) || 1,
-  });
-};
-
-/**
  * Wrap an async route handler so a thrown error or rejected promise is
  * forwarded to Express's error pipeline via `next(err)` — funneled into the
  * JSON error-handling middleware registered in src/gateway-app.js — instead of
@@ -195,12 +165,7 @@ const sendDcaBusyResponse = (res, failure) => {
 const asyncRoute = (handler) => (req, res, next) =>
   Promise.resolve()
     .then(() => handler(req, res, next))
-    .catch((err) => {
-      if (isDcaBusy(err)) {
-        return sendDcaBusyResponse(res, err);
-      }
-      return next(err);
-    });
+    .catch(next);
 
 /**
  * @typedef {import('express').Request & {fund: {exchange: string, pair: string}}} FundRequest
@@ -326,4 +291,4 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   }));
 };
 
-module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, isDcaBusy, sendDcaBusyResponse, registerMonitorRoutes };
+module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, registerMonitorRoutes };
