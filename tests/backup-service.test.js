@@ -30,7 +30,7 @@ const {
   inspectBackup,
   getNewestBackupTimeAsync,
 } = require('../src/backup-service');
-const { isProtectedNonPortableSegment, isRestoreSkippedPath } = require('../src/backup-common');
+const { isRestoreSkippedPath } = require('../src/backup-common');
 const { GLOBAL_DEFAULTS } = require('../src/config-utils');
 Object.assign(pathsModule, originalPaths);
 after(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
@@ -511,13 +511,6 @@ describe('backup-service — credential exclusion', () => {
 
 describe('backup-service — non-portable path policy', () => {
   const portableConfig = { legacy: false, restoresConfig: true };
-
-  it('reserves run history and scorecard ownership names across filesystem casing rules', () => {
-    for (const segment of ['Runs', '.Maintenance-Lock.reclaim']) {
-      assert.equal(isProtectedNonPortableSegment(segment.normalize('NFC').toLowerCase()), true);
-    }
-    assert.equal(isProtectedNonPortableSegment('.maintenance-lock-history'), false);
-  });
 
   it('skips migration ownership and only the root backup directory', () => {
     assert.equal(isRestoreSkippedPath('.legacy-namespace-migration.lock', true, '.legacy-namespace-migration.lock', portableConfig), true);

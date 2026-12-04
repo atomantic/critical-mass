@@ -17,11 +17,7 @@ const { jsonReadError } = require('./json-diagnostics');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
 const { isPlainObject } = require('./value-guards');
 const { legacyRootArtifactTarget } = require('./migration');
-const { PER_FUND_FILES } = require('./fund-paths');
-const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('./dca-conversion-transaction');
 const {
-  FUND_STATE_MANIFEST_FILENAME,
-  isProtectedNonPortableSegment,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
   spawnAsync,
@@ -29,13 +25,6 @@ const {
 } = require('./backup-common');
 const { collectRootFilesFromEntries } = require('./backup-layout-translation');
 const { archivedDcaImportRefusal, dcaImportJournalPaths } = require('./fund-state-snapshots');
-
-// Protected names have case-sensitive meaning to the readers and exclusions.
-// A differently-cased spelling can alias them on a case-insensitive disk
-// without being recognized as accounting, credentials, a journal, or a lock.
-const PROTECTED_ARCHIVE_NAMES = new Set([
-  ...PER_FUND_FILES, FUND_STATE_MANIFEST_FILENAME, DCA_IMPORT_JOURNAL_FILENAME, 'updown-state.json',
-].map((name) => name.normalize('NFC').toLowerCase()));
 
 // Info-ZIP's listing is exact only for printable ASCII: Apple's build renders
 // other bytes as "?" or a stray lead byte, and every build renders control
@@ -63,10 +52,7 @@ const archiveCorrupt = (detail) => ({
  * original spelling for unzip -p while using the normalized path for every
  * layout, manifest and payload decision.
  *
- * Reject path traversal, absolute and drive paths, control characters, ambiguous
- * names, and file/directory collisions. Case and Unicode-equivalent spellings
- * are refused for portable restores on case-insensitive or
- * normalization-insensitive filesystems.
+ * Reject path traversal, absolute and drive paths, and control characters.
  * @param {string[]} names - Member names; directories end with "/"
  * @param {{listed?: boolean}} [options] - Names come from an unzip listing rather than the staged files
  * @returns {{ok: true, entries: string[], members: Map<string, string>} | {ok: false, code: string, error: string}}
@@ -74,7 +60,6 @@ const archiveCorrupt = (detail) => ({
 const parseArchivePaths = (names, { listed = false } = {}) => {
   const entries = [];
   const members = new Map();
-  const destinations = new Map();
   for (const name of names) {
     const directory = name.endsWith('/');
     if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\\\x00-\x1f\x7f]/.test(name) || (!listed && name.includes('\ufffd'))) {
@@ -90,22 +75,6 @@ const parseArchivePaths = (names, { listed = false } = {}) => {
     const canonical = segments.join('/');
     entries.push(directory ? `${canonical}/` : canonical);
     if (!directory) members.set(canonical, name);
-    if (listed && !isExactListedName(name)) continue;
-    for (const segment of segments) {
-      const folded = segment.normalize('NFC').toLowerCase();
-      const protectedName = PROTECTED_ARCHIVE_NAMES.has(folded) || isProtectedNonPortableSegment(folded);
-      if (protectedName && segment !== folded) return unsafePaths(`ambiguous protected name ${JSON.stringify(name)}`);
-    }
-    for (let i = 1; i <= segments.length; i++) {
-      const prefix = segments.slice(0, i).join('/');
-      const key = prefix.normalize('NFC').toLowerCase();
-      const kind = i < segments.length || directory ? 'directory' : 'file';
-      const previous = destinations.get(key);
-      if (previous && (previous.path !== prefix || previous.kind !== kind || kind === 'file')) {
-        return unsafePaths(`conflicting members ${JSON.stringify(previous.name)} and ${JSON.stringify(name)}`);
-      }
-      destinations.set(key, { path: prefix, kind, name });
-    }
   }
   return { ok: true, entries, members };
 };
@@ -157,54 +126,6 @@ const extractArchiveToStage = async (zipPath, stageDir) => {
     return unsafePaths('the extracted files differ from the archive listing');
   }
   return { ok: true, entries: [...extracted.members.keys()] };
-};
-
-/**
- * A path may alias an existing destination even when it has no duplicate in
- * the archive. Refuse differing case/Unicode spelling at every existing
- * component on all hosts, so a restore cannot overwrite a protected file on
- * a case-insensitive disk while bypassing the reader's exact-name rules.
- * @param {string} dataDir
- * @param {string[]} entries
- * @returns {{ok: true} | {ok: false, code: string, error: string}}
- */
-const checkDestinationAliases = (dataDir, entries) => {
-  const cached = new Map();
-  for (const entry of entries) {
-    const parts = entry.replace(/\/$/, '').split('/');
-    let dir = dataDir;
-    for (let index = 0; index < parts.length; index++) {
-      let names = cached.get(dir);
-      if (!names) {
-        try {
-          names = fs.readdirSync(dir);
-        } catch (error) {
-          if (error.code === 'ENOENT') break;
-          return { ok: false, code: 'destination-path-unsafe', error: `Cannot inspect restore destination ${dir}: ${error.message}. No files were changed.` };
-        }
-        cached.set(dir, names);
-      }
-      const segment = parts[index];
-      const folded = segment.normalize('NFC').toLowerCase();
-      const matches = names.filter((name) => name.normalize('NFC').toLowerCase() === folded);
-      if (matches.some((name) => name !== segment)) {
-        return { ok: false, code: 'destination-path-unsafe', error: `Archive path ${entry} aliases an existing destination with different spelling (${matches.join(', ')}). No files were changed.` };
-      }
-      if (!matches.length) break;
-      const next = path.join(dir, segment);
-      if (index < parts.length - 1) {
-        let stat;
-        try { stat = fs.lstatSync(next); } catch (error) {
-          return { ok: false, code: 'destination-path-unsafe', error: `Cannot inspect restore destination ${next}: ${error.message}. No files were changed.` };
-        }
-        if (!stat.isDirectory()) {
-          return { ok: false, code: 'destination-path-unsafe', error: `Restore destination parent ${next} is not a directory. No files were changed.` };
-        }
-      }
-      dir = next;
-    }
-  }
-  return { ok: true };
 };
 
 const checkTailFailure = (result, fallback) => {
@@ -354,7 +275,6 @@ const readManifestSnapshot = (manifest) => {
 module.exports = {
   inspectArchivePathsAsync,
   extractArchiveToStage,
-  checkDestinationAliases,
   checkTailFailure,
   checkArchivedDcaImports,
 

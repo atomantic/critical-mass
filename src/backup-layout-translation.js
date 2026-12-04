@@ -186,21 +186,6 @@ const intentCollisionError = (conflicts) =>
   `This archive contains both legacy and per-fund copies of guarded accounting files (${conflicts.map(({ artifact, existing }) => `${artifact} and ${existing}`).join(', ')}). `
   + 'Preserve both copies and reconcile them (including all unresolved placement intents against the exchange) before restoring. No files were changed.';
 
-/** Include paths the layout translation will actually write to the fund. */
-const projectedArchivePaths = (entries, { translations, rootTranslation }) => {
-  const projected = entries.filter((entry) => !entry.endsWith('/'));
-  for (const { exchange, pair } of translations) {
-    for (const entry of entries) {
-      const parts = entry.split('/');
-      if (parts.length === 2 && parts[0] === exchange && isPerFundFile(parts[1])) {
-        projected.push(`${exchange}/${pair}/${parts[1]}`);
-      }
-    }
-  }
-  for (const file of rootTranslation?.files || []) projected.push(file.target);
-  return projected;
-};
-
 /**
  * Pre-flight disclosure of the layout translation a restore of `zipPath` would
  * perform, derived from the archive's entry listing alone — nothing is
@@ -248,6 +233,5 @@ module.exports = {
   planLayoutTranslation,
   findLegacyIntentCollisions,
   intentCollisionError,
-  projectedArchivePaths,
   describeLayoutTranslation,
 };
