@@ -317,6 +317,19 @@ const getFundConfig = (exchange, pair) => {
 };
 
 /**
+ * Whether the fund runs on paper: the same `dryRun === true` the engine reads
+ * from the fund config. A pair with no config block has no engine to run on
+ * paper, so it is not a dry-run fund.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {boolean}
+ */
+const isDryRunFund = (exchange, pair) => {
+  const block = normalizeExchangeBlock(loadConfig().exchanges?.[exchange] || {});
+  return Boolean(block.pairs?.[pair]) && getFundConfig(exchange, pair).dryRun === true;
+};
+
+/**
  * Get configuration for a specific exchange (returns the default fund's config).
  * Backwards-compat alias retained for legacy callers — new code should use
  * `getFundConfig(exchange, pair)`.
@@ -766,6 +779,7 @@ module.exports = {
   getEnabledFunds,
   getRequiredFunds,
   getFundConfig,
+  isDryRunFund,
   updateFundConfig,
   addFund,
   removeFund,

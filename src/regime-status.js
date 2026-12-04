@@ -20,7 +20,7 @@ const { describePlacementIntents } = require('./placement-intent-storage');
 const { getCachedFillLedger, createFillLedger } = require('./fill-ledger');
 const { calculateApyMetrics, valueHeldPosition } = require('./apy-calculator');
 const celestialHierarchy = require('./celestial-hierarchy');
-const { getRegimeConfig, getFundConfig, loadConfig, normalizeExchangeBlock } = require('./config-utils');
+const { getRegimeConfig, isDryRunFund } = require('./config-utils');
 const { resolveFundDataDir } = require('./fund-paths');
 const { createContextLogger } = require('./logger');
 
@@ -42,19 +42,6 @@ const lastPriceFromLedger = (ledger) => {
     if (!latest || (fill.timestamp || 0) > (latest.timestamp || 0)) latest = fill;
   }
   return Number(latest?.price) || 0;
-};
-
-/**
- * Whether the fund runs on paper: the same `dryRun === true` the engine reads
- * from the fund config. A pair with no config block has no engine to run on
- * paper, so it is not a dry-run fund.
- * @param {string} exchange
- * @param {string} pair
- * @returns {boolean}
- */
-const isDryRunFund = (exchange, pair) => {
-  const block = normalizeExchangeBlock(loadConfig().exchanges?.[exchange] || {});
-  return Boolean(block.pairs?.[pair]) && getFundConfig(exchange, pair).dryRun === true;
 };
 
 /**
