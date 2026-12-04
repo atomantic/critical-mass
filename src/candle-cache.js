@@ -3,7 +3,7 @@
  * Candle Cache
  *
  * Shared per-exchange candle cache. Manages one CandleAggregator per exchange,
- * seeds from public APIs (no auth), and feeds live IPC ticks.
+ * seeds Coinbase BTC history from the public Exchange API, and feeds live IPC ticks.
  */
 
 const { createCandleAggregator } = require('./candle-aggregator');
@@ -11,10 +11,8 @@ const { createContextLogger } = require('./logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('./timing-constants');
 
 /**
- * Context logger for the shared candle cache. `exchange` is supplied per call
- * because one cache instance serves every configured exchange; `pair` is
- * omitted because the seed feeds are BTC-only public endpoints whose pair is
- * baked into the URL (JSON.stringify drops undefined keys).
+ * Context logger for the shared candle cache. Seed logs identify the exchange,
+ * and the BTC pair is baked into the URL.
  * @param {string} [exchange] - Exchange the cache operation belongs to
  * @returns {{info: (message: string, data?: Object) => void, warn: (message: string, data?: Object) => void, error: (message: string, data?: Object) => void}} Context logger
  */
@@ -31,16 +29,14 @@ const SEED_BACKGROUND_MAX_MS = 15 * 60_000;
  * Seed configs: timeframe → { hours of history, API granularity }
  */
 const SEED_TIMEFRAMES = [
-  { tf: '1m',  hours: 3,   coinbaseGranularity: 60,   cryptocomTf: '1m',  geminiTf: '1m' },
-  { tf: '5m',  hours: 15,  coinbaseGranularity: 300,  cryptocomTf: '5m',  geminiTf: '5m' },
-  { tf: '15m', hours: 45,  coinbaseGranularity: 900,  cryptocomTf: '15m', geminiTf: '15m' },
-  { tf: '1h',  hours: 220, coinbaseGranularity: 3600, cryptocomTf: '1h',  geminiTf: '1hr' },
-  { tf: '1d',  hours: 8760, coinbaseGranularity: 86400, cryptocomTf: '1D', geminiTf: '1day' },
+  { tf: '1m',  hours: 3,    coinbaseGranularity: 60 },
+  { tf: '5m',  hours: 15,   coinbaseGranularity: 300 },
+  { tf: '15m', hours: 45,   coinbaseGranularity: 900 },
+  { tf: '1h',  hours: 220,  coinbaseGranularity: 3600 },
+  { tf: '1d',  hours: 8760, coinbaseGranularity: 86400 },
 ];
 
 const COINBASE_EXCHANGE_URL = 'https://api.exchange.coinbase.com';
-const CRYPTOCOM_API_URL = 'https://api.crypto.com/exchange/v1/public';
-const GEMINI_API_URL = 'https://api.gemini.com/v2';
 
 /**
  * Fetch historical candles from Coinbase public Exchange API.
@@ -97,83 +93,6 @@ const fetchCoinbaseCandles = async (tf, hours, granularity) => {
   const seen = new Set();
   return allCandles
     .filter(c => { if (seen.has(c.timestamp)) return false; seen.add(c.timestamp); return true; })
-    .sort((a, b) => a.timestamp - b.timestamp);
-};
-
-/**
- * Fetch historical candles from Crypto.com public Exchange API.
- * Returns candles oldest-first.
- * @param {string} tf - aggregator timeframe key
- * @param {number} hours - hours of history
- * @param {string} cryptocomTf - Crypto.com timeframe string (1m, 5m, 15m, 1h)
- * @returns {Promise<Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>>}
- */
-const fetchCryptocomCandles = async (tf, hours, cryptocomTf) => {
-  const endTs = Date.now();
-  const startTs = endTs - hours * 3_600_000;
-  const url = `${CRYPTOCOM_API_URL}/get-candlestick?instrument_name=BTC_USDT&timeframe=${cryptocomTf}&start_ts=${startTs}&end_ts=${endTs}`;
-  const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
-  let res, json;
-  try {
-    res = await fetch(url, { signal: controller.signal });
-    json = await res.json().catch(() => null);
-  } catch {
-    res = null;
-    json = null;
-  } finally {
-    clearTimeout(fetchTimeout);
-  }
-  if (!res?.ok) {
-    cacheLogger('cryptocom').warn(`⚠️ 🕯️ candle-cache: cryptocom ${tf} fetch failed status=${res?.status}`, {
-      action: 'seed-fetch',
-      timeframe: tf,
-      status: res?.status,
-    });
-    return [];
-  }
-  const data = json?.result?.data;
-  if (!Array.isArray(data) || !data.length) return [];
-
-  // Crypto.com: {t, o, h, l, c, v}
-  return data
-    .map(c => ({ timestamp: c.t, open: parseFloat(c.o), high: parseFloat(c.h), low: parseFloat(c.l), close: parseFloat(c.c), volume: parseFloat(c.v) }))
-    .sort((a, b) => a.timestamp - b.timestamp);
-};
-
-/** Fetch Gemini v2 public candles and normalize them oldest-first. */
-const fetchGeminiCandles = async (tf, hours, geminiTf) => {
-  const url = `${GEMINI_API_URL}/candles/btcusd/${geminiTf}`;
-  const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
-  let res, raw;
-  try {
-    res = await fetch(url, { signal: controller.signal });
-    raw = await res.json().catch(() => null);
-  } catch {
-    res = null;
-    raw = null;
-  } finally {
-    clearTimeout(fetchTimeout);
-  }
-  if (!res?.ok) {
-    cacheLogger('gemini').warn(`⚠️ 🕯️ candle-cache: gemini ${tf} fetch failed status=${res?.status}`, {
-      action: 'seed-fetch',
-      timeframe: tf,
-      status: res?.status,
-    });
-    return [];
-  }
-  if (!Array.isArray(raw)) return [];
-
-  const cutoff = Date.now() - hours * 3_600_000;
-  // Gemini: [timestampMs, open, high, low, close, volume], newest-first.
-  return raw
-    .map(c => ({
-      timestamp: Number(c?.[0]), open: Number(c?.[1]), high: Number(c?.[2]),
-      low: Number(c?.[3]), close: Number(c?.[4]), volume: Number(c?.[5]),
-    }))
-    .filter(c => c.timestamp >= cutoff && Object.values(c).every(Number.isFinite))
     .sort((a, b) => a.timestamp - b.timestamp);
 };
 
@@ -250,11 +169,8 @@ const seedDerivedTimeframes = (agg, now = Date.now()) => {
  * Create the shared candle cache
  * @param {{maxRetries?: number, retryIntervalMs?: number, backgroundInitialMs?: number, backgroundMaxMs?: number}} [options] - Retry tuning (tests inject small values)
  * @returns {{
- *   seedFromPublicAPI: (exchange: string, timeframes?: Set<string>) => Promise<number>,
  *   processTick: (exchange: string, price: number, timestamp: number, volume?: number) => void,
  *   getCandles: (exchange: string, tf: string) => Array,
- *   getAllCandles: (exchange: string) => Record<string, Array>,
- *   getAggregator: (exchange: string) => ReturnType<typeof createCandleAggregator>,
  *   isSeeded: (exchange: string) => boolean,
  *   seedAll: () => Promise<void>,
  *   invalidate: (options?: {reseed?: boolean}) => Promise<void>,
@@ -304,7 +220,7 @@ const createCandleCache = ({
   };
 
   /**
-   * Seed an exchange's aggregator from its public API
+   * Seed Coinbase history into the aggregator
    * @param {string} exchange
    * @param {Set<string>} [onlyTimeframes] - Restrict the fetch to these timeframes (retry of the empty ones)
    * @returns {Promise<number>} total candles seeded
@@ -325,18 +241,9 @@ const createCandleCache = ({
     // candles. Capturing it AFTER the fetches (not once up front) also keeps it fresh, so
     // a slow fetch can't misclassify the in-progress bucket as completed (issue #145).
     const fetched = [];
-    for (const { tf, hours, coinbaseGranularity, cryptocomTf, geminiTf } of SEED_TIMEFRAMES) {
+    for (const { tf, hours, coinbaseGranularity } of SEED_TIMEFRAMES) {
       if (onlyTimeframes && !onlyTimeframes.has(tf)) continue;
-      let candles;
-      if (exchange === 'coinbase') {
-        candles = await fetchCoinbaseCandles(tf, hours, coinbaseGranularity);
-      } else if (exchange === 'cryptocom') {
-        candles = await fetchCryptocomCandles(tf, hours, cryptocomTf);
-      } else if (exchange === 'gemini') {
-        candles = await fetchGeminiCandles(tf, hours, geminiTf);
-      } else {
-        continue;
-      }
+      const candles = await fetchCoinbaseCandles(tf, hours, coinbaseGranularity);
       if (candles.length > 0) fetched.push({ tf, candles });
     }
 
@@ -503,22 +410,6 @@ const createCandleCache = ({
   };
 
   /**
-   * Get all candles for all 10 timeframes
-   * @param {string} exchange
-   * @returns {Record<string, Array>}
-   */
-  const getAllCandles = (exchange) => {
-    const agg = aggregators.get(exchange);
-    if (!agg) return {};
-    /** @type {Record<string, ReturnType<ReturnType<typeof createCandleAggregator>['getCandles']>>} */
-    const result = {};
-    for (const tf of ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d', '1w']) {
-      result[tf] = agg.getCandles(tf);
-    }
-    return result;
-  };
-
-  /**
    * Whether every directly-fetched timeframe has been seeded for an exchange.
    * Live ticks alone cannot rebuild long history (the 1h trend filter needs
    * ~200 candles), so consumers that act on signals must wait for this.
@@ -530,27 +421,11 @@ const createCandleCache = ({
     return SEED_TIMEFRAMES.every(({ tf }) => done?.has(tf));
   };
 
-  /**
-   * Get the raw aggregator for an exchange (for signal engine direct access)
-   * @param {string} exchange
-   * @returns {ReturnType<typeof createCandleAggregator>}
-   */
-  const getAggregator = (exchange) => getOrCreate(exchange);
-
-  /**
-   * Seed all supported exchanges
-   */
-  const seedAll = async () => {
-    await Promise.all([
-      seedWithRetry('cryptocom'),
-      seedWithRetry('coinbase'),
-      seedWithRetry('gemini'),
-    ]);
-  };
+  const seedAll = () => seedWithRetry('coinbase');
 
   /**
    * Drop every cached aggregator and volume baseline, then reseed from the
-   * public APIs.
+   * Coinbase public API.
    *
    * A backup restore replaces the data files the gateway serves from, but this
    * cache lives only in memory: without an explicit invalidation the dashboard
@@ -563,7 +438,7 @@ const createCandleCache = ({
    * returns, and refills in the background. `reseed: false` drops the cache
    * without touching the network, which is what tests want.
    *
-   * @param {{reseed?: boolean}} [options] - Whether to refill from the public APIs
+   * @param {{reseed?: boolean}} [options] - Whether to refill from the Coinbase public API
    * @returns {Promise<void>} Resolves when the reseed settles
    */
   const invalidate = ({ reseed = true } = {}) => {
@@ -579,7 +454,7 @@ const createCandleCache = ({
     return reseed ? seedAll() : Promise.resolve();
   };
 
-  return { seedFromPublicAPI, processTick, getCandles, getAllCandles, getAggregator, isSeeded, seedAll, invalidate, stop };
+  return { processTick, getCandles, isSeeded, seedAll, invalidate, stop };
 };
 
 module.exports = { createCandleCache, seedDerivedTimeframes, aggregateCandles };

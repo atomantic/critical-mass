@@ -120,8 +120,9 @@ describe('support module structured logging', () => {
     // Guard the guard: a regex that silently stopped matching would pass
     // vacuously. #314 migrated 128 call sites across these files; removing the
     // simulation routes (#2693) took 3 of them, and removing the Simple DCA
-    // trade routes (#2696) took 4 more.
-    assert.ok(checked >= 121, `expected to inspect every migrated call site, saw ${checked}`);
+    // trade routes (#2696) took 4 more. Removing the Gemini and Crypto.com
+    // cache fetchers (#2720) took another 2.
+    assert.ok(checked >= 119, `expected to inspect every migrated call site, saw ${checked}`);
   });
 
   it('names the module, peer and port on an IPC server lifecycle line', async () => {

@@ -30,7 +30,7 @@ const candles = Array.from({ length: 180 }, (_, i) => ({
   timestamp: now - (179 - i) * 60000,
   open: 50000 + i * 5, close: 50002 + i * 5, high: 50010 + i * 5, low: 49990 + i * 5, volume: 10,
 }))
-mockApi({ 'GET /api/candles/coinbase': { candles: { '1m': candles } } })
+mockApi({ 'GET /api/updown/candles': { candles: { '1m': candles } } })
 const annotations = [{ timestamp: candles.at(-10).timestamp, type: 'OPEN' }]
 const data = [0, 1, 2, 3].map(chartIndex => ({
   chartIndex, label: '12:00', price: 105 + chartIndex,
@@ -99,7 +99,7 @@ function Fixture() {
         <AtomokuCloudRenderer data={empty ? [] : data} />
         <SignalAnnotationRenderer data={empty ? [] : data} />
       </>} /></div>
-    <div id="btc"><BTCPriceChart exchange="coinbase"
+    <div id="btc"><BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles"
       defaultInterval="1m" defaultRange="3h"
       overlays={['atomoku']} signalAnnotations={annotations} /></div>
     <CelestialVisualization celestial={celestial} maxUsdcDeployed={10000} />

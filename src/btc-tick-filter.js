@@ -4,8 +4,7 @@ const { getBaseCurrency } = require('./config-utils');
 
 /**
  * Whether an engine's price tick may enter a series that is BTC by definition
- * (the candle cache, which is seeded with BTC for every exchange, and the BTC
- * UpDown predictor). Both are keyed by exchange only, so a tick must come from
+ * (the Coinbase candle cache and the BTC UpDown predictor). A tick must come from
  * the exchange's default pair, and that pair must be BTC.
  *
  * @param {string} exchange
@@ -22,7 +21,7 @@ const acceptsBtcTick = (exchange, pair, getDefaultPair) => {
 // Both consumers see the same accepted price and timestamp. A cache failure
 // must still deliver the tick to the predictor before IPC reports the error.
 const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick }) => (name, msg) => {
-  if (msg.channel !== IPC_CHANNELS.REGIME_STATUS || !acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
+  if (name !== 'coinbase' || msg.channel !== IPC_CHANNELS.REGIME_STATUS || !acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
   const market = msg.payload?.status?.market || msg.payload?.market;
   const price = parseFloat(market?.lastPrice);
   if (!Number.isFinite(price) || price <= 0) return;
@@ -30,10 +29,8 @@ const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick }) 
   let cacheFailure;
   try { candleCache.processTick(name, price, timestamp, parseFloat(market.volume24h) || 0); }
   catch (err) { cacheFailure = err; }
-  if (name === 'coinbase') {
-    try { onCoinbaseTick(price, timestamp); }
-    catch (err) { throw cacheFailure || err; }
-  }
+  try { onCoinbaseTick(price, timestamp); }
+  catch (err) { throw cacheFailure || err; }
   if (cacheFailure) throw cacheFailure;
 };
 

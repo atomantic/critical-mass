@@ -264,7 +264,6 @@ describe('API error response contract', () => {
     ['ai-routes', 'POST', '/api/providers', 400, {}],
     ['arbitrage-routes', 'PUT', '/api/arbitrage/config', 400, { enabled: 'yes', quoteCurrencies: [] }],
     ['btc-feed-routes', 'GET', '/api/btc-feed/seconds?seconds=0', 400],
-    ['candle-routes', 'GET', '/api/candles/unsupported', 400],
     ['exchange-routes', 'PUT', `/api/coinbase/config${pair}`, 400, { regime: invalidRegime }],
     ['keys-routes', 'PUT', '/api/coinbase/keys', 400, {}],
     ['sentinel-routes', 'PUT', '/api/sentinel/config', 400, { enabled: 'yes', feeds: 'invalid' }],
@@ -327,6 +326,8 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
   describe('GET /api/:exchange/candles query validation', () => {
     for (const [label, query, pattern] of [
       ['invalid granularity', 'granularity=NOPE', /granularity/i],
+      ['removed six-hour granularity', 'granularity=SIX_HOUR', /granularity/i],
+      ['unsupported thirty-minute granularity', 'granularity=THIRTY_MINUTE', /granularity/i],
       ['non-numeric limit', 'limit=abc', /limit/i],
       ['limit=0', 'limit=0', /limit/i],
       ['limit above the 350 cap', 'limit=351', /limit/i],
@@ -339,10 +340,20 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
       });
     }
 
-    it('the granularity+limit the dashboard sends is not rejected', async () => {
+    it('fetches one-minute candles for the window requested by the dashboard', async (t) => {
+      const adapters = require('../src/adapters');
+      const candles = [{ timestamp: 100, open: 100, high: 101, low: 99, close: 100, volume: 1 }];
+      const getCandles = t.mock.fn(async (/** @type {string} */ _productId, /** @type {number} */ _start, /** @type {number} */ _end, /** @type {string} */ _granularity) => candles);
+      t.mock.method(adapters, 'getAdapter', () => ({ getCandles }));
       await withRoutes('exchange-routes', exchangeDeps, async (baseUrl) => {
         const res = await fetch(`${baseUrl}/api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60`);
-        assert.notEqual(res.status, 400, 'valid granularity and limit must reach the adapter');
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { success: true, candles });
+        assert.equal(getCandles.mock.callCount(), 1);
+        const [productId, start, end, granularity] = getCandles.mock.calls[0].arguments;
+        assert.equal(productId, 'BTC-USDC');
+        assert.equal(end - start, 3600);
+        assert.equal(granularity, 'ONE_MINUTE');
       });
     });
   });

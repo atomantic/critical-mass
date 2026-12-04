@@ -27,10 +27,11 @@ const ORIGINAL_HOST = process.env.HOST;
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ stopping?: boolean, host?: string, allowRemote?: boolean }} [options]
+ * @param {{ stopping?: boolean, host?: string, allowRemote?: boolean, seedCache?: boolean }} [options]
  */
-const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) => {
+const runStartBlock = (t, { stopping = false, host, allowRemote = true, seedCache = false } = {}) => {
   const bind = deferred();
+  const cacheSeeded = deferred();
   /** @type {string[]} */
   const started = [];
   /** @type {string[]} */
@@ -102,7 +103,18 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) =
     'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: (/** @type {string} */ _url, /** @type {string} */ name) => ({
       connect: recorder(`ipc.connect:${name}`), disconnect() {}, isConnected: () => false,
     }) }),
-    'candle-cache': (actual) => ({ ...actual, createCandleCache: () => ({ seedAll: recorder('candleCache.seedAll'), stop() {} }) }),
+    'candle-cache': (actual) => ({ ...actual, createCandleCache: () => {
+      if (!seedCache) return { seedAll: recorder('candleCache.seedAll'), stop() {} };
+      const cache = actual.createCandleCache();
+      return {
+        ...cache,
+        seedAll: async () => {
+          started.push('candleCache.seedAll');
+          await cache.seedAll();
+          cacheSeeded.resolve(cache.isSeeded('coinbase'));
+        },
+      };
+    } }),
     'log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start: recorder('logRotator.start'), stop: async () => {} }) }),
     'backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({
       reschedule: recorder('rescheduleBackupTimer'), stop() {}, getStatus: () => ({}),
@@ -112,7 +124,7 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) =
   // Only what start() does is under test; construction logs its sign-in mode.
   logs.length = 0;
   gateway.start();
-  return { gateway, bind, started, logs, exits, bindArgs, watchArgs, scans, enroll: () => { hasPassword = true; passwordChanged(); } };
+  return { gateway, bind, cacheSeeded, started, logs, exits, bindArgs, watchArgs, scans, enroll: () => { hasPassword = true; passwordChanged(); } };
 };
 
 describe('gateway startup order', () => {
@@ -135,6 +147,29 @@ describe('gateway startup order', () => {
       'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation',
     ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
+  });
+
+  it('seeds five Coinbase timeframes and makes no other candle requests from the gateway cache', async (t) => {
+    const requests = [];
+    t.mock.method(global, 'fetch', async (/** @type {string} */ url) => {
+      const request = new URL(url);
+      requests.push(request);
+      const granularity = Number(request.searchParams.get('granularity')) || 60;
+      const timestamp = (Math.floor(Date.now() / 1000 / granularity) - 2) * granularity;
+      return Response.json([[timestamp, 98, 104, 100, 101, 7]]);
+    });
+
+    const { gateway, bind, cacheSeeded } = runStartBlock(t, { seedCache: true });
+    bind.resolve([]);
+    try {
+      assert.equal(await cacheSeeded.promise, true);
+      assert.deepEqual(new Set(requests.map(url => url.origin + url.pathname)),
+        new Set(['https://api.exchange.coinbase.com/products/BTC-USD/candles']));
+      assert.deepEqual(new Set(requests.map(url => url.searchParams.get('granularity'))),
+        new Set(['60', '300', '900', '3600', '86400']));
+    } finally {
+      await gateway.shutdown('SIGTERM');
+    }
   });
 
   it('leaves price-cache and optimizer-cache files already on disk untouched across start and shutdown', async (t) => {

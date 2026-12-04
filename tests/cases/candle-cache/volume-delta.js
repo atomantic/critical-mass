@@ -9,9 +9,12 @@ const { createCandleCache } = require('../../../src/candle-cache');
 // since the previous tick (clamped to >= 0), or every tick adds the whole 24h volume
 // and live candle volumes balloon into a meaningless sum of snapshots.
 describe('candle-cache feeds incremental volume, not the rolling 24h total (issue #161)', () => {
-  const T0 = 1_700_000_000_000; // fixed 1m bucket start (divisible by 60_000)
+  const T0 = 1_700_000_040_000; // fixed 1m bucket start (divisible by 60_000)
 
-  const vol = (cache, ex) => cache.getAggregator(ex).getCurrentCandle('1m').volume;
+  const vol = (cache, exchange) => {
+    cache.processTick(exchange, 100, T0 + 60_000);
+    return cache.getCandles(exchange, '1m')[0].volume;
+  };
 
   it('the first tick contributes 0 incremental volume (no baseline yet)', () => {
     const cache = createCandleCache();

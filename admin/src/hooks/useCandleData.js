@@ -178,17 +178,17 @@ const NO_ATOMOKU = { conversionLine: NO_SERIES, baseLine: NO_SERIES, laggingSpan
 /**
  * Fetch candle history, merge subscribed live ticks, and project Heikin Ashi buckets.
  *
- * @param {string} exchange - Exchange for the default history endpoint
- * @param {Object} [options]
+ * @param {string} exchange - Exchange used for chart projection
+ * @param {Object} options
  * @param {string} [options.defaultInterval] - Candle interval
  * @param {string} [options.defaultRange] - Time range at that interval
  * @param {(listener: Function) => Function} [options.subscribeTicks] - Subscribe to live ticks and return an unsubscribe function
  * @param {number} [options.maxBucketsOverride] - Explicit candle count
- * @param {string} [options.historyUrl] - History endpoint in place of /api/candles/:exchange
+ * @param {string} options.historyUrl - Candle history endpoint
  * @param {string[]} [options.overlays] - Optional indicator series to compute: rsi, stochastic, macd, atomoku
  * @param {string} [options.expectedSource] - Refetch once if history arrives from another venue
  */
-export default function useCandleData(exchange, options = {}) {
+export default function useCandleData(exchange, options) {
   const candleTf = Object.hasOwn(BAR_INTERVAL_MS, options.defaultInterval) ? options.defaultInterval : '5m'
   const bucketMs = BAR_INTERVAL_MS[candleTf]
   const ranges = TIME_RANGES_BY_INTERVAL[candleTf]
@@ -469,9 +469,9 @@ export default function useCandleData(exchange, options = {}) {
   mergeHistoricalCandlesRef.current = mergeHistoricalCandles
 
   const { historyUrl, expectedSource } = options
-  const seriesKey = `${historyUrl ?? exchange}:${candleTf}`
+  const seriesKey = `${historyUrl}:${candleTf}`
 
-  // Fetch historical candles on mount or timeframe/exchange change.
+  // Fetch history on mount and when the timeframe or endpoint changes.
   // Retries once after 5s if the requested candleTf is missing (derived TFs may not be ready yet)
   useEffect(() => {
     const controller = new AbortController()
@@ -495,10 +495,9 @@ export default function useCandleData(exchange, options = {}) {
 
     setIsLoading(true)
     setError(null)
-    const url = historyUrl ?? `/api/candles/${exchange}`
     const read = async (get) => {
       const clockOffset = getNow() - Date.now()
-      const result = await get(url, { signal })
+      const result = await get(historyUrl, { signal })
       if (!result.ok) throw new Error(result.status >= 400 ? `Candle history request failed (${result.status})` : result.error)
       // Translate the shared transport's start time to this chart's live clock
       // as observed at subscription time. Later ticks cannot move that boundary.
@@ -519,10 +518,8 @@ export default function useCandleData(exchange, options = {}) {
         }
         if (offSource(result)) throw new Error(`Chart history is on ${result.data.source}, not ${expectedSource}; reload the page`)
         const candles = result.data?.candles?.[candleTf]
-        if (historyUrl) {
-          setOverlayCloses(result.data?.overlay?.closes?.[candleTf] ?? NO_CLOSES)
-          setHistorySource(result.data?.source ?? null)
-        }
+        setOverlayCloses(result.data?.overlay?.closes?.[candleTf] ?? NO_CLOSES)
+        setHistorySource(result.data?.source ?? null)
         if (candles?.length) {
           mergeHistoricalCandlesRef.current(candles, result.requestTime, result.seq)
           dirtyRef.current = true
@@ -536,7 +533,7 @@ export default function useCandleData(exchange, options = {}) {
     }
     load()
     return () => controller.abort()
-  }, [exchange, historyUrl, expectedSource, candleTf, retryNonce, seriesKey, getNow])
+  }, [historyUrl, expectedSource, candleTf, retryNonce, seriesKey, getNow])
 
   // Derive projection on display limit / range / bucket aggregation / annotations change
   useEffect(() => {

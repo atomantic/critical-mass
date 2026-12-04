@@ -10,19 +10,17 @@ const waitFor = async (cond, ms = 2000) => {
   while (!cond() && Date.now() < end) await sleep(5);
 };
 
-/** Crypto.com-shaped OK response with two candles. */
-const okResponse = () => {
-  const now = Date.now();
+const granularityOf = (url) => Number(new URL(String(url)).searchParams.get('granularity'));
+
+/** Coinbase-shaped OK response with one completed candle. */
+const okResponse = (url) => {
+  const interval = granularityOf(url);
+  const timestamp = (Math.floor(Date.now() / 1000 / interval) - 2) * interval;
   return {
     ok: true,
-    json: async () => ({ result: { data: [
-      { t: now - 120_000, o: '100', h: '104', l: '98', c: '101', v: '7' },
-      { t: now - 60_000, o: '101', h: '105', l: '99', c: '103', v: '8' },
-    ] } }),
+    json: async () => [[timestamp, 98, 104, 100, 101, 7]],
   };
 };
-const isCryptocom = (url) => String(url).includes('api.crypto.com');
-const tfOf = (url) => new URL(String(url)).searchParams.get('timeframe');
 
 describe('candle seed retry', () => {
   // The cache's timers are unref'd; a ref'd handle keeps the test runner's loop alive while they run.
@@ -31,21 +29,18 @@ describe('candle seed retry', () => {
   afterEach(() => { clearInterval(keepAlive); mock.restoreAll(); });
 
   it('keeps retrying in the background after the boot attempts are exhausted', async () => {
-    let cryptocomCalls = 0;
     let failing = true;
     mock.method(global, 'fetch', async (url) => {
-      if (!isCryptocom(url)) return { ok: false, status: 503, json: async () => null };
-      cryptocomCalls++;
       if (failing) return { ok: false, status: 503, json: async () => null };
-      return okResponse();
+      return okResponse(url);
     });
     const cache = createCandleCache(FAST);
     try {
       await cache.seedAll();
-      assert.equal(cache.getCandles('cryptocom', '1h').length, 0, 'boot attempts all failed');
+      assert.equal(cache.getCandles('coinbase', '1h').length, 0, 'boot attempts all failed');
       failing = false;
-      await waitFor(() => cache.getCandles('cryptocom', '1h').length > 0);
-      assert.ok(cache.getCandles('cryptocom', '1h').length > 0, 'background retry seeded the buffer');
+      await waitFor(() => cache.getCandles('coinbase', '1h').length > 0);
+      assert.ok(cache.getCandles('coinbase', '1h').length > 0, 'background retry seeded the buffer');
     } finally {
       cache.stop();
     }
@@ -55,22 +50,21 @@ describe('candle seed retry', () => {
     const calls = {};
     let failOneHour = true;
     mock.method(global, 'fetch', async (url) => {
-      if (!isCryptocom(url)) return { ok: false, status: 503, json: async () => null };
-      const tf = tfOf(url);
+      const tf = granularityOf(url);
       calls[tf] = (calls[tf] || 0) + 1;
-      if (tf === '1h' && failOneHour) return { ok: false, status: 503, json: async () => null };
-      return okResponse();
+      if (tf === 3600 && failOneHour) return { ok: false, status: 503, json: async () => null };
+      return okResponse(url);
     });
     const cache = createCandleCache(FAST);
     try {
       await cache.seedAll();
-      assert.equal(cache.getCandles('cryptocom', '1h').length, 0);
-      assert.ok(cache.getCandles('cryptocom', '1m').length > 0);
+      assert.equal(cache.getCandles('coinbase', '1h').length, 0);
+      assert.ok(cache.getCandles('coinbase', '1m').length > 0);
       failOneHour = false;
-      await waitFor(() => cache.getCandles('cryptocom', '1h').length > 0);
-      assert.ok(cache.getCandles('cryptocom', '1h').length > 0, 'failed timeframe was retried');
-      assert.equal(calls['1m'], 1, 'successful timeframe was not re-fetched');
-      assert.equal(calls['1D'], 1);
+      await waitFor(() => cache.getCandles('coinbase', '1h').length > 0);
+      assert.ok(cache.getCandles('coinbase', '1h').length > 0, 'failed timeframe was retried');
+      assert.equal(calls[60], 1, 'successful timeframe was not re-fetched');
+      assert.equal(calls[86400], 2);
     } finally {
       cache.stop();
     }
@@ -78,8 +72,8 @@ describe('candle seed retry', () => {
 
   it('stop() cancels pending background retries', async () => {
     let calls = 0;
-    mock.method(global, 'fetch', async (url) => {
-      if (isCryptocom(url)) calls++;
+    mock.method(global, 'fetch', async () => {
+      calls++;
       return { ok: false, status: 503, json: async () => null };
     });
     const cache = createCandleCache(FAST);
