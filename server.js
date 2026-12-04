@@ -17,6 +17,7 @@ const {
   getFundConfig,
   getEnabledExchanges,
   getEnabledFunds,
+  getRequiredFunds,
   getConfiguredFunds,
   getConfiguredExchanges,
   getBackupConfig,
@@ -264,7 +265,7 @@ require('./src/routes/backtest-routes')(routes, sharedDeps);
 const runtimeHealthMonitor = createRuntimeHealthMonitor({
   exchangeIPCMap,
   getConfiguredFunds,
-  getEnabledFunds,
+  getRequiredFunds,
   getFeatureHealth: features.health,
 });
 

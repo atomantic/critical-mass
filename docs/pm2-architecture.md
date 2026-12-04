@@ -165,7 +165,7 @@ ownership does not replace that writer drain.
 
 ## Gateway health (`GET /api/health`)
 
-Aggregation lives in `src/runtime-health.js`. The gateway enumerates `getConfiguredFunds()` and sends an explicit pair-scoped `regime:status` request (3 s timeout) per fund, unwraps the `{ success, running, status }` envelope and reads `status.health.mode`. The response keeps `engines.<name>` summaries and adds `funds.<exchange>.<pair>` (`status`, `mode`, `reason`, `isRunning`, `enabled`).
+Aggregation lives in `src/runtime-health.js`. The gateway enumerates `getConfiguredFunds()` and sends an explicit pair-scoped `regime:status` request (3 s timeout) per fund, unwraps the `{ success, running, status }` envelope and reads `status.health.mode`. The response keeps `engines.<name>` summaries and adds `funds.<exchange>.<pair>` (`status`, `mode`, `reason`, `isRunning`, `required`). A fund is **required** when it is meant to be trading: a regime fund whose running flag is set (`shouldAutoResumeRegime`, the flag Start sets and Stop clears) or a Simple DCA fund with fund-level `enabled: true` (`getRequiredFunds()` in `src/config-utils.js`).
 
 | Fund status | Source | Roll-up |
 |---|---|---|
@@ -175,7 +175,7 @@ Aggregation lives in `src/runtime-health.js`. The gateway enumerates `getConfigu
 | `error` | `success:false`, missing `status`, malformed reply, unknown mode, IPC rejection, startup `starting` / `retrying` / `blocked` | `degraded` |
 | `timeout` / `unreachable` | probe timeout / IPC not connected | `degraded` |
 
-An exchange summary shows its worst enabled fund (failure > ok > stopped). Failures of disabled funds, exchanges with no configured funds (`unconfigured`) and exchanges with no enabled fund do not degrade the roll-up. UpDown is `ok` when running with a fresh price, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed), `stopped` otherwise (optional). Sentinel is `degraded` on `unavailable`/`degraded` feeds. Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
+An exchange summary shows its worst required fund (failure > ok > stopped). Failures of funds that are not required, exchanges with no configured funds (`unconfigured`) and exchanges with no required fund do not degrade the roll-up. A stopped regime fund (no running flag) is visible as `stopped` and is not an outage. UpDown is `ok` when running with a fresh price, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed), `stopped` otherwise (optional). Sentinel is `degraded` on `unavailable`/`degraded` feeds. Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
 
 Fund health and the selected exchange summary retain `startup` (`state`, `error`, `nextRetryAt`), or `null` when supervision is unavailable. A pending or failed start reports `error` with a startup reason and `isRunning:false`, even when the engine synthesizes `STOPPED` health or exposes an `ACTIVE` object before initialization finishes. This keeps auto-resume failures visible until a successful retry or an intentional stop; normal supervised `running` / `stopped` states still follow the engine's health mode.
 
