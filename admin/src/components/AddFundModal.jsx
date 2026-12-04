@@ -1,3 +1,4 @@
+import { FormInput, FormSelect } from './ui/FormControls'
 import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
@@ -160,52 +161,47 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label htmlFor="add-fund-exchange" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Exchange</label>
-          <select
-            id="add-fund-exchange"
-            value={exchange}
-            onChange={(e) => handleExchangeChange(e.target.value)}
-            className="w-full min-h-11 bg-gray-900 border border-gray-700 rounded-sm px-3 py-2 text-white focus:border-blue-500 focus:outline-hidden"
-            disabled={submitting}
-          >
-            {exchangeNames.map((name) => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-          </select>
-        </div>
+        <FormSelect
+          id="add-fund-exchange"
+          label="Exchange"
+          density="standard"
+          controlClassName="min-h-11"
+          value={exchange}
+          onChange={handleExchangeChange}
+          options={exchangeNames.map((name) => ({ value: name, label: name }))}
+          disabled={submitting}
+        />
 
-        <div>
-          <label htmlFor="add-fund-pair" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Pair</label>
-          <input
-            id="add-fund-pair"
-            autoFocus
-            onFocus={(e) => e.target.select()}
-            type="text"
-            value={pair}
-            onChange={(e) => setPair(formatPairForExchange(e.target.value, exchange))}
-            placeholder={fmt.placeholder}
-            className="w-full min-h-11 bg-gray-900 border border-gray-700 rounded-sm px-3 py-2 text-white font-mono focus:border-blue-500 focus:outline-hidden"
-            disabled={submitting}
-            autoComplete="off"
-          />
-          <div className="text-xs text-gray-400 mt-1">{fmt.hint}</div>
-        </div>
+        <FormInput
+          id="add-fund-pair"
+          label="Pair"
+          density="standard"
+          controlClassName="min-h-11 font-mono"
+          autoFocus
+          onFocus={(e) => e.target.select()}
+          type="text"
+          value={pair}
+          onChange={(value) => setPair(formatPairForExchange(value, exchange))}
+          placeholder={fmt.placeholder}
+          hint={fmt.hint}
+          disabled={submitting}
+          autoComplete="off"
+        />
 
-        <div>
-          <label htmlFor="add-fund-allocation" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">Initial Capital (quote currency)</label>
-          <input
-            id="add-fund-allocation"
-            type="number"
-            min="100"
-            step="any"
-            value={totalAllocation}
-            onChange={(e) => setTotalAllocation(e.target.value)}
-            className="w-full min-h-11 bg-gray-900 border border-gray-700 rounded-sm px-3 py-2 text-white font-mono focus:border-blue-500 focus:outline-hidden"
-            disabled={submitting}
-          />
-          <div className="text-xs text-gray-400 mt-1">Seeds <span className="font-mono">deposited capital</span> and <span className="font-mono">max deployed</span> for this fund. You can adjust both later in the fund's config.</div>
-        </div>
+        <FormInput
+          id="add-fund-allocation"
+          label="Initial Capital (quote currency)"
+          density="standard"
+          controlClassName="min-h-11 font-mono"
+          type="number"
+          rawNumber
+          min="100"
+          step="any"
+          value={totalAllocation}
+          onChange={setTotalAllocation}
+          hint={<>Seeds <span className="font-mono">deposited capital</span> and <span className="font-mono">max deployed</span> for this fund. You can adjust both later in the fund's config.</>}
+          disabled={submitting}
+        />
 
         <div className="flex items-center gap-2">
           <input

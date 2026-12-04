@@ -1,3 +1,4 @@
+import { inputClassName } from './ui/FormControls'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
@@ -296,7 +297,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
             value={cycleSearch}
             onChange={e => setCycleSearch(e.target.value)}
             placeholder="Search or enter ID"
-            className="min-h-10 px-2 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white w-44"
+            className={`${inputClassName('compact')} min-h-10 w-44`}
           />
           <datalist id={`${cycleFilterId}-suggestions`}>
             <option value="current">Current cycle</option>
