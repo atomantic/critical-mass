@@ -10,7 +10,6 @@ import { mockApi } from './fixtures/vitestApi'
 const fixture = vi.hoisted(() => ({ status: null, addToast: vi.fn(), setStatus: vi.fn(), initializeFromCache: vi.fn() }))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: fixture.addToast }) }))
-vi.mock('../src/hooks/useTradeEvents', () => ({ useRegimeEvents: () => ({ status: fixture.status, setStatus: fixture.setStatus }) }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => null }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => null }))

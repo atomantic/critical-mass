@@ -9,7 +9,6 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => false,
-  useRegimeEvents: () => ({ connected: false }),
 }))
 
 HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }

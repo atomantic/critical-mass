@@ -4,11 +4,11 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const fixture = vi.hoisted(() => ({ status: null, addToast: vi.fn(), setStatus: vi.fn(), initializeFromCache: vi.fn() }))
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: fixture.addToast }) }))
-vi.mock('../src/hooks/useTradeEvents', () => ({ useRegimeEvents: () => ({ status: fixture.status, setStatus: fixture.setStatus }) }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 // Canvas/WebGL/chart engines are separately covered by the browser smoke harness.
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
@@ -41,7 +41,9 @@ const presets = { conservative: { kFactor: 0.6 }, moderate: { kFactor: 0.8 }, ag
 HTMLDialogElement.prototype.showModal = function () { this.open = true }
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
+let socket
 beforeEach(() => {
+  socket = fakeRealtime({ shared: true, startConnected: true })
   fixture.status = runningStatus()
   mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
@@ -139,6 +141,7 @@ describe('RegimeDashboard progressive paint', () => {
   it('lets a socket status snapshot satisfy the gate before the HTTP status read returns', async () => {
     const gates = deferredFetch(['status', 'fills/cycles'])
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    act(() => socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: fixture.status }))
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(screen.getByText('Loading fills…')).toBeTruthy()
     await act(async () => { gates.status(); gates['fills/cycles']() })
@@ -203,6 +206,7 @@ describe('RegimeDashboard behavior pin', () => {
     expect(screen.getByText(/Timeout: 10\.0s/)).toBeTruthy()
 
     cleanup()
+    await act(async () => {}) // let the unmounted fund's status entry go before reading anew
     fixture.status = { ...fixture.status, pendingEntryStaleMs: 600000 }
     await renderDashboard()
     expect(screen.getByText(/Timeout: 600\.0s/)).toBeTruthy()

@@ -220,6 +220,7 @@ it('invalidates old fund responses, resets prior snapshots and cleans up on unmo
   await view.tick()
   const old = view.pending.splice(0)
   view.switchFund('ETH-USD')
+  await act(async () => {}) // the old fund's status entry releases its room after the swap settles
   expect(view.socket.rooms).toEqual(new Set(['regime:status:coinbase:ETH-USD']))
   expect(view.text()).toMatch(/Loading/)
   await act(async () => {
@@ -234,6 +235,7 @@ it('invalidates old fund responses, resets prior snapshots and cleans up on unmo
   expect(view.text()).not.toMatch(/\$111|\$999/)
   await view.tick()
   view.unmount()
+  await act(async () => {})
   expect(view.socket.rooms.size).toBe(0)
   expect(view.pending.length).toBeGreaterThan(0)
   expect(view.pending.every(gate => gate.request.signal.aborted)).toBe(true)

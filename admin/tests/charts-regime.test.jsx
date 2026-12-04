@@ -1,19 +1,26 @@
 import React, { Component } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { deriveFillMarker } from '../src/utils/regimeFillMarker.mjs'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { mockApi } from './fixtures/vitestApi'
+import { getRealtimeClient } from '../src/lib/realtime'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const fixture = vi.hoisted(() => ({ initializeFromCache: vi.fn(), status: null, statusSeq: null, connected: false }))
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useRegimeEvents: () => ({
-    connected: fixture.connected,
-    status: fixture.status,
-    statusSeq: fixture.statusSeq ?? undefined,
-  }),
-}))
+const fixture = vi.hoisted(() => ({ initializeFromCache: vi.fn(), pushed: null, socket: null, pair: 'BTC-USDC' }))
+// Assigning fixture.status after the chart mounted delivers it as a `regime:status`
+// socket push, the way the gateway does. Before mount there is no subscriber.
+Object.defineProperty(fixture, 'status', {
+  get: () => fixture.pushed,
+  set(status) {
+    fixture.pushed = status
+    if (status && getRealtimeClient().listeners('regime:status').length) {
+      act(() => fixture.socket.emit('regime:status', { exchange: 'coinbase', pair: fixture.pair, status }))
+    }
+  },
+})
+beforeEach(() => { fixture.socket = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
@@ -30,9 +37,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  fixture.status = null
-  fixture.statusSeq = null
-  fixture.connected = false
+  fixture.pushed = null
+  fixture.pair = 'BTC-USDC'
 })
 
 it('renders the regime charts after the initial loading transition', async () => {
@@ -249,12 +255,12 @@ describe('live fill marker refreshes', () => {
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
     ], fetchMock)
 
+    const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     fixture.status = {
       isRunning: true,
       position: { cyclesCompleted: 2, cycleBuys: 3, realizedPnL: 25 },
       market: { lastPrice: 60000 },
     }
-    const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" fillDebounceMs={1500} />)
     expect(await screen.findByText('Price chart')).toBeTruthy()
 
     const fillsCallsBefore = fetchMock.mock.calls.filter(([url]) => url.includes('/regime/fills/cycles')).length
@@ -705,6 +711,7 @@ describe('live fill marker refreshes', () => {
 
     // Switch pair to ETH-USDC where initial status has the same marker
     rerender(<ChartsRegime exchange="coinbase" pair="ETH-USDC" fillDebounceMs={1500} />)
+    fixture.pair = 'ETH-USDC'
     expect(await screen.findByText('Price chart')).toBeTruthy()
     expect(fillsCalls).toBe(2) // Initial page read for ETH-USDC
 

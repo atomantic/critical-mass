@@ -16,7 +16,6 @@ vi.mock('../src/hooks/useTradeEvents', async (importOriginal) => ({
   ...await importOriginal(),
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => true,
-  useRegimeEvents: () => ({ connected: true }),
 }))
 
 // The shell's status updates arrive as `regime:state` socket events; tests
