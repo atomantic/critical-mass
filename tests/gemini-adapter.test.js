@@ -514,7 +514,7 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
   it('does NOT retry a 429 on order placement — fails fast to avoid a double-place', async () => {
     const adapter = createGeminiAdapter(keysPath);
     // Stub product details so placeLimitSell reaches the order/new call.
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
@@ -534,7 +534,7 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
 describe('Gemini shared limit-order placement', () => {
   it('preserves buy/sell sides and optional maker-or-cancel behavior', async () => {
     const adapter = createGeminiAdapter(keysPath);
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.001',
       quoteIncrement: '0.01',
       baseMinSize: '0.01',
@@ -566,7 +566,7 @@ describe('Gemini shared limit-order placement', () => {
   it('keeps zero-fill cancellations rejected and labels the fallback by order mode', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.01', quoteMinSize: '1', price: 100,
     });
     let reason = 'MakerOrCancelWouldTake';
@@ -592,7 +592,7 @@ describe('Gemini shared limit-order placement', () => {
 
 describe('gemini placeMarketBuy tick sizing (issue #208B)', () => {
   const stubProduct = (adapter, overrides = {}) => {
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.000001', // 1e-6 tick, like ETH-USD
       quoteIncrement: '0.01',
       baseMinSize: '0.0001',
@@ -643,7 +643,7 @@ describe('gemini placeMarketBuy tick sizing (issue #208B)', () => {
 
 describe('gemini placeMarketBuy partial-IOC handling (issue #208A)', () => {
   const stubProduct = (adapter) => {
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.0001',

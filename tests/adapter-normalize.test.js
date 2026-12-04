@@ -11,7 +11,7 @@ it('rejects below-minimum limit orders locally and returns the caller client ord
 
   for (const adapter of adapters) {
     await t.test(adapter.name, async () => {
-      adapter.getProductDetails = async () => ({
+      adapter.getProductIncrements = adapter.getProductDetails = async () => ({
         baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.002', quoteMinSize: '1', price: 100,
       });
       const clientOrderId = 'below-minimum-2422';

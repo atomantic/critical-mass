@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 const stubProduct = (adapter) => {
-  adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
     baseIncrement: '0.001',
     quoteIncrement: '0.01',
     baseMinSize: '0.01',

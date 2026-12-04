@@ -73,7 +73,7 @@ describe('adapter API structured logging', () => {
         apiSecret: 'test-api-secret-456',
       }));
       const cryptocom = createCryptocomAdapter(cryptocomKeys);
-      cryptocom.getProductDetails = async () => ({
+      cryptocom.getProductIncrements = cryptocom.getProductDetails = async () => ({
         baseIncrement: '0.001',
         quoteIncrement: '0.01',
         baseMinSize: '0.01',
