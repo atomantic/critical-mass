@@ -83,3 +83,17 @@ it('the Reset button in FundSubNav only calls onResetDryRun (opens the confirm),
   fireEvent.click(screen.getByTitle('Reset dry-run state'))
   expect(onResetDryRun).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['Close Fund', { closeFundDialogOpen: true, closeFundError: 'Exchange rejected close' }, 'Exchange rejected close'],
+  ['Reopen Fund', { reopenFundDialogOpen: true, reopenFundError: 'Reopen refused' }, 'Reopen refused'],
+])('%s: failure renders an inline alert inside the open dialog', (_name, over, message) => {
+  render(<FundLifecycleDialogs {...props(over)} />)
+  const alert = within(screen.getByRole('dialog')).getByRole('alert')
+  expect(alert.textContent).toBe(message)
+})
+
+it('lifecycle dialogs render no alert without an error', () => {
+  render(<FundLifecycleDialogs {...props({ closeFundDialogOpen: true })} />)
+  expect(screen.queryByRole('alert')).toBeNull()
+})

@@ -66,7 +66,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
     setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm, resumingAuth,
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
-    tpEditModal, setTpEditModal, settingTp, cancellingLadder,
+    tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp,
     handleCancelLadder, handleExecuteCancelLadder,
@@ -353,7 +353,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onClose={() => setRollUpConfirm(null)}
         onConfirm={handleRollUp}
       />
-      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} onSubmit={handleSetTp} priceDecimals={priceDecimals} />
+      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} priceDecimals={priceDecimals} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}
         busy={converting}
