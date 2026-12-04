@@ -61,6 +61,12 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
   const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0 } = apy
   const assetPnL = position.realizedAssetPnL || 0
   const realizedPct = capitalBasis > 0 ? 100 * realizedReturn / capitalBasis : 0
+  // Market value of the held position and of position plus reserves. The
+  // reserves value and every P&L figure come from the server.
+  const lastPrice = market?.lastPrice || 0
+  const heldAsset = position.totalAsset || 0
+  const currentValueUnknown = heldAsset > 0 && !(lastPrice > 0)
+  const currentValue = heldAsset * lastPrice
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 overflow-hidden">
@@ -117,6 +123,18 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
               </div>
             </div>
           )}
+        </div>
+        <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
+          <div className="text-gray-400">Current Value</div>
+          <div className={`font-mono truncate ${currentValueUnknown ? 'text-amber-400' : 'text-white'}`}>
+            {currentValueUnknown ? 'Price unavailable' : formatUsd(currentValue)}
+          </div>
+        </div>
+        <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
+          <div className="text-gray-400 truncate" title={`${asset} held plus reserves at the current price`}>Combined Value</div>
+          <div className={`font-mono truncate ${priceUnknown || currentValueUnknown ? 'text-amber-400' : 'text-white'}`}>
+            {priceUnknown || currentValueUnknown ? 'Price unavailable' : formatUsd(currentValue + reservesValue)}
+          </div>
         </div>
         <div className="col-span-2 flex items-baseline justify-between gap-2 bg-gray-900/50 rounded-sm p-2">
           <div className="text-gray-400">Total Return</div>

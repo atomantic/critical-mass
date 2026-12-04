@@ -466,8 +466,7 @@ const planBodyGrowthFromRecoveredBuyRows = ({ fillLedger, celestialBodies }) => 
     // when the exchange returned no fills) stands in for real executions that
     // sync-fills may since have re-imported under their real tradeIds — the
     // very rows attributed here. Summing both would grow the body by asset it
-    // never bought, so leave such an order for manual review
-    // (scripts/backfill-missing-fills.js replaces pseudo rows).
+    // never bought, so leave such an order for manual review.
     if (rows.some(r => PSEUDO_FILL_TRADE_ID.test(String(r.tradeId)))) {
       skipped.push({ buyOrderId, reason: 'order has a synthetic gap row that recovered rows may duplicate' });
       continue;

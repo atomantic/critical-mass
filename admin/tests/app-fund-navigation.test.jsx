@@ -97,8 +97,8 @@ it('opens the regime views for a fund whose config still carries a Simple DCA en
   await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTCUSD'))
   await screen.findByRole('heading', { name: 'Regime dashboard' })
   const tabs = screen.getByRole('navigation', { name: 'Fund views' })
-  const tabNames = ['Dashboard', 'Cost Basis', 'Transactions', 'Config', 'API Keys', 'Logs']
-  expect(within(tabs).getAllByRole('link').map(link => link.textContent).filter(name => tabNames.includes(name) || name === 'Charts'))
+  const tabNames = ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs']
+  expect(within(tabs).getAllByRole('link').map(link => link.textContent).filter(name => tabNames.includes(name) || name === 'Charts' || name === 'Cost Basis'))
     .toEqual(tabNames)
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/config?'))).toBe(false)
 })
