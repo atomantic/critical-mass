@@ -10,10 +10,6 @@ import LadderPanel from '../src/components/regime/LadderPanel'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useMultiRegimeStatuses: () => ({ statuses: {}, connected: false }),
-  useRegimeEvents: () => ({ status: null }),
-}))
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => <div /> }))
 vi.mock('../src/lib/routerContext', async (importOriginal) => ({ ...await importOriginal(), useNavigate: () => vi.fn() }))

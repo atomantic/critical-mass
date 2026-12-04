@@ -11,10 +11,6 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
-vi.mock('../src/hooks/useTradeEvents', async importOriginal => ({
-  ...(await importOriginal()),
-  useRegimeEvents: () => ({ status: null, setStatus: () => {} }),
-}))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 

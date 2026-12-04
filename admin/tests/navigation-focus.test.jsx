@@ -11,7 +11,6 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => false,
-  useRegimeEvents: () => ({ connected: false }),
 }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })

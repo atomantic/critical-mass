@@ -78,7 +78,10 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   }, { key: '/api/exchanges', enabled: !funds })
   const exchanges = funds ?? localExchanges ?? EMPTY_EXCHANGES
 
-  const retryFund = (key) => snapshotMap[key]?.reload()
+  // Stable so a push for one fund does not re-render every memoized card.
+  const snapshotMapRef = useRef(snapshotMap)
+  useLayoutEffect(() => { snapshotMapRef.current = snapshotMap }, [snapshotMap])
+  const retryFund = useCallback(key => snapshotMapRef.current[key]?.reload(), [])
   const reloadStatuses = (list, options) => {
     lastStatusRefresh.current = Date.now()
     for (const ex of list) snapshotMap[fundKey(ex)]?.reload(options)

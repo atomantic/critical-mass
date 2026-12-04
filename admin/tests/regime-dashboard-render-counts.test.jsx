@@ -4,11 +4,12 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import { shareStructure } from '../src/utils/structuralShare.mjs'
 import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Render counters: the real leaf components are kept (including their real
 // React.memo comparison); only the inner render function is wrapped to count.
 const renders = vi.hoisted(() => ({ filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null }))
-const store = vi.hoisted(() => ({ status: null, seq: 1_000_000, listeners: new Set() }))
+const store = vi.hoisted(() => ({ status: null, socket: null }))
 
 async function counted(path, key, { passthrough = false, onProps } = {}) {
   const actual = await vi.importActual(path)
@@ -21,16 +22,6 @@ async function counted(path, key, { passthrough = false, onProps } = {}) {
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 const toast = vi.hoisted(() => ({ value: { addToast: () => null } }))
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => toast.value }))
-vi.mock('../src/hooks/useTradeEvents', async () => {
-  const react = await import('react')
-  return {
-    useRegimeEvents: () => {
-      const [, force] = react.useState(0)
-      react.useEffect(() => { const l = () => force(n => n + 1); store.listeners.add(l); return () => store.listeners.delete(l) }, [])
-      return { status: store.status, statusSeq: store.seq, setStatus: () => {} }
-    },
-  }
-})
 const stableHistory = vi.hoisted(() => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: () => {} }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => stableHistory }))
 vi.mock('../src/components/charts/VolatilityChart', () => counted('../src/components/charts/VolatilityChart', 'volatility'))
@@ -58,10 +49,14 @@ const statusAt = (lastPrice, totalAsset = 0.1) => ({
   placementIntents: [], config,
 })
 // A socket push deserialises brand-new objects every time.
-const push = (status) => act(() => { store.status = JSON.parse(JSON.stringify(status)); store.seq += 1; store.listeners.forEach(l => l()) })
+const push = (status) => act(() => {
+  store.status = JSON.parse(JSON.stringify(status))
+  store.socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: store.status })
+})
 const snapshot = () => ({ ...renders })
 
 beforeEach(() => {
+  store.socket = fakeRealtime({ shared: true, startConnected: true })
   Object.assign(renders, { filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null })
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
   mockApi([
@@ -79,7 +74,7 @@ beforeEach(() => {
     return {}
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); store.listeners.clear() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('shareStructure', () => {
   it('reuses unchanged subtrees and replaces changed ones', () => {
@@ -95,6 +90,9 @@ describe('shareStructure', () => {
 describe('RegimeDashboard render counts on 1s status pushes', () => {
   async function settle() {
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    // The first status arrives over the socket, like every later 1s push (it also
+    // outranks the HTTP read, whose parsed objects jsdom keeps in another realm).
+    await push(statusAt(60000))
     await screen.findByText(/1 sell across 1 cycle/)
     // let the config/fills/chart reads finish committing
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })

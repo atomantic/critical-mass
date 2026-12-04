@@ -1,25 +1,15 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import ChartsRegime from '../src/components/ChartsRegime'
 import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const socketFixture = vi.hoisted(() => ({
-  status: null,
-  statusSeq: 0,
-  setStatus: vi.fn(),
-  connected: true,
-}))
-
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useRegimeEvents: () => ({
-    status: socketFixture.status,
-    statusSeq: socketFixture.statusSeq,
-    setStatus: socketFixture.setStatus,
-    connected: socketFixture.connected,
-  }),
-}))
+let socket
+beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+// The gateway's status push for the fund under test.
+const pushStatus = status => act(() => socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status }))
 
 const chartCaptures = vi.hoisted(() => ({
   priceChartProps: null,
@@ -52,8 +42,6 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  socketFixture.status = null
-  socketFixture.statusSeq = 0
   chartCaptures.priceChartProps = null
   chartCaptures.timelineProps = null
 })
@@ -97,20 +85,16 @@ describe('Delayed chart cache integration with useRegimeDashboardData', () => {
     const now = Date.now()
 
     // Mount hook
-    const { result, rerender } = renderHook(() =>
+    const { result } = renderHook(() =>
       useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC')
     )
 
     // While chart-data fetch is pending, live socket tick arrives with newer price 120 and TREND
-    act(() => {
-      socketFixture.statusSeq = 1
-      socketFixture.status = {
-        isRunning: true,
-        market: { lastPrice: 120, atr1m: 10, atr5m: 15 },
-        regime: { mode: 'TREND', since: now },
-      }
+    pushStatus({
+      isRunning: true,
+      market: { lastPrice: 120, atr1m: 10, atr5m: 15 },
+      regime: { mode: 'TREND', since: now },
     })
-    rerender()
 
     // Now resolve delayed chart-data with older cache (price 100, HARVEST)
     await act(async () => {
@@ -186,19 +170,15 @@ describe('Delayed chart cache integration with ChartsRegime', () => {
     ], fetchMock)
 
     // Initial render
-    const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
+    render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(screen.getByText('Loading regime charts...')).toBeTruthy()
 
     // While /chart-data is pending, socket delivers newer tick with price 120 and TREND mode
-    act(() => {
-      socketFixture.statusSeq = 1
-      socketFixture.status = {
-        isRunning: true,
-        market: { lastPrice: 120, atr1m: 10, atr5m: 12 },
-        regime: { mode: 'TREND', since: now },
-      }
+    pushStatus({
+      isRunning: true,
+      market: { lastPrice: 120, atr1m: 10, atr5m: 12 },
+      regime: { mode: 'TREND', since: now },
     })
-    rerender(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
 
     // Now resolve delayed chart data with older cache (100 / HARVEST)
     await act(async () => {

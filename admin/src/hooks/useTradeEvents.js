@@ -1,13 +1,8 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { useRealtimeConnection } from './useRealtimeConnection'
 import { getRealtimeClient } from '../lib/realtime'
-import { EMPTY_SNAPSHOT, mergeRegimeStatus, stampRegimeStatus } from '../utils/regimeStatusSnapshot.mjs'
 
 export { useRealtimeConnection } from './useRealtimeConnection'
-
-const statusRoom = (exchange, pair) => exchange && pair
-  ? `regime:status:${encodeURIComponent(exchange)}:${encodeURIComponent(pair)}`
-  : 'regime:status:all'
 
 // Maximum events to keep in history
 const MAX_EVENTS = 50
@@ -51,128 +46,6 @@ export function useTradeEvents(exchange = null, { onEvent } = {}) {
     connected,
     clearEvents,
   }
-}
-
-// A realtime emit is dispatched to every active listener with the same payload.
-const regimeEventSequences = new WeakMap()
-
-export function useRegimeEvents(exchange = null, pair = null, { enabled = true, raw = false } = {}) {
-  // { status, seq }: seq orders this snapshot against HTTP reads (#1388).
-  const [snapshot, setSnapshot] = useState(EMPTY_SNAPSHOT)
-  // A hook can remain mounted while its caller selects a different fund.
-  const fundKey = JSON.stringify([exchange, pair])
-  // Give each committed selection its own identity, including when navigating
-  // back to a fund visited earlier. Old callbacks must not revive that visit.
-  const [selection, setSelection] = useState(() => ({ fundKey }))
-  let currentSelection = selection
-  if (selection.fundKey !== fundKey) {
-    currentSelection = { fundKey }
-    setSelection(currentSelection)
-  }
-  const committedSelection = useRef(currentSelection)
-  useLayoutEffect(() => { committedSelection.current = currentSelection }, [currentSelection])
-  const connected = useRealtimeConnection(enabled)
-
-  useEffect(() => {
-    if (!enabled) return
-    const socket = getRealtimeClient()
-
-    // Filter incoming events to ONLY this fund (exchange + pair). When pair
-    // is provided, events for other funds on the same exchange are dropped
-    // so e.g. a running gemini/BTCUSD engine doesn't leak into a stopped
-    // gemini/ETHUSD dashboard.
-    const matchesFund = (data) => {
-      if (exchange && data.exchange !== exchange) return false
-      if (pair && data.pair && data.pair !== pair) return false
-      return true
-    }
-
-    const handleStatusUpdate = (data) => {
-      if (!matchesFund(data) || !data.status) return
-      let seq = regimeEventSequences.get(data)
-      if (seq == null) {
-        seq = stampRegimeStatus(data.status).seq
-        regimeEventSequences.set(data, seq)
-      }
-      // A stopped payload or a running-state change replaces the snapshot;
-      // only running -> running emits merge (#1388).
-      setSnapshot(prev => committedSelection.current !== currentSelection ? prev : ({
-        status: raw ? data.status : mergeRegimeStatus(prev.selection === currentSelection ? prev.status : null, data.status),
-        seq,
-        selection: currentSelection,
-      }))
-    }
-
-    socket.on('regime:status', handleStatusUpdate)
-    const room = statusRoom(exchange, pair)
-    socket.subscribe(room)
-
-
-    return () => {
-      socket.off('regime:status', handleStatusUpdate)
-      socket.unsubscribe(room)
-    }
-  }, [exchange, pair, currentSelection, enabled, raw])
-
-  // Action responses carry a full snapshot: replace, stamped as newest.
-  const setStatus = useCallback(status => setSnapshot(prev => committedSelection.current !== currentSelection
-    ? prev
-    : { ...stampRegimeStatus(status), selection: currentSelection }), [currentSelection])
-  const currentSnapshot = snapshot.selection === currentSelection ? snapshot : EMPTY_SNAPSHOT
-
-  return {
-    status: currentSnapshot.status,
-    statusSeq: currentSnapshot.seq,
-    setStatus,
-    connected,
-  }
-}
-
-export function useMultiRegimeStatuses() {
-  // Keyed by `${exchange}::${pair}` so multi-pair installs keep independent
-  // status entries per fund. Events without a pair (legacy engines that
-  // haven't been restarted yet) are stored under `${exchange}::${exchange}`
-  // so the Overview's matching code can still find them by exchange.
-  // Each fund tracks its own stamped snapshot with monotonic generations (#1817).
-  const [snapshots, setSnapshots] = useState({})
-  const connected = useRealtimeConnection()
-
-  useEffect(() => {
-    const socket = getRealtimeClient()
-
-    const handleStatusUpdate = (data) => {
-      if (!data.exchange || !data.status) return
-      const pair = data.pair || data.exchange
-      const key = `${data.exchange}::${pair}`
-      setSnapshots(prev => {
-        const prevSnapshot = prev[key] || EMPTY_SNAPSHOT
-        const mergedStatus = mergeRegimeStatus(prevSnapshot.status, data.status)
-        return {
-          ...prev,
-          [key]: stampRegimeStatus(mergedStatus),
-        }
-      })
-    }
-
-    socket.on('regime:status', handleStatusUpdate)
-    socket.subscribe('regime:status:all')
-
-
-    return () => {
-      socket.off('regime:status', handleStatusUpdate)
-      socket.unsubscribe('regime:status:all')
-    }
-  }, [])
-
-  const statuses = useMemo(() => {
-    const map = {}
-    for (const [key, snap] of Object.entries(snapshots)) {
-      map[key] = snap.status
-    }
-    return map
-  }, [snapshots])
-
-  return { snapshots, statuses, connected }
 }
 
 export default useTradeEvents

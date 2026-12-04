@@ -13,7 +13,6 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => true,
-  useRegimeEvents: () => ({ connected: true }),
 }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
@@ -212,10 +211,10 @@ it('discards a status read that was in flight when the operator left the fund fo
   expect(screen.queryByRole('button', { name: 'Stop', exact: true })).toBeNull()
 })
 
-it('shares the shell status response when the lazy route reads it after settlement', async () => {
+it('keeps the shell off the full status store: the route makes its own status read (#2490)', async () => {
   mount('/coinbase/BTC-USDC')
   await screen.findByRole('button', { name: 'Start', exact: true })
   fireEvent.click(await screen.findByRole('button', { name: 'Read initial route status' }))
   await screen.findByText('Route status loaded')
-  expect(fundReads()).toEqual(['/api/coinbase/regime/status?pair=BTC-USDC'])
+  expect(fundReads()).toEqual(Array(2).fill('/api/coinbase/regime/status?pair=BTC-USDC'))
 })
