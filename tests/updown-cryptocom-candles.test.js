@@ -567,6 +567,18 @@ describe('the Coinbase witness', () => {
     assert.equal(candles.getStatus().gapsLastHour, 0);
   });
 
+  it('is asked for a thin minute waiting behind one that needs volume', async () => {
+    await ready(witness());
+    covered = (t) => t !== M11;
+    missing.add(M11);
+    minute(M11, 40); // index prices, but its volume never comes
+    minute(M12, 10); // a substitute, which needs Coinbase's word
+    const late = M10 + 10 * MIN + 10_000; // both long ended when they are next looked at
+    for (let s = 0; s <= 120; s += 10) await at(late + s * 1000);
+    const bar = candles.getCandles('1m').find((c) => c.timestamp === M12);
+    assert.deepEqual([bar.substitute, bar.coinbase], [true, { low: 1, high: 999, complete: true }]);
+  });
+
   it('does not fall ever further behind while Coinbase stays down', async () => {
     await ready(witness());
     coinbase = () => { throw new Error('network'); };
@@ -639,6 +651,49 @@ describe('outages', () => {
     assert.ok(logs.some((meta) => meta.action === 'cryptocom-candles-refill' && meta.filled === 1));
     calls.length = 0;
     for (let s = 245; s <= 360; s += 5) await at(due(M12) + s * 1000);
+    assert.ok(calls.every((c) => c.tf === '1m'), 'no more refills once filled');
+  });
+});
+
+describe('refills', () => {
+  const t = (i) => M10 + i * MIN;
+  const bar = (tf, ts) => candles.getCandles(tf).find((c) => c.timestamp === ts);
+
+  it('keep the live bars a gap did not touch and rebuild the touched ones from their minutes', async () => {
+    await ready();
+    for (let i = 1; i <= 15; i++) minute(t(i), i === 11 ? 10 : 40);
+    failing.add('1m');
+    for (let ms = due(M11); ms <= due(t(11)) + 120_000; ms += 5_000) await at(ms);
+    assert.equal(candles.getStatus().gapsLastHour, 1);
+    failing.delete('1m');
+    for (let ms = clock + 5_000; ms <= due(t(15)) + 60_000; ms += 5_000) await at(ms);
+    assert.equal(bar('1m', t(11)).substitute, true, 'filled');
+    assert.deepEqual(bar('5m', t(5)), { timestamp: t(5), open: 200, high: 205, low: 195, close: 202, volume: 0 }, 'untouched: as built from the index');
+    assert.deepEqual(bar('5m', t(10)), { timestamp: t(10), open: 200, high: 205, low: 90, close: 202, volume: 7 },
+      'touched: rebuilt from its minutes, the filled one included, not replaced by the exchange bar');
+  });
+
+  it('ask again, backing off, for a minute the exchange still omits', async () => {
+    const refills = [];
+    await ready({ logger: { info: (_msg, meta) => { if (meta.action === 'cryptocom-candles-refill') refills.push([meta.filled, meta.missing]); }, warn() {} } });
+    for (let i = 1; i <= 20; i++) minute(t(i), i === 2 ? 10 : 40);
+    missing.add(M12);
+    const until = async (done) => { for (let ms = clock + 5_000; !done() && ms < M10 + 30 * MIN; ms += 5_000) await at(ms); };
+    clock = due(M11) - 5_000;
+    await until(() => refills.length === 1);
+    assert.deepEqual(refills, [[0, 1]], 'still missing after the first refill');
+    const first = clock;
+    calls.length = 0;
+    for (let ms = first + 5_000; ms < first + 30_000; ms += 5_000) await at(ms);
+    assert.deepEqual(calls.filter((c) => c.tf !== '1m'), [], 'not before the backoff');
+    missing.delete(M12);
+    await until(() => refills.length === 2);
+    assert.deepEqual(refills, [[0, 1], [1, 0]]);
+    assert.equal(clock, first + 30_000);
+    assert.equal(bar('1m', M12).substitute, true);
+    calls.length = 0;
+    const filled = clock;
+    for (let ms = filled + 5_000; ms <= filled + 120_000; ms += 5_000) await at(ms);
     assert.ok(calls.every((c) => c.tf === '1m'), 'no more refills once filled');
   });
 });
