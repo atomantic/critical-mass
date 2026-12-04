@@ -91,7 +91,11 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   // (sellOrderId is stamped at TP placement, not fill). Falls back to bodyCost
   // for stale state.
   const heldAssetCostBasis = positionState.heldAssetCostBasis ?? (hasBodies ? bodyCost : (positionState.totalCostBasis || 0));
-  const unrealizedReturn = heldAssetMarketValue - heldAssetCostBasis;
+  // Without a usable price, open inventory marks to $0 and the whole cost basis
+  // would read as a loss (-100% return / APY). Report no unrealized P&L instead.
+  const priceAvailable = currentPrice > 0;
+  const priceUnknown = !priceAvailable && (totalHeldQty > 0 || heldAssetCostBasis > 0);
+  const unrealizedReturn = priceUnknown ? 0 : heldAssetMarketValue - heldAssetCostBasis;
 
   // Total economic return over principal: realized + unrealized.
   const totalReturn = realizedReturn + unrealizedReturn;
@@ -102,6 +106,8 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const denom = depositedCapital || initialCapital || 1;
 
   const hasEnoughData = Boolean(startTime && now - startTime >= 24 * 60 * 60 * 1000);
+  // Projections need both enough history and a price to value open inventory.
+  const canProject = hasEnoughData && !priceUnknown;
 
   // Zero return template
   const zeroMetrics = {
@@ -119,6 +125,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     dailyReturnPercent: 0, estimatedAnnualReturn: 0, estimatedApy: 0,
     cyclesPerDay: 0, avgPnlPerCycle: 0,
     isApyClamped: false,
+    priceAvailable,
     projectionReady: hasEnoughData,
   };
 
@@ -140,7 +147,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   // the economically meaningful return rate.
   let estimatedApy = 0;
   let isApyClamped = false;
-  if (hasEnoughData && elapsedDays > 0) {
+  if (canProject && elapsedDays > 0) {
     const yearsFraction = elapsedDays / 365;
     const totalReturnFraction = totalReturnPercent / 100;
     // Loss case: -100% return floors at -100% APY (can't lose more than principal).
@@ -155,10 +162,10 @@ const calculateApyMetrics = (positionState, config, marketState) => {
 
   // Linear daily/annual extrapolation — useful as a "current run rate" but
   // doesn't compound. Always shown alongside estimatedApy for context.
-  const dailyReturnPercent = hasEnoughData && elapsedDays > 0
+  const dailyReturnPercent = canProject && elapsedDays > 0
     ? totalReturnPercent / elapsedDays
     : 0;
-  const estimatedAnnualReturn = hasEnoughData ? dailyReturnPercent * 365 : 0;
+  const estimatedAnnualReturn = canProject ? dailyReturnPercent * 365 : 0;
 
   const cyclesPerDay = hasEnoughData && elapsedDays > 0
     ? positionState.cyclesCompleted / elapsedDays
@@ -170,7 +177,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
 
   const estimatedDailyUsdc = hasEnoughData && elapsedDays > 0 ? realizedReturn / elapsedDays : 0;
   const estimatedDailyAsset = hasEnoughData && elapsedDays > 0 ? reservesQty / elapsedDays : 0;
-  const estimatedDailyLiquid = hasEnoughData && elapsedDays > 0 ? totalReturn / elapsedDays : 0;
+  const estimatedDailyLiquid = canProject && elapsedDays > 0 ? totalReturn / elapsedDays : 0;
 
   return {
     engineStartTime: startTime,
@@ -207,7 +214,8 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     estimatedAnnualReturn: roundUSDC(estimatedAnnualReturn * 100) / 100,
     estimatedApy: roundUSDC(estimatedApy * 100) / 100,
     isApyClamped,
-    projectionReady: hasEnoughData,
+    priceAvailable,
+    projectionReady: canProject,
     cyclesPerDay: roundUSDC(cyclesPerDay * 100) / 100,
     avgPnlPerCycle: roundUSDC(avgPnlPerCycle),
   };
