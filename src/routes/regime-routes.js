@@ -19,7 +19,7 @@ const {
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
-const { runFundWrite } = require('../dca-engine');
+const { runFundWrite } = require('../fund-write-queue');
 
 /**
  * IPC deadlines for commands whose engine-side work is a sequence of exchange

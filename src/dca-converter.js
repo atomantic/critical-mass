@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { loadState, saveState } = require('./dca-state');
+const { loadState, saveState } = require('./dca-legacy-state');
 const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
 const { createFillLedger } = require('./fill-ledger');
 const { isCompletedCycle } = require('./fill-ledger-recalc');

@@ -1,0 +1,1 @@
+- No user-facing change: internal code that Convert DCA uses (the per-fund write lock and the legacy state reader) moved out of the Simple DCA engine ahead of its removal.
