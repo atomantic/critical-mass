@@ -1,4 +1,4 @@
-import { formatPrice } from '../../utils/format.mjs'
+import { formatPrice, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
@@ -67,7 +67,7 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
                       {intent.status === 'unresolved' ? 'UNRESOLVED' : 'DISPATCHING'}
                     </span>
                     {' · '}{intent.action || 'order'}{' · '}{intent.side || '?'}
-                    {intent.size ? ` ${intent.size} ${asset}` : ''}
+                    {intent.size ? ` ${formatAsset(Number(intent.size))} ${asset}` : ''}
                     {intent.price ? ` @ ${formatPrice(intent.price)}` : ''}
                   </div>
                   {canReconcile(intent) && (

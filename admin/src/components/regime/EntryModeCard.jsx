@@ -21,7 +21,7 @@ export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAut
         </div>
         <div className="text-2xs text-gray-400">
           {ladder?.active
-            ? `${plural(ladder.pendingOrders, "order")} (${formatUsd(ladder.committedUsdc ?? 0, { decimals: 0 })})`
+            ? `${plural(ladder.pendingOrders, "order")} (${formatUsd(ladder.committedUsdc ?? 0)})`
             : entryMode === 'ladder' ? 'Waiting for trigger' : 'Single order mode'}
         </div>
         {autoSwitch && (
