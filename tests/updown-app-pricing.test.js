@@ -26,6 +26,12 @@ describe('app pricing', () => {
     near(exitProceeds(61118.69, C1, 44.69, 2), 870.02);
   });
 
+  it('never pays negative proceeds at or below the floor', () => {
+    assert.equal(exitProceeds(60230, C1, 35, 3), 0);
+    assert.equal(exitProceeds(60100, C1, 0, 2), 0);
+    assert.equal(markPosition({ contract: C1, contracts: 2, cost: 100 }, 60230, 35).proceeds, 0);
+  });
+
   it('refuses a missing or invalid spread', () => {
     for (const h of [-1, NaN, undefined, null, '35']) {
       assert.throws(() => buyValue(61000, C1, h), TypeError);

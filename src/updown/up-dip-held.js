@@ -72,9 +72,11 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
 
   /** The first bound these bars touched since the fill, floor before ceiling. */
   const touchedBy = (held, bars, tf) => {
-    // The OHLC cannot order an opening-bar touch relative to the fill. Surface
-    // it as a possible touch for the operator to verify in the app.
-    const since = bars.filter(c => c.timestamp + TIMEFRAMES[tf].intervalMs > held.openedAt);
+    // The OHLC cannot order a 1m opening-bar touch relative to the fill, so surface it
+    // as a possible touch for the operator to verify. A coarser bar that opened before
+    // the fill mostly holds pre-entry action (Up-dip buys dips), and would flag a stale
+    // wick for its whole retention, so those count only from the first bar after the fill.
+    const since = bars.filter(c => tf === '1m' ? c.timestamp + TIMEFRAMES[tf].intervalMs > held.openedAt : c.timestamp >= held.openedAt);
     return BOUNDS.find(bound => since.some(c => (bound === 'floor' ? c.low <= held.contract.floor : c.high >= held.contract.ceiling))) ?? null;
   };
   // Higher index timeframes and substitutes are built from BTC_USD trades, whose wicks

@@ -27,7 +27,7 @@ const sellValue = (mid, contract, h) => contractValue(mid - requireHalfSpread(h)
 /** Cost of opening `qty` contracts, fee included. */
 const entryCost = (mid, contract, h, qty = 1) => buyCost(mid + requireHalfSpread(h), contract, qty);
 
-/** Proceeds of closing `qty` contracts, fee deducted. */
+/** Proceeds of closing `qty` contracts, fee deducted; never negative (a quote at the floor is a $0 knock-out). */
 const exitProceeds = (mid, contract, h, qty = 1) => sellProceeds(mid - requireHalfSpread(h), contract, qty);
 
 /**
