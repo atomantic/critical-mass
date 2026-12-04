@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Route tests for issue #534 — POST /api/updown/restart must verify PM2
+ * Route tests for issue #534 — POST /api/gateway/restart must verify PM2
  * manages the process before responding success, and log the outcome.
  */
 const { describe, it } = require('node:test');
@@ -36,7 +36,7 @@ const invoke = async (app, key, req = {}) => {
   return res;
 };
 
-describe('POST /api/updown/restart validates PM2 process (issue #534)', () => {
+describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
   it('responds 202 when PM2 pre-flight check succeeds', async () => {
     // `mock.method` proxies the original function, so the mock still exposes
     // real `exec`'s `util.promisify.custom` — `promisify(exec)` in the route
@@ -54,25 +54,19 @@ describe('POST /api/updown/restart validates PM2 process (issue #534)', () => {
 
     try {
       // Clear cache and load routes with the stubbed exec
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
-      const registerUpdownRoutes = require('../src/routes/updown-routes');
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
+      const registerGatewayRoutes = require('../src/routes/gateway-routes');
       const app = createFakeApp();
-      registerUpdownRoutes(app, {
-        updownService: { getTradeContext: () => ({}) },
-        candleCache: { getAllCandles: () => [] },
-        readJSON: () => ({ trades: [], nextId: 1 }),
-        writeJSON: () => {},
-        DATA_DIR: '/tmp/updown-test',
-      });
+      registerGatewayRoutes(app);
 
-      const res = await invoke(app, 'POST /api/updown/restart');
+      const res = await invoke(app, 'POST /api/gateway/restart');
       assert.equal(res.statusCode, 202);
       assert.equal(res.body.success, true);
       assert.equal(res.body.message, 'Restarting...');
       assert.ok(commands.some(cmd => cmd.includes('pm2 describe')), 'pre-flight check ran through the stub');
     } finally {
       childProcess.execFile = realExecFile;
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
     }
   });
 
@@ -85,24 +79,18 @@ describe('POST /api/updown/restart validates PM2 process (issue #534)', () => {
       done(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }), '', '');
     };
     try {
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
-      const registerUpdownRoutes = require('../src/routes/updown-routes');
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
+      const registerGatewayRoutes = require('../src/routes/gateway-routes');
       const app = createFakeApp();
-      registerUpdownRoutes(app, {
-        updownService: { getTradeContext: () => ({}) },
-        candleCache: { getAllCandles: () => [] },
-        readJSON: () => ({ trades: [], nextId: 1 }),
-        writeJSON: () => {},
-        DATA_DIR: '/tmp/updown-test',
-      });
+      registerGatewayRoutes(app);
 
-      const res = await invoke(app, 'POST /api/updown/restart');
+      const res = await invoke(app, 'POST /api/gateway/restart');
       assert.equal(res.statusCode, 503);
       assert.match(res.body.error, /PM2 did not respond/);
       assert.ok(seenOptions[0]?.timeout > 0, 'the pre-flight exec is bounded');
     } finally {
       childProcess.execFile = realExecFile;
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
     }
   });
 
@@ -113,18 +101,12 @@ describe('POST /api/updown/restart validates PM2 process (issue #534)', () => {
     process.env.PM2_PROCESS_NAME = 'definitely-does-not-exist-' + Date.now();
 
     try {
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
-      const registerUpdownRoutes = require('../src/routes/updown-routes');
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
+      const registerGatewayRoutes = require('../src/routes/gateway-routes');
       const app = createFakeApp();
-      registerUpdownRoutes(app, {
-        updownService: { getTradeContext: () => ({}) },
-        candleCache: { getAllCandles: () => [] },
-        readJSON: () => ({ trades: [], nextId: 1 }),
-        writeJSON: () => {},
-        DATA_DIR: '/tmp/updown-test',
-      });
+      registerGatewayRoutes(app);
 
-      const res = await invoke(app, 'POST /api/updown/restart');
+      const res = await invoke(app, 'POST /api/gateway/restart');
       // This should return 503 when PM2 doesn't manage the non-existent process
       assert.equal(res.statusCode, 503);
       assert.equal(res.body.success, false);
@@ -146,23 +128,17 @@ describe('POST /api/updown/restart validates PM2 process (issue #534)', () => {
     childProcess.execFile = () => { spawned++; };
     process.env.PM2_PROCESS_NAME = '--help';
     try {
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
-      const registerUpdownRoutes = require('../src/routes/updown-routes');
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
+      const registerGatewayRoutes = require('../src/routes/gateway-routes');
       const app = createFakeApp();
-      registerUpdownRoutes(app, {
-        updownService: { getTradeContext: () => ({}) },
-        candleCache: { getAllCandles: () => [] },
-        readJSON: () => ({ trades: [], nextId: 1 }),
-        writeJSON: () => {},
-        DATA_DIR: '/tmp/updown-test',
-      });
-      const res = await invoke(app, 'POST /api/updown/restart');
+      registerGatewayRoutes(app);
+      const res = await invoke(app, 'POST /api/gateway/restart');
       assert.equal(res.statusCode, 500);
       assert.equal(spawned, 0);
     } finally {
       childProcess.execFile = realExecFile;
       if (oldEnv === undefined) delete process.env.PM2_PROCESS_NAME; else process.env.PM2_PROCESS_NAME = oldEnv;
-      delete require.cache[require.resolve('../src/routes/updown-routes')];
+      delete require.cache[require.resolve('../src/routes/gateway-routes')];
     }
   });
 });

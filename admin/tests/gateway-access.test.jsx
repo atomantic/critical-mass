@@ -76,8 +76,8 @@ describe('gateway restart confirmation', () => {
   async function openRestartDialog(requestRestart) {
     mockApi([
       'GET /api/auth/session',
-      'POST /api/updown/restart',
-    ], async (url, init) => url === '/api/updown/restart'
+      'POST /api/gateway/restart',
+    ], async (url, init) => url === '/api/gateway/restart'
       ? requestRestart(init)
       : Response.json({ required: true }))
     render(<GatewayAccess />)

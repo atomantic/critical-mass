@@ -164,11 +164,6 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       return find(load(), id);
     },
 
-    getActive() {
-      const data = load();
-      return find(data, data.activeProvider);
-    },
-
     /** Resolve the preferred enabled API provider without blocking the poll loop. */
     async resolveActive(signal) {
       let data;

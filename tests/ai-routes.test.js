@@ -149,7 +149,7 @@ describe('owned AI provider routes', () => {
     assert.equal(res.status, 200);
     assert.deepEqual(res.json, { activeProvider: null, providers: [] });
     assert.equal(fs.existsSync(path.join(dataDir, 'providers.json')), false);
-    assert.equal((await api('/api/providers/active')).json, null);
+    assert.equal((await api('/api/providers/active')).status, 404);
   });
 
   it('uses the same provider store for UpDown without exposing provider credentials', async () => {

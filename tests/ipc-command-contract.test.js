@@ -208,10 +208,10 @@ describe('IPC request lifecycle on a controlled socket', () => {
 
   it('serializes channel, exchange, pair and payload for the pair-aware signature', () => {
     const { client, sock } = setup();
-    client.request('regime:pause', { reason: 'r' }, EXCHANGE, SECOND_FUND).catch(() => {});
+    client.request('regime:resume', { reason: 'r' }, EXCHANGE, SECOND_FUND).catch(() => {});
     const [frame] = commands(sock);
     assert.equal(frame.type, MSG_TYPE.REQUEST);
-    assert.equal(frame.channel, 'regime:pause');
+    assert.equal(frame.channel, 'regime:resume');
     assert.equal(frame.exchange, EXCHANGE);
     assert.equal(frame.pair, SECOND_FUND);
     assert.deepEqual(frame.payload, { reason: 'r' });
@@ -267,8 +267,8 @@ describe('IPC request lifecycle on a controlled socket', () => {
 
   it('settles only the request whose id matches, and reports an engine error as a rejection', async () => {
     const { client, sock, live } = setup();
-    const a = client.request('regime:pause', {}, EXCHANGE, DEFAULT_FUND);
-    const b = client.request('regime:pause', {}, EXCHANGE, SECOND_FUND);
+    const a = client.request('regime:resume', {}, EXCHANGE, DEFAULT_FUND);
+    const b = client.request('regime:resume', {}, EXCHANGE, SECOND_FUND);
     const [fa, fb] = commands(sock);
     assert.notEqual(fa.id, fb.id);
 

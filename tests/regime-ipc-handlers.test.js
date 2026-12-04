@@ -256,14 +256,6 @@ describe('regime operator IPC', () => {
   const updated = { success: true, message: 'TP updated' };
   const cases = [
     {
-      channel: IPC_CHANNELS.REGIME_PAUSE, method: 'pause', payload: { reason: 'Operator review' },
-      args: ['Operator review'], reply: { success: true, paused: true, status },
-    },
-    {
-      channel: IPC_CHANNELS.REGIME_PAUSE, method: 'pause', payload: {},
-      args: ['Manual pause via API'], reply: { success: true, paused: true, status },
-    },
-    {
       channel: IPC_CHANNELS.REGIME_RESUME, method: 'resume', payload: {},
       args: [], reply: { success: true, resumed: true, status },
     },

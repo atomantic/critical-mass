@@ -2538,14 +2538,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   };
 
   /**
-   * Pause engine (manual)
-   * @param {string} reason - Reason
-   */
-  const pause = (reason) => {
-    healthMonitor.pause(reason);
-  };
-
-  /**
    * Resume engine (manual)
    */
   const resume = () => {
@@ -2957,7 +2949,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     releaseBackupHold,
     isBackupHeld: () => engineLocks.isBackupFenceHeld(),
     getStatus,
-    pause,
     resume,
     close,
     reconcilePlacementIntent,

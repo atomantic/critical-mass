@@ -135,7 +135,6 @@ describe('health monitor treats unpersistable state as a health condition', () =
   });
 
   for (const [mode, halt] of [
-    ['PAUSED', (monitor) => monitor.pause('manual')],
     ['AUTH_DENIED', (monitor) => monitor.recordAuthDenied('ip_not_allowlisted')],
   ]) {
     it(`keeps a ${mode} engine halted through a save-failure run instead of resuming when saves recover`, () => {
@@ -158,10 +157,10 @@ describe('health monitor treats unpersistable state as a health condition', () =
     });
   }
 
-  it('trips SAFE on the next health check when a paused engine is resumed while saves still fail', () => {
+  it('trips SAFE on the next health check when an auth-denied engine is resumed while saves still fail', () => {
     const monitor = createHealthMonitor('coinbase', createTestConfig({ safeRecoveryMs: 0 }), {});
     monitor.recordWsStatus(true);
-    monitor.pause('manual');
+    monitor.recordAuthDenied('ip_not_allowlisted');
     for (let i = 0; i < MAX_CONSECUTIVE_PERSISTENCE_FAILURES; i++) monitor.recordPersistenceFailure();
 
     monitor.resume();

@@ -101,14 +101,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: true, exchange, pair: resolvedPair, running: !startup || startup.state === 'running', status: engine.getStatus(), startup };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_PAUSE, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    engine.pause(payload?.reason || 'Manual pause via API');
-    return { success: true, exchange, pair: resolvedPair, paused: true, status: engine.getStatus() };
-  });
-
   ipcServer.onRequest(IPC_CHANNELS.REGIME_RESUME, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));

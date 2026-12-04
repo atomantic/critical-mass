@@ -4,12 +4,12 @@
  *
  * Keeps three things distinct:
  *   - connectivity  (is the engine process reachable over IPC?)
- *   - intent        (STOPPED / PAUSED are operator choices, not outages)
+ *   - intent        (STOPPED is an operator choice, not outages)
  *   - operational health (SAFE, AUTH_DENIED, unreadable state, malformed
  *     reply, unfinished/failed fund startup, timeouts, stale UpDown prices)
  *
  * Fund statuses (per exchange/pair probe):
- *   ok | paused | stopped        -> not a failure
+ *   ok | stopped               -> not a failure
  *   safe | auth_denied | error | timeout | unreachable -> failure (degrades
  *   the roll-up when the fund is enabled; reported but non-degrading when the
  *   fund is disabled, since nothing is expected to be trading there).
@@ -22,13 +22,12 @@ const DEFAULT_PROBE_TIMEOUT_MS = 3000;
 const FAILURE_STATUSES = new Set(['safe', 'auth_denied', 'error', 'timeout', 'unreachable']);
 
 // Highest priority first when summarising an exchange from its funds.
-const EXCHANGE_PRIORITY = ['timeout', 'unreachable', 'error', 'auth_denied', 'safe', 'paused', 'ok', 'stopped'];
+const EXCHANGE_PRIORITY = ['timeout', 'unreachable', 'error', 'auth_denied', 'safe', 'ok', 'stopped'];
 
 const MODE_TO_STATUS = {
   ACTIVE: 'ok',
   SAFE: 'safe',
   AUTH_DENIED: 'auth_denied',
-  PAUSED: 'paused',
   STOPPED: 'stopped',
   ENGINE_DOWN: 'unreachable',
 };

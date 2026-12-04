@@ -27,8 +27,6 @@ module.exports = (app, { providers }) => {
 
   app.get('/api/providers', (req, res) => sendRedacted(res, providers.list()));
 
-  app.get('/api/providers/active', (req, res) => sendRedacted(res, providers.getActive()));
-
   app.put('/api/providers/active', (req, res) => {
     const id = req.body?.id;
     if (!id) return res.status(400).json({ success: false, error: 'Provider ID required' });
