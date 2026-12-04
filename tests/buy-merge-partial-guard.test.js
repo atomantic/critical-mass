@@ -461,6 +461,48 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
   });
 });
 
+describe('buy-merge TP sizing (issue #2710)', () => {
+  for (const minimumIncreases of [false, true]) {
+    const scenario = minimumIncreases ? 'becomes dust during placement' : 'uses the full-quantity fallback';
+    it(`places one TP and cancels no orders when the merged body ${scenario}`, async () => {
+      const buyOrderId = 'buy-merge-tp-sizing';
+      const qty = 0.000502;
+      const price = 50000;
+      const target = { ...makeBody('tp-sizing-target', price, qty, null), assetOnOrder: 0, tpPrice: 0 };
+      const placements = [];
+      const cancellations = [];
+      const eng = makeEngine({
+        bodies: [target],
+        adapter: { getOrderFills: async () => buyFills(buyOrderId, qty, price) },
+        executor: {
+          cancelBodyTpOrder: async (_bodyId, orderId) => {
+            // The existing merge path also asks the executor to cancel when it has no order.
+            if (orderId) cancellations.push(orderId);
+            return { cancelled: true };
+          },
+          placeBodyTpOrder: async (sellQty) => {
+            placements.push(sellQty);
+            if (minimumIncreases) {
+              eng._test.setProductDetails({ ...PRODUCT_DETAILS, baseMinSize: '0.0011' });
+            }
+            return { success: true, orderId: `tp-merged-${placements.length}` };
+          },
+        },
+      });
+      eng._test.setProductDetails({ ...PRODUCT_DETAILS, baseMinSize: '0.001' });
+
+      await eng._test.handleOrderFill({ orderId: buyOrderId, side: 'buy', filledSize: qty, averageFilledPrice: price });
+
+      const bodies = eng._getPositionState().celestialBodies;
+      assert.deepEqual(bodies.map(b => b.id), [target.id]);
+      assert.equal(target.assetQty, 0.001004);
+      assert.deepEqual(cancellations, []);
+      assert.deepEqual(placements, [target.assetQty]);
+      assert.equal(target.tpOrderId, 'tp-merged-1');
+      assert.equal(target.assetOnOrder, target.assetQty);
+    });
+  }
+});
 
 describe('buy-merge cancellation outcomes — characterization (#331)', () => {
   for (const [name, result, merges] of [

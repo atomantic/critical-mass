@@ -1,0 +1,1 @@
+- A take-profit that sells the full body to meet the exchange minimum now stays open instead of being cancelled and re-placed every minute.
