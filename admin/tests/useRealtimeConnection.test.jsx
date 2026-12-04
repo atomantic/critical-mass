@@ -58,26 +58,18 @@ describe('useRealtimeConnection', () => {
     render(<Profiler id="root" onRender={(...args) => commits.push(args)}><Shell /></Profiler>)
     await act(async () => {})
     const startingCommits = commits.length
-    const startedAt = performance.now()
-    const windowMs = 6500
-    await new Promise(resolve => {
+    vi.useFakeTimers()
+    try {
       const interval = setInterval(() => {
         socket.emit('regime:status', { exchange: 'coinbase', status: { isRunning: true } })
       }, 1000)
-      const finishAfterWindow = () => {
-        const remainingMs = windowMs - (performance.now() - startedAt)
-        if (remainingMs > 0) {
-          setTimeout(finishAfterWindow, Math.ceil(remainingMs))
-          return
-        }
-        clearInterval(interval)
-        resolve()
-      }
-      setTimeout(finishAfterWindow, windowMs)
-    })
+      await act(async () => { await vi.advanceTimersByTimeAsync(6500) })
+      clearInterval(interval)
+    } finally {
+      vi.useRealTimers()
+    }
 
-    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(windowMs)
     expect(startingCommits).toBe(2)
     expect(commits.length).toBe(startingCommits)
-  }, 10000)
+  })
 })

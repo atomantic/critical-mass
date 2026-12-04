@@ -676,7 +676,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @param {import('../../types').ReconciliationScanOptions} [options]
    * @returns {Promise<import('../../types').ReconciliationFill[]>}
    */
-  adapter.getReconciliationFills = async (productId, startTimestampMs, { signal } = {}) => {
+  adapter.getReconciliationFills = async (productId, startTimestampMs, { signal, maxPages = RECONCILIATION_MAX_PAGES } = {}) => {
     const normalizedProductId = productId || 'BTC-USDC';
     const startISO = new Date(startTimestampMs).toISOString();
     const basePath = `/api/v3/brokerage/orders/historical/fills?product_id=${encodeURIComponent(normalizedProductId)}&start_sequence_timestamp=${encodeURIComponent(startISO)}&limit=500`;
@@ -685,7 +685,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       return makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull);
     }, {
       itemsKey: 'fills',
-      maxPages: RECONCILIATION_MAX_PAGES,
+      maxPages,
       // Keep the fills received on this API quirk. Should the paginator
       // report it as 'incomplete' directly once callers no longer rely on the stop?
       onMissingCursor: 'stop',
@@ -831,4 +831,5 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
 
 module.exports = {
   createCoinbaseAdapter,
+  RECONCILIATION_MAX_PAGES,
 };
