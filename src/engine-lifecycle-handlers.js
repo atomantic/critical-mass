@@ -139,7 +139,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
 
     const adapter = getAdapter(exchange);
 
-    if (!adapter.hasValidKeys || !adapter.hasValidKeys()) {
+    if (!adapter.hasValidKeys()) {
       return { success: false, error: 'API keys not configured for this exchange', needsOperator: true };
     }
 

@@ -294,11 +294,11 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   const err = placement.__unknownError;
   const clientOrderId = err.clientOrderId || intent?.clientOrderId;
 
-  // Can't reconcile without the id or a lookup capability. This is the case
+  // Can't reconcile without the id. This is the case
   // that used to return an ordinary failure — the shape callers read as "safe
   // to re-place next cycle" — while an accepted order may be resting live and
   // untracked. It now stays PENDING until an operator resolves it (#472).
-  if (!clientOrderId || typeof adapter.findOrderByClientOrderId !== 'function') {
+  if (!clientOrderId) {
     logger.error(`❌ Unknown order outcome and cannot reconcile (clientOrderId=${clientOrderId ?? 'none'}) — holding the placement pending; no replacement will be submitted until an operator reconciles`, {
       clientOrderId: clientOrderId ?? null,
       reconcilable: false,

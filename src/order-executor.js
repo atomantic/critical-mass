@@ -766,9 +766,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
       // Both acknowledged and refused cancels can race a fill. Only a
       // terminal status proves that this order can leave tracking.
-      const status = typeof adapter.getOrder === 'function'
-        ? await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify')
-        : null;
+      const status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
       if (pendingOrders.get(orderId) !== order) continue;
 
       if (isFilledStatus(status)) {

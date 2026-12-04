@@ -29,6 +29,7 @@ const makeAdapter = ({ openOrders = [], fills = [recentUnrelatedFill()], orders 
   const calls = { getOrder: 0 };
   return {
     calls,
+    getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
     getOpenOrders: async () => openOrders,
     getReconciliationFills: async () => fills,
     getOrder: async (orderId) => {
@@ -179,6 +180,7 @@ describe('findPlacementOnExchange', () => {
       let openReads = 0;
       let fillReads = 0;
       const adapter = {
+        getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
         getOpenOrders: async () => {
           tick += 1_000;
           calls.push('open');

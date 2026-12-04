@@ -725,7 +725,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     return fills;
   };
 
-  adapter.capabilities.fillReconciliation = true;
+  adapter.capabilities.durableOrderFills = true;
 
   /**
    * Get historical price candles

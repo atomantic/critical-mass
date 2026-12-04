@@ -108,13 +108,13 @@ describe('core trading module structured logging', () => {
   });
 
   it('reports an unreconcilable order failure with the error attached', async () => {
-    // No findOrderByClientOrderId → the placement cannot be reconciled at all.
-    const adapter = { name: 'gemini' };
+    // No client order id on the error or intent → the placement cannot be looked up.
+    const adapter = { name: 'gemini', findOrderByClientOrderId: async () => null };
 
     const { result, lines } = await captureLogs(() => placeWithUnknownReconcile(
       adapter,
       'ETHUSD',
-      async () => { throw unknownError('coid-2'); },
+      async () => { throw unknownError(null); },
       [],
     ));
 
@@ -124,13 +124,13 @@ describe('core trading module structured logging', () => {
     assert.equal(result.pending, true, 'an unreconcilable outcome stays pending, not an ordinary failure');
     assert.equal(
       message,
-      '❌ Unknown order outcome and cannot reconcile (clientOrderId=coid-2) — holding the placement pending; no replacement will be submitted until an operator reconciles',
+      '❌ Unknown order outcome and cannot reconcile (clientOrderId=none) — holding the placement pending; no replacement will be submitted until an operator reconciles',
     );
     assert.deepStrictEqual(context, {
       module: 'order-manager',
       exchange: 'gemini',
       pair: 'ETHUSD',
-      clientOrderId: 'coid-2',
+      clientOrderId: null,
       reconcilable: false,
       pending: true,
       error: 'unknown order outcome — reconcile by client_order_id',

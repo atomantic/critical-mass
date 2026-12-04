@@ -28,6 +28,7 @@ const makeBook = ({ afterCancel = {}, onCancel = () => {} } = {}) => {
       return orderId in afterCancel ? afterCancel[orderId] : CANCELLED;
     },
     cancelOrder: async (orderId) => { cancelled.add(orderId); onCancel(orderId); return { success: true }; },
+    findOrderByClientOrderId: async () => { throw new Error('lookup unavailable'); },
   };
 };
 
@@ -871,6 +872,7 @@ describe('consolidatePendingOrders — unresolved-write failure keeps the sells 
       // Each sell rests live until cancelled, then reports a terminal cancel.
       getOrder: async (orderId) => ({ status: cancelled.has(orderId) ? 'CANCELLED' : 'OPEN', completionPercentage: 0, filledSize: 0 }),
       cancelOrder: async (orderId) => { cancelled.add(orderId); return { success: true, orderId }; },
+      findOrderByClientOrderId: async () => { throw new Error('lookup unavailable'); },
       placeLimitSell: async (productId, qty) => {
         placeCalls.push(qty);
         throw Object.assign(new Error('socket hang up'), { status: 'unknown', unknownOutcome: true, clientOrderId: 'coid-consolidated' });

@@ -111,10 +111,6 @@ async function main() {
   }
 
   const adapter = getAdapter(EXCHANGE);
-  if (!adapter.capabilities?.fillReconciliation) {
-    console.error(`❌ ${EXCHANGE} adapter does not support fill reconciliation.`);
-    process.exit(1);
-  }
 
   console.log(`  loaded ${ledger.length} ledger rows; fetching exchange fills since ${new Date(engineStart).toISOString()}\n`);
   const exchangeFills = await adapter.getReconciliationFills(PAIR, engineStart);

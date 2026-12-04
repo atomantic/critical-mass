@@ -833,17 +833,6 @@ describe('Manual Trade Import', () => {
         assert.equal(retry.trade.buyOrderId, 'recovery-1');
       });
 
-      it('stays blocked when the adapter cannot look up client order ids', async () => {
-        const { adapter } = createExchange();
-        await crashAfterAcceptance(adapter);
-        delete adapter.findOrderByClientOrderId;
-
-        const retry = await createImporter({ adapter }).importSell(payload);
-        assert.equal(retry.success, false);
-        assert.match(retry.error, /cannot look up orders by client order id/);
-        assert.equal(adapter.calls.placeLimitBuy.length, 1);
-      });
-
       it('places nothing when the intent cannot be persisted', async () => {
         const { adapter } = createExchange();
         store.recordRecoveryIntent = () => { throw new Error('ENOSPC'); };

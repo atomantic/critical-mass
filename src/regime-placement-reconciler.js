@@ -240,9 +240,6 @@ const createPlacementReconciler = ({
     if (!intent.clientOrderId) {
       return { success: false, error: 'This intent carries no client order id (the process died before the response), so it cannot be looked up. The engine searches open orders and fills for it automatically; otherwise check the exchange, cancel any duplicate, then discard it.' };
     }
-    if (typeof getAdapter().findOrderByClientOrderId !== 'function') {
-      return { success: false, error: `${exchange} cannot look up an order by client id; check the exchange manually, then discard the intent` };
-    }
 
     const lookup = await lookupPlacementByClientOrderId(intent);
     if ('lookupError' in lookup) return lookupFailed(lookup.lookupError);
@@ -256,7 +253,7 @@ const createPlacementReconciler = ({
    * Automatic recovery of one unresolved placement intent, run by the periodic
    * reconciler. Uses the same durable adoption path as the operator, and also
    * clears positively identified terminal orders with zero fills. When there is
-   * no client order id, the adapter cannot look one up, the lookup finds
+   * no client order id, the lookup finds
    * nothing, or the lookup itself fails (e.g. Coinbase's order history is too
    * long to scan within its page budget), it searches open orders and fill
    * history instead (resolveFromExchangeEvidence). A failed lookup must not
@@ -269,7 +266,7 @@ const createPlacementReconciler = ({
     const intent = findReconcilableIntent(intentId);
     if (!intent) return noReconcilableIntent(intentId);
 
-    if (!intent.clientOrderId || typeof getAdapter().findOrderByClientOrderId !== 'function') {
+    if (!intent.clientOrderId) {
       return resolveFromExchangeEvidence(intentId, intent);
     }
 

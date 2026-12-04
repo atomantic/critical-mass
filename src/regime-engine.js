@@ -858,7 +858,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // as "no fresh reading" and correctly keeps the last verified balance,
     // since a transient failure is expected to recover on its own.
     const balanceAmbiguous = sharingQuote.length > 1;
-    const quoteBalance = (!balanceAmbiguous && typeof adapter.getAccountBalance === 'function')
+    const quoteBalance = (!balanceAmbiguous)
       ? await lookupOrNull('getAccountBalance', quoteCurrency, adapter.getAccountBalance(quoteCurrency))
       : null;
     const availableQuote = quoteBalance ? Number(quoteBalance.available ?? NaN) : NaN;
@@ -1009,7 +1009,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         applied: driftSweepMs,
       });
     }
-    if (driftSweepMs > 0 && adapter.capabilities?.fillReconciliation) {
+    if (driftSweepMs > 0) {
       fillDriftInterval = setInterval(() => {
         // A slow exchange can outlast the interval; never stack sweeps.
         // A long Crypto.com history now completes over many paced steps
@@ -1967,11 +1967,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       );
     };
 
-    if (typeof adapter.getAccountBalance !== 'function') {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'adapter has no account balance', ...ledgerCoverage };
-      reportLedgerGap();
-      return;
-    }
     // getAccountBalance is ACCOUNT-wide, not fund-scoped. With two funds on one
     // exchange sharing a base currency, the sibling's holdings read as this
     // fund's coverage gap, so the invariant is unsound and the check is skipped
