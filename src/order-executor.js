@@ -27,6 +27,13 @@ const { createEngineClientOrderId } = require('./engine-client-order-id');
  */
 
 /**
+ * A ladder rung whose reconciled placement threw. `pending` is true when the
+ * throw itself signals an unresolved outcome; otherwise it is an ordinary
+ * failure the next tick may retry.
+ * @typedef {{success: false, pending: boolean, errorMessage: string}} LadderPlacementThrow
+ */
+
+/**
  * Create order executor instance
  * @param {string} exchange - Exchange name
  * @param {RegimeStrategyConfig} config - Configuration
@@ -1146,7 +1153,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         productId,
         () => adapter.placeLimitBuy(productId, level.assetQty, level.price, { postOnly: true, clientOrderId }),
         intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
-      ).catch(err => {
+      ).catch(/** @returns {LadderPlacementThrow} */ err => {
         // A thrown reconcile is NOT a clean failure — folding it into
         // {success:false} here is what let the next rung (and the next tick)
         // place against an order that may already be live (#472). The durable
