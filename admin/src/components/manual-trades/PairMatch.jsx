@@ -1,0 +1,123 @@
+import Button from '../ui/Button'
+import { formatUsd, formatPrice, formatDateTime } from '../../utils/format.mjs'
+import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+import { truncId } from './tradeRules'
+
+/** The Pair with Match tab: opposite-side suggestions and the P&L of the selected pair. */
+function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }) {
+  return (
+    <div>
+      {suggestions.length === 0 ? (
+        <p className="text-xs text-gray-400 mb-3">
+          No {order.side === 'buy' ? 'sell' : 'buy'} orders available to pair with.
+        </p>
+      ) : (
+        <div className="mb-3 max-h-48 overflow-y-auto overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="sticky top-0 bg-gray-800">
+              <tr className="text-gray-400 text-left">
+                <th scope="col" className="px-2 py-1"><span className="sr-only">Select</span></th>
+                <th scope="col" className="px-2 py-1">Order ID</th>
+                <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
+                <th scope="col" className="px-2 py-1 text-right">Price</th>
+                <th scope="col" className="px-2 py-1 text-right">Total</th>
+                <th scope="col" className="px-2 py-1">Time</th>
+                <th scope="col" className="px-2 py-1 text-right">Match</th>
+              </tr>
+            </thead>
+            <tbody>
+              {suggestions.map((s) => {
+                const isSelected = selectedMatch?.orderId === s.orderId
+                return (
+                  <tr
+                    key={s.orderId}
+                    onClick={() => onToggle(s)}
+                    className={`border-t border-gray-700/50 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-purple-600/20 border-l-2 border-l-purple-400'
+                        : 'hover:bg-gray-700/30'
+                    }`}
+                  >
+                    <td className="px-2 py-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="bare"
+                        touchTarget="always"
+                        aria-pressed={isSelected}
+                        aria-label={`${isSelected ? 'Deselect' : 'Select'} order ${s.orderId}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onToggle(s)
+                        }}
+                        className={`rounded-full focus:outline-hidden focus:ring-2 focus:ring-purple-400 focus:ring-offset-2 focus:ring-offset-gray-900 ${
+                          isSelected ? 'text-purple-400' : 'text-gray-400'
+                        }`}
+                      >
+                        <span aria-hidden="true" className={`w-3 h-3 rounded-full border inline-block ${
+                          isSelected ? 'bg-purple-400 border-purple-400' : 'border-gray-600'
+                        }`} />
+                      </Button>
+                    </td>
+                    <td className="px-2 py-1 font-mono text-gray-400">{truncId(s.orderId)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{s.totalBtc.toFixed(8)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatPrice(s.avgPrice)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatUsd(s.totalUsdc)}</td>
+                    <td className="px-2 py-1 text-gray-400">{s.time ? formatDateTime(s.time) : '-'}</td>
+                    <td className="px-2 py-1 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <div className="w-12 h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${s.score > 0.7 ? 'bg-green-400' : s.score > 0.4 ? 'bg-yellow-400' : 'bg-red-400'}`}
+                            style={{ width: `${s.score * 100}%` }}
+                          />
+                        </div>
+                        <span className="text-2xs text-gray-400 w-8 text-right">
+                          {(s.score * 100).toFixed(0)}%
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* P&L preview when a match is selected */}
+      {selectedMatch && (
+        <div className="mb-3 p-2 rounded-sm bg-gray-800/50 border border-gray-700">
+          <div className="text-xs text-gray-400 flex items-center gap-3">
+            {(() => {
+              const buyPrice = order.side === 'buy' ? order.avgPrice : selectedMatch.avgPrice
+              const sellPrice = order.side === 'sell' ? order.avgPrice : selectedMatch.avgPrice
+              const size = Math.min(order.totalBtc, selectedMatch.totalBtc)
+              const pnl = (sellPrice - buyPrice) * size
+              return (
+                <>
+                  <span>Buy @ {formatPrice(buyPrice)}</span>
+                  {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
+                  <span className="text-gray-600">&rarr;</span>
+                  <span>Sell @ {formatPrice(sellPrice)}</span>
+                  {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
+                  <span className="text-gray-600">=</span>
+                  <span className={`font-medium ${pnlColorClass(pnl)}`}>
+                    {formatUsd(pnl, { signed: true })} P&L
+                  </span>
+                  {Math.abs(order.totalBtc - selectedMatch.totalBtc) > 0.000001 && (
+                    <span className="text-2xs text-yellow-500">
+                      (size mismatch: {order.totalBtc.toFixed(8)} vs {selectedMatch.totalBtc.toFixed(8)})
+                    </span>
+                  )}
+                </>
+              )
+            })()}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default PairMatch
