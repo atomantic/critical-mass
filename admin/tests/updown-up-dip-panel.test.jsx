@@ -197,8 +197,9 @@ describe('real costs', () => {
 
   it('says when a book needs a reset, and which', async () => {
     await show({ needsReset: true, shadow: { needsReset: true, summary: null } })
-    expect(screen.getByText(/needs reset: run scripts\/reset-up-dip-paper\.js$/i)).toBeTruthy()
-    expect(screen.getByText(/reset-up-dip-paper\.js --book shadow/i)).toBeTruthy()
+    expect(screen.getByText(/The Up-dip paper book is paused/i)).toBeTruthy()
+    expect(screen.getByText(/The shadow paper book is paused/i)).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/scripts\/|\.js/)
   })
 
   it('says when it is waiting for index data', async () => {

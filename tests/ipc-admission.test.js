@@ -30,12 +30,12 @@ const busy = (result) => {
 };
 
 describe('bounded IPC admission', () => {
-  it('maps lifecycle refusals for requests and config updates to 503', async () => {
+  it('maps lifecycle refusals for requests to 503', async () => {
     const { client, server } = await engine();
     for (const [initializing, code] of [[true, 'engine-initializing'], [false, 'engine-shutting-down']]) {
       server.setInitializing(initializing);
       server.setShuttingDown(!initializing);
-      for (const result of [await client.request(C.REGIME_STATUS, {}), await client.sendConfigUpdate({})]) {
+      for (const result of [await client.request(C.REGIME_STATUS, {})]) {
         assert.equal(result.success, false);
         assert.equal(result.code, code);
         assert.equal(result.statusCode, 503);
@@ -87,7 +87,6 @@ describe('bounded IPC admission', () => {
     // A different connection bypasses the client bound but not engine admission.
     const other = await connect(url);
     busy(await other.request(C.REGIME_PREVIEW_LADDER, {}, 'gemini', 'BTC-USD'));
-    busy(await other.sendConfigUpdate({}));
     assert.equal(calls, 32);
     hold.resolve();
     await Promise.all(burst);
@@ -135,7 +134,6 @@ describe('bounded IPC admission', () => {
     busy(await other.request('test:held', {}));
     server.setShuttingDown(true);
     assert.equal((await other.request('test:held', {})).code, 'engine-shutting-down');
-    assert.equal((await other.sendConfigUpdate({})).code, 'engine-shutting-down');
     server.setShuttingDown(false);
     busy(await other.request('test:held', {}));
     hold.resolve();
@@ -144,35 +142,7 @@ describe('bounded IPC admission', () => {
     assert.equal(calls, 33);
   });
 
-  it('applies server capacity and settlement ownership to legacy config-update frames', async () => {
-    const hold = deferred();
-    cleanups.push(() => hold.resolve());
-    let calls = 0;
-    const { client, url } = await engine((server) => {
-      server.onRequest('config_update', async () => { calls++; await hold.promise; throw new Error('config threw'); });
-      server.onRequest('test:ordinary', async () => ({ success: true }));
-    });
-    const updates = Array.from({ length: 32 }, () => client.sendConfigUpdate({}));
-    await until(() => calls === 32, 'config handlers');
-    const other = await connect(url);
-    busy(await other.request('test:ordinary', {}));
-    // Legacy one-way senders cannot bypass server admission either.
-    const socket = new WebSocket(url, { headers: { 'x-critical-mass-ipc-secret': require('../src/ipc/ipc-protocol').getIpcSecret() } });
-    cleanups.push(() => socket.close());
-    await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
-    const response = new Promise((resolve) => socket.addEventListener('message', (event) => resolve(JSON.parse(event.data).payload), { once: true }));
-    socket.send(JSON.stringify(createMessage(MSG_TYPE.CONFIG_UPDATE, 'ignored-channel', {})));
-    busy(await response);
-    assert.equal(calls, 32);
-    client.disconnect();
-    await Promise.all(updates);
-    busy(await other.request('test:ordinary', {}));
-    hold.resolve();
-    await until(() => !getPendingWrites().some((w) => w.label === 'ipc:config_update'), 'config settlement');
-    assert.deepEqual(await other.request('test:ordinary', {}), { success: true });
-  });
-
-  it('bounds client timers and config updates, then restores both lanes after replies and send failures', async () => {
+  it('bounds client timers, then restores both lanes after replies and send failures', async () => {
     const { live } = trackTimers();
     cleanups.push(installFakeWebSocket());
     const client = createIPCClient('ws://127.0.0.1:1', 'fake');
@@ -180,9 +150,9 @@ describe('bounded IPC admission', () => {
     client.connect();
     const sock = FakeWebSocket.instances[0];
     sock.open();
-    const updates = Array.from({ length: 32 }, () => client.sendConfigUpdate({}));
+    const updates = Array.from({ length: 32 }, () => client.request('test:ordinary', {}));
     const controls = Array.from({ length: 4 }, () => client.request(C.REGIME_STATUS, {}));
-    busy(await client.sendConfigUpdate({}));
+    busy(await client.request('test:ordinary', {}));
     busy(await client.request('test:ordinary', {}));
     busy(await client.request(C.REGIME_STOP, {}));
     assert.equal(live.size, 36);
@@ -195,7 +165,7 @@ describe('bounded IPC admission', () => {
     assert.equal(live.size, 0, 'failed send must release the deadline and pending slot');
   });
 
-  it('defaults new channels and config updates to ordinary capacity', () => {
+  it('defaults new channels to ordinary capacity', () => {
     assert.deepEqual(IPC_REQUEST_LIMITS, { ordinary: 32, control: 4 });
     for (const channel of [C.REGIME_STATUS, C.REGIME_STOP, C.REGIME_STOP_ALL, C.ENGINE_MAINTENANCE, C.ENGINE_BACKUP_PAUSE, C.ENGINE_BACKUP_RESUME]) assert.equal(ipcRequestLane(channel), 'control');
     for (const channel of ['new:channel', 'config_update', C.REGIME_PREVIEW_LADDER, C.REGIME_START, C.REGIME_FILLS]) assert.equal(ipcRequestLane(channel), 'ordinary');

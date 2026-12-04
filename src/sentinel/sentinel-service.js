@@ -7,7 +7,6 @@
  */
 
 const path = require('path');
-const crypto = require('crypto');
 const { fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH } = require('./feed-poller');
 const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');
 const { createContextLogger } = require('../logger');
@@ -25,24 +24,21 @@ const STATE_FILE = 'sentinel-state.json';
 // deadline are alerted with their keyword severity so a slow provider can't delay alerts.
 const AI_CLASSIFY_DEADLINE_MS = 20_000;
 const MAX_SEEN_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-// Feed identifiers are attacker-controlled. Persist only fixed-size digests and
-// bound both the number and compact serialized size of the deduplication map.
-const SEEN_GUID_STATE_VERSION = 1;
+// Feed identifiers are attacker-controlled: truncate them so the persisted
+// dedup map stays small, and cap its size with FIFO eviction.
+const SEEN_GUID_STATE_VERSION = 2; // v1 stored SHA-256 digests of guid/source
 const MAX_SEEN_GUIDS = 10_000;
-const MAX_SEEN_GUIDS_BYTES = 1024 * 1024;
-const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const MAX_SEEN_KEY_LENGTH = 128;
 
-/** Fixed-size state identity for an untrusted feed field. */
-const digestFeedIdentity = (kind, value) => crypto.createHash('sha256')
-  .update(kind, 'utf8')
-  .update('\0', 'utf8')
-  .update(String(value), 'utf8')
-  .digest('hex');
-
-const seenGuidKey = (guid) => digestFeedIdentity('guid', guid);
+// Keep head and tail so long ids that differ only in a suffix stay distinct.
+const seenGuidKey = (guid) => {
+  const str = String(guid);
+  const half = MAX_SEEN_KEY_LENGTH / 2;
+  return str.length <= MAX_SEEN_KEY_LENGTH ? str : `${str.slice(0, half)}…${str.slice(-half)}`;
+};
 const seenSourceKey = (source) => source === null || source === undefined
   ? null
-  : digestFeedIdentity('source', source);
+  : String(source).slice(0, MAX_SEEN_KEY_LENGTH);
 
 /**
  * Create the Sentinel service
@@ -74,59 +70,42 @@ const createSentinelService = (io, deps) => {
   /** @type {{ enabled: number, succeeded: number, failed: number, failures: Array<{feed: string, category: string}> } | null} */
   let currentFeedOutcome = null;
 
-  /** Compact JSON bytes contributed by one seen-state property, excluding a comma. */
-  const seenEntryBytes = (guid, record) => Buffer.byteLength(
-    `${JSON.stringify(guid)}:${JSON.stringify(record)}`,
-    'utf8'
-  );
-
-  /**
-   * Evict oldest records until both persistent-state budgets hold. Timestamp
-   * ties use insertion order, so a burst retains the most recently received IDs.
-   * @returns {number} Number of records evicted
-   */
+  /** Evict the oldest-inserted records (Map order) beyond MAX_SEEN_GUIDS. */
   const enforceSeenGuidBudgets = () => {
-    const oldestFirst = [...seenGuids].map(([guid, record], index) => ({
-      guid, record, index, bytes: seenEntryBytes(guid, record),
-    })).sort((a, b) => a.record.ts - b.record.ts || a.index - b.index);
-    let serializedBytes = 2; // {}
-    for (const entry of oldestFirst) serializedBytes += entry.bytes;
-    if (oldestFirst.length > 1) serializedBytes += oldestFirst.length - 1; // commas
-
-    let remaining = oldestFirst.length;
     let evicted = 0;
-    for (const entry of oldestFirst) {
-      if (remaining <= MAX_SEEN_GUIDS && serializedBytes <= MAX_SEEN_GUIDS_BYTES) break;
-      seenGuids.delete(entry.guid);
-      serializedBytes -= entry.bytes + (remaining > 1 ? 1 : 0);
-      remaining--;
+    for (const guid of seenGuids.keys()) {
+      if (seenGuids.size <= MAX_SEEN_GUIDS) break;
+      seenGuids.delete(guid);
       evicted++;
     }
     return evicted;
   };
 
-  /** Normalize legacy/raw state into the current fixed-size representation. */
+  /** Record/refresh a seen item, moving it to the newest end of the FIFO. */
+  const markSeen = (seenKey, item) => {
+    seenGuids.delete(seenKey);
+    seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
+    enforceSeenGuidBudgets();
+  };
+
+  // v1 state keyed items by digest, which can't be matched against raw guids;
+  // treat the first poll after upgrading like a long gap so nothing re-alerts.
+  let legacyDigestState = false;
+
   const loadSeenGuids = (saved) => {
-    const encoded = saved?.seenGuidsVersion === SEEN_GUID_STATE_VERSION;
     const persisted = saved?.seenGuids;
     seenGuids = new Map();
+    legacyDigestState = saved?.seenGuidsVersion === 1;
     if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return;
-
-    // Avoid creating another attacker-sized Object.entries array while migrating
-    // an old state file. Periodic enforcement also keeps this replacement map bounded.
     for (const rawGuid in persisted) {
       if (!Object.prototype.hasOwnProperty.call(persisted, rawGuid)) continue;
       const value = persisted[rawGuid];
       const rawTimestamp = typeof value === 'number' ? value : Number(value?.ts);
       const ts = Number.isFinite(rawTimestamp) ? rawTimestamp : 0;
       const rawSource = typeof value === 'number' ? null : value?.source;
-      const guid = encoded && SHA256_HEX_RE.test(rawGuid) ? rawGuid : seenGuidKey(rawGuid);
-      const source = encoded && typeof rawSource === 'string' && SHA256_HEX_RE.test(rawSource)
-        ? rawSource
-        : seenSourceKey(rawSource);
+      const guid = seenGuidKey(rawGuid);
       const previous = seenGuids.get(guid);
-      if (!previous || ts >= previous.ts) seenGuids.set(guid, { ts, source });
-      if (seenGuids.size > MAX_SEEN_GUIDS * 2) enforceSeenGuidBudgets();
+      if (!previous || ts >= previous.ts) seenGuids.set(guid, { ts, source: seenSourceKey(rawSource) });
     }
     enforceSeenGuidBudgets();
   };
@@ -148,7 +127,6 @@ const createSentinelService = (io, deps) => {
   };
 
   const saveExtraState = () => {
-    enforceSeenGuidBudgets();
     return {
       seenGuidsVersion: SEEN_GUID_STATE_VERSION,
       seenGuids: Object.fromEntries(seenGuids),
@@ -238,6 +216,9 @@ const createSentinelService = (io, deps) => {
     // them seen without alerting; likewise any item published before the retention window.
     const gapSinceFetch = lastSuccessfulFetchAt ? Date.now() - Date.parse(lastSuccessfulFetchAt) : 0;
     const afterLongGap = gapSinceFetch > MAX_SEEN_AGE_MS;
+    // v1 digests can't be matched; items published before the last successful fetch were already seen.
+    const legacyCutoff = legacyDigestState && lastSuccessfulFetchAt ? Date.parse(lastSuccessfulFetchAt) : -Infinity;
+    legacyDigestState = false;
     const staleBefore = Date.now() - MAX_SEEN_AGE_MS;
 
     // Pass 1 (synchronous): refresh/suppress already-known items and collect keyword matches.
@@ -250,13 +231,13 @@ const createSentinelService = (io, deps) => {
         // Refresh timestamp so items still in feed don't expire after MAX_SEEN_AGE_MS.
         // Without this, items that remain in the feed for >7 days get pruned and re-alerted
         // on the next poll (issue #695).
-        if (seenGuids.has(seenKey)) seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
+        if (seenGuids.has(seenKey)) markSeen(seenKey, item);
         continue;
       }
 
       const publishedAt = Date.parse(item.pubDate);
-      if (afterLongGap || publishedAt < staleBefore) {
-        seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
+      if (afterLongGap || publishedAt < staleBefore || publishedAt <= legacyCutoff) {
+        markSeen(seenKey, item);
         suppressed++;
         continue;
       }
@@ -298,7 +279,7 @@ const createSentinelService = (io, deps) => {
     // alert was never committed.
     const alerts = getAlertList();
     for (const { item, seenKey, keywordResult, aiResult } of candidates) {
-      seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
+      markSeen(seenKey, item);
       if (!keywordResult) continue;
       const alert = buildAlert(item, keywordResult, aiResult);
 
@@ -361,8 +342,7 @@ const createSentinelService = (io, deps) => {
       });
     }
     const pruned = pruneSeenGuids(config.feeds, fetched.failures);
-    const budgetPruned = enforceSeenGuidBudgets();
-    finishPoll(now, newAlerts > 0 || suppressed > 0 || pruned > 0 || budgetPruned > 0 || fetched.failed > 0);
+    finishPoll(now, newAlerts > 0 || suppressed > 0 || pruned > 0 || fetched.failed > 0);
   };
 
   /**
@@ -436,4 +416,4 @@ const createSentinelService = (io, deps) => {
   });
 };
 
-module.exports = { createSentinelService, MAX_SEEN_GUIDS, MAX_SEEN_GUIDS_BYTES };
+module.exports = { createSentinelService, MAX_SEEN_GUIDS };

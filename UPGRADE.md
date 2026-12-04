@@ -97,8 +97,10 @@ installation.
   `data/.config-write.lock`, and each settings write re-reads
   `data/config.json` after taking the lock, so concurrent engine and gateway
   updates to different keys all persist. If a crash leaves the lock behind, the
-  next full start via `npm start`, `npm run upgrade`, or the Docker entrypoint
-  clears it before starting any writers. A corrupt `data/config.json` or
+  next config write reclaims it once the operating system reports the recorded
+  process gone; a live owner is never displaced. The next full start via
+  `npm start`, `npm run upgrade`, or the Docker entrypoint also clears it before
+  starting any writers. A corrupt `data/config.json` or
   snapshot, or a `data/config.json` written by a newer release, blocks startup
   and settings saves without replacing either file. A first start with neither
   root config file fails without creating `data/config.json`.

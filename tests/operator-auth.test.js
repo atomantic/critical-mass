@@ -86,7 +86,6 @@ describe('operator authentication bootstrap', () => {
   it('starts in a fail-closed bootstrap state when no password file exists', () => {
     assert.doesNotThrow(() => createOperatorAuth({}));
     const auth = createOperatorAuth({});
-    assert.equal(auth.isRequired(), true);
     assert.equal(auth.isBootstrapping(), true);
     assert.equal(auth.hasPassword(), false);
   });
@@ -145,44 +144,28 @@ describe('operator authentication bootstrap', () => {
     assert.equal(isLoopbackHost('100.83.147.46'), false);
     assert.equal(isLoopbackHost('::ffff:192.168.1.10'), false);
 
-    const request = (remoteAddress, forwardedFor = '', host = 'localhost:5570', forwardedHost = '') => ({
+    const request = (remoteAddress, host = 'localhost:5570', extra = {}) => ({
       socket: { remoteAddress },
-      get: (name) => name === 'x-forwarded-for' ? forwardedFor
-        : name === 'x-forwarded-host' ? forwardedHost
-          : name === 'host' ? host : '',
+      get: (name) => (name === 'host' ? host : extra[name] || ''),
     });
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1')), true);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '::1, 127.0.0.1')), true);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '100.83.147.46')), false);
-    assert.equal(isLoopbackRequest(request('100.83.147.46', '127.0.0.1')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '', 'critical-mass.example')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'evil.example:5571', 'evil.example:5571')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'localhost:5571', 'evil.example:5571')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'evil.example:5571', 'localhost:5571')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'localhost:5571', 'localhost:5571, evil.example:5571')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'evil.example:5571')), false);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', 'localhost:5571', 'localhost:5571')), true);
-    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1', '127.0.0.1:5571')), true);
-    assert.equal(isLoopbackRequest(request('::1', '', '[::1]:5571')), true);
-    const rebindingRequest = {
-      socket: { remoteAddress: '127.0.0.1' },
-      headers: {
-        'x-forwarded-for': '127.0.0.1',
-        'x-forwarded-host': 'evil.example:5571',
-        origin: 'http://evil.example:5571',
-      },
-    };
-    assert.equal(isLoopbackRequest(rebindingRequest), false);
+    assert.equal(isLoopbackRequest(request('127.0.0.1')), true);
+    assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1:5571')), true);
+    assert.equal(isLoopbackRequest(request('::1', '[::1]:5571')), true);
+    assert.equal(isLoopbackRequest(request('100.83.147.46')), false);
+    assert.equal(isLoopbackRequest(request('127.0.0.1', 'critical-mass.example')), false);
+    assert.equal(isLoopbackRequest(request('127.0.0.1', '')), false);
+    // DNS rebinding: a loopback socket carrying a foreign Host is not a local browser.
+    assert.equal(isLoopbackRequest(request('127.0.0.1', 'evil.example:5571')), false);
 
     const proxied = (headers) => ({
       socket: { remoteAddress: '127.0.0.1' },
       headers: { host: '127.0.0.1:5570', ...headers },
     });
     assert.equal(isLoopbackRequest(proxied({})), true);
-    assert.equal(isLoopbackRequest(proxied({ 'x-forwarded-for': '' })), false);
-    for (const header of ['forwarded', 'via', 'x-real-ip', 'x-forwarded-proto', 'x-forwarded-port']) {
-      assert.equal(isLoopbackRequest(proxied({ [header]: 'x' })), false, header);
+    for (const header of ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-real-ip']) {
+      assert.equal(isLoopbackRequest(proxied({ [header]: '127.0.0.1' })), false, header);
     }
+    assert.equal(isLoopbackRequest(proxied({ 'x-forwarded-for': '' })), false);
 
     const requestWithOrigin = (remoteAddress, host, origin) => ({
       socket: { remoteAddress },
@@ -205,7 +188,6 @@ describe('operator authentication bootstrap', () => {
       readJSON,
       writeJSON,
       bootstrapSecret: BOOTSTRAP_SECRET,
-      isTrustedBootstrapRequest: () => false,
     }, async ({ baseUrl }) => {
       const session = await fetch(`${baseUrl}/api/auth/session`).then((r) => r.json());
       assert.equal(session.bootstrapSecretRequired, true);
@@ -224,44 +206,45 @@ describe('operator authentication bootstrap', () => {
     });
   });
 
-  it('requires the generated local secret when loopback is not trusted (headerless proxy, #1328)', async () => {
+  it('enrolls from a direct loopback request without any secret when none is configured', async () => {
     const authFile = tmpAuthFile();
-    const secretFile = tmpAuthFile();
-    await withServer({
-      authFile,
-      readJSON,
-      writeJSON,
-      localBootstrapSecretFile: secretFile,
-      isTrustedBootstrapRequest: () => false,
-    }, async ({ baseUrl }) => {
-      assert.equal(fs.statSync(secretFile).mode & 0o777, 0o600);
-      const secret = fs.readFileSync(secretFile, 'utf8').trim();
-      assert.ok(Buffer.byteLength(secret) >= MIN_BOOTSTRAP_SECRET_LENGTH);
-      const session = await fetch(`${baseUrl}/api/auth/session`).then((r) => r.json());
-      assert.equal(session.bootstrapSecretRequired, true);
+    await withServer({ authFile, readJSON, writeJSON }, async ({ auth, baseUrl }) => {
+      assert.equal(auth.hasRemoteBootstrap(), false);
+      const enrolled = await fetch(`${baseUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal(enrolled.status, 200);
+      assert.equal(auth.hasPassword(), true);
+    });
+  });
 
-      // Loopback socket + loopback Host, no X-Forwarded-For, no Origin, no secret.
+  it('refuses loopback requests that carry proxy headers or a foreign Host unless a secret is sent', async () => {
+    await withServer({ authFile: tmpAuthFile(), readJSON, writeJSON }, async ({ baseUrl }) => {
+      const put = (headers) => fetch(`${baseUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal((await put({ 'X-Forwarded-For': '203.0.113.9' })).status, 403);
+      assert.equal((await put({ 'X-Real-IP': '203.0.113.9' })).status, 403);
+      const session = await fetch(`${baseUrl}/api/auth/session`, { headers: { 'X-Forwarded-For': '203.0.113.9' } }).then((r) => r.json());
+      assert.equal(session.bootstrapSecretRequired, true);
+    });
+  });
+
+  it('requires the configured secret even for direct loopback requests', async () => {
+    await withServer({ authFile: tmpAuthFile(), readJSON, writeJSON, bootstrapSecret: BOOTSTRAP_SECRET }, async ({ auth, baseUrl }) => {
+      assert.equal(auth.hasRemoteBootstrap(), true);
       const put = (headers = {}) => fetch(`${baseUrl}/api/auth/password`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ password: PASSWORD }),
       });
       assert.equal((await put()).status, 403);
-      assert.equal((await put({ [BOOTSTRAP_HEADER]: 'wrong' })).status, 403);
-      const enrolled = await put({ [BOOTSTRAP_HEADER]: secret });
-      assert.equal(enrolled.status, 200);
-      assert.doesNotMatch(await enrolled.text(), new RegExp(secret));
-      assert.equal(fs.existsSync(secretFile), false);
+      assert.equal((await put({ [BOOTSTRAP_HEADER]: BOOTSTRAP_SECRET })).status, 200);
     });
-  });
-
-  it('reuses an existing local secret file and does not open remote listening', () => {
-    const secretFile = tmpAuthFile();
-    const existing = 'e'.repeat(40);
-    fs.writeFileSync(secretFile, existing, { mode: 0o600 });
-    const auth = createOperatorAuth({ localBootstrapSecretFile: secretFile, isTrustedBootstrapRequest: () => false });
-    assert.equal(fs.readFileSync(secretFile, 'utf8'), existing);
-    assert.equal(auth.hasRemoteBootstrap(), false);
   });
 
   it('accepts a valid remote bootstrap secret once without returning it', async () => {
@@ -274,7 +257,6 @@ describe('operator authentication bootstrap', () => {
       writeJSON,
       bootstrapSecret: BOOTSTRAP_SECRET,
       bootstrapSecretFile,
-      isTrustedBootstrapRequest: () => false,
     }, async ({ auth, baseUrl }) => {
       const enrolled = await fetch(`${baseUrl}/api/auth/password`, {
         method: 'PUT',
@@ -412,51 +394,20 @@ describe('operator password set from the admin panel', () => {
     });
   });
 
-  for (const container of [false, true]) {
-    it(`enrolls a legacy reset marker using a fresh ${container ? 'container' : 'local'} credential`, async () => {
-      const authFile = tmpAuthFile();
-      const secretFile = tmpAuthFile();
-      writeJSON(authFile, {
-        state: 'bootstrap',
-        bootstrapConsumedHash: crypto.createHash('sha256').update(BOOTSTRAP_SECRET).digest('hex'),
-        updatedAt: new Date().toISOString(),
+  it('treats a leftover reset marker as no password and enrolls like a fresh install', async () => {
+    const authFile = tmpAuthFile();
+    writeJSON(authFile, { state: 'bootstrap', updatedAt: new Date().toISOString() });
+    await withServer({ authFile, readJSON, writeJSON }, async ({ auth, baseUrl }) => {
+      assert.equal(auth.isBootstrapping(), true);
+      const enroll = () => fetch(baseUrl + '/api/auth/password', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: PASSWORD }),
       });
-      const oldFileSecret = 'a'.repeat(64);
-      fs.writeFileSync(secretFile, oldFileSecret, { mode: 0o600 });
-      const options = {
-        authFile,
-        readJSON,
-        writeJSON,
-        bootstrapSecret: BOOTSTRAP_SECRET,
-        ...(container ? { bootstrapSecretFile: secretFile } : { localBootstrapSecretFile: secretFile }),
-      };
-      // A restart before enrollment must never reactivate either old credential.
-      createOperatorAuth(options);
-      const previousSecret = fs.readFileSync(secretFile, 'utf8').trim();
-      await withServer(options, async ({ auth, baseUrl }) => {
-        assert.equal(auth.hasRemoteBootstrap(), container);
-        const session = await fetch(baseUrl + '/api/auth/session');
-        assert.deepEqual(await session.json(), {
-          authenticated: false, required: true, bootstrapRequired: true, bootstrapSecretRequired: true,
-        });
-
-        const freshSecret = fs.readFileSync(secretFile, 'utf8').trim();
-        assert.notEqual(freshSecret, previousSecret);
-        if (process.platform !== 'win32') assert.equal(fs.statSync(secretFile).mode & 0o777, 0o600);
-        const enroll = (secret) => fetch(baseUrl + '/api/auth/password', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...(secret && { [BOOTSTRAP_HEADER]: secret }) },
-          body: JSON.stringify({ password: PASSWORD }),
-        });
-        for (const secret of ['', BOOTSTRAP_SECRET, oldFileSecret, previousSecret]) {
-          assert.equal((await enroll(secret)).status, 403);
-        }
-        assert.equal((await enroll(freshSecret)).status, 200);
-        assert.equal(fs.existsSync(secretFile), false);
-        assert.ok(readJSON(authFile, null).hash);
-      });
+      assert.equal((await enroll()).status, 200);
+      assert.ok(readJSON(authFile, null).hash);
     });
-  }
+  });
 });
 
 describe('operator authentication boundary', () => {
@@ -863,7 +814,7 @@ describe('operator authentication resource bounds', () => {
     });
   });
 
-  it('shares a five-attempt peer budget across login and bootstrap, ignores forwarded IPs, and expires it', async () => {
+  it('shares one five-attempt budget across login and bootstrap, ignores forwarded IPs, and expires it', async () => {
     let time = 1000;
     await withServer({ authFile: tmpAuthFile(), readJSON, writeJSON, now: () => time }, async ({ baseUrl }) => {
       for (let i = 0; i < 5; i++) {
@@ -895,25 +846,6 @@ describe('operator authentication resource bounds', () => {
       }
       assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 401);
       assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 429);
-    });
-  });
-
-  it('keys the budget on the last X-Forwarded-For hop only when the proxy is trusted (#1581)', async () => {
-    const authFile = tmpAuthFile();
-    seedPassword(authFile);
-    await withServer({ authFile, readJSON, writeJSON, now: () => 0, trustProxy: true }, async ({ baseUrl }) => {
-      const attacker = { 'X-Forwarded-For': '192.0.2.1, 10.0.0.1' };
-      for (let i = 0; i < 5; i++) {
-        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' }, attacker)).status, 401);
-      }
-      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD }, attacker)).status, 429);
-      // Rotating the client-controlled first hop does not buy a fresh budget.
-      const rotated = { 'X-Forwarded-For': '192.0.2.77, 10.0.0.1' };
-      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD }, rotated)).status, 429);
-      const operator = { 'X-Forwarded-For': '192.0.2.2' };
-      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD }, operator)).status, 200);
-      const bogus = { 'X-Forwarded-For': 'not-an-ip' };
-      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD }, bogus)).status, 200);
     });
   });
 
@@ -969,7 +901,7 @@ describe('operator authentication resource bounds', () => {
     });
   });
 
-  it('keeps the gateway responsive while concurrent Bearer checks queue for one KDF', async (t) => {
+  it('keeps the gateway responsive while a Bearer check is hashing', async (t) => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
     const original = crypto.scrypt;
@@ -985,11 +917,10 @@ describe('operator authentication resource bounds', () => {
     await withServer({ authFile, readJSON, writeJSON }, async ({ auth, baseUrl }) => {
       const first = fetch(baseUrl + '/api/providers', { headers: { Authorization: `Bearer ${PASSWORD}` } });
       await hashing;
-      const second = auth.authenticate({ authorization: `Bearer ${PASSWORD}` }, '127.0.0.1');
+      const second = auth.authenticate({ authorization: `Bearer ${PASSWORD}` });
       const responses = Promise.allSettled([first, second]);
       try {
         assert.equal((await fetch(baseUrl + '/api/auth/session')).status, 200);
-        assert.equal(crypto.scrypt.mock.callCount(), 1);
       } finally {
         release();
       }
@@ -999,7 +930,7 @@ describe('operator authentication resource bounds', () => {
     });
   });
 
-  it('fails closed when the bounded peer table is full and recovers after expiry', async () => {
+  it('shares one process-wide budget regardless of peer and recovers after the window', async () => {
     let time = 0;
     const routes = {};
     const auth = createOperatorAuth({ now: () => time });
@@ -1011,15 +942,13 @@ describe('operator authentication resource bounds', () => {
     let allowed = 0;
     let status;
     const res = { set() {}, status(value) { status = value; return this; }, json() {} };
-    for (let i = 0; i < 1024; i++) {
-      limiter({ socket: { remoteAddress: 'peer-' + i } }, res, () => allowed++);
-    }
+    for (let i = 0; i < 5; i++) limiter({ socket: { remoteAddress: 'peer-' + i } }, res, () => allowed++);
     limiter({ socket: { remoteAddress: 'new-peer' } }, res, () => allowed++);
     assert.equal(status, 429);
-    assert.equal(allowed, 1024);
+    assert.equal(allowed, 5);
     time = 60_000;
     limiter({ socket: { remoteAddress: 'new-peer' } }, res, () => allowed++);
-    assert.equal(allowed, 1025);
+    assert.equal(allowed, 6);
   });
 });
 

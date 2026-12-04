@@ -1,24 +1,27 @@
 // @ts-check
 /**
  * Append-only record of completed 1m index bars, one JSONL file per UTC day.
- * Crypto.com serves no usable index history, so this is the only copy. A first
- * minute joined part-way and a minute still open at shutdown are never written; a
- * failed append costs that minute only.
+ * Crypto.com serves no usable index history, so this is the only copy. Only a
+ * minute seen from its open to its end without a hole is written: one joined
+ * part-way (at boot or after a reconnect), one cut short or holed by a disconnect or
+ * stall, and one still open at shutdown are not. A failed append costs that minute only.
  */
 
-const fs = require('fs');
 const path = require('path');
-const { trackPendingWrite } = require('../pending-writes');
+const { createLineAppender } = require('./append-line');
 
 const MINUTE_MS = 60_000;
 const MAX_QUEUED = 1440;
-/** The index ticks about once a second: a first value later than this missed the open. */
-const MAX_FIRST_DELAY_MS = 2000;
+/**
+ * The index ticks about once a second: a minute whose first value came later than
+ * this after its open, or whose last came earlier than this before its end, missed
+ * part of the minute.
+ */
+const EDGE_MS = 2000;
+/** Values a few seconds apart are normal; a longer silence inside a minute is a disconnect or stall. */
+const MAX_GAP_MS = 5000;
 
-const defaultAppend = (file, line) => trackPendingWrite('btc-index-history', async () => {
-  await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.appendFile(file, line, { mode: 0o600 });
-});
+const defaultAppend = createLineAppender('btc-index-history');
 
 /**
  * @param {{dir: string, logger: {warn: Function}, append?: (file: string, line: string) => Promise<any>}} deps
@@ -26,8 +29,9 @@ const defaultAppend = (file, line) => trackPendingWrite('btc-index-history', asy
 const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
   /** @type {{t: number, open: number, high: number, low: number, close: number, samples: number} | null} */
   let current = null;
+  /** Exchange times of the samples in `current`, in arrival order. */
+  let times = /** @type {number[]} */ ([]);
   const queue = [];
-  let partial = false;
   let paused = false;
   /** @type {Promise<void> | null} */
   let writing = null;
@@ -49,6 +53,17 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
     });
   };
 
+  /**
+   * Whether `current` was seen whole, judged in exchange-time order: a disconnect can
+   * end a minute early, hole it, or have the reconnect join the next one late.
+   */
+  const seenWhole = () => {
+    const at = times.sort((a, b) => a - b);
+    const { t } = /** @type {NonNullable<typeof current>} */ (current);
+    return at[0] - t <= EDGE_MS && t + MINUTE_MS - at[at.length - 1] <= EDGE_MS
+      && at.every((ms, i) => i === 0 || ms - at[i - 1] <= MAX_GAP_MS);
+  };
+
   /** @param {{value: number, timestamp: number}} sample */
   const add = ({ value, timestamp }) => {
     const t = Math.floor(timestamp / MINUTE_MS) * MINUTE_MS;
@@ -56,16 +71,19 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
     if (current && t === current.t) {
       current.high = Math.max(current.high, value);
       current.low = Math.min(current.low, value);
-      current.close = value;
       current.samples++;
+      // A value arriving late keeps its place: the open is the earliest, the close the latest.
+      if (timestamp < Math.min(...times)) current.open = value;
+      if (timestamp >= Math.max(...times)) current.close = value;
+      times.push(timestamp);
       return;
     }
-    if (current && !partial) {
+    if (current && seenWhole()) {
       queue.push(current);
       if (queue.length > MAX_QUEUED) queue.shift();
     }
-    partial = !current && timestamp - t > MAX_FIRST_DELAY_MS;
     current = { t, open: value, high: value, low: value, close: value, samples: 1 };
+    times = [timestamp];
     pump();
   };
 

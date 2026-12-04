@@ -134,7 +134,7 @@ function AppContent() {
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
     starting, stopping, resetting, closing, reopening,
-    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason,
+    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, reopenFundError,
     reopenFundDialogOpen, setReopenFundDialogOpen, resetDryRunConfirm, setResetDryRunConfirm,
     handleStartRegime, handleStopRegime, openCloseFundDialog, submitCloseFund,
     openReopenFundDialog, submitReopenFund, handleResetDryRun, handleExecuteResetDryRun,
@@ -232,6 +232,8 @@ function AppContent() {
           setCloseFundReason={setCloseFundReason}
           closing={closing}
           submitCloseFund={submitCloseFund}
+          closeFundError={closeFundError}
+          reopenFundError={reopenFundError}
           addFundDialogOpen={addFundDialogOpen}
           setAddFundDialogOpen={setAddFundDialogOpen}
           reopenFundDialogOpen={reopenFundDialogOpen}

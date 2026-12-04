@@ -12,7 +12,6 @@ const MSG_TYPE = {
   EVENT: 'event',                 // One-way: engine -> gateway (forwarded to the realtime bus)
   REQUEST: 'request',             // Two-way: gateway -> engine (expects response)
   RESPONSE: 'response',          // Two-way: engine -> gateway (reply to request)
-  CONFIG_UPDATE: 'config_update', // Gateway -> engine config change (correlated acknowledgement)
   SUBSCRIBE: 'subscribe',         // One-way: gateway -> engine (deliver events held while no gateway was connected)
   PING: 'ping',
   PONG: 'pong',

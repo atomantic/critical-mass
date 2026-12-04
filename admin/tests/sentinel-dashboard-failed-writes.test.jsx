@@ -214,25 +214,6 @@ describe('Sentinel configuration partial persistence', () => {
     expect(screen.getByText(stateSaveWarning)).toBeTruthy()
   })
 
-  it('saves private access only for the opted-in feed and resets the opt-in', async () => {
-    await renderDashboard()
-    const server = mockSavedConfig({ refreshFails: true })
-    const privateFeed = screen.getByRole('checkbox', { name: /Private LAN or Tailscale feed/ })
-    expect(privateFeed.checked).toBe(false)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Feed name' }), { target: { value: 'LAN' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'RSS feed URL' }), { target: { value: 'http://192.168.1.10:1200/rss' } })
-    fireEvent.click(privateFeed)
-    fireEvent.click(screen.getByRole('button', { name: 'Add Feed' }))
-    await screen.findByRole('button', { name: 'Remove LAN feed' })
-    await writesUnlocked()
-    expect(screen.getByText('Private')).toBeTruthy()
-    expect(server.writes[0].feeds[1]).toEqual({ name: 'LAN', url: 'http://192.168.1.10:1200/rss', enabled: true, allowPrivate: true })
-    expect(privateFeed.checked).toBe(false)
-    addFeed('Public')
-    await screen.findByRole('button', { name: 'Remove Public feed' })
-    expect(server.writes[1].feeds[2].allowPrivate).toBeUndefined()
-  })
-
   it('adopts saved feed toggles and removes, closes the confirmed removal, and uses the saved list for the next add', async () => {
     await renderDashboard()
     const server = mockSavedConfig({ refreshFails: true })
@@ -343,29 +324,26 @@ describe('Sentinel configuration partial persistence', () => {
   })
 })
 
-it.each([
-  ['start', false, 'Start', 'Stop'],
-  ['stop', true, 'Stop', 'Start'],
-])('disables Sentinel %s until the request completes', async (action, initialRunning, label, nextLabel) => {
+it('keeps the single service toggle disabled until the config write completes', async () => {
   const pending = Promise.withResolvers()
-  const actionUrl = `/api/sentinel/${action}`
-  let running = initialRunning
-  replyToApi.mockImplementation(async url => {
-    if (url === actionUrl) return pending.promise
-    if (url === '/api/sentinel/status') return success({ ...sentinelStatus, running })
+  let enabled = true
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/sentinel/config' && options?.method === 'PUT') return pending.promise
+    if (url === '/api/sentinel/status') return success({ ...sentinelStatus, config: { ...sentinelStatus.config, enabled } })
     if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
     return success()
   })
 
   await renderDashboard()
-  const button = screen.getByRole('button', { name: label, exact: true })
-  expect(button.disabled).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Start', exact: true })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Stop', exact: true })).toBeNull()
+  const button = screen.getByRole('button', { name: 'Disable service' })
   fireEvent.click(button)
   expect(button.disabled).toBe(true)
   fireEvent.click(button)
-  expect(fetch.mock.calls.filter(([url]) => url === actionUrl)).toHaveLength(1)
+  expect(fetch.mock.calls.filter(([url, o]) => url === '/api/sentinel/config' && o?.method === 'PUT')).toHaveLength(1)
 
-  running = !initialRunning
-  await act(async () => { pending.resolve(success()) })
-  expect(screen.getByRole('button', { name: nextLabel, exact: true }).disabled).toBe(false)
+  enabled = false
+  await act(async () => { pending.resolve(success({ config: { ...sentinelStatus.config, enabled: false } })) })
+  expect((await screen.findByRole('button', { name: 'Enable service' })).disabled).toBe(false)
 })

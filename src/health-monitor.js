@@ -502,7 +502,7 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
 // calls should feed the latency/error/rate-limit SAFE-mode triggers.
 const INSTRUMENTED_REST_METHODS = [
   'getCandles', 'getOrder', 'getOpenOrders', 'getOrderFills', 'getOrderFillSummary',
-  'placeMarketBuy', 'placeLimitBuy', 'placeLimitSell', 'placeMarketSell', 'placeStopLimitSell',
+  'placeMarketBuy', 'placeLimitBuy', 'placeLimitSell',
   'cancelOrder', 'getAccountBalance', 'getCurrentPrice', 'getBidAsk', 'getProductDetails',
 ];
 
@@ -524,7 +524,7 @@ const isRateLimitError = (err) =>
  */
 const AUTHENTICATED_REST_METHODS = new Set([
   'getOrder', 'getOpenOrders', 'getOrderFills', 'getOrderFillSummary',
-  'placeMarketBuy', 'placeLimitBuy', 'placeLimitSell', 'placeMarketSell', 'placeStopLimitSell',
+  'placeMarketBuy', 'placeLimitBuy', 'placeLimitSell',
   'cancelOrder', 'getAccountBalance',
 ]);
 

@@ -112,16 +112,16 @@ describe('UpDown price sources', () => {
     assert.equal(status.perp.contracts, 1)
   })
 
-  it('cryptocom selected reads cryptocom candles in both signal engines', async t => {
+  it('cryptocom selected reads cryptocom candles in the signal engine', async t => {
     const h = await harness(t, { source: 'cryptocom' })
-    assert.equal(h.adapters.length, 2)
-    for (const adapter of h.adapters) assert.equal(adapter.getCandles('1m').at(-1).close, 200)
+    assert.equal(h.adapters.length, 1)
+    assert.equal(h.adapters[0].getCandles('1m').at(-1).close, 200)
     h.v.reads.length = 0
     h.service.handlePriceTick(200, Date.now(), 'cryptocom')
     t.mock.timers.tick(5_000)
     assert.notEqual(h.sample(), null)
-    assert.equal(h.computeCalls(), 2, 'live cycle and scorecard sampler both computed')
-    assert.deepEqual(h.v.reads, ['cryptocom:1h', 'cryptocom:1h'])
+    assert.equal(h.computeCalls(), 1, 'the scorecard sampler reuses the live result')
+    assert.deepEqual(h.v.reads, ['cryptocom:1h'])
     assert.equal(h.service.getStatus().substitutesLastHour, 3)
   })
 

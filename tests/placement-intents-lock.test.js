@@ -5,7 +5,8 @@
 
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -66,19 +67,18 @@ describe('placement intents cross-process lock', () => {
   it('reclaims a lock left by a dead process from another hostname', () => {
     const lock = `${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`;
     fs.mkdirSync(lock, { recursive: true });
-    fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: 2 ** 22 - 1, host: 'old-container' }));
-    const old = new Date(Date.now() - 5000);
-    fs.utimesSync(lock, old, old);
+    const deadPid = spawnSync(process.execPath, ['-e', '0']).pid;
+    fs.writeFileSync(path.join(lock, `${deadPid}-${randomUUID()}`), JSON.stringify({ host: 'old-container' }));
 
     const intent = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'x' });
     assert.equal(placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0].id, intent.id);
+    assert.equal(fs.existsSync(lock), false);
   });
 
-  it('still honours the deadline when a stale lock cannot be reclaimed', () => {
+  it('honours the deadline while a live owner holds the lock', () => {
     const lock = `${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`;
     fs.mkdirSync(lock, { recursive: true });
-    fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: 2 ** 22 - 1, host: os.hostname() }));
-    fs.mkdirSync(`${lock}.reclaim`); // another reclaimer holds the mutex, so reclamation keeps failing
+    fs.writeFileSync(path.join(lock, `${process.pid}-${randomUUID()}`), JSON.stringify({ host: os.hostname() }));
     const realNow = Date.now.bind(Date);
     let skew = 0;
     mock.method(Date, 'now', () => (skew += 4000, realNow() + skew));

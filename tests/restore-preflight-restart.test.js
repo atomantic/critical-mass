@@ -830,15 +830,40 @@ describe('full restore stages and validates before quiescence', () => {
       archiveWithMembers(path.join(backups, filename), members);
       const options = { paths: dest.paths };
       const check = await checkStaging(filename, options);
-      assert.equal(check.code, 'archive-unsafe-paths');
-      assert.match(check.error, /symbolic links/);
-      assert.equal((await inspectBackup(filename, options)).code, check.code);
+      if (parentLink) {
+        // The listing alone refuses a member that is both a file and a directory.
+        assert.equal(check.code, 'archive-unsafe-paths');
+        assert.match(check.error, /conflicting members/);
+        assert.equal((await inspectBackup(filename, options)).code, check.code);
+      } else {
+        // The staged walk refuses the link (or unzip refuses to create it).
+        assert.ok(check.code === 'archive-corrupt' || /symbolic link "config.json"/.test(check.error), check.error);
+      }
       assert.equal((await restoreBackup(filename, options)).code, check.code);
       assert.equal(fs.readFileSync(victim, 'utf8'), '{"sentinel":"untouched"}');
+      assert.deepEqual(fs.readdirSync(dest.dataDir).filter(name => name.startsWith('.restore-temp-')), []);
     }
   });
 
-  it('refuses unsafe paths and fails closed when member metadata cannot be verified', async () => {
+  it('refuses a link that extraction created inside the stage', async () => {
+    const dest = makeInstall('dest-staged-link', BASE);
+    const backups = path.join(dest.dataDir, 'backups');
+    fs.mkdirSync(backups);
+    const filename = 'backup-staged-link.zip';
+    archiveWithMembers(path.join(backups, filename), [
+      { name: 'state.json', content: '{}' },
+      { name: 'note.json', content: 'state.json', mode: 0o120777 },
+    ]);
+    const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
+    const check = await checkStaging(filename, options);
+    assert.equal(check.code, 'archive-unsafe-paths');
+    assert.match(check.error, /symbolic link "note.json"/);
+    assert.equal((await restoreBackup(filename, options)).code, check.code);
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'note.json')), false);
+    assert.deepEqual(fs.readdirSync(dest.dataDir).filter(name => name.startsWith('.restore-temp-')), []);
+  });
+
+  it('refuses unsafe paths and a corrupt archive before staging anything', async () => {
     const dest = makeInstall('dest-unsafe-paths', BASE);
     const backups = path.join(dest.dataDir, 'backups');
     fs.mkdirSync(backups);
@@ -850,20 +875,18 @@ describe('full restore stages and validates before quiescence', () => {
       assert.equal((await restoreBackup(filename, options)).code, 'archive-unsafe-paths', name);
     }
 
-    const filename = 'backup-bad-metadata.zip';
-    const malformed = path.join(backups, filename);
-    archiveWithMembers(malformed, [{ name: 'state.json', content: '{}' }]);
-    const bytes = fs.readFileSync(malformed);
-    // Disagree with the central directory on the UTF-8 flag.
-    bytes.writeUInt16LE(0, 6);
-    fs.writeFileSync(malformed, bytes);
+    const filename = 'backup-bad-crc.zip';
+    const corrupt = path.join(backups, filename);
+    archiveWithMembers(corrupt, [{ name: 'state.json', content: '{"orders":[]}' }]);
+    const bytes = fs.readFileSync(corrupt);
+    bytes[30 + 'state.json'.length] ^= 0xff; // flip a stored data byte; the CRC no longer matches
+    fs.writeFileSync(corrupt, bytes);
     const check = await checkStaging(filename, options);
-    assert.equal(check.code, 'archive-unsafe-paths');
-    assert.match(check.error, /local and central member names or flags differ/);
-    assert.equal((await inspectBackup(filename, options)).error, check.error);
+    assert.equal(check.code, 'archive-corrupt');
     const restored = await restoreBackup(filename, options);
     assert.equal(restored.code, check.code);
-    assert.equal(restored.error, check.error);
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'state.json')), false);
+    assert.deepEqual(fs.readdirSync(dest.dataDir).filter(name => name.startsWith('.restore-temp-')), []);
   });
 
   it('refuses an unzip warning when the metadata has no specific refusal', async () => {
@@ -1045,14 +1068,10 @@ describe('full restore stages and validates before quiescence', () => {
       const filename = `backup-destination-case-${index}.zip`;
       archiveWithMembers(path.join(backups, filename), [{ name, content: 'overwrite' }]);
       const check = await checkStaging(filename, options);
-      if (index === cases.length - 1) {
-        // Some unzip builds render this UTF-8 spelling lossily; refusing the
-        // archive before destination comparison is also safe.
-        assert.ok(['destination-path-unsafe', 'archive-unsafe-paths'].includes(check.code), name);
-      } else {
-        assert.equal(check.code, 'destination-path-unsafe', name);
-      }
-      assert.equal((await inspectBackup(filename, options)).code, check.code, name);
+      assert.equal(check.code, 'destination-path-unsafe', name);
+      // Some unzip builds list this UTF-8 spelling lossily, so only staging,
+      // which checks the exact extracted names, is guaranteed to see the alias.
+      if (index < cases.length - 1) assert.equal((await inspectBackup(filename, options)).code, check.code, name);
       assert.equal((await restoreBackup(filename, options)).code, check.code, name);
     }
     assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), { value: 'keep' });
@@ -1102,12 +1121,13 @@ describe('full restore stages and validates before quiescence', () => {
     fs.mkdirSync(shimDir);
     const realUnzip = spawnSync('which', ['unzip']).stdout.toString().trim();
     fs.writeFileSync(path.join(shimDir, 'unzip'),
-      `#!/bin/sh\nif [ "$1" = "-p" ]; then cp "${replacement}" "${archive}"; fi\nexec "${realUnzip}" "$@"\n`, { mode: 0o755 });
+      `#!/bin/sh\nif [ "$1" = "-q" ]; then cp "${replacement}" "${archive}"; fi\nexec "${realUnzip}" "$@"\n`, { mode: 0o755 });
     const originalPath = process.env.PATH;
     try {
       process.env.PATH = `${shimDir}${path.delimiter}${originalPath}`;
       const result = await checkStaging(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
-      assert.equal(result.code, 'archive-corrupt');
+      assert.equal(result.code, 'archive-unsafe-paths');
+      assert.match(result.error, /differ from the archive listing/);
     } finally { process.env.PATH = originalPath; }
     assert.equal(fs.existsSync(path.join(dest.dataDir, 'note.txt')), false);
     assert.equal(fs.existsSync(path.join(dest.dataDir, 'other.txt')), false);

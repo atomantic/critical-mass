@@ -9,7 +9,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
-vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn() }))
+vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }))
 
 let alerts = []
 let criticalCount = 0

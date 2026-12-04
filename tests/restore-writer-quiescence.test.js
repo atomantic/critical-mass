@@ -1076,8 +1076,6 @@ describe('engine IPC server enforces the maintenance window', () => {
     t.after(() => server.stop());
     await server.start();
     let started = 0;
-    let updates = 0;
-    server.onRequest('config_update', async () => { updates++; });
     server.onRequest('regime:start', async () => { started++; return { success: true }; });
     server.onRequest('regime:status', async () => ({ success: true, status: 'ok' }));
 
@@ -1097,18 +1095,13 @@ describe('engine IPC server enforces the maintenance window', () => {
     assert.equal(refused.statusCode, 503);
     assert.equal(started, 0, 'the handler must never run during maintenance');
 
-    client.sendConfigUpdate({}, 'test');
     const read = await client.request('regime:status', {}, 'test', 1_000);
     assert.equal(read.code, 'maintenance-in-progress');
     assert.equal(read.statusCode, 503);
-    assert.equal(updates, 0, 'one-way config updates obey the same restore gate');
 
     await client.request('engine:maintenance', { active: false }, 'test', 1_000);
     assert.deepEqual(await client.request('regime:start', {}, 'test', 1_000), { success: true });
     assert.equal(started, 1);
-    client.sendConfigUpdate({}, 'test');
-    await client.request('regime:status', {}, 'test', 1_000);
-    assert.equal(updates, 1, 'config updates resume after maintenance');
 
     client.disconnect();
     server.stop();

@@ -39,7 +39,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
-const { acquireIdentityLock } = require('./file-lock');
+const { acquireLock } = require('./file-lock');
 const { DATA_DIR } = require('./paths');
 const { PREFIX: DATA_WRITER_FENCE_PREFIX } = require('./data-writer-fence');
 const { fsyncDir } = require('./fsync-dir');
@@ -100,18 +100,12 @@ const attempt = (fn) => {
 };
 
 /**
- * Publish a populated directory atomically: rename cannot replace an existing
- * nonempty owner directory. Preparing the identity in a unique directory first
- * avoids the ownerless mkdir/write window, including if the process is killed.
- *
- * Retirement only unlinks the observed immutable identity, then uses rmdir on
- * the shared directory. A stale reclaimer cannot unlink a successor's identity,
- * and rmdir cannot remove its populated directory. Never recursively remove the
- * shared ownership path or rename it aside: either could steal a new owner.
- * ESRCH is the only proof of death; live/reused PIDs never expire with time.
+ * Restore ownership uses the shared owner-directory lock (src/file-lock.js):
+ * ESRCH is the only proof of death, and live or reused PIDs never expire with
+ * time. Candidates use the restore bookkeeping prefix so archives skip them.
  */
 const acquireRestoreOwnership = (dataDir, waitMs) => {
-  const acquired = attempt(() => acquireIdentityLock(path.join(dataDir, OWNER_DIR), {
+  const acquired = attempt(() => acquireLock(path.join(dataDir, OWNER_DIR), {
     waitMs,
     pollMs: OWNER_POLL_MS,
     now: () => performance.now(),

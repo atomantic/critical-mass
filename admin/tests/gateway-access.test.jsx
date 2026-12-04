@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import GatewayAccess from '../src/components/GatewayAccess'
 import { mockApi } from './fixtures/vitestApi'
@@ -22,7 +22,7 @@ describe('GatewayAccess', () => {
     mockApi(['GET /api/auth/session'], fetch)
 
     render(<GatewayAccess />)
-    expect(screen.getByRole('link', { name: 'Celestial visualization showcase' }).getAttribute('href')).toBe('/systems')
+    expect(screen.queryByRole('link', { name: 'Celestial visualization showcase' })).toBeNull()
     expect(screen.getByRole('status').textContent).toBe('Checking…')
     expect(screen.queryByLabelText('Current password')).toBeNull()
 
@@ -56,5 +56,83 @@ describe('GatewayAccess', () => {
 
     expect(screen.queryByRole('button', { name: 'Reset password' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
+  })
+})
+
+describe('gateway restart confirmation', () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false
+      this.dispatchEvent(new Event('close'))
+    }
+  })
+
+  afterEach(() => {
+    delete HTMLDialogElement.prototype.showModal
+    delete HTMLDialogElement.prototype.close
+  })
+
+  async function openRestartDialog(requestRestart) {
+    mockApi([
+      'GET /api/auth/session',
+      'POST /api/updown/restart',
+    ], async (url, init) => url === '/api/updown/restart'
+      ? requestRestart(init)
+      : Response.json({ required: true }))
+    render(<GatewayAccess />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart gateway' }))
+    return screen.getByRole('dialog', { name: 'Restart the gateway?' })
+  }
+
+  it.each(['Cancel', 'backdrop'])('dismisses via %s without requesting a restart', async (dismissal) => {
+    const requestRestart = vi.fn()
+    const dialog = await openRestartDialog(requestRestart)
+    expect(requestRestart).not.toHaveBeenCalled()
+
+    fireEvent.click(dismissal === 'Cancel' ? within(dialog).getByRole('button', { name: 'Cancel' }) : dialog)
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requestRestart).not.toHaveBeenCalled()
+  })
+
+  it('sends one POST on confirmation and reports acceptance after the pending state', async () => {
+    let acceptRestart
+    const requestRestart = vi.fn(() => new Promise(resolve => { acceptRestart = resolve }))
+    const dialog = await openRestartDialog(requestRestart)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))
+
+    expect(requestRestart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ method: 'POST' }))
+    const pending = within(dialog).getByRole('button', { name: 'Restarting...' })
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+    expect(pending.disabled).toBe(true)
+    expect(cancel.disabled).toBe(true)
+    fireEvent.click(pending)
+    fireEvent.click(dialog)
+    expect(requestRestart).toHaveBeenCalledTimes(1)
+    expect(dialog.open).toBe(true)
+
+    acceptRestart(Response.json({ success: true }, { status: 202 }))
+
+    expect(await screen.findByText('Gateway restart requested — reconnecting shortly.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the failure in the dialog and allows a retry', async () => {
+    const requestRestart = vi.fn()
+      .mockResolvedValueOnce(Response.json({ success: false, error: 'PM2 did not respond' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ success: true }, { status: 202 }))
+    const dialog = await openRestartDialog(requestRestart)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('PM2 did not respond')
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(false)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))
+
+    expect(await screen.findByText('Gateway restart requested — reconnecting shortly.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requestRestart).toHaveBeenCalledTimes(2)
   })
 })

@@ -143,18 +143,19 @@ describe('real disposable browser fixture', () => {
   });
   it('cleans owned gateway, engines and storage after enrollment setup fails', async t => {
     const fs = require('node:fs');
-    const path = require('node:path');
     const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
-    const read = fs.readFileSync;
+    const mkdtemp = fs.mkdtempSync;
     let dir;
-    t.mock.method(fs, 'readFileSync', function (file, ...args) {
-      if (String(file).endsWith('/data/operator-bootstrap-secret')) {
-        dir = path.dirname(path.dirname(file));
-        throw new Error('synthetic bootstrap read failure');
-      }
-      return read.call(this, file, ...args);
+    t.mock.method(fs, 'mkdtempSync', function (...args) {
+      dir = mkdtemp.apply(this, args);
+      return dir;
     });
-    await assert.rejects(startBrowserFixture(options), /synthetic bootstrap read failure/);
+    // Only the fixture's enrollment request fails; its sign-in probes pass through.
+    const realFetch = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (url, init) => (init?.method === 'PUT' && String(url).endsWith('/api/auth/password')
+      ? Promise.resolve(new Response('{}', { status: 500 }))
+      : realFetch(url, init)));
+    await assert.rejects(startBrowserFixture(options), /fixture enrollment failed/);
     assert.ok(dir);
     assert.equal(fs.existsSync(dir), false);
   });

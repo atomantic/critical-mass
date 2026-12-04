@@ -18,7 +18,7 @@ const { atomicWriteSync } = require('./durable-write');
 const path = require('path');
 const { normalizeConfig: normalizeIntervalConfig } = require('./interval-utils');
 const pathsModule = require('./paths');
-const { withUnreclaimedLock } = require('./file-lock');
+const { acquireLock, readLockOwner } = require('./file-lock');
 const { createContextLogger } = require('./console-logger');
 const { reportReloadFailure } = require('./config-reload-warning');
 const { getRetainedFundStateConflict } = require('./fund-state-conflict');
@@ -77,10 +77,9 @@ const getDefaultPair = (exchange) => configReader.getDefaultPair(exchange, repor
 
 const CONFIG_LOCK_DIR = '.config-write.lock';
 
-// Never steal by age or PID: after a crash, an operator must stop all writers
-// before removing this directory (a full cold start sweeps it). A bounded wait
-// lets concurrent writers finish normally and fails closed if ownership cannot
-// be established.
+// A lock left by a crashed writer is reclaimed once the OS reports its PID gone,
+// so a killed save never wedges later config writes (#2532). A live owner is
+// never displaced; the bounded wait fails closed if it does not finish.
 /**
  * @template T
  * @param {string} dataDir
@@ -88,12 +87,19 @@ const CONFIG_LOCK_DIR = '.config-write.lock';
  * @param {number} [timeoutMs]
  * @returns {T}
  */
-const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => withUnreclaimedLock(
-  path.join(dataDir, CONFIG_LOCK_DIR),
-  { waitMs: timeoutMs, pollMs: 20 },
-  action,
-  () => new Error(`Config write lock busy: ${CONFIG_LOCK_DIR}; see UPGRADE.md`),
-);
+const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => {
+  const lockPath = path.join(dataDir, CONFIG_LOCK_DIR);
+  const release = acquireLock(lockPath, {
+    waitMs: timeoutMs,
+    pollMs: 20,
+    onReclaim: (pid) => configLogger.warn(`Reclaimed config write lock ${lockPath} from dead pid ${pid}`),
+  });
+  if (!release) {
+    const owner = readLockOwner(lockPath);
+    throw new Error(`Config write lock busy: ${CONFIG_LOCK_DIR} (${owner ? `owner pid ${owner.pid}` : 'no recognized owner'}); see UPGRADE.md`);
+  }
+  try { return action(); } finally { release(); }
+};
 
 /**
  * The on-disk form of a complete configuration: this build's format marker

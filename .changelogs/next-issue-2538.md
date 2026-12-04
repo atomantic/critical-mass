@@ -1,0 +1,1 @@
+- Failed Set TP Target, Close Fund, Reopen Fund and Clear Alert History requests now show an inline error inside the open dialog instead of only a toast hidden behind the modal backdrop.

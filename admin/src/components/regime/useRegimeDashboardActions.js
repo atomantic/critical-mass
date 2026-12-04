@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
@@ -11,8 +11,15 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const [collapsingAll, setCollapsingAll] = useState(false)
   const [resetCycleConfirm, setResetCycleConfirm] = useState(false)
   const [resettingCycle, setResettingCycle] = useState(false)
-  const [tpEditModal, setTpEditModal] = useState(null) // { bodyId, currentTpPct, currentPrice, avgPrice, bodyLabel, inputValue, priceValue, mode: 'pct'|'price' }
+  const [tpEditModal, setTpEditModalState] = useState(null) // { bodyId, currentTpPct, currentPrice, avgPrice, bodyLabel, inputValue, priceValue, mode: 'pct'|'price' }
   const [settingTp, setSettingTp] = useState(false)
+  // Inline failure text for the TP dialog (toasts sit behind the native <dialog> backdrop).
+  const [tpError, setTpError] = useState('')
+  // Opening or closing the dialog (a value, not a functional field update) drops the previous inline error.
+  const setTpEditModal = useCallback((next) => {
+    if (typeof next !== 'function') setTpError('')
+    setTpEditModalState(next)
+  }, [])
   const [cancellingLadder, setCancellingLadder] = useState(false)
   const [cancelLadderConfirm, setCancelLadderConfirm] = useState(false)
   // Shared client: network failures throw so the existing catch copy stays, and
@@ -133,12 +140,14 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     if (isNaN(value) || value <= 0) return
     if (mode === 'price' && value <= (tpEditModal.avgPrice || 0)) {
       // Mirror the "Set Price" button's disabled guard: never allow a TP at or below avg cost.
+      setTpError('Limit price must be above average cost')
       addToast({ type: 'error', title: 'Set TP failed', message: 'Limit price must be above average cost' })
       return
     }
     const endpoint = mode === 'pct' ? 'set-body-tp' : 'set-body-tp-price'
     const payload = mode === 'pct' ? { bodyId: tpEditModal.bodyId, tpPct: value } : { bodyId: tpEditModal.bodyId, limitPrice: value }
     setSettingTp(true)
+    setTpError('')
     try {
       const result = await post(endpoint, payload)
       const data = result.data ?? {}
@@ -149,10 +158,12 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       } else {
         // Keep the modal open on failure so the operator can retry — the old TP
         // is still resting on the exchange, so silently closing misled them.
+        setTpError(failureMessage(result, data))
         addToast({ type: 'error', title: 'Set TP failed', message: failureMessage(result, data) })
         if (data.status) fetchStatus()
       }
     } catch (err) {
+      setTpError(err.message)
       addToast({ type: 'error', title: 'Set TP failed', message: err.message })
     } finally {
       setSettingTp(false)
@@ -188,7 +199,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
     setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm, resumingAuth,
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
-    tpEditModal, setTpEditModal, settingTp, cancellingLadder,
+    tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp,
     handleCancelLadder, handleExecuteCancelLadder,

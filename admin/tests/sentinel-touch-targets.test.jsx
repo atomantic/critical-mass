@@ -32,7 +32,7 @@ it('keeps every operational control at a 44px target and the feed switch operabl
   await screen.findByText('Test alert')
 
   const controls = [
-    screen.getByRole('button', { name: 'Stop' }),
+    screen.getByRole('button', { name: 'Disable service' }),
     screen.getByRole('button', { name: 'Remove Market News feed' }),
     screen.getByRole('button', { name: 'Add Feed' }),
     screen.getByRole('button', { name: 'Dismiss' }),
@@ -44,5 +44,14 @@ it('keeps every operational control at a 44px target and the feed switch operabl
   const toggle = screen.getByRole('switch', { name: 'Enable Market News feed' })
   expect(toggle.getAttribute('aria-checked')).toBe('true')
   fireEvent.click(toggle)
+  await waitFor(() => expect(fetch.mock.calls.some(([url, o]) => url === '/api/sentinel/config' && o?.method === 'PUT')).toBe(true))
+})
+
+it('submits a new feed on Enter', async () => {
+  render(<SentinelDashboard />)
+  await screen.findByText('Test alert')
+  fireEvent.change(screen.getByLabelText('Feed name'), { target: { value: 'Other' } })
+  fireEvent.change(screen.getByLabelText('RSS feed URL'), { target: { value: 'https://other.example/rss' } })
+  fireEvent.submit(screen.getByLabelText('Feed name').closest('form'))
   await waitFor(() => expect(fetch.mock.calls.some(([url, o]) => url === '/api/sentinel/config' && o?.method === 'PUT')).toBe(true))
 })

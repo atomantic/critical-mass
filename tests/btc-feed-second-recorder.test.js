@@ -80,6 +80,22 @@ describe('second recorder', () => {
     assert.match(warns[1], /2 oldest line\(s\) dropped/);
   });
 
+  it('creates its directory when first needed, not on every append', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'second-recorder-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const dir = path.join(root, 'btc-feed');
+    const mkdir = t.mock.method(fs.promises, 'mkdir');
+    const recorder = createSecondRecorder({ dir, logger: { warn: assert.fail } });
+    for (let s = 0; s < 5; s++) {
+      recorder.record({ t: T + s * 1000, coinbase: s, index: null, btcUsd: null });
+      await recorder.pause(); // the line just recorded is the append in flight
+      recorder.resume();
+    }
+    assert.equal(mkdir.mock.callCount(), 1);
+    const lines = fs.readFileSync(path.join(dir, 'seconds-2026-11-29.jsonl'), 'utf8').trim().split('\n');
+    assert.deepEqual(lines.map((line) => JSON.parse(line).coinbase), [0, 1, 2, 3, 4]);
+  });
+
   it('prune deletes files older than 30 days and keeps index-* files', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'second-recorder-'));
     try {

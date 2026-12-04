@@ -8,7 +8,7 @@ const path = require('path');
 
 const { ORDER_STATUS, normalizeOrderStatus, isOpenStatus, isTerminalStatus } = require('../src/order-status');
 const { useVirtualClock } = require('./virtual-clock');
-const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+const { createCoinbaseAdapter, RECONCILIATION_MAX_PAGES } = require('../src/adapters/coinbase/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 
@@ -275,21 +275,26 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     assert.equal(fills.length, 51);
   });
 
+  it('coinbase scans up to 10000 pages by default', () => {
+    assert.equal(RECONCILIATION_MAX_PAGES, 10000);
+  });
+
   for (const hasMore of [true, false]) {
     it(`coinbase reports the page cap as ${hasMore ? 'incomplete' : 'complete when history ends there'}`, async () => {
+      const maxPages = 5;
       let calls = 0;
       global.fetch = async () => {
         calls++;
         return jsonResponse({
           fills: calls === 1 ? cases[0].response.fills : [],
           cursor: `cursor-${calls}`,
-          has_next: calls < 10000 || (calls === 10000 && hasMore),
+          has_next: calls < maxPages || (calls === maxPages && hasMore),
         });
       };
 
       const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
-      const fills = await adapter.getReconciliationFills('ETH-USDC', Date.now() - 1000);
-      assert.equal(calls, 10000);
+      const fills = await adapter.getReconciliationFills('ETH-USDC', Date.now() - 1000, { maxPages });
+      assert.equal(calls, maxPages);
       assert.deepEqual(fills, [cases[0].expected]);
       assert.equal(fills.incomplete, hasMore ? true : undefined);
     });
@@ -406,7 +411,7 @@ describe('adapter order status contract', () => {
       let payload;
       global.fetch = async () => jsonResponse(payload);
       const adapter = create(writeKeys(name));
-      adapter.getProductDetails = async () => ({
+      adapter.getProductIncrements = adapter.getProductDetails = async () => ({
         baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001', price: 100,
       });
       payload = fixture.detail(fixture.order);
@@ -425,10 +430,6 @@ describe('adapter order status contract', () => {
         () => adapter.placeLimitBuy(pair, 1, 100),
         () => adapter.placeLimitSell(pair, 1, 100),
       ];
-      if (name === 'coinbase') placements.push(
-        () => adapter.placeStopLimitSell(pair, 1, 100, 99),
-        () => adapter.placeMarketSell(pair, 1),
-      );
       for (const place of placements) {
         const placed = await clock.run(place());
         assert.equal(placed.success, true);

@@ -84,7 +84,7 @@ export function BrowserRouter({ children }) {
       {pendingNavigation && (
         <ConfirmDialog
           title="Discard Unsaved Changes?"
-          description="Your unsaved configuration and preset changes will be lost if you leave."
+          description="Your unsaved changes will be lost if you leave."
           cancelLabel="Keep Editing"
           confirmLabel="Discard Changes"
           onClose={() => setPendingNavigation(null)}
@@ -124,11 +124,15 @@ export function Link({ to, replace, onClick, onNavigate, target, ...rest }) {
 // Like react-router's NavLink: marks the link whose route is showing with
 // aria-current="page" and an `active` class suffix. A link matches its own path
 // and anything below it, or only the exact path when `end` is passed.
-export function NavLink({ to, end = false, className, activeClassName = '', ...rest }) {
+// `active` (when a boolean) overrides the path matching, for sections whose
+// routes do not live under the link's own path.
+export function NavLink({ to, end = false, active, className, activeClassName = '', ...rest }) {
   const { location } = useRouter('NavLink')
   const current = location.pathname.replace(/\/+$/, '') || '/'
   const target = to.replace(/\/+$/, '') || '/'
-  const isActive = current === target || (!end && target !== '/' && current.startsWith(`${target}/`))
+  const isActive = typeof active === 'boolean'
+    ? active
+    : current === target || (!end && target !== '/' && current.startsWith(`${target}/`))
   const resolvedClass = typeof className === 'function' ? className({ isActive }) : className
   const classes = [resolvedClass, isActive ? activeClassName : ''].filter(Boolean).join(' ')
   return <Link to={to} aria-current={isActive ? 'page' : undefined} className={classes || undefined} {...rest} />
