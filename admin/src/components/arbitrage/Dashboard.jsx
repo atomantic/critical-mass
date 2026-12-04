@@ -253,18 +253,9 @@ export default function ArbitrageDashboard() {
     setConfigWriting(true)
     try {
       const result = await apiPut('/api/arbitrage/config', updates)
-      const persisted = result.data?.persistence?.configSaved === true && result.data.config
-      if (!result.ok && !persisted) throw new Error(describeMutationFailure(result, 'Could not save settings'))
-      if (result.data?.persistence?.alertStateSaved === false) {
-        setConfigWarning(result.error || 'Configuration saved, but alert state could not be written.')
-      }
-      const previous = confirmedConfig.current
-      const confirmed = result.data?.config || { ...previous, ...updates, venues: { ...previous?.venues } }
-      if (!result.data?.config) {
-        for (const [id, patch] of Object.entries(updates.venues ?? {})) {
-          confirmed.venues[id] = { ...confirmed.venues[id], ...patch }
-        }
-      }
+      const confirmed = result.ok && result.data?.config
+      if (!confirmed) throw new Error(describeMutationFailure(result, 'Could not save settings'))
+      if (result.data.warning) setConfigWarning(result.data.warning)
       confirmedConfig.current = confirmed
       setData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
       await refresh()

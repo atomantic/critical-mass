@@ -27,7 +27,8 @@ beforeEach(() => {
       writes.push({ url, ...options })
       if (release) await release
       if (options.method === 'DELETE' && !fail) providers = []
-      return jsonReply(fail ? { error: failMessage } : ({}), fail ? 400 : 200)
+      const saved = url === '/api/sentinel/config' ? { success: true, config: { feeds: [] } } : {}
+      return jsonReply(fail ? { error: failMessage } : saved, fail ? 400 : 200)
     }
     return Response.json(url === '/api/providers' ? { providers, activeProvider: 'provider-1' } : url.includes('updown') ? { success: true, items: [trade] } : url.endsWith('status') ? { config: { feeds: [{ name: 'Example', url: 'https://example.com/rss', enabled: true }] } } : { items: alerts })
   })

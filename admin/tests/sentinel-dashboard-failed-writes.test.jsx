@@ -156,7 +156,7 @@ describe('Sentinel dashboard failed writes', () => {
 const stateSaveWarning = 'Config saved and Sentinel restarted, but its alert state could not be written: ENOSPC disk full'
 
 function savedButStateFailed(config) {
-  return failure(500, { success: false, config, persistence: { configSaved: true, alertStateSaved: false }, error: stateSaveWarning })
+  return success({ success: true, config, warning: stateSaveWarning })
 }
 
 function mockSavedConfig({ refreshFails = false } = {}) {
@@ -190,7 +190,7 @@ async function writesUnlocked() {
 }
 
 describe('Sentinel configuration partial persistence', () => {
-  it.each([false, true])('preserves Feed A when immediately adding Feed B after saved HTTP 500 (refresh fails: %s)', async refreshFails => {
+  it.each([false, true])('preserves Feed A when immediately adding Feed B after a saved write with a warning (refresh fails: %s)', async refreshFails => {
     await renderDashboard()
     const server = mockSavedConfig({ refreshFails })
     addFeed('Feed A')

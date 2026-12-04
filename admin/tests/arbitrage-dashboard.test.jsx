@@ -156,11 +156,10 @@ it('keeps confirmed settings and shows the persistence warning when readback fai
     if (url === '/api/arbitrage/config' && options.method === 'PUT') {
       saved = true
       return Response.json({
-        success: false,
+        success: true,
         config: { ...config, alertMinNetBps: 75 },
-        persistence: { configSaved: true, alertStateSaved: false },
-        error: message,
-      }, { status: 500 })
+        warning: message,
+      })
     }
     if (url === '/api/arbitrage/status' && saved) return Response.json({}, { status: 503 })
     return defaultRead(url, options)
