@@ -1,0 +1,1 @@
+- Type-check cleanup: the backup restore coordinator and its settings routes now type-check cleanly, using JSDoc types only. Restore behaviour is unchanged. The typecheck baseline drops from 50 errors in 3 files to 16 in 1.
