@@ -20,9 +20,9 @@ vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', get
 vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
-vi.mock('../src/components/celestial/CelestialVisualization', () => ({
-  default: ({ celestial }) => <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />,
-}))
+// Fund cards must never pull in Three.js: any import of the 3D scene fails the test.
+vi.mock('../src/components/celestial/CelestialVisualization', () => { throw new Error('Overview must not load the 3D celestial scene') })
+vi.mock('@react-three/fiber', () => { throw new Error('Overview must not load react-three-fiber') })
 
 const exchangeList = [
   { name: 'coinbase', pair: 'BTC-USDC' },
@@ -246,14 +246,15 @@ it('weights total-return APY by deposits and separates the realized run rate fro
   expect(screen.getAllByText('if sold now')).toHaveLength(1)
 })
 
-it('shows each fund card\'s celestial system in 3D', async () => {
+it('shows each fund card\'s celestial system as a 2D miniature (no WebGL)', async () => {
   const withBodies = status(100, 0)
   withBodies.celestial = { bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }, { id: 'b', tier: 'planet', costBasis: 40 }] }
   replyToApi.mockImplementation(async url => Response.json(url === '/api/exchanges'
     ? { exchanges: [exchangeList[0]] } : { status: withBodies }))
   render(<Overview />)
-  const visualization = await screen.findByTestId('celestial-visualization')
-  expect(visualization.dataset.bodies).toBe('2')
+  const miniature = await screen.findByRole('img', { name: 'Celestial system: 1 sun, 1 planet' })
+  expect(miniature.tagName.toLowerCase()).toBe('svg')
+  expect(document.querySelector('canvas')).toBeNull()
   expect(screen.queryByLabelText('Celestial bodies by tier')).toBeNull()
 })
 
