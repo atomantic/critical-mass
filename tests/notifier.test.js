@@ -370,9 +370,15 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   const emit = (type, message, exchange = 'coinbase') =>
     tradeEvents.emit('trade', { type, exchange, message, data: {}, timestamp: new Date().toISOString() });
 
+  // Keep the five-second batching window away from the daily summary at 20:00.
+  const enableBatchTimers = (t) => t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: new Date(2024, 0, 1, 12).getTime(),
+  });
+
   for (const success of [true, false]) {
     it(`announces queued and settled stats after a ${success ? 'successful' : 'failed'} delivery`, async (t) => {
-      t.mock.timers.enable({ apis: ['setTimeout'] });
+      enableBatchTimers(t);
       setupFsMocks(RUNNING_CONFIG);
       stubFetch(async () => ({
         ok: success, status: success ? 200 : 400, statusText: 'Bad Request', json: async () => ({}),
@@ -390,7 +396,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   }
 
   it('multiple events inside one rateLimitMs window produce exactly one fetch call', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    enableBatchTimers(t);
     setupFsMocks(RUNNING_CONFIG);
     const calls = stubFetch();
     notifier = createNotifier();
@@ -411,7 +417,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   });
 
   it('body_tp_placed / body_tp_filled producer events honor the TP switches end to end', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    enableBatchTimers(t);
     setupFsMocks({ ...RUNNING_CONFIG, events: { tp_placed: false, tp_filled: true } });
     const calls = stubFetch();
     notifier = createNotifier();
@@ -428,7 +434,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   });
 
   it('body_tp_filled shows the TP emoji, and the fund pair when the event names one (issue #2619)', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    enableBatchTimers(t);
     setupFsMocks(RUNNING_CONFIG);
     const calls = stubFetch();
     notifier = createNotifier();
