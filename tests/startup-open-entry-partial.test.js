@@ -353,3 +353,33 @@ describe('startup booking of partially-filled open entries (issue #671)', () => 
     assert.ok((p.pendingEntryOrders || []).some(e => e.orderId === ORDER_ID), 'entry stays in pendingEntryOrders');
   });
 });
+
+describe('startup booking of a partially-filled open ladder rung (issue #2572)', () => {
+  for (const lifecycle of ['active', 'draining']) {
+    it(`a fund in the ${lifecycle} lifecycle books the rung's offline tranche into a body and keeps the rung at its remainder`, async () => {
+      const fillSource = { fills: [T1] };
+      const { eng, restored, restoreSpecs } = makeEngine(`__teststartupladderpartial_${lifecycle}__`, fillSource);
+      const pos = eng._getPositionState();
+      pos.lifecycle = lifecycle;
+      pos.ladderActive = true;
+      pos.pendingLadderOrders = [{ orderId: ORDER_ID, price: 50000, assetQty: 0.01, sizeUsdc: 500, ladderIndex: 0, placedAt: Date.now() - 60000 }];
+
+      const result = await eng.start();
+      assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+      assert.equal(result.autoClosed, undefined, 'a fund holding a booked rung tranche is not empty');
+
+      const p = eng._getPositionState();
+      assert.equal(p.lifecycle, lifecycle);
+      assert.ok(restored.includes(ORDER_ID));
+      assert.equal(restoreSpecs.find(s => s.type === 'ladder_entry').ladderIndex, 0);
+      const bodies = bodiesFor(p);
+      assert.equal(bodies.length, 1, 'startup must commit the filled tranche into a body');
+      assert.ok(Math.abs(bodies[0].assetQty - 0.004) < 1e-9, `body holds the tranche (got ${bodies[0].assetQty})`);
+      assert.equal(p.cycleBuys, 1);
+      const rung = (p.pendingLadderOrders || []).find(o => o.orderId === ORDER_ID);
+      assert.ok(rung, 'the still-open rung stays tracked');
+      assert.ok(Math.abs(rung.assetQty - 0.006) < 1e-9, `rung shrinks to its unfilled remainder (got ${rung.assetQty})`);
+      assert.equal(p.ladderActive, true);
+    });
+  }
+});

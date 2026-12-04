@@ -722,6 +722,19 @@ const createStartupRecovery = ({
 
       if (restoredLadder > 0) logger.info(`✅ [${exchange}] Restored ${restoredLadder} pending ladder orders`);
       if (cancelledLadder > 0) logger.info(`ℹ️ [${exchange}] ${cancelledLadder} saved ladder orders no longer open on exchange`);
+
+      // Book what a still-open rung filled while offline, as entries do
+      // (issue #671), so it joins a body before startup decides the position
+      // is empty (a draining fund would otherwise auto-close on it). Runs
+      // after the filter above, which would put back the rung's pre-booking
+      // size; the booking shrinks the tracked rung to its remainder.
+      for (const order of openEntries) {
+        if (savedLadderIds.has(order.orderId) && order.filledSize > 0) {
+          logger.info(`✅ [${exchange}] Ladder rung ${order.orderId} has partial fills (${order.filledSize})`);
+          const placedAt = order.createdTime ? new Date(order.createdTime).getTime() : Date.now();
+          await bookStartupOpenEntryPartial(order, placedAt, 'ladder rung');
+        }
+      }
     }
   };
 
