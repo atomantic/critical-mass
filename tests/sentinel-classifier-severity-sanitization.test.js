@@ -1,5 +1,5 @@
 // @ts-check
-const { describe, it } = require('node:test');
+const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadClassifier } = require('./helpers/sentinel-classifier-fixture');
 
@@ -12,6 +12,7 @@ const {
 } = require('../src/sentinel/classifier');
 
 describe('Sentinel AI reply parsing', () => {
+  afterEach(() => mock.reset());
   const classifyReply = (content) => {
     const { classifier } = loadClassifier({
       fetch: async () => ({

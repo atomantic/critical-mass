@@ -11,14 +11,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
+const { fetchOutcome, NOW } = require('../../helpers/feed-poller-harness');
 
 const FIXTURES = path.join(TEST_DIR, 'fixtures', 'sentinel-feeds');
 const { fixtures: RECORDED } = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'recorded-normalization.json'), 'utf8'));
-/** Recorded placeholder for a pubDate defaulted to the fetch time. */
-const NOW = '<now>';
 
 /**
  * Per-item field overrides where the recording was wrong: fast-xml-parser
@@ -43,32 +40,8 @@ const expectedFor = (name) => {
   return { ...recorded, items: recorded.items.map((item, i) => ({ ...item, ...fixes[i] })) };
 };
 
-const filename = path.resolve(TEST_DIR, '../src/sentinel/feed-poller.js');
-const realRequire = createRequire(filename);
-const { MAX_TITLE_LENGTH, MAX_LINK_LENGTH, sanitizeLink } = realRequire(filename);
+const { MAX_TITLE_LENGTH, MAX_LINK_LENGTH, sanitizeLink } = require('../../../src/sentinel/feed-poller');
 
-/** Run fetchFeedOutcome over `xml` with the network and logger stubbed out. */
-const fetchOutcome = async (xml) => {
-  const warnings = [];
-  const context = {
-    module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-    require: (id) => id === '../bounded-fetch'
-      ? { BoundedFetchEndpointError: Error, fetchBounded: async () => ({ ok: true, text: async () => xml }) }
-      : id === '../logger'
-        ? { createContextLogger: () => ({ warn: (_message, meta) => warnings.push(meta?.action) }) }
-        : realRequire(id),
-  };
-  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
-  const before = Date.now();
-  const outcome = JSON.parse(JSON.stringify(
-    await context.module.exports.fetchFeedOutcome({ name: 'fixture', url: 'https://example.com/feed' })));
-  const after = Date.now();
-  for (const item of outcome.items) {
-    const at = Date.parse(item.pubDate);
-    if (at >= before && at <= after) item.pubDate = NOW;
-  }
-  return { ...outcome, warnings };
-};
 
 describe('Sentinel feed normalization parity (issue #1175)', () => {
   const fixtureNames = fs.readdirSync(FIXTURES).filter(name => /\.(xml|html)$/.test(name)).sort();
@@ -182,13 +155,7 @@ describe('Sentinel bounded description normalization (issue #1727)', () => {
     // A separate process bounds failure even while synchronous matching stalls.
     const script = `
       const assert = require('node:assert/strict');
-      const fs = require('node:fs');
-      const vm = require('node:vm');
-      const { createRequire } = require('node:module');
-      const filename = process.argv[1];
-      const realRequire = createRequire(filename);
-      const NOW = '<now>';
-      const fetchOutcome = ${fetchOutcome.toString()};
+      const { fetchOutcome } = require(process.argv[1]);
       (async () => {
         const hostile = '<'.repeat(512 * 1024);
         for (const [root, container, item, id, field, emptyPrimary] of [
@@ -211,7 +178,7 @@ describe('Sentinel bounded description normalization (issue #1727)', () => {
         }
       })().catch(error => { console.error(error); process.exitCode = 1; });
     `;
-    const child = spawnSync(process.execPath, ['-e', script, filename], { encoding: 'utf8', timeout: 10000 });
+    const child = spawnSync(process.execPath, ['-e', script, require.resolve('../../helpers/feed-poller-harness')], { encoding: 'utf8', timeout: 10000 });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr || child.stdout);
   });

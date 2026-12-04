@@ -4,8 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const vm = require('vm');
-const { createRequire } = require('module');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { createGatewayBackupRunner } = require('../src/backup-coordinator');
 const { createBackupKinds } = require('../src/backup-scheduler');
@@ -15,6 +13,7 @@ const backup = require('../src/backup-service');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { deferred } = require('./helpers/deferred');
+const { loadWithFakes } = require('./helpers/module-fakes');
 
 const logger = { info() {}, warn() {}, error() {} };
 // Exercise the gateway's route registration wrapper and shared backup runner
@@ -85,35 +84,28 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
       return backup.createFundStateBackup({ ...options, paths });
     } },
   });
-  const routeFile = path.join(__dirname, '../src/routes/settings-routes.js');
-  const routeRequire = createRequire(routeFile);
-  const routeModule = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(routeFile, 'utf8'), {
-    module: routeModule, exports: routeModule.exports,
-    require: (name) => {
-      if (name === '../backup-service') return { ...backup,
-        createBackup: (options) => {
-          copies++;
-          events.push('archive');
-          return createFails ? { success: false, error: 'Synthetic archive failure' } : backup.createBackup({ ...options, paths });
-        },
-        pruneBackups: async () => {
-          prunes++;
-          pruneEntered.resolve();
-          if (pausePrune) await finishPrune.promise;
-          if (pruneFails) throw new Error('Synthetic retention failure');
-          return { pruned: 0, remaining: 1 };
-        },
-      };
-      if (name === '../config-utils') return { ...routeRequire(name),
-        getBackupConfig: () => ({ maxBackups: 7, includePriceCache: false }),
-        getConfiguredExchanges: () => ['coinbase'],
-      };
-      if (name === '../logger') return { createContextLogger: () => logger };
-      return routeRequire(name);
-    },
-  }, { filename: routeFile });
-  routeModule.exports(routes, {
+  const routeModule = loadWithFakes('routes/settings-routes', {
+    'backup-service': () => ({ ...backup,
+      createBackup: (options) => {
+        copies++;
+        events.push('archive');
+        return createFails ? { success: false, error: 'Synthetic archive failure' } : backup.createBackup({ ...options, paths });
+      },
+      pruneBackups: async () => {
+        prunes++;
+        pruneEntered.resolve();
+        if (pausePrune) await finishPrune.promise;
+        if (pruneFails) throw new Error('Synthetic retention failure');
+        return { pruned: 0, remaining: 1 };
+      },
+    }),
+    'config-utils': (actual) => ({ ...actual,
+      getBackupConfig: () => ({ maxBackups: 7, includePriceCache: false }),
+      getConfiguredExchanges: () => ['coinbase'],
+    }),
+    logger: () => ({ createContextLogger: () => logger }),
+  });
+  routeModule(routes, {
     notifier: {}, exchangeIPCMap, rescheduleBackupTimer() {}, runBackup,
   });
     // Local: posts to /api/backups with a request path and returns the operation promise.

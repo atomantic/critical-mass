@@ -1,24 +1,14 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { createRequire } = require('node:module');
-const path = require('node:path');
+const { loadFeedPoller } = require('./helpers/feed-poller-harness');
 
-const filename = path.resolve(__dirname, '../src/sentinel/feed-poller.js');
-const realRequire = createRequire(filename);
 const fetchXML = async (xml) => {
   const warnings = [];
-  const context = {
-    module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-    require: (id) => id === '../bounded-fetch'
-      ? { BoundedFetchEndpointError: Error, fetchBounded: async () => ({ ok: true, text: async () => xml }) }
-      : id === '../logger'
-        ? { createContextLogger: () => ({ warn: (...args) => warnings.push(args) }) }
-        : realRequire(id),
-  };
-  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
-  const items = await context.module.exports.fetchFeed({ name: 'fixture', url: 'https://example.com/feed' });
+  const poller = loadFeedPoller({
+    fetchBounded: async () => ({ ok: true, text: async () => xml }),
+    warn: (...args) => warnings.push(args),
+  });
+  const items = await poller.fetchFeed({ name: 'fixture', url: 'https://example.com/feed' });
   return { items: JSON.parse(JSON.stringify(items)), warnings };
 };
 
@@ -58,27 +48,21 @@ describe('feed item normalization', () => {
     let active = 0;
     let peak = 0;
     const responseCaps = [];
-    const context = {
-      module: { exports: {} }, URL, AbortController, setTimeout, clearTimeout,
-      require: (id) => id === '../bounded-fetch'
-        ? { BoundedFetchEndpointError: Error, fetchBounded: async (url, _init, options) => {
-          active++;
-          peak = Math.max(peak, active);
-          responseCaps.push(options.maxResponseBytes);
-          try {
-            await new Promise(resolve => setImmediate(resolve));
-            return { ok: true, text: async () => `<rss><channel><item><guid>${url}</guid></item></channel></rss>` };
-          } finally {
-            active--;
-          }
-        } }
-        : id === '../logger'
-          ? { createContextLogger: () => ({ warn: () => {} }) }
-          : realRequire(id),
-    };
-    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
+    const poller = loadFeedPoller({
+      fetchBounded: async (url, _init, options) => {
+        active++;
+        peak = Math.max(peak, active);
+        responseCaps.push(options.maxResponseBytes);
+        try {
+          await new Promise(resolve => setImmediate(resolve));
+          return { ok: true, text: async () => `<rss><channel><item><guid>${url}</guid></item></channel></rss>` };
+        } finally {
+          active--;
+        }
+      },
+    });
     const feeds = Array.from({ length: 9 }, (_, i) => ({ name: `feed-${i}`, url: `https://example.com/${i}` }));
-    const result = await context.module.exports.fetchAllFeeds(feeds);
+    const result = await poller.fetchAllFeeds(feeds);
     assert.equal(peak, 4);
     assert.deepEqual(responseCaps, Array(9).fill(2 * 1024 * 1024));
     assert.deepEqual(JSON.parse(JSON.stringify(result.items.map(item => item.source))), feeds.map(feed => feed.name));

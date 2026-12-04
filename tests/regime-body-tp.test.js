@@ -1,26 +1,13 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const { createPositionSizer } = require('../src/position-sizer');
-const celestialHierarchy = require('../src/celestial-hierarchy');
 const { floorToIncrement } = require('../src/shared-utils');
-const { roundAsset, roundPrice } = require('../src/volatility-utils');
 const { isStrandedDustBody } = require('../src/regime-engine');
-
-// Exercise the private production closure without starting an engine or loading
-// fund state. Only its external effects are replaced with in-memory doubles.
-const moduleSource = fs.readFileSync(require.resolve('../src/regime-tp-placement'), 'utf8');
-// placeBodyTp plans through sizeBodyTpAt/planBodyTp and links buys through
-// linkBodyBuysToTp, all declared contiguously just above it.
-const start = moduleSource.indexOf('  const sizeBodyTpAt = (body, tpPrice) => {');
-const placeStart = moduleSource.indexOf('  const placeBodyTp = async (body) => {', start);
-const end = moduleSource.indexOf('\n  };', placeStart) + '\n  };'.length;
-const placementSource = moduleSource.slice(start, end);
+const { loadWithFakes } = require('./helpers/module-fakes');
 
 const makeHarness = (assetQty, baseMinSize = '0.29') => {
-  const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMaxPercent: 5 };
+  const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMinPercent: 1, tpMaxPercent: 5 };
   const body = {
     id: 'test-body', tier: 'satellite', assetQty, avgPrice: 100,
     costBasis: assetQty * 100, tpOrderId: null, sourceOrderIds: ['buy-1'],
@@ -31,25 +18,32 @@ const makeHarness = (assetQty, baseMinSize = '0.29') => {
   const annotations = [];
   const inFlight = new Set();
   const positionSizer = createPositionSizer('test', config);
-  const placeBodyTp = vm.runInNewContext(placementSource + '\nplaceBodyTp;', {
-    config, positionSizer, celestialHierarchy, floorToIncrement, roundAsset, roundPrice,
+  // The module captures its trade-event emitter at load, so reload it over a fake.
+  const { createTpPlacement } = loadWithFakes('regime-tp-placement', {
+    'trade-events': (actual) => ({ ...actual, tradeEvents: { emitTradeEvent: (...args) => events.push(args[3]) } }),
+  });
+  const { placeBodyTp } = createTpPlacement({
+    core: {
+      exchange: 'test', baseCurrency: 'TEST', isDryRun: false, config, positionSizer,
+      logger: { info: message => logs.push(message), warn() {} },
+      positionState: { celestialBodies: [body] },
+      fillLedger: { annotateFillsByOrderIds: (...args) => annotations.push(args) },
+      getOrderExecutor: () => ({
+        // The trailing options bag carries the ownership handoff, not order shape.
+        placeBodyTpOrder: async (...args) => {
+          calls.push(args.slice(0, 4));
+          return { success: true, orderId: 'tp-1' };
+        },
+      }),
+      getPriceIncrement: () => 0.01,
+      orphanGate: { blocks: () => false, describeFor: () => '' },
+    },
+    // A zero swing makes the dynamic TP percent the configured minimum, 1.
+    regimeDetector: { getMode: () => 'RANGE' }, getMacroRegime: () => null,
+    tpPlacementInFlight: inFlight, dustWaitLoggedQty: new Map(),
+    getMarketState: () => ({ recentSwing: 0, lastPrice: 100 }),
     getProductDetails: () => ({ baseMinSize, baseIncrement: '0.01' }),
-    getPriceIncrement: () => 0.01, calculateDynamicTpPercent: () => 1,
-    tpPlacementInFlight: inFlight, dustWaitLoggedQty: new Map(), negativePnlLoggedPrice: new WeakMap(),
-    orphanGate: { blocks: () => false, describeFor: () => '' }, gateLoggedFor: new Map(),
-    exchange: 'test', baseCurrency: 'TEST', fmtPrice: String,
-    isDryRun: false, saveLiveStateGuarded: () => true,
-    logger: { info: message => logs.push(message), warn() {} },
-    positionState: { celestialBodies: [body] },
-    getOrderExecutor: () => ({
-      // The trailing options bag carries the ownership handoff, not order shape.
-      placeBodyTpOrder: async (...args) => {
-        calls.push(args.slice(0, 4));
-        return { success: true, orderId: 'tp-1' };
-      },
-    }),
-    fillLedger: { annotateFillsByOrderIds: (...args) => annotations.push(args) },
-    tradeEvents: { emitTradeEvent: (...args) => events.push(args[3]) },
+    saveLiveStateGuarded: () => true,
   });
   return { body, calls, logs, events, annotations, inFlight, placeBodyTp, positionSizer };
 };

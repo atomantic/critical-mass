@@ -1,9 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { readFileSync } = require('node:fs')
-const path = require('node:path')
-const vm = require('node:vm')
 const labelsModule = import('../admin/src/utils/candleLabels.mjs')
+const syncModule = import('../admin/src/utils/candleSync.mjs')
 const context = { exchange: 'coinbase', bucketMs: 60_000, timeZone: 'UTC' }
 const entries = keys => keys.map(time => [time, { time, price: 10 }])
 
@@ -79,9 +77,7 @@ test('preserves en-US local labels across date and DST boundaries and detects zo
 
 test('UpDown sync callbacks keep updating OHLC, indicators and annotations without reformatting 640 stable labels', async () => {
   const { createCandleLabelCache } = await labelsModule
-  const source = readFileSync(path.join(__dirname, '../admin/src/hooks/useCandleData.js'), 'utf8')
-  const annotations = source.slice(source.indexOf('const SIGNAL_PRIORITY'), source.indexOf('export default function'))
-  const sync = source.slice(source.indexOf('  const syncChart ='), source.indexOf('\n  /**\n   * Compute HA'))
+  const { syncChartData } = await syncModule
   let calls = 0
   const views = [[60, 60000], [60, 180000], [72, 300000], [72, 600000], [96, 900000],
     [48, 1800000], [72, 3600000], [36, 7200000], [42, 14400000], [30, 86400000], [52, 604800000]]
@@ -91,10 +87,9 @@ test('UpDown sync callbacks keep updating OHLC, indicators and annotations witho
     const dirtyRef = { current: true }
     let snapshot
     const labelCacheRef = { current: createCandleLabelCache(key => { calls++; return String(key) }) }
-    const syncChart = vm.runInNewContext(`${annotations}\n${sync}\nsyncChart`, {
+    const syncChart = () => syncChartData({
       bucketsRef, signalAnnotationsRef, labelCacheRef, dirtyRef, bucketMs, maxBuckets, exchange: 'coinbase',
-      document: { visibilityState: 'visible' },
-      useCallback: fn => fn, setChartData: value => { snapshot = value },
+      visibilityState: 'visible', setChartData: value => { snapshot = value },
     })
     syncChart()
     const initialCalls = calls
