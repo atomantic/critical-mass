@@ -53,7 +53,8 @@ from the `BTCUSD-INDEX` values the gateway already streams (at least 30 in the m
 from Crypto.com `BTC_USD` candles and any recorded index minutes. A thinner minute uses its
 `BTC_USD` candle, flagged as a substitute, or after two minutes of asking is left out as a gap; so
 is an index minute whose volume neither the trade socket nor a `BTC_USD` candle supplies. A
-substitute feeds the indicators and can fill a pending EXIT. It
+substitute feeds the indicators and can fill a pending EXIT. The books start on the seeded bars
+once Coinbase has confirmed them, or after two minutes without its answer. A substitute
 opens nothing, and knocks out only if Coinbase touched the same bound in that minute. The
 Coinbase witness is the gateway's own 1s bars when they cover the whole minute, else a request
 the substitute waits up to two minutes for. If Coinbase stays unknown, a floor touch is taken

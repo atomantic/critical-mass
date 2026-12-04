@@ -99,7 +99,7 @@ describe('GET /api/updown/up-dip', () => {
   });
 
   it('reports candle status when running and omits it otherwise', () => {
-    const status = { seeded: true, waitingFor: null, substitutesLastHour: 0, gapsLastHour: 0 };
+    const status = { seeded: true, witnessPending: false, waitingFor: null, substitutesLastHour: 0, gapsLastHour: 0 };
     assert.deepEqual(setup({ cryptocomCandles: { getStatus: () => status } }).call('GET /api/updown/up-dip').body.candles, status);
     assert.equal('candles' in setup().call('GET /api/updown/up-dip').body, false);
   });

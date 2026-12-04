@@ -47,6 +47,8 @@ const minute = (t, n, { open = 200, high = 205, low = 195, close = 202 } = {}, f
   values.forEach((value, i) => pushIndex({ value, timestamp: from + Math.floor(i * ((t + MIN - from) / n)) }));
 };
 const at = async (ms) => { clock = ms; await candles.poll(); };
+/** Poll every `step` from `from` through `to`, as the 1s timer would: a longer pause reads as a sleep. */
+const walk = async (from, to, step = 5_000) => { for (let ms = from; ms <= to; ms += step) await at(ms); };
 const last = (tf = '1m') => candles.getCandles(tf).at(-1);
 /** Seeded at 12:10:20, with 12:10 finalized from the index values since then. */
 const ready = async (over) => {
@@ -185,13 +187,12 @@ describe('live minutes', () => {
     missing.add(M11);
     minute(M11, 10);
     minute(M12, 40);
-    await at(due(M11));
-    await at(due(M12));
+    await walk(due(M11), due(M11) + 115_000);
     await at(due(M11) + 120_000 - 1);
     assert.equal(last().timestamp, M10, 'still waiting for the REST candle');
     assert.equal(candles.getStatus().waitingFor, M11);
     await at(due(M11) + 120_000);
-    assert.deepEqual(candles.getCandles('1m').slice(-2).map((c) => c.timestamp), [M10, M12], 'the missing minute is left out');
+    assert.deepEqual(candles.getCandles('1m').map((c) => c.timestamp).filter((t) => t >= M10 && t <= M12), [M10, M12], 'the missing minute is left out');
     assert.equal(candles.getStatus().gapsLastHour, 1);
   });
 
@@ -200,8 +201,7 @@ describe('live minutes', () => {
     covered = (t) => t !== M11;
     missing.add(M11);
     minute(M11, 40);
-    await at(due(M11));
-    await at(due(M11) + 120_000);
+    await walk(due(M11), due(M11) + 120_000);
     assert.equal(candles.getCandles('1m').some((c) => c.timestamp === M11), false);
     assert.equal(candles.getStatus().gapsLastHour, 1);
   });
@@ -523,18 +523,36 @@ describe('the Coinbase witness', () => {
     assert.deepEqual(coinbaseCalls, []);
   });
 
-  it('the first seed waits two minutes for Coinbase, then goes on without it', async () => {
+  it('without Coinbase, the seed is served at once and held from the Up dip books for two minutes', async () => {
     coinbase = () => [];
     make(witness());
     candles.start({ timer: false });
     const t0 = clock;
-    for (let s = 0; s < 120; s += 10) {
+    await candles.poll();
+    assert.ok(candles.getCandles('1m').length > 0, 'UpDown is not held up');
+    for (let s = 10; s < 120; s += 10) {
       await at(t0 + s * 1000);
-      assert.equal(candles.isSeeded(), false, `at ${s}s`);
+      assert.deepEqual([candles.getWitnessedCandles('1m'), candles.getStatus().witnessPending], [[], true], `at ${s}s`);
     }
     await at(t0 + 120_000);
-    assert.equal(candles.isSeeded(), true);
-    assert.ok(candles.getCandles('1m').every((c) => c.coinbase === null));
+    assert.equal(candles.getStatus().witnessPending, false);
+    const seeded = candles.getWitnessedCandles('1m');
+    assert.ok(seeded.length > 0 && seeded.every((c) => c.coinbase === null));
+  });
+
+  it('a late Coinbase answer witnesses the seeded minutes', async () => {
+    const answer = coinbase;
+    coinbase = () => [];
+    make(witness());
+    candles.start({ timer: false });
+    const t0 = clock;
+    await candles.poll();
+    coinbase = answer;
+    await at(t0 + 10_000);
+    assert.deepEqual(candles.getWitnessedCandles('1m'), [], 'asked again only every 20s');
+    await at(t0 + 20_000);
+    const seeded = candles.getWitnessedCandles('1m').filter((c) => c.timestamp < M10);
+    assert.ok(seeded.length > 0 && seeded.every((c) => c.coinbase?.complete === true));
   });
 
   it('holds a live substitute until Coinbase is known', async () => {
@@ -550,11 +568,12 @@ describe('the Coinbase witness', () => {
 
   it('a complete 1s minute needs no request', async () => {
     await ready(witness());
-    coinbase = () => [];
+    coinbaseCalls.length = 0;
     minuteWitness = () => ({ low: 7, high: 8, complete: true });
     minute(M11, 10);
     await at(due(M11));
     assert.deepEqual([last().timestamp, last().coinbase], [M11, { low: 7, high: 8, complete: true }]);
+    assert.deepEqual(coinbaseCalls, []);
   });
 
   it('gives up on Coinbase with the minute, keeping the substitute without its word', async () => {
@@ -602,7 +621,7 @@ describe('outages', () => {
     await ready();
     failing.add('1m');
     const wake = M10 + 45 * MIN + 10_000;
-    await at(wake);
+    await walk(wake, wake + 115_000);
     await at(wake + 119_000);
     assert.equal(candles.getStatus().gapsLastHour, 0);
     await at(wake + 120_000);
@@ -617,6 +636,17 @@ describe('outages', () => {
     assert.deepEqual(calls.map((c) => (c.endTs - due(M11)) / 1000), [0, 20, 40, 60]);
   });
 
+  it('a sleep while a minute waits asks afresh before giving it up', async () => {
+    await ready();
+    missing.add(M11);
+    minute(M11, 10);
+    await walk(due(M11), due(M11) + 60_000);
+    missing.delete(M11); // the exchange has it by the time the machine wakes
+    await at(due(M11) + 10 * MIN);
+    assert.equal(candles.getStatus().gapsLastHour, 0);
+    assert.equal(candles.getCandles('1m').find((c) => c.timestamp === M11)?.substitute, true);
+  });
+
   it('a sleep longer than one request leaves out what the page cannot reach and keeps the rest', async () => {
     const gaps = [];
     await ready({ logger: { info() {}, warn: (_msg, meta) => { if (meta.action === 'cryptocom-candles-gap') gaps.push(meta.minute); } } });
@@ -624,7 +654,7 @@ describe('outages', () => {
     await at(wake);
     assert.deepEqual([calls[0].tf, calls[0].count], ['1m', 300], 'one page');
     assert.deepEqual(gaps, [], 'asks for two minutes first');
-    await at(wake + 120_000);
+    await walk(wake + 5_000, wake + 120_000);
     assert.deepEqual([gaps.length, gaps[0], gaps.at(-1)], [60, M11, M10 + 60 * MIN]);
     assert.ok(last().timestamp >= M10 + 359 * MIN, new Date(last().timestamp).toISOString());
   });
@@ -673,6 +703,18 @@ describe('refills', () => {
       'touched: rebuilt from its minutes, the filled one included, not replaced by the exchange bar');
   });
 
+  it('count a minute older than a 1m request reaches as expired, not filled', async () => {
+    const refills = [];
+    await ready({ logger: { info: (_msg, meta) => { if (meta.action === 'cryptocom-candles-refill') refills.push(meta); }, warn() {} } });
+    for (let i = 1; i <= 240; i++) minute(t(i), i === 1 ? 10 : 40);
+    failing.add('1m');
+    await walk(due(M11), t(200), 15_000);
+    assert.deepEqual(refills, [], 'every refill fell short while the exchange was down');
+    failing.delete('1m');
+    await walk(clock + 15_000, t(230), 15_000);
+    assert.deepEqual(refills.map(({ filled, expired, missing }) => [filled, expired, missing]), [[0, 1, 0]]);
+  });
+
   it('ask again, backing off, for a minute the exchange still omits', async () => {
     const refills = [];
     await ready({ logger: { info: (_msg, meta) => { if (meta.action === 'cryptocom-candles-refill') refills.push([meta.filled, meta.missing]); }, warn() {} } });
@@ -704,7 +746,7 @@ describe('status', () => {
     minute(M11, 10);
     minute(M12, 10);
     await at(due(M12));
-    assert.deepEqual(candles.getStatus(), { seeded: true, waitingFor: null, substitutesLastHour: 2, gapsLastHour: 0 });
+    assert.deepEqual(candles.getStatus(), { seeded: true, witnessPending: false, waitingFor: null, substitutesLastHour: 2, gapsLastHour: 0 });
     for (let t = M13; t < M13 + 59 * MIN; t += MIN) minute(t, 30);
     await at(due(M13 + 58 * MIN));
     assert.equal(candles.getStatus().substitutesLastHour, 1, 'only the last 60 finalized minutes count');

@@ -31,7 +31,8 @@ const createFeature = (ctx, built) => {
   // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
   // BTC_USD trade volume; the other venue is the chart overlay, never a fallback. The
   // same Crypto.com candles feed the Up dip books, with Coinbase as a second witness
-  // for bound touches: one engine seeds and polls.
+  // for bound touches: one engine seeds and polls. The books replay the seeded minutes,
+  // so they read them once Coinbase has confirmed them (or two minutes have passed).
   const cryptocomCandles = createCryptocomCandles({
     subscribeIndex: btcFeedService.subscribeIndex,
     subscribeTrades: btcFeedService.subscribeTrades,
@@ -69,7 +70,7 @@ const createFeature = (ctx, built) => {
   const upDipArchiveDir = path.join(DATA_DIR, 'updown', 'archive');
   // The operator's own contract, entered by hand: exit advice only, no order paths.
   const upDipHeld = createUpDipHeld({
-    getCandles: cryptocomCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getCoinbaseCandles,
     getHalfSpread: getUpDipHalfSpread,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
@@ -78,7 +79,7 @@ const createFeature = (ctx, built) => {
     onChange: () => io.to('updown').emit('updown:up-dip', {}),
   });
   const upDipPaper = createUpDipPaper({
-    getCandles: cryptocomCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
@@ -98,7 +99,7 @@ const createFeature = (ctx, built) => {
   const shadowMaxBelowRaw = process.env.UPDOWN_SHADOW_MAX_BELOW_SMA_PCT?.trim();
   const shadowMaxBelowPct = shadowMaxBelowRaw ? Number(shadowMaxBelowRaw) : NaN;
   const upDipShadow = createUpDipPaper({
-    getCandles: cryptocomCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
