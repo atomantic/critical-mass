@@ -165,6 +165,15 @@ const pruneRetention = (sourceMap, displayMap, maxBuckets) => {
 /**
  * Merge signal change annotations into bucket map by matching timestamps to nearest bucket key.
  */
+const LIVE_OBSERVATION_CAP = 5000
+
+/** O(1)-per-eviction FIFO trim: Map iterates in insertion order and live keys only grow, so the first key is the oldest. */
+export function evictOldest(map, cap) {
+  while (map.size > cap) map.delete(map.keys().next().value)
+}
+const NO_SERIES = []
+const NO_ATOMOKU = { conversionLine: NO_SERIES, baseLine: NO_SERIES, laggingSpan: NO_SERIES, leadLine1: NO_SERIES, leadLine2: NO_SERIES }
+
 const SIGNAL_PRIORITY = {
   STRONG_BUY: 5, STRONG_SELL: 5, CLOSE: 5,
   BUY: 4, SELL: 4, OPEN: 4,
@@ -219,15 +228,6 @@ const applySignalAnnotations = (map, annotations, bucketMs) => {
  * @param {string[]} [options.overlays] - Optional indicator series to compute: rsi, stochastic, macd, atomoku
  * @param {string} [options.expectedSource] - Refetch once if history arrives from another venue
  */
-const LIVE_OBSERVATION_CAP = 5000
-
-/** O(1)-per-eviction FIFO trim: Map iterates in insertion order and live keys only grow, so the first key is the oldest. */
-export function evictOldest(map, cap) {
-  while (map.size > cap) map.delete(map.keys().next().value)
-}
-const NO_SERIES = []
-const NO_ATOMOKU = { conversionLine: NO_SERIES, baseLine: NO_SERIES, laggingSpan: NO_SERIES, leadLine1: NO_SERIES, leadLine2: NO_SERIES }
-
 export default function useCandleData(exchange, options = {}) {
   const candleTf = Object.hasOwn(BAR_INTERVAL_MS, options.defaultInterval) ? options.defaultInterval : '5m'
   const bucketMs = BAR_INTERVAL_MS[candleTf]
