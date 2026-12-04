@@ -12,6 +12,13 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useFundStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 
+// The localStamp text, split so a narrow phone column breaks between date and time
+// instead of inside either.
+const Stamp = ({ ts }) => {
+  const stamp = formatDateTime(ts, 'localStamp')
+  return <><span className="whitespace-nowrap">{stamp.slice(0, 10)}</span>{' '}<span className="whitespace-nowrap">{stamp.slice(11)}</span></>
+}
+
 const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCount }) {
   const [expanded, setExpanded] = useState(isActive)
   if (!rows) return <p className="mt-3 text-xs text-gray-400">Fill details outside the recent history window.</p>
@@ -25,7 +32,7 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
           <table className="w-full text-xs">
             <thead>
               <tr className="text-gray-400">
-                <th className="text-left pb-1">Time</th>
+                <th className="text-left pb-1 pr-2">Time</th>
                 <th className="text-left pb-1">Side</th>
                 <th className="text-right pb-1">Size</th>
                 <th className="text-right pb-1">Price</th>
@@ -35,8 +42,8 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
             <tbody>
               {rows.map((fill, idx) => (
                 <tr key={idx} className="border-t border-gray-700/50">
-                  <td className="py-1 text-gray-400">
-                    {formatDateTime(fill.timestamp, 'localTime')}
+                  <td className="py-1 pr-2 text-gray-400">
+                    <Stamp ts={fill.timestamp} />
                   </td>
                   <td className={`py-1 ${fill.side === 'buy' ? 'text-green-400' : 'text-red-400'}`}>
                     {fill.side.toUpperCase()}

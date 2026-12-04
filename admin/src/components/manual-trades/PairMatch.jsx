@@ -1,5 +1,5 @@
 import Button from '../ui/Button'
-import { formatUsd, formatPrice, formatDateTime } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { truncId } from './tradeRules'
 
@@ -60,10 +60,10 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }
                       </Button>
                     </td>
                     <td className="px-2 py-1 font-mono text-gray-400">{truncId(s.orderId)}</td>
-                    <td className="px-2 py-1 text-right text-gray-300">{s.totalBtc.toFixed(8)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatAsset(s.totalBtc)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatPrice(s.avgPrice)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatUsd(s.totalUsdc)}</td>
-                    <td className="px-2 py-1 text-gray-400">{s.time ? formatDateTime(s.time) : '-'}</td>
+                    <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{s.time ? formatDateTime(s.time, 'localStamp') : '-'}</td>
                     <td className="px-2 py-1 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <div className="w-12 h-1.5 bg-gray-700 rounded-full overflow-hidden">
@@ -107,7 +107,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }
                   </span>
                   {Math.abs(order.totalBtc - selectedMatch.totalBtc) > 0.000001 && (
                     <span className="text-2xs text-yellow-500">
-                      (size mismatch: {order.totalBtc.toFixed(8)} vs {selectedMatch.totalBtc.toFixed(8)})
+                      (size mismatch: {formatAsset(order.totalBtc)} vs {formatAsset(selectedMatch.totalBtc)})
                     </span>
                   )}
                 </>

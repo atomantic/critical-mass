@@ -14,7 +14,7 @@ const fills = [
 
 const mount = () => render(<FilledOrdersSection
   liveFills={fills} fillAggregates={null} isDryRun={false} dryRunFilled={[]}
-  pendingOrdersList={[]} priceDecimals={2} asset="BTC"
+  pendingOrdersList={[]} asset="BTC"
 />)
 
 it('renders the cycle table in a focusable named region that scrolls with ArrowLeft/ArrowRight', () => {

@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
-import { formatUsd, formatPrice } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, truncId } from './tradeRules'
 
@@ -103,7 +103,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                       {isPaired ? 'Pair' : isBuyFirst ? 'Buy\u2192TP' : 'Sell\u2192Buy'}
                     </td>
                     <td className="px-2 py-1 font-mono text-gray-400">{truncId(anchorId)}</td>
-                    <td className="px-2 py-1 text-right text-gray-300">{anchorSize?.toFixed(8)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatAsset(anchorSize)}</td>
                     <td className="px-2 py-1 text-right text-green-400">
                       {trade.buyPrice ? formatPrice(trade.buyPrice) : '-'}
                     </td>
@@ -163,7 +163,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         </p>}
                         {showRecovery && (
                           <div>
-                            Recovered {recovered.toFixed(8)} of {(trade.sellSize || 0).toFixed(8)}
+                            Recovered {formatAsset(recovered)} of {formatAsset(trade.sellSize || 0)}
                             {trade.buyOrderId && <> &middot; buy <span className="font-mono">{truncId(trade.buyOrderId)}</span></>}
                             {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
                           </div>

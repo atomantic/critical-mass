@@ -308,7 +308,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               dryRunFilled={dryRunState?.filledOrders}
               isDryRun={isDryRun}
               celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
-              priceDecimals={priceDecimals}
               asset={asset}
               isRunning={isRunning}
               openSearchId={openSearchId}
@@ -333,7 +332,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         isDryRun={isDryRun}
         dryRunFilled={dryRunState?.filledOrders}
         pendingOrdersList={pendingOrdersList}
-        priceDecimals={priceDecimals}
         asset={asset}
       />
 

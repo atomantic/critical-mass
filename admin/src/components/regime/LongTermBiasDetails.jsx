@@ -54,7 +54,7 @@ export default function LongTermBiasDetails({ bias, autoEnabled, autoAggressiven
           <span className="text-gray-400 ml-1">({coveragePct.toFixed(0)}%)</span>
         </span>
         {bias.cache?.lastRefresh && (
-          <span>refreshed {formatDateTime(bias.cache.lastRefresh, 'localTime')}</span>
+          <span>refreshed {formatDateTime(bias.cache.lastRefresh, 'localStamp')}</span>
         )}
       </div>
     </>

@@ -7,7 +7,7 @@ import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 
 const buy = { orderId: 'buy-one', side: 'buy', size: 1, price: 100, timestamp: 1000, cycleId: 'cycle-1', sellOrderId: 'sell-one' }
 const sell = { orderId: 'sell-one', side: 'sell', size: .9, price: 120, timestamp: 2000, cycleId: 'cycle-1', bodyPnl: 18 }
-const baseFilled = { liveFills: [buy, sell, { ...buy, orderId: 'orphan', sellOrderId: undefined, cycleId: 'cycle-2' }], isDryRun: false, dryRunFilled: [], pendingOrdersList: [], priceDecimals: 2, asset: 'BTC' }
+const baseFilled = { liveFills: [buy, sell, { ...buy, orderId: 'orphan', sellOrderId: undefined, cycleId: 'cycle-2' }], isDryRun: false, dryRunFilled: [], pendingOrdersList: [], asset: 'BTC' }
 
 function disclosureRegion(button) {
   expect(button.type).toBe('button')
@@ -72,7 +72,7 @@ test('open-order buy disclosure preserves table sections and does not invoke tra
     pendingOrdersList={[{ orderId: 'sell-one', status: 'open', type: 'body_tp', price: 120, size: .9 }]}
     liveFills={[buy]} dryRunFilled={[]} isDryRun={false}
     celestialBodies={[{ id: 'body-one', tpOrderId: 'sell-one', buyOrderIds: ['buy-one'], avgPrice: 100 }]}
-    position={{}} config={{}} priceDecimals={2} asset="BTC" isRunning openSearchId=""
+    position={{}} config={{}} asset="BTC" isRunning openSearchId=""
     setTpEditModal={setTpEditModal} setRollUpConfirm={setRollUpConfirm}
   />)
   const disclosure = screen.getByRole('button', { name: 'Buy details for open order sell-one' })

@@ -114,14 +114,14 @@ describe('RegimeDashboard expanded operational forms', () => {
     await adjustCapital('750')
     const toast = screen.getByRole('alert')
     expect(toast.className).toMatch(/green/)
-    expect(toast.textContent).toMatch(/deposited: \$1,250, max: \$1,250/)
+    expect(toast.textContent).toMatch(/deposited: \$1,250\.00, max: \$1,250\.00/)
   })
 
   it('reads the applied capital from the nested config.regime of the reply, not from what was sent', async () => {
     const { routes } = await mount()
     routes[putConfig] = { ...applied, config: { regime: { depositedCapital: 1300, maxUsdcDeployed: 1100 } } }
     await adjustCapital('750')
-    expect(screen.getByRole('alert').textContent).toMatch(/deposited: \$1,300, max: \$1,100/)
+    expect(screen.getByRole('alert').textContent).toMatch(/deposited: \$1,300\.00, max: \$1,100\.00/)
   })
 
   it('opens Rebuild Ladder with distinct label targets and saves a spacing selection', async () => {

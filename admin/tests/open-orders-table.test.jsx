@@ -12,7 +12,6 @@ const baseProps = (overrides = {}) => ({
   dryRunFilled: [],
   isDryRun: false,
   celestialBodies: [],
-  priceDecimals: 2,
   asset: 'BTC',
   isRunning: true,
   openSearchId: '',

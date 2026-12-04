@@ -355,7 +355,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                 displayFills.map((fill, i) => (
                   <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
                     <td className="px-4 py-3 text-gray-400">
-                      {formatDateTime(fill.timestamp, 'local')}
+                      {formatDateTime(fill.timestamp, 'localStamp')}
                     </td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded text-xs ${

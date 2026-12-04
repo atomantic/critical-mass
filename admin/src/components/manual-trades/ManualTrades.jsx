@@ -1,6 +1,6 @@
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import Card from '../ui/Card'
-import { formatUsd, formatPrice, formatDateTime } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { inputClassName } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
@@ -224,10 +224,10 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                         <td className={`px-2 py-1 font-medium ${order.side === 'sell' ? 'text-red-400' : 'text-green-400'}`}>
                           {order.side.toUpperCase()}
                         </td>
-                        <td className="px-2 py-1 text-right text-gray-300">{order.totalBtc.toFixed(8)}</td>
+                        <td className="px-2 py-1 text-right text-gray-300">{formatAsset(order.totalBtc)}</td>
                         <td className="px-2 py-1 text-right text-gray-300">{formatPrice(order.avgPrice)}</td>
                         <td className="px-2 py-1 text-right text-gray-300">{formatUsd(order.totalUsdc)}</td>
-                        <td className="px-2 py-1 text-gray-400">{order.time ? formatDateTime(order.time) : '-'}</td>
+                        <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{order.time ? formatDateTime(order.time, 'localStamp') : '-'}</td>
                         <td className="px-2 py-1 flex flex-wrap gap-2">
                           <Button
                             onClick={() => importPanel.open(order)}

@@ -1,5 +1,5 @@
 import Button from '../ui/Button'
-import { formatUsd, formatPrice } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
 import { FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
 import { truncId } from './tradeRules'
@@ -19,7 +19,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       <div className="grid grid-cols-3 gap-3 mb-3 text-xs">
         <div>
           <span className="text-gray-400">Size:</span>
-          <span className="ml-1 text-gray-300">{order.totalBtc.toFixed(8)} {baseCurrency}</span>
+          <span className="ml-1 text-gray-300">{formatAsset(order.totalBtc)} {baseCurrency}</span>
         </div>
         <div>
           <span className="text-gray-400">Price:</span>
@@ -85,7 +85,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
                     placeholder={`Price per ${baseCurrency}`}
                   />
                   <div className="text-2xs text-gray-400 mt-0.5">
-                    Will place a good-till-cancelled limit buy for {order.totalBtc.toFixed(8)} {baseCurrency}
+                    Will place a good-till-cancelled limit buy for {formatAsset(order.totalBtc)} {baseCurrency}
                   </div>
                 </div>
               ) : (

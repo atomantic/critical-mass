@@ -1,5 +1,5 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
-import { formatPriceByMagnitude, formatDateTime } from '../../utils/format.mjs'
+import { formatPrice, formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
@@ -33,19 +33,19 @@ export default function MacroRegimePanel({ config, macro }) {
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-gray-400">21h EMA</span>
-                <span className="text-white font-mono">{formatPriceByMagnitude(m.emas?.h21, { usd: true })}</span>
+                <span className="text-white font-mono">{formatPrice(m.emas?.h21)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">50h EMA</span>
-                <span className="text-white font-mono">{formatPriceByMagnitude(m.emas?.h50, { usd: true })}</span>
+                <span className="text-white font-mono">{formatPrice(m.emas?.h50)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">200h EMA</span>
-                <span className="text-white font-mono">{formatPriceByMagnitude(m.emas?.h200, { usd: true })}</span>
+                <span className="text-white font-mono">{formatPrice(m.emas?.h200)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">20d EMA</span>
-                <span className="text-white font-mono">{formatPriceByMagnitude(m.emas?.d20, { usd: true })}</span>
+                <span className="text-white font-mono">{formatPrice(m.emas?.d20)}</span>
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-gray-700">
@@ -63,7 +63,7 @@ export default function MacroRegimePanel({ config, macro }) {
               </div>
             </div>
             <div className="text-2xs text-gray-400 mt-1">
-              Updated {m.lastUpdate ? formatDateTime(m.lastUpdate, 'localTime') : 'never'} | {m.candles?.hourly || 0}h/{m.candles?.daily || 0}d candles
+              Updated {m.lastUpdate ? formatDateTime(m.lastUpdate, 'localStamp') : 'never'} | {m.candles?.hourly || 0}h/{m.candles?.daily || 0}d candles
             </div>
           </div>
         )

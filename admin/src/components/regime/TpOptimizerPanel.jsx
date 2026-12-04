@@ -71,7 +71,7 @@ export default function TpOptimizerPanel({ tpOptimizer }) {
                 <div className="space-y-0.5 max-h-16 overflow-y-auto">
                   {tpOptimizer.adjustmentHistory.slice(-3).reverse().map((adj, idx) => (
                     <div key={idx} className="text-2xs text-gray-400 flex justify-between">
-                      <span>{formatDateTime(adj.timestamp, 'localTime')}</span>
+                      <span>{formatDateTime(adj.timestamp, 'localStamp')}</span>
                       <span className="text-cyan-400">{adj.tpMin?.toFixed(1)}%-{adj.tpMax?.toFixed(1)}%</span>
                     </div>
                   ))}

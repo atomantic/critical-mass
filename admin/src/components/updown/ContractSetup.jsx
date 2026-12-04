@@ -14,7 +14,7 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet, apiPut, apiRequest, describeMutationFailure } from '../../utils/apiClient'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
-const quoteUsdOptions = { decimals: 0, maxDecimals: 3, locale: [] }
+const quoteUsdOptions = { decimals: 0, maxDecimals: 3 }
 
 const LS_PROVIDER_KEY = 'updown-screenshot-provider'
 const LS_MODEL_KEY = 'updown-screenshot-model'

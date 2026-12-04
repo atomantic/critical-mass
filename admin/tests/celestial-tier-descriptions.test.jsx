@@ -21,7 +21,7 @@ it('Open Orders tier badge tooltip comes from the shared tier table', () => {
   render(<OpenOrdersTable
     pendingOrdersList={[order]} liveFills={[]} openFillsTruncated={false} dryRunFilled={[]} isDryRun={false}
     celestialBodies={[{ id: 'body-1', tpOrderId: 'tp-1', tier: 'nebula', tpPrice: 52000, costBasis: 450, avgPrice: 50000 }]}
-    avgCostBasis={50000} config={{ holdbackRatio: 0.5, feeRate: 0.001 }} priceDecimals={2} asset="BTC"
+    avgCostBasis={50000} config={{ holdbackRatio: 0.5, feeRate: 0.001 }} asset="BTC"
     isRunning openSearchId="" setTpEditModal={() => {}} setRollUpConfirm={() => {}}
   />)
   // The badge is found by the shared tooltip text; a locally hard-coded copy would not match.

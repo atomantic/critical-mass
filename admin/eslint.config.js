@@ -26,6 +26,20 @@ const REGIME_DEFAULT_SELECTORS = [
   },
 ];
 
+// The fund pages share one money, price and quantity style, owned by utils/format.mjs
+// (the only file exempt from these). A base-asset quantity goes through formatAsset,
+// and formatUsd takes no grouping or locale option.
+const FORMAT_SELECTORS = [
+  {
+    selector: "CallExpression[callee.property.name='toFixed'][arguments.0.value=8]",
+    message: 'Format a base-asset quantity with formatAsset from utils/format.mjs, not toFixed(8)',
+  },
+  {
+    selector: "Property[key.name=/^(grouping|locale)$/], Property[key.value=/^(grouping|locale)$/]",
+    message: 'formatUsd has one style: do not pass a grouping or locale option',
+  },
+];
+
 const CONTRAST_MESSAGE = 'Below the 4.5:1 text contrast floor';
 const CONTRAST_PATTERNS = [
   'text-gray-(500|600)',
@@ -81,20 +95,26 @@ export default [
           message: 'Refresh from realtime events instead of polling',
         }],
       }],
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...REGIME_DEFAULT_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS],
     },
   },
   {
     files: ['src/**/*.jsx'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS],
     },
   },
   {
     files: ['src/**/*.jsx'],
     ignores: ['src/components/ui/**'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...RAW_BUTTON_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS, ...RAW_BUTTON_SELECTORS],
+    },
+  },
+  {
+    files: ['src/utils/format.mjs'],
+    rules: {
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...REGIME_DEFAULT_SELECTORS],
     },
   },
   {
