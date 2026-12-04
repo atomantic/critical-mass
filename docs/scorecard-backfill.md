@@ -60,8 +60,8 @@ These backup and manifest files are not daily journals and are not automatically
 pruned; retain them until the replay has been checked.
 
 An interrupted process can leave `.maintenance-lock/` and hidden staging files.
-During normal operation, a lock older than 5 seconds is reclaimed and logged
-when its recorded PID is no longer running. The gateway logs the lock path and
+During normal operation, the next writer reclaims and logs a lock whose
+recorded PID is no longer running. The gateway logs the lock path and
 owner when a journal write or prune gives up waiting. After all writers and replay
 processes have stopped, a full native or Docker start clears the lock. Inspect
 any staging files left by an interrupted replay before resuming it. Malformed
