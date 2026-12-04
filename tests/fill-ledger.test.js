@@ -1756,19 +1756,18 @@ describe('Fill Ledger', () => {
   });
 
   // =======================================================================
-  // heldOpenBuyCostBasis derivation (issue #95)
+  // heldOpenAssetQty derivation (issue #95)
   // sellOrderId is stamped at TP *placement* — a buy only closes once its
   // linked sell order has actual sell fills in the ledger.
   // =======================================================================
-  describe('getDerivedRealizedPnL heldOpenBuyCostBasis (issue #95)', () => {
-    it('counts buys with no sellOrderId as held-open cost', () => {
+  describe('getDerivedRealizedPnL heldOpenAssetQty (issue #95)', () => {
+    it('counts buys with no sellOrderId as held-open quantity', () => {
       const ledger = createTestLedger();
       ledger.startNewCycle();
       ledger.ingestFill(makeBuyFill({ tradeId: 'h-b1', orderId: 'buy-1', price: '100000', size: '0.001' }));
 
       const derived = ledger.getDerivedRealizedPnL();
-      // cost = quoteAmount (100) + netFee (0.10)
-      assert.equal(derived.heldOpenBuyCostBasis, 100.10);
+      assert.equal(derived.heldOpenAssetQty, 0.001);
       assert.equal(derived.realizedPnL, 0);
     });
 
@@ -1780,12 +1779,12 @@ describe('Fill Ledger', () => {
       ledger.annotateFillsByOrderId('buy-2', { sellOrderId: 'tp-resting-1', bodyId: 'body-1' });
 
       const derived = ledger.getDerivedRealizedPnL();
-      assert.equal(derived.heldOpenBuyCostBasis, 100.10,
-        'a placement-time sellOrderId stamp must not zero out held cost basis');
+      assert.equal(derived.heldOpenAssetQty, 0.001,
+        'a placement-time sellOrderId stamp must not zero out the held quantity');
       assert.equal(derived.realizedPnL, 0);
     });
 
-    it('releases held cost once the linked sell order has fills, using the bodyPnl annotation once per orderId', () => {
+    it('releases the held quantity once the linked sell order has fills, using the bodyPnl annotation once per orderId', () => {
       const ledger = createTestLedger();
       ledger.startNewCycle();
       ledger.ingestFill(makeBuyFill({ tradeId: 'h-b3', orderId: 'buy-3', price: '100000', size: '0.001' }));
@@ -1798,7 +1797,7 @@ describe('Fill Ledger', () => {
       ledger.annotateFillsByOrderId('tp-1', { bodyPnl: 4.2, bodyHoldbackAsset: 0.0001, isBodyOwned: true });
 
       const derived = ledger.getDerivedRealizedPnL();
-      assert.equal(derived.heldOpenBuyCostBasis, 0, 'filled sell releases the buy cost');
+      assert.equal(derived.heldOpenAssetQty, 0, 'filled sell releases the buy quantity');
       assert.equal(derived.realizedPnL, 4.2, 'bodyPnl taken once per orderId, not per partial row');
       assert.equal(derived.realizedAssetPnL, 0.0001, 'holdback taken once per orderId');
     });
@@ -1820,20 +1819,20 @@ describe('Fill Ledger', () => {
 
       const derived = ledger.getDerivedRealizedPnL();
       // tp-new has no fills yet, BUT half the cost was already realized via the
-      // partial — only the un-consumed half (100.05) is genuinely held.
-      assert.equal(derived.heldOpenBuyCostBasis, 100.05,
-        'held cost excludes the already-realized partial tranche');
+      // partial — only the un-consumed half (0.001) is genuinely held.
+      assert.equal(derived.heldOpenAssetQty, 0.001,
+        'held quantity excludes the already-sold partial tranche');
       assert.equal(derived.realizedPnL, 2.5, 'first tranche realized via annotation');
     });
 
-    it('holds full cost when no partial has been consumed (consumedCostFraction absent)', () => {
+    it('holds the full quantity when no partial has been consumed (consumedCostFraction absent)', () => {
       const ledger = createTestLedger();
       ledger.startNewCycle();
       ledger.ingestFill(makeBuyFill({ tradeId: 'h-b5', orderId: 'buy-5', price: '100000', size: '0.002' }));
       ledger.annotateFillsByOrderId('buy-5', { sellOrderId: 'tp-resting', bodyId: 'body-3' });
-      // Resting TP, no fills, no partial consumed → full cost held (unchanged behavior).
+      // Resting TP, no fills, no partial consumed → full quantity held (unchanged behavior).
       const derived = ledger.getDerivedRealizedPnL();
-      assert.equal(derived.heldOpenBuyCostBasis, 200.10);
+      assert.equal(derived.heldOpenAssetQty, 0.002);
     });
   });
 
@@ -1856,7 +1855,6 @@ describe('Fill Ledger', () => {
       const ledger = createTestLedger();
       seedPartlySoldOrder(ledger);
       const derived = ledger.getDerivedRealizedPnL();
-      assert.equal(derived.heldOpenBuyCostBasis, 0, 'legacy closure reads the whole order closed');
       assert.equal(derived.heldOpenAssetQty, 0);
       // The identity breaks by exactly the lost remainder.
       assert.ok(Math.abs(derived.ledgerNetAsset - (derived.heldOpenAssetQty + derived.realizedAssetPnL) - 0.001) < 1e-12);
@@ -1870,7 +1868,6 @@ describe('Fill Ledger', () => {
 
       const derived = ledger.getDerivedRealizedPnL();
       assert.equal(derived.heldOpenAssetQty, 0.001, 'the second tranche is still held');
-      assert.equal(derived.heldOpenBuyCostBasis, 100.10, 'at its own pro-rata cost (half of $200.20)');
       assert.equal(derived.realizedPnL, 8.8, 'realized P&L is untouched');
       assert.equal(derived.realizedAssetPnL, 0.0001, 'reserves are untouched');
       assert.equal(derived.ledgerNetAsset, 0.0011);
@@ -1901,7 +1898,6 @@ describe('Fill Ledger', () => {
       // A second sale adds its own entry; the late row picks the map up too.
       ledger.recordBuyConsumption('buy-c', 'tp-c2', 0.002);
       assert.equal(ledger.getDerivedRealizedPnL().heldOpenAssetQty, 0);
-      assert.equal(ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis, 0);
       assert.ok(ledger.getFillsForOrder('buy-c').every(f => f.consumedBy && f.consumedBy['tp-c2'] === 0.002));
     });
 
@@ -1914,7 +1910,6 @@ describe('Fill Ledger', () => {
       ledger.recordBuyConsumption('buy-l', 'tp-l3', 0.0001, 0.001); // seed ignored once a record exists
       assert.deepEqual(ledger.getBuyOrderConsumption('buy-l').consumedBy, { __legacy__: 0.001, 'tp-l2': 0.0005, 'tp-l3': 0.0001 });
       assert.equal(ledger.getDerivedRealizedPnL().heldOpenAssetQty, 0.0004);
-      assert.equal(ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis, 40.04, 'consumedCostFraction is not applied on top');
     });
 
     it('refuses to record against an order the ledger does not hold', () => {
@@ -1978,8 +1973,8 @@ describe('Fill Ledger', () => {
       ledger.ingestFill(makeSellFill({ tradeId: 'no-s1', orderId: 'sell-x', price: '105000', size: '0.001' }));
 
       const derived = ledger.getDerivedRealizedPnL();
-      // Only no-b2's cost (100.10) remains held; no-b1 is paired/closed.
-      assert.equal(derived.heldOpenBuyCostBasis, 100.10,
+      // Only no-b2's quantity (0.001) remains held; no-b1 is paired/closed.
+      assert.equal(derived.heldOpenAssetQty, 0.001,
         'the open no-orderId buy is held; the linked one is not');
     });
   });
@@ -2279,7 +2274,7 @@ describe('Fill Ledger', () => {
       const after = ledger.getDerivedRealizedPnL();
       assert.equal(after.realizedPnL, before.realizedPnL);
       assert.equal(after.realizedAssetPnL, before.realizedAssetPnL);
-      assert.equal(after.heldOpenBuyCostBasis, before.heldOpenBuyCostBasis);
+      assert.equal(after.heldOpenAssetQty, before.heldOpenAssetQty);
     });
 
     it('does not fold anything into an empty live cycle with no known start time', () => {
@@ -2624,8 +2619,8 @@ describe('Fill Ledger', () => {
         "body B's still-open buy must NOT be auto-linked to body A's sell");
 
       const derived = ledger.computeRealizedFromCyclePairs();
-      assert.equal(derived.heldOpenBuyCostBasis, 45,
-        "body B's full cost (0.5 * 90) must stay held, not attributed to sellA");
+      assert.equal(derived.heldOpenAssetQty, 0.5,
+        "body B's full quantity (0.5) must stay held, not attributed to sellA");
       assert.equal(derived.realizedPnL, 9.5,
         "body A's realizedPnL from the bodyPnl annotation is unaffected");
     });
@@ -3626,7 +3621,7 @@ describe('Fill Ledger', () => {
       const after = ledger.getDerivedRealizedPnL();
 
       assert.equal(ledger._test.getRealizedRecomputeCount(), 2, 'ingestFill must invalidate the cache');
-      assert.notStrictEqual(after.heldOpenBuyCostBasis, before.heldOpenBuyCostBasis,
+      assert.notStrictEqual(after.heldOpenAssetQty, before.heldOpenAssetQty,
         'the new buy must be reflected once the cache is invalidated');
     });
 
@@ -3732,7 +3727,7 @@ describe('Fill Ledger', () => {
       const second = ledger.getDerivedRealizedPnL();
 
       assert.equal(ledger._test.getRealizedRecomputeCount(), 2, 'load() must invalidate the cache');
-      assert.equal(second.heldOpenBuyCostBasis, first.heldOpenBuyCostBasis + 100.10,
+      assert.ok(Math.abs(second.heldOpenAssetQty - (first.heldOpenAssetQty + 0.001)) < 1e-12,
         'reload must reflect the externally-added fill, not the stale cached value');
     });
   });

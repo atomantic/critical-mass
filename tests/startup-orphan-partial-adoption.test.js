@@ -146,8 +146,8 @@ const runScenario = async (t, { preIngested }) => {
     }
     const ledger = eng.getFillLedger();
     const buyConsumption = () => ledger.getFillsForOrder('buy-partial-1')[0].consumedBy || {};
-    const heldOpenCost = () => ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis;
-    near(heldOpenCost(), 900, 'the whole buy is open before any sale', CENT);
+    const heldOpenQty = () => ledger.getDerivedRealizedPnL().heldOpenAssetQty;
+    near(heldOpenQty(), 0.01, 'the whole buy is open before any sale', 1e-9);
 
     assert.equal((await eng.start()).success, true);
     const live = () => eng._getPositionState().celestialBodies.find(b => b.id === body.id);
@@ -172,7 +172,7 @@ const runScenario = async (t, { preIngested }) => {
     assert.equal(new Set(orphanRows.map(r => r.bodyPnl)).size, 1, 'one bodyPnl value on every row of the order');
     near(orphanRows[0].bodyPnl, expectedPnl, 'bodyPnl = proceeds − prorated cost', CENT);
     near(buyConsumption()['orphan-partial'], 0.004, 'the buy records what this sell consumed');
-    near(heldOpenCost(), 540, 'heldOpenBuyCostBasis after the partial', CENT);
+    near(heldOpenQty(), 0.006, 'heldOpenAssetQty after the partial', 1e-9);
 
     // A second poll books nothing more.
     await exec.checkPendingOrderFills();
@@ -192,7 +192,7 @@ const runScenario = async (t, { preIngested }) => {
     near(eng._getPositionState().realizedPnL, expectedPnl + remainderPnl, 'both sales booked once each', 2 * CENT);
     near(eng._getPositionState().realizedAssetPnL, 0.006 - remainderTp.size, 'the remainder TP\'s planned holdback is kept as reserves');
     near(buyConsumption()[remainderTp.orderId], 0.006, 'the closing sale consumes the rest (sold + holdback)');
-    near(heldOpenCost(), 0, 'nothing of the buy is open once the body completes', CENT);
+    near(heldOpenQty(), 0, 'nothing of the buy is open once the body completes');
     assert.deepEqual(fetchCalls, [], 'no network');
 };
 

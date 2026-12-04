@@ -25,7 +25,6 @@ const makeFakeLedger = ({ derived, fills = [] } = {}) => ({
   getDerivedRealizedPnL: () => derived || {
     realizedPnL: 0,
     realizedAssetPnL: 0,
-    heldOpenBuyCostBasis: 0,
   },
   getAllFills: () => fills,
 });
@@ -45,7 +44,7 @@ const makeRegimeState = (positionOverrides = {}) => ({
 describe('buildStoppedRegimeStatus (issue #357)', () => {
   it('re-derives realizedPnL / realizedAssetPnL from the fill ledger, overwriting stale persisted values', () => {
     const ledger = makeFakeLedger({
-      derived: { realizedPnL: 4.2, realizedAssetPnL: 0.0001, heldOpenBuyCostBasis: 12.5 },
+      derived: { realizedPnL: 4.2, realizedAssetPnL: 0.0001 },
     });
     const status = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
       config: { productId: 'BTC-USD', maxUsdcDeployed: 10000 },
@@ -62,7 +61,7 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
     // Worked example: bodies 2.0 @ $100 + 1.0 @ $60; the engine last ticked at
     // $65 (saved unrealized 35) and the live price is now $70.
     const ledger = makeFakeLedger({
-      derived: { realizedPnL: 40, realizedAssetPnL: 0.5, heldOpenBuyCostBasis: 190 },
+      derived: { realizedPnL: 40, realizedAssetPnL: 0.5 },
     });
     const status = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
       config: { productId: 'BTC-USD', maxUsdcDeployed: 1000 },

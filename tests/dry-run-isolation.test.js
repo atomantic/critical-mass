@@ -31,7 +31,7 @@ const makePersistence = ({ isDryRun, positionState, config = {}, executor = {}, 
   persistEpisodeState: noop, restoreEpisodeState: noop,
 }));
 
-const liveLedger = { realizedPnL: 500, realizedAssetPnL: 0.5, heldOpenBuyCostBasis: 12345 };
+const liveLedger = { realizedPnL: 500, realizedAssetPnL: 0.5 };
 
 describe('dry-run realized P&L derivation (#2516)', () => {
   const simulated = { realizedPnL: 12.5, realizedAssetPnL: 0.001 };
@@ -57,7 +57,7 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     const { refreshRealizedFromCyclePairs } = makePersistence({
       isDryRun: true, positionState,
       executor: { getSimulatedPnL: () => ({ realizedPnL: 0, realizedAssetPnL: 0 }) },
-      ledgerDerived: { realizedPnL: 0, realizedAssetPnL: 0, heldOpenBuyCostBasis: 0 },
+      ledgerDerived: { realizedPnL: 0, realizedAssetPnL: 0 },
     });
     refreshRealizedFromCyclePairs();
     // Body bought at 100k: at an unchanged price its unrealized return is ~0, not +$1000.

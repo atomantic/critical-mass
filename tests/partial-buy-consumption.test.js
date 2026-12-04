@@ -247,8 +247,6 @@ describe('a TP that sold less than its buy order bought (issue #607)', () => {
     assert.ok(Math.abs(derived.realizedAssetPnL - 0.06) < EPS, `holdback booked as reserves, got ${derived.realizedAssetPnL}`);
     assert.ok(Math.abs(derived.heldOpenAssetQty - (1.14 + 0.1)) < EPS,
       `the unsold 1.14 stays held alongside body B, got ${derived.heldOpenAssetQty}`);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - (1.14 * 2500 + 0.1 * 2400)) < 0.01,
-      `heldOpenBuyCostBasis carries the remainder's cost, got ${derived.heldOpenBuyCostBasis}`);
     assert.ok(Math.abs(derived.ledgerNetAsset - (derived.heldOpenAssetQty + derived.realizedAssetPnL)) < EPS,
       'ledger net == held open + reserves');
 
@@ -305,12 +303,12 @@ describe('sequential partial sales around a fold-in (issues #607, #704)', () => 
     const body = makeBody('body-oooooooo', 'buy-o', 0.01, 50000, 'tp-1');
     body.assetOnOrder = 0.0099;
     pos.celestialBodies = [body, makeBody('body-xxxxxxxx', 'buy-x', 0.1, 40000, 'tp-x')];
-    const bodyHeld = () => ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis - 0.1 * 40000;
+    const bodyHeld = () => ledger.getDerivedRealizedPnL().heldOpenAssetQty - 0.1;
 
     // S1: a true partial of body O's TP — 0.004 of 0.0099 on order.
     await eng._test.handleOrderFill(sellFill('tp-1', 0.004, 52000));
     assert.ok(Math.abs(body.assetQty - 0.006) < EPS);
-    assert.ok(Math.abs(bodyHeld() - body.costBasis) < 0.01, `held cost == body cost after S1 (${bodyHeld()} vs ${body.costBasis})`);
+    assert.ok(Math.abs(bodyHeld() - body.assetQty) < EPS, `held qty == body qty after S1 (${bodyHeld()} vs ${body.assetQty})`);
 
     // Fold-in F lands on the same body after S1, at a different price.
     ledger.ingestFill(rawFill('buy', 'buy-f', 'buy-f-t1', 0.005, 60000));
@@ -323,8 +321,8 @@ describe('sequential partial sales around a fold-in (issues #607, #704)', () => 
     // S2: a second, independent partial — 0.003 of the 0.011 body.
     await eng._test.handleOrderFill(sellFill('tp-2', 0.003, 61000));
     assert.ok(Math.abs(body.costBasis - 600 * (1 - 0.003 / 0.011)) < 0.01, `body cost ${body.costBasis}`);
-    assert.ok(Math.abs(bodyHeld() - body.costBasis) < 0.01,
-      `held cost reconciles to the body after S2 (${bodyHeld()} vs ${body.costBasis}) — the #704 example understated it by $90`);
+    assert.ok(Math.abs(bodyHeld() - body.assetQty) < EPS,
+      `held qty reconciles to the body after S2 (${bodyHeld()} vs ${body.assetQty}) — the #704 example understated the held cost by $90`);
 
     const consumedF = ledger.getBuyOrderConsumption('buy-f');
     assert.deepEqual(Object.keys(consumedF.consumedBy), ['tp-2'], 'F is charged only for S2');
@@ -338,7 +336,6 @@ describe('sequential partial sales around a fold-in (issues #607, #704)', () => 
     await eng._test.handleOrderFill(sellFill('tp-3', 0.0079, 62000));
     assert.deepEqual(pos.celestialBodies.map(b => b.id), ['body-xxxxxxxx'], 'body O closed');
     const derived = ledger.getDerivedRealizedPnL();
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - 0.1 * 40000) < 0.01, `only body X is held, got ${derived.heldOpenBuyCostBasis}`);
     assert.ok(Math.abs(derived.heldOpenAssetQty - 0.1) < EPS);
     assert.ok(Math.abs(derived.ledgerNetAsset - (derived.heldOpenAssetQty + derived.realizedAssetPnL)) < EPS,
       'ledger net == held open + reserves after the full sequence');
@@ -383,8 +380,8 @@ describe('legacy consumedCostFraction fallback (issue #704)', () => {
       'F is charged for S2 only, not S1');
     assert.ok(Math.abs(ledger.getBuyOrderConsumption('buy-o').consumedCostFraction - (1 - 0.6 * (1 - ratio2))) < 1e-9,
       'O composes both sales');
-    const held = ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis - 0.1 * 40000;
-    assert.ok(Math.abs(held - body.costBasis) < 0.01, `held ${held} reconciles to the body's ${body.costBasis}`);
+    const held = ledger.getDerivedRealizedPnL().heldOpenAssetQty - 0.1;
+    assert.ok(Math.abs(held - body.assetQty) < EPS, `held ${held} reconciles to the body's ${body.assetQty}`);
   });
 });
 
@@ -434,10 +431,10 @@ describe('merge-snapshot partial sale (issue #607)', () => {
     const foldIn = live.buyOrders.find(e => e.orderId === 'buy-f');
     assert.equal(foldIn.consumedQty, 0);
 
-    // Held cost for the target's buys reconciles exactly to the body: O keeps
-    // 0.006 × $50k, F keeps all of its $330.
-    const held = ledger.getDerivedRealizedPnL().heldOpenBuyCostBasis - 0.01 * 50000; // minus buy-new's own body
-    assert.ok(Math.abs(held - live.costBasis) < 0.01, `held ${held} vs body ${live.costBasis}`);
+    // Held quantity for the target's buys reconciles exactly to the body: O keeps
+    // 0.006, F keeps all of its 0.006.
+    const held = ledger.getDerivedRealizedPnL().heldOpenAssetQty - 0.01; // minus buy-new's own body
+    assert.ok(Math.abs(held - live.assetQty) < EPS, `held ${held} vs body ${live.assetQty}`);
   });
 });
 
@@ -495,9 +492,7 @@ describe('merge-snapshot complete sale with the live body still present (issues 
 
     const derived = ledger.getDerivedRealizedPnL();
     const inBodies = pos.celestialBodies.reduce((sum, b) => sum + b.assetQty, 0);
-    const bodyCost = pos.celestialBodies.reduce((sum, b) => sum + b.costBasis, 0);
     assert.ok(Math.abs(derived.heldOpenAssetQty - inBodies) < EPS, `held ${derived.heldOpenAssetQty} vs bodies ${inBodies}`);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - bodyCost) < 0.01, `held cost ${derived.heldOpenBuyCostBasis} vs bodies ${bodyCost}`);
     // Issue #718: the holdback is booked as reserves and NOT also kept in the
     // live body, so the ledger identity holds exactly.
     assert.ok(Math.abs(derived.realizedAssetPnL - 0.0001) < EPS);
@@ -549,8 +544,7 @@ describe('late complete merge-snapshot fill after the live body was re-armed (is
 
     const derived = ledger.getDerivedRealizedPnL();
     const inBodies = pos.celestialBodies.reduce((sum, b) => sum + b.assetQty, 0);
-    const bodyCost = pos.celestialBodies.reduce((sum, b) => sum + b.costBasis, 0);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - bodyCost) < 0.01, `held cost ${derived.heldOpenBuyCostBasis} vs bodies ${bodyCost}`);
+    assert.ok(Math.abs(derived.heldOpenAssetQty - inBodies) < EPS, `held ${derived.heldOpenAssetQty} vs bodies ${inBodies}`);
     assert.ok(Math.abs((inBodies + derived.realizedAssetPnL) - derived.ledgerNetAsset) < EPS,
       `bodies ${inBodies} + reserves ${derived.realizedAssetPnL} vs ledger ${derived.ledgerNetAsset}`);
   });
@@ -583,7 +577,6 @@ describe('legacy buy order split across bodies (issue #607)', () => {
     assert.deepEqual(ledger.getBuyOrderConsumption('buy-s').consumedBy, { __legacy__: 0.004, 'tp-2': 0.006 });
     const derived = ledger.getDerivedRealizedPnL();
     assert.ok(Math.abs(derived.heldOpenAssetQty - 0.1) < EPS, `body 1's sold tranche is not resurrected as open, got ${derived.heldOpenAssetQty}`);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - 4000) < 0.01);
   });
 });
 
@@ -619,9 +612,6 @@ describe('late fill of a rolled-up source TP (issue #607)', () => {
     assert.deepEqual(ledger.getBuyOrderConsumption('buy-src').consumedBy, { 'tp-src': 0.004 },
       'only the sold qty is consumed — the target still carries the rest');
     const derived = ledger.getDerivedRealizedPnL();
-    const bodyCost = pos.celestialBodies.reduce((sum, b) => sum + b.costBasis, 0);
-    assert.ok(derived.heldOpenBuyCostBasis >= bodyCost - 0.01 - 0.004 * 50000,
-      `held cost ${derived.heldOpenBuyCostBasis} must not drop the whole source (bodies ${bodyCost})`);
     assert.ok(Math.abs(derived.heldOpenAssetQty - (0.03 - 0.004)) < EPS, `held qty ${derived.heldOpenAssetQty}`);
   });
 });
@@ -660,7 +650,6 @@ describe('legacy order closed before deploy, continued after (issue #607)', () =
     assert.deepEqual(ledger.getBuyOrderConsumption('buy-p').consumedBy, { __legacy__: 0.004, 'tp-b': 0.006 });
     const derived = ledger.getDerivedRealizedPnL();
     assert.ok(Math.abs(derived.heldOpenAssetQty - 0.1) < EPS, `A's long-sold part is not resurrected, got ${derived.heldOpenAssetQty}`);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - 4000) < 0.01, `no phantom cost, got ${derived.heldOpenBuyCostBasis}`);
   });
 
   it('does not seal orders whose linked sell has no fills, and credits live tranches', () => {
@@ -737,7 +726,6 @@ describe('legacy seal ordering at boot (issue #607)', () => {
     await eng._test.handleOrderFill(sellFill(bodyB.tpOrderId, bodyB.assetOnOrder, 52000));
     const derived = ledger.getDerivedRealizedPnL();
     assert.ok(Math.abs(derived.heldOpenAssetQty) < EPS, `nothing of buy-p is held, got ${derived.heldOpenAssetQty}`);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis) < 0.01, `no phantom cost, got ${derived.heldOpenBuyCostBasis}`);
   });
 
   it('leaves an order unsealed when a live body references it through a tranche it cannot measure', () => {

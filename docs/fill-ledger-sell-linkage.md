@@ -121,10 +121,9 @@ buy fill rows of order "abc123"
   (issue #704). Merge snapshots copy `buyOrders`, so a Race-3 fold-in is not
   charged for a TP it was never part of.
 - **Held open:** an order with a `consumedBy` record holds
-  `size − Σ consumedBy` open, at `cost × open / size`. The unsold remainder of
+  `size − Σ consumedBy` open, as open quantity. The unsold remainder of
   a partly-sold order — including ledger quantity no body ever attributed,
-  like the 1.14 ETH above — stays in `heldOpenBuyCostBasis` /
-  `heldOpenAssetQty` instead of vanishing.
+  like the 1.14 ETH above — stays in `heldOpenAssetQty` instead of vanishing.
 - **Idempotent:** entries are keyed by sell order, so re-booking the same sell
   (crash replay) overwrites rather than double-consumes.
 - **Full close:** a sale that closes the body consumes every tranche it

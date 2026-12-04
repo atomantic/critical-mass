@@ -4,7 +4,7 @@
  * of, into a celestial body so the engine manages it again.
  *
  * A complete fill ledger does not imply a complete position model. Before
- * issue #607, `heldOpenBuyCostBasis` decided a buy was closed on a boolean —
+ * issue #607, `heldOpenAssetQty` decided a buy was closed on a boolean —
  * `sellOrderId` set and that sell has fills — with no quantity check, and
  * `sellOrderId` is re-stamped across merges and TP replacements. So a buy
  * order that was only partly sold counted as fully closed, and its unsold
@@ -196,9 +196,9 @@ async function main() {
     console.log('      before adopting; the value becomes a real body\'s cost and drives its TP.');
   }
 
-  // A buy the ledger still shows as open has its cost in heldOpenBuyCostBasis
-  // already. Adopting that same quantity into a body with no order links would
-  // count the cost twice once the body's TP books its annotated P&L. Those buys
+  // A buy the ledger still shows as open is already held in the ledger.
+  // Adopting that same quantity into a body with no order links would
+  // count it twice once the body's TP books its annotated P&L. Those buys
   // belong in a body via the engine's own recovery, not via this script.
   // Buys a body already owns are accounted for — their cost is in that body's
   // costBasis, not double-counted. Only an open buy that NO body claims is the
@@ -228,7 +228,7 @@ async function main() {
   if (heldOpenQty > tolerance) {
     console.error(
       `\n❌ the ledger still shows ${roundAsset(heldOpenQty)} ${BASE} of buys as OPEN (no sell behind their sellOrderId).`
-      + `\n   Their cost is already in heldOpenBuyCostBasis, so folding the same quantity into a new body`
+      + `\n   Those buys are still open in the ledger, so folding the same quantity into a new body`
       + `\n   would count it twice when that body's TP books its P&L. Reconcile those buys into bodies first.`
     );
     process.exit(1);

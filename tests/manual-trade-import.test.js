@@ -902,8 +902,8 @@ describe('Manual Trade Import', () => {
       assert.equal(result.success, false);
       assert.match(result.error, /Failed to fetch sell order fills: gateway timeout/);
       // The original ordering ingested buys first, leaving rows with no
-      // sellOrderId — CLAUDE.md counts those toward heldOpenBuyCostBasis,
-      // permanently inflating the dashboard's open-position figure.
+      // sellOrderId — CLAUDE.md counts those toward heldOpenAssetQty,
+      // permanently inflating the open-position quantity position coverage sees.
       assert.equal(fillLedger.getFillCount(), 0);
       assert.deepEqual(fillLedger.getFillsForOrder('buy-1'), []);
       assert.equal(store.getAll().length, 0);
@@ -943,7 +943,7 @@ describe('Manual Trade Import', () => {
       const buyRows = fillLedger.getFillsForOrder('buy-1');
       assert.equal(buyRows.length, 2);
       // No buy row may remain unpaired — an absent sellOrderId reads as an
-      // open position in heldOpenBuyCostBasis.
+      // open position in heldOpenAssetQty.
       for (const row of buyRows) {
         assert.equal(row.sellOrderId, 'sell-1');
         assert.equal(row.cycleId, null);

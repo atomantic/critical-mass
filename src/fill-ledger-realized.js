@@ -4,7 +4,7 @@
  *
  * Pure, read-only functions over the ledger's fill rows: the cycle-pair
  * source of truth (`computeRealizedFromCyclePairs`) behind
- * position.realizedPnL / realizedAssetPnL / heldOpenBuyCostBasis. It does
+ * position.realizedPnL / realizedAssetPnL / heldOpenAssetQty. It does
  * not mutate a fill. `createFillLedger` (fill-ledger.js) owns the fills Map and the
  * ledgerVersion memoization, and exposes both under its unchanged method
  * names.
@@ -57,15 +57,15 @@ const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
  *                          − Σ bodyReservesSoldAsset (a stale TP that sold
  *                          more than its body held drew the excess out of
  *                          reserves — issue #770)
- *   heldOpenBuyCostBasis = per buy order:
+ *   heldOpenAssetQty     = per buy order, the open base quantity (used only by
+ *                          position coverage):
  *                          - with a `consumedBy` record (issue #607):
- *                            cost × (size − Σ consumedBy) / size — the
- *                            unsold remainder of a partly-sold order stays held
- *                          - otherwise (legacy): full cost × (1 − consumedCostFraction)
+ *                            size − Σ consumedBy — the unsold remainder of a
+ *                            partly-sold order stays held
+ *                          - otherwise (legacy): full size × (1 − consumedCostFraction)
  *                            when sellOrderId is absent or has no sell fills yet,
  *                            unless the pairing redirected it onto an unannotated
- *                            sell (its cost is then already in realizedPnL)
- *   heldOpenAssetQty     = the same, in base quantity
+ *                            sell (its quantity is then already booked on that sell)
  *   ledgerNetAsset       = Σ buy size − Σ sell size over the whole ledger
  *   untrackedSellQty     = Σ size of sell orders annotated `untrackedSell`
  *                          (foreign sells — manual/tooling — that closed no
@@ -87,7 +87,7 @@ const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
  * Side-effect-free — safe to call on every status emit and state save.
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must
  *   yield a fresh iterator on every call (it is walked twice)
- * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenBuyCostBasis: number, heldOpenAssetQty: number, ledgerNetAsset: number, unpairedSellQty: number, untrackedSellQty: number}}
+ * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenAssetQty: number, ledgerNetAsset: number, unpairedSellQty: number, untrackedSellQty: number}}
  */
 const computeRealizedFromCyclePairs = (fills) => {
   // Pairing and per-sell pnl/holdback come from the shared rule set the
@@ -106,7 +106,6 @@ const computeRealizedFromCyclePairs = (fills) => {
       const ex = buyAggByOrderId.get(aggKey);
       if (ex) {
         ex.size += f.size || 0;
-        ex.cost += (f.quoteAmount || 0) + (f.netFee || 0);
         if (f.sellOrderId && !ex.sellOrderId) ex.sellOrderId = f.sellOrderId;
         // consumedCostFraction is annotated identically on every row of the
         // orderId (like bodyPnl) — take the latest non-null, not summed.
@@ -117,7 +116,6 @@ const computeRealizedFromCyclePairs = (fills) => {
       } else {
         buyAggByOrderId.set(aggKey, {
           size: f.size || 0,
-          cost: (f.quoteAmount || 0) + (f.netFee || 0),
           sellOrderId: f.sellOrderId || null,
           consumedCostFraction: f.consumedCostFraction ?? 0,
           consumedBy: f.consumedBy && typeof f.consumedBy === 'object' ? { ...f.consumedBy } : null,
@@ -133,8 +131,7 @@ const computeRealizedFromCyclePairs = (fills) => {
   // linkage), not at fill — so a stamp alone doesn't mean the buy closed.
   // A buy is still open until its linked sell order has actual sell fills
   // in this ledger. Without this check every buy in an active body counts
-  // as closed the moment its TP rests, zeroing heldOpenBuyCostBasis.
-  let heldOpenBuyCostBasis = 0;
+  // as closed the moment its TP rests, zeroing heldOpenAssetQty.
   let heldOpenAssetQty = 0;
   for (const [aggKey, buy] of buyAggByOrderId) {
     if (buy.consumedBy && Object.keys(buy.consumedBy).length > 0) {
@@ -146,7 +143,6 @@ const computeRealizedFromCyclePairs = (fills) => {
       // order carries it just like a fully-sold one.
       const consumed = Math.min(sumConsumedBy(buy.consumedBy), buy.size);
       const openQty = Math.max(0, buy.size - consumed);
-      if (buy.size > 0) heldOpenBuyCostBasis += buy.cost * (openQty / buy.size);
       heldOpenAssetQty += openQty;
       continue;
     }
@@ -155,7 +151,7 @@ const computeRealizedFromCyclePairs = (fills) => {
     // A buy whose stamped TP id never filled but that the pairing redirected
     // (via bodyId) to an UNANNOTATED sell had its cost charged to that sell's
     // realized pnl — sold share as cost, the rest booked as holdback. Holding
-    // it open too would count its cost twice. Redirects onto annotated sells
+    // it open too would count its quantity twice. Redirects onto annotated sells
     // never priced this buy (e.g. a partial TP whose buys were re-linked to a
     // still-resting TP), so those keep the legacy rule below.
     const pairedSellOrderId = pairing.buys.get(aggKey)?.pairedSellOrderId;
@@ -164,16 +160,15 @@ const computeRealizedFromCyclePairs = (fills) => {
     // consumption against (pre-#607 history, or a body whose tranches
     // could not account for its quantity): open until the linked sell
     // order has fills.
-    // Held cost = the buy's cost MINUS the fraction already realized via
+    // Held quantity = the buy's size MINUS the fraction already realized via
     // prior partial body-TP fills (issue #128). On a partial body-TP fill
     // the engine re-links the buy to a fresh resting TP and stamps
     // consumedCostFraction = realized-so-far / original. Counting the full
-    // cost as held while that sold tranche's prorated cost is already in
-    // realizedPnL (via bodyPnl) double-counts it, transiently understating
-    // total return until the residual TP fills. Subtracting the consumed
-    // fraction holds only the genuinely-open remainder.
+    // size as held while that sold tranche is already booked on its sell
+    // overstates the open position until the residual TP fills.
+    // Subtracting the consumed fraction holds only the genuinely-open
+    // remainder.
     const consumed = buy.consumedCostFraction > 0 ? Math.min(buy.consumedCostFraction, 1) : 0;
-    heldOpenBuyCostBasis += buy.cost * (1 - consumed);
     heldOpenAssetQty += buy.size * (1 - consumed);
   }
 
@@ -186,7 +181,6 @@ const computeRealizedFromCyclePairs = (fills) => {
   return {
     realizedPnL: roundUSDC(pairing.realizedPnL),
     realizedAssetPnL: roundAsset(pairing.realizedAssetPnL),
-    heldOpenBuyCostBasis: roundUSDC(heldOpenBuyCostBasis),
     heldOpenAssetQty: roundAsset(heldOpenAssetQty),
     ledgerNetAsset: roundAsset(ledgerNetAsset),
     unpairedSellQty: roundAsset(pairing.unpairedSellQty),

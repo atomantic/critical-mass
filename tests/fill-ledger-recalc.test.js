@@ -422,7 +422,8 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
       const after = ledger.getDerivedRealizedPnL();
       assert.equal(preview.plannedRealized.realizedPnL, after.realizedPnL);
       assert.equal(preview.plannedRealized.realizedAssetPnL, after.realizedAssetPnL);
-      assert.equal(preview.plannedRealized.heldOpenBuyCostBasis, after.heldOpenBuyCostBasis);
+      assert.equal(typeof after.heldOpenAssetQty, 'number');
+      assert.equal(preview.plannedRealized.heldOpenAssetQty, after.heldOpenAssetQty);
     });
 
     it('a stopped preview reports changes.realizedPnL.after equal to what apply then derives', async () => {

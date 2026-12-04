@@ -21,7 +21,7 @@ const EX = 'coinbase';
 const PAIR = 'BTC-USD';
 
 const makeLedger = () => ({
-  getDerivedRealizedPnL: () => ({ realizedPnL: 4.2, realizedAssetPnL: 0.0001, heldOpenBuyCostBasis: 12.5 }),
+  getDerivedRealizedPnL: () => ({ realizedPnL: 4.2, realizedAssetPnL: 0.0001 }),
   getAllFills: () => [{ price: 100000, timestamp: 1000 }],
 });
 const config = { productId: PAIR, maxUsdcDeployed: 10000 };

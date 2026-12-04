@@ -385,10 +385,10 @@ const createSellFillBooking = ({
 
       // Track the cumulative fraction of the body's ORIGINAL cost basis
       // already realized via partial sells (mirrors the normal partial-fill
-      // path's planPartialBodyRemainder). Without this, heldOpenBuyCostBasis
-      // counts the full buy cost as still-open while the sold tranche's
-      // prorated cost is simultaneously realized via bodyPnl above —
-      // double-counting it.
+      // path's planPartialBodyRemainder). Without this, heldOpenAssetQty
+      // counts the full buy quantity as still-open while the sold tranche is
+      // simultaneously booked on this sell above — overstating the open
+      // position coverage sees.
       liveMerged.consumedCostFraction = deduction.consumedCostFraction;
       if (snapshotClosed) {
         // The closed snapshot's tranches (consumed in full above) leave
@@ -599,9 +599,8 @@ const createSellFillBooking = ({
     // The cumulative fraction of the body's ORIGINAL cost basis realized via
     // partial sells (issue #128) — see planPartialBodyRemainder. Annotating
     // the source buys with it lets computeRealizedFromCyclePairs subtract the
-    // already-realized portion from heldOpenBuyCostBasis while the residual
-    // TP rests — otherwise the sold tranche's cost is double-counted (once
-    // realized via bodyPnl, once held), transiently understating return.
+    // already-sold portion from heldOpenAssetQty while the residual TP rests —
+    // otherwise position coverage counts the sold tranche as still held.
     const remainder = planPartialBodyRemainder({ body, summary, soldRatio });
     const remainingAsset = remainder.assetQty;
     body.consumedCostFraction = remainder.consumedCostFraction;
@@ -747,8 +746,8 @@ const createSellFillBooking = ({
       // Link source buy fills to this sell order for buy→sell display linkage.
       // Skipped on partial fills: placeBodyTp above already re-linked the buys
       // to the re-placed TP for the remainder — stamping the filled orderId
-      // there would clobber that linkage and make the remaining tranche's cost
-      // basis vanish from heldOpenBuyCostBasis until the residual TP fills.
+      // there would clobber that linkage and make the remaining tranche vanish
+      // from heldOpenAssetQty until the residual TP fills.
       // One ledger write for every linked buy (a merged body can own
       // hundreds), not a full-ledger rewrite per buy.
       fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId: fillData.orderId });

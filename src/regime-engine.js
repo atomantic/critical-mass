@@ -2020,7 +2020,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    *
    * It also checks the second, independent way asset can go missing: the ledger
    * can be complete while the POSITION MODEL still fails to represent what the
-   * account holds. Before issue #607, `heldOpenBuyCostBasis` decided a buy was
+   * account holds. Before issue #607, `heldOpenAssetQty` decided a buy was
    * closed on a boolean — `sellOrderId` set and that sell has fills — with no
    * quantity check, and `sellOrderId` is re-stamped across merges and TP
    * replacements. So a buy order only partly sold counted as fully closed and

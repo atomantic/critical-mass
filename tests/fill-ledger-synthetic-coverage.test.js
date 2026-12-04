@@ -26,7 +26,7 @@ const path = require('path');
 const fundPaths = require('../src/fund-paths');
 const coverage = require('../src/fill-ledger-synthetic-coverage');
 
-const EXPECTED_TRANSCRIPT_DIGEST = '483bc45f022b9dfd9be0ef1ccf34edb1e8bbac8e835d80f331aaa8f5b6bc208a';
+const EXPECTED_TRANSCRIPT_DIGEST = 'c54f55756ad36fff12b48002a348dd682bf6cf67138ddc7d42cfaabf2140401f';
 
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 /** @type {string} */

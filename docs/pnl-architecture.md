@@ -93,7 +93,9 @@ The two realized fields are derived by the pure `computeRealizedFromCyclePairs(f
 `src/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
 fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
 `src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
-state save and status emit. `closed-trades.json` is an audit log only.
+state save and status emit. It also derives `heldOpenAssetQty` (the open base
+quantity per the consumption records), which only position coverage reads; no
+open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is an audit log only.
 
 ### Why per-sell annotations
 
