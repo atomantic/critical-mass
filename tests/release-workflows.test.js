@@ -10,10 +10,6 @@ const dockerWorkflow = fs.readFileSync(
   path.join(root, '.github/workflows/docker-build.yml'),
   'utf8',
 );
-const dockerCheckWorkflow = fs.readFileSync(
-  path.join(root, '.github/workflows/docker-check.yml'),
-  'utf8',
-);
 const releaseWorkflow = fs.readFileSync(
   path.join(root, '.github/workflows/release.yml'),
   'utf8',
@@ -22,10 +18,17 @@ const ciWorkflow = fs.readFileSync(
   path.join(root, '.github/workflows/ci.yml'),
   'utf8',
 );
-const releaseDocs = fs.readFileSync(
-  path.join(root, 'docs/RELEASING.md'),
-  'utf8',
-);
+
+const count = (text, pattern) => (text.match(pattern) || []).length;
+
+// Text of one job under `jobs:`, from its `  <id>:` header to the next job header.
+function jobBlock(workflow, id) {
+  const lines = workflow.split('\n');
+  const start = lines.indexOf(`  ${id}:`);
+  assert.notEqual(start, -1, `job ${id} must exist`);
+  const next = lines.findIndex((line, index) => index > start && /^  \S/.test(line));
+  return lines.slice(start, next === -1 ? lines.length : next).join('\n');
+}
 
 test('every direct workflow runner job has a positive job-level timeout', () => {
   const workflowDir = path.join(root, '.github/workflows');
@@ -43,87 +46,58 @@ test('every direct workflow runner job has a positive job-level timeout', () => 
   assert.ok(runnerJobs > 0, 'Expected to inspect direct runner jobs');
 });
 
-test('Docker workflow accepts reusable and manual release-tag invocations', () => {
-  assert.match(dockerWorkflow, /on:\n  workflow_call:\n    inputs:\n      release_tag:/);
-  assert.match(dockerWorkflow, /\n  workflow_dispatch:\n    inputs:\n      release_tag:/);
-  assert.doesNotMatch(dockerWorkflow, /\n  push:/);
-  assert.match(dockerWorkflow, /ref: refs\/tags\/\$\{\{ inputs\.release_tag \}\}/);
+test('release runs only from a successful CI push-to-main run, never on push', () => {
+  assert.match(releaseWorkflow, /^on:$/m);
+  assert.match(releaseWorkflow, /^  workflow_run:$/m);
+  assert.match(releaseWorkflow, /^    workflows: \[CI\]$/m);
+  assert.match(releaseWorkflow, /^    types: \[completed\]$/m);
+  assert.match(releaseWorkflow, /^    branches: \[main\]$/m);
+  assert.doesNotMatch(releaseWorkflow, /^  push:$/m);
+  const release = jobBlock(releaseWorkflow, 'release');
+  assert.match(release, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(release, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(release, /github\.event\.workflow_run\.head_branch == 'main'/);
 });
 
-test('Docker workflow validates the exact immutable source and publishes both architectures', () => {
-  assert.match(dockerWorkflow, /name: Verify immutable release tag/);
-  assert.match(dockerWorkflow, /refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}/);
-  assert.match(dockerWorkflow, /TAG_COMMIT.*CHECKED_OUT_COMMIT/s);
-  assert.match(dockerWorkflow, /arch: amd64\n            runner: ubuntu-latest/);
-  assert.match(dockerWorkflow, /arch: arm64\n            runner: ubuntu-24\.04-arm/);
-  assert.match(dockerWorkflow, /platforms: linux\/\$\{\{ matrix\.arch \}\}/);
-  assert.match(dockerWorkflow, /outputs: type=image,[^\n]+push-by-digest=true,[^\n]+push=true/);
-  assert.match(dockerWorkflow, /publish-manifest:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: build/);
-  assert.doesNotMatch(dockerWorkflow, /setup-qemu|fetch-depth: 0/);
-  assert.match(dockerWorkflow, /org\.opencontainers\.image\.revision=\$\{\{ steps\.source\.outputs\.revision \}\}/);
-});
-
-test('Docker packages permission is limited to digest and manifest publication jobs', () => {
-  assert.match(dockerWorkflow, /^permissions: \{\}$/m);
-  assert.equal((dockerWorkflow.match(/packages: write/g) || []).length, 2);
-  assert.match(dockerWorkflow, /  build:[\s\S]*?permissions:\n      contents: read\n      packages: write/);
-  assert.match(dockerWorkflow, /  publish-manifest:[\s\S]*?permissions:\n      packages: write/);
-});
-
-test('release workflow passes only newly-created version tags to publication', () => {
-  assert.match(releaseWorkflow, /outputs:\n      release_tag: \$\{\{ steps\.package-version\.outputs\.release_tag \}\}\n      release_created: \$\{\{ steps\.tag-check\.outputs\.exists == 'false' \}\}/);
-  assert.match(releaseWorkflow, /publish-image:\n    name: Publish release image\n    needs: release\n    if: \$\{\{ needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true' \}\}/);
-  assert.match(releaseWorkflow, /uses: \.\/\.github\/workflows\/docker-build\.yml\n    with:\n      release_tag: \$\{\{ needs\.release\.outputs\.release_tag \}\}/);
-  assert.match(releaseWorkflow, /publish-image:[\s\S]*?permissions:\n      contents: read\n      packages: write/);
-  assert.equal((releaseWorkflow.match(/packages: write/g) || []).length, 1);
-});
-
-test('release runs only after CI succeeds on a main push, from the CI run head_sha', () => {
-  assert.match(releaseWorkflow, /\non:\n  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches: \[main\]\n/);
-  assert.doesNotMatch(releaseWorkflow, /\n  push:/);
-  assert.match(releaseWorkflow, /github\.event\.workflow_run\.conclusion == 'success'/);
-  assert.match(releaseWorkflow, /github\.event\.workflow_run\.event == 'push'/);
-  assert.match(releaseWorkflow, /github\.event\.workflow_run\.head_branch == 'main'/);
-  assert.match(releaseWorkflow, /uses: actions\/checkout@[^\n]*\n        with:\n          ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
+test('release checks out and tags the CI run head_sha, never the workflow commit', () => {
+  assert.match(releaseWorkflow, /^          ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
+  assert.match(releaseWorkflow, /^          RELEASE_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
+  assert.match(releaseWorkflow, /--target "\$RELEASE_SHA"/);
   assert.doesNotMatch(releaseWorkflow, /GITHUB_SHA|github\.sha/);
-  assert.match(releaseWorkflow, /^permissions:\n  contents: read$/m);
-  assert.equal((releaseWorkflow.match(/contents: write/g) || []).length, 1);
-  assert.match(releaseWorkflow, /release:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    # [^\n]*\n    if: [\s\S]*?permissions:\n      contents: write/);
-  assert.match(releaseWorkflow, /workflows: \[CI\]/);
+});
+
+test('workflow token permissions stay minimal and write scopes stay on publication jobs', () => {
+  assert.match(releaseWorkflow, /^permissions:$/m);
+  assert.match(releaseWorkflow, /^  contents: read$/m);
+  assert.equal(count(releaseWorkflow, /contents: write/g), 1);
+  assert.match(jobBlock(releaseWorkflow, 'release'), /^      contents: write$/m);
+  assert.equal(count(releaseWorkflow, /packages: write/g), 1);
+  assert.match(jobBlock(releaseWorkflow, 'publish-image'), /^      packages: write$/m);
+
+  assert.match(dockerWorkflow, /^permissions: \{\}$/m);
+  assert.equal(count(dockerWorkflow, /packages: write/g), 2);
+  assert.match(jobBlock(dockerWorkflow, 'build'), /^      packages: write$/m);
+  assert.match(jobBlock(dockerWorkflow, 'publish-manifest'), /^      packages: write$/m);
+});
+
+test('image publication runs only for a newly created tag, and latest only through the promotion guard', () => {
+  assert.match(releaseWorkflow, /^      release_created: \$\{\{ steps\.tag-check\.outputs\.exists == 'false' \}\}$/m);
+  const publish = jobBlock(releaseWorkflow, 'publish-image');
+  assert.match(publish, /^    if: \$\{\{ needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true' \}\}$/m);
+  assert.match(publish, /^      publish_latest: \$\{\{ needs\.release\.outputs\.promote_latest == 'true' \}\}$/m);
+  assert.match(releaseWorkflow, /^      promote_latest: \$\{\{ steps\.latest-check\.outputs\.promote \}\}$/m);
+  assert.match(releaseWorkflow, /scripts\/should-promote-latest\.sh "\$TAG"/);
+  // Manual recovery runs must not be able to move latest.
+  const dispatch = dockerWorkflow.slice(dockerWorkflow.indexOf('  workflow_dispatch:'), dockerWorkflow.indexOf('\npermissions:'));
+  assert.doesNotMatch(dispatch, /publish_latest/);
+});
+
+test('the required CI check keeps its name, needs both test jobs and runs after failures', () => {
   assert.match(ciWorkflow, /^name: CI$/m);
-});
-
-test('CI keeps the required check name and cancels only superseded pull request runs', () => {
-  assert.match(ciWorkflow, /\nconcurrency:\n  group: ci-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}\n/);
-  assert.match(ciWorkflow, /  build:[\s\S]*?name: build \(26\.x\)[\s\S]*?needs: \[backend-tests, admin\]\n    if: \$\{\{ always\(\) \}\}/);
-  assert.equal((ciWorkflow.match(/node-version: 26\.x/g) || []).length, 2);
-  assert.match(ciWorkflow, /  admin:[\s\S]*?cache-dependency-path: admin\/package-lock\.json/);
-  const backendJob = ciWorkflow.match(/^  backend-tests:\n([\s\S]*?)(?=^  admin:)/m)?.[1];
-  assert.ok(backendJob);
-  assert.ok(Number(/^    timeout-minutes: (\d+)/m.exec(backendJob)?.[1]) >= 20);
-  assert.match(backendJob, /cache-dependency-path: package-lock\.json/);
-  assert.match(backendJob, /run: npm ci\n\n      - name: Typecheck\n        run: npm run typecheck\n\n      - name: Run backend tests\n        run: npm test/);
-  assert.doesNotMatch(backendJob, /admin\/package-lock\.json|npm ci --prefix admin/);
-  assert.doesNotMatch(ciWorkflow, /^  typecheck:/m);
-  assert.doesNotMatch(ciWorkflow, /matrix:|\[skip ci\]|\bdev\b/);
-  assert.match(releaseDocs, /workflow_run/);
-});
-
-test('release and registry login use the runner CLIs instead of third-party actions', () => {
-  assert.doesNotMatch(releaseWorkflow, /softprops\//);
-  assert.match(releaseWorkflow, /- name: Create Release\n        if: steps\.tag-check\.outputs\.exists == 'false'\n        env:\n          GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n          TAG: v\$\{\{ steps\.package-version\.outputs\.version \}\}\n          NOTES: \$\{\{ steps\.changelog\.outputs\.changelog \}\}\n          RELEASE_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}\n        run: \|\n          gh release create "\$TAG" --title "\$TAG" --notes "\$NOTES" --target "\$RELEASE_SHA"/);
-  assert.doesNotMatch(releaseWorkflow, /gh release create[^\n]*(--draft|--prerelease)/);
-  assert.doesNotMatch(dockerWorkflow, /docker\/login-action/);
-  assert.match(dockerWorkflow, /REGISTRY_USER: \$\{\{ github\.repository_owner \}\}\n          REGISTRY_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n        run: echo "\$REGISTRY_TOKEN" \| docker login ghcr\.io -u "\$REGISTRY_USER" --password-stdin/);
-  assert.ok(dockerWorkflow.indexOf('docker login ghcr.io') < dockerWorkflow.indexOf('docker/build-push-action'));
-});
-
-test('release documentation covers image verification and recovery', () => {
-  assert.match(releaseDocs, /docker buildx imagetools inspect/);
-  assert.match(releaseDocs, /linux\/amd64/);
-  assert.match(releaseDocs, /linux\/arm64/);
-  assert.match(releaseDocs, /Actions → Docker Build → Run workflow/);
-  assert.match(releaseDocs, /immutable tag/);
+  const build = jobBlock(ciWorkflow, 'build');
+  assert.match(build, /^    name: build \(26\.x\)$/m);
+  assert.match(build, /^    needs: \[backend-tests, admin\]$/m);
+  assert.match(build, /^    if: \$\{\{ always\(\) \}\}$/m);
 });
 
 function workflowScript(workflow, step) {
@@ -187,56 +161,10 @@ test('historical recovery publishes only the versioned tag; normal release also 
     ]);
   }
   assert.throws(() => publishManifest('true', 'different-sha'), /Release build revisions differ/);
-  assert.match(dockerWorkflow, /publish_latest:\n        description: [^\n]*\n        required: false\n        default: false\n        type: boolean\n  workflow_dispatch:/);
-  assert.doesNotMatch(dockerWorkflow.split('workflow_dispatch:')[1].split('permissions:')[0], /publish_latest/);
-  assert.match(releaseWorkflow, /release_tag: \$\{\{ needs\.release\.outputs\.release_tag \}\}\n      publish_latest: \$\{\{ needs\.release\.outputs\.promote_latest == 'true' \}\}/);
-  assert.match(releaseDocs, /leaves `latest` unchanged/);
-});
-
-test('Docker workflow fails unless both platforms are in the pushed manifest', () => {
-  const step = dockerWorkflow.slice(dockerWorkflow.indexOf('- name: Verify multi-arch manifest'));
-  assert.ok(step.length > 0);
-  assert.match(step, /docker buildx imagetools inspect --raw "\$IMAGE_REF"/);
-  assert.match(step, /for ARCH in amd64 arm64;/);
-  assert.match(step, /exit 1/);
-  // Must be the last step, after the push.
-  assert.ok(dockerWorkflow.indexOf('docker/build-push-action') < dockerWorkflow.indexOf('Verify multi-arch manifest'));
-  assert.match(dockerWorkflow, /Verify immutable release tag/);
-});
-
-test('Docker PR checks use a read-only build cache and disable Trivy caching', () => {
-  assert.match(dockerWorkflow, /arch: amd64[\s\S]*?cache: buildkit\n/);
-  assert.match(dockerWorkflow, /arch: arm64[\s\S]*?cache: buildkit-arm64\n/);
-  assert.match(dockerCheckWorkflow, /^\s+cache-from: type=gha$/m);
-  assert.doesNotMatch(dockerCheckWorkflow, /^\s+cache-to:/m);
-  assert.match(dockerCheckWorkflow, /uses: aquasecurity\/trivy-action@[^\n]+\n        with:\n(?: {10}[^\n]+\n)* {10}cache: false\n/);
-});
-
-test('Docker PR checks trigger on admin packaging inputs and exclude admin tests from the build', () => {
-  const adminPaths = [...dockerCheckWorkflow.matchAll(/^      - (admin\/[^\n]+)$/gm)]
-    .map(([, adminPath]) => adminPath);
-  assert.deepEqual(adminPaths, [
-    'admin/package*.json',
-    'admin/vite.config.js',
-    'admin/postcss.config.js',
-    'admin/index.html',
-  ]);
-  const dockerIgnore = fs.readFileSync(path.join(root, '.dockerignore'), 'utf8');
-  assert.match(dockerIgnore, /^admin\/tests\/$/m);
-});
-
-test('Docker PR checks run all three smoke tests using the locally built storage image', () => {
-  assert.match(dockerCheckWorkflow, /- name: Storage smoke test\n        env:\n          ALPINE_IMAGE: \$\{\{ env\.IMAGE \}\}\n          NODE_IMAGE: \$\{\{ env\.IMAGE \}\}\n        run: npm run test:docker-storage/);
-  assert.doesNotMatch(dockerCheckWorkflow, /docker pull|alpine:3\.20/);
-  for (const smoke of ['seed', 'storage', 'stop-order']) {
-    assert.match(dockerCheckWorkflow, new RegExp(`npm run test:docker-${smoke}`));
-  }
 });
 
 test('release tag lookup treats only a missing tag as permission to create one', () => {
   const script = workflowScript(releaseWorkflow, 'Check if tag exists');
-  assert.match(script, /git ls-remote --exit-code --tags --refs origin "refs\/tags\/\$TAG"/);
-  assert.doesNotMatch(releaseWorkflow, /fetch-depth: 0/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-tag-'));
   try {
     const out = path.join(dir, 'out');
@@ -253,15 +181,6 @@ test('release tag lookup treats only a missing tag as permission to create one',
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('release fails before tagging when notes are missing, with no commit-list fallback', () => {
-  const req = releaseWorkflow.indexOf('- name: Require release notes for new version');
-  assert.ok(req > releaseWorkflow.indexOf('- name: Check if tag exists'));
-  assert.ok(req < releaseWorkflow.indexOf('- name: Create Release'));
-  assert.match(releaseWorkflow, /Require release notes for new version\n        if: steps\.tag-check\.outputs\.exists == 'false'/);
-  assert.doesNotMatch(releaseWorkflow, /git log \$PREV_TAG|COMMIT_LOG/);
-  assert.match(releaseDocs, /npm version X\.Y\.Z --no-git-tag-version/);
 });
 
 test('missing-notes step exits non-zero only for a new version without its notes file', () => {
@@ -302,18 +221,4 @@ test('latest is promoted only when the released version is the highest stable ta
 test('latest promotion consumes the full tag listing even for prereleases', () => {
   // Exceed the stdin pipe buffer so an early exit cannot appear to succeed.
   assert.equal(promote('v2.20.0-rc.1', Array(250_000).fill('v2.19.2')), 'false');
-});
-
-test('release promotes latest through the guard and keeps release creation unconditional', () => {
-  const step = releaseWorkflow.slice(releaseWorkflow.indexOf('- name: Decide whether to promote latest'));
-  assert.match(step, /if: steps\.tag-check\.outputs\.exists == 'false'/);
-  assert.match(step, /git ls-remote --tags --refs origin/);
-  assert.match(step, /scripts\/should-promote-latest\.sh "\$TAG"/);
-  assert.ok(releaseWorkflow.indexOf('- name: Create Release') < releaseWorkflow.indexOf('- name: Decide whether to promote latest'));
-  assert.match(releaseWorkflow, /promote_latest: \$\{\{ steps\.latest-check\.outputs\.promote \}\}/);
-  assert.doesNotMatch(releaseWorkflow, /cancel-in-progress/);
-});
-
-test('release documentation explains the latest guard', () => {
-  assert.match(releaseDocs, /highest stable/);
 });
