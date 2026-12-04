@@ -20,7 +20,7 @@ export default function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, ret
       {hasRecords && (
         <>
           <p className="text-gray-300 text-xs mt-0.5">
-            This fund still holds {describeLegacyDcaCounts(counts)}. Simple DCA no longer trades them. Check this fund's open orders on the exchange, then use Convert DCA.
+            This fund still holds {describeLegacyDcaCounts(counts)}. Check this fund's open orders on the exchange before you use Convert DCA.
           </p>
           {counts.pendingBuy > 0 && (
             <p className="text-gray-300 text-xs mt-0.5">
