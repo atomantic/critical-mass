@@ -100,7 +100,7 @@ afterEach(() => {
 it('retains a Coinbase placement rejection code when its message is missing or blank', async (t) => {
   const clock = useVirtualClock(t);
   const adapter = createCoinbaseAdapter(keysPath);
-  adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
     baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',
     quoteMinSize: '1', price: 100,
   });
@@ -161,7 +161,7 @@ describe('coinbase order-placement network-error handling (issue #199)', () => {
   it('does NOT retry a limit-buy POST on a network error (status:unknown)', async () => {
     const adapter = createCoinbaseAdapter(keysPath);
     // Stub product details so placeLimitBuy reaches the order POST.
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
@@ -248,7 +248,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('aborts a stalled 2xx placement body read on a limit sell and preserves the request client_order_id', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
@@ -333,7 +333,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('does not blind-retry a stalled placement POST body read into a second order (single attempt)', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
-    adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
