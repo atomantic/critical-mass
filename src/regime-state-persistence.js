@@ -49,7 +49,7 @@ const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL'
  */
 const createEngineStatePersistence = ({
   core: {
-    exchange, pair, baseCurrency, fundLabel, isDryRun, logger, positionState, fillLedger,
+    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
     engineLocks, getOrderExecutor,
   },
   replacePositionState, createInitialPositionState,
@@ -57,6 +57,10 @@ const createEngineStatePersistence = ({
   tpPlacementInFlight, isExtendInFlight,
   persistEpisodeState, restoreEpisodeState,
 }) => {
+  // Config fields a dry-run fund tunes on paper (capital growth, TP/size
+  // optimizers). They live in dry-run state only — never config.json (#2516).
+  const DRY_RUN_CONFIG_KEYS = ['maxUsdcDeployed', 'tpMinPercent', 'tpMaxPercent', 'holdbackRatio', 'baseSizeUsdc', 'maxCycleBuys'];
+
   /**
    * Build the dry-run state bundle. Single source for the periodic save, the
    * shutdown save and the backup flush so they cannot drift (#113, #1357).
@@ -74,6 +78,7 @@ const createEngineStatePersistence = ({
       isDryRun: true,
       executor: getOrderExecutor().exportState(),
       position: { ...positionState },
+      configOverrides: Object.fromEntries(DRY_RUN_CONFIG_KEYS.filter(k => config[k] !== undefined).map(k => [k, config[k]])),
       tpOptimizer: tpOptimizer.exportState(),
       sizeOptimizer: sizeOptimizer.exportState(),
     };
@@ -135,6 +140,12 @@ const createEngineStatePersistence = ({
       restoreEpisodeState(positionState);
     }
 
+    // Restore paper-tuned config (never written to config.json)
+    for (const key of DRY_RUN_CONFIG_KEYS) {
+      const value = savedState.configOverrides?.[key];
+      if (Number.isFinite(value)) config[key] = value;
+    }
+
     // Restore TP optimizer state
     if (savedState.tpOptimizer) {
       tpOptimizer.importState(savedState.tpOptimizer);
@@ -152,6 +163,29 @@ const createEngineStatePersistence = ({
 
     logger.info(`📂 [${exchange}] [DRY-RUN] Restored state: ${positionState.cyclesCompleted} cycles, buys ${positionState.cycleBuys}, PnL=$${positionState.realizedPnL.toFixed(2)}, ${apyStatus}`);
     return true;
+  };
+
+  /**
+   * Dry-run counterpart of refreshRealizedFromCyclePairs. Simulated fills never
+   * enter the fill ledger, so the ledger (which may still hold live history from
+   * before the fund was switched to dry-run) must not be read: realized P&L and
+   * reserves come from the simulated executor, and the held cost basis from the
+   * open dry-run bodies (#2516).
+   */
+  const refreshRealizedFromDryRun = () => {
+    const simulated = getOrderExecutor().getSimulatedPnL?.() || {};
+    const realizedPnL = simulated.realizedPnL || 0;
+    const realizedAssetPnL = simulated.realizedAssetPnL || 0;
+    positionState.realizedPnL = realizedPnL;
+    positionState.realizedAssetPnL = realizedAssetPnL;
+    const bodies = positionState.celestialBodies || [];
+    positionState.heldAssetCostBasis = bodies.length > 0
+      ? bodies.reduce((sum, b) => sum + (b.costBasis || 0), 0)
+      : (positionState.totalCostBasis || 0);
+    if (positionState.celestialState) {
+      positionState.celestialState.bodiesRealizedPnL = realizedPnL;
+      positionState.celestialState.bodiesRealizedAssetPnL = realizedAssetPnL;
+    }
   };
 
   /**
@@ -174,6 +208,10 @@ const createEngineStatePersistence = ({
    * Safe to call on every state save and status emit (side-effect-free).
    */
   const refreshRealizedFromCyclePairs = () => {
+    if (isDryRun) {
+      refreshRealizedFromDryRun();
+      return;
+    }
     const derived = fillLedger.getDerivedRealizedPnL();
     positionState.realizedPnL = derived.realizedPnL;
     positionState.realizedAssetPnL = derived.realizedAssetPnL;

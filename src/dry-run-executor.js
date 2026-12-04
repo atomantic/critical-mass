@@ -476,10 +476,19 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       const pnl = proceeds - costBasis;
       simulatedBodyRealizedPnL += pnl;
 
-      const holdbackRatio = config.holdbackRatio ?? 0.5;
-      const profitPerAsset = fillPrice - avgBuyPrice;
-      const denominator = fillPrice * (1 - holdbackRatio) + avgBuyPrice * holdbackRatio;
-      const holdbackAsset = denominator > 0 ? order.size * profitPerAsset * holdbackRatio / denominator : 0;
+      // Holdback is the asset the body kept beyond the TP size (body.assetQty -
+      // sellQty), which already reflects tier holdbackScale. Only bodies tracked
+      // without their full qty (legacy restored state) fall back to the global
+      // holdbackRatio estimate.
+      let holdbackAsset;
+      if (Number.isFinite(bodyInfo?.bodyAssetQty)) {
+        holdbackAsset = roundAsset(Math.max(0, bodyInfo.bodyAssetQty - order.size));
+      } else {
+        const holdbackRatio = config.holdbackRatio ?? 0.5;
+        const profitPerAsset = fillPrice - avgBuyPrice;
+        const denominator = fillPrice * (1 - holdbackRatio) + avgBuyPrice * holdbackRatio;
+        holdbackAsset = denominator > 0 ? order.size * profitPerAsset * holdbackRatio / denominator : 0;
+      }
       simulatedBodyRealizedBtcPnL += holdbackAsset;
 
       order.pnl = pnl;
@@ -672,9 +681,14 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    *   engine (no legacy single-cycle TP ever fills to reset it) and drifts
    *   arbitrarily far from this specific body's actual entries in a trending
    *   market (issue #213E follow-up).
+   * @param {{bodyAssetQty?: number, bodyCostBasis?: number}} [options] - The
+   *   body's full asset qty and fee-inclusive cost basis. When given, the
+   *   tracked cost basis is the body's own cost prorated to the TP size (fees
+   *   counted once — body.avgPrice already bakes in fees for merged bodies) and
+   *   the holdback is body.assetQty - sellQty.
    * @returns {Promise<{success: boolean, orderId?: string, errorMessage?: string}>}
    */
-  const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, avgBuyPrice) => {
+  const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, avgBuyPrice, { bodyAssetQty, bodyCostBasis } = {}) => {
     const roundedPrice = roundPrice(tpPrice, priceIncrement);
     const roundedQty = roundAsset(assetQty);
     const orderId = generateOrderId();
@@ -701,12 +715,16 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? honors an explicit 0 (zero-fee dry run)
     const avgEntryPrice = avgBuyPrice || getAverageEntryPrice() || roundedPrice;
     const entryNotional = roundedQty * avgEntryPrice;
-    const costBasis = entryNotional + (entryNotional * feeRate);
+    const hasBodyBasis = bodyAssetQty > 0 && Number.isFinite(bodyCostBasis);
+    const costBasis = hasBodyBasis
+      ? bodyCostBasis * (roundedQty / bodyAssetQty)
+      : entryNotional + (entryNotional * feeRate);
     orderState.trackBodyTp(bodyId, {
       tpOrderId: orderId,
       assetQty: roundedQty,
       tpPrice: roundedPrice,
       costBasis,
+      ...(hasBodyBasis ? { bodyAssetQty } : {}),
     });
 
     logger.info(
@@ -1107,6 +1125,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
           assetQty: entry.assetQty,
           tpPrice: entry.tpPrice,
           costBasis: entry.costBasis || (entry.assetQty * entry.tpPrice),
+          ...(Number.isFinite(entry.bodyAssetQty) ? { bodyAssetQty: entry.bodyAssetQty } : {}),
         });
       }
     }

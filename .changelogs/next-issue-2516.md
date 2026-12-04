@@ -1,0 +1,2 @@
+- Dry-run funds now report realized P&L, reserves, held cost basis and APY from their simulated fills instead of the live fill ledger, and no longer write paper capital growth or optimizer changes to `config.json`.
+- Dry-run body take-profits no longer double-count entry fees on merged bodies, and their held-back asset now follows each body's tier holdback.

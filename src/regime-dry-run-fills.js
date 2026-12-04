@@ -23,7 +23,6 @@
  * @property {(cycle: {stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveDryRunState']} saveDryRunState
  * @property {() => void} resaveAfterSizeOptimizerDryRun
- * @property {typeof import('./config-utils').updateRegimeConfig} updateRegimeConfig
  * @property {typeof import('./volatility-utils').roundPrice} roundPrice
  * @property {typeof import('./volatility-utils').roundAsset} roundAsset
  * @property {typeof import('./volatility-utils').roundUSDC} roundUSDC
@@ -39,7 +38,7 @@ const createDryRunFillHandlers = ({
   celestialHierarchy, tradeEvents,
   getPositionState,
   resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
-  saveDryRunState, resaveAfterSizeOptimizerDryRun, updateRegimeConfig,
+  saveDryRunState, resaveAfterSizeOptimizerDryRun,
   roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
 }) => {
   const onBuyFill = async (orderId, assetQty, price, costBasis) => {
@@ -131,7 +130,6 @@ const createDryRunFillHandlers = ({
 
       const prevMaxUsdc = config.maxUsdcDeployed;
       config.maxUsdcDeployed = roundUSDC(config.maxUsdcDeployed + pnl);
-      updateRegimeConfig(exchange, pair, { maxUsdcDeployed: config.maxUsdcDeployed });
 
       positionState.celestialBodies.splice(bodyIdx, 1);
       orderExecutor.removeBodyTracking(orderId);
@@ -182,7 +180,6 @@ const createDryRunFillHandlers = ({
 
       const prevMaxUsdc = config.maxUsdcDeployed;
       config.maxUsdcDeployed = roundUSDC(config.maxUsdcDeployed + pnl);
-      updateRegimeConfig(exchange, pair, { maxUsdcDeployed: config.maxUsdcDeployed });
 
       logger.info(`💰 [${exchange}] [DRY-RUN] Capital growth: $${prevMaxUsdc.toFixed(2)} → $${config.maxUsdcDeployed.toFixed(2)} (+$${pnl.toFixed(2)})`);
 

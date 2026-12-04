@@ -717,8 +717,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     config.tpMaxPercent = adjustment.tpMaxPercent;
     config.holdbackRatio = adjustment.holdbackRatio;
 
-    // Persist to config.json
-    updateRegimeConfig(exchange, pair, {
+    // Persist to config.json — never from dry-run: paper tuning must not
+    // leak into the live config the fund reverts to (#2516).
+    if (!isDryRun) updateRegimeConfig(exchange, pair, {
       tpMinPercent: adjustment.tpMinPercent,
       tpMaxPercent: adjustment.tpMaxPercent,
       holdbackRatio: adjustment.holdbackRatio,
@@ -761,8 +762,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     config.baseSizeUsdc = adjustment.baseSizeUsdc;
     config.maxUsdcDeployed = adjustment.maxUsdcDeployed;
 
-    // Persist to config.json
-    updateRegimeConfig(exchange, pair, updates);
+    // Persist to config.json (never from dry-run, #2516)
+    if (!isDryRun) updateRegimeConfig(exchange, pair, updates);
 
     tradeEvents.emitTradeEvent('size_adjusted', exchange, `Size adjusted: base=$${adjustment.baseSizeUsdc}`, {
       baseSizeUsdc: adjustment.baseSizeUsdc,
@@ -2408,7 +2409,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       celestialHierarchy, tradeEvents,
       getPositionState: () => positionState,
       resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
-      saveDryRunState, resaveAfterSizeOptimizerDryRun, updateRegimeConfig,
+      saveDryRunState, resaveAfterSizeOptimizerDryRun,
       roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
     });
     // The executor fires these without awaiting them; pass the backup fence
@@ -3048,6 +3049,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // from production code.
     _test: {
       sealLegacyClosure: () => sealLegacyClosure(),
+      handleTpAdjustment: (a) => handleTpAdjustment(a),
+      handleSizeAdjustment: (a) => handleSizeAdjustment(a),
       setRunning: (v) => { isRunning = v; },
       setProductDetails: (v) => { productDetails = v; },
       setAdapter: (v) => { adapter = v; },

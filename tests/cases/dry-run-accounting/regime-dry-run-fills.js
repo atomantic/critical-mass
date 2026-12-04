@@ -34,7 +34,6 @@ const makeHarness = () => {
     recordCycleForSizeOptimizer: async () => { calls.push(['sizeOptimizer']); },
     saveDryRunState: () => calls.push(['save']),
     resaveAfterSizeOptimizerDryRun: () => calls.push(['resave']),
-    updateRegimeConfig: (...a) => calls.push(['updateConfig', a[2]]),
     roundPrice, roundAsset, roundUSDC, fmtPrice: String,
     calculateDynamicTpPercent: () => 1,
   });
@@ -65,7 +64,7 @@ describe('regime dry-run fill handlers', () => {
     assert.equal(s.celestialBodies.length, 0);
     assert.equal(s.cyclesCompleted, 1);
     assert.equal(h.config.maxUsdcDeployed, 1005);
-    assert.ok(h.calls.some(c => c[0] === 'updateConfig' && c[1].maxUsdcDeployed === 1005));
+    assert.ok(!h.calls.some(c => c[0] === 'updateConfig'), 'paper capital growth must not write config.json (#2516)');
     assert.ok(h.calls.some(c => c[0] === 'reset'));
     assert.ok(h.events.some(e => e[0] === 'body_tp_filled'));
     assert.equal(h.calls.at(-1)[0], 'save');
