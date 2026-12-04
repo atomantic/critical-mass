@@ -5,7 +5,7 @@ import { formatUsd } from '../utils/format.mjs'
 import { FormInput, FormSelect } from './ui/FormControls'
 import { SectionCard } from './ui/SectionCard'
 import RegimeField from './config/RegimeField'
-import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
+import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
 import { apiPut } from '../utils/apiClient'
@@ -25,19 +25,18 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 
 // Tailwind needs the full class names, so the shared level colours map here.
 const LEVEL_TEXT_CLASS = { green: 'text-green-400', blue: 'text-blue-400', yellow: 'text-yellow-400', red: 'text-red-400' }
-const activationField = REGIME_FIELDS.find(field => field.key === 'enabled')
 
 function editableFund(config) {
   if (!config) return config
   const { enabled, dryRun, regime, ...fund } = config
-  const { enabled: regimeEnabled, ...editableRegime } = regime ?? {}
+  // A stored regime.enabled (retired, #2639) is not editable and never saved.
+  const { enabled: retiredRegimeEnabled, ...editableRegime } = regime ?? {}
   return { ...fund, regime: regime && editableRegime }
 }
 
 const instantSettings = config => ({
   enabled: config?.enabled,
   dryRun: config?.dryRun,
-  regimeEnabled: config?.regime?.enabled,
 })
 
 function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, loadError, onRetry }) {
@@ -87,12 +86,10 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     if (changed || !getDraftState().dirty) setSavedToggles(instantSettings(initialConfig))
   }, [getDraftState, initialConfig, scope])
 
-  const regimeEnabled = optimisticToggle?.key === 'regimeEnabled' ? optimisticToggle.value : savedToggles.regimeEnabled
   const config = draft && {
     ...draft,
     dryRun: optimisticToggle?.key === 'dryRun' ? optimisticToggle.value : savedToggles.dryRun,
     enabled: optimisticToggle?.key === 'enabled' ? optimisticToggle.value : savedToggles.enabled,
-    regime: draft.regime && { ...draft.regime, enabled: regimeEnabled },
   }
   const isFibonacci = !isRegime && config?.dcaStrategy === 'fibonacci'
 
@@ -232,24 +229,13 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
 
   const handleToggleEnabled = () => {
     if (pendingWrite.current > 0) return // a save or another toggle is already in flight
-    if (isRegime) {
-      // Regime funds track activation in regime.enabled (a fund-level `enabled` would write the wrong field).
-      const next = !regimeConfig.enabled
-      persistToggle(
-        'Enabled',
-        () => saveFundConfig(exchange, pairQuery, { regime: { enabled: next } }),
-        { key: 'regimeEnabled', value: next },
-        (prev, saved) => ({ ...prev, regimeEnabled: saved?.regime?.enabled ?? next }),
-      )
-    } else {
-      const next = !config.enabled
-      persistToggle(
-        'Enabled',
-        () => saveFundConfig(exchange, pairQuery, { enabled: next }),
-        { key: 'enabled', value: next },
-        (prev, saved) => ({ ...prev, enabled: saved?.enabled ?? next }),
-      )
-    }
+    const next = !config.enabled
+    persistToggle(
+      'Enabled',
+      () => saveFundConfig(exchange, pairQuery, { enabled: next }),
+      { key: 'enabled', value: next },
+      (prev, saved) => ({ ...prev, enabled: saved?.enabled ?? next }),
+    )
   }
 
   // Render-state mirror of pendingWrite: true while a save or toggle is in
@@ -312,17 +298,17 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
         <fieldset className="rounded-lg border border-gray-700 p-3 mb-4">
           <legend className="px-1 text-sm font-medium text-gray-300">Instant-apply controls</legend>
           <div className="flex flex-wrap items-start gap-3 w-full min-w-0 md:max-w-lg">
-            <div className="min-w-0 flex-1 basis-48">
-              <ToggleSwitch
-                label={activationField.label}
-                name={isRegime ? activationField.key : undefined}
-                checked={Boolean(isRegime ? regimeConfig.enabled : config.enabled)}
-                onChange={handleToggleEnabled}
-                disabled={locked}
-                colorOn="bg-green-500"
-                hint={isRegime ? activationField.hint : undefined}
-              />
-            </div>
+            {!isRegime && (
+              <div className="min-w-0 flex-1 basis-48">
+                <ToggleSwitch
+                  label="Enabled"
+                  checked={Boolean(config.enabled)}
+                  onChange={handleToggleEnabled}
+                  disabled={locked}
+                  colorOn="bg-green-500"
+                />
+              </div>
+            )}
             <ToggleSwitch
               label="Dry Run"
               checked={Boolean(config.dryRun)}

@@ -5,6 +5,7 @@ import { readActionFailureReason } from './actionFailure.mjs'
 export const CONFIG_FIELD_LABELS = {
   ...Object.fromEntries(REGIME_FIELDS.map(field => [field.key, field.errorLabel ?? field.label])),
   productId: 'Product ID',
+  enabled: 'Enabled',
   intervalsToSpread: 'Intervals',
   intervalType: 'Interval',
   sellMarkupPercent: 'Markup %',

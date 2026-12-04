@@ -72,6 +72,8 @@ const SNAPSHOT_REGIME_KEYS = Object.freeze([
   ...Object.keys(REGIME_DEFAULTS),
   // Keep v1 archives readable after removing this inactive setting from defaults.
   'cancelRateLimitMs',
+  // Retired display-only Ready marker (#2639); v1 archives may still carry it.
+  'enabled',
   // Recovery metadata is written atomically with corrected capital (#836).
   // Omitting it from a restored pending correction would apply its delta again.
   'appliedBuyCorrections',

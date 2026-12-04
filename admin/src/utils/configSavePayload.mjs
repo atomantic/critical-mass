@@ -1,7 +1,7 @@
 import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 
-// Retired cancel throttling is still present in older fund drafts.
-const inactiveKeys = new Set(['cancelRateLimitMs', ...REGIME_FIELDS.filter(field => !field.editable).map(field => field.key)])
+// Retired cancel throttling and the retired Ready marker are still present in older fund drafts.
+const inactiveKeys = new Set(['cancelRateLimitMs', 'enabled', ...REGIME_FIELDS.filter(field => !field.editable).map(field => field.key)])
 
 // Fields whose value differs from the baseline. Values are plain JSON, so a
 // serialized comparison covers nested arrays/objects.

@@ -50,15 +50,6 @@ const getEngineStatus = (exchange) => {
       pulse: true,
     }
   }
-  if (exchange?.regimeEnabled) {
-    return {
-      label: 'Ready',
-      color: 'bg-blue-600',
-      textColor: 'text-blue-100',
-      dropdownColor: 'bg-blue-600/50',
-      dropdownTextColor: 'text-blue-200',
-    }
-  }
   return {
     label: 'Off',
     color: 'bg-gray-600',

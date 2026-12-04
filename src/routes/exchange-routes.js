@@ -92,7 +92,6 @@ module.exports = (app, deps) => {
     const exchanges = funds.map(({ exchange, pair }) => {
       const config = getFundConfig(exchange, pair);
       const strategy = config.dcaStrategy || 'fixed';
-      const regimeConfig = config.regime || {};
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
       const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render
@@ -108,7 +107,6 @@ module.exports = (app, deps) => {
         dryRun: config.dryRun,
         productId: config.productId,
         strategy,
-        regimeEnabled: regimeConfig.enabled || false,
         regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
         engineDown,
         hasRegimeConfig,
@@ -199,7 +197,7 @@ module.exports = (app, deps) => {
       // getRegimeConfig, exactly as they would for an existing fund with no
       // regime overrides.
       const regimeCandidate = regime === undefined || isPlainObject(regime)
-        ? { enabled: true, ...regime }
+        ? { ...regime }
         : regime;
       if (totalAllocation !== undefined) {
         initialConfig.totalAllocation = totalAllocation;
