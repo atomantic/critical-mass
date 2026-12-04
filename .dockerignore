@@ -21,7 +21,6 @@ tests/
 admin/tests/
 scripts/*
 !scripts/pm2-stack.js
-!scripts/reset-up-dip-paper.js
 
 # Local environment settings may contain credentials.
 **/.env

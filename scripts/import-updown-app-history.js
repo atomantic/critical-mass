@@ -9,28 +9,22 @@
  *     [--ledger data/updown-trades.json] [--apply]
  *
  * --apply backs the ledger up next to itself (updown-trades.json.bak-<ts>) and
- * writes atomically. The gateway (PM2 `critical-mass`) owns this file — stop it
- * first (see CLAUDE.md / UPGRADE.md); --apply refuses while it is online unless
- * --ledger points elsewhere. --apply also refuses while the dry run lists
+ * writes atomically. The gateway owns this file — stop it first (see CLAUDE.md /
+ * UPGRADE.md); --apply refuses while anything listens on its ports (whatever the PM2
+ * process is called) and holds those ports for the whole write, unless --ledger
+ * points elsewhere. --apply also refuses while the dry run lists
  * orphaned imports (imported trades whose importKey is no longer in the history,
  * e.g. after a JSONL line was corrected) unless --allow-orphaned-imports is passed.
  */
 const fs = require('fs')
 const path = require('path')
-const { execFileSync } = require('child_process')
 const { DATA_DIR } = require('../src/paths')
 const { parseOrderHistory, deriveCycles } = require('../src/updown/app-order-history')
 const { reconcile, validateLedger } = require('../src/updown/app-history-import')
+const { checkGatewayStopped, claimGatewayListeners } = require('../src/engine-liveness')
 
 const DEFAULT_LEDGER = path.join(DATA_DIR, 'updown-trades.json')
 const DEFAULT_FILE = path.join(DATA_DIR, 'updown', 'import', 'order-history.jsonl')
-
-const gatewayOnline = () => {
-  try {
-    const list = JSON.parse(execFileSync('pm2', ['jlist'], { encoding: 'utf8' }))
-    return list.some(p => p.name === 'critical-mass' && p.pm2_env?.status === 'online')
-  } catch { return false }
-}
 
 const totals = (trades) => ({
   count: trades.length,
@@ -39,7 +33,7 @@ const totals = (trades) => ({
   pnl: Math.round(trades.reduce((s, t) => s + t.pnl, 0) * 100) / 100,
 })
 
-function main(argv) {
+async function main(argv) {
   if (argv.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit()
   const arg = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : def }
   const apply = argv.includes('--apply')
@@ -72,10 +66,20 @@ function main(argv) {
   }
   console.log('\nvalidation: ok')
   if (!apply) { console.log('dry run — nothing written (pass --apply)'); return }
-  if (path.resolve(ledgerPath) === path.resolve(DEFAULT_LEDGER) && gatewayOnline()) {
-    console.error('refusing --apply: PM2 critical-mass (owner of the trades file) is online; stop it first')
-    process.exitCode = 1
-    return
+  if (path.resolve(ledgerPath) === path.resolve(DEFAULT_LEDGER)) {
+    const gateway = await checkGatewayStopped()
+    if (!gateway.safe) {
+      console.error(`refusing --apply: ${gateway.reason}; stop the gateway first (the trades file is its to write)`)
+      process.exitCode = 1
+      return
+    }
+    // Held for the rest of the process: no gateway can start while the ledger is rewritten.
+    const claim = await claimGatewayListeners()
+    if (claim.claimed === false) {
+      console.error(`refusing --apply: ${claim.reason}`)
+      process.exitCode = 1
+      return
+    }
   }
   if (diff.orphanedImports.length && !allowOrphans) {
     console.error('refusing --apply: orphaned imports would double-count a corrected trade; delete or fix them, or pass --allow-orphaned-imports')
@@ -95,6 +99,6 @@ function main(argv) {
 }
 
 if (require.main === module) {
-  try { main(process.argv.slice(2)) } catch (err) { console.error(err.message); process.exitCode = 1 }
+  main(process.argv.slice(2)).catch((err) => { console.error(err.message); process.exitCode = 1 })
 }
 module.exports = { main }

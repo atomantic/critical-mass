@@ -4,10 +4,15 @@ import { fireEvent, render, screen, within, cleanup as unmountRendered } from '@
 import Panel from '../src/components/updown/UpDipPanel.jsx'
 import useUpDip from '../src/hooks/useUpDip.js'
 
-const api = vi.hoisted(() => ({ body: null }))
+const api = vi.hoisted(() => ({ body: null, posts: [], reply: { ok: true, data: {} }, onPost: null }))
 vi.mock('../src/utils/apiClient', async importOriginal => ({
   ...await importOriginal(),
   apiGet: async () => ({ ok: true, data: api.body }),
+  apiPost: async (url, payload) => {
+    api.posts.push({ url, payload })
+    if (api.reply.ok) api.onPost?.()
+    return api.reply
+  },
 }))
 vi.mock('../src/hooks/useRealtimeRefresh', () => ({ default: () => {} }))
 vi.mock('../src/components/updown/AppQuoteForm', () => ({ default: () => <div data-testid="quote-form" /> }))
@@ -228,5 +233,40 @@ describe('real costs', () => {
     await show()
     expect(screen.queryByTestId('up-dip-costs')).toBeNull()
     expect(screen.queryByTestId('up-dip-archived')).toBeNull()
+  })
+})
+
+describe('resetting a frozen book', () => {
+  const frozen = () => body({ needsReset: true, frozenAt: AT, summary: { pnl: 714.55 }, shadow: null })
+
+  it('confirms, posts the reset and reloads the book', async () => {
+    api.posts = []
+    api.reply = { ok: true, data: { archivePath: 'x' } }
+    api.body = frozen()
+    api.onPost = () => { api.body = body({ shadow: null, archived: { closedCycles: 14, pnl: 714.55, pricing: null } }) }
+    render(<UpDipPanel />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Reset it to resume; the current book is archived.')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Reset book' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('Up-dip')
+    expect(dialog.textContent).toContain('+$714.55')
+    expect(api.posts).toEqual([])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reset book' }))
+    await screen.findByTestId('up-dip-archived')
+    expect(api.posts).toEqual([{ url: '/api/updown/paper/reset', payload: { book: 'main' } }])
+    expect(screen.queryByText(/is paused because/i)).toBeNull()
+  })
+
+  it('keeps the dialog open and shows the refusal when the server says no', async () => {
+    api.posts = []
+    api.onPost = null
+    api.reply = { ok: false, status: 409, error: 'A gateway backup or restore is running' }
+    api.body = frozen()
+    render(<UpDipPanel />)
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Reset book' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reset book' }))
+    await within(dialog).findByText(/backup or restore is running/)
   })
 })

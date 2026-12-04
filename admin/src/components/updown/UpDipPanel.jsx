@@ -5,6 +5,7 @@ import { memo } from 'react'
 import { TrendingUp } from '../icons'
 import UpDipHeld from './UpDipHeld'
 import AppQuoteForm from './AppQuoteForm'
+import ResetBookButton from './ResetBookButton'
 import { formatSpread, formatUsd, formatDateTime } from '../../utils/format.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -64,8 +65,13 @@ function ArchivedBook({ archived }) {
   )
 }
 
-function NeedsReset({ book }) {
-  return <div role="alert" className="text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">The {book} paper book is paused because it was priced differently. It must be reset on the gateway host before it can resume.</div>
+function NeedsReset({ book, bookKey, pnl, onReset }) {
+  return (
+    <div role="alert" className="flex items-center justify-between gap-2 flex-wrap text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">
+      <span>The {book} paper book is paused because it was priced differently. Reset it to resume; the current book is archived.</span>
+      <ResetBookButton book={bookKey} name={book} pnl={pnl} onReset={onReset} />
+    </div>
+  )
 }
 
 function BacktestLine({ label, s }) {
@@ -108,7 +114,7 @@ function CyclesTable({ cycles }) {
   )
 }
 
-function ShadowBook({ book }) {
+function ShadowBook({ book, onReset }) {
   const f = book.filter
   const decision = book.latest?.decision
   const pos = book.position
@@ -120,7 +126,7 @@ function ShadowBook({ book }) {
         <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">Shadow · paper only · daily-trend filter</span>
       </div>
       <div className="text-2xs text-amber-300/80 mb-2">This filter was found after seeing held-out results and is under live test.</div>
-      {book.needsReset && <NeedsReset book="shadow" />}
+      {book.needsReset && <NeedsReset book="shadow" bookKey="shadow" pnl={book.summary?.pnl} onReset={onReset} />}
 
       {f && (
         <div className={`text-xs rounded-sm px-2 py-1 mb-2 border ${f.blocking ? 'border-amber-700 bg-amber-900/20' : 'border-gray-700 bg-gray-900'}`}>
@@ -218,7 +224,7 @@ function UpDipPanel({ data, error, load }) {
         <span className="text-2xs uppercase tracking-wide text-amber-300 border border-amber-700 rounded-sm px-1.5 py-0.5">Paper only</span>
       </div>
 
-      {data?.needsReset && <NeedsReset book="Up-dip" />}
+      {data?.needsReset && <NeedsReset book="Up-dip" bookKey="main" pnl={s?.pnl} onReset={load} />}
       {data?.candles && (!data.candles.seeded || data.candles.witnessPending) && <div className="text-xs text-amber-300 mb-2">Waiting for candle history</div>}
       {data?.candles?.seeded && !data.candles.witnessPending && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {formatDateTime(data.candles.waitingFor)}</div>}
 
@@ -301,7 +307,7 @@ function UpDipPanel({ data, error, load }) {
       <ArchivedBook archived={data?.archived} />
       {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className="text-amber-300/80"> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
     </div>
-    {data?.shadow && <ShadowBook book={data.shadow} />}
+    {data?.shadow && <ShadowBook book={data.shadow} onReset={load} />}
     </details>
     </>
   )

@@ -3,6 +3,7 @@ import { TF_ORDER } from '../../utils/timeframes.mjs'
 import { INDICATORS, INDICATOR_LABELS, INDICATOR_WEIGHTS } from '../../../../shared/indicator-config.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 import { formatUsd } from '../../utils/format.mjs'
+import ResetBookButton from './ResetBookButton'
 
 const WINDOW_ORDER = ['1m', '5m', '15m', '1h']
 
@@ -39,7 +40,7 @@ function AccuracyBar({ accuracy, label, detail }) {
   )
 }
 
-export default function ScorecardPanel({ scorecard, perp: perpOverride }) {
+export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
   if (!scorecard) {
     return (
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -75,6 +76,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride }) {
           <span className="text-2xs uppercase tracking-wide text-gray-400">
             {perp?.hasLegacyRealizedPnl ? 'Perp P&L includes pre-cost history' : 'Perp paper P&L after modeled costs'}
           </span>
+          {perp?.hasLegacyRealizedPnl && <ResetBookButton book="perp" name="perp" pnl={perp.totalPnl} onReset={onPerpReset} />}
           {perp?.contracts > 0 && (
             <span className="text-2xs font-mono text-teal-400">{perp.contracts} open @ {scoreUsd(perp.avgEntry)}</span>
           )}

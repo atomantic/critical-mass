@@ -387,7 +387,7 @@ export default function UpDownDashboard() {
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
           <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
-              {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={rawIndicators?.perp || tick?.perp || status.perp} />}
+              {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={rawIndicators?.perp || tick?.perp || status.perp} onPerpReset={fetchStatus} />}
             </LiveTick>
           </Disclosure>
         </div>

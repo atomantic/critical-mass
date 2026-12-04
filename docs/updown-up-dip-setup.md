@@ -248,12 +248,12 @@ is over three minutes old. It places no orders and does not feed the paper book.
 
 A book records how it was priced. One that traded under other pricing, or that cannot be read,
 is frozen: it still evaluates the market, so the contract panel keeps its advice, but it trades
-and writes nothing. With the gateway stopped (UPGRADE.md):
+and writes nothing until it is reset.
 
-```sh
-node scripts/reset-up-dip-paper.js            # dry run
-node scripts/reset-up-dip-paper.js --apply    # archive to data/updown/archive/, then start empty
-```
-
-`--book shadow` selects the shadow book. The archive keeps the whole state; the panel shows its
-result in one line, including any position open at the time.
+Reset it from the dashboard: the frozen book's alert has a "Reset book" button (behind a
+confirmation that names the book and its P&L). The gateway keeps running. The reset archives the
+whole state, including any open position and its mark, to `data/updown/archive/<book>-<iso>.json`,
+then starts the book empty and resumes it; the panel shows the archive in one line. It is also
+`POST /api/updown/paper/reset {book}` with `book` set to `main`, `shadow` or `perp` (the perp
+paper book archives to `perp-<iso>.json`). The route answers 409 and writes nothing during a price
+source hold or a backup/restore.
