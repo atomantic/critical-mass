@@ -87,4 +87,14 @@ describe('#213E getAverageEntryPrice averages the retained buy fills', () => {
     const avg = exec.getSimulatedPnL().avgEntryPrice;
     assert.ok(Math.abs(avg - expected) < 1e-6, `avg entry ${avg} should be ${expected}`);
   });
+
+  it('includes ladder entry fills', async () => {
+    const exec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {}, 'BTC-USD');
+    exec.setPriceIncrement(0.01);
+    const res = await exec.placeLadderOrders([{ price: 100_000, assetQty: 0.01 }]);
+    assert.equal(res.failedCount, 0);
+    exec.checkEntryFills(100_000);
+    assert.equal(exec.getFilledOrders().length, 1);
+    assert.ok(Math.abs(exec.getSimulatedPnL().avgEntryPrice - 100_000) < 1e-6);
+  });
 });
