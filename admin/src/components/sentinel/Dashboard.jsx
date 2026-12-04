@@ -523,7 +523,9 @@ export default function SentinelDashboard() {
         {!alerts ? (
           !alertsError && <LoadingState className="text-center py-8" />
         ) : alerts.length === 0 ? (
-          <div className="text-gray-400 text-center py-8">No alerts yet. Add at least one RSS feed and enable the service.</div>
+          <div className="text-gray-400 text-center py-8">
+            {allAlerts.length > 0 ? `No ${filter} alerts.` : 'No alerts yet. Add at least one RSS feed and enable the service.'}
+          </div>
         ) : (
           <div className="space-y-3">
             {alerts.map(alert => (

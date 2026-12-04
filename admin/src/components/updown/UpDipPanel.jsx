@@ -65,7 +65,7 @@ function ArchivedBook({ archived }) {
 }
 
 function NeedsReset({ book }) {
-  return <div role="alert" className="text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">The {book} paper book is paused because it was priced differently. It needs a reset before it can resume.</div>
+  return <div role="alert" className="text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">The {book} paper book is paused because it was priced differently. It must be reset on the gateway host before it can resume.</div>
 }
 
 function BacktestLine({ label, s }) {

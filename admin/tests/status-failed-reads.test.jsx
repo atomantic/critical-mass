@@ -80,6 +80,10 @@ describe('Sentinel dashboard failed reads', () => {
     expect(screen.queryByText('Info alert')).toBeNull()
     expect(screen.getByText('Critical alert')).toBeTruthy()
     expect(fetch.mock.calls.length).toBe(calls)
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'warning' } })
+    expect(screen.getByText('No warning alerts.')).toBeTruthy()
+    expect(screen.queryByText(/No alerts yet/)).toBeNull()
   })
 })
 
