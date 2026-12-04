@@ -96,6 +96,20 @@ describe('fill-ledger-realized (issue #1613)', () => {
     assert.deepStrictEqual(realized.computeRealizedFromCyclePairs(toMap(coveredFixture())), EXPECTED_PAIRS_COVERED);
   });
 
+  it('realizes each sell-first recovery fill and carries the remaining sell quantity', () => {
+    const rows = [fill('s', 'sell', 'S', 1, 100000, 1, { netFee: 0 })];
+    for (const [buySize, expectedPnl, uncovered] of [[0, 0, 1], [0.1, 1000, 0.9], [0.9, 10000, 0]]) {
+      if (buySize) {
+        rows.push(fill(`b-${buySize}`, 'buy', `B-${buySize}`, buySize, 90000, 2, { netFee: 0, sellOrderId: 'S' }));
+      }
+      const result = realized.computeRealizedFromCyclePairs(toMap(rows));
+      assert.equal(result.realizedPnL, expectedPnl);
+      assert.equal(result.unpairedSellQty, uncovered);
+      assert.equal(result.realizedAssetPnL, 0);
+      assert.equal(result.heldOpenAssetQty, 0);
+    }
+  });
+
   it('never mutates the rows it reads', () => {
     const rows = fixture();
     const snapshot = JSON.parse(JSON.stringify(rows));

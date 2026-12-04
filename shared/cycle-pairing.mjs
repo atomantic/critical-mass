@@ -23,13 +23,14 @@
  *     that orphaned sellOrderId when the buy itself carries none.
  *   - Per-sell pnl: the bodyPnl/satellitePnl annotation, taken ONCE per
  *     orderId (it is written identically to every partial row). Otherwise
- *     proceeds − linked buy cost PRORATED by the quantity sold, where a buy
- *     whose `consumedBy` record names the sell links only that consumed share:
- *     cost × min(1, sold / linked size) — the engine's own proration
- *     (regime-engine.js proratedCostBasis). A sell with neither an annotation
- *     nor linked buys has no pnl (null) and counts toward unpairedSellQty.
- *   - Per-sell holdback: the bodyHoldbackAsset/satelliteHoldbackAsset
- *     annotation whenever it is non-null (regardless of isBodyOwned), else
+ *     match net proceeds and linked buy cost on the quantity both cover.
+ *     A buy's `consumedBy` record limits its linked share. When linked buys
+ *     exceed the sale, prorate their cost by sold / linked size. When the
+ *     sale exceeds positive linked size by more than SIZE_EPSILON, prorate
+ *     proceeds by linked size / sold and count the excess as unpairedSellQty.
+ *     Without links or a P&L annotation the whole sell is unpaired (pnl null).
+ *   - Per-sell holdback: 0 for the partly covered sale above. Otherwise
+ *     use bodyHoldbackAsset/satelliteHoldbackAsset whenever non-null, else
  *     max(0, linked size − sold). A negative annotation is clamped to 0.
  *   - Per-sell reserves sold: the bodyReservesSoldAsset annotation (issue
  *     #770), taken once per orderId. A stale TP that sold more than its body
@@ -40,6 +41,9 @@
  * Pure: never mutates its input. Held-open cost (consumedBy / legacy closure)
  * is a server concern and stays in fill-ledger.js.
  */
+
+/** One satoshi of tolerance for fill pairing and manual trade recovery. */
+export const SIZE_EPSILON = 0.00000001;
 
 /**
  * Aggregation key for a buy fill: its orderId, or its tradeId when it has none.
@@ -126,7 +130,8 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @typedef {Object} PairedSell
  * @property {string} orderId
  * @property {number} size
- * @property {number} proceeds
+ * @property {number} proceeds - total net sale proceeds
+ * @property {number} pnlProceeds - net proceeds used to derive a priced sell's P&L and cost basis
  * @property {number} quote
  * @property {number} fee
  * @property {number|null} costBasis
@@ -147,7 +152,7 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @property {Map<string, PairedSell>} sells - by orderId, in ledger order
  * @property {number} realizedPnL - Σ per-sell pnl (unrounded)
  * @property {number} realizedAssetPnL - Σ per-sell (holdback − reservesSold) (unrounded)
- * @property {number} unpairedSellQty - Σ size of sells with no pnl (untrackedSell sells excluded)
+ * @property {number} unpairedSellQty - uncovered quantity of wholly or partly unpaired sells (untrackedSell excluded)
  */
 
 /**
@@ -249,6 +254,7 @@ function pairedSellOf(sell) {
     orderId: sell.orderId,
     size: sell.size,
     proceeds: sell.proceeds,
+    pnlProceeds: sell.proceeds,
     quote: sell.quote,
     fee: sell.fee,
     costBasis: sell.costBasis,
@@ -330,19 +336,24 @@ function priceSells(sells) {
       continue;
     }
     const paired = sell.buyKeys.length > 0;
+    if (sell.hasHoldbackAnnotation) {
+      sell.holdback = sell.annotatedHoldback > 0 ? sell.annotatedHoldback : 0;
+    } else if (paired) {
+      sell.holdback = Math.max(0, sell.linkedSize - sell.size);
+    }
     if (sell.hasPnlAnnotation) {
       sell.pnl = sell.annotatedPnl;
+    } else if (sell.linkedSize > 0 && sell.size > sell.linkedSize + SIZE_EPSILON) {
+      sell.pnlProceeds = sell.proceeds * (sell.linkedSize / sell.size);
+      sell.pnl = sell.pnlProceeds - sell.linkedCost;
+      unpairedSellQty += sell.size - sell.linkedSize;
+      sell.holdback = 0;
     } else if (paired) {
       const soldFraction = sell.linkedSize > 0 ? Math.min(1, sell.size / sell.linkedSize) : 1;
       sell.pnl = sell.proceeds - sell.linkedCost * soldFraction;
     } else {
       sell.pnl = null;
       unpairedSellQty += sell.size;
-    }
-    if (sell.hasHoldbackAnnotation) {
-      sell.holdback = sell.annotatedHoldback > 0 ? sell.annotatedHoldback : 0;
-    } else if (paired) {
-      sell.holdback = Math.max(0, sell.linkedSize - sell.size);
     }
     if (sell.pnl != null) realizedPnL += sell.pnl;
     realizedAssetPnL += sell.holdback - sell.reservesSold;

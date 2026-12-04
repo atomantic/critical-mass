@@ -298,7 +298,9 @@ const createClosedTrades = (exchange, pair) => {
       // A booking annotation remains authoritative even if linked buy rows
       // are missing (or arrived after the original sale).
       const pnl = sell.pnl ?? sell.proceeds - sell.costBasis;
-      const costBasis = sell.proceeds - pnl;
+      // Uncovered proceeds belong to the sale, but contribute neither P&L
+      // nor cost to the covered part of a partly recovered sell.
+      const costBasis = sell.pnlProceeds - pnl;
       if (record({
         sellOrderId: sell.orderId,
         timestamp: sell.timestamp,

@@ -58,10 +58,51 @@ test('an unannotated sell with no linked buys is unpaired, not zero-cost profit'
   assert.equal(p.unpairedSellQty, 0.4);
 });
 
-test('a sell larger than its linked buys charges their full cost, never more', () => {
-  const p = pairCycleFills([buy('b', { sellOrderId: 's' }), sell('s', { size: 2, quoteAmount: 220 })]);
-  assert.equal(p.sells.get('s')?.pnl, 120);
-  assert.equal(p.sells.get('s')?.holdback, 0);
+test('a sell larger than its linked buys realizes only the covered net proceeds', () => {
+  for (const [buyFee, sellFee, expectedPnl] of [[0, 0, 10], [1, 4, 7]]) {
+    const p = pairCycleFills([
+      buy('b', { sellOrderId: 's', netFee: buyFee }),
+      sell('s', { size: 2, quoteAmount: 220, netFee: sellFee, bodyHoldbackAsset: 0.1 }),
+    ]);
+    assert.equal(p.sells.get('s')?.pnl, expectedPnl);
+    assert.equal(p.sells.get('s')?.holdback, 0);
+    assert.equal(p.unpairedSellQty, 1);
+  }
+});
+
+test('sell-first recovery realizes only the quantity bought back', () => {
+  for (const [recovered, pnl, unpaired] of [[0, null, 1], [0.1, 1000, 0.9], [1, 10000, 0]]) {
+    const rows = [sell('s', { quoteAmount: 100000 })];
+    if (recovered) rows.push(buy('b', { sellOrderId: 's', size: recovered, quoteAmount: 90000 * recovered }));
+    const p = pairCycleFills(rows);
+    assert.equal(p.sells.get('s')?.pnl, pnl);
+    assert.equal(p.realizedPnL, pnl ?? 0);
+    assert.equal(p.unpairedSellQty, unpaired);
+    assert.equal(p.realizedAssetPnL, 0);
+  }
+});
+
+test('P&L annotations and untracked sells keep precedence over partial coverage', () => {
+  const cases = [
+    { annotation: { bodyPnl: 0 }, pnl: 0, holdback: 0.1 },
+    { annotation: { satellitePnl: 3 }, pnl: 3, holdback: 0.1 },
+    { annotation: { untrackedSell: true, bodyPnl: 9 }, pnl: null, holdback: 0 },
+  ];
+  for (const { annotation, pnl, holdback } of cases) {
+    const p = pairCycleFills([
+      buy('b', { sellOrderId: 's' }),
+      sell('s', { size: 2, bodyHoldbackAsset: 0.1, ...annotation }),
+    ]);
+    assert.equal(p.sells.get('s')?.pnl, pnl);
+    assert.equal(p.realizedAssetPnL, holdback);
+    assert.equal(p.unpairedSellQty, 0);
+  }
+});
+
+test('a shortfall within the recovery size tolerance keeps all net proceeds paired', () => {
+  const p = pairCycleFills([buy('b', { sellOrderId: 's' }), sell('s', { size: 1 + 1e-8 })]);
+  assert.equal(p.sells.get('s')?.pnl, 10);
+  assert.equal(p.unpairedSellQty, 0);
 });
 
 test('a consumedBy record limits the linked share, so an open remainder is not booked as holdback', () => {

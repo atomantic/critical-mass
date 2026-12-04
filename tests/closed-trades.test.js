@@ -61,7 +61,7 @@ describe('Closed Trades dedup and aggregation', () => {
     ...overrides,
   });
 
-  it('rebuilds linked holdback, clamped oversells and later-partial annotations once per order', () => {
+  it('rebuilds linked holdback, partly covered sells and later-partial annotations once per order', () => {
     const ct = freshModule().createClosedTrades('coinbase', 'BTC-USD');
     const fills = [
       { side: 'buy', orderId: 'b1', sellOrderId: 's1', size: 2, quoteAmount: 100 },
@@ -75,7 +75,10 @@ describe('Closed Trades dedup and aggregation', () => {
     ct.migrateFromFills(ledger);
     ct.migrateFromFills(ledger);
     const rows = ct.getAll().map(t => [t.sellOrderId, t.costBasis, t.pnl, t.holdbackAsset, t.reservesSoldAsset]).sort();
-    assert.deepEqual(rows, [['s1', 75, 45, 0.5, 0], ['s2', 50, 70, 0, 0], ['s3', 150, 10, 0.1, 0.2]]);
+    assert.deepEqual(rows, [['s1', 75, 45, 0.5, 0], ['s2', 50, 10, 0, 0], ['s3', 150, 10, 0.1, 0.2]]);
+    const oversell = ct.getAll().find(t => t.sellOrderId === 's2');
+    assert.equal(oversell.qtySold, 2);
+    assert.equal(oversell.sellProceeds, 120);
   });
 
   it('migrateFromFills writes closed-trades.json once, and not at all when nothing is added', () => {
