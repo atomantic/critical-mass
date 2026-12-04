@@ -695,6 +695,42 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
     assert.equal(result.filledSize, 0, 'a clean cancel surfaces no partial');
   });
 
+  it('keeps a polled attached partial visible to a cancel that outlives body tracking', async () => {
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    let status = { status: 'PARTIALLY_FILLED', filledSize: 0.004, side: 'sell' };
+    const exec = createOrderExecutor('gemini', baseConfig(), {
+      cancelOrder: () => { started.resolve(); return finish.promise; },
+      getOrder: async () => status,
+    }, 'ETH-USD', { isAttachedBodyTp: () => true });
+    exec.restoreBodyTpOrder('body', 'tp', 0.02, 2400);
+    const cancel = exec.cancelBodyTpOrder('body', 'tp');
+    await started.promise;
+    await exec.checkPendingOrderFills();
+    assert.equal(exec.getPendingOrdersList()[0].filledSize, 0.004);
+    exec.removeBodyTracking('tp');
+    status = { status: 'CANCELLED', side: 'sell' };
+    finish.resolve({ success: false });
+    assert.equal((await cancel).filledSize, 0.004);
+  });
+
+  it('retries a deferred partial at the same size when the TP detaches', async () => {
+    let attached = true;
+    const fills = [];
+    const status = { status: 'PARTIALLY_FILLED', filledSize: 0.004, side: 'sell' };
+    const exec = createOrderExecutor('gemini', baseConfig(), { getOrder: async () => status }, 'ETH-USD', {
+      isAttachedBodyTp: () => attached,
+      onFillDetected: (id, fill) => fills.push([id, fill.filledSize]),
+    });
+    exec.restoreBodyTpOrder('body', 'tp', 0.02, 2400);
+    await exec.checkPendingOrderFills();
+    assert.deepEqual(fills, []);
+    attached = false;
+    await exec.checkPendingOrderFills();
+    await exec.checkPendingOrderFills();
+    assert.deepEqual(fills, [['tp', 0.004]]);
+  });
+
   it('cancelBodyTpOrder falls back to the partialFillTracker high-water mark', async () => {
     // Gemini can jump PARTIALLY_FILLED → CANCELLED with the cancel-status
     // response omitting the cumulative filledSize. A prior fill-check poll set

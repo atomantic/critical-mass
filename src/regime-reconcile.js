@@ -194,9 +194,11 @@ const createReconcileLoop = ({
         if (result.filled > 0 || result.cancelled > 0) {
           logger.info(`🔄 [${exchange}] Reconcile fill check: ${result.filled} filled, ${result.cancelled} cancelled`);
         }
+        return result.statuses;
       })
       .catch(err => {
         logger.error(`❌ [${exchange}] Fill check failed: ${err.message}`, { error: err.message });
+        return undefined;
       });
   };
 
@@ -317,14 +319,21 @@ const createReconcileLoop = ({
   /**
    * Reconcile step: check each celestial body TP for fills/cancellations the
    * WebSocket may have missed. Returns one dispatched chain per body with a TP.
+   * @param {import('./types').PolledOrderStatuses} [statuses]
    */
-  const reconcileBodyTps = () => {
+  const reconcileBodyTps = (statuses) => {
+    const readOrder = (id) => {
+      if (!statuses?.has(id)) return getAdapter().getOrder(id);
+      const cached = statuses.get(id);
+      if (cached == null) return Promise.resolve(null);
+      return 'lookupError' in cached ? Promise.reject(cached.lookupError) : Promise.resolve(cached);
+    };
     // Check celestial body TP orders for fills/cancellations that WebSocket might have missed
     const chains = [];
     for (const body of [...(positionState.celestialBodies || [])]) {
       const orderId = body.tpOrderId;
       if (!orderId) continue;
-      chains.push(getAdapter().getOrder(orderId)
+      chains.push(readOrder(orderId)
         .then(async (bodyStatus) => {
           if (body.tpOrderId !== orderId) return;
           if (isFilledStatus(bodyStatus)) {
@@ -482,11 +491,10 @@ const createReconcileLoop = ({
       await completeOwedCycleReset().catch((err) => {
         logger.error(`❌ [${exchange}] Owed cycle reset failed (will retry next reconcile): ${err.message}`, { error: err.message });
       });
-      const pending = [];
-      for (const chain of [reconcileEntryFills(), sweepOrphanedSavedOrders()]) {
-        if (chain) pending.push(chain);
-      }
-      pending.push(...reconcileBodyTps());
+      const poll = reconcileEntryFills();
+      const pending = [poll, sweepOrphanedSavedOrders()].filter(Boolean);
+      const statuses = await poll;
+      pending.push(...reconcileBodyTps(statuses));
 
       // Release the lock only after every dispatched chain settles (#189 review).
       return Promise.allSettled(pending);

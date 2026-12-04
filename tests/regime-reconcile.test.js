@@ -193,6 +193,100 @@ describe('createReconcileLoop (issue #1979)', () => {
   });
 });
 
+describe('one status poll per body TP', () => {
+  const { createOrderExecutor } = require('../src/order-executor');
+  const trackedLoop = (adapter, overrides = {}) => {
+    const fixture = make(overrides);
+    const { live, positionState, calls } = fixture;
+    live.adapter = adapter;
+    live.orderExecutor = createOrderExecutor('gemini', {}, adapter, 'BTC-USD', {
+      isAttachedBodyTp: id => positionState.celestialBodies.some(body => body.tpOrderId === id),
+      onFillDetected: (id) => calls.push(['executorFill', id]),
+    });
+    const addBody = (id, tracked = true) => {
+      const body = { id, tpOrderId: `tp-${id}`, tier: 'ASTEROID', assetOnOrder: 1, tpPrice: 101 };
+      positionState.celestialBodies.push(body);
+      if (tracked) live.orderExecutor.restoreBodyTpOrder(id, body.tpOrderId, 1, 101);
+      return body;
+    };
+    return { ...fixture, addBody };
+  };
+
+  it('reads each of three open TPs once, including one absent from executor tracking', async () => {
+    const reads = [];
+    const { api, addBody } = trackedLoop({
+      getOrder: async id => { reads.push(id); return { status: 'OPEN', filledSize: 0 }; },
+    });
+    addBody('a');
+    addBody('b');
+    addBody('c', false);
+    await api.reconcileTick();
+    assert.deepEqual(reads, ['tp-a', 'tp-b', 'tp-c']);
+  });
+
+  for (const status of ['CANCELLED', 'not found']) {
+    it(`retains a tracked TP reported ${status} until the open-order listing confirms absence`, async () => {
+      const reads = [];
+      const listing = Promise.withResolvers();
+      const listingStarted = Promise.withResolvers();
+      const adapter = {
+        getOrder: async id => {
+          reads.push(id);
+          if (status === 'not found') throw Object.assign(new Error('missing'), { orderNotFound: true });
+          return { status, filledSize: 0 };
+        },
+        getOpenOrders: () => { listingStarted.resolve(); return listing.promise; },
+      };
+      const { api, live, addBody } = trackedLoop(adapter);
+      const body = addBody('a');
+      const tick = api.reconcileTick();
+      await listingStarted.promise;
+      assert.equal(body.tpOrderId, 'tp-a');
+      assert.equal(live.orderExecutor.getPendingCounts().bodies, 1);
+      listing.resolve([{ orderId: 'tp-a' }]);
+      await tick;
+      assert.equal(live.orderExecutor.getPendingCounts().bodies, 1);
+      adapter.getOpenOrders = async () => [];
+      await api.reconcileTick();
+      assert.equal(body.tpOrderId, null);
+      assert.equal(live.orderExecutor.getPendingCounts().bodies, 0);
+      assert.deepEqual(reads, ['tp-a', 'tp-a']);
+    });
+  }
+
+  it('retries a cancelled partial when the next status omits its previously reported size', async () => {
+    let status = { status: 'CANCELLED', filledSize: 0.2 };
+    const sizes = [];
+    const { api, addBody } = trackedLoop({ getOrder: async () => status }, {
+      handleOrderFill: async fill => {
+        sizes.push(fill.filledSize);
+        if (sizes.length === 1) throw new Error('fill history unavailable');
+      },
+    });
+    addBody('a');
+    await api.reconcileTick();
+    status = { status: 'CANCELLED' };
+    await api.reconcileTick();
+    assert.deepEqual(sizes, [0.2, 0.2]);
+  });
+
+  it('settles a detached TP through the executor even when it detaches during the lookup', async () => {
+    const read = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const { api, calls, live, addBody } = trackedLoop({
+      getOrder: () => { started.resolve(); return read.promise; },
+    });
+    const body = addBody('a');
+    const tick = api.reconcileTick();
+    await started.promise;
+    body.tpOrderId = null;
+    read.resolve({ status: 'FILLED', filledSize: 1, side: 'sell' });
+    await tick;
+    assert.deepEqual(calls.filter(Array.isArray), [['executorFill', 'tp-a']]);
+    assert.equal(live.orderExecutor.getPendingCounts().bodies, 0);
+  });
+});
+
 describe('take-profit absence checks', () => {
   const bodyId = 'body-tp';
   const notFound = (orderId) => Object.assign(new Error(`order ${orderId} not found`), { orderNotFound: true });
