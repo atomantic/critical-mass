@@ -3049,6 +3049,13 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         recentlyProcessedSellFills.clear();
         recentlyProcessedBuyFills.clear();
         completedMergeTpOrders.clear();
+        // Flush (and so clear) the dry-run save debounce, as flushForBackup does.
+        // Best effort: tests that stub the save path or the order executor must still tear down.
+        if (isDryRun) {
+          try {
+            dryRunState.forceSave(exchange, snapshotDryRunState(), pair);
+          } catch { /* teardown-only hook; the save failure is the test's own concern */ }
+        }
       },
       getExpiringStoreSizes: () => ({
         polling: recentlyProcessedFills.size,
