@@ -1,5 +1,5 @@
 // @ts-check
-const { describe, it } = require('node:test');
+const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { MAX_TITLE_LENGTH } = require('../src/sentinel/feed-poller');
 const { loadClassifier, keywords, successfulResponse } = require('./helpers/sentinel-classifier-fixture');
@@ -8,6 +8,7 @@ const item = { title: 'Trading halt', description: 'Market halt announced', sour
 const aiConfig = { enabled: true, maxPerHour: 10 };
 
 describe('Sentinel AI provider selection and cancellation', () => {
+  afterEach(() => mock.reset());
   it('limits the title submitted to the provider while preserving classification', async () => {
     let body;
     const fixture = loadClassifier({
@@ -63,6 +64,7 @@ describe('Sentinel AI provider selection and cancellation', () => {
 });
 
 describe('Sentinel process-local hourly AI attempt budget', () => {
+  afterEach(() => mock.reset());
   for (const [outcome, fetch] of [
     ['success', successfulResponse],
     ['timeout', () => { throw new Error('mock timeout'); }],

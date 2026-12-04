@@ -1,19 +1,14 @@
-const TEST_DIR = require('node:path').resolve(__dirname, '../..');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const backend = require('../../../src/config-utils');
 
 // Exercise the exported pure UI helpers without loading React or mounting the app.
-const source = fs.readFileSync(path.join(TEST_DIR, '../admin/src/utils/productId.mjs'), 'utf8');
-const helpers = source.match(/export function get(?:Base|Quote)Currency\(productId\) \{[\s\S]*?\n\}/g);
-assert.equal(helpers?.length, 2);
-const frontend = vm.runInNewContext(`${helpers.join('\n').replaceAll('export function', 'function')}; ({ getBaseCurrency, getQuoteCurrency })`);
+const adminHelpers = import('../../../admin/src/utils/productId.mjs');
+const parsers = { gateway: async () => backend, 'admin UI': () => adminHelpers };
 
-for (const [name, parser] of [['gateway', backend], ['admin UI', frontend]]) {
-  test(`${name} parses concatenated fiat and crypto quote suffixes`, () => {
+for (const [name, load] of Object.entries(parsers)) {
+  test(`${name} parses concatenated fiat and crypto quote suffixes`, async () => {
+    const parser = await load();
     for (const [product, base, quote] of [
       ['BTCEUR', 'BTC', 'EUR'],
       ['ETHGBP', 'ETH', 'GBP'],
@@ -32,7 +27,8 @@ for (const [name, parser] of [['gateway', backend], ['admin UI', frontend]]) {
     }
   });
 
-  test(`${name} retains standalone asset and missing-product defaults`, () => {
+  test(`${name} retains standalone asset and missing-product defaults`, async () => {
+    const parser = await load();
     for (const product of ['BTC', 'ETH', 'EUR', 'GBP', 'SGD', 'UNKNOWN']) {
       assert.equal(parser.getBaseCurrency(product), product);
       assert.equal(parser.getQuoteCurrency(product), 'USD');
