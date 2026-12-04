@@ -18,8 +18,7 @@ const EPSILON = 1e-6
 const closeEnough = (a, b) => Math.abs(a - b) < EPSILON
 
 /**
- * @param {{availableCapital?: number, depositedCapital?: number,
- *   initialCapital?: number, maxUsdcDeployed?: number}} apy
+ * @param {{availableCapital?: number, capitalBasis?: number, maxUsdcDeployed?: number}} apy
  * @param {number} newAvailable - the operator's typed target "available capital"
  * @returns {{ok: false, error: string} |
  *   {ok: true, noop: true, delta: 0} |
@@ -36,8 +35,10 @@ export function computeCapitalAdjustment(apy, newAvailable) {
     return { ok: true, noop: true, delta: 0 }
   }
 
-  // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
-  const currentDeposited = apy?.depositedCapital || apy?.initialCapital || 0
+  const currentDeposited = apy?.capitalBasis
+  if (!Number.isFinite(currentDeposited)) {
+    return { ok: false, error: 'Deposited capital is unavailable. Refresh fund status and try again.' }
+  }
   // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
   const currentMax = apy?.maxUsdcDeployed || 0
   const rawDeposited = currentDeposited + delta

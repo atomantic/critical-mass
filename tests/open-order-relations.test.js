@@ -152,17 +152,18 @@ test('deriveOpenOrderRows: open orders only, estimates + relations + age, sorted
   const index = buildOpenOrderRelationIndex({ fills: [buy('b1', { sellOrderId: 'tp-hi' })] });
   const pending = [
     { orderId: 'entry', type: 'entry', status: 'open', size: 1, price: 90, placedAt: 500 },
-    tp('tp-hi', { price: 130, placedAt: 400 }),
+    tp('tp-hi', { price: 130, placedAt: 400, estPnl: 27.42, estHoldback: 0.02 }),
     tp('gone', { status: 'filled', price: 200 }),
   ];
   const original = structuredClone(pending);
-  const rows = deriveOpenOrderRows(pending, { bodyLookup: new Map(), index, avgCost: 100, holdbackRatio: 0.5, feeRatePerSide: 0.001, now: 1000 });
+  const rows = deriveOpenOrderRows(pending, { bodyLookup: new Map(), index, now: 1000 });
   assert.deepEqual(ids(rows), ['tp-hi', 'entry']);
   assert.equal(rows[0].age, 600);
   assert.deepEqual(ids(rows[0].relatedBuys), ['b1']);
   assert.deepEqual(rows[1].relatedBuys, []);
-  assert.ok(Math.abs(rows[0].estPnl - (130 - 0.13 - 100)) < 1e-9);
-  assert.equal(rows[1].estPnl, null);
+  assert.equal(rows[0].estPnl, 27.42);
+  assert.equal(rows[0].estHoldback, 0.02);
+  assert.equal(rows[1].estPnl, undefined);
   assert.deepEqual(pending, original);
 });
 

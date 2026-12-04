@@ -225,7 +225,7 @@ describe('config save response handling', () => {
   ])('handles capital response %s and refreshes only saved values', async (status, body, type, title, message, refresh) => {
     mockApi(['PUT /api/coinbase/config?pair=BTC-USD'], async () => body === null ? new Response('Invalid JSON', { status: status }) : response(status, body))
     const fetchConfig = vi.fn(), fetchStatus = vi.fn(), addToast = vi.fn()
-    render(<CapitalAdjust apy={{ availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000 }} exchange="coinbase" pairQuery="?pair=BTC-USD" {...{ fetchConfig, fetchStatus, addToast }} />)
+    render(<CapitalAdjust apy={{ availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 }} exchange="coinbase" pairQuery="?pair=BTC-USD" {...{ fetchConfig, fetchStatus, addToast }} />)
     fireEvent.click(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
     fireEvent.change(screen.getByLabelText('Available: $'), { target: { value: '750' } })
     fireEvent.click(screen.getByTitle('Apply'))

@@ -22,7 +22,7 @@ function ClosedFundCard({ card, icon, iconClass }) {
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs min-w-0">
         <span className="text-gray-400">{plural(card.cyclesCompleted, "cycle")}</span>
-        {card.realizedPnL !== 0 && (
+        {card.reservesPriceUnknown ? <span className="text-amber-400">Price unavailable</span> : card.realizedPnL !== 0 && (
           <span className={`font-mono ${card.realizedPnL >= 0 ? 'text-green-500' : 'text-red-500'}`}>
             {formatUsd(card.realizedPnL, { signed: true })}
           </span>

@@ -180,9 +180,8 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
   // The server values the held position once; the page never recomputes it.
   const unrealizedPnL = position.unrealizedPnL || 0
   const unrealizedPnLPercent = totalCostBasis > 0 ? (unrealizedPnL / totalCostBasis) * 100 : 0
-  const realizedPnL = position.realizedPnL || 0
+  const { realizedReturn = 0, totalReturn = 0, reservesValue = 0, priceUnknown } = status?.apy || {}
   const assetReserves = position.realizedAssetPnL || 0
-  const assetReservesUsd = assetReserves * currentPrice
 
   return (
     <div className="min-w-0 space-y-6">
@@ -255,7 +254,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Current Value:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right">{formatUsd(assetReservesUsd)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right">{priceUnknown ? <span className="text-amber-400">Price unavailable</span> : formatUsd(reservesValue)}</span>
             </div>
             <div className="flex flex-wrap text-sm text-gray-400 pt-2">
               <span className="min-w-0 wrap-break-word">Accumulated from holdback on profitable cycles</span>
@@ -269,8 +268,8 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
           <div className="space-y-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">{quoteCurrency} Profit:</span>
-              <span className={`min-w-0 max-w-full wrap-break-word text-right text-2xl font-bold ${pnlColorClass(realizedPnL)}`}>
-                {formatUsd(realizedPnL, { signed: true })}
+              <span className={`min-w-0 max-w-full wrap-break-word text-right text-2xl font-bold ${pnlColorClass(realizedReturn)}`}>
+                {formatUsd(realizedReturn, { signed: true })}
               </span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
@@ -290,12 +289,12 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <span className="min-w-0 wrap-break-word text-gray-400">Combined Value:</span>
-              <span className="min-w-0 max-w-full wrap-break-word text-right text-xl font-semibold">{formatUsd(currentValue + assetReservesUsd)}</span>
+              <span className="min-w-0 max-w-full wrap-break-word text-right text-xl font-semibold">{priceUnknown ? <span className="text-amber-400">Price unavailable</span> : formatUsd(currentValue + reservesValue)}</span>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-t border-gray-700 pt-2 mt-2">
               <span className="min-w-0 wrap-break-word text-gray-400">Total Return:</span>
-              <span className={`min-w-0 max-w-full wrap-break-word text-right ${pnlColorClass(realizedPnL + unrealizedPnL + assetReservesUsd)}`}>
-                {formatUsd(realizedPnL + unrealizedPnL + assetReservesUsd, { signed: true })}
+              <span className={`min-w-0 max-w-full wrap-break-word text-right ${priceUnknown ? 'text-amber-400' : pnlColorClass(totalReturn)}`}>
+                {priceUnknown ? 'Price unavailable' : formatUsd(totalReturn, { signed: true })}
               </span>
             </div>
           </div>

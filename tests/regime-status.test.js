@@ -75,6 +75,9 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
 
     assert.equal(status.position.unrealizedPnL, 50);
     assert.equal(status.market.lastPrice, 70);
+    assert.partialDeepStrictEqual(status.apy, {
+      realizedReturn: 40, unrealizedReturn: 85, totalReturn: 125, reservesValue: 35, priceUnknown: false,
+    });
   });
 
   it('publishes the ledger fallback price it valued at when the live market has no ticker yet (#2642)', () => {
@@ -108,6 +111,7 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
       fillLedger: makeFakeLedger(),
     });
     assert.equal(noPrice.position.unrealizedPnL, 0);
+    assert.equal(noPrice.apy.priceUnknown, true);
   });
 
   it('falls back to the ledger\'s most recent fill price for market.lastPrice (stale:true) when no live market is supplied', () => {
@@ -216,7 +220,13 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
     assert.partialDeepStrictEqual(status.pendingOrders[0], {
       type: 'body_tp', side: 'sell', status: 'open', size: 0.0009, price: 105000,
     });
-    assert.ok(status.pendingOrders[0].tierEmoji);
+    const [tp] = status.pendingOrders;
+    assert.ok(tp.tierEmoji);
+    assert.equal(tp.estCostBasis, 90);
+    assert.equal(tp.estSellFee, 0.0945);
+    assert.ok(Math.abs(tp.estPnl - 4.4055) < 1e-9);
+    assert.ok(Math.abs(tp.estHoldback - 0.0001) < 1e-10);
+    assert.equal(status.celestial.expectedGainAtTarget, tp.estPnl);
   });
 
   it('handles a null/empty position gracefully: no crash, empty pendingOrders, empty apy, disabled-looking celestial', () => {
