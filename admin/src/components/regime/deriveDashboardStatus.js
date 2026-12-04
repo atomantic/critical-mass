@@ -12,8 +12,9 @@ export function deriveDashboardStatus(status, config) {
   const health = status?.health || {}
   const risk = status?.risk || {}
   const dryRunState = status?.dryRun || {}
-  // Use pendingOrders from dryRunState for dry-run, from status for live
-  const pendingOrdersList = isDryRun ? (dryRunState?.pendingOrders ?? EMPTY_ORDERS) : (status?.pendingOrders ?? EMPTY_ORDERS)
+  const pendingOrdersList = isDryRun
+    ? (dryRunState.pendingOrders ?? status?.pendingOrders ?? EMPTY_ORDERS)
+    : (status?.pendingOrders ?? EMPTY_ORDERS)
   // Only intents that actually need an operator: an in-flight dispatch is
   // reported by the engine but resolves itself within moments.
   const placementIntents = isDryRun ? [] : (status?.placementIntents || []).filter(i => i?.needsAttention)

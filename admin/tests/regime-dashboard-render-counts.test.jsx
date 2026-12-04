@@ -41,6 +41,7 @@ const statusAt = (lastPrice, totalAsset = 0.1) => ({
   isRunning: true, entryMode: 'ladder', lifecycle: { lifecycle: 'active' },
   market: { lastPrice, atr1m: 123, atr5m: 234, vwap: 59900, vwapDistance: 0.5, realizedVol: 1, volBaseline: 0.5 },
   position: { cycleBuys: 1, totalAsset, totalCostBasis: 5000, avgCostBasis: 50000, realizedPnL: 90, realizedAssetPnL: 0.1 },
+  apy: { realizedReturn: 90, reservesValue: lastPrice / 10, priceUnknown: false },
   regime: { mode: 'HARVEST', since: 1 }, health: { mode: 'ACTIVE' }, risk: {},
   pendingOrders: [{ orderId: 'tp-1', type: 'take_profit', side: 'sell', size: 0.01, price: 61000, timestamp: 1, status: 'open' }],
   placementIntents: [], config,

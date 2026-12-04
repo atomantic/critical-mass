@@ -4,7 +4,7 @@ import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import {
   compareCycleGroupsByRecency, deriveRegimeFillGroups, searchRegimeFillGroups, visibleOrphanBuys,
@@ -12,16 +12,18 @@ import {
 } from '../../utils/regimeFillGroups.mjs'
 import { formatDuration, formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
-import { useLastPrice } from './LastPriceContext'
+import { FundReturnsContext } from './FundReturnsContext'
 
 const EMPTY = []
 
-// The one price-sensitive part of the section: reserves are marked to market, so
-// it reads the live price from context and re-renders on a tick by itself.
-function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldback, asset }) {
-  const lastPrice = useLastPrice()
-  const reservesUsd = (totalHoldback || 0) * (lastPrice || 0)
-  const grandTotal = totalPnl + reservesUsd
+function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldback, asset, fundWide }) {
+  const { realizedReturn, reservesValue, priceUnknown, lastPrice } = useContext(FundReturnsContext)
+  const quotePnl = fundWide ? (realizedReturn ?? totalPnl) : totalPnl
+  // A cycle or order-ID filter has its own holdback quantity. Use the fund's
+  // market mark for that subset and the server's valuation for the full fund.
+  const reservesUsd = fundWide ? reservesValue : totalHoldback * lastPrice
+  const markUnavailable = priceUnknown || (!fundWide && !(lastPrice > 0))
+  const grandTotal = quotePnl + reservesUsd
   // Signed: a stale-TP oversell can draw reserves below zero
   // net (#770), and the grand total must include it either way.
   const showReserves = totalHoldback !== 0
@@ -30,13 +32,14 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
     <div className="flex items-center justify-between px-2 py-1.5 bg-gray-700/30 rounded-sm text-xs">
       <span className="text-gray-400">{plural(shownSellCount, "sell")} across {plural(shownCycleCount, "cycle")}</span>
       <span className="font-mono">
-        <span className={pnlColorClass(totalPnl)}>
-          {totalPnl !== 0 ? formatUsd(totalPnl, { signed: true }) : '—'}
+        <span className={pnlColorClass(quotePnl)}>
+          {quotePnl !== 0 ? formatUsd(quotePnl, { signed: true }) : '—'}
         </span>
         {showReserves && (
           <>
             <span className={`ml-1 ${reservesClass}`}>{totalHoldback < 0 ? '−' : '+'}{Math.abs(totalHoldback).toFixed(8)} {asset}</span>
-            {reservesUsd !== 0 && (
+            {markUnavailable && <span className="ml-1 text-amber-400">(price unavailable)</span>}
+            {!markUnavailable && Number.isFinite(reservesUsd) && reservesUsd !== 0 && (
               <>
                 <span className={`ml-1 ${totalHoldback < 0 ? 'text-amber-400/70' : 'text-cyan-400/70'}`}>({formatUsd(reservesUsd)})</span>
                 <span className={`ml-2 font-bold ${grandTotal >= 0 ? 'text-green-300' : 'text-red-300'}`}>
@@ -399,7 +402,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                 {/* Grand totals bar */}
                 {cycleGroups.length > 0 && (
                   <GrandTotalsBar shownSellCount={shownSellCount} shownCycleCount={shownCycleCount}
-                    totalPnl={totalPnl} totalHoldback={totalHoldback} asset={asset} />
+                    totalPnl={totalPnl} totalHoldback={totalHoldback} asset={asset} fundWide={showAllCycles && !fillSearchId} />
                 )}
                 {/* Orphaned buys (not linked to any sell) */}
                 {!isDryRun && orphanedBuys && orphanedBuys.length > 0 && (

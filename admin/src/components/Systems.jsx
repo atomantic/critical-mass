@@ -17,15 +17,15 @@ import { TIER_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celes
 
 const SHOWCASE_BODIES = [
   { id: 'showcase-black_hole', tier: 'black_hole', symbol: 'BTC', costBasis: 25000, tpPrice: 0, mergeCount: 8, assetQty: 0.5, avgPrice: 50000, currentPrice: 65000 },
-  { id: 'showcase-galaxy', tier: 'galaxy', symbol: 'BTC', costBasis: 16000, tpPrice: 72000, mergeCount: 6, assetQty: 0.28, avgPrice: 57142, currentPrice: 65000 },
-  { id: 'showcase-nebula', tier: 'nebula', symbol: 'BTC', costBasis: 12000, tpPrice: 70000, mergeCount: 5, assetQty: 0.2, avgPrice: 60000, currentPrice: 65000 },
-  { id: 'showcase-hypergiant', tier: 'hypergiant', symbol: 'BTC', costBasis: 8500, tpPrice: 68000, mergeCount: 4, assetQty: 0.14, avgPrice: 60714, currentPrice: 65000 },
-  { id: 'showcase-sun', tier: 'sun', symbol: 'BTC', costBasis: 5000, tpPrice: 66000, mergeCount: 2, assetQty: 0.08, avgPrice: 62500, currentPrice: 65000 },
-  { id: 'showcase-planet', tier: 'planet', symbol: 'BTC', costBasis: 2500, tpPrice: 67000, mergeCount: 3, assetQty: 0.04, avgPrice: 62500, currentPrice: 65000 },
-  { id: 'showcase-moon', tier: 'moon', symbol: 'BTC', costBasis: 800, tpPrice: 66500, mergeCount: 1, assetQty: 0.013, avgPrice: 61538, currentPrice: 65000 },
-  { id: 'showcase-asteroid', tier: 'asteroid', symbol: 'BTC', costBasis: 350, tpPrice: 66200, mergeCount: 1, assetQty: 0.0056, avgPrice: 62500, currentPrice: 65000 },
-  { id: 'showcase-satellite', tier: 'satellite', symbol: 'BTC', costBasis: 200, tpPrice: 66000, mergeCount: 0, assetQty: 0.0032, avgPrice: 62500, currentPrice: 65000 },
-  { id: 'showcase-satellite-2', tier: 'satellite', symbol: 'BTC', costBasis: 100, tpPrice: 65500, mergeCount: 0, assetQty: 0.0016, avgPrice: 62500, currentPrice: 65000 },
+  { id: 'showcase-galaxy', tier: 'galaxy', symbol: 'BTC', costBasis: 16000, tpPrice: 72000, tpPercent: '26.00', mergeCount: 6, assetQty: 0.28, avgPrice: 57142, currentPrice: 65000 },
+  { id: 'showcase-nebula', tier: 'nebula', symbol: 'BTC', costBasis: 12000, tpPrice: 70000, tpPercent: '16.67', mergeCount: 5, assetQty: 0.2, avgPrice: 60000, currentPrice: 65000 },
+  { id: 'showcase-hypergiant', tier: 'hypergiant', symbol: 'BTC', costBasis: 8500, tpPrice: 68000, tpPercent: '12.00', mergeCount: 4, assetQty: 0.14, avgPrice: 60714, currentPrice: 65000 },
+  { id: 'showcase-sun', tier: 'sun', symbol: 'BTC', costBasis: 5000, tpPrice: 66000, tpPercent: '5.60', mergeCount: 2, assetQty: 0.08, avgPrice: 62500, currentPrice: 65000 },
+  { id: 'showcase-planet', tier: 'planet', symbol: 'BTC', costBasis: 2500, tpPrice: 67000, tpPercent: '7.20', mergeCount: 3, assetQty: 0.04, avgPrice: 62500, currentPrice: 65000 },
+  { id: 'showcase-moon', tier: 'moon', symbol: 'BTC', costBasis: 800, tpPrice: 66500, tpPercent: '8.06', mergeCount: 1, assetQty: 0.013, avgPrice: 61538, currentPrice: 65000 },
+  { id: 'showcase-asteroid', tier: 'asteroid', symbol: 'BTC', costBasis: 350, tpPrice: 66200, tpPercent: '5.92', mergeCount: 1, assetQty: 0.0056, avgPrice: 62500, currentPrice: 65000 },
+  { id: 'showcase-satellite', tier: 'satellite', symbol: 'BTC', costBasis: 200, tpPrice: 66000, tpPercent: '5.60', mergeCount: 0, assetQty: 0.0032, avgPrice: 62500, currentPrice: 65000 },
+  { id: 'showcase-satellite-2', tier: 'satellite', symbol: 'BTC', costBasis: 100, tpPrice: 65500, tpPercent: '4.80', mergeCount: 0, assetQty: 0.0016, avgPrice: 62500, currentPrice: 65000 },
 ]
 
 const MOCK_BUY_ORDERS = [

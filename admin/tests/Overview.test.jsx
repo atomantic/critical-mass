@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
+import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import PositionCard from '../src/components/regime/PositionCard'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { mockApi } from './fixtures/vitestApi'
@@ -47,7 +48,7 @@ function status(totalCostBasis, realizedPnL) {
     isRunning: true,
     position: { totalAsset: 1, totalCostBasis, realizedPnL },
     market: { lastPrice: 10 },
-    apy: { deployedInPosition: totalCostBasis, estimatedApy: 12, availableCapital: 5 },
+    apy: { deployedInPosition: totalCostBasis, realizedReturn: realizedPnL, totalReturn: realizedPnL, estimatedApy: 12, availableCapital: 5 },
     health: { mode: 'ACTIVE' },
   }
 }
@@ -243,10 +244,10 @@ describe('Overview realtime engine availability', () => {
 it('weights total-return APY by deposits and separates the realized run rate from held exposure', async () => {
   const large = status(0, 12)
   large.position.totalAsset = 0
-  Object.assign(large.apy, { depositedCapital: 50000, deployedInPosition: 500, estimatedApy: -20,
+  Object.assign(large.apy, { capitalBasis: 50000, deployedInPosition: 500, estimatedApy: -20,
     elapsedDays: 30, estimatedDailyUsdc: 2 })
   const small = status(1000, 0)
-  Object.assign(small.apy, { depositedCapital: 1000, estimatedApy: 82, elapsedDays: 30, isApyClamped: true })
+  Object.assign(small.apy, { capitalBasis: 1000, estimatedApy: 82, elapsedDays: 30, isApyClamped: true })
   replyToApi.mockImplementation(async url => Response.json({ status: url.includes('/coinbase/') ? large : small }))
   renderOverview()
   await screen.findByText('-18.0%')
@@ -629,7 +630,7 @@ it('shows the same server-valued Unrealized P&L as the position card for a stopp
     health: { mode: 'STOPPED' },
     position: { totalAsset: 3, totalCostBasis: 160, avgCostBasis: 160 / 3, realizedPnL: 40, realizedAssetPnL: 0.5, unrealizedPnL: 47.25 },
     market: { lastPrice: 70, stale: true },
-    apy: { depositedCapital: 1000, deployedInPosition: 160, elapsedDays: 365 },
+    apy: { capitalBasis: 1000, deployedInPosition: 160, elapsedDays: 365 },
   }
   replyToApi.mockImplementation(async () => Response.json({ status: stopped }))
   render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
@@ -647,4 +648,42 @@ it('shows the same server-valued Unrealized P&L as the position card for a stopp
   )
   const cardLabel = within(card.container).getByText('Unrealized P&L')
   expect(cardLabel.nextElementSibling.textContent).toBe('+$47.25')
+})
+
+
+it('uses the same fee-inclusive target gain as the Open Orders total', async () => {
+  const tp = { orderId: 'tp', type: 'body_tp', status: 'open', placedAt: 1, size: 0.9, price: 110,
+    estPnl: 8.901, estCostBasis: 90, estHoldback: 0.1, estSellFee: 0.099 }
+  const snapshot = { ...status(100, 0), celestial: { expectedGainAtTarget: tp.estPnl,
+    bodies: [{ id: 'body', tier: 'satellite', tpOrderId: 'tp', tpPrice: 110, avgPrice: 100, assetOnOrder: 0.9 }] } }
+  replyToApi.mockImplementation(async () => Response.json({ status: snapshot }))
+  renderOverview([exchangeList[0]])
+  const gain = await screen.findByText('+$8.90 at target')
+  const orders = render(<OpenOrdersTable pendingOrdersList={[tp]} celestialBodies={snapshot.celestial.bodies}
+    openSearchId="" asset="BTC" priceDecimals={2} />)
+  const totalsRow = within(orders.container).getByText('Totals').closest('tr')
+  expect(within(totalsRow).getByText(gain.textContent.replace(' at target', ''))).toBeTruthy()
+})
+
+it('shows unpriced reserves and total return while keeping realized quote income visible', async () => {
+  const snapshot = {
+    isRunning: false,
+    health: { mode: 'STOPPED' },
+    position: { realizedAssetPnL: -0.5 },
+    market: { lastPrice: 0 },
+    apy: { capitalBasis: 1000, priceUnknown: true, realizedReturn: 42, totalReturn: 42, reservesValue: 0 },
+  }
+  replyToApi.mockImplementation(async () => Response.json({ status: snapshot }))
+  renderOverview([exchangeList[0]])
+  await screen.findByText('Stopped')
+  for (const label of screen.getAllByText('Total Return')) {
+    expect(label.nextElementSibling.textContent).toBe('Price unavailable')
+  }
+  expect(screen.getAllByText(/-0\.5\d* BTC \(price unavailable\)/)).toHaveLength(2)
+  expect(screen.getAllByText('$42.00 USDC')).toHaveLength(2)
+
+  const { container } = render(<PositionCard position={snapshot.position} apy={snapshot.apy} market={snapshot.market}
+    config={{}} asset="BTC" exchange="coinbase" />)
+  expect(within(container).getAllByText('Price unavailable')).toHaveLength(2)
+  expect(within(container).getByText('+$42.00')).toBeTruthy()
 })

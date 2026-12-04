@@ -1,11 +1,9 @@
-import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useId, useMemo, useState } from 'react'
-import { buildOpenOrderRelationIndex, deriveOpenOrderRows } from '../../utils/openOrderRelations.mjs'
-import { DEFAULT_FEE_RATE_PER_SIDE } from '../../utils/openOrderEstimates.mjs'
+import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
 import { formatDuration, formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -14,8 +12,8 @@ export const REGIME_ORDER_TOUCH_TARGET = 'min-h-11 min-w-11 inline-flex items-ce
 
 /**
  * RegimeDashboard "Open Orders" tables (sell/TP orders with their related buys,
- * then entry orders). Owns its own row-expansion state; all accounting comes
- * from the pure utils (openOrderRelations.mjs / openOrderEstimates.mjs).
+ * then entry orders). Owns its own row-expansion state and displays the
+ * estimates from the fund status.
  *
  * `liveFills` must be the UNFILTERED fill ledger: which buys a resting TP
  * covers must not change with the Filled Orders "current cycle" toggle (#700).
@@ -28,8 +26,6 @@ function OpenOrdersTable({
   dryRunFilled,
   isDryRun,
   celestialBodies,
-  avgCostBasis,
-  config,
   priceDecimals,
   asset,
   isRunning,
@@ -55,10 +51,6 @@ function OpenOrdersTable({
   if (pendingOrdersList.length === 0) {
     return <div className="text-gray-400 text-sm text-center py-4">No open orders</div>
   }
-
-  const avgCost = avgCostBasis || 0
-  const holdbackRatio = fieldValue(config, 'holdbackRatio')
-  const feeRatePerSide = config?.feeRatePerSide ?? config?.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE
 
   const renderTpEditBtn = (order, mode) => {
     const isBodyTp = order.type === 'body_tp' || order.type === 'satellite_tp'
@@ -89,7 +81,7 @@ function OpenOrdersTable({
   }
 
   const ordersWithCalcs = deriveOpenOrderRows(pendingOrdersList, {
-    bodyLookup, index: relationIndex, avgCost, holdbackRatio, feeRatePerSide, now: Date.now(),
+    bodyLookup, index: relationIndex, now: Date.now(),
   })
 
   // Find highest body TP price for roll-up button visibility
@@ -114,11 +106,11 @@ function OpenOrdersTable({
     : null
   const totalSellValue = sellOrders.reduce((sum, o) => sum + (o.size || 0) * (o.price || 0), 0)
   const totalSellPnl = sellOrders.reduce((sum, o) => sum + (o.estPnl || 0), 0)
-  const hasPnl = sellOrders.some(o => o.estPnl !== null)
+  const hasPnl = sellOrders.some(o => Number.isFinite(o.estPnl))
   const totalSellFees = sellOrders.reduce((sum, o) => sum + (o.estSellFee || 0), 0)
   const totalHoldback = sellOrders.reduce((sum, o) => sum + (o.estHoldback || 0), 0)
-  const totalHoldbackValue = sellOrders.reduce((sum, o) => sum + (o.estHoldbackValue || 0), 0)
-  const hasHoldback = sellOrders.some(o => o.estHoldback !== null)
+  const totalHoldbackValue = sellOrders.reduce((sum, o) => sum + (o.estHoldback * o.price || 0), 0)
+  const hasHoldback = sellOrders.some(o => Number.isFinite(o.estHoldback))
 
   return (
     <div className="overflow-x-auto">
@@ -147,7 +139,7 @@ function OpenOrdersTable({
           {sellOrders.map((order) => {
             const isExpanded = expandedOrders.has(order.orderId)
             const detailsId = `${disclosureId}-open-${encodeURIComponent(order.orderId)}`
-            const isTp = order.type === 'take_profit' || order.type === 'satellite_tp' || order.type === 'body_tp'
+            const isTp = isTpOrderType(order.type)
             const hasBuys = order.relatedBuys.length > 0
 
             return (
@@ -171,7 +163,7 @@ function OpenOrdersTable({
                   </td>
                   <td className="py-2 pr-2">
                     {(() => {
-                      const bodyInfo = (order.type === 'body_tp' || order.type === 'satellite_tp' || order.type === 'take_profit') ? bodyLookup.get(order.orderId) : null;
+                      const bodyInfo = isTp ? bodyLookup.get(order.orderId) : null;
                       const tier = bodyInfo?.tier || order.bodyTier || (order.type === 'satellite_tp' ? 'satellite' : null);
                       const tierStyles = {
                         satellite:  { bg: 'bg-gray-700/60',    text: 'text-gray-300' },
@@ -216,12 +208,12 @@ function OpenOrdersTable({
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
                     {formatUsd(order.size * order.price, { locale: [] })}
                   </td>
-                  <td className={`text-right py-2 pr-2 font-mono text-xs ${order.estPnl !== null ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatUsd(order.estSellFee, { decimals: 4, grouping: false })}` : undefined}>
-                    {order.estPnl !== null ? formatUsd(order.estPnl, { signed: true }) : '—'}
+                  <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatUsd(order.estSellFee, { decimals: 4, grouping: false })}` : undefined}>
+                    {Number.isFinite(order.estPnl) ? formatUsd(order.estPnl, { signed: true }) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-xs text-cyan-400">
-                    {order.estHoldback !== null ? (
-                      <span title={`≈${formatUsd(order.estHoldbackValue)}`}>+{order.estHoldback.toFixed(8)}</span>
+                    {Number.isFinite(order.estHoldback) ? (
+                      <span title={`≈${formatUsd(order.estHoldback * order.price)}`}>+{order.estHoldback.toFixed(8)}</span>
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">

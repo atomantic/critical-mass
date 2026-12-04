@@ -67,8 +67,8 @@ describe('engine status projection', () => {
     };
     position.celestialBodies = [body, { ...body, id: 'body-2', tpOrderId: 'tp-2' }];
     const orders = [
-      { orderId: 'entry-1', type: 'entry', price: 90, staleMs: 0 },
-      { orderId: 'tp-1', type: 'take_profit', price: 110, size: 1.9 },
+      { orderId: 'entry-1', type: 'entry', price: 90, staleMs: 0, status: 'open' },
+      { orderId: 'tp-1', type: 'take_profit', price: 110, size: 1.9, status: 'open' },
     ];
     engine._test.setOrderExecutor({
       capabilities: { liveReconciliation: true },
@@ -88,6 +88,11 @@ describe('engine status projection', () => {
     assert.equal(tp.bodyId, body.id);
     assert.equal(tp.bodyCostBasis, 200);
     assert.equal(tp.bodyBtcQty, 2);
+    assert.equal(tp.estCostBasis, 190);
+    assert.equal(tp.estSellFee, 209 * DEFAULT_FEE_RATE_PER_SIDE);
+    assert.equal(tp.estPnl, 209 - tp.estSellFee - tp.estCostBasis);
+    assert.ok(Math.abs(tp.estHoldback - 0.1) < 1e-10);
+    assert.equal(status.celestial.expectedGainAtTarget, tp.estPnl + status.pendingOrders[2].estPnl);
     assert.equal(orders[1].type, 'take_profit', 'enrichment must not mutate executor orders');
     assert.equal(status.pendingEntryStaleMs, 0);
     assert.equal(status.effectiveStaleMs, 1234);
@@ -131,7 +136,12 @@ describe('engine status projection', () => {
 
   it('uses dry-run orders for stale timing while preserving the separate simulated payload', () => {
     const engine = makeEngine(true);
-    const dryRun = { pendingOrders: [{ orderId: 'sim-entry', type: 'entry', staleMs: 987 }] };
+    const body = { id: 'paper', tier: 'moon', tpOrderId: 'paper-tp', assetQty: 2, costBasis: 200, avgPrice: 100 };
+    engine._getPositionState().celestialBodies = [body];
+    const entry = { orderId: 'sim-entry', type: 'entry', staleMs: 987 };
+    const tp = { orderId: body.tpOrderId, type: 'body_tp', price: 110, size: 1.5, status: 'open' };
+    const dryRun = { pendingOrders: [entry, tp] };
+    engine._getConfig().feeRate = 0;
     engine._getConfig().orderStaleMs = 654;
     engine._test.setOrderExecutor({
       capabilities: { liveReconciliation: false },
@@ -141,7 +151,13 @@ describe('engine status projection', () => {
     });
     const status = engine.getStatus();
     assert.equal(status.isDryRun, true);
-    assert.strictEqual(status.dryRun, dryRun);
+    assert.strictEqual(status.dryRun.pendingOrders[0], entry);
+    const simulated = status.dryRun.pendingOrders[1];
+    assert.equal(simulated.estPnl, 15);
+    assert.equal(simulated.estSellFee, 0);
+    assert.equal(simulated.estHoldback, 0.5);
+    assert.equal(status.celestial.expectedGainAtTarget, simulated.estPnl);
+    assert.equal('estPnl' in tp, false);
     assert.deepEqual(status.pendingOrders, []);
     assert.deepEqual(status.placementIntents, []);
     assert.equal(status.pendingEntryStaleMs, 987);

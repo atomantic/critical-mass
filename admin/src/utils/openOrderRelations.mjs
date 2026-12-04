@@ -27,9 +27,8 @@
  */
 import { pairCycleFills, buyPairKey, isBodyOwnedFill } from '../../../shared/cycle-pairing.mjs'
 import { deriveDryRunFillGroups } from './regimeFillGroups.mjs'
-import { computeOpenOrderEstimate, isTpOrderType } from './openOrderEstimates.mjs'
-
-export { isTpOrderType }
+export const isTpOrderType = (type) =>
+  type === 'take_profit' || type === 'satellite_tp' || type === 'body_tp'
 
 const fillQuote = (fill) => fill.quoteAmount || fill.size * fill.price
 
@@ -154,28 +153,21 @@ export function relatedBuysForOrder(order, { bodyLookup, index, fills, dryRunFil
 }
 
 /**
- * The Open Orders table rows: every `open` order decorated with its estimates
- * (openOrderEstimates.mjs), related buys and age, sorted by price descending.
+ * The Open Orders table rows: preserve the server estimates and attach related
+ * buys and age, sorted by price descending.
  * @param {object[]} pendingOrders - status pending orders (any status)
  * @param {object} ctx
  * @param {Map<string, object>} ctx.bodyLookup - celestial bodies by tpOrderId
  * @param {ReturnType<typeof buildOpenOrderRelationIndex>} ctx.index
- * @param {number} [ctx.avgCost] - position.avgCostBasis
- * @param {number} [ctx.holdbackRatio]
- * @param {number} [ctx.feeRatePerSide]
  * @param {number} ctx.now - ms timestamp the ages are measured from
  */
-export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, avgCost, holdbackRatio, feeRatePerSide, now }) {
+export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, now }) {
   return pendingOrders
     .filter(o => o.status === 'open')
-    .map(order => {
-      const isTpOrder = isTpOrderType(order.type)
-      const bodyData = isTpOrder ? bodyLookup.get(order.orderId) : null
-      const estimate = computeOpenOrderEstimate(
-        order, bodyData, { avgCost, holdbackRatio, feeRatePerSide }
-      )
-      const relatedBuys = relatedBuysForOrder(order, { bodyLookup, index })
-      return { ...order, ...estimate, age: now - order.placedAt, relatedBuys }
-    })
+    .map(order => ({
+      ...order,
+      age: now - order.placedAt,
+      relatedBuys: relatedBuysForOrder(order, { bodyLookup, index }),
+    }))
     .sort((a, b) => (b.price || 0) - (a.price || 0))
 }
