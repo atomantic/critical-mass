@@ -12,6 +12,8 @@ const { REGIME_DEFAULTS, MERGE_PROXIMITY_BOUNDS } = require('../shared/regime-fi
 const DEFAULT_MAX_USDC_DEPLOYED = REGIME_DEFAULTS.maxUsdcDeployed;
 // Legacy input remains readable for the engine's startup warning.
 const LEGACY_CELESTIAL_FLAG = 'celestialEnabled';
+// Retired no-op setting (#2578): dropped on load and save, accepted in old archives.
+const LEGACY_TP_UPDATE_THRESHOLD = 'tpUpdateThresholdPct';
 
 // Fund identifiers use uppercase on creation; lookups also accept lowercase.
 const STRICT_PAIR_RE = /^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/;
@@ -265,6 +267,7 @@ const resolveFundConfig = (globalConfig, fundBlock) => ({
 const resolveRegimeConfig = (fundBlock) => {
   const merged = { ...REGIME_DEFAULTS, ...(fundBlock?.regime || {}) };
   delete merged[LEGACY_CELESTIAL_FLAG];
+  delete merged[LEGACY_TP_UPDATE_THRESHOLD];
   // Migrate old config key from disk
   const _oldKey = 'max' + 'BtcExposure'; // constructed to avoid refactoring scripts
   if (_oldKey in merged) {
@@ -330,6 +333,7 @@ const normalizeExchangeBlock = (exchangeBlock) => {
 
 module.exports = {
   LEGACY_CELESTIAL_FLAG,
+  LEGACY_TP_UPDATE_THRESHOLD,
   DEFAULTS,
   REGIME_DEFAULTS,
   GLOBAL_DEFAULTS,

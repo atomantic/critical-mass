@@ -909,7 +909,6 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
   const configFor = (over = {}) => ({
     entryOffsetBps: 10,
     entryMaxRetries: 3,
-    tpUpdateThresholdPct: 0.5,
     orderStaleMs: 30000,
     cancelRateLimitMs: 0,
     maxOpenOrders: 20,
@@ -1771,7 +1770,6 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
   const configFor = (over = {}) => ({
     entryOffsetBps: 10,
     entryMaxRetries: 3,
-    tpUpdateThresholdPct: 0.5,
     orderStaleMs: 30000,
     cancelRateLimitMs: 0,
     maxOpenOrders: 20,

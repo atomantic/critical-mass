@@ -26,7 +26,6 @@ describe('dry-run and celestial lifecycle structured logging (#253)', () => {
     const config = {
       entryOffsetBps: 0,
       orderStaleMs: 60_000,
-      tpUpdateThresholdPct: 0.5,
       holdbackRatio: 0.5,
       feeRate: 0.001,
     };

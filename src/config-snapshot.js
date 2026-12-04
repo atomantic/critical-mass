@@ -16,6 +16,7 @@ const {
   GLOBAL_PORTABLE_SECTION_KEYS,
   REGIME_DEFAULTS,
   LEGACY_CELESTIAL_FLAG,
+  LEGACY_TP_UPDATE_THRESHOLD,
   EXCHANGE_LEVEL_KEYS,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
@@ -91,7 +92,7 @@ const SNAPSHOT_GLOBAL_KEYS = Object.freeze([...new Set([
   ...GLOBAL_PORTABLE_SECTION_KEYS,
 ])]);
 
-const RETIRED_REGIME_FIELDS = [LEGACY_CELESTIAL_FLAG];
+const RETIRED_REGIME_FIELDS = [LEGACY_CELESTIAL_FLAG, LEGACY_TP_UPDATE_THRESHOLD];
 
 /**
  * Snapshot FIELD revision: allowlist size plus two per retired field,

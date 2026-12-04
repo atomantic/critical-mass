@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeEntryBid, isTpUpdateBelowThreshold } = require('../src/executor-order-math');
+const { computeEntryBid } = require('../src/executor-order-math');
 
 describe('computeEntryBid', () => {
   it('applies the offset and rounds at the configured tick', () => {
@@ -28,24 +28,5 @@ describe('computeEntryBid', () => {
         rejected: 'invalid bid/ask',
       });
     }
-  });
-});
-
-describe('isTpUpdateBelowThreshold', () => {
-  const config = { currentSize: 100, nextSize: 100.5, tpUpdateThresholdPct: 0.5 };
-
-  it('skips an update when both changes are strictly below threshold', () => {
-    assert.equal(isTpUpdateBelowThreshold(100, 100.25, config), true);
-    assert.equal(isTpUpdateBelowThreshold(100, 99.75, { ...config, nextSize: 99.5 }), true);
-  });
-
-  it('keeps an update when either change reaches threshold', () => {
-    assert.equal(isTpUpdateBelowThreshold(100, 100.5, config), false);
-    assert.equal(isTpUpdateBelowThreshold(100, 100.25, { ...config, nextSize: 101 }), false);
-  });
-
-  it('cannot skip an update without a positive current price and size', () => {
-    assert.equal(isTpUpdateBelowThreshold(0, 0, config), false);
-    assert.equal(isTpUpdateBelowThreshold(100, 100, { ...config, currentSize: 0, nextSize: 0 }), false);
   });
 });

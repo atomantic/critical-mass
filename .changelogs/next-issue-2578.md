@@ -1,0 +1,1 @@
+- Removed the "TP Update Threshold %" fund setting. It had no effect on take-profit orders. Existing configs and older backups that still carry it load and restore normally.

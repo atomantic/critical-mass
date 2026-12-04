@@ -725,6 +725,23 @@ describe('saveConfig', () => {
     } });
   });
 
+  it('drops the retired TP Update Threshold setting on load and the next save, fund-level and per-pair', () => {
+    const user = { exchanges: {
+      coinbase: { productId: 'BTC-USDC', regime: { tpUpdateThresholdPct: 0.5, maxCelestialBodies: 6 } },
+      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { tpUpdateThresholdPct: 2, maxCelestialBodies: 8 } } } },
+    } };
+    const mocks = setupFsMocks({ user });
+
+    assert.equal(getRegimeConfig('coinbase', 'BTC-USDC').tpUpdateThresholdPct, undefined);
+    assert.equal(getRegimeConfig('gemini', 'BTCUSD').tpUpdateThresholdPct, undefined);
+    saveConfig(loadConfig());
+
+    assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
+      coinbase: { productId: 'BTC-USDC', regime: { maxCelestialBodies: 6 } },
+      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { maxCelestialBodies: 8 } } } },
+    } });
+  });
+
   it('preserves the existing config file permission mode on the atomic write', (t) => {
     // A non-default seeded mode catches replacement with the 0600 fallback.
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } }, user: { global: { schedulerInterval: 2 } }, mode: 0o640 });
