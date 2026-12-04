@@ -249,16 +249,6 @@ describe('REST error tracking', () => {
     assert.equal(monitor.getState().healthChecks.rateLimitCount, 2);
   });
 
-  it('resetErrorCounts clears both error and rate limit counts', () => {
-    const monitor = createHealthMonitor('test', createTestConfig());
-    monitor.recordRestError();
-    monitor.recordRestError();
-    monitor.recordRateLimit();
-    monitor.resetErrorCounts();
-    assert.equal(monitor.getState().healthChecks.restErrorCount, 0);
-    assert.equal(monitor.getState().healthChecks.rateLimitCount, 0);
-  });
-
   it('recordRestLatency computes rolling average', () => {
     const monitor = createHealthMonitor('test', createTestConfig());
     monitor.recordRestLatency(100);

@@ -238,6 +238,13 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger }) 
   // carries this fund's client order id.
   delete position.activeTpOrderId;
   delete position.lastTpPrice;
+
+  if (Object.hasOwn(position, '_cancelOnStartup')) {
+    logger.warn(`⚠️ Dropping retired startup cancellation IDs: ${JSON.stringify(position._cancelOnStartup)}`, {
+      stateFile,
+    });
+    delete position._cancelOnStartup;
+  }
 };
 
 /**

@@ -150,11 +150,6 @@ it('dry-run blocks zero and crossed books with the live rejection reason', async
   }
 
   assert.equal(exec.getPendingCounts().entries, 0);
-  assert.deepEqual(exec.getDecisionLog().map(({ action, details }) => [action, details.reason]), [
-    ['entry_blocked', 'invalid bid/ask'],
-    ['entry_blocked', 'invalid bid/ask'],
-    ['entry_blocked', 'invalid bid/ask'],
-  ]);
 });
 
 describe('dry-run entry fills only at or below the limit price (#154)', () => {

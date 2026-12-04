@@ -4,11 +4,8 @@
  *
  * Calculates entry sizes based on:
  * - Current regime (HARVEST/CAUTION/TREND scale factors)
- * - Ladder step position (geometric scaling)
- * - Liquidity factor (if L2 depth available)
+ * - Liquidity factor based on the price divergence from average cost
  * - Remaining budget cap
- *
- * Replaces Fibonacci scaling with liquidity-aware sizing.
  */
 
 const { roundUSDC, roundAsset } = require('./volatility-utils');
@@ -34,18 +31,16 @@ const createPositionSizer = (exchange, config) => {
    * @param {number} params.totalCostBasis - Current cost basis
    * @param {number} [params.currentPrice] - Current asset price
    * @param {number} [params.avgCostBasis] - Average cost per unit
-   * @param {number} [params.bidDepthUsdc] - Bid depth in USDC (optional)
-   * @param {number} [params.baselineDepth] - Baseline depth for comparison (optional)
    * @returns {{sizeUsdc: number, sizeBTC: number, factors: Object}}
    */
   const calculateEntrySize = (params) => {
-    const { regime, cycleBuys, totalCostBasis, bidDepthUsdc, baselineDepth, currentPrice, avgCostBasis } = params;
+    const { regime, cycleBuys, totalCostBasis, currentPrice, avgCostBasis } = params;
 
     // Get regime scale factor
     const regimeScale = getRegimeScale(regime);
 
     // Get liquidity factor
-    const liquidityFactor = calculateLiquidityFactor(cycleBuys, bidDepthUsdc, baselineDepth, currentPrice, avgCostBasis);
+    const liquidityFactor = calculateLiquidityFactor(cycleBuys, currentPrice, avgCostBasis);
 
     // Calculate raw size
     let sizeUsdc = config.baseSizeUsdc * regimeScale * liquidityFactor;
@@ -93,23 +88,12 @@ const createPositionSizer = (exchange, config) => {
 
   /**
    * Calculate liquidity factor
-   * If L2 depth available: sqrt(depth / baseline)
-   * Fallback: divergence-based scaling from average cost basis
    * @param {number} cycleBuys - Current cycle buy count
-   * @param {number} [bidDepthUsdc] - Current bid depth
-   * @param {number} [baselineDepth] - Baseline depth
    * @param {number} [currentPrice] - Current market price
    * @param {number} [avgCostBasis] - Average cost basis per unit
    * @returns {number} Liquidity factor
    */
-  const calculateLiquidityFactor = (cycleBuys, bidDepthUsdc, baselineDepth, currentPrice, avgCostBasis) => {
-    // If L2 depth is available, use sqrt scaling
-    if (bidDepthUsdc !== undefined && baselineDepth !== undefined && baselineDepth > 0) {
-      const depthRatio = bidDepthUsdc / baselineDepth;
-      const factor = Math.sqrt(depthRatio);
-      return Math.min(factor, config.liquidityFactorCap);
-    }
-
+  const calculateLiquidityFactor = (cycleBuys, currentPrice, avgCostBasis) => {
     // Divergence-based scaling: scale up when price drops below avg cost
     if (cycleBuys === 0 || !avgCostBasis || !currentPrice || avgCostBasis <= 0 || currentPrice <= 0) {
       return 1.0;
@@ -130,16 +114,6 @@ const createPositionSizer = (exchange, config) => {
   const calculateBTCQuantity = (sizeUsdc, price) => {
     if (price <= 0) return 0;
     return roundAsset(sizeUsdc / price);
-  };
-
-  /**
-   * Check if size meets minimum order requirements
-   * @param {number} sizeUsdc - Size in USDC
-   * @param {number} minOrderSize - Minimum order size
-   * @returns {boolean}
-   */
-  const meetsMinimum = (sizeUsdc, minOrderSize) => {
-    return sizeUsdc >= minOrderSize;
   };
 
   /**
@@ -184,71 +158,12 @@ const createPositionSizer = (exchange, config) => {
     };
   };
 
-  /**
-   * Get sizing summary for logging
-   * @param {Object} factors - Sizing factors from calculateEntrySize
-   * @returns {string}
-   */
-  const getSizingSummary = (factors) => {
-    const { base, regimeScale, liquidityFactor, remainingBudget, regime, cycleBuys, currentPrice, avgCostBasis } = factors;
-    const divergencePct = (currentPrice && avgCostBasis && avgCostBasis > 0)
-      ? Math.max(0, (avgCostBasis - currentPrice) / avgCostBasis) * 100
-      : 0;
-    return `base=$${base} regime=${regime}(${regimeScale}) liq=${liquidityFactor.toFixed(2)} div=${divergencePct.toFixed(1)}% buys=${cycleBuys} budget=$${remainingBudget.toFixed(0)}`;
-  };
-
-  /**
-   * Preview sizing for multiple ladder steps
-   * Useful for planning/UI display
-   * @param {RegimeMode} regime - Current regime
-   * @param {number} maxSteps - Maximum steps to preview
-   * @returns {Array<{step: number, sizeUsdc: number}>}
-   */
-  const previewLadder = (regime, maxSteps = 10) => {
-    const preview = [];
-    let cumulativeCost = 0;
-
-    for (let step = 0; step < maxSteps; step++) {
-      const result = calculateEntrySize({
-        regime,
-        cycleBuys: step,
-        totalCostBasis: cumulativeCost,
-      });
-
-      if (result.sizeUsdc <= 0) break;
-
-      preview.push({
-        step,
-        sizeUsdc: result.sizeUsdc,
-      });
-
-      cumulativeCost += result.sizeUsdc;
-    }
-
-    return preview;
-  };
-
-  /**
-   * Calculate total potential deployment for a ladder
-   * @param {RegimeMode} regime - Regime mode
-   * @param {number} maxSteps - Maximum steps
-   * @returns {number} Total USDC
-   */
-  const calculateTotalLadder = (regime, maxSteps = 10) => {
-    const preview = previewLadder(regime, maxSteps);
-    return preview.reduce((sum, step) => sum + step.sizeUsdc, 0);
-  };
-
   return {
     calculateEntrySize,
     calculateBTCQuantity,
     calculateTakeProfitSize,
-    meetsMinimum,
     getRegimeScale,
     calculateLiquidityFactor,
-    getSizingSummary,
-    previewLadder,
-    calculateTotalLadder,
   };
 };
 

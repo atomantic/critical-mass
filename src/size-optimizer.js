@@ -294,50 +294,6 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
   };
 
   /**
-   * Preview what the sizing would be for a given balance
-   * @param {number} balance - USDC balance to calculate for
-   * @returns {Object} Preview of sizing values
-   */
-  const previewSizing = (balance) => {
-    const targetUtilization = config.sizeTargetUtilization || 0.90;
-    const maxCycleBuys = config.maxCycleBuys;
-
-    // Assumes factor=1.0 per step (divergence scaling is unknowable at planning time)
-    const totalMultiplier = maxCycleBuys;
-    const targetDeployment = balance * targetUtilization;
-    const optimalBaseSizeUsdc = roundUSDC(targetDeployment / totalMultiplier);
-
-    // Calculate expected deployment per regime
-    const harvestScale = config.harvestScale || 1.0;
-    const cautionScale = config.cautionScale || 0.5;
-
-    const harvestDeployment = optimalBaseSizeUsdc * totalMultiplier * harvestScale;
-    const cautionDeployment = optimalBaseSizeUsdc * totalMultiplier * cautionScale;
-
-    return {
-      balance,
-      targetUtilization,
-      targetDeployment,
-      totalMultiplier: roundUSDC(totalMultiplier),
-      maxCycleBuys,
-      optimalBaseSizeUsdc,
-      currentBaseSizeUsdc: config.baseSizeUsdc,
-      expectedDeployment: {
-        harvest: roundUSDC(harvestDeployment),
-        caution: roundUSDC(cautionDeployment),
-      },
-      currentDeployment: {
-        harvest: roundUSDC(config.baseSizeUsdc * totalMultiplier * harvestScale),
-        caution: roundUSDC(config.baseSizeUsdc * totalMultiplier * cautionScale),
-      },
-      utilizationPercent: {
-        harvest: roundUSDC((harvestDeployment / balance) * 100),
-        caution: roundUSDC((cautionDeployment / balance) * 100),
-      },
-    };
-  };
-
-  /**
    * Export state for persistence
    * @returns {OptimizerState}
    */
@@ -426,7 +382,6 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
     recordCycle,
     invalidateBalance,
     evaluate,
-    previewSizing,
     getStatus,
     exportState,
     importState,
