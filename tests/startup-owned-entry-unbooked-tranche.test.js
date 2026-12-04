@@ -52,6 +52,7 @@ after(async () => {
 });
 
 const EXCHANGE = 'coinbase';
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
 const ORDER_ID = 'entry-756';
 const BODY_TP = 'tp-body-b';
 const PRICE = 50000;
@@ -130,7 +131,8 @@ const bootEngine = async (pair, exchange, { trackerIngested = false } = {}) => {
   const adapter = {
     getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     getCurrentPrice: async () => PRICE,
-    getOpenOrders: async () => exchange.openOrders,
+    // Engine entries carry the fund tag; startup only acts on tagged orphans (#2574).
+    getOpenOrders: async () => exchange.openOrders.map(o => ({ clientOrderId: createEngineClientOrderId(EXCHANGE, pair), ...o })),
     getAccountBalance: async () => ({ available: 0, hold: 0 }),
     getOrder: async (id) => exchange.orders[id] || { orderId: id, status: 'OPEN', filledSize: 0 },
     getOrderFills: async (id) => exchange.fills.filter(f => f.orderId === id),

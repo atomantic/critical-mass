@@ -301,22 +301,15 @@ describe('restore-to-startup recovery-buy ownership (#1893)', () => {
     fs.rmSync(path.join(JUNK_DIR, 'manual-trades.json'));
   });
 
-  it('a valid corrective-buy sidecar spares its open buy at startup (control)', async () => {
-    fs.mkdirSync(JUNK_DIR, { recursive: true });
-    fs.writeFileSync(path.join(JUNK_DIR, 'pending-corrective-buys.json'), JSON.stringify([{ buyOrderId: OPEN_BUY, filled: false, cancelled: false }]));
-    assert.deepEqual(await runStartup(), []);
-    fs.rmSync(path.join(JUNK_DIR, 'pending-corrective-buys.json'));
-  });
-
-  it('keeps ownership from readable rows when a sibling row is unreadable', async () => {
-    fs.mkdirSync(JUNK_DIR, { recursive: true });
-    fs.writeFileSync(path.join(JUNK_DIR, 'manual-trades.json'), JSON.stringify({ trades: [{ id: 'mt-1', buyOrderId: OPEN_BUY, status: 'buy_pending' }, null] }));
-    assert.deepEqual(await runStartup(), []);
-    fs.writeFileSync(path.join(JUNK_DIR, 'manual-trades.json'), JSON.stringify({ trades: [{ id: 'mt-1', buyOrderId: OPEN_BUY, status: 'buy_pending' }] }));
-    fs.writeFileSync(path.join(JUNK_DIR, 'pending-corrective-buys.json'), JSON.stringify([null, { buyOrderId: 'other', filled: false }]));
-    assert.deepEqual(await runStartup(), []);
-    fs.rmSync(path.join(JUNK_DIR, 'manual-trades.json'));
-    fs.rmSync(path.join(JUNK_DIR, 'pending-corrective-buys.json'));
+  it('cancels a tagged unfilled orphan buy (control for the tag gate)', async () => {
+    const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+    const cancelled = [];
+    const { api } = make({}, { adapter: {
+      getOpenOrders: async () => [{ ...openBuy, orderId: 'tagged-orphan', clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR) }],
+      cancelOrder: async (id) => { cancelled.push(id); return { success: true }; },
+    } });
+    await api.restoreAll();
+    assert.deepEqual(cancelled, ['tagged-orphan']);
   });
 });
 

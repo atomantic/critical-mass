@@ -88,8 +88,9 @@ const { tradeEvents } = require('../src/trade-events');
 const savedRow = (orderId, extra = {}) => ({
   orderId, price: 2000, assetQty: 0.01, sizeUsdc: 20, placedAt: Date.now() - 60000, ...extra,
 });
-const openRow = (orderId, filledSize = 0) => ({
-  ...savedRow(orderId), side: 'BUY', status: 'OPEN', size: 0.01 - filledSize,
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const openRow = (orderId, filledSize = 0, clientOrderId = undefined) => ({
+  ...savedRow(orderId), ...(clientOrderId ? { clientOrderId } : {}), side: 'BUY', status: 'OPEN', size: 0.01 - filledSize,
   originalSize: 0.01, filledSize, filledValue: filledSize * 2000, averageFilledPrice: 2000,
 });
 const persistedPosition = (pair) => JSON.parse(fs.readFileSync(
@@ -139,7 +140,8 @@ describe('startup recovery step boundaries (#1006)', () => {
     const pair = '__startup_steps_mixed__';
     const calls = [];
     const openOrders = [openRow('saved', 0.004), openRow('corrective'), openRow('manual'),
-      openRow('ladder'), openRow('partial-orphan', 0.003), openRow('clean-orphan')];
+      openRow('ladder'), openRow('partial-orphan', 0.003, createEngineClientOrderId('coinbase', pair)),
+      openRow('clean-orphan', 0, createEngineClientOrderId('coinbase', pair))];
     const eng = makeEngine(pair, {
       getOpenOrders: async () => { calls.push('open'); return openOrders; },
       getOrderFills: async (id) => {
@@ -153,15 +155,6 @@ describe('startup recovery step boundaries (#1006)', () => {
       restorePendingOrder: (id, opts) => calls.push(`restore:${opts.type}:${id}`),
       handleOrderFill: (id) => calls.push(`book:${id}`),
     });
-    const dir = isolatedData.fundDir('coinbase', pair);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'pending-corrective-buys.json'), JSON.stringify([
-      { buyOrderId: 'corrective' }, { buyOrderId: 'clean-orphan', filled: true },
-    ]));
-    fs.writeFileSync(path.join(dir, 'manual-trades.json'), JSON.stringify({ trades: [
-      { buyOrderId: 'manual', status: 'buy_pending' },
-      { buyOrderId: 'clean-orphan', status: 'completed' },
-    ] }));
     const pos = eng._getPositionState();
     pos.pendingEntryOrders = [savedRow('saved')];
     pos.pendingLadderOrders = [savedRow('ladder', { ladderIndex: 0 })];
@@ -192,27 +185,19 @@ describe('startup recovery step boundaries (#1006)', () => {
     }
   });
 
-  for (const invalidFile of [null, 'pending-corrective-buys.json', 'manual-trades.json']) {
-    it(`continues independent exclusion reads when ${invalidFile || 'both files are missing'}`, async () => {
-      const pair = `__startup_steps_files_${invalidFile || 'missing'}__`;
-      const cancelled = [];
-      const eng = makeEngine(pair, {
-        getOpenOrders: async () => [openRow('corrective'), openRow('manual')],
-        cancelOrder: async id => { cancelled.push(id); return { success: true }; },
-      });
-      const dir = isolatedData.fundDir('coinbase', pair);
-      fs.mkdirSync(dir, { recursive: true });
-      if (invalidFile) {
-        fs.writeFileSync(path.join(dir, 'pending-corrective-buys.json'),
-          invalidFile === 'pending-corrective-buys.json' ? '{broken' : '[{"buyOrderId":"corrective"}]');
-        fs.writeFileSync(path.join(dir, 'manual-trades.json'),
-          invalidFile === 'manual-trades.json' ? '{broken' : '{"trades":[{"buyOrderId":"manual","status":"buy_pending"}]}');
-      }
-      assert.equal((await eng.start()).success, true);
-      assert.deepEqual(cancelled, invalidFile === 'pending-corrective-buys.json' ? ['corrective']
-        : invalidFile === 'manual-trades.json' ? ['manual'] : ['corrective', 'manual']);
+  it('leaves untagged and other-fund open buys alone without any exclusion file (#2574)', async () => {
+    const pair = '__startup_steps_untagged__';
+    const cancelled = [];
+    const eng = makeEngine(pair, {
+      getOpenOrders: async () => [
+        openRow('untagged'), openRow('manual'),
+        openRow('other-fund', 0, createEngineClientOrderId('coinbase', '__other_fund__')),
+      ],
+      cancelOrder: async id => { cancelled.push(id); return { success: true }; },
     });
-  }
+    assert.equal((await eng.start()).success, true);
+    assert.deepEqual(cancelled, []);
+  });
 
   it('prefetches saved statuses concurrently and retains unresolved entries and ladder rungs for retry', async () => {
     const pair = '__startup_steps_unknown__';

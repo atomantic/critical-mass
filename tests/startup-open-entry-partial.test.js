@@ -47,6 +47,7 @@ after(async () => {
 });
 
 const ORDER_ID = 'entry-1';
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
 const T1 = { tradeId: 'entry-1-t1', orderId: ORDER_ID, side: 'buy', size: 0.004, price: 50000, netFee: 0 };
 const T2 = { tradeId: 'entry-1-t2', orderId: ORDER_ID, side: 'buy', size: 0.006, price: 50000, netFee: 0 };
 const withTime = (f) => ({ ...f, tradeTime: new Date(Date.now() - 30000).toISOString() });
@@ -66,17 +67,19 @@ const OPEN_PARTIAL = {
  * @param {{ fills: Object[] }} fillSource - mutable: getOrderFills returns fillSource.fills
  * @param {Object} [openOrder] - the order getOpenOrders reports
  */
-const makeEngine = (pair, fillSource, openOrder = OPEN_PARTIAL) => {
+const makeEngine = (pair, fillSource, openOrder = OPEN_PARTIAL, adapterOver = {}) => {
   const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
   eng._test.setAdapter({
     getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     getCurrentPrice: async () => 50000,
-    getOpenOrders: async () => [openOrder],
+    // Engine entries carry the fund tag; startup only acts on tagged orphans (#2574).
+    getOpenOrders: async () => [{ clientOrderId: createEngineClientOrderId('coinbase', pair), ...openOrder }],
     getAccountBalance: async () => ({ available: 0, hold: 0 }),
     getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     getOrderFills: async () => fillSource.fills.map(withTime),
     cancelOrder: async () => ({ success: true }),
     loadCredentials: () => ({ apiKey: 'test', apiSecret: 'test' }),
+    ...adapterOver,
   });
   const restored = [];
   const restoreSpecs = [];
@@ -306,6 +309,27 @@ describe('startup booking of partially-filled open entries (issue #671)', () => 
     });
     const held = bodiesFor(eng._getPositionState()).reduce((sum, b) => sum + b.assetQty, 0);
     assert.ok(Math.abs(held - 0.002) < 1e-9, `only the unsettled tranche is booked (got ${held})`);
+  });
+
+  it('an untagged or other-fund partially filled open buy gets no body, no ledger rows, no adoption and no cancel (#2574)', async () => {
+    const otherFundTag = createEngineClientOrderId('coinbase', '__some_other_fund__');
+    for (const [suffix, clientOrderId] of [['u', 'ui-manual-buy-1'], ['f', otherFundTag]]) {
+      const pair = `__teststartuppartial_untagged_${suffix}__`;
+      const cancelled = [];
+      const { eng, restored } = makeEngine(pair, { fills: [T1] }, { ...OPEN_PARTIAL, clientOrderId }, {
+        cancelOrder: async (id) => { cancelled.push(id); return { success: true }; },
+      });
+      const result = await eng.start();
+      assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+      const p = eng._getPositionState();
+      assert.equal(bodiesFor(p).length, 0, 'no body');
+      assert.ok(!(p.pendingEntryOrders || []).some(e => e.orderId === ORDER_ID), 'not adopted as a pending entry');
+      assert.ok(!restored.includes(ORDER_ID), 'executor never tracks it');
+      assert.deepEqual(cancelled, [], 'never cancelled');
+      const ledger = createFillLedger('coinbase', pair, pair, { quiet: true });
+      assert.equal(ledger.getAllFills().length, 0, 'no ledger rows');
+      assert.equal((p.celestialBodies || []).filter(b => b.tpOrderId).length, 0, 'no TP sell');
+    }
   });
 
   it('adopted orphan entry: persisted to pendingEntryOrders and its tranche booked into a body', async () => {

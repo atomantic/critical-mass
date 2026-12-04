@@ -61,6 +61,8 @@ const FILLED_SIZE = 0.25;
 const REMAINING_SIZE = ORIGINAL_SIZE - FILLED_SIZE;
 const PRICE = 2000;
 
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+
 const makeAdapter = (over = {}) => ({
   getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
   getCurrentPrice: async () => PRICE,
@@ -73,6 +75,7 @@ const makeAdapter = (over = {}) => ({
     originalSize: ORIGINAL_SIZE,
     price: PRICE,
     filledSize: FILLED_SIZE,
+    clientOrderId: createEngineClientOrderId('coinbase', '__testorphanentry__'),
     createdTime: new Date(Date.now() - 60000).toISOString(),
   }],
   getAccountBalance: async () => ({ available: 0, hold: 0 }),
