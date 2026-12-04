@@ -6,8 +6,7 @@
 const fs = require('fs');
 const { getExchangeKeysPath } = require('../fund-paths');
 const { createContextLogger } = require('../logger');
-const { loadConfig } = require('../dca-engine');
-const { getQuoteCurrency } = require('../config-utils');
+const { getQuoteCurrency, getFundConfig } = require('../config-utils');
 const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapters/key-validation');
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
@@ -118,7 +117,7 @@ module.exports = (app, deps) => {
     const { getAdapter } = require('../adapters');
 
     const adapter = getAdapter(exchange);
-    const exchangeConfig = loadConfig(exchange);
+    const exchangeConfig = getFundConfig(exchange);
     const productId = exchangeConfig.productId || '';
     const quoteCurrency = getQuoteCurrency(productId);
 

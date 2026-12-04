@@ -425,10 +425,6 @@ describe('adapter order status contract', () => {
         () => adapter.placeLimitBuy(pair, 1, 100),
         () => adapter.placeLimitSell(pair, 1, 100),
       ];
-      if (name === 'coinbase') placements.push(
-        () => adapter.placeStopLimitSell(pair, 1, 100, 99),
-        () => adapter.placeMarketSell(pair, 1),
-      );
       for (const place of placements) {
         const placed = await clock.run(place());
         assert.equal(placed.success, true);

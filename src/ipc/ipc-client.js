@@ -290,19 +290,6 @@ const createIPCClient = (url, name, options = {}) => {
   };
 
   /**
-   * Config updates use the same bounded pending admission and acknowledgements
-   * as requests. Legacy callers may ignore the promise; failures are contained.
-   * @param {*} payload
-   * @param {string} [exchange]
-   * @param {string} [pair]
-   */
-  const sendConfigUpdate = (payload, exchange, pair) =>
-    sendRequest(MSG_TYPE.CONFIG_UPDATE, 'config_update', payload, exchange, pair, DEFAULT_TIMEOUT).catch((err) => {
-      logger.warn(`⚠️ 🔗 [${name}] Config update failed: ${err.message}`, { channel: 'config_update', code: err.code });
-      return { success: false, error: err.message, code: err.code };
-    });
-
-  /**
    * Disconnect from the engine (no auto-reconnect)
    */
   const disconnect = () => {
@@ -333,7 +320,6 @@ const createIPCClient = (url, name, options = {}) => {
     connect,
     disconnect,
     request,
-    sendConfigUpdate,
     isConnected: () => connected,
   };
 };

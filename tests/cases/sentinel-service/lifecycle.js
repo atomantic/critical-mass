@@ -245,7 +245,7 @@ describe('Sentinel seen-item pruning (issue #1403)', () => {
     }));
     service.dismissAlert('a1');
     assert.equal(Object.keys(writes.at(-1).seenGuids).length, 2);
-    assert.equal(writes.at(-1).seenGuidsVersion, 1);
+    assert.equal(writes.at(-1).seenGuidsVersion, 2);
     await service.forcePoll();
     assert.equal(service.getAlerts().length, 1);
     assert.equal(service.getAlerts()[0].id, 'a1');

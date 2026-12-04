@@ -211,7 +211,7 @@ const createIPCServer = (port, name, options = {}) => {
     // Even reads may lazily load a ledger. Admit only liveness probes until
     // restore recovery and migration have completed. Automatic fund starts
     // run after the gate opens, under the start supervisor (issue #1554).
-    if (initializing && (msg.type === MSG_TYPE.REQUEST || msg.type === MSG_TYPE.CONFIG_UPDATE)) {
+    if (initializing && (msg.type === MSG_TYPE.REQUEST)) {
       const refusal = {
         success: false,
         code: 'engine-initializing',
@@ -223,7 +223,7 @@ const createIPCServer = (port, name, options = {}) => {
     }
 
     if (shuttingDown) {
-      if (msg.type === MSG_TYPE.REQUEST || msg.type === MSG_TYPE.CONFIG_UPDATE) {
+      if (msg.type === MSG_TYPE.REQUEST) {
         const refusal = {
           success: false,
           code: 'engine-shutting-down',
@@ -237,8 +237,8 @@ const createIPCServer = (port, name, options = {}) => {
       return;
     }
 
-    if (msg.type === MSG_TYPE.REQUEST || msg.type === MSG_TYPE.CONFIG_UPDATE) {
-      const channel = msg.type === MSG_TYPE.CONFIG_UPDATE ? 'config_update' : msg.channel;
+    if (msg.type === MSG_TYPE.REQUEST) {
+      const channel = msg.channel;
       const handler = requestHandlers.get(channel);
       if (!handler) {
         const response = createMessage(MSG_TYPE.RESPONSE, msg.channel, null, {
