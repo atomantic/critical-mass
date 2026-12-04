@@ -2852,7 +2852,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   } = createOperatorActions({
     core,
     callbacks,
-    replacePositionState,
     riskManager, ladderCalculator,
     dustWaitLoggedQty, tpPlacementInFlight,
     getIsRunning: () => isRunning,
