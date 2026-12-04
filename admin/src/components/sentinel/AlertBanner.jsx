@@ -14,6 +14,8 @@ const EMPTY_ALERTS = []
  */
 export default function AlertBanner() {
   const [dismissError, setDismissError] = useState(null)
+  // Status says alerts are active but their details could not be read.
+  const [detailsUnavailable, setDetailsUnavailable] = useState(false)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState({ text: '', revision: 0 })
   const alertSnapshot = useRef({ initialized: false, alerts: [] })
@@ -27,20 +29,24 @@ export default function AlertBanner() {
   // nothing to warn about.
   const readAlerts = useCallback(async ({ signal } = {}) => {
     const status = await apiGet('/api/sentinel/status', { signal })
-    if (!status.ok) return { ok: false, error: 'Status unavailable' }
+    if (!status.ok || signal?.aborted) return { ok: false, error: 'Status unavailable' }
+    setDetailsUnavailable(false)
     const { data } = status
     if (data.config?.enabled === false || !(data.criticalAlerts > 0 || data.warningAlerts > 0)) {
-      return { ok: true, data: { alerts: [], detailsUnavailable: false } }
+      return { ok: true, data: { alerts: [] } }
     }
     try {
       const page = await apiGet('/api/sentinel/alerts', { signal })
       if (!page.ok) throw new Error('Alerts unavailable')
       const items = await completePagedItems('/api/sentinel/alerts', page.data, { signal })
       const alerts = items.filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
-      return { ok: true, data: { alerts, detailsUnavailable: false } }
+      return { ok: true, data: { alerts } }
     } catch (error) {
       if (signal?.aborted) throw error
-      return { ok: true, data: { alerts: [], detailsUnavailable: true, failed: true } }
+      // Keep the last known alerts (and announce nothing): only a successful
+      // read may confirm that alerts cleared.
+      setDetailsUnavailable(true)
+      return { ok: false, error: 'Sentinel alerts unavailable.' }
     }
   }, [])
 
@@ -102,9 +108,8 @@ export default function AlertBanner() {
     minIntervalMs: 3000,
   })
   const activeAlerts = data?.alerts ?? EMPTY_ALERTS
-  const detailsUnavailable = Boolean(data?.detailsUnavailable)
   const loadError = dismissError
-    || (error || data?.failed ? 'Sentinel alerts unavailable.' : null)
+    || (error ? 'Sentinel alerts unavailable.' : null)
   const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
@@ -175,7 +180,7 @@ export default function AlertBanner() {
       <RetryBanner
         variant="inline"
         role="group"
-        onRetry={reload}
+        onRetry={() => { setDismissError(null); reload() }}
         retrying={loading}
         retryingLabel="Loading..."
         buttonVariant="link"

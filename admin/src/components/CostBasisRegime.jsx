@@ -76,7 +76,6 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
       }
       return { ok: true, data: known }
     }
-    lastRead.current = { key: fundKey, aggregates: fillsData }
     return { ok: true, data: fillsData }
   }, [exchange, pairQuery, fundKey])
 
@@ -84,6 +83,8 @@ function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
   const { data: fillAggregates, error: readError, loading: reading, reload: fetchData } = useOwnedResource(readCycles, {
     key: fundKey,
     errorMessage: 'Failed to load regime cost basis',
+    // Only an owned (not superseded) response may update the revision cache.
+    onData: data => { lastRead.current = { key: fundKey, aggregates: data } },
     events: ['regime:changed', 'regime:state'],
     filter: (event) => event?.exchange === exchange && (!pair || !event.pair || event.pair === pair),
     minIntervalMs: 2000,
