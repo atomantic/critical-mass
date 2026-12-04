@@ -107,29 +107,17 @@ const getRegimeRunningFlagPath = (exchange, pair) => {
 };
 
 /**
- * Save or remove the regime engine running flag for a fund.
+ * Save or remove the regime engine running flag for a fund. The flag decides
+ * whether the fund resumes trading after a restart, so it is written atomically.
  * @param {string} exchange
- * @param {boolean|string} isRunningOrPair - 2-arg form: isRunning. 3-arg form: pair name.
- * @param {boolean} [maybeIsRunning] - 3-arg form: isRunning
+ * @param {string} pair
+ * @param {boolean} isRunning
  */
-const saveRegimeRunningFlag = (exchange, isRunningOrPair, maybeIsRunning) => {
-  let pair;
-  let isRunning;
-  if (typeof isRunningOrPair === 'string') {
-    pair = isRunningOrPair;
-    isRunning = maybeIsRunning;
-  } else {
-    pair = undefined;
-    isRunning = isRunningOrPair;
-  }
+const saveRegimeRunningFlag = (exchange, pair, isRunning) => {
   const flagPath = getRegimeRunningFlagPath(exchange, pair);
-  const dir = path.dirname(flagPath);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(flagPath), { recursive: true });
   if (isRunning) {
-    fs.writeFileSync(
-      flagPath,
-      JSON.stringify({ running: true, startedAt: new Date().toISOString() })
-    );
+    atomicWriteSync(flagPath, JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
   } else if (fs.existsSync(flagPath)) {
     fs.unlinkSync(flagPath);
   }

@@ -4,6 +4,7 @@
 const { computeFillsWithPnL } = require('../shared/transactions-regime-pnl.mjs');
 const { sortFills, summarizeFills, paginate } = require('../shared/transactions-regime-page.mjs');
 const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+const { compareCycleIds } = require('../shared/cycle-pairing.mjs');
 
 // Page rows contain only table fields. Ledger ownership annotations and raw
 // exchange records remain server-side; accounting still uses the full ledger.
@@ -58,15 +59,6 @@ function parseAggregateQuery(input = {}) {
   return input.revision === undefined ? {} : { revision: input.revision };
 }
 
-function compareCycles(a, b) {
-  if (a === b) return 0;
-  if (a === 'current') return -1;
-  if (b === 'current') return 1;
-  if (a === 'unknown') return 1;
-  if (b === 'unknown') return -1;
-  return (parseInt(b.replace('cycle-', '')) || 0) - (parseInt(a.replace('cycle-', '')) || 0);
-}
-
 function createTransactionsReadView(readFills, readRevision) {
   let snapshot;
   let recomputations = 0;
@@ -91,7 +83,7 @@ function createTransactionsReadView(readFills, readRevision) {
       currentSnapshot();
       if (!snapshot.rows) {
         const rows = computeFillsWithPnL(snapshot.fills);
-        snapshot.cycleIds = [...new Set(rows.map(row => row.cycleId || 'current'))].sort(compareCycles);
+        snapshot.cycleIds = [...new Set(rows.map(row => row.cycleId || 'current'))].sort(compareCycleIds);
         snapshot.rows = rows;
       }
       const key = JSON.stringify([query.side, query.cycle, query.sortField, query.sortDir]);

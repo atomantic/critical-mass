@@ -1,16 +1,4 @@
-import { pairCycleFills, buyPairKey, sellPairKey } from '../../../shared/cycle-pairing.mjs'
-
-// Comparator for cycle IDs: 'current' first, numeric cycles descending, 'unknown' last
-export function compareCycleIds(a, b) {
-  if (a === b) return 0
-  if (a === 'current') return -1
-  if (b === 'current') return 1
-  if (a === 'unknown') return 1
-  if (b === 'unknown') return -1
-  const numA = parseInt(a.replace('cycle-', '')) || 0
-  const numB = parseInt(b.replace('cycle-', '')) || 0
-  return numB - numA
-}
+import { compareCycleIds, pairCycleFills, buyPairKey, sellPairKey } from '../../../shared/cycle-pairing.mjs'
 
 export function compareCycleGroupsByRecency(a, b) {
   const maxTsA = Number.isFinite(a.maxTs) ? a.maxTs : 0

@@ -15,7 +15,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { createBackup, restoreBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup-service');
+const { createBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { GLOBAL_DEFAULTS } = require('../src/config-schema');
 const { readStoredConfig } = require('../src/config-reader');
 const { createUpDownSettings } = require('../src/config-settings/updown');

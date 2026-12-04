@@ -96,6 +96,7 @@ const readRegimeStateFile = () => {
 };
 
 describe('Manual Trade Import', () => {
+  const pendingBuyOrderIds = () => new Set(store.getAll().filter(t => t.status === STATUS.BUY_PENDING && t.buyOrderId).map(t => t.buyOrderId));
   /** @type {Object} */ let fillLedger;
   /** @type {Object} */ let store;
 
@@ -1041,7 +1042,8 @@ describe('Manual Trade Import', () => {
 
       const sellResult = await importer.importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '91000' });
       const recoveryBuyOrderId = sellResult.trade.buyOrderId;
-      store.dismiss(sellResult.trade.id);
+      // DISMISSED survives only as legacy persisted state; seed it on the live record.
+      store.getById(sellResult.trade.id).status = STATUS.DISMISSED;
       assert.equal(store.getById(sellResult.trade.id).status, STATUS.DISMISSED);
 
       const pairResult = await importer.importPair({ buyOrderId: recoveryBuyOrderId, sellOrderId: 'sell-1' });
@@ -1310,7 +1312,7 @@ describe('Manual Trade Import', () => {
       assert.equal(trade.recoveryAttempts[0].exchangeStatus, 'CANCELLED');
       assert.match(trade.lastCheck.message, /no executions/);
       // A terminal order needs no orphan protection any more.
-      assert.equal(store.getPendingBuyOrderIds().has(buyOrderId), false);
+      assert.equal(pendingBuyOrderIds().has(buyOrderId), false);
     });
 
     it('reports an open order without mutating the ledger', async () => {
@@ -1526,7 +1528,7 @@ describe('Manual Trade Import', () => {
       assert.notEqual(newBuy, buyOrderId);
       assert.equal(retried.trade.status, STATUS.BUY_PENDING);
       assert.deepEqual(retried.trade.recoveryAttempts.map((a) => [a.orderId, a.outcome]), [[buyOrderId, 'cancelled'], [newBuy, null]]);
-      assert.equal(store.getPendingBuyOrderIds().has(newBuy), true);
+      assert.equal(pendingBuyOrderIds().has(newBuy), true);
 
       ex.orders[newBuy] = { status: 'FILLED', completionPercentage: 100, filledSize: 0.003 };
       ex.fills[newBuy] = [makeFill({ tradeId: 'rec-buy-2', price: 94000, size: 0.003 })];

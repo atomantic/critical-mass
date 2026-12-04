@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const backup = require('../../src/backup-service');
+const { restoreBackup } = require('./restore-backup');
 const fundPaths = require('../../src/fund-paths');
 const dryRun = require('../../src/dry-run-state');
 const { createClosedTrades } = require('../../src/closed-trades');
@@ -50,7 +51,7 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
 
   const restored = format === 'hourly'
     ? backup.restoreFundStateBackup(saved.snapshotId, 'coinbase', 'BTC-USDC', { paths })
-    : await backup.restoreBackup(saved.filename, { paths });
+    : await restoreBackup(saved.filename, { paths });
   assert.equal(restored.success, true, JSON.stringify(restored));
   const ledger = JSON.parse(fs.readFileSync(path.join(fund, 'fill-ledger.json'), 'utf8'));
   assert.deepEqual(ledger, []);

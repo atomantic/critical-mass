@@ -43,6 +43,20 @@
  */
 
 /** One satoshi of tolerance for fill pairing and manual trade recovery. */
+/**
+ * Cycle-id ordering: 'current' first, numbered cycles newest first, 'unknown' last.
+ * @param {string} a
+ * @param {string} b
+ */
+export const compareCycleIds = (a, b) => {
+  if (a === b) return 0;
+  if (a === 'current') return -1;
+  if (b === 'current') return 1;
+  if (a === 'unknown') return 1;
+  if (b === 'unknown') return -1;
+  return (parseInt(b.replace('cycle-', ''), 10) || 0) - (parseInt(a.replace('cycle-', ''), 10) || 0);
+};
+
 export const SIZE_EPSILON = 0.00000001;
 
 /**
