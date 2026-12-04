@@ -2486,8 +2486,9 @@ describe('Fill Ledger', () => {
       // not stamped with the body's TP, and core stats see no sell.
       assert.ok(result.cycleDetails.some(d => d.cycleId === 'cycle-1'));
       assert.equal(rowOf(ledger, 'core-b').sellOrderId, undefined);
+      // The row reads the body sell's own annotations through cycle pairing.
       const c1 = result.cycleDetails.find(d => d.cycleId === 'cycle-1');
-      assert.equal(c1.assetSold, 0);
+      assert.deepStrictEqual(c1, { cycleId: 'cycle-1', buys: 1, sells: 1, pnl: 7.5, holdbackAsset: 0.0002 });
       assert.equal(ledger.rebuildPositionFromFills(cycleFillsOf(ledger, 'cycle-1')).totalAsset, 0.001, 'only the core buy');
       assert.deepStrictEqual(preview.cycleDetails, result.cycleDetails, 'preview evaluates the same inherited annotations');
     });

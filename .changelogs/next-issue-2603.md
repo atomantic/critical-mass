@@ -1,0 +1,1 @@
+- Recalculate from Fills now prices its "Completed Cycles" rows the same way as Filled Orders and the dialog's own Realized P&L line, so body cycles show their real buy count, P&L and holdback instead of "0 buys, P&L: $0.00", and the rows add up to the total.

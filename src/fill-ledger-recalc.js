@@ -10,14 +10,16 @@
  * remaining orphans into recovered cycles, and renumber (#675). The planner
  * never mutates a fill or any ledger state, so preview and apply cannot
  * disagree. `fill-ledger-cycle-application.js` applies the plan to the
- * ledger's state, runs the legacy auto-link and persists.
+ * ledger's state, runs the legacy auto-link and persists. Each completed
+ * cycle's row (buys, sells, pnl, holdback) is priced from cycle pairing, the
+ * same attribution Filled Orders uses; the planner keeps no P&L total of its own.
  *
  * Accounting-adjacent: cycle ids feed `computeRealizedFromCyclePairs`. Read
  * the P&L model in CLAUDE.md before changing anything here.
  */
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
-const { isBodyOwnedFill } = require('../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, pairCycleFills, sumPairedSellsByCycle } = require('../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('./types').Fill} Fill
@@ -317,7 +319,7 @@ const ORDER_LEVEL_FIELDS = {
  *      from any core buy (or from several bodies) is left alone.
  *
  * Without this an attributed body sell reads as a legacy core sell: it
- * enters core position rebuilds and computeCycleStats, and auto-link can
+ * enters core position rebuilds, and auto-link can
  * stamp unrelated core buys with it.
  *
  * @param {Array<{fill: Fill, cycleId: string}>} attributed
@@ -437,50 +439,23 @@ const collectCycleTimestamps = (cycleMap, orphanCycles = []) => {
 };
 
 /**
- * Compute cycle statistics (P&L, holdback, cycle detail).
- * Pure helper that extracts duplicated cycle summary logic.
- * Skips body-owned, satellite, and body-linked fills in accounting.
- * @param {string} cycleId - The cycle identifier
- * @param {Fill[]} cycleFills - All fills in this cycle
- * @returns {{cycleDetail: object, pnl: number, holdbackAsset: number}} Cycle stats: detail row, unrounded pnl for accumulation, unrounded holdback
+ * One Completed Cycles row: the cycle's paired sells priced by cycle pairing
+ * (shared/cycle-pairing.mjs sumPairedSellsByCycle), the same numbers Filled
+ * Orders and the Recalculate header read. A completed cycle whose sells all
+ * priced to nothing (untracked, unpaired) reads zero.
+ * @param {string} cycleId - Planned (pre-renumbering) cycle id
+ * @param {Map<string, import('../shared/cycle-pairing.mjs').CycleSellTotals>} totals - sumPairedSellsByCycle result
+ * @returns {{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}}
  */
-const computeCycleStats = (cycleId, cycleFills) => {
-  let totalAsset = 0;
-  let totalCost = 0;
-  let sellProceeds = 0;
-  let assetSold = 0;
-
-  for (const fill of cycleFills) {
-    // Skip body-owned fills — they have independent P&L tracking
-    if (isBodyOwnedFill(fill)) continue;
-
-    if (fill.side === 'buy') {
-      totalAsset += fill.size;
-      totalCost += fill.quoteAmount + fill.netFee;
-    } else if (fill.side === 'sell') {
-      sellProceeds += fill.quoteAmount - fill.netFee;
-      assetSold += fill.size;
-    }
-  }
-
-  const avgCost = totalAsset > 0 ? totalCost / totalAsset : 0;
-  const costBasisSold = avgCost * assetSold;
-  const pnl = sellProceeds - costBasisSold;
-  const holdbackAsset = totalAsset - assetSold;
-
-  const cycleDetail = {
+const buildCycleDetail = (cycleId, totals) => {
+  const cycle = totals.get(cycleId);
+  return {
     cycleId,
-    buys: cycleFills.filter(f => f.side === 'buy' && !f.isSatellite && !f.bodyId).length,
-    sells: cycleFills.filter(f => f.side === 'sell' && !f.isSatellite && !f.bodyId).length,
-    totalAssetBought: roundAsset(totalAsset),
-    assetSold: roundAsset(assetSold),
-    holdbackAsset: roundAsset(holdbackAsset),
-    avgCost: roundUSDC(avgCost),
-    sellPrice: assetSold > 0 ? roundUSDC(sellProceeds / assetSold) : 0,
-    pnl: roundUSDC(pnl),
+    buys: cycle ? cycle.buys : 0,
+    sells: cycle ? cycle.sells : 0,
+    pnl: roundUSDC(cycle ? cycle.pnl : 0),
+    holdbackAsset: roundAsset(cycle ? cycle.holdbackAsset : 0),
   };
-
-  return { cycleDetail, pnl, holdbackAsset };
 };
 
 /**
@@ -523,9 +498,8 @@ const resolveLiveCycleStartTs = (cycleMap, liveCycleId, liveCycleStartedAt) => {
  *   adopted as the live cycle; only ever set when there was no live cycle (#675).
  * @property {{idMap: Map<string, string>, nextCycleNumber: number, renumbered: number}|null} renumbering -
  *   buildCycleRenumberingMap output; null when no recovered cycles were created.
- * @property {Array<Object>} cycleDetails - Completed cycles' stats rows, under final (renumbered) IDs.
- * @property {number} realizedPnL - Unrounded avgCost-prorated P&L of the completed cycles (diagnostic).
- * @property {number} realizedAssetPnL - Unrounded holdback of the completed cycles (diagnostic).
+ * @property {Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>} cycleDetails -
+ *   Completed cycles' rows, under final (renumbered) IDs, priced from cycle pairing.
  * @property {number} orphansFixed - Orphan fills that get a cycle (attributed + recovered).
  * @property {string|null} activeCycleId - Live cycle after adoption and renumbering.
  * @property {Object<string, string>} idMap - old → new ID for every cycle the renumbering renames.
@@ -553,7 +527,10 @@ const resolveLiveCycleStartTs = (cycleMap, liveCycleId, liveCycleStartedAt) => {
  * @returns {CycleRecalculationPlan}
  */
 const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleCompletionRatio, includeBodyOwnedBuys = true }) => {
-  const allFills = Array.from(fills).sort((a, b) => a.timestamp - b.timestamp);
+  // Ledger order feeds cycle pairing (as getDerivedRealizedPnL reads it);
+  // attribution and recovery work in timestamp order.
+  const ledgerFills = Array.from(fills);
+  const allFills = [...ledgerFills].sort((a, b) => a.timestamp - b.timestamp);
 
   // Group fills by cycleId; collect orphans (cycleId: null) separately.
   const { cycleMap, orphanFills: allOrphanFills } = groupFillsByCycle(allFills);
@@ -592,9 +569,12 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
   const patches = deriveAttributedAnnotations([...attributed, ...earlier], cycleMap);
   // Evaluate the inherited annotations on copies, so the cycleDetails match
   // what the ledger's rows read once the patches are applied.
+  /** @type {Map<Fill, Fill>} */
+  const patched = new Map();
   if (patches.size > 0) {
+    for (const [fill, patch] of patches) patched.set(fill, { ...fill, ...patch });
     for (const [id, cycleFills] of cycleMap) {
-      cycleMap.set(id, cycleFills.map(f => (patches.has(f) ? { ...f, ...patches.get(f) } : f)));
+      cycleMap.set(id, cycleFills.map(f => patched.get(f) || f));
     }
   }
 
@@ -609,18 +589,13 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     projectedCycleBuys = buyOrderIds.size;
   }
 
-  // Calculate P&L and holdback for each completed cycle (sells have closed
-  // most of the position).
-  const cycleDetails = [];
-  let realizedPnL = 0;
-  let realizedAssetPnL = 0;
+  // Which planned cycle each completed-or-not row belongs to, resolved below
+  // once recovered cycles exist; rows are the ledger's own, or the patched
+  // copies the cycles above were evaluated on.
+  /** @type {Map<Fill, string>} */
+  const plannedCycleOf = new Map();
   for (const [cycleId, cycleFills] of cycleMap) {
-    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) {
-      const { cycleDetail, pnl, holdbackAsset } = computeCycleStats(cycleId, cycleFills);
-      cycleDetails.push(cycleDetail);
-      realizedPnL += pnl;
-      realizedAssetPnL += holdbackAsset;
-    }
+    for (const fill of cycleFills) plannedCycleOf.set(fill, cycleId);
   }
 
   // Assign the remaining orphan fills to recovered cycles by buy-sell
@@ -629,26 +604,37 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
   // manual-trade-import null-stamp historical fills on purpose (#108) — and
   // must NEVER displace the engine's live cycle (#675).
   const orphanCycles = splitOrphansIntoCycles(remaining);
+  for (const { cycleId, fills: cycleFills } of orphanCycles) {
+    for (const fill of cycleFills) plannedCycleOf.set(fill, cycleId);
+  }
+
+  // Price every sell once through cycle pairing (pairing ignores cycleId), then
+  // read each cycle's pnl, holdback and counts off it, exactly as the Filled
+  // Orders view does, so the rows agree with getDerivedRealizedPnL() (the
+  // header). Body-owned cycles price from their per-sell annotations like any
+  // other; nothing here accumulates a second P&L (docs/pnl-architecture.md).
+  const plannedRows = ledgerFills.map(f => patched.get(f) || f);
+  const cycleTotals = sumPairedSellsByCycle(pairCycleFills(plannedRows), plannedRows, row => plannedCycleOf.get(row) ?? 'unknown');
+
+  // Completed cycles (sells have closed most of the position) get a row.
+  const cycleDetails = [];
+  for (const [cycleId, cycleFills] of cycleMap) {
+    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) {
+      cycleDetails.push(buildCycleDetail(cycleId, cycleTotals));
+    }
+  }
+
   let orphansFixed = attributed.length;
   let adoptedCycleId = null;
-  // Recovered cycles' totals are summed on their own, then added, so the
-  // floating-point totals keep their historical association order.
-  let recoveredPnL = 0;
-  let recoveredHoldbackAsset = 0;
   for (const { cycleId, fills: cycleFills } of orphanCycles) {
     orphansFixed += cycleFills.length;
     if (isCompletedCycle(cycleFills, cycleCompletionRatio)) {
-      const { cycleDetail, pnl, holdbackAsset } = computeCycleStats(cycleId, cycleFills);
-      cycleDetails.push(cycleDetail);
-      recoveredPnL += pnl;
-      recoveredHoldbackAsset += holdbackAsset;
+      cycleDetails.push(buildCycleDetail(cycleId, cycleTotals));
     } else if (!liveCycleId) {
       // No live cycle to preserve — adopt the latest incomplete orphan group.
       adoptedCycleId = cycleId;
     }
   }
-  realizedPnL += recoveredPnL;
-  realizedAssetPnL += recoveredHoldbackAsset;
   let activeCycleId = adoptedCycleId !== null ? adoptedCycleId : liveCycleId;
 
   // Renumber cycles only when orphan fills created new (recovered) cycle
@@ -682,8 +668,6 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     adoptedCycleId,
     renumbering,
     cycleDetails,
-    realizedPnL,
-    realizedAssetPnL,
     orphansFixed,
     activeCycleId,
     idMap,

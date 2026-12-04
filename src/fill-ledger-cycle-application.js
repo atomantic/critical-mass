@@ -4,7 +4,6 @@
  * The owner supplies its live maps and scalar state accessors. This module
  * retains the original mutation and persist order: apply, legacy link, save.
  */
-const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { isBodyOwnedFill } = require('../shared/cycle-pairing.mjs');
 const { planCycleRecalculation } = require('./fill-ledger-recalc');
 
@@ -196,7 +195,7 @@ const createCycleApplication = (state) => {
    * the plan, auto-link legacy core buys within completed cycles, persist.
    * See planCycleRecalculation for the attribution / recovery / renumbering
    * rules.
-   * @returns {{cyclesCompleted: number, realizedPnL: number, realizedAssetPnL: number, cycleDetails: Array, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, activeCycleId: string|null, idMap: Object<string, string>}}
+   * @returns {{cyclesCompleted: number, cycleDetails: Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, activeCycleId: string|null, idMap: Object<string, string>}}
    */
   const recalculateCycles = () => {
     const plan = planRecalculation();
@@ -210,8 +209,6 @@ const createCycleApplication = (state) => {
 
     return {
       cyclesCompleted: cycleDetails.length,
-      realizedPnL: roundUSDC(plan.realizedPnL),
-      realizedAssetPnL: roundAsset(plan.realizedAssetPnL),
       cycleDetails,
       orphansFixed,
       // Orphans placed into existing cycles / into the live cycle (#705).

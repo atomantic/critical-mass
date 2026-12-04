@@ -402,3 +402,39 @@ describe('RegimeDashboard recalculate apply', () => {
     await waitFor(() => expect(fillReads()).toBeGreaterThan(readsBeforeApply))
   })
 })
+
+describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
+  it('shows a body-owned cycle with its buys and non-zero P&L', async () => {
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (init?.method === 'POST') {
+        return {
+          success: true, applied: false, orphansFixed: 0,
+          changes: { realizedPnL: { before: 0, after: 12.5 } },
+          cycleDetails: [{ cycleId: 'cycle-1', buys: 2, sells: 1, pnl: 12.5, holdbackAsset: 0.0005 }],
+        }
+      }
+      if (url.includes('/regime/config')) return { config }
+      if (url.includes('/regime/status')) return { status: fixture.status }
+      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/presets/')) return { presets }
+      return {}
+    })
+    await renderDashboard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    await screen.findByRole('button', { name: 'Apply Changes' })
+
+    const row = screen.getByText(/#1 - 2 buys/)
+    expect(row.textContent).toContain('P&L: $12.50')
+    expect(row.textContent).toContain('holdback: 0.00050000')
+  })
+})
+
