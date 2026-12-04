@@ -1,13 +1,13 @@
 // @ts-check
 /**
- * fetchFeed transport behaviour: local feeds work, while scheme, redirect,
+ * fetchFeedOutcome transport behaviour: local feeds work, while scheme, redirect,
  * size and time bounds still apply (shared bounded-fetch helper).
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
-const { fetchFeed, fetchFeedOutcome, fetchAllFeeds } = require('../src/sentinel/feed-poller');
+const { fetchFeedOutcome, fetchAllFeeds } = require('../src/sentinel/feed-poller');
 
 const RSS = '<rss><channel><item><title>Policy update</title><guid>id-1</guid></item></channel></rss>';
 
@@ -20,11 +20,11 @@ const listen = (handler) => new Promise((resolve) => {
   }));
 });
 
-describe('fetchFeed bounded transport', () => {
+describe('fetchFeedOutcome bounded transport', () => {
   it('polls a loopback feed through the normal parser', async (t) => {
     const server = await listen((req, res) => { res.end(RSS); });
     t.after(server.close);
-    const items = await fetchFeed({ name: 'local', url: `${server.origin}/rss` });
+    const { items } = await fetchFeedOutcome({ name: 'local', url: `${server.origin}/rss` });
     assert.equal(items[0].title, 'Policy update');
   });
 

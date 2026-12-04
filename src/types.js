@@ -14,24 +14,12 @@
  * @typedef {'5min' | '10min' | '30min' | '1hour' | '4hour' | 'daily'} IntervalType
  */
 
-/**
- * @typedef {Object} IntervalDefinition
- * @property {number} ms - Interval duration in milliseconds
- * @property {string} label - Human-readable label
- * @property {number} granularity - Candle granularity in seconds
- * @property {number} aggregateFactor - Factor for aggregating smaller candles
- */
-
 // ============================================================================
 // Configuration Types
 // ============================================================================
 
 /**
  * @typedef {'never' | 'daily' | 'weekly'} ConsolidateIntervalType
- */
-
-/**
- * @typedef {'bullish' | 'bearish' | 'neutral'} TrendBias
  */
 
 /**
@@ -64,12 +52,6 @@
  * @typedef {Object} MultiExchangeConfig
  * @property {Object<string, ExchangeConfig>} exchanges - Exchange configurations by name
  * @property {GlobalConfig} global - Global configuration settings
- */
-
-/**
- * @typedef {Object} ValidationResult
- * @property {boolean} valid - Whether the configuration is valid
- * @property {string[]} errors - List of validation errors
  */
 
 // ============================================================================
@@ -154,12 +136,6 @@
  * @property {string[]} [bookedDcaBuyOrderIds] - Recently booked buy order ids, for exactly-once booking (issue #963)
  */
 
-/**
- * @typedef {Object} AllocationInfo
- * @property {number} remaining - Remaining allocation
- * @property {number} intervalAmount - Amount per interval
- */
-
 // ============================================================================
 // Account Balance Types
 // ============================================================================
@@ -187,17 +163,6 @@
 // ============================================================================
 
 /** @typedef {import('./order-status').ExchangeOrderStatus} ExchangeOrderStatus */
-
-/**
- * @typedef {Object} MarketBuyResult
- * @property {ExchangeOrderStatus} status - Status reported at placement
- * @property {string} orderId - Order ID from exchange
- * @property {string} clientOrderId - Client-generated order ID
- * @property {boolean} success - Whether order was placed successfully
- * @property {string} [errorMessage] - Error message if order failed
- * @property {number} [filledSize] - Base-currency amount actually executed (e.g. a partially-filled IOC)
- * @property {number} [filledPrice] - Average execution price of the fill
- */
 
 /**
  * @typedef {Object} LimitSellResult
@@ -273,18 +238,6 @@
  * @property {string} liquidityIndicator - MAKER or TAKER
  */
 
-/**
- * @typedef {Object} FillSummary
- * @property {number} totalSize - Total size filled
- * @property {number} totalValue - Total value filled
- * @property {number} totalFees - Total fees paid
- * @property {number} totalRebates - Total rebates received
- * @property {number} netFees - Net fees (totalFees - totalRebates)
- * @property {number} fillCount - Number of fills
- * @property {number} averagePrice - Average fill price
- * @property {OrderFill[]} fills - Individual fills
- */
-
 // ============================================================================
 // Buy/Sell Result Types
 // ============================================================================
@@ -313,21 +266,6 @@
  * @property {number} limitPrice - Limit price for sell
  */
 
-/**
- * @typedef {Object} FilledSellOrder
- * @property {string} orderId - Order ID
- * @property {boolean} [cancelled] - The sell left the book CANCELLED/EXPIRED/FAILED; filledSize is only what it executed (issue #1887)
- * @property {string} [status] - Exchange status of a cancelled sell
- * @property {number} filledSize - Amount filled
- * @property {number} fillValue - Value of fill
- * @property {number} averageFilledPrice - Average price
- * @property {number} fees - Fees paid
- * @property {number} rebates - Rebates received
- * @property {number} netFees - Net fees
- * @property {number} netProceeds - Net proceeds after fees
- * @property {TrackedOrder} originalOrder - Original tracked order
- */
-
 // ============================================================================
 // Candle Types
 // ============================================================================
@@ -340,64 +278,6 @@
  * @property {number} low - Low price
  * @property {number} close - Close price
  * @property {number} volume - Volume
- */
-
-// ============================================================================
-// Cycle Result Types
-// ============================================================================
-
-/**
- * @typedef {Object} CycleResult
- * @property {string} status - Result status
- * @property {string} exchange - Exchange name
- * @property {boolean} [dryRun] - Whether this was a dry run
- * @property {IntervalType} [intervalType] - Interval type
- * @property {BuyResult} [buyResult] - Buy result if successful
- * @property {SellOrder} [sellOrder] - Sell order if successful
- * @property {number} [holdbackAsset] - BTC held back
- * @property {Object} [state] - State summary
- * @property {number} [currentPrice] - Current price if price check
- * @property {number} [maxBuyPrice] - Max buy price if price too high
- * @property {string} [lastRunId] - Last run ID if already ran
- * @property {string} [error] - Error message (e.g. sell placement failure)
- */
-
-/**
- * @typedef {Object} StatusResult
- * @property {string} exchange - Exchange name
- * @property {number} currentPrice - Current price
- * @property {Object} config - Config summary
- * @property {Object} state - State summary
- * @property {number} recentFills - Number of recent fills
- */
-
-// ============================================================================
-// Fibonacci Strategy Types
-// ============================================================================
-
-/**
- * @typedef {Object} FibonacciFillDetails
- * @property {string} orderId - Order ID
- * @property {number} filledSize - Amount of BTC filled
- * @property {number} fillValue - Value of fill in quote currency
- * @property {number} averageFilledPrice - Average fill price
- * @property {number} fees - Fees paid
- * @property {number} rebates - Rebates received
- * @property {number} netFees - Net fees
- * @property {number} netProceeds - Net proceeds after fees
- * @property {number} realizedProfit - Profit from cycle
- * @property {number} cyclePosition - Final Fibonacci position of cycle
- * @property {number} cycleBuys - Number of buys in cycle
- */
-
-/**
- * @typedef {Object} FibonacciCycleInfo
- * @property {number} position - Current Fibonacci sequence position
- * @property {number} cumulativeCost - Total cost basis
- * @property {number} cumulativeAsset - Total BTC accumulated
- * @property {number} avgCostBasis - Weighted average cost basis per BTC
- * @property {string|null} activeSellOrderId - Active sell order ID
- * @property {number|null} cycleStartTime - When cycle started
  */
 
 // ============================================================================
@@ -608,12 +488,6 @@
  */
 
 /**
- * @typedef {Object} EntryCheckResult
- * @property {boolean} allowed - Whether entry is allowed
- * @property {string|null} reason - Reason if not allowed
- */
-
-/**
  * @typedef {Object} VolatilityMetrics
  * @property {number} atr - Average True Range
  * @property {number} realizedVol - Realized volatility
@@ -667,21 +541,6 @@
 // ============================================================================
 
 /**
- * @typedef {'BUY' | 'SELL_ORDER' | 'SELL_FILLED' | 'CONSOLIDATE' | 'FIB_BUY' | 'FIB_SELL_ORDER' | 'FIB_SELL_FILLED'} TransactionType
- */
-
-/**
- * @typedef {Object} TransactionDetails
- * @property {number} price - Transaction price
- * @property {number} assetAmount - BTC amount (negative for sells)
- * @property {number} usdcAmount - USDC amount (negative for buys)
- * @property {number} [fees] - Transaction fees
- * @property {number} [rebates] - Transaction rebates
- * @property {number} [netFees] - Net fees
- * @property {string} [orderId] - Order ID
- */
-
-/**
  * @typedef {{
  *   Date: string,
  *   Type: string,
@@ -714,7 +573,6 @@
  * @property {(productId: string) => Promise<number>} getCurrentPrice - Get current price
  * @property {(productId: string) => Promise<{bid: number, ask: number}>} getBidAsk - Get current bid/ask
  * @property {(productId: string) => Promise<Readonly<ProductIncrements>>} getProductIncrements - Get the product's cached order increments and minimum size
- * @property {(productId: string, quoteAmount: number, options?: {clientOrderId?: string}) => Promise<MarketBuyResult>} placeMarketBuy - Place market buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} placeLimitBuy - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
@@ -724,7 +582,6 @@
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {{durableOrderFills: boolean}} [capabilities] - True when getOrderFills never ages fills out (Coinbase); false when fills are rebuilt from recent-trade windows (Gemini, Crypto.com)
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[]>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
- * @property {(orderId: string) => Promise<FillSummary>} getOrderFillSummary - Get fill summary
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
  * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
@@ -835,55 +692,6 @@
  * @property {boolean} [pending] - True while the scan is still running
  * @property {ReconciliationScanProgress|null} [progress]
  * @property {string} [error]
- */
-
-// ============================================================================
-// Consolidation Types
-// ============================================================================
-
-/**
- * @typedef {Object} ConsolidationResult
- * @property {boolean} success - Whether consolidation was successful
- * @property {string} [newOrderId] - New consolidated order ID
- * @property {number} [consolidatedPrice] - Weighted average sell price
- * @property {number} [consolidatedAsset] - Total BTC in consolidated order
- * @property {number} [consolidatedCount] - Number of orders consolidated
- * @property {string[]} [skippedOrderIds] - Order IDs skipped due to partial fills
- * @property {string[]} [cancelledOrderIds] - Order IDs confirmed cancelled (0% filled) and folded into the consolidated order
- * @property {string[]} [filledDuringCancelOrderIds] - Order IDs that filled in the gap between the eligibility check and the cancel; excluded from the consolidated total to avoid a double-sell (issue #150)
- * @property {{oldOrderId: string, newOrderId: string}[]} [restoredOrders] - Sells re-placed after a consolidated-place failure (naked-position recovery), mapping cancelled ID to new ID
- * @property {string[]} [failedRestoreOrderIds] - Cancelled order IDs that were DEFINITIVELY rejected during recovery — safe to manually re-place
- * @property {string[]} [unresolvedRestoreOrderIds] - Cancelled order IDs whose restore (or the consolidated placement itself) had an ambiguous, unreconcilable outcome — may already be resting live; do NOT manually re-place until an operator reconciles the fund's placement intent (issue #676)
- * @property {boolean} [pending] - True when the consolidated placement's own outcome is unknown and unresolved (operator reconciliation required); distinct from a definitive `success:false` failure
- * @property {UnresolvedRestore[]} [unresolvedRestores] - Placement identity for each entry of `unresolvedRestoreOrderIds` (issue #2098)
- * @property {string} [error] - Error message if consolidation failed
- */
-
-/**
- * @typedef {Object} UnresolvedRestore
- * @property {string} orderId - Cancelled order whose replacement is pending
- * @property {string|null} [intentId] - Intent of the sell dispatched for this order
- * @property {string|null} [clientOrderId] - Client order id that sell carried, if known
- * @property {string} [acceptedOrderId] - Exchange id of an accepted sell whose ownership could not be saved
- * @property {string} [blockedByIntentId] - Set instead when nothing was dispatched: another unresolved intent blocked the placement
- */
-
-/**
- * @callback ConsolidatedHandoff
- * @param {{newOrderId: string, consolidatedPrice: number, consolidatedAsset: number, cancelledOrderIds: string[]}} accepted - Accepted consolidated sell
- * @returns {void|Promise<void>}
- */
-
-/**
- * @callback RestoreHandoff
- * @param {{oldOrderId: string, newOrderId: string}} restored - Accepted replacement of one cancelled sell
- * @returns {void|Promise<void>}
- */
-
-/**
- * @callback FibonacciSellHandoff
- * @param {{sellOrder: any, sellQuantity: number, holdbackAsset: number, prevFill: any}} accepted - Accepted cycle sell and the previous sell's executed portion to credit with it
- * @returns {void|Promise<void>}
  */
 
 // Export empty object to make this a module

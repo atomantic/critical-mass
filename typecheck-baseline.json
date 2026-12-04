@@ -7,7 +7,7 @@
   "scripts/lib/perf-fixture.js": 4,
   "scripts/perf-route-audit.js": 3,
   "scripts/test.js": 1,
-  "src/adapters/base-adapter.js": 14,
+  "src/adapters/base-adapter.js": 11,
   "src/adapters/coinbase/api.js": 19,
   "src/adapters/cryptocom/api.js": 18,
   "src/adapters/gemini/api.js": 20,

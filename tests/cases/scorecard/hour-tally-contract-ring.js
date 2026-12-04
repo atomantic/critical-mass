@@ -6,7 +6,8 @@ const os = require('os')
 const path = require('path')
 const {
   createScorecard,
-  computeByHour,
+  addToHourTally,
+  hourTallyAccuracy,
   pendingContractEntry,
 } = require('../../../src/updown/scorecard')
 const { INDICATORS } = require('../../../src/updown/indicator-config')
@@ -52,9 +53,16 @@ describe('byHour spans days and contract settlements stay out of the window ring
 
     const outcomes = records.filter(r => r.type === 'outcome')
     assert.deepEqual(Object.keys(byHour).map(Number).sort((a, b) => a - b), Array.from({ length: 24 }, (_, h) => h))
-    assert.deepEqual(byHour, computeByHour(outcomes, resolvePerpCorrect))
-    const dayOne = computeByHour(outcomes.filter(o => Date.parse(o.predictionTs) < T0 + 24 * HOUR_MS), resolvePerpCorrect)
-    const dayTwo = computeByHour(outcomes.filter(o => Date.parse(o.predictionTs) >= T0 + 24 * HOUR_MS), resolvePerpCorrect)
+    const tally = {}
+    const dayOne = {}
+    const dayTwo = {}
+    const startOfDayTwo = T0 + 24 * HOUR_MS
+    for (const outcome of outcomes) {
+      addToHourTally(tally, outcome, resolvePerpCorrect)
+      const day = Date.parse(outcome.predictionTs) < startOfDayTwo ? dayOne : dayTwo
+      addToHourTally(day, outcome, resolvePerpCorrect)
+    }
+    assert.deepEqual(byHour, hourTallyAccuracy(tally))
     for (let h = 0; h < 24; h++) {
       assert.ok(dayOne[h].total > 0, `day one has hour ${h}`)
       assert.equal(byHour[h].total, dayOne[h].total + dayTwo[h].total, `hour ${h} includes the previous day`)

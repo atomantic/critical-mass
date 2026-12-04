@@ -112,7 +112,7 @@ const computeAdaptiveWeights = (byIndicator, baseWeights, prevWeights, alpha = 0
 
 const emptyTrainingCounts = () => Object.fromEntries(INDICATORS.map(ind => [ind, { correct: 0, predictions: 0 }]))
 
-/** Add (delta 1) or remove (delta -1) one outcome's timeframe/window matches. */
+/** Add (delta 1) or remove (delta -1) one outcome's timeframe/window matches, including in older journal rows. */
 const tallyTrainingOutcome = (counts, outcome, delta = 1) => {
   if (!WINDOW_MS[outcome.window]) return
   for (const ind of INDICATORS) {
@@ -127,13 +127,6 @@ const trainingMetricsFromCounts = (counts) => Object.fromEntries(INDICATORS.map(
   const { correct, predictions } = counts[ind]
   return [ind, { predictions, accuracy: predictions ? Math.round(correct / predictions * 10000) / 100 : null }]
 }))
-
-/** Use only timeframe/window matches, including in older multi-timeframe journal rows. */
-const computeTrainingMetrics = (outcomes) => {
-  const counts = emptyTrainingCounts()
-  for (const outcome of outcomes) tallyTrainingOutcome(counts, outcome)
-  return trainingMetricsFromCounts(counts)
-}
 
 let predictionCounter = 0
 
@@ -430,6 +423,11 @@ const recoverElapsedMark = (mark, targetTs, now) => ({
   expired: mark == null && now - targetTs > MAX_EVAL_LAG_MS,
 })
 
+/**
+ * Plan fixed-window recovery. Elapsed windows use the first journal mark at or
+ * after the target within the lag allowance. Without one, the caller retries
+ * live evaluation or records the window as expired.
+ */
 const classifyUnsettledWindows = ({ predictions, fixedPrices, settledWindows }, now) => {
   const pending = []
   const elapsed = []
@@ -451,18 +449,6 @@ const classifyUnsettledWindows = ({ predictions, fixedPrices, settledWindows }, 
   }
   return { pending, elapsed }
 }
-
-/**
- * Plan recovery for fixed windows whose outcomes were lost on restart.
- * Future windows are pending. Elapsed windows use the first journal mark at or
- * after the target, within the lag allowance. Without a timely mark, the caller
- * retries live evaluation or records the window as expired.
- *
- * @param {Array<Object|null>} records - parsed JSONL records in any order
- * @param {number} now - current time (ms)
- */
-const findUnsettledPredictions = (records, now) =>
-  classifyUnsettledWindows(collectRecoveryJournal(records, now), now)
 
 /**
  * Journal marker for a window that missed MAX_EVAL_LAG_MS with no usable price.
@@ -529,21 +515,12 @@ const classifyUnsettledContracts = (entries, prices, settled, knockouts, now) =>
   return { pending, elapsed, knockouts }
 }
 
+/** Recover the first touch between prediction and expiry, or the first expiry mark. */
 const planContractRecovery = ({ predictions, contractPrices, settledContracts, knockouts }, now) => {
   const { entries, firstEntries } = collectContractRecoveryInputs(predictions)
   detectUnrecordedKnockouts(firstEntries, contractPrices, knockouts, now)
   return classifyUnsettledContracts(entries, contractPrices, settledContracts, knockouts, now)
 }
-
-/**
- * Find UP predictions whose snapshotted contracts have not been settled.
- * Recover the first touch between prediction and expiry, or the first expiry mark.
- * @param {Array<Object|null>} records
- * @param {number} now
- * @param {Array<{price: number, timestamp: number}>} [recentTicks]
- */
-const findUnsettledContractPredictions = (records, now, recentTicks = []) =>
-  planContractRecovery(collectRecoveryJournal(records, now, recentTicks), now)
 
 const knockoutRecord = (contract, ts, price) => ({
   type: 'contract_knockout',
@@ -553,7 +530,8 @@ const knockoutRecord = (contract, ts, price) => ({
 })
 
 /**
- * Count one outcome into running per-UTC-hour `{correct, total}` tallies.
+ * Count one outcome by UTC prediction hour, the bucket used by the signal engine.
+ * Older journal rows without a prediction timestamp use the settlement timestamp.
  * @param {Record<number, {correct: number, total: number}>} tally
  * @param {Object} o
  * @param {(outcome: Object) => (boolean|null|undefined)} getCorrect
@@ -582,25 +560,6 @@ const hourTallyAccuracy = (tally) => {
     byHour[h] = { correct, total, accuracy: total >= 5 ? Math.round(correct / total * 10000) / 100 : null }
   }
   return byHour
-}
-
-/**
- * Compute per-UTC-hour accuracy (minimum 5 samples) from evaluated outcomes.
- *
- * Bucketed by PREDICTION hour, not settlement/evaluation hour (issue #212D) — Feature
- * 11 in signal-engine.js applies `byHour[predictionHour]` as a time-of-day multiplier,
- * so bucketing by the later settlement timestamp attributed every 1h-window outcome
- * (and ~25% of 15m-window outcomes) to the wrong hour. Falls back to `o.ts` for outcome
- * records persisted before `predictionTs` existed (backward compat with old JSONL).
- *
- * @param {Array<Object>} outcomes - Evaluated outcome records (ring buffer or hydrated JSONL)
- * @param {(outcome: Object) => (boolean|null|undefined)} [getCorrect] - Correctness accessor
- * @returns {Record<number, {correct: number, total: number, accuracy: number|null}>}
- */
-const computeByHour = (outcomes, getCorrect = o => o.compositeCorrect) => {
-  const tally = {}
-  for (const o of outcomes) addToHourTally(tally, o, getCorrect)
-  return hourTallyAccuracy(tally)
 }
 
 /**
@@ -1538,7 +1497,9 @@ module.exports = {
   SCORECARD_DIR,
   recordSource,
   computeAdaptiveWeights,
-  computeTrainingMetrics,
+  emptyTrainingCounts,
+  tallyTrainingOutcome,
+  trainingMetricsFromCounts,
   evaluateContractOutcome,
   buildContractOutcomeRecord,
   pendingContractEntry,
@@ -1547,9 +1508,11 @@ module.exports = {
   evaluateDirection,
   getDirection,
   buildOutcomeRecord,
-  findUnsettledPredictions,
-  findUnsettledContractPredictions,
-  computeByHour,
+  collectRecoveryJournal,
+  classifyUnsettledWindows,
+  planContractRecovery,
+  addToHourTally,
+  hourTallyAccuracy,
   PRIMARY_WINDOWS,
   WINDOW_MS,
   ALL_TFS,

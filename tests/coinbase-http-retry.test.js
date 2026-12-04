@@ -142,7 +142,8 @@ describe('coinbase transport failures', () => {
 
   it('retains the dispatched client order id on a placement failure without retrying', async () => {
     const { adapter, calls, sleeps } = setup([fetchFailure('ECONNRESET')]);
-    await assert.rejects(() => adapter.placeMarketBuy('BTC-USDC', 20), (err) => {
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
+    await assert.rejects(() => adapter.placeLimitBuy('BTC-USDC', 0.2, 100), (err) => {
       const { client_order_id: clientOrderId } = JSON.parse(calls[0].opts.body);
       assert.ok(clientOrderId);
       assert.equal(err.clientOrderId, clientOrderId);

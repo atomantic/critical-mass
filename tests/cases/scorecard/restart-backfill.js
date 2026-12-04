@@ -2,15 +2,15 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { findUnsettledPredictions, buildOutcomeRecord } = require('../../../src/updown/scorecard');
+const { collectRecoveryJournal, classifyUnsettledWindows, buildOutcomeRecord } = require('../../../src/updown/scorecard');
 const { tempDir, stopOnExit } = require('./temp-dir');
 
 // issue #212E — predictions in flight at shutdown were never settled: their outcome
 // evaluation lived only in a setTimeout that stop() clears, so a restart permanently
 // stranded up to 1h of predictions (they inflate totalPredictions forever, never
-// reaching totalEvaluated). findUnsettledPredictions is the pure backfill/reschedule
+// reaching totalEvaluated). classifyUnsettledWindows is the pure backfill/reschedule
 // planner run from loadHistory() on restart.
-describe('findUnsettledPredictions (issue #212E)', () => {
+describe('classifyUnsettledWindows (issue #212E)', () => {
   const pred = (id, tsIso, price = 100, direction = 'up') => ({
     type: 'prediction',
     id,
@@ -41,7 +41,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
       outcome('p1', '1h', t0),
     ];
     const now = Date.parse(t0) + 2 * 3_600_000; // 2h later — well past every window
-    const { pending, elapsed } = findUnsettledPredictions(records, now);
+    const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     assert.equal(pending.length, 0);
     assert.equal(elapsed.length, 0);
   });
@@ -51,7 +51,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
     const records = [pred('p1', t0)];
     // 30s after prediction — the 1m window (60s) hasn't elapsed yet
     const now = Date.parse(t0) + 30_000;
-    const { pending, elapsed } = findUnsettledPredictions(records, now);
+    const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
 
     const oneMinPending = pending.find(p => p.windowMs === 60_000);
     assert.ok(oneMinPending, 'the 1m window should be pending');
@@ -72,7 +72,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
       pred('p2', laterPredTs, 108),
     ];
     const now = Date.parse(t0) + 10 * 60_000; // well past the 1m window
-    const { elapsed } = findUnsettledPredictions(records, now);
+    const { elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
 
     const oneMin = elapsed.find(e => e.prediction.id === 'p1' && e.windowMs === 60_000);
     assert.ok(oneMin, 'the 1m window for p1 should be elapsed');
@@ -89,7 +89,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
       pred('after', after, 95), // the true "latest known price" before the outage swallowed the rest
     ];
     const now = Date.parse(t0) + 10 * 60_000; // well past every record — nothing exists at/after the target
-    const { elapsed } = findUnsettledPredictions(records, now);
+    const { elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     const oneMin = elapsed.find(e => e.prediction.id === 'p1' && e.windowMs === 60_000);
     assert.equal(oneMin.exitPrice, null, 'a pre-target price is not a valid future settlement');
     assert.equal(oneMin.settlementTs, null);
@@ -103,7 +103,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
     // a genuinely corrupted JSONL row rather than a normal restart scenario.)
     const records = [{ ...pred('p1', t0, 0), price: 0 }];
     const now = Date.parse(t0) + 10 * 60_000;
-    const { elapsed } = findUnsettledPredictions(records, now);
+    const { elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     const oneMin = elapsed.find(e => e.windowMs === 60_000);
     assert.equal(oneMin.exitPrice, null);
   });
@@ -116,7 +116,8 @@ describe('findUnsettledPredictions (issue #212E)', () => {
         pred(`base-${offset}`, new Date(t0).toISOString()),
         pred(`mark-${offset}`, new Date(targetTs + offset).toISOString(), 123),
       ];
-      const { elapsed } = findUnsettledPredictions(records, targetTs + offset + 120_000);
+      const now = targetTs + offset + 120_000;
+      const { elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
       const oneMinute = elapsed.find(entry => entry.prediction.id === `base-${offset}` && entry.windowMs === 60_000);
       assert.ok(oneMinute);
       assert.equal(oneMinute.exitPrice, offset <= 60_000 ? 123 : null);
@@ -128,7 +129,7 @@ describe('findUnsettledPredictions (issue #212E)', () => {
     const t0 = '2026-01-01T00:00:00.000Z';
     const records = [pred('p1', t0, 100, 'neutral')];
     const now = Date.parse(t0) + 10 * 60_000;
-    const { pending, elapsed } = findUnsettledPredictions(records, now);
+    const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     assert.equal(pending.length, 0);
     assert.equal(elapsed.length, 0);
   });

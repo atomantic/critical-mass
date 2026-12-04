@@ -195,14 +195,6 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
 };
 
 /**
- * Fetch and parse a single RSS/Atom feed
- * @param {{ name: string, url: string }} feed - Feed config
- * @param {number} [timeoutMs=15000] - Request timeout
- * @returns {Promise<Object[]>} Normalized items ([] on failure; use fetchFeedOutcome to distinguish)
- */
-const fetchFeed = async (feed, timeoutMs = 15000) => (await fetchFeedOutcome(feed, timeoutMs)).items;
-
-/**
  * Fetch all enabled feeds
  * @param {Object[]} feeds - Array of feed configs
  * @returns {Promise<{ items: Object[], enabled: number, succeeded: number, failed: number, failures: Array<{ feed: string, category: string }> }>}
@@ -229,4 +221,4 @@ const fetchAllFeeds = async (feeds) => {
   return { items, enabled: enabledFeeds.length, succeeded, failed: failures.length, failures };
 };
 
-module.exports = { fetchFeed, fetchFeedOutcome, fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH, MAX_LINK_LENGTH };
+module.exports = { fetchFeedOutcome, fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH, MAX_LINK_LENGTH };

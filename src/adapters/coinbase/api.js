@@ -19,7 +19,6 @@ const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
  * @typedef {import('../../types').ProductIncrements} ProductIncrements
- * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').LimitBuyResult} LimitBuyResult
  * @typedef {import('../../types').OrderDetails} OrderDetails
@@ -355,32 +354,6 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       baseMinSize: data.base_min_size,
     };
   });
-
-  /**
-   * Place a market buy order using quote currency (USDC)
-   * @param {string} productId - Product ID (e.g., 'BTC-USDC')
-   * @param {number} quoteAmount - Amount in quote currency to spend
-   * @param {{clientOrderId?: string}} [options] - Client order id to send (random when omitted)
-   * @returns {Promise<MarketBuyResult>} Order result
-   */
-  adapter.placeMarketBuy = async (productId, quoteAmount, options = {}) => {
-    const clientOrderId = options.clientOrderId || crypto.randomUUID();
-
-    const orderData = {
-      client_order_id: clientOrderId,
-      product_id: productId,
-      side: 'BUY',
-      order_configuration: {
-        market_market_ioc: {
-          quote_size: quoteAmount.toFixed(2),
-        },
-      },
-    };
-
-    const result = await makeRequest('POST', '/api/v3/brokerage/orders', orderData);
-
-    return mapOrderResponse(result, clientOrderId);
-  };
 
   /**
    * Place a post-only GTC limit order (shared implementation for buy and sell)

@@ -2,14 +2,20 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { computeByHour, buildOutcomeRecord } = require('../../../src/updown/scorecard');
+const { addToHourTally, hourTallyAccuracy, buildOutcomeRecord } = require('../../../src/updown/scorecard');
+
+const tallyByHour = (outcomes, getCorrect = outcome => outcome.compositeCorrect) => {
+  const tally = {};
+  for (const outcome of outcomes) addToHourTally(tally, outcome, getCorrect);
+  return hourTallyAccuracy(tally);
+};
 
 // issue #212D — byHour must bucket by the hour the PREDICTION was made
 // (predictionTs), not the settlement/evaluation hour (ts, up to 1h later).
 // Feature 11 in signal-engine.js applies `byHour[predictionHour]` as a
 // time-of-day multiplier, so bucketing by settlement time attributes a 1h-window
 // outcome to the hour AFTER the prediction was actually made.
-describe('computeByHour buckets by prediction hour, not settlement hour (issue #212D)', () => {
+describe('hourly tally buckets by prediction hour, not settlement hour (issue #212D)', () => {
   const makeOutcome = ({ predictionTs, ts, correct }) => ({
     compositeCorrect: correct,
     predictionTs,
@@ -27,7 +33,7 @@ describe('computeByHour buckets by prediction hour, not settlement hour (issue #
       outcomes.push(makeOutcome({ predictionTs, ts: settlementTs, correct: true }));
     }
 
-    const byHour = computeByHour(outcomes);
+    const byHour = tallyByHour(outcomes);
     assert.equal(byHour[13]?.total, 5, 'all 5 outcomes bucket under hour 13 (prediction hour)');
     assert.equal(byHour[14], undefined, 'hour 14 (settlement hour) gets none of them');
   });
@@ -35,21 +41,21 @@ describe('computeByHour buckets by prediction hour, not settlement hour (issue #
   it('falls back to ts for legacy records that predate predictionTs (backward compat)', () => {
     const legacyTs = '2026-01-01T09:15:00.000Z';
     const outcomes = Array.from({ length: 5 }, () => ({ compositeCorrect: true, ts: legacyTs }));
-    const byHour = computeByHour(outcomes);
+    const byHour = tallyByHour(outcomes);
     assert.equal(byHour[9]?.total, 5);
   });
 
   it('requires at least 5 samples in an hour before reporting an accuracy figure', () => {
     const predictionTs = '2026-01-01T05:00:00.000Z';
     const outcomes = Array.from({ length: 4 }, () => makeOutcome({ predictionTs, ts: predictionTs, correct: true }));
-    const byHour = computeByHour(outcomes);
+    const byHour = tallyByHour(outcomes);
     assert.equal(byHour[5].total, 4);
     assert.equal(byHour[5].accuracy, null, 'below the 5-sample floor, accuracy stays null');
   });
 
   it('accepts a correctness accessor without cloning outcomes', () => {
     const outcomes = Array.from({ length: 5 }, () => ({ predictionTs: '2026-01-01T05:00:00.000Z', compositeCorrect: false, perpCorrect: true }));
-    assert.equal(computeByHour(outcomes, o => o.perpCorrect)[5].accuracy, 100);
+    assert.equal(tallyByHour(outcomes, o => o.perpCorrect)[5].accuracy, 100);
   });
 });
 

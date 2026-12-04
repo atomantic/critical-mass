@@ -9,7 +9,7 @@ const {
   collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
 const { createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
@@ -22,7 +22,6 @@ const { createIncrementsCache } = require('../increments-cache');
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
  * @typedef {import('../../types').ProductIncrements} ProductIncrements
- * @typedef {import('../../types').MarketBuyResult} MarketBuyResult
  * @typedef {import('../../types').LimitSellResult} LimitSellResult
  * @typedef {import('../../types').OrderDetails} OrderDetails
  * @typedef {import('../../types').OpenOrder} OpenOrder
@@ -344,58 +343,6 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       baseMinSize: instrumentData.min_quantity?.toString() || '0.00001',
     };
   });
-
-  /**
-   * Place a market buy order using notional (quote amount)
-   * @param {string} productId - Product ID
-   * @param {number} quoteAmount - Amount in quote currency to spend
-   * @param {{clientOrderId?: string}} [options] - Client order id to send (random when omitted)
-   * @returns {Promise<MarketBuyResult>} Order result
-   */
-  adapter.placeMarketBuy = async (productId, quoteAmount, options = {}) => {
-    const instrument = toCryptocomSymbol(productId);
-    const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
-
-    // Get product increments for quantity precision
-    const details = await adapter.getProductIncrements(productId);
-    const price = await adapter.getCurrentPrice(productId);
-    if (!(price > 0)) throw createPriceUnavailableError('cryptocom', productId, price);
-
-    const qtyTickSize = parseFloat(details.baseIncrement) || 1;
-    const { rounded: roundedQuantity, formatted: quantityStr } =
-      roundAndFormat(quoteAmount / price, details.baseIncrement, qtyTickSize);
-
-    // Use quantity for more control over rounding
-    const orderParams = {
-      instrument_name: instrument,
-      side: 'BUY',
-      type: 'MARKET',
-      quantity: quantityStr,
-      client_oid: clientOrderId,
-      spot_margin: 'SPOT',
-    };
-
-    logger.info(`Crypto.com market buy: ${quoteAmount} USD -> ${roundedQuantity} ${instrument.split('_')[0]} @ ${price}`, {
-      pair: productId,
-      clientOrderId,
-      side: 'BUY',
-      quoteAmount,
-      baseAmount: roundedQuantity,
-      price,
-    });
-
-    const result = await makePrivateRequest('private/create-order', orderParams);
-
-    const success = !!result.order_id;
-
-    return {
-      orderId: result.order_id?.toString() || '',
-      status: exchangeOrderStatus(result, Number(result.cumulative_quantity ?? result.filled_quantity)),
-      clientOrderId,
-      success,
-      errorMessage: success ? undefined : 'Order placement failed',
-    };
-  };
 
   /**
    * Place a limit buy or sell order through Crypto.com's shared create-order shape.

@@ -108,10 +108,6 @@ const createMarketDataService = (exchange, pair) => {
     reason: 'Initial state',
   };
 
-  // Price history for calculations
-  const priceHistory = [];
-  const MAX_PRICE_HISTORY = 300; // 5 minutes of tick data
-
   /**
    * Start the market data service
    */
@@ -328,17 +324,6 @@ const createMarketDataService = (exchange, pair) => {
     // it; nullish-coalesce so a feed without it keeps the prior value.
     marketState.volume24h = data.volume24h ?? marketState.volume24h;
     marketState.lastUpdate = Date.now();
-
-    // Add to price history
-    priceHistory.push({
-      price: data.price,
-      timestamp: Date.now(),
-    });
-
-    // Trim history
-    while (priceHistory.length > MAX_PRICE_HISTORY) {
-      priceHistory.shift();
-    }
 
     // Classify regime with the latest price + metrics. Same call shape as
     // the live engine (regime-engine.js updateMetrics): classify(marketState)

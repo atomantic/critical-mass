@@ -185,18 +185,4 @@ describe('Crypto.com limit placement resilience', () => {
     assert.equal(calls.filter((c) => c === 'order').length, 5);
     assert.equal(calls.filter((c) => c === 'ticker').length, 0);
   });
-
-  it('still refuses a market buy without a usable price instead of sending an order', async () => {
-    const adapter = createCryptocomAdapter(writeKeys().stdKeys);
-    const orderCalls = [];
-    global.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('public/get-instruments')) return okJson(instruments);
-      if (u.includes('public/get-tickers')) return okJson({ code: 0, result: { data: [{ i: 'BTC_USDT', a: '0' }] } });
-      if (u.includes('private/create-order')) { orderCalls.push(u); return okJson({ code: 0, result: {} }); }
-      throw new Error(`unexpected ${u}`);
-    };
-    await assert.rejects(() => adapter.placeMarketBuy('BTC-USDT', 100), { code: 'PRICE_UNAVAILABLE' });
-    assert.deepEqual(orderCalls, []);
-  });
 });

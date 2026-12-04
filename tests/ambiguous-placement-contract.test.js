@@ -135,39 +135,20 @@ for (const c of cases) {
       return { placements, lookups };
     };
 
-    it('sends the supplied market-buy client order id and generates one when omitted', async () => {
+    it('sends the supplied limit-buy client order id and generates one when omitted', async () => {
       const adapter = c.create(keysPath);
       stubProduct(adapter);
       const { placements } = install(c.acceptedBuy);
 
-      const suppliedId = 'Caller-Market-Buy-2225';
-      const supplied = await adapter.placeMarketBuy(c.pair, 100, { clientOrderId: suppliedId });
-      const generated = await adapter.placeMarketBuy(c.pair, 100);
+      const suppliedId = 'Caller-Limit-Buy-2225';
+      const supplied = await adapter.placeLimitBuy(c.pair, 0.019, 100, { clientOrderId: suppliedId });
+      const generated = await adapter.placeLimitBuy(c.pair, 0.019, 100);
 
       assert.equal(supplied.success, true);
       assert.equal(generated.success, true);
       assert.equal(supplied.clientOrderId, suppliedId);
       assert.match(generated.clientOrderId, /^[\da-f]{32}$/);
       assert.deepEqual(placements, [suppliedId, generated.clientOrderId]);
-    });
-
-    it('surfaces a lost market-buy response as an unknown outcome carrying the client order id', async () => {
-      const adapter = c.create(keysPath);
-      stubProduct(adapter);
-      const { placements } = install(() => { throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); });
-
-      await assert.rejects(
-        () => adapter.placeMarketBuy(c.pair, 100),
-        (err) => {
-          assert.equal(err.status, 'unknown');
-          assert.equal(err.unknownOutcome, true);
-          assert.equal(err.clientOrderId, placements[0]);
-          assert.match(err.message, /reconcile by client_order_id/);
-          return true;
-        }
-      );
-      // Exactly one submission — never a blind retry that could double-place.
-      assert.equal(placements.length, 1);
     });
 
     it('surfaces a lost limit-buy response as an unknown outcome carrying the client order id', async () => {
@@ -293,7 +274,7 @@ for (const c of cases) {
         } } }));
       });
       const result = await placeWithUnknownReconcile(adapter, c.pair,
-        () => adapter.placeMarketBuy(c.pair, 100), []);
+        () => adapter.placeLimitBuy(c.pair, 0.019, 100), []);
       assert.equal(result.success, true);
       assert.equal(result.reconciled, true);
       assert.equal(result.orderId, '55501');
