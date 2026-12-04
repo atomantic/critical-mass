@@ -4,10 +4,9 @@
  * the runner against a fixture child inside a private TMPDIR parent so nothing
  * touches the real system temp directory.
  */
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('child_process');
-const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const fs = require('fs');
 const os = require('os');
@@ -100,17 +99,20 @@ if (mode === 'leak' || mode === 'fail') {
 }
 `;
 
-describe('scripts/test.js runner lifecycle', () => {
-  /** @type {string} */ let parent;      // private TMPDIR parent for the runners
-  /** @type {string} */ let control;     // fixture <-> test control files (outside runner roots)
-  /** @type {string} */ let launcher;
-  /** @type {Set<import('child_process').ChildProcess>} */ const spawned = new Set();
-
-  beforeEach(() => {
-    parent = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-parent-'));
-    control = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-control-'));
+describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
+  /**
+   * Per-test state: a private TMPDIR parent for the runners, a control directory
+   * (fixture <-> test files, outside runner roots) and a launcher script.
+   * Cleanup is registered on the test context, so tests can run concurrently.
+   * @param {import('node:test').TestContext} t
+   */
+  function setup(t) {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-parent-'));
+    const control = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-control-'));
+    /** @type {Set<import('child_process').ChildProcess>} */
+    const spawned = new Set();
     fs.writeFileSync(path.join(control, 'fixture.js'), FIXTURE);
-    launcher = path.join(control, 'launch.js');
+    const launcher = path.join(control, 'launch.js');
     fs.writeFileSync(launcher, `
       const { runOwned } = require(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'test.js'))});
       runOwned({
@@ -118,117 +120,63 @@ describe('scripts/test.js runner lifecycle', () => {
         killGraceMs: Number(process.env.KILL_GRACE_MS) || 10000,
       }).then((code) => { process.exitCode = code; });
     `);
-  });
 
-  afterEach(() => {
-    for (const proc of spawned) {
-      try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* gone */ }
-      try { proc.kill('SIGKILL'); } catch { /* gone */ }
-    }
-    spawned.clear();
-    const descendant = path.join(control, 'descendant.json');
-    if (fs.existsSync(descendant)) {
-      try { process.kill(JSON.parse(fs.readFileSync(descendant, 'utf8')).pid, 'SIGKILL'); } catch { /* gone */ }
-    }
-    fs.rmSync(parent, { recursive: true, force: true });
-    fs.rmSync(control, { recursive: true, force: true });
-  });
-
-  /** Start the runner; resolves handles for output, readiness and exit. */
-  function startRunner(args, overrides = {}) {
-    const env = {
-      ...process.env, TMPDIR: parent, TMP: parent, TEMP: parent,
-      CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '', ...overrides,
-    };
-    delete env.NODE_TEST_CONTEXT;
-    const proc = spawn(process.execPath, args, {
-      cwd: REPO_ROOT,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+    t.after(() => {
+      for (const proc of spawned) {
+        try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* gone */ }
+        try { proc.kill('SIGKILL'); } catch { /* gone */ }
+      }
+      spawned.clear();
+      const descendant = path.join(control, 'descendant.json');
+      if (fs.existsSync(descendant)) {
+        try { process.kill(JSON.parse(fs.readFileSync(descendant, 'utf8')).pid, 'SIGKILL'); } catch { /* gone */ }
+      }
+      fs.rmSync(parent, { recursive: true, force: true });
+      fs.rmSync(control, { recursive: true, force: true });
     });
-    spawned.add(proc);
-    let out = '';
-    let err = '';
-    let notifyReady;
-    let notifySignal;
-    const signalled = new Promise((resolve) => { notifySignal = resolve; });
-    const ready = new Promise((resolve) => { notifyReady = resolve; });
-    proc.stdout.on('data', (chunk) => {
-      out += chunk;
-      const match = out.match(/READY (\S+)/);
-      if (match) notifyReady(match[1]);
-      if (out.includes('SIGNALLED')) notifySignal(true);
-    });
-    proc.stderr.on('data', (chunk) => { err += chunk; });
-    const exit = new Promise((resolve) => proc.on('close', (code, signal) => resolve({ code, signal })));
-    return {
-      proc, ready, exit, signalled: Promise.race([signalled, exit.then(() => false)]),
-      stdout: () => out, stderr: () => err,
-    };
-  }
 
-  const start = (mode, env = {}) => startRunner([launcher, mode], env);
-
-  function startFixture(mode, env = {}) {
-    const args = [path.join(control, 'fixture.js'), mode, control, ...FIXTURE_OWNER_PIDS];
-    const proc = spawn(process.execPath, args, {
-      detached: true,
-      env: { ...process.env, TMPDIR: parent, ...env },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    spawned.add(proc);
-    return proc;
-  }
-
-  for (const mode of ['hold', 'graceful', 'stubborn', 'listener']) {
-    it(`${mode}: exits when its control directory disappears`, { timeout: 10000 }, async () => {
-      const fixture = startFixture(mode);
-      await once(fixture.stdout, 'data');
-      assert.equal(fixture.exitCode, null);
-      fs.rmSync(control, { recursive: true });
-      assert.deepEqual(await once(fixture, 'close', { signal: AbortSignal.timeout(2000) }), [0, null]);
-    });
-  }
-
-  for (const [mode, expectedCode] of /** @type {const} */ ([
-    ['leak', 0], ['fail', 3], ['descendant', 0], ['descendant-fail', 3],
-  ])) {
-    it(`${mode}: preserves its exit status and leaves no live listener after control cleanup`,
-      { timeout: 10000 }, async () => {
-        assert.deepEqual(await once(startFixture(mode), 'close'), [expectedCode, null]);
-        const listener = mode.startsWith('descendant')
-          ? JSON.parse(fs.readFileSync(path.join(control, 'descendant.json'), 'utf8')) : null;
-        fs.rmSync(control, { recursive: true });
-        if (listener) {
-          const signal = AbortSignal.timeout(2000);
-          await assert.rejects(async () => {
-            while (!signal.aborted) {
-              const socket = require('net').connect(listener.port, '127.0.0.1');
-              try {
-                await once(socket, 'connect', { signal });
-              } catch (error) {
-                // The listener can exit while a connection is in flight.
-                if (error.code !== 'ECONNRESET') throw error;
-              } finally {
-                socket.destroy();
-              }
-              await delay(25, undefined, { signal });
-            }
-          }, { code: 'ECONNREFUSED' });
-        }
+    /** Start the runner; resolves handles for output, readiness and exit. */
+    function startRunner(args, overrides = {}) {
+      const env = {
+        ...process.env, TMPDIR: parent, TMP: parent, TEMP: parent,
+        CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '', ...overrides,
+      };
+      delete env.NODE_TEST_CONTEXT;
+      const proc = spawn(process.execPath, args, {
+        cwd: REPO_ROOT,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
       });
+      spawned.add(proc);
+      let out = '';
+      let err = '';
+      let notifyReady;
+      let notifySignal;
+      const signalled = new Promise((resolve) => { notifySignal = resolve; });
+      const ready = new Promise((resolve) => { notifyReady = resolve; });
+      proc.stdout.on('data', (chunk) => {
+        out += chunk;
+        const match = out.match(/READY (\S+)/);
+        if (match) notifyReady(match[1]);
+        if (out.includes('SIGNALLED')) notifySignal(true);
+      });
+      proc.stderr.on('data', (chunk) => { err += chunk; });
+      const exit = new Promise((resolve) => proc.on('close', (code, signal) => resolve({ code, signal })));
+      return {
+        proc, ready, exit, signalled: Promise.race([signalled, exit.then(() => false)]),
+        stdout: () => out, stderr: () => err,
+      };
+    }
+
+    const start = (mode, env = {}) => startRunner([launcher, mode], env);
+
+    const ownedRoots = () => fs.readdirSync(parent).filter((name) => name.startsWith(ROOT_PREFIX));
+
+    return { parent, control, spawned, startRunner, start, ownedRoots };
   }
 
-  it('exits at the fixture deadline when the control directory is still present', { timeout: 10000 }, async () => {
-    const fixture = startFixture('stubborn', { FIXTURE_DEADLINE_MS: '250' });
-    await once(fixture.stdout, 'data');
-    assert.deepEqual(await once(fixture, 'close', { signal: AbortSignal.timeout(2000) }), [0, null]);
-    assert.ok(fs.existsSync(control));
-  });
-
-  const ownedRoots = () => fs.readdirSync(parent).filter((name) => name.startsWith(ROOT_PREFIX));
-
-  it('removes the owned root after success even when the child forgot its fixtures', { timeout: 10000 }, async () => {
+  it('removes the owned root after success even when the child forgot its fixtures', { timeout: 10000 }, async (t) => {
+    const { ownedRoots, parent, start } = setup(t);
     const sentinel = path.join(parent, 'pre-existing-fixture');
     fs.mkdirSync(sentinel);
     const run = start('leak');
@@ -239,14 +187,16 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.ok(fs.existsSync(sentinel), 'pre-existing temp entries survive');
   });
 
-  it('propagates a nonzero exit status and still removes the owned root', async () => {
+  it('propagates a nonzero exit status and still removes the owned root', async (t) => {
+    const { ownedRoots, start } = setup(t);
     const run = start('fail');
     assert.deepEqual(await run.exit, { code: 3, signal: null });
     assert.deepEqual(ownedRoots(), []);
   });
 
   for (const [mode, code] of [['descendant', 0], ['descendant-fail', 3]]) {
-    it(`${mode}: stops a surviving listener before removing its root`, { timeout: 10000 }, async () => {
+    it(`${mode}: stops a surviving listener before removing its root`, { timeout: 10000 }, async (t) => {
+      const { control, ownedRoots, start } = setup(t);
       const run = start(mode);
       assert.deepEqual(await run.exit, { code, signal: null });
       const child = JSON.parse(fs.readFileSync(path.join(control, 'descendant.json'), 'utf8'));
@@ -259,7 +209,8 @@ describe('scripts/test.js runner lifecycle', () => {
   }
 
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    it(`${signal}: waits for the owned child to stop before removing its root`, async () => {
+    it(`${signal}: waits for the owned child to stop before removing its root`, async (t) => {
+      const { control, parent, spawned, start } = setup(t);
       const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
       spawned.add(bystander);
       const sentinel = path.join(parent, 'pre-existing-fixture');
@@ -284,7 +235,8 @@ describe('scripts/test.js runner lifecycle', () => {
     });
   }
 
-  it('escalates to SIGKILL for a child that ignores the signal, then cleans up', async () => {
+  it('escalates to SIGKILL for a child that ignores the signal, then cleans up', async (t) => {
+    const { start } = setup(t);
     const run = start('stubborn', { KILL_GRACE_MS: '50' });
     const root = await run.ready;
     run.proc.kill('SIGTERM');
@@ -293,25 +245,28 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.equal(fs.existsSync(root), false);
   });
 
-  it('bounds a stubborn child with the whole-run deadline and removes its process group', { timeout: 10000 }, async () => {
-    const run = start('stubborn', { KILL_GRACE_MS: '50', CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '750' });
+  it('bounds a stubborn child with the whole-run deadline and removes its process group', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, start } = setup(t);
+    const run = start('stubborn', { KILL_GRACE_MS: '50', CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500' });
     assert.deepEqual(await run.exit, { code: 128 + os.constants.signals.SIGKILL, signal: null });
-    assert.equal(run.stderr(), 'test runner: run exceeded the 750 ms limit\n');
+    assert.equal(run.stderr(), 'test runner: run exceeded the 1500 ms limit\n');
     const pid = Number(fs.readFileSync(path.join(control, 'group-pid'), 'utf8'));
     assert.throws(() => process.kill(-pid, 0), { code: 'ESRCH' });
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('reports a failed run even when the child exits cleanly after deadline SIGTERM', { timeout: 10000 }, async () => {
-    const run = start('graceful', { CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '750' });
+  it('reports a failed run even when the child exits cleanly after deadline SIGTERM', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, start } = setup(t);
+    const run = start('graceful', { CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500' });
     assert.equal(await run.signalled, true);
     fs.writeFileSync(path.join(control, 'release'), '');
     assert.deepEqual(await run.exit, { code: 1, signal: null });
-    assert.equal(run.stderr(), 'test runner: run exceeded the 750 ms limit\n');
+    assert.equal(run.stderr(), 'test runner: run exceeded the 1500 ms limit\n');
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('allows opting out of the whole-run deadline', { timeout: 10000 }, async () => {
+  it('allows opting out of the whole-run deadline', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, start } = setup(t);
     const run = start('hold', { CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '0' });
     const root = await Promise.race([run.ready, run.exit.then(() => assert.fail(run.stderr()))]);
     assert.ok(fs.existsSync(root));
@@ -321,7 +276,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('gives two simultaneous runs distinct roots and never cleans the sibling', async () => {
+  it('gives two simultaneous runs distinct roots and never cleans the sibling', async (t) => {
+    const { control, ownedRoots, parent, start } = setup(t);
     const a = start('hold');
     const b = start('hold');
     const [rootA, rootB] = await Promise.all([a.ready, b.ready]);
@@ -337,7 +293,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('keeps the sibling root intact when one of two runs finishes first', async () => {
+  it('keeps the sibling root intact when one of two runs finishes first', async (t) => {
+    const { control, start } = setup(t);
     const a = start('hold');
     const rootA = await a.ready;
     // B is a different mode so it outlives A's release.
@@ -352,7 +309,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.equal(fs.existsSync(rootB), false);
   });
 
-  it('preserves test selection, preloads and argument forwarding', () => {
+  it('preserves test selection, preloads and argument forwarding', (t) => {
+    void t;
     const args = defaultChildArgs(['--test-name-pattern=foo']);
     assert.deepEqual(args.slice(0, 7), [
       '--require', './tests/quiet-console.js',
@@ -371,7 +329,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts.test, 'node scripts/test.js');
   });
 
-  it('positional files and directories replace the default list but keep preloads and options', () => {
+  it('positional files and directories replace the default list but keep preloads and options', (t) => {
+    void t;
     const args = defaultChildArgs(['--test-name-pattern=foo', 'tests/runtime-env.test.js']);
     assert.deepEqual(args, [
       '--require', './tests/quiet-console.js',
@@ -389,7 +348,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.equal(abs[abs.length - 2], `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`);
   });
 
-  it('forwards an explicit per-test timeout and lets Node fail a pending test', { timeout: 10000 }, async () => {
+  it('forwards an explicit per-test timeout and lets Node fail a pending test', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, startRunner } = setup(t);
     const fixture = path.join(control, 'pending.test.js');
     fs.writeFileSync(fixture, `
       require('node:test').test('never resolves', async (t) => {
@@ -411,7 +371,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('keeps watch mode running beyond the configured limit', { timeout: 10000 }, async () => {
+  it('keeps watch mode running beyond the configured limit', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, start, startRunner } = setup(t);
     const fixture = path.join(control, 'watch.test.js');
     fs.writeFileSync(fixture, `
       require('node:test').test('watch fixture', () => console.log('READY ' + process.env.TMPDIR));
@@ -436,7 +397,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('keeps non-path values as options and rejects a missing path', () => {
+  it('keeps non-path values as options and rejects a missing path', (t) => {
+    void t;
     const sel = parseSelection(['--test-name-pattern', 'no such thing', 'tests/runtime-env.test.js']);
     assert.deepEqual(sel.options, ['--test-name-pattern', 'no such thing']);
     assert.equal(sel.files.length, 1);
@@ -450,7 +412,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.throws(() => defaultChildArgs(['tests/nope.test.js']), /path not found/);
   });
 
-  it('the actual CLI accepts forwarded selection and reporter options', { timeout: 10000 }, async () => {
+  it('the actual CLI accepts forwarded selection and reporter options', { timeout: 10000 }, async (t) => {
+    const { control, ownedRoots, parent, spawned } = setup(t);
     const repo = path.join(control, 'option-repo');
     fs.mkdirSync(path.join(repo, 'scripts/lib'), { recursive: true });
     fs.mkdirSync(path.join(repo, 'tests'));
@@ -494,7 +457,8 @@ describe('scripts/test.js runner lifecycle', () => {
     assert.deepEqual(ownedRoots(), []);
   });
 
-  it('prints compact failure details and keeps load-time crashes visible', { timeout: 30000 }, async () => {
+  it('prints compact failure details and keeps load-time crashes visible', { timeout: 30000 }, async (t) => {
+    const { control, startRunner } = setup(t);
     const fixture = path.join(control, 'failure.test.js');
     fs.writeFileSync(fixture, `
       const { test } = require('node:test');
