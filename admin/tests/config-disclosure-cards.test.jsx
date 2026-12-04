@@ -10,7 +10,6 @@ import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from 
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 
 const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }

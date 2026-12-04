@@ -8,8 +8,8 @@ import AggressivenessControl from '../src/components/regime/AggressivenessContro
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import { CONFIG_FIELD_LABELS, humanizeConfigError } from '../src/utils/configSaveError.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 vi.mock('../src/components/regime/RegimeHelp', () => ({ ConfigTooltip: () => null }))
 vi.mock('../src/components/regime/LongTermBiasDetails', () => ({ default: () => null }))
 const response = (status, body) => jsonReply(body, status)
@@ -383,11 +383,6 @@ describe('dry-run restart', () => {
 
 
 describe('configuration and restart serialization (issue #1747)', () => {
-  const deferred = () => {
-    let resolve
-    const promise = new Promise(done => { resolve = done })
-    return { promise, resolve }
-  }
   const initial = { ...config, dryRun: true }
   const renderMismatch = () => render(<ConfigEditor config={initial} strategy="regime" exchange="gemini" pair="BTC-USD" engineRunning engineDryRun={false} />)
   const lifecycleCalls = () => fetch.mock.calls.filter(([url]) => /regime\/(stop|start)/.test(url))

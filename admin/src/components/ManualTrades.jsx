@@ -438,6 +438,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   return (
     <Card>
       <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+        {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
         <button
           type="button"
           onClick={handleExpand}

@@ -110,6 +110,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   }
 
   return (
+    // eslint-disable-next-line no-restricted-syntax -- inline edit trigger
     <button
       ref={triggerRef}
       type="button"

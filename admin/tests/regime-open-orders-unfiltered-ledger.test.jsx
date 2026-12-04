@@ -7,9 +7,7 @@ import { mockApi } from './fixtures/vitestApi'
 // Replaces the source-text 'Wiring' asserts at the end of
 // tests/open-order-relations.test.js: Open Orders is fed the UNFILTERED fill
 // ledger, and the All Cycles / Current Cycle toggle lives in Filled Orders.
-const fixture = vi.hoisted(() => ({ status: null, addToast: vi.fn(), setStatus: vi.fn(), initializeFromCache: vi.fn() }))
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
-vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: fixture.addToast }) }))
+const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn() }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => null }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => null }))

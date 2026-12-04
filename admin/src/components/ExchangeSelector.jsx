@@ -160,6 +160,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
 
   return (
     <div className="exchange-selector relative">
+      {/* eslint-disable-next-line no-restricted-syntax -- listbox trigger */}
       <button
         ref={triggerRef}
         aria-expanded={isOpen}
@@ -193,6 +194,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
               const key = `${exchange.name}::${pairValue}`
 
               return (
+                // eslint-disable-next-line no-restricted-syntax -- listbox option
                 <button
                   key={key}
                   onClick={() => handleSelect(exchange.name, pairValue)}

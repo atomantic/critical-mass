@@ -1,0 +1,1 @@
+- Developer tooling only: removed 20 admin test mocks that did nothing and 7 copied `deferred()` helpers, and replaced the raw-button source-text test with a lint rule that sends new buttons to the shared Button component.

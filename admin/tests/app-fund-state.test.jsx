@@ -7,6 +7,7 @@ import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
+import { deferred } from './fixtures/deferred'
 
 
 // Keep App, router, fund selector and ConfigEditor real. Socket traffic is the
@@ -26,11 +27,6 @@ const listenerCount = event => getRealtimeClient().listeners(event).length
 const response = (data, ok = true) => Response.json(data, { status: ok ? 200 : 500 })
 const config = (baseSizeUsdc, dryRun = false) => ({ productId: 'BTC-USDC', dryRun, regime: { enabled: true, baseSizeUsdc } })
 const status = (isRunning, isDryRun = false, lifecycle = 'active') => ({ status: { isRunning, isDryRun, lifecycle: { lifecycle } } })
-const deferred = () => {
-  let resolve, reject
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
-}
 let read
 
 // The first fund switch, running-status render and failed-load render in this

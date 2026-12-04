@@ -1,6 +1,4 @@
 import React from 'react'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
@@ -8,8 +6,6 @@ import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
 import { mockApi } from './fixtures/vitestApi'
-
-
 
 const TOUCH_CLASSES = ['min-h-11', 'min-w-11', 'md:pointer-fine:min-h-0', 'md:pointer-fine:min-w-0']
 const expectTouchSized = (el) => TOUCH_CLASSES.forEach(c => expect(el.className).toContain(c))
@@ -41,23 +37,4 @@ it('gives the DCA export dialog confirm/cancel buttons a touch-sized target', as
   const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
   expectTouchSized(within(dialog).getByRole('button', { name: 'Cancel' }))
   expectTouchSized(within(dialog).getByRole('button', { name: 'Confirm Export' }))
-})
-
-// Fully migrated files take their touch target (and colours/radius) from the
-// shared Button, so a raw <button> reappearing there would drift again.
-it.each([
-  ['src/components/ui/ConfirmDialog.jsx'],
-  ['src/components/regime/TpEditDialog.jsx'],
-  ['src/components/ActivityFeed.jsx'],
-  ['src/components/ManualTrades.jsx', 1],
-  ['src/components/sentinel/Dashboard.jsx', 1],
-  ['src/components/updown/Dashboard.jsx'],
-  ['src/components/ai/Providers.jsx'],
-  ['src/components/BackupRestore.jsx'],
-  ['src/components/Optimizer.jsx'],
-  ['src/components/ConfigEditor.jsx', 1],
-])('%s: buttons come from the shared Button', (file, rawButtons = 0) => {
-  const src = readFileSync(resolve(process.cwd(), file), 'utf8')
-  expect(src).toContain("import Button from")
-  expect(src.split('<button').length - 1).toBe(rawButtons)
 })

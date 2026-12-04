@@ -5,7 +5,6 @@ const { stream } = vi.hoisted(() => ({
   stream: { logs: [], subscribed: false, clear: () => {}, flush: () => {}, flushing: false, flushResult: null, terminal: { reason: 'exited' }, retry: () => {} },
 }))
 vi.mock('../src/hooks/useLogStream', () => ({ useLogStream: () => stream }))
-vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: () => {} }) }))
 
 import LogViewer from '../src/components/LogViewer'
 

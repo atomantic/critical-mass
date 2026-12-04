@@ -6,9 +6,6 @@ import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/hooks/useSentinelSocket.js', () => ({
-  default: () => ({ connected: true, latestAlert: null }),
-}))
 vi.mock('../src/hooks/useUpDownSocket', () => ({
   useUpDownSocket: () => ({ connected: true, tick: null, indicators: null, signal: null, scorecard: null }),
 }))

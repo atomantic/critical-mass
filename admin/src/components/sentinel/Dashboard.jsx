@@ -431,6 +431,7 @@ export default function SentinelDashboard() {
         <div className="space-y-2 mb-4">
           {(status?.config?.feeds || []).map((feed, i) => (
             <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
+              {/* eslint-disable-next-line no-restricted-syntax -- feed switch */}
               <button
                 role="switch"
                 aria-checked={feed.enabled}
