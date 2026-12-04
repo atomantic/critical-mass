@@ -19,7 +19,6 @@ const {
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
-const { runFundWrite } = require('../fund-write-queue');
 
 /**
  * IPC deadlines for commands whose engine-side work is a sequence of exchange
@@ -46,10 +45,9 @@ const BODY_TP_REPLACE_TIMEOUT_MS = 60_000;
 /**
  * A DCA import (convert-dca, preview:false) first fences the stopped fund's
  * standalone fill consumer — up to 30s — then rewrites state.json, the fill
- * ledger and regime state in one synchronous step (issue #2100). The gateway
- * holds its DCA fund lock only until this IPC deadline, so the engine is told
- * a deadline the margin earlier and refuses to begin writing past it: a
- * gateway DCA cycle released by a timeout can never overlap the rewrite.
+ * ledger and regime state in one synchronous step (issue #2100). The engine
+ * gets an earlier deadline that prevents a rewrite from starting after the
+ * gateway times out waiting for the result.
  */
 const CONVERT_DCA_TIMEOUT_MS = 50_000;
 const CONVERT_DCA_DEADLINE_MARGIN_MS = 10_000;
@@ -326,9 +324,7 @@ module.exports = (app, deps) => {
     },
   }));
 
-  // A preview only reads. An import runs under the fund's DCA write lock so
-  // no scheduled or manual DCA cycle, sync, consolidation or sell retry is
-  // between its own load and save of state.json while the engine rewrites it.
+  // A preview only reads. The engine admits one import at a time per fund.
   app.post('/api/:exchange/regime/convert-dca', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const body = req.body || {};
@@ -342,14 +338,9 @@ module.exports = (app, deps) => {
     if (payload.preview) {
       result = await ipc.request(IPC_CHANNELS.REGIME_CONVERT_DCA, payload, exchange, pair).catch(engineError);
     } else {
-      // Captured rather than returned: runFundWrite re-spreads its result,
-      // which would drop engineError's non-enumerable failure status. The
-      // deadline starts once the lock is held, when the request is sent.
-      await runFundWrite('dca-regime-import', exchange, pair, async () => {
-        const deadlineAt = Date.now() + CONVERT_DCA_TIMEOUT_MS - CONVERT_DCA_DEADLINE_MARGIN_MS;
-        result = await ipc.request(IPC_CHANNELS.REGIME_CONVERT_DCA, { ...payload, deadlineAt }, exchange, pair, CONVERT_DCA_TIMEOUT_MS)
-          .catch(engineError);
-      });
+      const deadlineAt = Date.now() + CONVERT_DCA_TIMEOUT_MS - CONVERT_DCA_DEADLINE_MARGIN_MS;
+      result = await ipc.request(IPC_CHANNELS.REGIME_CONVERT_DCA, { ...payload, deadlineAt }, exchange, pair, CONVERT_DCA_TIMEOUT_MS)
+        .catch(engineError);
     }
     if (!result.success) return sendIpcFailure(res, result);
     res.json(result);

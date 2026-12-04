@@ -13,12 +13,15 @@ const backup = require('../src/backup-service');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { deferred } = require('./helpers/deferred');
+const { createRes } = require('./helpers/route-harness');
+const configUtils = require('../src/config-utils');
+const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const { loadWithFakes } = require('./helpers/module-fakes');
 
 const logger = { info() {}, warn() {}, error() {} };
 // Exercise the gateway's route registration wrapper and shared backup runner
 // without starting listeners, PM2, real exchange clients, or live services.
-const setup = (t, { disconnected = false, resumeFails = false, createFails = false, pausePrune = false, pruneFails = false } = {}) => {
+const setup = (t, { disconnected = false, resumeFails = false, createFails = false, pausePrune = false, pruneFails = false, convertDca } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-manual-backup-'));
   const paths = { dataDir: path.join(root, 'data'), baseConfigFile: path.join(root, 'base.json') };
   const fundDir = path.join(paths.dataDir, 'coinbase', 'BTC-USDC');
@@ -29,6 +32,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   const events = [];
   const gates = [];
   const operations = [];
+  const drainEntered = deferred();
   const pruneEntered = deferred();
   const finishPrune = deferred();
   gates.push(finishPrune);
@@ -42,8 +46,9 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   });
   const exchangeIPCMap = { coinbase: {
     isConnected: () => !disconnected,
-    request: async (channel, payload) => {
+    request: async (channel, payload, exchange, pair) => {
       events.push(channel);
+      if (channel === IPC_CHANNELS.REGIME_CONVERT_DCA) return convertDca(payload, exchange, pair);
       if (channel === 'engine:maintenance') return { success: true, maintenance: payload.active ? { reason: payload.reason } : null };
       if (channel === 'engine:backup-resume' && resumeFails) return { success: false };
       return { success: true, quiesced: true };
@@ -69,12 +74,16 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
       ...actual.createGatewayShutdown(options), routes: () => app,
     }) }),
     'routes/settings-routes': () => (wrapped) => { routes = wrapped; },
+    'routes/regime-routes': (register) => (wrapped) => register(wrapped, { exchangeIPCMap }),
   });
   assert.equal(gateway.shutdownRoutes, app);
   const runBackup = createGatewayBackupRunner({
     exchangeIPCMap, configuredExchanges: () => ['coinbase'], logger,
     // A short deadline makes accidental self-draining fail deterministically.
-    drainWrites: (_timeoutMs, matches) => drainPendingWrites(100, matches),
+    drainWrites: (_timeoutMs, matches) => {
+      drainEntered.resolve();
+      return drainPendingWrites(100, matches);
+    },
     featureWriters: gateway.features.writers,
   });
   const backupKinds = createBackupKinds({
@@ -108,14 +117,15 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   routeModule(routes, {
     notifier: {}, exchangeIPCMap, rescheduleBackupTimer() {}, runBackup,
   });
-    // Local: posts to /api/backups with a request path and returns the operation promise.
-  const invoke = (requestPath = '/api/backups') => {
-    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-    const operation = Promise.resolve(handlers['post /api/backups']({ method: 'POST', path: requestPath, body: {} }, res))
-      .then(() => res);
+  const invokeRoute = (route, req) => {
+    const res = createRes();
+    const operation = Promise.resolve(handlers[route](req, res, (error) => { throw error; })).then(() => res);
     operations.push(operation);
     return operation;
   };
+  const invoke = (requestPath = '/api/backups') => invokeRoute('post /api/backups', {
+    method: 'POST', path: requestPath, body: {},
+  });
   t.after(async () => {
     gates.forEach((gate) => gate.resolve());
     await Promise.allSettled(operations);
@@ -123,7 +133,8 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     maintenance.endMaintenance();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { paths, fundDir, events, write, invoke, copies: () => copies, prunes: () => prunes,
+  return { paths, fundDir, events, write, invoke, invokeRoute, copies: () => copies, prunes: () => prunes,
+    drainEntered: drainEntered.promise,
     pruneEntered: pruneEntered.promise, finishPrune: finishPrune.resolve,
     fundStateJob: backupKinds.fundState,
     pendingWriter: async () => {
@@ -168,6 +179,43 @@ describe('manual backups use the server writer-quiescence gate', () => {
       assert.equal(maintenance.isMaintenanceActive(), false);
     });
   }
+
+  it('waits for an in-flight Convert DCA import before capturing the archive', async (t) => {
+    const importEntered = deferred();
+    const finishImport = deferred();
+    const routePath = '/api/coinbase/regime/convert-dca';
+    t.mock.method(configUtils, 'resolveConfiguredPair', () => ({ pair: 'BTC-USDC', error: null }));
+    const w = setup(t, {
+      convertDca: async (payload, exchange, pair) => {
+        assert.equal(payload.preview, false);
+        assert.deepEqual([exchange, pair], ['coinbase', 'BTC-USDC']);
+        importEntered.resolve();
+        await finishImport.promise;
+        w.events.push('import-finished');
+        return { success: true, preview: false };
+      },
+    });
+    const importing = w.invokeRoute('post /api/:exchange/regime/convert-dca', {
+      method: 'POST', path: routePath, params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
+      body: { preview: false },
+    });
+    try {
+      await Promise.race([importEntered.promise, importing.then(() => assert.fail('import settled before reaching IPC'))]);
+      const backingUp = w.invoke();
+      await Promise.race([w.drainEntered, backingUp.then(() => assert.fail('backup settled before reaching the drain'))]);
+      assert.deepEqual(getPendingWrites().map(({ label }) => label), [`api:POST:${routePath}`]);
+      assert.equal(w.copies(), 0);
+
+      finishImport.resolve();
+      const [importResult, backupResult] = await Promise.all([importing, backingUp]);
+      assert.equal(importResult.statusCode, 200);
+      assert.equal(backupResult.statusCode, 200, JSON.stringify(backupResult.body));
+      assert.equal(w.copies(), 1);
+      assert.deepEqual(w.events.filter((event) => event === 'import-finished' || event === 'archive'), ['import-finished', 'archive']);
+    } finally {
+      finishImport.resolve();
+    }
+  });
 
   it('refuses an unconfirmed engine without creating or pruning an archive', async (t) => {
     const w = setup(t, { disconnected: true });

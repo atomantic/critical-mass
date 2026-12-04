@@ -708,13 +708,6 @@ describe('restore joins gateway work that was already in flight', () => {
     assert.deepEqual(getPendingWrites(), []);
     assert.deepEqual(await drainPendingWrites(5), { drained: true, pending: [] });
   });
-
-  it('tracks every fund write so Convert DCA imports are visible to the restore drain', () => {
-    // Convert DCA runs its imports through runFundWrite, which registers each
-    // admitted write with the pending-write tracker the restore drain waits on.
-    const queueSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'fund-write-queue.js'), 'utf8');
-    assert.match(queueSource, /const runFundWrite = [\s\S]*?trackPendingWrite\(`\$\{label\}:\$\{key\}`/);
-  });
 });
 
 describe('restore joins writes admitted after the initial drain (#1894)', () => {

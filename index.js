@@ -136,9 +136,7 @@ const main = async () => {
     const config = getExchangeConfig(ex);
     console.log(`${ex}:`);
     console.log(`  Product: ${config.productId}`);
-    console.log(`  Enabled: ${config.enabled}`);
     console.log(`  Dry-Run: ${config.dryRun}`);
-    console.log(`  Allocation: $${config.totalAllocation}`);
     console.log('');
   }
 };
