@@ -658,3 +658,22 @@ export const REGIME_FIELD_RULES = schema.rules;
 
 export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
   .sort((a, b) => a.preset.order - b.preset.order);
+
+/**
+ * The aggressiveness level whose preset values the config currently matches,
+ * or null for a customized fund. Values match within 0.01, and a `*Ms` key
+ * also matches when exactly equal. When the config lacks any preset key there is no value match
+ * to make, so only a stored known level is returned.
+ * @param {Record<string, any>} config
+ * @param {Record<string, Record<string, number>>} presets keyed by level
+ * @returns {string | null}
+ */
+export function detectPresetLevel(config, presets) {
+  const keys = Object.keys(presets.conservative || {});
+  if (!keys.length || !keys.every(key => config[key] !== undefined)) {
+    return AGGRESSIVENESS_LEVELS.includes(config.aggressiveness) ? config.aggressiveness : null;
+  }
+  return AGGRESSIVENESS_LEVELS.find(level => Object.entries(presets[level] || {}).every(
+    ([key, value]) => Math.abs(config[key] - value) < 0.01 || (key.endsWith('Ms') && config[key] === value)
+  )) || null;
+}

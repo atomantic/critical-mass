@@ -2,6 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
+import { REGIME_FIELDS } from '../shared/regime-fields.mjs';
 
 const INTERVAL_SELECTORS = [
   {
@@ -11,6 +12,17 @@ const INTERVAL_SELECTORS = [
   {
     selector: "CallExpression[callee.property.name='setInterval']",
     message: 'Interval timers must be UI-only, with no network reads',
+  },
+];
+
+// A regime setting read with a literal fallback restates a default that
+// shared/regime-fields.mjs already owns (and `||` also replaces a stored 0).
+// Read it with fieldValue(config, key) instead. `enabled` is too generic a name.
+const REGIME_KEY_PATTERN = REGIME_FIELDS.map((field) => field.key).filter((key) => key !== 'enabled').join('|');
+const REGIME_DEFAULT_SELECTORS = [
+  {
+    selector: `LogicalExpression[operator=/^(\\?\\?|\\|\\|)$/][right.type='Literal']:has(MemberExpression[property.name=/^(${REGIME_KEY_PATTERN})$/])`,
+    message: 'Read regime settings with fieldValue(config, key) from utils/regimeFieldValue.mjs, not a literal fallback',
   },
 ];
 
@@ -69,20 +81,20 @@ export default [
           message: 'Refresh from realtime events instead of polling',
         }],
       }],
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...REGIME_DEFAULT_SELECTORS],
     },
   },
   {
     files: ['src/**/*.jsx'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS],
     },
   },
   {
     files: ['src/**/*.jsx'],
     ignores: ['src/components/ui/**'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...RAW_BUTTON_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...RAW_BUTTON_SELECTORS],
     },
   },
   {

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { REGIME_DEFAULTS } from '../../../../shared/regime-fields.mjs'
 import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, hasUnsavedEdit, readStoredOpen, writeStoredOpen } from '../../utils/regimeCardState.mjs'
 
 // A SectionCard that is collapsed by default. Native <details>/<summary> gives
@@ -7,9 +8,9 @@ import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, hasUnsavedEdit, readSt
 // behind a collapsed header. `disclosure` is built once by ConfigEditor.
 export default function DisclosureCard({ cardId, title, className = '', disclosure, children }) {
   const keys = DISCLOSURE_CARD_FIELDS[cardId]
-  const { regimeConfig, baseline, defaults, errorKeys = [] } = disclosure
+  const { regimeConfig, baseline, errorKeys = [] } = disclosure
   const [userOpen, setUserOpen] = useState(() => readStoredOpen(cardId))
-  const changed = countChangedFromDefault(keys, regimeConfig, defaults)
+  const changed = countChangedFromDefault(keys, regimeConfig, REGIME_DEFAULTS)
   const pinned = hasUnsavedEdit(keys, regimeConfig, baseline) || keys.some(key => errorKeys.includes(key))
   const open = pinned || userOpen
   const toggle = (event) => {

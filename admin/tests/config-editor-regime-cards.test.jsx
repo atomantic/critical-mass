@@ -10,9 +10,9 @@ const require = createRequire(import.meta.url)
 const { REGIME_DEFAULTS } = require('../../src/config-utils')
 const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator')
 
-const setup = (regime, regimeDefaults) => {
+const setup = regime => {
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
-  return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={regimeDefaults} strategy="regime" />)
+  return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} strategy="regime" />)
 }
 const save = async expected => {
   fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
@@ -22,7 +22,7 @@ const save = async expected => {
 }
 
 it('describes the ladder spacing, budget and rebuild behavior', async () => {
-  await act(async () => { setup({ entryMode: 'ladder' }, REGIME_DEFAULTS) })
+  await act(async () => { setup({ entryMode: 'ladder' }) })
   const spacing = within(screen.getByLabelText('Spacing Mode'))
   expect(spacing.getByRole('option', { name: 'Sqrt (denser near bottom)' }).value).toBe('sqrt')
   expect(spacing.getByRole('option', { name: 'Exponential (denser near top)' }).value).toBe('exponential')
@@ -34,7 +34,7 @@ it('describes the ladder spacing, budget and rebuild behavior', async () => {
 })
 
 it('describes how regime risk, execution, health and take-profit settings are applied', async () => {
-  await act(async () => { setup({ tpAutoManaged: true }, REGIME_DEFAULTS) })
+  await act(async () => { setup({ tpAutoManaged: true }) })
   const hints = [
     ['Max Deployed (USD)', /open positions and pending buys/],
     ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis.*orderbook depth is unavailable/],
@@ -52,7 +52,7 @@ it('describes how regime risk, execution, health and take-profit settings are ap
 })
 
 it('describes candle-based sizing, flash cooldowns and both TP evaluation paths', async () => {
-  await act(async () => { setup({ tpAutoManaged: true }, REGIME_DEFAULTS) })
+  await act(async () => { setup({ tpAutoManaged: true }) })
   for (const title of ['Regime Detection', 'Safety & Tail Events', 'Order Execution']) {
     const heading = screen.getByText(title)
     if (!heading.closest('details').open) fireEvent.click(heading)
@@ -133,7 +133,7 @@ it('always shows celestial settings and keeps macro and TP auto-management condi
 })
 
 it('saves size auto-management changes as validated regime diffs', async () => {
-  setup({ baseSizeUsdc: 75 }, REGIME_DEFAULTS)
+  setup({ baseSizeUsdc: 75 })
   const heading = screen.getByRole('heading', { name: 'Size Auto-Management' })
   expect(heading.parentElement.previousElementSibling).toBe(screen.getByRole('heading', { name: 'TP Auto-Management' }).parentElement)
   const card = within(heading.parentElement)
@@ -191,12 +191,8 @@ it('saves size auto-management changes as validated regime diffs', async () => {
   await writeConfig({ sizeAutoManaged: false })
 })
 
-it('saves Long-Term Bias and Auto Aggressiveness edits from server defaults', async () => {
-  setup({ macroEnabled: true }, {
-    longTermBiasEnabled: true, longTermLookbackDays: 365, longTermUpdateIntervalMs: 3600000,
-    autoAggressivenessEnabled: false, autoAggressivenessMinMult: 0.5, autoAggressivenessMaxMult: 1.5,
-    autoAggressivenessGovernorStart: 0.4, autoAggressivenessGovernorEnd: 0.9,
-  })
+it('saves Long-Term Bias and Auto Aggressiveness edits from the shared defaults', async () => {
+  setup({ macroEnabled: true })
   const heading = screen.getByText('Macro Regime (Multi-Timeframe)')
   const card = heading.closest('details')
   if (!card.open) fireEvent.click(heading)
@@ -215,7 +211,7 @@ it('saves Long-Term Bias and Auto Aggressiveness edits from server defaults', as
   edit('Auto Aggressiveness Max Multiplier', '1.8')
   edit('Auto Aggressiveness Governor Start', '0')
   edit('Auto Aggressiveness Governor End', '0.8')
-  expect(screen.getByText('7 changed from default')).toBeTruthy()
+  expect(screen.getByText('8 changed from default')).toBeTruthy()
   await save({ regime: {
     longTermBiasEnabled: true, longTermLookbackDays: 480, longTermUpdateIntervalMs: 5400000,
     autoAggressivenessEnabled: true, autoAggressivenessMinMult: 0.6, autoAggressivenessMaxMult: 1.8,

@@ -8,14 +8,14 @@ import ConfigEditor from '../src/components/ConfigEditor'
 import { DurationInput } from '../src/components/ui/FormControls'
 import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from '../src/utils/regimeCardState.mjs'
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
+import { REGIME_DEFAULTS } from '../../shared/regime-fields.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 
-const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
 const stub = (putStatus = 200, putBody = { success: true, applied: true }) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
-  options.method ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
-const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={defaults} strategy="regime" />)
+  options.method === 'PUT' ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
+const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} strategy="regime" />)
 const card = title => screen.getByText(title, { selector: 'h3' }).closest('details')
 
 describe('disclosure cards', () => {
@@ -30,7 +30,7 @@ describe('disclosure cards', () => {
   })
 
   it('shows a changed-from-default badge only for non-default saved values', () => {
-    mount({ staleDataMs: 45000, safeRecoveryMs: 60000, maxOpenOrders: 4 })
+    mount({ staleDataMs: REGIME_DEFAULTS.staleDataMs + 15000, safeRecoveryMs: REGIME_DEFAULTS.safeRecoveryMs, maxOpenOrders: REGIME_DEFAULTS.maxOpenOrders })
     expect(within(card('System Health')).getByText('1 changed from default')).toBeTruthy()
     expect(within(card('Order Execution')).queryByText(/changed from default/)).toBeNull()
   })

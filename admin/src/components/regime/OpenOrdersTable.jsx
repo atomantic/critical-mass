@@ -1,3 +1,4 @@
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatUsd } from '../../utils/format.mjs'
@@ -56,7 +57,7 @@ function OpenOrdersTable({
   }
 
   const avgCost = avgCostBasis || 0
-  const holdbackRatio = config?.holdbackRatio ?? 0.5
+  const holdbackRatio = fieldValue(config, 'holdbackRatio')
   const feeRatePerSide = config?.feeRatePerSide ?? config?.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE
 
   const renderTpEditBtn = (order, mode) => {

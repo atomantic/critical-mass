@@ -1,4 +1,5 @@
 import Card from '../ui/Card'
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
@@ -40,7 +41,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
               const filled = position.totalCostBasis || 0
               const committed = committedUsdc || 0
               const total = filled + committed
-              const max = config?.maxUsdcDeployed || 10000
+              const max = fieldValue(config, 'maxUsdcDeployed')
               return <>
                 <div className="text-xs text-white font-mono">{formatUsd(total, { decimals: 0, grouping: false })}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({filled.toFixed(0)} + {committed.toFixed(0)} pending)</span>}</div>
                 <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1 flex">
@@ -56,7 +57,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
             // worst-seen value is shown as a secondary label.
             const dd = risk.currentDrawdownPercent || 0
             const maxSeen = position.maxDrawdownSeen || 0
-            const limit = config?.maxDrawdownPercent || 20
+            const limit = fieldValue(config, 'maxDrawdownPercent')
             return (
               <div className="text-center">
                 <div className="text-2xs text-gray-400 mb-1">Drawdown</div>

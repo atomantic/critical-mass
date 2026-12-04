@@ -1,6 +1,7 @@
 import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useState } from 'react'
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
@@ -64,7 +65,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
         <h3 className="text-sm font-medium text-gray-400">Position</h3>
         <div className="flex items-center gap-2">
           {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
-          <span className="text-xs text-gray-400">Buys {position.cycleBuys || position.ladderStep || 0}/{config?.maxCycleBuys || 10}</span>
+          <span className="text-xs text-gray-400">Buys {position.cycleBuys || position.ladderStep || 0}/{fieldValue(config, 'maxCycleBuys')}</span>
         </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
@@ -107,6 +108,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             const assetUsd = assetPnL * (market.lastPrice || 0)
             // Percent should match the displayed USD figure: realized USD over what was actually deposited.
             // Don't conflate with held-asset value at current price (volatile, grows with BTC price).
+            // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
             const denom = apy.depositedCapital || apy.initialCapital || 0
             const pct = denom > 0 ? (usdPnL / denom) * 100 : 0
             return <>

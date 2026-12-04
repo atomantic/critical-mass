@@ -8,9 +8,9 @@ import { TIERS as CELESTIAL_TIERS, formatTierCapitalRange } from '../../../../sh
 
 // Each card places its groups alongside its own conditions and explanatory copy.
 // Ungrouped fields render in declaration order in the card's main input grid.
-function fieldsFor(card, { regimeConfig, defaults, handleRegimeChange, baseCurrency, quoteCurrency }) {
+function fieldsFor(card, { regimeConfig, handleRegimeChange, baseCurrency, quoteCurrency }) {
   return (group) => REGIME_FIELDS.filter(field => field.editable && field.card === card && field.group === group)
-    .map(field => <RegimeField key={field.key} field={field} value={fieldValue(regimeConfig, defaults, field.key)}
+    .map(field => <RegimeField key={field.key} field={field} value={fieldValue(regimeConfig, field.key)}
       onChange={value => handleRegimeChange(field.key, value)} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />)
 }
 
@@ -28,9 +28,9 @@ export function VolatilityClockCard(props) {
 }
 
 export function RegimeScalingCard(props) {
-  const { regimeConfig, defaults } = props
+  const { regimeConfig } = props
   const fields = fieldsFor('regimeScaling', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard title="Regime Scaling">
       <div className="grid grid-cols-2 gap-3">
@@ -44,9 +44,9 @@ export function RegimeScalingCard(props) {
 }
 
 export function EntryModeLadderCard(props) {
-  const { regimeConfig, quoteCurrency, defaults } = props
+  const { regimeConfig, quoteCurrency } = props
   const fields = fieldsFor('entryModeLadder', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard title="Entry Mode & Ladder" className="lg:col-span-2">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
@@ -79,9 +79,9 @@ export function EntryModeLadderCard(props) {
 }
 
 export function TakeProfitCard(props) {
-  const { regimeConfig, baseCurrency, defaults } = props
+  const { regimeConfig, baseCurrency } = props
   const fields = fieldsFor('takeProfit', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard title="Take-Profit">
       <div className="grid grid-cols-2 gap-3">
@@ -110,9 +110,9 @@ export function RegimeDetectionCard(props) {
 }
 
 export function CelestialHierarchyCard(props) {
-  const { regimeConfig, baseCurrency, defaults } = props
+  const { regimeConfig, baseCurrency } = props
   const fields = fieldsFor('celestialHierarchy', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard title="Celestial Hierarchy" className="lg:col-span-2">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -137,9 +137,9 @@ export function CelestialHierarchyCard(props) {
 }
 
 export function MacroRegimeCard(props) {
-  const { regimeConfig, defaults, disclosure } = props
+  const { regimeConfig, disclosure } = props
   const fields = fieldsFor('macro', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <DisclosureCard cardId="macro" title="Macro Regime (Multi-Timeframe)" disclosure={disclosure} className="lg:col-span-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3">
@@ -196,9 +196,9 @@ export function MacroRegimeCard(props) {
 }
 
 export function TpAutoManagementCard(props) {
-  const { regimeConfig, defaults } = props
+  const { regimeConfig } = props
   const fields = fieldsFor('tpAutoManagement', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard title="TP Auto-Management" className="lg:col-span-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3">
@@ -227,9 +227,9 @@ export function TpAutoManagementCard(props) {
 }
 
 export function SizeAutoManagementCard(props) {
-  const { regimeConfig, defaults } = props
+  const { regimeConfig } = props
   const fields = fieldsFor('sizeAutoManagement', props)
-  const fv = (key) => fieldValue(regimeConfig, defaults, key)
+  const fv = (key) => fieldValue(regimeConfig, key)
   const enabled = Boolean(fv('sizeAutoManaged'))
   const autoCycleBuys = Boolean(fv('sizeAutoCycleBuys'))
 
