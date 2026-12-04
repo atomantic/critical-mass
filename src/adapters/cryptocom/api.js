@@ -16,6 +16,7 @@ const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-va
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
+const { createIncrementsCache } = require('../increments-cache');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -126,6 +127,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
 
   // Start with base adapter
   const adapter = createBaseAdapter('cryptocom');
+  const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'cryptocom' });
   const acquireTradeSlot = createRestThrottle({ minIntervalMs: TRADE_SCAN_INTERVAL_MS });
 
@@ -346,11 +348,13 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   };
 
   /**
-   * Get product details
+   * Static instrument increments for order rounding, cached per product with
+   * in-flight deduplication. Never reads the live ticker, so a failing public
+   * ticker cannot block limit placement.
    * @param {string} productId - Product ID
-   * @returns {Promise<ProductDetails>} Product details
+   * @returns {Promise<Readonly<Pick<ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}
    */
-  adapter.getProductDetails = async (productId) => {
+  adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
     const instrument = toCryptocomSymbol(productId);
     const result = await makePublicRequest('public/get-instruments', {});
 
@@ -359,24 +363,30 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       throw new Error(`Instrument not found: ${instrument}`);
     }
 
-    // Limit placements only need the increments; a ticker without a usable
-    // price must not block them, so it is reported as null here and rejected
-    // by the one caller that prices off it (placeMarketBuy).
+    // Crypto.com uses qty_tick_size for base increment and price_tick_size for quote
+    return {
+      baseIncrement: instrumentData.qty_tick_size?.toString() || '0.00000001',
+      quoteIncrement: instrumentData.price_tick_size?.toString() || '0.01',
+      baseMinSize: instrumentData.min_quantity?.toString() || '0.00001',
+    };
+  });
+
+  /**
+   * Get product details: cached increments plus the live price.
+   * A ticker without a usable price is reported as price:null; only the
+   * market-buy path (which needs a price) refuses on it.
+   * @param {string} productId - Product ID
+   * @returns {Promise<ProductDetails>} Product details
+   */
+  adapter.getProductDetails = async (productId) => {
+    const increments = await adapter.getProductIncrements(productId);
     const price = await adapter.getCurrentPrice(productId).catch((err) => {
       if (err?.code === 'PRICE_UNAVAILABLE') return null;
       throw err;
     });
-
-    // Crypto.com uses qty_tick_size for base increment and price_tick_size for quote
-    const baseIncrement = instrumentData.qty_tick_size?.toString() || '0.00000001';
-    const quoteIncrement = instrumentData.price_tick_size?.toString() || '0.01';
-    const baseMinSize = instrumentData.min_quantity?.toString() || '0.00001';
-
     return {
-      baseIncrement,
-      quoteIncrement,
-      baseMinSize,
-      quoteMinSize: (parseFloat(baseMinSize) * price).toString(),
+      ...increments,
+      quoteMinSize: (parseFloat(increments.baseMinSize) * price).toString(),
       price,
     };
   };
@@ -449,8 +459,8 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const clientOrderId = options.clientOrderId || crypto.randomUUID().replace(/-/g, '');
     const postOnly = options.postOnly !== false; // Default to true
 
-    // Get product details for proper rounding
-    const details = await adapter.getProductDetails(productId);
+    // Static increments for proper rounding (cached; no live price needed)
+    const details = await adapter.getProductIncrements(productId);
     const prepared = prepareLimitOrder(details, baseAmount, price);
     const { roundedAmount, roundedPrice, minimum: minQty, baseIncrement } = prepared;
     if (prepared.rejected) {

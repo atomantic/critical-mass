@@ -6,7 +6,7 @@ const path = require('path');
 const { isDeepStrictEqual } = require('util');
 const { jsonReadError } = require('./json-diagnostics');
 const { atomicWriteSync } = require('./durable-write');
-const { withUnreclaimedLock } = require('./file-lock');
+const { acquireLock, readLockOwner } = require('./file-lock');
 const { getReplacedGlobalSections } = require('./config-schema');
 
 const BASE_SNAPSHOT_FILENAME = 'config-base.snapshot.json';
@@ -23,15 +23,22 @@ const readConfigObject = (file) => {
   }
 };
 
-// Never steal by age or PID: after a crash, an operator must stop all writers
-// before removing this directory. A bounded wait lets concurrent starters
-// finish normally and fails closed if ownership cannot be established.
-const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => withUnreclaimedLock(
-  path.join(dataDir, CONFIG_LOCK_DIR),
-  { waitMs: timeoutMs, pollMs: 20 },
-  action,
-  () => new Error(`Config write lock busy: ${CONFIG_LOCK_DIR}; see UPGRADE.md`),
-);
+// A lock left by a crashed writer is reclaimed once the OS reports its PID gone,
+// so a killed save never wedges later config writes. A live owner is never
+// displaced; the bounded wait fails closed if it does not finish.
+const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => {
+  const lockPath = path.join(dataDir, CONFIG_LOCK_DIR);
+  const release = acquireLock(lockPath, {
+    waitMs: timeoutMs,
+    pollMs: 20,
+    onReclaim: (pid) => console.warn(`Reclaimed config write lock ${lockPath} from dead pid ${pid}`),
+  });
+  if (!release) {
+    const owner = readLockOwner(lockPath);
+    throw new Error(`Config write lock busy: ${CONFIG_LOCK_DIR} (${owner ? `owner pid ${owner.pid}` : 'no recognized owner'}); see UPGRADE.md`);
+  }
+  try { return action(); } finally { release(); }
+};
 
 // Publish the override durably BEFORE publishing its new baseline. If the
 // process dies between the two writes, replay sees the pins and is idempotent.

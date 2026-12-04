@@ -17,7 +17,7 @@ const { createBackup, stageRestore, applyStaged } = require('../src/backup-servi
 const { recoverIncompleteRestore, guardIncompleteRestore, JOURNAL_FILENAME, STATUS } = require('../src/restore-apply');
 const fence = require('../src/data-writer-fence');
 const { runOfflineRestore, recoverOfflineRestore, clearStaleWriters } = require('../src/offline-restore');
-const { acquireIdentityLock } = require('../src/file-lock');
+const { acquireLock } = require('../src/file-lock');
 const { parseArgs, main } = require('../scripts/offline-restore');
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
@@ -293,7 +293,7 @@ describe('offline restore', () => {
   it('a live offline command excludes recovery, cleanup and a second restore', async () => {
     const lockPath = path.join(install.dataDir, `${fence.PREFIX}operator`);
     // This test process is alive, so its identity holds the lock.
-    const release = acquireIdentityLock(lockPath, { waitMs: 0, pollMs: 25, candidatePrefix: `${lockPath}.new-`, invalidOwner: () => new Error('bad') });
+    const release = acquireLock(lockPath, { waitMs: 0, pollMs: 25, candidatePrefix: `${lockPath}.new-`, invalidOwner: () => new Error('bad') });
     assert.ok(release);
     const reservation = fence.reserveForOfflineMaintenance(install.dataDir);
     const stack = fakeStack([], { running: false });

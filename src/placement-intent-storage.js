@@ -6,7 +6,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { resolveFundDataDir } = require('./fund-paths');
 const { atomicWriteSync } = require('./durable-write');
-const { tryOwnerDirectoryLock, waitForLock } = require('./file-lock');
+const { acquireLock } = require('./file-lock');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('./placement-intent-document');
 
 // ============================================================================
@@ -86,10 +86,9 @@ const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
 // The intents file is shared by the gateway and engine processes, and each
 // mutation is load -> change -> atomic rewrite (with an fsync). Without a lock
 // two processes interleaving in that window lose one writer's change. The lock
-// is a directory (mkdir is atomic) beside the file; waiting is a synchronous
-// sleep because every caller of the mutators is synchronous.
+// is an owner directory beside the file (a dead owner is reclaimed); waiting is
+// a synchronous sleep because every caller of the mutators is synchronous.
 const INTENT_LOCK_TIMEOUT_MS = 10_000;
-const INTENT_LOCK_STALE_MS = 30_000;
 const INTENT_LOCK_POLL_MS = 5;
 
 /**
@@ -100,12 +99,12 @@ const INTENT_LOCK_POLL_MS = 5;
  */
 const withPlacementIntentsLock = (file, fn) => {
   const lock = `${file}.lock`;
-  const release = waitForLock(
-    () => tryOwnerDirectoryLock(lock, { ownerlessMs: INTENT_LOCK_STALE_MS, bestEffortRelease: true }),
-    { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS },
-  );
+  const release = acquireLock(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
-  try { return fn(); } finally { release(); }
+  try { return fn(); } finally {
+    // The write already committed: a failed release must not report it as failed.
+    try { release(); } catch (error) { console.warn(`Could not release placement intents lock ${lock}: ${error.message}`); }
+  }
 };
 
 /**

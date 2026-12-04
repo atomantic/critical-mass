@@ -22,7 +22,7 @@ const source = fs.readFileSync(require.resolve('../server'), 'utf8');
 const startBlock = source.slice(source.indexOf('// ============ Start Server'), source.indexOf('// ============ Graceful Shutdown'));
 assert.ok(startBlock.includes('bindGatewayListeners('), 'server.js start block must bind through bindGatewayListeners');
 
-const authBlock = source.slice(source.indexOf('const TRUST_LOOPBACK_BOOTSTRAP'), source.indexOf('// Exact credentialed CORS'));
+const authBlock = source.slice(source.indexOf('const operatorAuth = createOperatorAuth'), source.indexOf('// Exact credentialed CORS'));
 
 const deferred = () => {
   let resolve; let reject;

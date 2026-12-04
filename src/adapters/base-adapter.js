@@ -144,7 +144,8 @@ const validateAdapter = (adapter, name) => {
 /**
  * Create a base adapter with default implementations (for optional methods)
  * @param {string} exchangeName - Name of the exchange
- * @returns {{name: string, getOrderFillSummary: (orderId: string) => Promise<FillSummary>}} Base adapter object
+ * @returns {{name: string, getOrderFillSummary: (orderId: string) => Promise<FillSummary>,
+ *   getProductIncrements?: (productId: string) => Promise<Readonly<Pick<import('../types').ProductDetails, 'baseIncrement'|'quoteIncrement'|'baseMinSize'>>>}} Base adapter object
  */
 const createBaseAdapter = (exchangeName) => ({
   name: exchangeName,

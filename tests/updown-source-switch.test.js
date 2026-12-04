@@ -349,7 +349,7 @@ describe('switchPriceSource', () => {
     await h.service.start()
     await h.service.switchPriceSource('cryptocom')
     assert.equal(h.calls.resetHistory, 1)
-    assert.deepEqual(h.calls.weights, [{ ...INDICATOR_WEIGHTS }, { ...INDICATOR_WEIGHTS }], 'both engines get the defaults')
+    assert.deepEqual(h.calls.weights, [{ ...INDICATOR_WEIGHTS }], 'the engine gets the defaults')
   })
 
   it('switch refuses under the maintenance lock', async t => {
