@@ -192,7 +192,7 @@ const backupFilenameError = (filename) => {
  * files (symlink protection).
  * @param {string} filename
  * @param {string} backupsDir
- * @returns {{ok: true, zipPath: string} | {ok: false, error: string}}
+ * @returns {{ok: true, zipPath: string, error?: undefined} | {ok: false, zipPath?: undefined, error: string}}
  */
 const resolveArchivePath = (filename, backupsDir) => {
   const nameError = backupFilenameError(filename);
@@ -228,7 +228,7 @@ const readJsonFile = (file) => {
  * Read the complete configuration from explicit paths, bypassing the live
  * config cache (see `readStoredConfig`).
  * @param {{baseConfigFile: string, userConfigFile: string}} paths
- * @returns {{ok: true, config: Object} | {ok: false, error: string}}
+ * @returns {{ok: true, config: Object, error?: undefined} | {ok: false, config?: undefined, error: string}}
  */
 const readEffectiveConfig = (paths) => {
   try {

@@ -64,7 +64,7 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
   /** @type {CycleRecord[]} */
   let recentCycles = [];
 
-  /** @type {Array<{timestamp: number, baseSizeUsdc: number, maxUsdcDeployed: number, maxCycleBuys?: number, reason: string}>} */
+  // Entries: {timestamp, baseSizeUsdc, maxUsdcDeployed, maxCycleBuys?, reason}
   const adjustmentHistory = createAdjustmentHistory();
 
   let lastEvaluationTime = Date.now();

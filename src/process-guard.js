@@ -31,7 +31,7 @@ const DEFAULT_DRAIN_MS = 2000;
  * @param {number} [options.drainMs] - Max wait for the flush before exiting
  * @param {Function} [options.exit] - Exit hook (injected in tests)
  * @param {Object} [options.emitter] - Trade-event emitter (injected in tests)
- * @returns {{onUncaughtException: Function, onUnhandledRejection: Function}}
+ * @returns {{onUncaughtException: (err: unknown) => void, onUnhandledRejection: (reason: unknown) => void}}
  */
 const createFaultReporter = ({
   logger,

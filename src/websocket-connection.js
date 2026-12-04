@@ -28,7 +28,7 @@ const { EventEmitter } = require('node:events');
  *   state: 'connecting' | 'open' | 'closing' | 'closed',
  *   isOpen: () => boolean,
  *   isConnecting: () => boolean,
- *   send: (data: string | Buffer) => boolean,
+ *   send: (data: string | Buffer<ArrayBuffer>) => boolean,
  *   close: (code?: number, reason?: string) => void,
  *   terminate: (reason?: string) => void,
  * }} WebSocketConnection

@@ -150,7 +150,7 @@ const bindGatewayListeners = ({ hosts, port, server, createServer, onExtra = () 
   return Promise.all(bound).then(
     () => listeners.slice(1).map(({ server: s }) => s),
     async (err) => {
-      await Promise.allSettled(listeners.map(({ server: s }) => new Promise((resolve) => s.close(() => resolve()))))
+      await Promise.allSettled(listeners.map(({ server: s }) => /** @type {Promise<void>} */ (new Promise((resolve) => s.close(() => resolve())))))
       throw err
     },
   )

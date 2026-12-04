@@ -156,7 +156,7 @@ const listTreeFiles = (root, prefix = '') => fs.readdirSync(root, { withFileType
  * @param {string} root
  * @param {Array<string>} relPaths - forward-slash relative paths
  * @param {Map<string, string>} [targets] - Translated destinations of legacy root artifacts
- * @returns {{ok: true} | {ok: false, error: string}}
+ * @returns {{ok: true, error?: undefined} | {ok: false, error: string}}
  */
 const checkPersistedPayloads = (root, relPaths, targets) => {
   for (const rel of relPaths) {
@@ -199,7 +199,7 @@ const listStagedPayloadPaths = (root) => {
  * @param {string} snapshotDir
  * @param {string} snapshotId
  * @param {Object} [stagedManifest]
- * @returns {{ok: true, manifest: Object} | {ok: false, error: string}}
+ * @returns {{ok: true, manifest: Object, error?: undefined} | {ok: false, manifest?: undefined, error: string}}
  */
 const validateFundStateSnapshot = (snapshotDir, snapshotId, stagedManifest) => {
   // lstat every component: checking only the leaf permits an exchange or pair
@@ -561,18 +561,18 @@ const checkPlacementIntentEvidence = (manifest, acceptMissingPlacementIntents) =
  * @param {string} exchange
  * @param {string} pair
  * @param {FundStateRestoreOptions} [options]
- * @returns {{ok: true, paths: ReturnType<typeof resolvePaths>, resolved: Extract<ReturnType<typeof resolveFundStateSnapshot>, {ok: true}>} | {ok: false, error: string, code?: string}}
+ * @returns {{ok: true, paths: ReturnType<typeof resolvePaths>, resolved: Extract<ReturnType<typeof resolveFundStateSnapshot>, {ok: true}>, error?: undefined, code?: undefined} | {ok: false, error: string, code?: string}}
  */
 const prepareFundStateRestore = (snapshotId, exchange, pair, { paths: pathOverrides, acceptMissingPlacementIntents = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
   const resolved = resolveFundStateSnapshot(snapshotId, exchange, pair, paths);
-  if (!resolved.ok) return resolved;
+  if (resolved.ok === false) return resolved;
   // The destination journal would otherwise roll its import forward over the
   // restored generation (#1809).
   const pending = fundsWithPendingDcaImport(paths.dataDir, [{ exchange, pair }]);
   if (pending.length > 0) return { ok: false, ...pendingDcaImportRefusal(pending, 'No files were changed.') };
   const evidence = checkPlacementIntentEvidence(resolved.manifest, acceptMissingPlacementIntents);
-  if (!evidence.ok) return evidence;
+  if (evidence.ok === false) return evidence;
   return { ok: true, paths, resolved };
 };
 

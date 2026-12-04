@@ -20,6 +20,8 @@ const { calculateRSISeries, calculateStochastic, calculateMACDWithHistogramSerie
 const { calculateATR, calculateVWAP, calculateEMA, calculateMomentumAcceleration, calculateTrueRange } = require('../volatility-utils');
 const { detectDivergence, detectMACDDivergence } = require('./divergence');
 const { calculatePivotPoints, computePivotDampening } = require('./pivot-points');
+
+/** @typedef {ReturnType<typeof calculatePivotPoints>} PivotLevels */
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createStabilityState, stabilizeSignal, dynamicThresholdsFor } = require('./signal-stability');
 const { resolveActionLabel, isBuyType } = require('./signal-actions');
@@ -802,11 +804,11 @@ const applyMacroTrendDampener = (compositeScore, trendFilter, weeklyTrend) => {
  * (recomputing only when the latest daily candle rolls to a new day) and
  * dampens scores that push further into a nearby support/resistance level.
  * @param {number} compositeScore
- * @param {Array<{timestamp: number}>} candles1d
+ * @param {Array<{timestamp: number, high: number, low: number, close: number}>} candles1d
  * @param {{getCandles: (tf: string) => Array}} candleAggregator
  * @param {number} lastPivotDayTs - Previously cached pivot day timestamp
- * @param {object|null} cachedPivots - Previously cached pivot levels
- * @returns {{compositeScore: number, pivotPoints: object|null, cachedPivots: object|null, lastPivotDayTs: number}}
+ * @param {PivotLevels|null} cachedPivots - Previously cached pivot levels
+ * @returns {{compositeScore: number, pivotPoints: object|null, cachedPivots: PivotLevels|null, lastPivotDayTs: number}}
  */
 const applyDailyPivotDampener = (compositeScore, candles1d, candleAggregator, lastPivotDayTs, cachedPivots) => {
   let pivotPoints = null;
@@ -895,7 +897,6 @@ const candleSignature = (candles) => {
  * Create a signal engine instance
  * @param {{getCandles: (tf: string) => Array, getSourceKey?: () => string}} candleAggregator
  * @param {{now?: () => number}} [options] - Instance clock for isolated historical replay
- * @returns {{computeSignals: Function, setIndicatorWeights: Function}}
  */
 const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } = {}) => {
   const getTrendFilter = memoizeLatest(computeTrendFilter);
@@ -907,6 +908,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
   );
 
   // Feature 7: Adaptive weights — start with defaults, can be overridden
+  /** @type {Record<string, number>} */
   let currentIndicatorWeights = { ...INDICATOR_WEIGHTS };
   let weightsKey = 0;
 

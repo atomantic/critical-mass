@@ -87,9 +87,14 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
 const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
 
 /**
+ * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null,
+ *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}} PlaceOptions
+ */
+
+/**
  * Accept either the legacy positional `retryDelaysMs` array or an options bag.
- * @param {number[]|{retryDelaysMs?: number[], intent?: Object|null}} [options] - Caller options
- * @returns {{retryDelaysMs?: number[], intent?: Object|null}} Normalized options
+ * @param {number[]|PlaceOptions} [options] - Caller options
+ * @returns {PlaceOptions} Normalized options
  */
 const normalizePlaceOptions = (options) =>
   Array.isArray(options) ? { retryDelaysMs: options } : (options ?? {});
@@ -203,7 +208,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * Hand an accepted order to its owner, then release the dispatch intent.
    * A handoff failure keeps the intent blocking and reports the placement as
    * pending — the exchange accepted it, so it is never a rejection.
-   * @param {{orderId: string, clientOrderId?: string|null}} accepted - Accepted placement
+   * @param {{orderId: string, clientOrderId?: string|null, success?: boolean, reconciled?: boolean}} accepted - Accepted placement
    * @param {string} context - Human label for the clear, for the log line
    * @returns {Promise<Object>} The accepted placement, or a pending result
    */

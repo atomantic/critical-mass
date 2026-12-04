@@ -291,7 +291,7 @@ const createManualTradeImporter = ({
    * link) the buy that recovers the sold asset.
    *
    * @param {Object} payload
-   * @param {string} payload.sellOrderId
+   * @param {string} [payload.sellOrderId] - Required; a missing value is rejected by validation
    * @param {string|number} [payload.recoveryBuyPrice] - Limit price for a new recovery buy
    * @param {string} [payload.existingBuyOrderId] - Already-placed buy to link instead
    * @param {string} [payload.note]
@@ -515,7 +515,7 @@ const createManualTradeImporter = ({
    * FAILED) first ingests whatever the order executed, then leaves the trade
    * BUY_CANCELLED so retryRecovery can cover the remainder (issue #1034).
    * @param {Object} payload
-   * @param {string} payload.tradeId
+   * @param {string} [payload.tradeId] - Required; a missing value is rejected by validation
    */
   const checkPendingBuy = async (payload = {}) => {
     const parsed = parseTradeIdPayload(payload);
@@ -656,7 +656,7 @@ const createManualTradeImporter = ({
    * a validated replacement order. The original sell, its ledger rows and the
    * earlier attempts' history are untouched.
    * @param {Object} payload
-   * @param {string} payload.tradeId
+   * @param {string} [payload.tradeId] - Required; a missing value is rejected by validation
    * @param {string|number} [payload.recoveryBuyPrice] - Limit price for a new buy
    * @param {string} [payload.existingBuyOrderId] - Already-placed replacement to link instead
    */
@@ -920,7 +920,7 @@ const createManualTradeImporter = ({
    * Creation and recovery for one buy are serialized on the shared store.
    *
    * @param {Object} payload
-   * @param {string} payload.buyOrderId
+   * @param {string} [payload.buyOrderId] - Required; a missing value is rejected by validation
    * @param {string} [payload.note]
    * @param {boolean} [payload.createBody=true]
    */
@@ -1168,6 +1168,7 @@ const createManualTradeImporter = ({
    * @param {Object} trade
    * @param {string} bodyId
    * @param {{tier?: string, annotate?: boolean}} [opts]
+   * @returns {{success: boolean, bodyId?: string, duplicate?: boolean, error?: string}}
    */
   const commitBodyIntent = (trade, bodyId, { tier, annotate = true } = {}) => {
     if (annotate) {
@@ -1330,8 +1331,8 @@ const createManualTradeImporter = ({
   /**
    * Paired import: a buy and its closing sell, both already filled.
    * @param {Object} payload
-   * @param {string} payload.buyOrderId
-   * @param {string} payload.sellOrderId
+   * @param {string} [payload.buyOrderId] - Required; a missing value is rejected by validation
+   * @param {string} [payload.sellOrderId] - Required; a missing value is rejected by validation
    * @param {string} [payload.note]
    */
   const importPair = async (payload = {}) => {

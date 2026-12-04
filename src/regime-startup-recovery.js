@@ -842,7 +842,7 @@ const createStartupRecovery = ({
    * only from the celestial bodies (zero when there are none): the ledger
    * rebuild covers rows no body owns, which are never sold automatically
    * (#2576). Returns that untracked quantity for warnUntrackedPositionAsset.
-   * @param {import('./types').RegimePositionState} position - fillLedger.rebuildPositionFromFills()
+   * @param {import('./fill-ledger').RebuiltPosition} position - fillLedger.rebuildPositionFromFills()
    * @param {boolean} hasSavedState
    * @returns {number} Current-cycle asset no body owns
    */

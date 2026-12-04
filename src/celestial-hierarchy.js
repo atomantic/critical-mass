@@ -55,6 +55,8 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
  * @typedef {Object} CelestialState
  * @property {number} bodiesCompleted - Total body TP fills (all time)
  * @property {number} stateVersion - Schema version
+ * @property {number} [totalBodiesCreated] - Bodies created by DCA conversion/merge (dca-converter)
+ * @property {number} [totalBodiesSold] - Set to 0 by DCA conversion (dca-converter)
  */
 
 // Tier table lives in shared/celestial-tiers.mjs (shared with the admin client, issue #869).

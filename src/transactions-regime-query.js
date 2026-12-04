@@ -11,8 +11,31 @@ const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size
 const projectPageRow = row => Object.fromEntries(PAGE_FIELDS.filter(key => key in row).map(key => [key, row[key]]));
 
 const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'holdbackAsset', 'pnl']);
+/**
+ * A rejected query carries `success: false`, `statusCode` and `error`; an
+ * accepted one carries the normalized query fields instead. One flat shape,
+ * because `success` is absent (not `true`) on the accepted result.
+ * @typedef {Object} FillsQuery
+ * @property {false} [success]
+ * @property {number} [statusCode]
+ * @property {string} [error]
+ * @property {true} [paged]
+ * @property {number} [page]
+ * @property {number} [pageSize]
+ * @property {string} [sortField]
+ * @property {string} [sortDir]
+ * @property {string} [side]
+ * @property {string} [cycle]
+ * @property {string} [revision]
+ * @property {boolean} [cycleOptionsPaged]
+ * @property {number} [cycleOffset]
+ * @property {number} [cycleLimit]
+ * @property {string} [cycleSearch]
+ */
+/** @param {string} error @returns {{success: false, statusCode: number, error: string}} */
 const badQuery = error => ({ success: false, statusCode: 400, error });
 
+/** @returns {FillsQuery} */
 function parseFillsQuery(input = {}) {
   if (input.paged === undefined) return badQuery('paged=true required');
   if (input.paged !== 'true' && input.paged !== true) return badQuery('paged must be true');
@@ -51,6 +74,7 @@ function parseFillsQuery(input = {}) {
 }
 
 // Conditional aggregate reads accept only an opaque, bounded ledger revision.
+/** @returns {{success?: false, statusCode?: number, error?: string, revision?: string}} */
 function parseAggregateQuery(input = {}) {
   if (input.revision !== undefined && (typeof input.revision !== 'string' || !input.revision || input.revision.length > 100)) {
     return badQuery('Invalid aggregate revision');

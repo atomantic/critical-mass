@@ -42,7 +42,8 @@ const getFibonacciMultiplier = (position) => {
  * replacement already forgot left no persisted record and stays unrecoverable
  * here. No active sell, or no coverage snapshot (legacy fully-covered state),
  * means nothing sold; dust and negative remainders read as zero.
- * @param {Partial<import('./types').BotState>} state - Persisted Fibonacci fields
+ * @param {Partial<import('./types').BotState> & {fibSellOrderCoveredAsset?: number, fibPendingHoldback?: number}} state
+ *   Persisted Fibonacci fields, including the two legacy fields this recovers from
  * @returns {number} Asset already sold in the active cycle
  */
 const getLegacyFibCycleSoldAsset = (state) => {

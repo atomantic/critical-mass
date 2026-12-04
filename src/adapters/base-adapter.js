@@ -23,7 +23,7 @@ const { AsyncLocalStorage } = require('async_hooks');
  */
 const restQueueTiming = new AsyncLocalStorage();
 
-/**
+/*
  * Required adapter methods that each exchange must implement:
  *
  * loadCredentials() - Load API credentials from keys file
@@ -290,7 +290,7 @@ const buildFill = ({
  */
 const createPriceUnavailableError = (exchange, productId, raw) => Object.assign(
   new Error(`Price temporarily unavailable from ${exchange} for ${productId} (ticker returned ${JSON.stringify(raw ?? null)})`),
-  { code: 'PRICE_UNAVAILABLE' }
+  { code: /** @type {const} */ ('PRICE_UNAVAILABLE') }
 );
 
 /** A decoded placement must identify an order, never an object/boolean/blank id.

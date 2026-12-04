@@ -131,7 +131,7 @@ const unsoldBuyQuantity = (order) => Math.max(0, (order.buyQuantity || 0) - (ord
  * Preview DCA-to-Regime conversion without making changes
  * @param {string} exchange
  * @param {string} [pair] - Fund pair; defaults to the exchange's default pair
- * @returns {{ pending: number, filled: number, skipped: number, totalBaseQty: number, totalCostBasis: number, pendingBaseQty: number, pendingCostBasis: number, sellOrderIds: string[], productId: string, assetReserves: number }}
+ * @returns {{ pending: number, filled: number, skipped: number, totalBaseQty: number, totalCostBasis: number, pendingBaseQty: number, pendingCostBasis: number, sellOrderIds: string[], totalAllocated: number, assetReserves: number, productId: string, merge: boolean, existingBodies: number, existingAsset: number, existingCostBasis: number }}
  */
 const previewConversion = (exchange, pair) => {
   pair = requireFundPair(exchange, pair);
@@ -607,7 +607,7 @@ const persistDepositedCapital = (exchange, pair, summary) => {
  * failure can never leave a mixed generation behind.
  * @param {string} exchange
  * @param {string} [pair] - Fund pair; defaults to the exchange's default pair
- * @returns {{ success: boolean, backupDir: string|null, summary: Object }}
+ * @returns {{ success: boolean, noop?: boolean, backupDir: string|null, backedUpFiles: string[], summary: Object }}
  */
 const executeConversion = (exchange, pair) => {
   pair = requireFundPair(exchange, pair);
@@ -819,7 +819,7 @@ const findAlreadyImportedBuys = (position, fillLedger, pending) => {
  * DCA allocation is attributed to depositedCapital at most once.
  * @param {string} exchange
  * @param {string} [pair] - Fund pair; defaults to the exchange's default pair
- * @returns {{ success: boolean, backupDir: string|null, summary: Object }}
+ * @returns {{ success: boolean, noop?: boolean, backupDir: string|null, backedUpFiles: string[], summary: Object }}
  */
 const mergeToRegime = (exchange, pair) => {
   pair = requireFundPair(exchange, pair);
@@ -827,6 +827,7 @@ const mergeToRegime = (exchange, pair) => {
 
   const eligible = loadEligibleOrders(exchange, pair);
   if (eligible.pending.length + eligible.filled.length === 0) {
+    /** @type {Partial<import('./types').RegimePositionState>} */
     const position = loadFundRegimeState(exchange, pair)?.position || {};
     log('INFO', `ℹ️ [${fundLabel(exchange, pair)}] DCA merge: no importable DCA orders — nothing to do`);
     return noopImportResult({

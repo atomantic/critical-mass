@@ -125,7 +125,9 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'gemini-keys.json');
 
   // Start with base adapter
-  const adapter = createBaseAdapter('gemini');
+  // Built up by assignment below; every ExchangeAdapter method is attached
+  // before the factory returns (src/adapters/index.js validates it).
+  const adapter = /** @type {ExchangeAdapter} */ (createBaseAdapter('gemini'));
   const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'gemini' });
 

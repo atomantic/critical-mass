@@ -26,7 +26,8 @@ const { scrubSecretText } = require('./ai-security');
 // convention (e.g. the string 'network' or 'unknown' set by the exchange
 // adapters — see src/adapters/*/api.js), which would otherwise crash
 // `res.status()` or produce a nonsensical code.
-const isHttpStatus = (value) => Number.isInteger(value) && value >= 400 && value < 600;
+/** @param {unknown} value @returns {value is number} */
+const isHttpStatus = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 400 && value < 600;
 
 const routeErrorLogger = createContextLogger({ module: 'server' });
 

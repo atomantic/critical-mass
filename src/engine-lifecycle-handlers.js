@@ -39,18 +39,26 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string, pair: string) => boolean} [isDryRunFund] - Whether the fund runs on paper (defaults to the config check); a dry-run fund's lifecycle is read from its paper state
  * @property {(exchange: string, pair: string, fundConfig: Object, callbacks: Object) => Object} createRegimeEngine - Regime engine factory
  * @property {(exchange: string, pair: string) => Object} createEngineCallbacks - Builds the callbacks handed to a new regime engine
- * @property {(exchange: string, pair: string) => Promise<{success: boolean, error?: string, message?: string}>} startMarketDataService - Starts the standalone market-data service with status forwarding
+ * @property {(exchange: string, pair: string) => Promise<MarketDataStartResult>} startMarketDataService - Starts the standalone market-data service with status forwarding
  * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} fenceMarketDataService - Stops the standalone service and joins its in-flight start and order work; drained:false when it could not confirm. Required: a fence that cannot join would let two ledger writers overlap
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string, isRunning: boolean) => void} saveRegimeRunningFlag - Persists the fund's running flag to disk
  * @property {(exchange: string, pair: string) => {recovered: boolean}} [recoverPendingImport] - Completes/discards an interrupted DCA import; throws when the fund must stay offline (issue #860)
  * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} [drainFundWrites] - Waits for accepted fund callbacks before releasing ownership
  * @property {(exchange: string, pair: string) => boolean} [isConverting] - Whether a DCA-to-Regime import owns the fund's files right now (issue #2100)
- * @property {Function} [beforeStop] - Cancel/join retained backup recovery before fund stop
- * @property {Function} [beforeCancelAll] - Cancel/join backup recovery before restore or shutdown
- * @property {Function} [isPaused] - Retry maintenance gate
- * @property {Function} [setTimer] - Injectable retry timer
- * @property {Function} [clearTimer] - Injectable retry cancellation
+ * @property {(fundKey: string) => unknown} [beforeStop] - Cancel/join retained backup recovery before fund stop
+ * @property {() => unknown} [beforeCancelAll] - Cancel/join backup recovery before restore or shutdown
+ * @property {() => ReturnType<typeof import('./engine-maintenance').refuseDuringMaintenance>} [isPaused] - Retry maintenance gate
+ * @property {typeof setTimeout} [setTimer] - Injectable retry timer
+ * @property {typeof clearTimeout} [clearTimer] - Injectable retry cancellation
+ */
+
+/**
+ * @typedef {Object} MarketDataStartResult
+ * @property {boolean} success
+ * @property {string} [error]
+ * @property {string} [message]
+ * @property {{failed?: string[]}} [gapRecovery] - Orders the handover gap recovery could not confirm
  */
 
 /**
@@ -93,7 +101,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     // A rejected start (e.g. its candle fetch threw) is a missing consumer,
     // not a failed handover: the previous owner has already let go.
     const result = await startMarketDataService(exchange, pair)
-      .catch((err) => ({ success: false, error: err.message }));
+      .catch(/** @returns {MarketDataStartResult} */ (err) => ({ success: false, error: err.message }));
     if (!result?.success) {
       fundLogger.warn(`⚠️ [${label}] Standalone market-data-service not available (${result?.error || 'unknown'}) — fund has no WS service while stopped`, { error: result?.error || 'unknown' });
       return result;

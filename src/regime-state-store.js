@@ -30,7 +30,7 @@ const LIFECYCLE = Object.freeze({
  * Single definition of the DRAINING -> CLOSED auto-close rule: a draining
  * fund with no asset and no celestial bodies is closed. Mutates `position`
  * (lifecycle, lifecycleChangedAt, lifecycleClosedCycle); callers persist.
- * @param {object|null} position
+ * @param {Partial<import('./types').RegimePositionState>|null} position
  * @param {number} [now]
  * @returns {boolean} true if the position was transitioned to CLOSED
  */

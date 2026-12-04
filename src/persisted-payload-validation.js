@@ -237,7 +237,7 @@ const findIncompatiblePayloadReason = (kind, data) => {
  * @param {string} relPath - forward-slash path relative to the data root (or snapshot root)
  * @param {string | Buffer} content - raw file bytes
  * @param {PayloadKind | null} [kind] - classification when the caller already knows the payload kind
- * @returns {{ok: true} | {ok: false, error: string}} ok:true also for unclassified files
+ * @returns {{ok: true, error?: undefined} | {ok: false, error: string}} ok:true also for unclassified files
  */
 const validatePersistedPayload = (relPath, content, kind = classifyPayloadPath(relPath)) => {
   if (!kind) return { ok: true };

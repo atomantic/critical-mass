@@ -103,6 +103,8 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
+ * @param {typeof createSignalEngine} [deps.createSignalEngine] - signal engine factory (tests)
+ * @param {typeof createScorecard} [deps.createScorecard] - scorecard factory (tests)
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {
@@ -184,6 +186,7 @@ const createUpDownService = (io, deps) => {
   let switching = false;
 
   // State
+  /** Absent `version` is a pre-versioning contract (revision 0). @type {{expiry: number|null, target: number|null, stop: number|null, range: number|null, direction: string|null, version?: number}} */
   let contract = { expiry: null, target: null, stop: null, range: null, direction: null, version: 1 };
   let position = null;
   /** @type {Array<Object>} */
@@ -803,7 +806,7 @@ const createUpDownService = (io, deps) => {
 
   /**
    * Get current trade context for enriching trade records
-   * @returns {{contract: Object, position: Object|null, lastPrice: number, latestSignal: Object|null, trendFilter: Object|null, volatility: Object|null, priceSource: string|null}}
+   * @returns {{contract: Object, position: Object|null, lastPrice: number, latestSignal: Object|null, trendFilter: Object|null, volatility: Object|null, flushSetup: Object|null, priceSource: string|null}}
    */
   const getTradeContext = () => ({
     priceSource: active?.name ?? null,

@@ -101,6 +101,7 @@ const engineError = (err) => {
   if (handlerFailure) {
     routeUtilsLogger.error(`❌ Engine handler failed: ${err.message}`, { action: 'engine-handler-error', error: err.message });
   }
+  /** @type {{success: false, error: string}} */
   const result = {
     success: false,
     error: handlerFailure

@@ -27,7 +27,7 @@ const createGatewayShutdown = ({
     // Reject reads too: several read handlers use IPC or refresh caches, and
     // allowing them during teardown would continually extend the drain.
     if (stopping) return res.status(503).json({ success: false, error: 'Gateway is shutting down' });
-    track(new Promise((resolve) => {
+    track(/** @type {Promise<void>} */ (new Promise((resolve) => {
       const complete = () => {
         res.off('finish', complete);
         res.off('close', complete);
@@ -35,7 +35,7 @@ const createGatewayShutdown = ({
       };
       res.once('finish', complete);
       res.once('close', complete);
-    }));
+    })));
     next();
   };
 
@@ -123,10 +123,10 @@ const closeGatewayListeners = async (bus, servers) => {
   // alongside it; ERR_SERVER_NOT_RUNNING from an already closed one is harmless.
   await Promise.all([
     bus.close(),
-    ...servers.map((server) => new Promise((resolve, reject) => {
+    ...servers.map((server) => /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       server.close((err) => err && err.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(err) : resolve());
       server.closeIdleConnections?.();
-    })),
+    }))),
   ]);
 };
 

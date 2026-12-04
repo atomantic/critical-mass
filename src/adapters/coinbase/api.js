@@ -119,7 +119,7 @@ const parseUniqueTrades = (rawFills, scope, reconciliation = false) => {
  * @returns {Error & { incompleteFills: true }}
  */
 const incompleteFillsError = (message) =>
-  Object.assign(new Error(message), { incompleteFills: true });
+  Object.assign(new Error(message), { incompleteFills: /** @type {const} */ (true) });
 
 /**
  * @param {any} result - Raw create-order response
@@ -158,7 +158,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'coinbase-keys.json');
 
   // Start with base adapter
-  const adapter = createBaseAdapter('coinbase');
+  // Built up by assignment below; every ExchangeAdapter method is attached
+  // before the factory returns (src/adapters/index.js validates it).
+  const adapter = /** @type {ExchangeAdapter} */ (createBaseAdapter('coinbase'));
   const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'coinbase' });
 
