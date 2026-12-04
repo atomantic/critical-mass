@@ -575,6 +575,9 @@ const resolveLiveCycleStartTs = (cycleMap, liveCycleId, liveCycleStartedAt) => {
  *   buildCycleRenumberingMap output; null when no recovered cycles were created.
  * @property {Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>} cycleDetails -
  *   Completed cycles' rows, under final (renumbered) IDs, priced from cycle pairing.
+ * @property {Fill[]} plannedRows - Copies of the ledger's rows as apply will leave them (planned cycle ids,
+ *   inherited annotations, legacy auto-link stamps): the one pairing input the cycleDetails rows were priced from.
+ *   A read-only preview derives its header totals from the same rows. Never write them back.
  * @property {number} orphansFixed - Orphan fills that get a cycle (attributed + recovered).
  * @property {string|null} activeCycleId - Live cycle after adoption and renumbering.
  * @property {Object<string, string>} idMap - old → new ID for every cycle the renumbering renames.
@@ -752,6 +755,7 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     adoptedCycleId,
     renumbering,
     cycleDetails,
+    plannedRows,
     orphansFixed,
     activeCycleId,
     idMap,

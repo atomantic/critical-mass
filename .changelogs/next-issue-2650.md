@@ -1,0 +1,1 @@
+- The Recalculate from Fills preview's Realized P&L and Reserves "after" values now include the links the apply will make to unlinked legacy buys, so they match the Completed Cycles rows and what you get after applying.

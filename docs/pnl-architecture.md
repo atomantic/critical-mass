@@ -149,7 +149,12 @@ equal `realizedPnL`. The planner keeps no P&L accumulator, and neither
 `recalculateCycles()` nor `previewRecalculateCycles()` returns one. The planner
 prices the rows as apply will leave the ledger, including the legacy auto-link's
 stamps on core buys (`planLegacyCycleLinks`, the same decision apply applies), so
-preview and apply rows agree.
+preview and apply rows agree. The preview's header
+(`realizedPnL` / `realizedAssetPnL` after) is the same derivation
+(`computeRealizedFromCyclePairs`) run over the plan's rows (`plannedRows`,
+returned by `previewRecalculateCycles` as `plannedRealized`), so it equals what
+`getDerivedRealizedPnL()` reads after apply, not the ledger as it stands before
+the auto-link.
 
 ## Subordinate display sources
 

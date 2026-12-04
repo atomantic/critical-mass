@@ -112,7 +112,6 @@ const registerEngineRecalculateHandler = (registry, deps) => {
         // do during a preview the operator may cancel (the engine's
         // periodic save could persist an unapplied recalc).
         const fillLedger = engine.getFillLedger();
-        const derived = fillLedger.getDerivedRealizedPnL();
         const preview = fillLedger.previewRecalculateCycles({
           // Apply restores this boundary before planning, even if a ledger
           // reload changed its current cycle. Preview can plan against it directly.
@@ -121,10 +120,12 @@ const registerEngineRecalculateHandler = (registry, deps) => {
           includeBodyOwnedBuys: true,
         });
         const cycleFills = fillLedger.getCurrentCycleFills();
+        // The header is what apply will derive: the same cycle pairing over
+        // the plan's rows, legacy auto-link included, so it matches the rows.
         result = {
           cyclesCompleted: preview.cyclesCompleted,
-          realizedPnL: derived.realizedPnL,
-          realizedAssetPnL: derived.realizedAssetPnL,
+          realizedPnL: preview.plannedRealized.realizedPnL,
+          realizedAssetPnL: preview.plannedRealized.realizedAssetPnL,
           cycleBuys: preview.projectedCycleBuys ?? before.cycleBuys,
           cycleDetails: preview.cycleDetails,
           orphansFixed: preview.orphansFixed,
@@ -158,7 +159,8 @@ const registerEngineRecalculateHandler = (registry, deps) => {
       // persists orphan placement and renumbering) — same rule as the
       // running-engine preview above (#132).
       const recalc = apply ? fillLedger.recalculateCycles() : fillLedger.previewRecalculateCycles();
-      const derived = fillLedger.getDerivedRealizedPnL();
+      // After apply the ledger itself carries the links; a preview prices them from the plan.
+      const derived = apply ? fillLedger.getDerivedRealizedPnL() : recalc.plannedRealized;
       const cycleFills = fillLedger.getCurrentCycleFills();
       result = {
         cyclesCompleted: recalc.cyclesCompleted,
