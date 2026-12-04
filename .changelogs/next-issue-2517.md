@@ -1,0 +1,1 @@
+- Fixed ROI/APY ignoring capital deposits, withdrawals, and DCA conversions: APY and the drawdown guard now share one principal rule (engine-tracked deposits first), and `maxUsdcDeployed` changes and DCA conversions now persist the updated deposited capital to `config.json`.

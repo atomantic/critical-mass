@@ -15,7 +15,7 @@ const { createFillLedger } = require('./fill-ledger');
 const { isCompletedCycle } = require('./fill-ledger-recalc');
 const { createNewBody, classifyTier, syncPositionState } = require('./celestial-hierarchy');
 const { classifyTpFill, planBodyTpBooking, planPartialBodyRemainder } = require('./regime-sell-booking');
-const { setFundEnabled: setConfigFundEnabled, setExchangeEnabled, requireFundPair, getRegimeConfig, getFundConfig } = require('./config-utils');
+const { setFundEnabled: setConfigFundEnabled, setExchangeEnabled, requireFundPair, getRegimeConfig, getFundConfig, updateRegimeConfig } = require('./config-utils');
 const { resolveFundDataDir } = require('./fund-paths');
 const { runDcaImportTransaction, recoverDcaImport, hasPendingDcaImport } = require('./dca-conversion-transaction');
 const { log } = require('./logger');
@@ -585,6 +585,20 @@ const noopImportResult = (extra = {}) => ({
 const sourceIdentities = (orders) => orders.map((o) => ({ orderId: o.orderId, buyOrderId: o.buyOrderId }));
 
 /**
+ * Mirror the position's converted depositedCapital into config.json so the
+ * fund's persisted principal does not lag the engine-tracked one (#2517).
+ * Called after the import transaction commits.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {{ depositedCapital?: number }|undefined} summary
+ */
+const persistDepositedCapital = (exchange, pair, summary) => {
+  const deposited = summary?.depositedCapital;
+  if (!(deposited > 0)) return;
+  updateRegimeConfig(exchange, pair, { depositedCapital: deposited });
+};
+
+/**
  * Execute DCA-to-Regime conversion
  *
  * Runs as one recoverable transaction (issue #860, src/dca-conversion-
@@ -639,6 +653,7 @@ const executeConversion = (exchange, pair) => {
     throw err;
   }
 
+  persistDepositedCapital(exchange, pair, staged.summary);
   return { success: true, backupDir: backupSuffix, backedUpFiles, summary: staged.summary };
 };
 
@@ -838,6 +853,7 @@ const mergeToRegime = (exchange, pair) => {
     stage: ({ importId }) => stageMerge(exchange, pair, importId),
   });
 
+  persistDepositedCapital(exchange, pair, staged.summary);
   return { success: true, backupDir: backupSuffix, backedUpFiles, summary: staged.summary };
 };
 
