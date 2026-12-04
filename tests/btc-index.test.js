@@ -212,6 +212,17 @@ describe('index history', () => {
     assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE + MINUTE]);
   });
 
+  it('values arriving late within their minute can fill a hole or its opening edge before it closes', async () => {
+    const { history, lines, span } = setup();
+    span(BASE + 3000, BASE + 10_000, 5);
+    span(BASE + 16_000, BASE + 59_000, 5);
+    span(BASE + 11_000, BASE + 15_000, 5); // late, but before the minute rolls over
+    history.add({ value: 4, timestamp: BASE + 1000 }); // the earliest value: the open
+    history.add({ value: 6, timestamp: BASE + MINUTE });
+    await settle();
+    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE, open: 4, high: 5, low: 4, close: 5, samples: 58 }]);
+  });
+
   it('a value arriving late within its minute moves neither its close nor its end back', async () => {
     const { history, lines, span } = setup();
     span(BASE, BASE + 59_000, 5);

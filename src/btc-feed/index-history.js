@@ -29,11 +29,9 @@ const defaultAppend = createLineAppender('btc-index-history');
 const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
   /** @type {{t: number, open: number, high: number, low: number, close: number, samples: number} | null} */
   let current = null;
+  /** Exchange times of the samples in `current`, in arrival order. */
+  let times = /** @type {number[]} */ ([]);
   const queue = [];
-  /** Whether `current` was joined after its open or has a hole. */
-  let partial = false;
-  /** Exchange time of the newest sample in `current`. */
-  let lastAt = 0;
   let paused = false;
   /** @type {Promise<void> | null} */
   let writing = null;
@@ -55,6 +53,17 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
     });
   };
 
+  /**
+   * Whether `current` was seen whole, judged in exchange-time order: a disconnect can
+   * end a minute early, hole it, or have the reconnect join the next one late.
+   */
+  const seenWhole = () => {
+    const at = times.sort((a, b) => a - b);
+    const { t } = /** @type {NonNullable<typeof current>} */ (current);
+    return at[0] - t <= EDGE_MS && t + MINUTE_MS - at[at.length - 1] <= EDGE_MS
+      && at.every((ms, i) => i === 0 || ms - at[i - 1] <= MAX_GAP_MS);
+  };
+
   /** @param {{value: number, timestamp: number}} sample */
   const add = ({ value, timestamp }) => {
     const t = Math.floor(timestamp / MINUTE_MS) * MINUTE_MS;
@@ -63,21 +72,18 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
       current.high = Math.max(current.high, value);
       current.low = Math.min(current.low, value);
       current.samples++;
-      if (timestamp >= lastAt) {
-        if (timestamp - lastAt > MAX_GAP_MS) partial = true;
-        current.close = value;
-        lastAt = timestamp;
-      }
+      // A value arriving late keeps its place: the open is the earliest, the close the latest.
+      if (timestamp < Math.min(...times)) current.open = value;
+      if (timestamp >= Math.max(...times)) current.close = value;
+      times.push(timestamp);
       return;
     }
-    // A disconnect can end the outgoing minute early and a reconnect can join this one late.
-    if (current && !partial && lastAt >= current.t + MINUTE_MS - EDGE_MS) {
+    if (current && seenWhole()) {
       queue.push(current);
       if (queue.length > MAX_QUEUED) queue.shift();
     }
-    partial = timestamp - t > EDGE_MS;
     current = { t, open: value, high: value, low: value, close: value, samples: 1 };
-    lastAt = timestamp;
+    times = [timestamp];
     pump();
   };
 
