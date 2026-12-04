@@ -67,3 +67,21 @@ describe('coinbase getAuthHeaders', () => {
     assert.ok(decode(headers.Authorization.slice('Bearer '.length)).verified);
   });
 });
+
+describe('coinbase generateJWT without a request (WebSocket token)', () => {
+  it('matches the REST token header and claims except the REST-only uri claim', () => {
+    const rest = decode(generateJWT(API_KEY, privateKey, 'GET', '/api/v3/brokerage/accounts'));
+    const ws = decode(generateJWT(API_KEY, privateKey));
+    assert.ok(rest.verified && ws.verified);
+    assert.equal(rest.payload.uri, 'GET api.coinbase.com/api/v3/brokerage/accounts');
+    assert.equal('uri' in ws.payload, false);
+    const { uri, ...restClaims } = rest.payload;
+    assert.equal(ws.payload.iss, restClaims.iss);
+    assert.equal(ws.payload.sub, restClaims.sub);
+    assert.equal(ws.payload.exp - ws.payload.nbf, restClaims.exp - restClaims.nbf);
+    assert.deepEqual(Object.keys(ws.payload), Object.keys(restClaims));
+    assert.equal(ws.header.alg, rest.header.alg);
+    assert.equal(ws.header.kid, rest.header.kid);
+    assert.deepEqual(Object.keys(ws.header).sort(), Object.keys(rest.header).sort());
+  });
+});

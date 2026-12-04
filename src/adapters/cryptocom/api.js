@@ -3,6 +3,7 @@ const path = require('path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
 const crypto = require('crypto');
 const { createAuthenticatedRequest } = require('./auth');
+const { toCryptocomSymbol } = require('./symbol');
 const {
   createBaseAdapter, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
   collectOrderFillsWithRetry, createPriceUnavailableError,
@@ -223,17 +224,6 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    */
   const readPublic = async (method, params = {}) =>
     (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params })).result;
-
-  /**
-   * Convert product ID to Crypto.com instrument format
-   * Standard: BTC-USDC -> Crypto.com: BTC_USDC (underscore, uppercase)
-   * @param {string} productId - Product ID in standard format
-   * @returns {string} Crypto.com instrument name
-   */
-  const toCryptocomSymbol = (productId) => {
-    // Replace dash with underscore, ensure uppercase
-    return productId.toUpperCase().replace('-', '_');
-  };
 
   /**
    * Extract quote currency from product ID

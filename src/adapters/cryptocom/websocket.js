@@ -17,23 +17,10 @@
 const { createWebSocketLifecycle, tagFrameError } = require('../../websocket-lifecycle');
 const { safeJsonParse } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
+const { toCryptocomSymbol } = require('./symbol');
 
 const CRYPTOCOM_WS_URL = 'wss://stream.crypto.com/exchange/v1/market';
 const POST_CONNECT_DELAY = 1000; // Wait 1s before subscribing
-
-/**
- * Safely parse JSON, returning null on failure
- * @param {string} data
- * @returns {Object|null}
- */
-
-/**
- * Convert standard product ID (e.g. CRO-USD) to Crypto.com instrument (CRO_USD)
- * @param {string} productId
- * @returns {string}
- */
-const toInstrumentName = (productId) =>
-  productId.toUpperCase().replace('-', '_');
 
 /**
  * Create Crypto.com WebSocket feed
@@ -44,7 +31,7 @@ const toInstrumentName = (productId) =>
 const createCryptocomWebSocketFeed = (exchange, config) => {
   const logger = createContextLogger({ exchange, pair: config.productId });
   let requestId = 1;
-  const instrumentName = toInstrumentName(config.productId);
+  const instrumentName = toCryptocomSymbol(config.productId);
 
   const subscribe = (ws) => {
     const tickerSub = {

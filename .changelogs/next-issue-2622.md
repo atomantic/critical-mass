@@ -1,0 +1,1 @@
+- Internal cleanup only: the Coinbase live price feed now lives with the other Coinbase adapter code, Coinbase REST and WebSocket requests share one token builder, and unused exchange helpers were removed. No behavior changes.

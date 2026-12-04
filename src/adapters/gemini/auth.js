@@ -14,26 +14,6 @@ const generateSignature = (payload, secret) => {
 };
 
 /**
- * Get WebSocket authentication headers for Gemini Fast API
- * Authentication is done during WebSocket handshake only
- * @param {string} apiKey - Gemini API key
- * @param {string} apiSecret - Gemini API secret
- * @returns {Object} Headers for WebSocket connection
- */
-const getWebSocketAuthHeaders = (apiKey, apiSecret) => {
-  const nonce = Math.floor(Date.now() / 1000).toString();
-  const payload = Buffer.from(nonce).toString('base64');
-  const signature = generateSignature(payload, apiSecret);
-
-  return {
-    'X-GEMINI-APIKEY': apiKey,
-    'X-GEMINI-NONCE': nonce,
-    'X-GEMINI-PAYLOAD': payload,
-    'X-GEMINI-SIGNATURE': signature,
-  };
-};
-
-/**
  * Stringify payload converting big integer strings to unquoted numbers
  * Gemini order IDs exceed JavaScript's MAX_SAFE_INTEGER but API expects numbers
  * @param {Object} payload - Payload object
@@ -83,6 +63,5 @@ const getRestAuthHeaders = (apiKey, apiSecret, endpoint, requestPayload = {}) =>
 
 module.exports = {
   generateSignature,
-  getWebSocketAuthHeaders,
   getRestAuthHeaders,
 };

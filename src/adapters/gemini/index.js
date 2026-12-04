@@ -7,14 +7,8 @@
  */
 
 const { createGeminiAdapter } = require('./api');
-const { getWebSocketAuthHeaders, getRestAuthHeaders, generateSignature } = require('./auth');
 
 module.exports = {
   // Adapter factory
   createAdapter: createGeminiAdapter,
-
-  // Auth utilities
-  getWebSocketAuthHeaders,
-  getRestAuthHeaders,
-  generateSignature,
 };

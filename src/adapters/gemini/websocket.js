@@ -17,23 +17,9 @@
 const { createWebSocketLifecycle, tagFrameError } = require('../../websocket-lifecycle');
 const { safeJsonParse } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
+const { toGeminiSymbol } = require('./symbol');
 
 const GEMINI_WS_URL = 'wss://api.gemini.com/v2/marketdata';
-
-/**
- * Safely parse JSON, returning null on failure
- * @param {string} data
- * @returns {Object|null}
- */
-
-/**
- * Convert standard product ID (e.g. BTC-USD) to Gemini symbol (btcusd)
- * Mirrors toGeminiSymbol in api.js
- * @param {string} productId
- * @returns {string}
- */
-const toGeminiSymbol = (productId) =>
-  productId.toLowerCase().replace('-', '').replace('usdc', 'usd');
 
 /**
  * Create Gemini WebSocket feed

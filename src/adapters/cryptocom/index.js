@@ -7,13 +7,8 @@
  */
 
 const { createCryptocomAdapter } = require('./api');
-const { generateSignature, createAuthenticatedRequest } = require('./auth');
 
 module.exports = {
   // Adapter factory
   createAdapter: createCryptocomAdapter,
-
-  // Auth utilities
-  generateSignature,
-  createAuthenticatedRequest,
 };

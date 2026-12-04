@@ -3,6 +3,7 @@ const path = require('path');
 const { ORDER_STATUS } = require('../../order-status');
 const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
+const { toGeminiSymbol } = require('./symbol');
 const {
   createBaseAdapter, defaultSleep,
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
@@ -223,19 +224,6 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @returns {Promise<any>} API response
    */
   const readPublic = (endpoint) => publicRequest({ method: 'GET', path: endpoint, endpoint });
-
-  /**
-   * Convert product ID to Gemini symbol format
-   * Coinbase: BTC-USDC -> Gemini: btcusd (lowercase, no dash)
-   * @param {string} productId - Product ID in standard format
-   * @returns {string} Gemini symbol
-   */
-  const toGeminiSymbol = (productId) => {
-    // Handle common conversions
-    const symbol = productId.toLowerCase().replace('-', '');
-    // USDC on Gemini might be different
-    return symbol.replace('usdc', 'usd');
-  };
 
   /**
    * Get account balance for a specific currency
