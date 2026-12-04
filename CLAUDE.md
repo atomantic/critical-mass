@@ -23,6 +23,7 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm run typecheck` — `tsc --noEmit -p jsconfig.json` ratcheted against `typecheck-baseline.json` (run `npm run typecheck -- --update` after fixing errors to lower the baseline when convenient; never raise it without justification)
 - `npm run build` — build production admin UI to `admin/dist`
 - `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`)
+- **Linked worktrees** (`git worktree add ../<name>`): before running anything, link the main checkout's installs instead of reinstalling — `ln -s "$REPO_ROOT/node_modules" node_modules && ln -s "$REPO_ROOT/admin/node_modules" admin/node_modules`, with `REPO_ROOT` the main checkout. If the branch changes `package.json`, `admin/package.json` or a lockfile, remove that link and run `npm ci` in that directory of the worktree instead. Never run `npm install`, `npm ci` or `npm prune` through a link: other worktrees share it. The links are git-ignored, but stage files by path rather than `git add -A`.
 
 New `src/` files should begin with `// @ts-check` and introduce zero typecheck errors.
 
