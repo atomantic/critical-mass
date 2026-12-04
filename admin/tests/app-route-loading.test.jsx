@@ -10,10 +10,8 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Route-level behaviour of the code-split shell: a shared loading announcement,
 // chunk-failure recovery, and per-fund remounts of lazily loaded fund pages.
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useTradeEvents: () => ({ latestEvent: null }),
-  useRealtimeConnection: () => true,
-}))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))

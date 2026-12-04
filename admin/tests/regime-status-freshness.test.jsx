@@ -50,6 +50,7 @@ function stoppedStatus(lastPrice = 60100, extra = {}) {
   }
 }
 
+const fundProps = { exchange: 'coinbase', pair: 'BTC-USDC' }
 const config = { productId: 'BTC-USDC', maxCycleBuys: 3, baseSizeUsdc: 100, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative' }
 let httpStatus
 let statusResponse
@@ -69,14 +70,13 @@ beforeEach(() => {
   mutationResponse = null
   replyToApi = vi.fn(async (url, options) => {
     if (options?.method === 'POST' && mutationResponse) return mutationResponse()
-    if (url.includes('/regime/status') && statusResponse) return statusResponse()
-      if (url.includes('/regime/config')) return { config }
-      if (url.includes('/regime/status')) return { status: httpStatus }
-      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
-      if (url.includes('/regime/preview-ladder')) return { success: true, preview: { levelCount: 1, levels: [{ price: 59000, sizeUsdc: 100, assetQty: 0.001, distancePct: 1 }], totalBudget: 100, lowerBoundPct: 10 } }
-      if (url.includes('/presets/')) return { presets: {} }
-      return {}
-    })
+    if (url.includes('/regime/status')) return statusResponse ? statusResponse(url, options) : { status: httpStatus }
+    if (url.includes('/regime/config')) return { config }
+    if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+    if (url.includes('/regime/preview-ladder')) return { success: true, preview: { levelCount: 1, levels: [{ price: 59000, sizeUsdc: 100, assetQty: 0.001, distancePct: 1 }], totalBudget: 100, lowerBoundPct: 10 } }
+    if (url.includes('/presets/')) return { presets: {} }
+    return {}
+  })
   mockApi([
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
@@ -87,6 +87,8 @@ beforeEach(() => {
     'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/preview-ladder?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/gemini/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
     'POST /api/coinbase/regime/cancel-ladder?pair=BTC-USDC',
@@ -349,35 +351,23 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 
   it('arms watchdog only for running status, marks silent after STATUS_STALE_MS and probes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let probeCalled = 0
     let releaseProbe
-    const owner = createFundStatusOwner({
-      staleMs: STATUS_STALE_MS,
-      exchange: 'coinbase',
-      pair: 'BTC-USDC',
-      initialStatus: runningStatus(),
-      fetchStatus: async () => {
-        probeCalled++
-        return new Promise(resolve => { releaseProbe = resolve })
-      },
-    })
+    statusResponse = () => new Promise(resolve => { releaseProbe = resolve })
+    const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
+    owner.acceptSnapshot(runningStatus())
 
     expect(owner.getSnapshot().isRunning).toBe(true)
     expect(owner.getSnapshot().isSilent).toBe(false)
-    expect(probeCalled).toBe(0)
+    expect(statusReads()).toBe(0)
 
-    // Advance to STATUS_STALE_MS
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
 
     expect(owner.getSnapshot().isRunning).toBe(false)
     expect(owner.getSnapshot().isSilent).toBe(true)
     expect(owner.getSnapshot().isStale).toBe(true)
-    expect(probeCalled).toBe(1)
+    expect(statusReads()).toBe(1)
 
-    // Settle probe with offline status
-    await act(async () => {
-      releaseProbe({ status: stoppedStatus() })
-    })
+    await act(async () => { releaseProbe(reply({ status: stoppedStatus() })) })
 
     expect(owner.getSnapshot().isRunning).toBe(false)
     expect(owner.getSnapshot().isSilent).toBe(false)
@@ -388,36 +378,29 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 
   it('keeps retryable failure and retains last financial snapshot on probe failure', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let probeAttempts = 0
-    let failProbe = true
+    statusResponse = () => reply({}, 503)
     const owner = createFundStatusOwner({
       staleMs: STATUS_STALE_MS,
       exchange: 'gemini',
       pair: 'ETH-USDC',
-      initialStatus: runningStatus(3500),
-      fetchStatus: async () => {
-        probeAttempts++
-        if (failProbe) throw new Error('Network timeout')
-        return { status: runningStatus(3600) }
-      },
     })
+    owner.acceptSnapshot(runningStatus(3500))
 
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
 
-    expect(probeAttempts).toBe(1)
+    expect(statusReads()).toBe(1)
     const snap = owner.getSnapshot()
     expect(snap.probeFailed).toBe(true)
-    expect(snap.probeError).toContain('Network timeout')
+    expect(snap.probeError).toContain('HTTP 503')
     expect(snap.isStale).toBe(true)
     expect(snap.status.position.totalCostBasis).toBe(5000)
     expect(snap.status.market.lastPrice).toBe(3500)
     expect(snap.status.market.stale).toBe(true)
 
-    // Retry succeeds
-    failProbe = false
+    statusResponse = () => reply({ status: runningStatus(3600) })
     await act(async () => { await owner.retry() })
 
-    expect(probeAttempts).toBe(2)
+    expect(statusReads()).toBe(2)
     const recovered = owner.getSnapshot()
     expect(recovered.probeFailed).toBe(false)
     expect(recovered.isRunning).toBe(true)
@@ -428,24 +411,11 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 
   it('two owners age independently; active engine does not refresh a silent peer', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let btcProbed = 0
-    let ethProbed = 0
-
-    const btcOwner = createFundStatusOwner({
-      staleMs: STATUS_STALE_MS,
-      exchange: 'coinbase',
-      pair: 'BTC-USDC',
-      initialStatus: runningStatus(60000),
-      fetchStatus: async () => { btcProbed++; return { status: runningStatus(60000) } },
-    })
-
-    const ethOwner = createFundStatusOwner({
-      staleMs: STATUS_STALE_MS,
-      exchange: 'coinbase',
-      pair: 'ETH-USDC',
-      initialStatus: runningStatus(3000),
-      fetchStatus: async () => { ethProbed++; return { status: runningStatus(3000) } },
-    })
+    statusResponse = () => reply({ status: runningStatus(3000) })
+    const btcOwner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
+    const ethOwner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, exchange: 'coinbase', pair: 'ETH-USDC' })
+    btcOwner.acceptSnapshot(runningStatus(60000))
+    ethOwner.acceptSnapshot(runningStatus(3000))
 
     // At 15s, BTC receives fresh status
     await act(async () => { vi.advanceTimersByTime(15000) })
@@ -454,10 +424,11 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     // At 30s, ETH has reached 30s silence, but BTC has only reached 15s
     await act(async () => { vi.advanceTimersByTime(15000) })
 
-    expect(ethProbed).toBe(1)
-    expect(btcProbed).toBe(0)
-    expect(ethOwner.getSnapshot().isSilent).toBe(false) // probe resolved
+    expect(statusReads()).toBe(1)
+    expect(replyToApi).toHaveBeenCalledWith('/api/coinbase/regime/status?pair=ETH-USDC', expect.anything())
+    expect(ethOwner.getSnapshot().isSilent).toBe(false)
     expect(btcOwner.getSnapshot().isSilent).toBe(false)
+    expect(btcOwner.getSnapshot().status.market.lastPrice).toBe(60500)
 
     btcOwner.dispose()
     ethOwner.dispose()
@@ -465,41 +436,31 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 
   it('stopped snapshots do not repeatedly probe and disposal cancels pending probe', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let probes = 0
-    let signalAborted = false
+    let probeSignal
+    statusResponse = (_url, { signal }) => {
+      probeSignal = signal
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    }
+    const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
+    owner.acceptSnapshot(stoppedStatus())
 
-    const owner = createFundStatusOwner({
-      staleMs: STATUS_STALE_MS,
-      exchange: 'coinbase',
-      pair: 'BTC-USDC',
-      initialStatus: stoppedStatus(),
-      fetchStatus: async ({ signal }) => {
-        probes++
-        signal?.addEventListener('abort', () => { signalAborted = true })
-        return new Promise(() => {})
-      },
-    })
-
-    // Advance 60s
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS * 2) })
-    expect(probes).toBe(0)
+    expect(statusReads()).toBe(0)
 
-    // Switch to running, then dispose mid-probe
     owner.acceptSnapshot(runningStatus(), undefined, { isSocket: true })
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
-    expect(probes).toBe(1)
+    expect(statusReads()).toBe(1)
+    expect(probeSignal.aborted).toBe(false)
     owner.dispose()
     expect(owner.isDisposed).toBe(true)
-    expect(signalAborted).toBe(true)
+    expect(probeSignal.aborted).toBe(true)
 
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS * 2) })
-    expect(probes).toBe(1)
+    expect(statusReads()).toBe(1)
   })
-
-
 })
-
-const fundProps = { exchange: 'coinbase', pair: 'BTC-USDC' }
 
 describe('status shared by mounted regime tabs', () => {
   it.each([

@@ -51,25 +51,25 @@ beforeEach(() => {
 })
 afterEach(() => { delete window.matchMedia })
 
-it('defaults to paused, demand-driven rendering when the OS prefers reduced motion', () => {
+it('defaults to paused, demand-driven rendering when the OS prefers reduced motion', async () => {
   osReduced = true
   render(<CelestialVisualization celestial={celestial} />)
   const toggle = screen.getByRole('button', { name: 'Paused' })
   expect(toggle.getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('demand')
   expect(fiber.scene.at(-1)).toBe(true)
 })
 
-it('animates by default and lets the operator pause, persisting the explicit choice over the OS preference', () => {
+it('animates by default and lets the operator pause, persisting the explicit choice over the OS preference', async () => {
   render(<CelestialVisualization celestial={celestial} />)
-  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
   const toggle = screen.getByRole('button', { name: 'Pause motion' })
   expect(toggle.getAttribute('aria-pressed')).toBe('false')
   expect(fiber.scene.at(-1)).toBe(false)
 
   fireEvent.click(toggle)
   expect(screen.getByRole('button', { name: 'Paused' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('demand')
   expect(window.localStorage.getItem('celestial-motion-paused')).toBe('true')
   unmountRendered()
 
@@ -78,12 +78,12 @@ it('animates by default and lets the operator pause, persisting the explicit cho
   osReduced = true
   render(<CelestialVisualization celestial={celestial} />)
   expect(screen.getByRole('button', { name: 'Pause motion' }).getAttribute('aria-pressed')).toBe('false')
-  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
 })
 
-it('names the real canvas element from the tier and order counts', () => {
+it('names the real canvas element from the tier and order counts', async () => {
   render(<CelestialVisualization celestial={celestial} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
-  const canvas = screen.getByRole('img', { name: /^Celestial system:/ })
+  const canvas = await screen.findByRole('img', { name: /^Celestial system:/ })
   expect(canvas.tagName).toBe('CANVAS')
   expect(canvas.getAttribute('aria-label')).toBe('Celestial system: 1 sun, 2 planet, 1 incoming buy order')
 })

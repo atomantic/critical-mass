@@ -299,7 +299,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                   </tbody>
                   <tbody id={detailsId} hidden={!isExpanded}>
                   {isExpanded && buys.length === 0 && (sell.duplicateTpNote || sell.untrackedSell) && (
-                    <tr className="border-b border-gray-700/30 bg-gray-750/20">
+                    <tr className="border-b border-gray-700/30 bg-gray-700/20">
                       <td className="py-1 pr-1"></td>
                       <td colSpan={6} className="py-1.5 pl-5 text-xs text-yellow-600/70 italic">
                         {sell.duplicateTpNote || 'Untracked sell — buy orders linked to original TP'}
@@ -316,7 +316,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       : buy.fillTimeMs
                     return (
                       <tr key={`${group.key}-buy-${buy.orderId || buy.tradeId}-${idx}`}
-                        className="border-b border-gray-700/30 bg-gray-750/20"
+                        className="border-b border-gray-700/30 bg-gray-700/20"
                       >
                         <td className="py-1 pr-1"></td>
                         <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-5">

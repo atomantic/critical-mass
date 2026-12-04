@@ -10,10 +10,8 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // The shell must read fund data only on fund routes, once the fund list names
 // the fund. Global pages are stubbed: only the shell's own requests matter.
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useTradeEvents: () => ({ latestEvent: null }),
-  useRealtimeConnection: () => true,
-}))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/Overview', () => ({ default: () => <div>Overview page</div> }))

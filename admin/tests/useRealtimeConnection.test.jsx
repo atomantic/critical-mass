@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useRealtimeConnection } from '../src/hooks/useTradeEvents'
+import { useRealtimeConnection } from '../src/hooks/useRealtimeConnection'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 

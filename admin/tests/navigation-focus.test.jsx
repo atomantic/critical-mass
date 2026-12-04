@@ -11,10 +11,8 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 // The Simple DCA banner has its own tests (legacy-dca-notice.test.jsx).
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useTradeEvents: () => ({ latestEvent: null }),
-  useRealtimeConnection: () => false,
-}))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => false }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 const lazyRoute = vi.hoisted(() => {

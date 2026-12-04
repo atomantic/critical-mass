@@ -6,10 +6,8 @@ import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-vi.mock('../src/hooks/useTradeEvents', () => ({
-  useTradeEvents: () => ({ latestEvent: null }),
-  useRealtimeConnection: () => true,
-}))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 

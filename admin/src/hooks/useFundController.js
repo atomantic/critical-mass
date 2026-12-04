@@ -1,5 +1,5 @@
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react'
-import { useRealtimeConnection } from './useTradeEvents'
+import { useRealtimeConnection } from './useRealtimeConnection'
 import useRegimeStateEvents from './useRegimeStateEvents'
 import findFund from '../utils/findFund'
 import { pairQuery as buildPairQuery } from '../utils/api'

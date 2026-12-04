@@ -89,7 +89,7 @@ function TradeEventListener() {
   const onEvent = useCallback((event) => {
     if (TOAST_TRADE_EVENT_TYPES.has(event.type)) addToast(tradeEventToToast(event))
   }, [addToast])
-  useTradeEvents(null, { onEvent })
+  useTradeEvents(onEvent)
 
   return null
 }
