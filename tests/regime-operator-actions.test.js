@@ -29,10 +29,6 @@ const make = (overrides = {}) => {
     withBackupFence: (fn) => { calls.push('withBackupFence'); return locks.withBackupFence(fn); },
   };
   const positionState = createInitialRegimePositionState();
-  const replacePositionState = (next) => {
-    for (const key of Object.keys(positionState)) delete positionState[key];
-    return Object.assign(positionState, next);
-  };
   const live = {
     isRunning: true,
     adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }), getAccountBalance: async () => ({ available: '1000' }) },
@@ -45,7 +41,7 @@ const make = (overrides = {}) => {
     exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', baseCurrency: 'BTC',
     fundLabel: 'coinbase/BTC-USD', config: { entryMode: 'ladder', maxUsdcDeployed: 500, baseSizeUsdc: 50 },
     logger: noopLogger, callbacks: {},
-    positionState, replacePositionState,
+    positionState,
     fillLedger: {}, riskManager: {}, ladderCalculator: {}, engineLocks,
     pendingMergeTpOrders: new Map(), dustWaitLoggedQty: new Map(),
     getIsRunning: () => live.isRunning,

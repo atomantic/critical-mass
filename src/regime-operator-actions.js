@@ -38,7 +38,6 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @typedef {object} OperatorActionsDeps
  * @property {import('./regime-engine-context').RegimeEngineCore} core
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
- * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
  * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
  * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
  * @property {Map<string, number>} dustWaitLoggedQty
@@ -72,7 +71,6 @@ const createOperatorActions = ({
     lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
   },
   callbacks,
-  replacePositionState,
   riskManager, ladderCalculator,
   dustWaitLoggedQty, tpPlacementInFlight,
   getIsRunning, getMarketState, getCycleResetGeneration,
