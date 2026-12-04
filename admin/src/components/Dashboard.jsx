@@ -122,6 +122,7 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
     }
 
     updateCountdown()
+    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: next-trade countdown clock
     const interval = setInterval(updateCountdown, 1000)
     return () => clearInterval(interval)
   }, [nextTradeTime, enabled, fullyAllocated])

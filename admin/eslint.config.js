@@ -3,6 +3,30 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 
+const INTERVAL_SELECTORS = [
+  {
+    selector: "CallExpression[callee.name='setInterval']",
+    message: 'Interval timers must be UI-only, with no network reads',
+  },
+  {
+    selector: "CallExpression[callee.property.name='setInterval']",
+    message: 'Interval timers must be UI-only, with no network reads',
+  },
+];
+
+const CONTRAST_MESSAGE = 'Below the 4.5:1 text contrast floor';
+const CONTRAST_PATTERNS = [
+  'text-gray-(500|600)',
+  'placeholder-gray-(500|600)',
+  'bg-(green|yellow|red)-600',
+];
+// ESLint replaces rule options across config blocks instead of merging them, so the
+// .jsx block repeats INTERVAL_SELECTORS and adds the class-string selectors.
+const CONTRAST_SELECTORS = CONTRAST_PATTERNS.flatMap((pattern) => [
+  { selector: `Literal[value=/${pattern}/]`, message: CONTRAST_MESSAGE },
+  { selector: `TemplateElement[value.raw=/${pattern}/]`, message: CONTRAST_MESSAGE },
+]);
+
 export default [
   { ignores: ['dist/**', 'node_modules/**'] },
   js.configs.recommended,
@@ -27,6 +51,25 @@ export default [
     languageOptions: { globals: globals.browser },
     plugins: { 'react-refresh': reactRefresh },
     rules: { 'react-refresh/only-export-components': ['warn', { allowConstantExport: true }] },
+  },
+  {
+    files: ['src/**/*.{js,jsx,mjs}'],
+    rules: {
+      'no-alert': 'error',
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/usePolling', '**/usePolling.js'],
+          message: 'Refresh from realtime events instead of polling',
+        }],
+      }],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS],
+    },
+  },
+  {
+    files: ['src/**/*.jsx'],
+    rules: {
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS],
+    },
   },
   {
     files: ['tests/**/*.{js,jsx,mjs}'],

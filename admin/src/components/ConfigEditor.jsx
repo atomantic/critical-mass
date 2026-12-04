@@ -647,6 +647,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
                           className="min-h-10 w-full flex items-center justify-between px-3 py-2 hover:bg-gray-700/50 transition-colors"
                         >
                           <span className={`text-sm font-medium ${color}`}>{label}</span>
+                          {/* eslint-disable-next-line no-restricted-syntax -- decorative disclosure chevron */}
                           <span className="text-gray-500 text-xs">{isExpanded ? '▼' : '▶'}</span>
                         </button>
                         {isExpanded && (
