@@ -13,7 +13,7 @@
 //
 // Disk safety: throwaway pair '__testpartial__' lives under a disposable temp
 // root that is removed in after().
-const { describe, it, after, mock } = require('node:test');
+const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
