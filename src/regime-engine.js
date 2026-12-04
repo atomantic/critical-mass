@@ -670,8 +670,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     cancel: async (orderId) => (typeof orderExecutor.safeCancelOrder === 'function'
       ? orderExecutor.safeCancelOrder(orderId)
       : { cancelled: false, filled: false, filledSize: 0 }),
-    isTracked: (orderId) => positionState.activeTpOrderId === orderId
-      || (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId),
+    isTracked: (orderId) => (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId),
   });
 
   // Transition-only logging guards (#187). These states persist across many
@@ -812,7 +811,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    * commitments. Feeding the configured cap back in would shrink it on every
    * evaluation (#694).
    *
-   * @param {{stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}} cycleData
+   * @param {{stepsUsed: number, capitalDeployed: number}} cycleData
    * @returns {Promise<void>}
    */
   const recordCycleForSizeOptimizer = (cycleData) => fencedWrite(`engine-size-optimizer:${fundLabel}`, async () => {
@@ -887,11 +886,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       if (Number.isFinite(availableQuote) && availableQuote >= 0) {
         fundEquity = availableQuote;
         if (!isDryRun) {
-          // If reset failed after a legacy core sale, its old aggregate cost
-          // can still be in positionState even though the fill was booked.
-          const soldCoreAwaitingReset = cycleData.closedCoreTpOrderId
-            && positionState.activeTpOrderId === cycleData.closedCoreTpOrderId;
-          fundEquity += soldCoreAwaitingReset ? getOpenBodyCost() : getAllocatedCapital();
+          fundEquity += getAllocatedCapital();
           // Partial-fill booking shrinks these tracked rows by the cost
           // booked into a body, so sizeUsdc is already the remaining hold.
           for (const order of [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]) {
@@ -1884,10 +1879,11 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     await consolidateDustBodies();
     const bodies = positionState.celestialBodies || [];
     const bodiesWithoutTp = bodies.filter(b => !b.tpOrderId);
-    const needsTp = bodies.length > 0 ? bodiesWithoutTp.length > 0 : !positionState.activeTpOrderId;
-    if (needsTp) {
+    // Only bodies are ever given a TP: asset no body owns is never sold
+    // automatically (#2576), so a fund with no bodies places nothing.
+    if (bodiesWithoutTp.length > 0) {
       // Log only when the set of TP-needing bodies changes — a body stuck below
-      // the exchange min (see placeTakeProfitOrder) otherwise re-logs every cycle.
+      // the exchange min (see placeBodyTp) otherwise re-logs every cycle.
       const tpNeedKey = bodiesWithoutTp.map(b => b.id).sort().join(',');
       if (tpNeedKey !== lastTpNeedKey) {
         logger.info(`📝 [${exchange}] Position without TP order detected — bodies=${bodies.length} (${bodiesWithoutTp.length} need TP: ${bodiesWithoutTp.map(b => b.id.slice(-8)).join(',')}), avgCost=${fmtPrice(positionState.avgCostBasis)}, cycleBuys=${positionState.cycleBuys}`);
@@ -2131,7 +2127,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
   // per-body TP (sized after the tier holdback) with its single retry, and
-  // placeTakeProfitOrder with the legacy single-TP fall-through. The in-flight
+  // placeTakeProfitOrder, which places every body's missing TP. The in-flight
   // placement guard and the dust-wait log map are the engine's own, passed by
   // reference. Built here, after every collaborator it captures is declared
   // and before the dry-run fill handlers, the reconcile loop, startup recovery
@@ -2146,7 +2142,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     tpPlacementInFlight, dustWaitLoggedQty,
     getMarketState: () => marketState,
     getProductDetails: () => productDetails,
-    handleOrderFill,
     saveLiveStateGuarded,
   });
 
@@ -2294,9 +2289,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     positionState.cycleBuys = 0;
     // A new cycle starts below; any auto-reset baseline named the closing one (#2487)
     clearCycleBuysBaseline(positionState);
-    positionState.activeTpOrderId = null;
-    positionState.lastTpPrice = 0;
-    positionState.assetOnOrder = 0;
     positionState.anchorPrice = 0;
     positionState.scalingDisabled = false;
     positionState.scalingDisabledReason = null;
@@ -2309,15 +2301,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // suppress the next distinct low-balance episode's log (#187 review).
     lowBalancePauseLogged = false;
 
-    // Sync aggregate fields from any remaining bodies
+    // Position totals come only from the remaining bodies (zeros when none).
     const bodies = positionState.celestialBodies || [];
-    if (bodies.length > 0) {
-      celestialHierarchy.syncPositionState(positionState, bodies);
-    } else {
-      positionState.totalAsset = 0;
-      positionState.totalCostBasis = 0;
-      positionState.avgCostBasis = 0;
-    }
+    celestialHierarchy.syncPositionState(positionState, bodies);
 
     // Buys that landed during the sweep — ingested under the closing cycle
     // (ingestFill stamps the cycle live at ingest time) but not in the
@@ -2631,7 +2617,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // declared and before startup recovery, which takes catchUpTerminalEntry.
   const {
     catchUpTerminalEntry, reconcileEntryFills, sweepOrphanedSavedOrders,
-    reconcileLegacyTp, reconcileBodyTps, reconcileTick,
+    reconcileBodyTps, reconcileTick,
   } = createReconcileLoop({
     core,
     healthMonitor,
@@ -2653,7 +2639,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getProductDetails: () => productDetails,
     restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-    placeTakeProfitOrder,
     planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
     isRectificationUnsafe: () => tpPlacementInFlight.size > 0 || engineLocks.getFlags().fillInProgress > 0,
     recoverUnbookedOwnedEntryTranches, sealLegacyClosure,
@@ -3046,7 +3031,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       reconcileTick,
       reconcileEntryFills,
       sweepOrphanedSavedOrders,
-      reconcileLegacyTp,
       reconcileBodyTps,
       reconcilePendingPlacements,
       checkOfflineOrderFills: () => startupRecovery.checkOfflineOrderFills(),

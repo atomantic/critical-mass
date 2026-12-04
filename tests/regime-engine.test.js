@@ -406,7 +406,6 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
 
   const makeMockExecutor = (over = {}) => ({
     cancelAllEntries: async () => ({ success: true }),
-    cancelTpOrder: async () => ({ success: true }),
     cancelBodyTpOrder: async () => ({ cancelled: true }),
     placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
     setStaleTimeoutMultiplier: () => {},
@@ -511,7 +510,6 @@ describe('metrics updater tick guard (issue #1497)', () => {
 
   const makeMockExecutor = () => ({
     cancelAllEntries: async () => ({ success: true }),
-    cancelTpOrder: async () => ({ success: true }),
     cancelBodyTpOrder: async () => ({ cancelled: true }),
     placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
     setStaleTimeoutMultiplier: () => {},

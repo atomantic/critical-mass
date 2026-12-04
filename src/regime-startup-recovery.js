@@ -61,7 +61,6 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {ReturnType<typeof import('./regime-fill-handler').createFillHandler>['knownTpCancelExecution']} knownTpCancelExecution
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {ReturnType<typeof import('./regime-reconcile').createReconcileLoop>['catchUpTerminalEntry']} catchUpTerminalEntry
- * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['linkBodyBuysToTp']} linkBodyBuysToTp
@@ -92,7 +91,6 @@ const createStartupRecovery = ({
   restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-  placeTakeProfitOrder,
   planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
   // True while a fill or a TP placement is in flight: a reconcile-tick re-run
   // of the rectification pass waits (startup has nothing in flight).
@@ -104,33 +102,13 @@ const createStartupRecovery = ({
 }) => {
   /**
    * Check for orders that filled while offline
-   * @returns {Promise<{tpFilled: boolean, entriesFilled: number}>}
+   * @returns {Promise<{entriesFilled: number}>}
    */
   const checkOfflineOrderFills = async () => {
     const openOrders = await getAdapter().getOpenOrders(productId);
     const openOrderIds = new Set(openOrders.map(o => o.orderId));
 
-    let tpFilled = false;
     let entriesFilled = 0;
-
-    // Recover legacy/core TPs through the same accounting and dedup as live fills.
-    const legacyTpOrderId = positionState.activeTpOrderId;
-    if (legacyTpOrderId && !openOrderIds.has(legacyTpOrderId)) {
-      try {
-        const orderStatus = await getAdapter().getOrder(legacyTpOrderId);
-        if (isFilledStatus(orderStatus)) {
-          await handleOrderFill(buildPartialFillData(legacyTpOrderId, 'sell', orderStatus, {
-            source: 'offline',
-          }));
-          tpFilled = true;
-        }
-      } catch (err) {
-        logger.error(
-          `❌ [${exchange}] TP ${legacyTpOrderId} offline fill recovery failed: ${err.message} — retaining tracking for retry`,
-          { orderId: legacyTpOrderId, orderType: 'take_profit', error: err.message }
-        );
-      }
-    }
 
     // Check for celestial body TP orders that filled or were cancelled while offline
     // Prefetch order statuses for all body TPs no longer in openOrderIds in
@@ -214,7 +192,7 @@ const createStartupRecovery = ({
           continue;
         }
 
-        // Same FILLED-or-completion=100 pattern as the core TP path above.
+        // Coinbase can report completion=100 before status flips to FILLED (#155).
         if (isFilledStatus(orderStatus)) {
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
@@ -276,7 +254,7 @@ const createStartupRecovery = ({
       }
     }
 
-    return { tpFilled, entriesFilled };
+    return { entriesFilled };
   };
 
   /**
@@ -710,57 +688,6 @@ const createStartupRecovery = ({
     !isCancelledStatus(order) || hasOrderExecution(order)
   );
 
-  /** Restore saved legacy TP ownership without replacing uncertain exchange orders. */
-  const restoreStartupLegacyTakeProfit = async (getOpenOrders) => {
-    // Restore TP order tracking if we have an active TP order ID - but validate it exists first.
-    // EXPIRED is a terminal cancellation per order-manager.js:49 — without
-    // excluding it here, an EXPIRED order would be restored as an open TP
-    // and block placement of a replacement. Same precedent across the
-    // codebase: order-manager / order-executor / market-data-service all
-    // treat EXPIRED as terminal-cancelled.
-    if (positionState.activeTpOrderId) {
-      let tpOrderStatus = null;
-      let tpLookupFailed = false;
-      try {
-        tpOrderStatus = await getAdapter().getOrder(positionState.activeTpOrderId);
-      } catch (err) {
-        // Ordinary lookup failures leave tracking in place.
-        tpLookupFailed = !isOrderNotFoundError(err);
-      }
-      const tpOrderExists = tpLookupFailed || needsTpTracking(tpOrderStatus);
-      const confirmedAbsent = !tpOrderExists && isOrderConfirmedAbsent(await getOpenOrders(), positionState.activeTpOrderId);
-
-      if (!confirmedAbsent) {
-        // Check if a celestial body owns this TP — restore as body_tp if so
-        const bodyOwner = (positionState.celestialBodies || []).find(b => b.tpOrderId === positionState.activeTpOrderId);
-        if (bodyOwner) {
-          const placedAt = tpOrderStatus?.createdTime ? new Date(tpOrderStatus.createdTime).getTime() : (positionState.lastEntryTime || Date.now());
-          getOrderExecutor().restoreBodyTpOrder(bodyOwner.id, positionState.activeTpOrderId, bodyOwner.assetQty, positionState.lastTpPrice, placedAt);
-          logger.info(`📋 [${exchange}] Restored legacy TP as body_tp: ${positionState.activeTpOrderId.slice(0, 8)} → body ${bodyOwner.id.slice(-8)}`);
-          positionState.activeTpOrderId = null;
-          positionState.lastTpPrice = 0;
-          positionState.assetOnOrder = 0;
-        } else {
-          getOrderExecutor().restorePendingOrder(positionState.activeTpOrderId, {
-            type: 'take_profit',
-            price: positionState.lastTpPrice,
-            size: positionState.assetOnOrder || positionState.totalAsset,
-            sizeUsdc: (positionState.lastTpPrice || 0) * (positionState.assetOnOrder || positionState.totalAsset),
-            placedAt: tpOrderStatus?.createdTime ? new Date(tpOrderStatus.createdTime).getTime() : (positionState.lastEntryTime || Date.now()),
-            status: 'open',
-          });
-          logger.info(`📋 [${exchange}] Restored TP order tracking: ${positionState.activeTpOrderId} @ ${fmtPrice(positionState.lastTpPrice)}`);
-        }
-      } else {
-        // A complete listing corroborates the absence of an unexecuted TP.
-        logger.warn(`⚠️ [${exchange}] Saved TP order ${positionState.activeTpOrderId} not found on exchange, clearing`);
-        positionState.activeTpOrderId = null;
-        positionState.lastTpPrice = 0;
-        positionState.assetOnOrder = 0;
-      }
-    }
-  };
-
   /** Reprice restored body orders only after all body tracking has been rebuilt. */
   const repriceStartupBodyTakeProfits = async (savedBodies) => {
     // Reprice any restored body TPs whose TP% exceeds the effective max
@@ -910,48 +837,31 @@ const createStartupRecovery = ({
   };
 
   /**
-   * Reconcile the recovered position with durable cycle boundaries and TP
-   * tracking, then restore the entry-limit counter from the live ledger.
-   * @param {import('./types').RegimePositionState} position
+   * Reconcile the recovered position with the durable cycle boundary, then
+   * restore the entry-limit counter from the live ledger. Position totals come
+   * only from the celestial bodies (zero when there are none): the ledger
+   * rebuild covers rows no body owns, which are never sold automatically
+   * (#2576). Returns that untracked quantity for warnUntrackedPositionAsset.
+   * @param {import('./types').RegimePositionState} position - fillLedger.rebuildPositionFromFills()
    * @param {boolean} hasSavedState
+   * @returns {number} Current-cycle asset no body owns
    */
   const reconcileStartupPosition = (position, hasSavedState) => {
-    // Merge recovered position with any saved state
-    // IMPORTANT: If saved state shows totalAsset=0 with cyclesCompleted>0, this means
-    // a cycle was properly completed and reset. The recovery from fills will show
-    // the "holdback" BTC as position (sum of buys minus sells), but this is NOT
-    // an active position - it's accumulated BTC reserves from completed cycles.
-    // Trust the saved state in this case.
-    const savedTpOrderId = positionState.activeTpOrderId;
-    const savedTpPrice = positionState.lastTpPrice;
-    const savedTotalBTC = positionState.totalAsset;
-    const savedCyclesCompleted = positionState.cyclesCompleted;
-    // Cross-validate: if fill ledger has buys in the current cycle, the cycle is NOT completed
-    // (saved state may have been corrupted by a previous buggy restart). Include
-    // body-owned buys so an active cycle is never mistaken for a completed one (#210-A).
-    const fillLedgerHasBuys = fillLedger.getCurrentCycleAllBuysCount() > 0;
-    const cycleWasCompleted = hasSavedState && savedTotalBTC === 0 && savedCyclesCompleted > 0
-      && !fillLedgerHasBuys;
-
-    if (cycleWasCompleted) {
-      logger.info(`ℹ️ [${exchange}] Saved state shows completed cycle (${savedCyclesCompleted} cycles, 0 ${baseCurrency} position) - trusting saved state over recovery`);
-    }
-
+    // A saved state with totalAsset=0 and cyclesCompleted>0 means a cycle was
+    // closed and reset. The rebuild then shows that cycle's holdback reserves
+    // (buys minus sells) as position, but they are profit already booked, not
+    // untracked asset. A current-cycle buy in the ledger proves the cycle is
+    // still open (#210-A), so then the rebuild is taken as is.
+    const cycleWasCompleted = hasSavedState && positionState.totalAsset === 0
+      && positionState.cyclesCompleted > 0 && fillLedger.getCurrentCycleAllBuysCount() === 0;
     replacePositionState({
       ...createInitialPositionState(),
       ...positionState, // Keep saved fields (realizedPnL, cyclesCompleted, celestialBodies, etc.)
-      // Only override position fields that come from fill-ledger rebuild
-      // (NOT realizedPnL, cyclesCompleted, celestialBodies, celestialState, etc.)
-      totalAsset: cycleWasCompleted ? 0 : position.totalAsset,
-      totalCostBasis: cycleWasCompleted ? 0 : position.totalCostBasis,
-      avgCostBasis: cycleWasCompleted ? 0 : position.avgCostBasis,
-      cycleBuys: cycleWasCompleted ? 0 : position.cycleBuys,
       lastEntryPrice: position.lastEntryPrice || positionState.lastEntryPrice,
       lastEntryTime: position.lastEntryTime || positionState.lastEntryTime,
       anchorPrice: position.anchorPrice || positionState.anchorPrice,
-      activeTpOrderId: savedTpOrderId, // Restore TP tracking (not in fills)
-      lastTpPrice: savedTpPrice,
     });
+    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies || []);
 
     // Include body-owned buys so a mid-cycle restart preserves the per-cycle
     // entry limit (#210-A).
@@ -960,6 +870,7 @@ const createStartupRecovery = ({
       logger.info(`🔧 [${exchange}] Auto-correcting cycleBuys: ${positionState.cycleBuys} -> ${actualCycleBuys} (from fill ledger, net of auto-reset baseline)`);
       positionState.cycleBuys = actualCycleBuys;
     }
+    return cycleWasCompleted ? 0 : position.totalAsset;
   };
 
   const cancelStaleStartupOrders = async () => {
@@ -1124,10 +1035,9 @@ const createStartupRecovery = ({
     );
   };
 
-  /** Sell ids the fund already owns: body TPs, the legacy TP, and _cancelOnStartup's. */
+  /** Sell ids the fund already owns: body TPs and _cancelOnStartup's. */
   const trackedSellIds = () => {
     const ids = new Set(positionState._cancelOnStartup || []);
-    if (positionState.activeTpOrderId) ids.add(positionState.activeTpOrderId);
     for (const body of (positionState.celestialBodies || [])) {
       if (body.tpOrderId) ids.add(body.tpOrderId);
     }
@@ -1187,7 +1097,7 @@ const createStartupRecovery = ({
   };
 
   /**
-   * Rectify open SELLs on this product that no body or legacy TP tracks,
+   * Rectify open SELLs on this product that no body tracks,
    * automatically (see orphan-sell-rectifier.js for the cases). Only an order
    * carrying this fund's client order id is ever adopted or cancelled; any
    * other sell — another fund's, DCA's, a manual trade's, the user's, or an
@@ -1380,31 +1290,19 @@ const createStartupRecovery = ({
     }
   };
 
-  const warnUntrackedPositionAsset = () => {
-    // Log untracked position asset but do NOT create recovery bodies or place sells.
-    // Automatic sell placement for untracked assets is unsafe — it can sell non-engine holdings.
-    const allRecoveryBodies = positionState.celestialBodies || [];
-    if (allRecoveryBodies.length > 0 && positionState.totalAsset > 0) {
-      const trackedBtc = allRecoveryBodies.reduce((sum, b) => sum + b.assetQty, 0);
-      const untrackedAsset = roundAsset(positionState.totalAsset - trackedBtc);
-      if (untrackedAsset > 0.00000100) {
-        logger.warn(`⚠️ [${exchange}] ${untrackedAsset.toFixed(8)} ${baseCurrency} in position not tracked by any body — manual review required`);
-      }
-    }
-  };
-
-  const ensureStartupLegacyTakeProfit = async () => {
-    // Update TP if we have position but no order, OR if existing TP has drifted below minimum
-    if (positionState.totalAsset > 0) {
-      if (!positionState.activeTpOrderId) {
-        await placeTakeProfitOrder();
-      } else if (positionState.lastTpPrice > 0 && positionState.avgCostBasis > 0) {
-        const currentTpPct = ((positionState.lastTpPrice - positionState.avgCostBasis) / positionState.avgCostBasis) * 100;
-        if (currentTpPct < config.tpMinPercent) {
-          logger.warn(`⚠️ [${exchange}] TP has drifted below minimum: ${currentTpPct.toFixed(3)}% < ${config.tpMinPercent}% — rebuilding`);
-          await placeTakeProfitOrder({ forceUpdate: true });
-        }
-      }
+  /**
+   * Warn about current-cycle asset no body owns, but do NOT create recovery
+   * bodies or place sells: automatic sell placement for untracked assets is
+   * unsafe — it can sell non-engine holdings.
+   * @param {number} untrackedAsset - The ledger rebuild's non-body totalAsset
+   */
+  const warnUntrackedPositionAsset = (untrackedAsset) => {
+    const qty = roundAsset(untrackedAsset);
+    if (qty > 0.00000100) {
+      logger.warn(
+        `⚠️ [${exchange}] ${qty.toFixed(8)} ${baseCurrency} in the current cycle not tracked by any body — no sell placed; manual review required`,
+        { untrackedAsset: qty, bodies: (positionState.celestialBodies || []).length }
+      );
     }
   };
 
@@ -1480,7 +1378,7 @@ const createStartupRecovery = ({
     // pipeline; nothing here ingests other orders' fills (issue #2572).
     const position = fillLedger.rebuildPositionFromFills();
 
-    reconcileStartupPosition(position, hasSavedState);
+    const untrackedAsset = reconcileStartupPosition(position, hasSavedState);
 
     await restoreStartupUnbookedEntryTranches();
 
@@ -1498,10 +1396,10 @@ const createStartupRecovery = ({
     // Check for orders that filled while we were offline (non-critical, continue on error)
     const offlineFills = await checkOfflineOrderFills().catch(err => {
       logger.warn(`⚠️ [${exchange}] Failed to check offline fills: ${err.message}`, { error: err.message });
-      return { tpFilled: false, entriesFilled: 0 };
+      return { entriesFilled: 0 };
     });
-    if (offlineFills.tpFilled || offlineFills.entriesFilled > 0) {
-      logger.info(`📋 [${exchange}] Processed offline fills: TP=${offlineFills.tpFilled}, entries=${offlineFills.entriesFilled}`);
+    if (offlineFills.entriesFilled > 0) {
+      logger.info(`📋 [${exchange}] Processed offline fills: entries=${offlineFills.entriesFilled}`);
     }
 
     // Get current price and re-evaluate position. A ticker without a usable
@@ -1517,17 +1415,11 @@ const createStartupRecovery = ({
       reEvaluateAfterDowntime(currentPrice);
     }
 
-    // If we have position but no TP order, place one
-    if (positionState.totalAsset > 0 && !positionState.activeTpOrderId) {
-      logger.info(`📝 [${exchange}] Position exists but no TP order, will place after metrics update`);
-    }
-
-    // Share the open book across the restore pass when a saved TP looks terminal.
+    // Fetch the open book only if a saved body TP looks terminal, once per pass.
     let startupTpOpenOrders;
     const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
       'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
     );
-    await restoreStartupLegacyTakeProfit(getStartupTpOpenOrders);
 
     // Cancel stale orders flagged for cleanup (e.g. partially-filled TPs from prior crashes)
     if (positionState._cancelOnStartup?.length > 0) {
@@ -1551,10 +1443,8 @@ const createStartupRecovery = ({
       ],
     });
 
-    // Sync position totals from celestial bodies (ensures recovery didn't zero them out)
-    if ((positionState.celestialBodies || []).length > 0) {
-      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
-    }
+    // Position totals are the bodies' alone (zero when there are none).
+    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies || []);
 
     // Load closed-trades audit log, then always attempt migration. migrateFromFills
     // is a no-op when trades.length > 0, so this is safe to call unconditionally
@@ -1570,9 +1460,7 @@ const createStartupRecovery = ({
 
     await placeMissingBodyTakeProfits();
 
-    warnUntrackedPositionAsset();
-
-    await ensureStartupLegacyTakeProfit();
+    warnUntrackedPositionAsset(untrackedAsset);
 
     // Save initial state after recovery
     saveLiveState();

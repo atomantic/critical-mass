@@ -268,13 +268,11 @@ const createEngineStatePersistence = ({
   /**
    * After a recalc that attributed null-cycle fills INTO the live cycle
    * (#705), live-cycle membership changed, so the position counters derived
-   * from it at boot (cycleBuys, and the core totals) are stale — an
+   * from it at boot (cycleBuys and the entry clock) are stale — an
    * under-counted cycleBuys would let the engine bypass its per-cycle entry
-   * limit. (Timestamp-folded buys raise cycleBuys only; rebuildPositionFromFills
-   * keeps them out of the core totals so no TP is auto-placed for them — R2.) Re-derive them from the ledger exactly as the reconcile path does:
-   * core totals from the current cycle's fills, body totals from bodies
-   * (authoritative in celestial mode), and cycleBuys from all current-cycle
-   * buy orders in celestial mode (issue #210-A).
+   * limit. Re-derive them as startup does: position totals only from bodies
+   * (#2576), the entry clock from the ledger rebuild, and cycleBuys from all
+   * current-cycle buy orders (issue #210-A).
    * @param {{liveCycleOrphansAttributed?: number}} recalc
    * @returns {boolean} Whether counters were resynced
    */
@@ -282,10 +280,7 @@ const createEngineStatePersistence = ({
     if (!(recalc?.liveCycleOrphansAttributed > 0)) return false;
     const before = { cycleBuys: positionState.cycleBuys, totalAsset: positionState.totalAsset };
     const rebuilt = fillLedger.rebuildPositionFromFills();
-    for (const field of ['totalAsset', 'totalCostBasis', 'avgCostBasis', 'cycleBuys']) {
-      if (rebuilt[field] !== undefined) positionState[field] = rebuilt[field];
-    }
-    // A recovered core buy that is newer than the entry clock moves it, so the
+    // A recovered buy that is newer than the entry clock moves it, so the
     // min-interval / volatility entry triggers don't fire again too soon or
     // against a stale anchor. Only ever forward: body-owned buys are absent
     // from the core rebuild, whose lastEntryTime would otherwise regress it.
@@ -294,10 +289,7 @@ const createEngineStatePersistence = ({
       positionState.lastEntryPrice = rebuilt.lastEntryPrice;
       positionState.anchorPrice = rebuilt.anchorPrice;
     }
-    const bodies = positionState.celestialBodies || [];
-    if (bodies.length > 0) {
-      celestialHierarchy.syncPositionState(positionState, bodies);
-    }
+    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies || []);
     positionState.cycleBuys = deriveCycleBuys(positionState, fillLedger);
     logger.info(`🔧 [${exchange}] Resynced live-cycle counters after attributing ${recalc.liveCycleOrphansAttributed} orphan fill(s): cycleBuys ${before.cycleBuys} → ${positionState.cycleBuys}, ${baseCurrency} ${before.totalAsset} → ${positionState.totalAsset}`, {
       liveCycleOrphansAttributed: recalc.liveCycleOrphansAttributed,
@@ -483,11 +475,10 @@ const createEngineStatePersistence = ({
     // Episode markers matter even for an otherwise empty fund.
     restoreEpisodeState(pos);
     // Check if state has any meaningful data (not just default initial state)
-    // Even with totalAsset=0, there may be satellites, TP orders, or historical data to restore
+    // Even with totalAsset=0, there may be bodies, pending orders, or historical data to restore
     const hasMeaningfulState = pos && (
       pos.totalAsset > 0
       || pos.cyclesCompleted > 0
-      || pos.activeTpOrderId
       || (pos.celestialBodies && pos.celestialBodies.length > 0)
       || pos.realizedPnL !== 0
       || pos.realizedAssetPnL !== 0

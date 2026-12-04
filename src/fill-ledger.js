@@ -805,8 +805,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       // A buy recalculateCycles folded into this cycle by timestamp alone
       // (#705) counts toward the cycle's buy limit, but nothing links it to
       // an engine order (sync-fills re-imports manual trades too), so it must
-      // not enter the position the core TP is sized from — that would place
-      // an automatic sell for it (R2 in docs/pnl-architecture.md).
+      // not enter the rebuilt position (R2 in docs/pnl-architecture.md).
       if (fill.cycleAttribution === 'timeframe') {
         if (fill.side === 'buy') uniqueBuyOrders.add(fill.orderId);
         continue;
@@ -848,8 +847,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       lastEntryPrice,
       lastEntryTime,
       anchorPrice: lastEntryPrice,
-      activeTpOrderId: null,
-      lastTpPrice: 0,
       cyclesCompleted: 0,
       unrealizedPnL: 0,
       maxDrawdownSeen: 0,

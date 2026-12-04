@@ -28,9 +28,8 @@ Buy fill (orderId: "abc123")
 1. **Body TP placement** (`src/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
 2. **Body TP fill** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-sell-fill.js`) — When a body's TP fills, source buys get linked to the fill orderId and record `consumedBy`
 3. **Retroactive annotation** (`src/regime-startup-recovery.js` / `src/regime-fill-annotations.js` & `src/regime-reconcile.js:createReconcileLoop`) — On startup and reconcile, iterates celestial bodies and ensures their buy fills are annotated
-4. **Core TP placement** (`src/regime-tp-placement.js:placeTakeProfitOrder`) — Non-satellite buys get linked to the core TP orderId
-5. **Offline fill detection** (`src/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
-6. **New body creation** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
+4. **Offline fill detection** (`src/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
+5. **New body creation** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
 
 ## Historical Lesson: Stale `sellOrderId` Mismapping (2025-06-10)
 
@@ -50,10 +49,8 @@ When modifying annotation code, verify:
 
 - [ ] `body.buyOrders` is iterated alongside `sourceOrderIds` (handles core-migration bodies)
 - [ ] `'core-migration'` orderIds are skipped (they don't match real fills)
-- [ ] Core TP annotation excludes `fill.isSatellite` AND `fill.bodyId` (doesn't steal body-owned buys)
 - [ ] Body TP re-placement annotates with new orderId via both `sourceOrderIds` and `buyOrders`
 - [ ] Offline fill detection also links source buys to the sell orderId
-- [ ] `placeTakeProfitOrder` in celestial mode checks `ownedByBody` before cancelling `activeTpOrderId`
 - [ ] Repair scripts preserve the affected body's ownership and consumption metadata; do not relabel every repaired buy as a satellite
 
 ## What `sellOrderId` is not (2026-09-20)

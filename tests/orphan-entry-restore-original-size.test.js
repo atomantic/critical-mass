@@ -107,7 +107,6 @@ describe('orphan entry with partial fills is restored at ORIGINAL size, not rema
       exportState: () => ({}),
       cancelAllEntries: async () => {},
       cancelAllLadderOrders: async () => {},
-      cancelTpOrder: async () => ({ cancelled: true }),
       handleOrderCancel: () => {},
     });
     engines.push(eng);

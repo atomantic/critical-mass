@@ -468,8 +468,6 @@
  * @property {number} lastEntryPrice - Price of last entry
  * @property {number} lastEntryTime - Timestamp of last entry
  * @property {number} anchorPrice - Price anchor for volatility clock
- * @property {string|null} activeTpOrderId - Active take-profit order ID
- * @property {number} lastTpPrice - Last take-profit price placed
  * @property {number} cyclesCompleted - Number of completed inventory cycles
  * @property {number} unrealizedPnL - Current unrealized P&L
  * @property {number} realizedPnL - Cumulative realized P&L in USD
@@ -735,17 +733,14 @@
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
  * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
- * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, price?: number, updated?: boolean, filledDuringCancel?: boolean, filledOrderId?: string, filledSize?: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number, errorMessage?: string}>} placeTakeProfitOrder
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
- * @property {() => Promise<boolean | ({cancelled: boolean, filled: boolean, filledOrderId?: string} & import('./regime-engine-context').TpCancelExecution)>} cancelTpOrder
  * @property {() => Promise<number>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill
  * @property {(orderId: string) => void} handleOrderCancel
  * @property {() => {entries: number, ladderEntries: number, takeProfits: number, bodies: number, total: number}} getPendingCounts
  * @property {() => Map<string, any>} getPendingEntries
  * @property {(orderId: string, orderData: any) => void} restorePendingOrder
- * @property {(orderId: string, type?: string) => void} markSettled
- * @property {(orderId: string) => boolean} isTrackedTpOrder - true when orderId is/was this executor's legacy core take_profit (issue #672)
+ * @property {(orderId: string) => void} markSettled
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number}) => Promise<{success: boolean, orderId?: string, errorMessage?: string}>} placeBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
@@ -773,8 +768,11 @@
  * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
  * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
  * @property {() => {cycles: {optimalTpPct: number}[]}} [getOptimalTpAnalytics] - Dry-run executor only
+ * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, updated?: boolean}>} [placeTakeProfitOrder] - Dry-run executor only: its legacy single-TP simulation (the live executor has none since #2576)
+ * @property {() => Promise<boolean>} [cancelTpOrder] - Dry-run executor only: its legacy single-TP simulation
+ * @property {(orderId: string) => boolean} [isTrackedTpOrder] - Dry-run executor only: its legacy single-TP simulation
  * @property {(orderId: string) => boolean} [isBodyTpOrder] - Not contract-required: called by regime-placement-reconciler, not regime-engine
- * @property {{getActiveTpOrderId: () => string|null, getBodyByTpOrderId: (tpOrderId: string) => Object|null}} [_test] - Test-only observability (issue #1611); no production caller
+ * @property {{getBodyByTpOrderId: (tpOrderId: string) => Object|null, getActiveTpOrderId?: () => string|null}} [_test] - Test-only observability (issue #1611); no production caller. `getActiveTpOrderId` is the dry-run executor's simulated legacy TP only
  */
 
 /**

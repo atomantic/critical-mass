@@ -558,30 +558,6 @@ const buildBodyTpOrder = (body) => {
 };
 
 /**
- * Build a pendingOrder-shaped object for a legacy/core TP from persisted
- * position state (non-celestial funds, where there are no bodies but the
- * position holds a single activeTpOrderId). Falls back to totalAsset when
- * assetOnOrder is missing (e.g. legacy state migrated before the field
- * was tracked) so the dashboard doesn't render the row with size 0.
- */
-const buildCoreTpOrder = (position) => ({
-  orderId: position.activeTpOrderId,
-  side: 'sell',
-  type: 'take_profit',
-  status: 'open',
-  price: position.lastTpPrice || 0,
-  size: position.assetOnOrder || position.totalAsset || 0,
-  // Position state doesn't track exact TP placement time, but the TP is
-  // re-placed after every entry — lastEntryTime is the closest persisted
-  // proxy. Fall back to engineStartTime so the dashboard's "age" display
-  // doesn't render the row as decades old (placedAt of null = epoch).
-  placedAt: position.lastEntryTime || position.engineStartTime || null,
-  tpPercent: position.avgCostBasis > 0 && position.lastTpPrice > 0
-    ? ((position.lastTpPrice - position.avgCostBasis) / position.avgCostBasis * 100).toFixed(2)
-    : null,
-});
-
-/**
  * Build the dashboard `celestial` payload from a position. Single
  * source of truth for the shape returned by getState (running engine), the
  * stopped-engine IPC handler, the offline route fallback, and the market-
@@ -642,11 +618,9 @@ const buildEntryOrder = (entry, type) => ({
 });
 
 /**
- * Synthesize the pendingOrders array from a persisted position: body TPs,
- * the legacy core TP if present, and any persisted buy entry/ladder
- * orders. Dedupes by orderId so migrated state (where the core
- * activeTpOrderId may also be a body's tpOrderId) doesn't emit the same
- * exchange order twice.
+ * Synthesize the pendingOrders array from a persisted position: body TPs and
+ * any persisted buy entry/ladder orders. Dedupes by orderId so one exchange
+ * order is never emitted twice.
  *
  * Optional `getLiveStatus(orderId)`: when supplied, drops any persisted
  * order whose live (WS-confirmed) status is not 'open' — prevents
@@ -659,9 +633,6 @@ const buildPersistedPendingOrders = (position, getLiveStatus = null) => {
   const orders = (position.celestialBodies || [])
     .filter(b => b.tpOrderId)
     .map(buildBodyTpOrder);
-  if (position.activeTpOrderId && !orders.some(o => o.orderId === position.activeTpOrderId)) {
-    orders.push(buildCoreTpOrder(position));
-  }
   for (const e of (position.pendingEntryOrders || [])) {
     if (e.orderId && !orders.some(o => o.orderId === e.orderId)) {
       orders.push(buildEntryOrder(e, 'entry'));
@@ -700,7 +671,6 @@ module.exports = {
   createInitialCelestialState,
   getTierSummary,
   buildBodyTpOrder,
-  buildCoreTpOrder,
   buildPersistedPendingOrders,
   buildCelestialPayload,
 };

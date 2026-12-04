@@ -19,7 +19,6 @@ const {
   createInitialCelestialState,
   getTierSummary,
   buildBodyTpOrder,
-  buildCoreTpOrder,
   buildPersistedPendingOrders,
   buildCelestialPayload,
 } = require('../src/celestial-hierarchy');
@@ -839,104 +838,22 @@ describe('buildBodyTpOrder', () => {
   });
 });
 
-describe('buildCoreTpOrder', () => {
-  it('maps legacy core TP fields from a position', () => {
-    const order = buildCoreTpOrder({
-      activeTpOrderId: 'core-tp-1',
-      lastTpPrice: 110000,
-      assetOnOrder: 0.1,
-      avgCostBasis: 100000,
-    });
-    assert.equal(order.orderId, 'core-tp-1');
-    assert.equal(order.side, 'sell');
-    assert.equal(order.type, 'take_profit');
-    assert.equal(order.status, 'open');
-    assert.equal(order.price, 110000);
-    assert.equal(order.size, 0.1);
-    assert.equal(order.tpPercent, '10.00');
-    assert.equal(order.bodyId, undefined);  // core TPs aren't body-owned
-  });
-
-  it('returns null tpPercent when avgCostBasis or lastTpPrice is zero', () => {
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', avgCostBasis: 0, lastTpPrice: 110000 }).tpPercent, null);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', avgCostBasis: 100000, lastTpPrice: 0 }).tpPercent, null);
-  });
-
-  it('falls back to totalAsset when assetOnOrder is missing (legacy migrated state)', () => {
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', totalAsset: 0.5 }).size, 0.5);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', assetOnOrder: 0, totalAsset: 0.5 }).size, 0.5);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', assetOnOrder: 0.1, totalAsset: 0.5 }).size, 0.1);
-  });
-
-  it('uses lastEntryTime as placedAt, falling back to engineStartTime, then null', () => {
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', lastEntryTime: 1800000000000 }).placedAt, 1800000000000);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', engineStartTime: 1700000000000 }).placedAt, 1700000000000);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x', lastEntryTime: 1800000000000, engineStartTime: 1700000000000 }).placedAt, 1800000000000);
-    assert.equal(buildCoreTpOrder({ activeTpOrderId: 'x' }).placedAt, null);
-  });
-});
-
 describe('buildPersistedPendingOrders', () => {
   it('returns an empty array for null position', () => {
     assert.deepEqual(buildPersistedPendingOrders(null), []);
     assert.deepEqual(buildPersistedPendingOrders(undefined), []);
   });
 
-  it('synthesizes only body TPs when bodies exist and no legacy core TP', () => {
+  it('synthesizes only body TPs that carry an order', () => {
     const orders = buildPersistedPendingOrders({
       celestialBodies: [
         { id: 'b1', tier: 'satellite', tpOrderId: 'tp-1', tpPrice: 110000, avgPrice: 100000, assetQty: 0.05, assetOnOrder: 0.025, costBasis: 5000 },
         { id: 'b2', tier: 'moon', tpOrderId: null, assetQty: 0.1 },  // no TP
       ],
-      activeTpOrderId: null,
     });
     assert.equal(orders.length, 1);
     assert.equal(orders[0].orderId, 'tp-1');
     assert.equal(orders[0].type, 'body_tp');
-  });
-
-  it('appends a legacy core TP when activeTpOrderId is set', () => {
-    const orders = buildPersistedPendingOrders({
-      celestialBodies: [],
-      activeTpOrderId: 'core-tp-1',
-      lastTpPrice: 110000,
-      assetOnOrder: 0.1,
-      avgCostBasis: 100000,
-    });
-    assert.equal(orders.length, 1);
-    assert.equal(orders[0].orderId, 'core-tp-1');
-    assert.equal(orders[0].type, 'take_profit');
-  });
-
-  it('combines body TPs and a legacy core TP when both are present', () => {
-    const orders = buildPersistedPendingOrders({
-      celestialBodies: [
-        { id: 'b1', tier: 'satellite', tpOrderId: 'tp-1', tpPrice: 110000, avgPrice: 100000, assetQty: 0.05, costBasis: 5000 },
-      ],
-      activeTpOrderId: 'core-tp-1',
-      lastTpPrice: 105000,
-      assetOnOrder: 0.02,
-      avgCostBasis: 100000,
-    });
-    assert.equal(orders.length, 2);
-    assert.equal(orders.find(o => o.type === 'body_tp').orderId, 'tp-1');
-    assert.equal(orders.find(o => o.type === 'take_profit').orderId, 'core-tp-1');
-  });
-
-  it('dedupes the core TP when its orderId is already a body tpOrderId (migrated state)', () => {
-    const sharedId = 'tp-shared';
-    const orders = buildPersistedPendingOrders({
-      celestialBodies: [
-        { id: 'b1', tier: 'satellite', tpOrderId: sharedId, tpPrice: 110000, avgPrice: 100000, assetQty: 0.05, costBasis: 5000 },
-      ],
-      activeTpOrderId: sharedId,  // same exchange order — must not be emitted twice
-      lastTpPrice: 110000,
-      assetOnOrder: 0.05,
-      avgCostBasis: 100000,
-    });
-    assert.equal(orders.length, 1);
-    assert.equal(orders[0].type, 'body_tp');  // body version wins (richer metadata)
-    assert.equal(orders[0].orderId, sharedId);
   });
 
   it('drops persisted TPs that the live tracker reports as filled or cancelled', () => {
@@ -944,11 +861,8 @@ describe('buildPersistedPendingOrders', () => {
       celestialBodies: [
         { id: 'b1', tier: 'satellite', tpOrderId: 'tp-open', tpPrice: 110000, avgPrice: 100000, assetQty: 0.05, costBasis: 5000 },
         { id: 'b2', tier: 'satellite', tpOrderId: 'tp-filled', tpPrice: 110000, avgPrice: 100000, assetQty: 0.05, costBasis: 5000 },
+        { id: 'b3', tier: 'satellite', tpOrderId: 'tp-cancelled', tpPrice: 105000, avgPrice: 100000, assetQty: 0.02, costBasis: 2000 },
       ],
-      activeTpOrderId: 'tp-cancelled',
-      lastTpPrice: 105000,
-      assetOnOrder: 0.02,
-      avgCostBasis: 100000,
     };
     const liveStatus = (id) => ({ 'tp-open': 'open', 'tp-filled': 'filled', 'tp-cancelled': 'cancelled' })[id] ?? null;
     const orders = buildPersistedPendingOrders(position, liveStatus);

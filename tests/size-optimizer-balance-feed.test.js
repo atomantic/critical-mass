@@ -75,7 +75,7 @@ const makeExecutor = (over = {}) => ({
   ...over,
 });
 
-/** A sell fill for a legacy/untracked TP, shaped for adapter.getOrderFills. */
+/** A sell fill for a body TP, shaped for adapter.getOrderFills. */
 const sellFill = (orderId, size, price) => [{
   tradeId: `${orderId}-t1`,
   orderId,
@@ -97,9 +97,14 @@ const makeEngine = ({ adapter, executor } = {}) => {
   return eng;
 };
 
-const setupLegacyTp = (eng, orderId) => {
+// One body whose TP is `orderId`: its fill closes the last body, so the cycle
+// closes and feeds the size optimizer.
+const setupLastBodyTp = (eng, orderId) => {
   Object.assign(eng._getPositionState(), {
-    activeTpOrderId: orderId,
+    celestialBodies: [{
+      id: 'last-body', tier: 'satellite', assetQty: 0.01, costBasis: 500, avgPrice: 50000,
+      tpOrderId: orderId, tpPrice: 51000, assetOnOrder: 0.009, sourceOrderIds: ['buy-1'], buyOrders: [],
+    }],
     totalAsset: 0.01,
     totalCostBasis: 500,
     avgCostBasis: 50000,
@@ -122,7 +127,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         getAccountBalance: async () => ({ available: String(MOCK_BALANCE) }),
       },
     });
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
     const configMaxUsdcDeployed = eng._getConfig().maxUsdcDeployed;
@@ -154,7 +159,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         getAccountBalance: async () => { throw new Error('exchange unavailable'); },
       },
     });
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
     const configMaxUsdcDeployed = eng._getConfig().maxUsdcDeployed;
 
@@ -180,7 +185,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         getAccountBalance: async () => {
           // New-cycle state visible by the time the detached wallet fetch settles.
           Object.assign(eng._getPositionState(), {
-            totalCostBasis: 575, // $500 tracked in bodies and $75 of legacy open cost
+            totalCostBasis: 575, // $500 tracked in bodies; the larger aggregate counts
             celestialBodies: [{ id: 'open-body', tier: 'satellite', assetQty: 0.01, costBasis: 500, avgPrice: 50000 }],
             pendingLadderOrders: [{ orderId: 'resting-ladder', sizeUsdc: 200 }],
             pendingEntryOrders: [{ orderId: 'resting-entry', sizeUsdc: 100 }],
@@ -189,7 +194,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         },
       },
     });
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), {
       sizeAutoManaged: true, sizeEvaluationCycles: 1, sizeMinSampleSize: 1, maxUsdcDeployed: 1000,
     });
@@ -217,7 +222,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         getAccountBalance: undefined,
       },
     });
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
     const configMaxUsdcDeployed = eng._getConfig().maxUsdcDeployed;
 
@@ -252,7 +257,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
         cancelAllLadderOrders: async () => { throw new Error('exchange unavailable — cannot cancel ladder'); },
       },
     });
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getPositionState(), { ladderActive: true }); // forces resetCycle() to hit the throwing cancel
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 

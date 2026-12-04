@@ -43,10 +43,10 @@ const createFakeRegistry = () => {
 };
 
 /** A realistic stopped/live position fixture carrying non-derived fields the
- * handler must never clobber: activeTpOrderId, lifecycle, celestialBodies,
+ * handler must never clobber: pendingEntryOrders, lifecycle, celestialBodies,
  * ladder fields. */
 const makeStaleFixture = (overrides = {}) => ({
-  activeTpOrderId: 'tp-live-999',
+  pendingEntryOrders: [{ orderId: 'entry-live-999' }],
   lifecycle: 'ACTIVE',
   cycleBuys: 3,
   celestialBodies: [{ id: 'body-1', tpOrderId: 'tp-body-1', assetQty: 0.01 }],
@@ -315,7 +315,7 @@ describe('engine-recalculate-handler', () => {
   });
 
   describe('stopped fund — apply', () => {
-    it('writes cycle-derived values and held cost while retaining activeTpOrderId, lifecycle, celestialBodies, and ladder fields', async () => {
+    it('writes cycle-derived values and held cost while retaining pendingEntryOrders, lifecycle, celestialBodies, and ladder fields', async () => {
       const h = createHarness();
       const staleFixture = makeStaleFixture({ cycleBuys: 4, someLadderField: 'untouched-ladder-value' });
       h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), { position: staleFixture, regime: { mode: 'HARVEST' }, tpOptimizer: { marker: 'tp-opt' }, sizeOptimizer: { marker: 'size-opt' } });
@@ -337,7 +337,7 @@ describe('engine-recalculate-handler', () => {
       assert.equal(saved.heldAssetCostBasis, 777);
 
       // Non-derived order/lifecycle/body/ladder fields preserved verbatim.
-      assert.equal(saved.activeTpOrderId, 'tp-live-999');
+      assert.deepEqual(saved.pendingEntryOrders, [{ orderId: 'entry-live-999' }]);
       assert.equal(saved.lifecycle, 'ACTIVE');
       assert.deepEqual(saved.celestialBodies, staleFixture.celestialBodies);
       assert.equal(saved.cycleBuys, 4);

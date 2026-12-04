@@ -77,12 +77,6 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
 
   /** Whether some entry (the sentinel included) names `bodyId` as a candidate. */
   const blocks = (bodyId) => entries().some(e => e.matchedBodyIds.includes(bodyId));
-  /**
-   * For the legacy single-TP path (no bodies): whether any entry may be
-   * selling the core position — one with a candidate body, or the sentinel
-   * (unclassified orphans). Zero-candidate entries block nothing.
-   */
-  const hasBlockingEntries = () => entries().some(e => e.matchedBodyIds.length > 0 || isUnknown(e.orderId));
 
   /**
    * Gate an order, or widen its entry: candidate bodies are unioned and the
@@ -283,7 +277,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
 
   return {
     get, entries, add, addUnknown, remove, removeUnknown, isUnknown,
-    blocks, hasBlockingEntries, isCandidate, recheck, describe, describeFor,
+    blocks, isCandidate, recheck, describe, describeFor,
   };
 };
 

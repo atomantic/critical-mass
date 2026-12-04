@@ -8,9 +8,9 @@ const { createOrderLookups } = require('./executor-contract');
 const SETTLED_TTL_MS = 5 * 60 * 1000;
 
 /**
- * Live views include every tracked order and remember settled core TPs. Dry-run
- * views include only open orders (but total remains the map size), and external
- * fill notifications do nothing because simulation owns fills and analytics.
+ * Live views include every tracked order. Dry-run views include only open
+ * orders (but total remains the map size), and external fill notifications do
+ * nothing because simulation owns fills and analytics.
  * @param {{mode: 'live'|'dry-run', onUntrackedFill?: (orderId: string) => void}} options
  */
 const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
@@ -21,26 +21,17 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
   const bodyTpOrders = new Map();
   /** Live reverse index retains the existing O(1) lookup and cleanup semantics. */
   const tpOrderToKey = new Map();
-  const coreTp = { activeTpOrderId: /** @type {string|null} */ (null), lastTpPrice: 0, lastTpSize: 0 };
 
   // Live polling/cancel paths settle before routing their fill to the engine.
   // Remember those ids so duplicate cleanup is not mistaken for an orphan.
   const recentlySettled = new Map();
-  const recentlySettledTps = new Map();
-  const pruneSettled = (map) => {
-    if (map.size > 256) {
-      const cutoff = Date.now() - SETTLED_TTL_MS;
-      for (const [id, ts] of map) if (ts < cutoff) map.delete(id);
-    }
-  };
-  /** @param {string} orderId @param {string} [type] */
-  const markSettled = (orderId, type) => {
+  /** @param {string} orderId */
+  const markSettled = (orderId) => {
     if (!live || !orderId) return;
     recentlySettled.set(orderId, Date.now());
-    pruneSettled(recentlySettled);
-    if (type === 'take_profit') {
-      recentlySettledTps.set(orderId, Date.now());
-      pruneSettled(recentlySettledTps);
+    if (recentlySettled.size > 256) {
+      const cutoff = Date.now() - SETTLED_TTL_MS;
+      for (const [id, ts] of recentlySettled) if (ts < cutoff) recentlySettled.delete(id);
     }
   };
 
@@ -113,28 +104,13 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
     pendingOrders.delete(orderId);
   };
 
-  const clearCoreTp = () => {
-    coreTp.activeTpOrderId = null;
-    coreTp.lastTpPrice = 0;
-    coreTp.lastTpSize = 0;
-  };
-  const isTrackedTpOrder = (orderId) => {
-    if (!orderId) return false;
-    if (orderId === coreTp.activeTpOrderId) return true;
-    if (pendingOrders.get(orderId)?.type === 'take_profit') return true;
-    const ts = recentlySettledTps.get(orderId);
-    return live && ts !== undefined && Date.now() - ts < SETTLED_TTL_MS;
-  };
   const handleOrderFill = (orderId) => {
     if (!live) return;
     const order = pendingOrders.get(orderId);
     if (order) {
       pendingOrders.delete(orderId);
-      markSettled(orderId, order.type);
-      // Live fill cleanup intentionally resets core identity even if another TP
-      // is active, matching its existing notification behavior.
-      if (order.type === 'take_profit') clearCoreTp();
-      else if (order.type === 'body_tp') removeBodyTracking(orderId);
+      markSettled(orderId);
+      if (order.type === 'body_tp') removeBodyTracking(orderId);
     } else if (!recentlySettled.has(orderId)) {
       onUntrackedFill(orderId);
     }
@@ -144,15 +120,13 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
     if (!order) return;
     if (!live) order.status = 'cancelled';
     pendingOrders.delete(orderId);
-    if (order.type === 'take_profit' && orderId === coreTp.activeTpOrderId) clearCoreTp();
-    else if (order.type === 'body_tp') removeBodyTracking(orderId);
+    if (order.type === 'body_tp') removeBodyTracking(orderId);
   };
 
   return {
-    pendingOrders, bodyTpOrders, coreTp, orderLookups: createOrderLookups(pendingOrders),
+    pendingOrders, bodyTpOrders, orderLookups: createOrderLookups(pendingOrders),
     getPendingCounts, getPendingEntries, getPendingLadderOrders,
-    getActiveTpOrderId: () => coreTp.activeTpOrderId,
-    isTrackedTpOrder, isBodyTpOrder, getBodyByTpOrderId, removeBodyTracking,
+    isBodyTpOrder, getBodyByTpOrderId, removeBodyTracking,
     trackBodyTp, deleteBodyTp, markSettled, handleOrderFill, handleOrderCancel,
   };
 };

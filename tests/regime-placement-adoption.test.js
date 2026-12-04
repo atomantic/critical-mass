@@ -79,13 +79,27 @@ describe('regime operator placement adoption', () => {
     assert.equal(diskPosition().pendingLadderOrders[0].ladderIndex, executor.getPendingLadderOrders()[0].ladderIndex);
     assert.equal(executor.isLadderOrder('adopted'), true);
   });
-  it('persists legacy TP identity and links its current-cycle buys', async () => {
-    engine.getFillLedger().startNewCycle();
-    engine.getFillLedger().ingestFill({ tradeId: 'legacy-fill', orderId: 'legacy-buy', side: 'buy', price: 100, size: 1, tradeTime: new Date().toISOString() });
-    await engine.reconcilePlacementIntent(makeIntent('take_profit'), 'adopt');
-    assert.equal(diskPosition().activeTpOrderId, 'adopted');
-    assert.equal(diskPosition().lastTpPrice, 120);
-    assert.equal(engine.getFillLedger().getFillsForOrder('legacy-buy')[0].sellOrderId, 'adopted');
+  for (const action of ['take_profit', 'take_profit_taker', 'take_profit_replacement']) {
+    it(`leaves a live legacy ${action} intent blocking: nothing adopts it (#2576)`, async () => {
+      engine.getFillLedger().startNewCycle();
+      engine.getFillLedger().ingestFill({ tradeId: 'legacy-fill', orderId: 'legacy-buy', side: 'buy', price: 100, size: 1, tradeTime: new Date().toISOString() });
+      const id = makeIntent(action);
+      const result = await engine.reconcilePlacementIntent(id, 'adopt');
+      assert.equal(result.success, false);
+      assert.match(result.error, /No position owner exists/);
+      await engine._test.reconcilePendingPlacements();
+      assert.equal(placementIntents.getBlockingPlacementIntents('coinbase', PAIR).length, 1);
+      assert.equal(executor.getPendingCounts().total, 0);
+      assert.equal('activeTpOrderId' in engine._getPositionState(), false);
+      assert.equal(engine.getFillLedger().getFillsForOrder('legacy-buy')[0].sellOrderId, undefined);
+    });
+  }
+  it('clears a legacy take_profit intent once the exchange shows it terminal with nothing filled', async () => {
+    makeIntent('take_profit');
+    adapter.findOrderByClientOrderId = async () => ({ orderId: 'cancelled', status: 'CANCELLED', filledSize: 0 });
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(executor.getPendingCounts().total, 0);
   });
   it('keeps an intent blocked when its body has disappeared or owns another TP', async () => {
     const id = makeIntent('body_tp', { bodyId: 'body-1' });

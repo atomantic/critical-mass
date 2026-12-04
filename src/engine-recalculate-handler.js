@@ -100,8 +100,7 @@ const registerEngineRecalculateHandler = (registry, deps) => {
     // When the engine is running, recompute on ITS ledger and re-derive in
     // place so we never (a) open a second ledger on the same file, (b)
     // write a FIFO/closed-trades number to disk, or (c) blind-merge a
-    // rebuilt position that nulls activeTpOrderId / resurrects stale
-    // bodies (issue #96).
+    // rebuilt position that resurrects stale bodies (issue #96).
     let result;
     if (engine?.recalculateAndRefresh) {
       if (!apply) {

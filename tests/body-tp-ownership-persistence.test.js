@@ -53,7 +53,6 @@ describe('body TP ownership is durable before the placement intent is released',
         onDiskAtHandoff = savedBody();
         return { success: true, orderId: 'tp-accepted-1' };
       },
-      cancelTpOrder: async () => ({ success: true }),
       getPendingCounts: () => ({ total: 0 }),
     });
     const pos = eng._getPositionState();
@@ -65,9 +64,8 @@ describe('body TP ownership is durable before the placement intent is released',
     }];
     pos.totalAsset = 0.01;
     pos.totalCostBasis = 500;
-    pos.activeTpOrderId = null;
 
-    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
+    await eng._test.placeTakeProfitOrder();
 
     assert.equal(onDiskAtHandoff?.tpOrderId, 'tp-accepted-1', 'a crash right after the handoff restarts with the TP owned');
     assert.ok(onDiskAtHandoff.tpPrice > onDiskAtHandoff.avgPrice);

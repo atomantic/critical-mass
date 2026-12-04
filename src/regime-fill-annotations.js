@@ -240,13 +240,12 @@ const matchBuyForSell = (sellFill, buyFills, unavailable, sizer) => {
 
 /**
  * Step 2: re-derive PnL/holdback for unannotated or badly-annotated body sells
- * (non-core-TP sells missing isBodyOwned, or with negative PnL/holdback).
+ * (sells missing isBodyOwned, or with negative PnL/holdback).
  * @param {Parameters<typeof repairHistoricalFillAnnotations>[0]} deps - Startup repair dependencies
  * @param {Object[]} cycleFills - Current-cycle ledger rows
  * @returns {number} annotation operations applied
  */
 const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurrency, exchange, roundAsset, mergeSnapshotTpOrderIds }, cycleFills) => {
-  const coreTpOrderId = positionState.activeTpOrderId;
   const liveBodies = positionState.celestialBodies || [];
   // Ownership is decided per ORDER, not per row: annotateFillsByOrderId writes
   // every row of an order, but a row ingested after an annotation carries none
@@ -279,7 +278,7 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
   }
   const sellRowsByOrder = new Map();
   for (const f of cycleFills) {
-    if (f.side !== 'sell' || f.orderId === coreTpOrderId) continue;
+    if (f.side !== 'sell') continue;
     if (!sellRowsByOrder.has(f.orderId)) sellRowsByOrder.set(f.orderId, []);
     sellRowsByOrder.get(f.orderId).push(f);
     const isBooked = f.bodyBookedSize != null || f.bodyBooked;

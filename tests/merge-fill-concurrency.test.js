@@ -717,7 +717,6 @@ describe('#196 reconcileTick — holds the lock until every dispatched chain set
         getPendingOrdersList: () => [],
       },
     });
-    eng._getPositionState().activeTpOrderId = null; // skip the legacy-TP getOrder chain
 
     eng._test.reconcileTick();
     assert.equal(eng._test.getFlags().reconcileInProgress, true, 'lock taken synchronously');

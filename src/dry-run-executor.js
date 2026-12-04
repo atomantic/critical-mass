@@ -96,9 +96,26 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const orderState = createExecutorOrderState({
     mode: 'dry-run',
   });
-  const { pendingOrders, bodyTpOrders, coreTp, orderLookups, getPendingCounts, getPendingEntries,
-    getPendingLadderOrders, getActiveTpOrderId, isTrackedTpOrder, isBodyTpOrder,
-    getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill, handleOrderCancel } = orderState;
+  const { pendingOrders, bodyTpOrders, orderLookups, getPendingCounts, getPendingEntries,
+    getPendingLadderOrders, isBodyTpOrder,
+    getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill } = orderState;
+  // The simulated legacy single take-profit. The live executor no longer has
+  // one (#2576); this copy goes with the dry-run legacy TP simulation.
+  const legacyTp = { activeTpOrderId: /** @type {string|null} */ (null), lastTpPrice: 0, lastTpSize: 0 };
+  const getActiveTpOrderId = () => legacyTp.activeTpOrderId;
+  /** @param {string} orderId */
+  const isTrackedTpOrder = (orderId) => !!orderId
+    && (orderId === legacyTp.activeTpOrderId || pendingOrders.get(orderId)?.type === 'take_profit');
+  /** @param {string} orderId */
+  const handleOrderCancel = (orderId) => {
+    const order = pendingOrders.get(orderId);
+    orderState.handleOrderCancel(orderId);
+    if (order?.type === 'take_profit' && orderId === legacyTp.activeTpOrderId) {
+      legacyTp.activeTpOrderId = null;
+      legacyTp.lastTpPrice = 0;
+      legacyTp.lastTpSize = 0;
+    }
+  };
   const baseCurrency = getBaseCurrency(productId);
   const logger = deps.logger || createContextLogger({ exchange, pair: productId, mode: 'dry-run' });
   let priceIncrement = 0.01; // Updated via setPriceIncrement from product details
@@ -243,20 +260,20 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     // live path forces — order-flow divergence between dry-run and live (#109).
     const forceUpdate = options && options.forceUpdate;
     // Skip a small TP update unless it was forced.
-    if (!forceUpdate && coreTp.activeTpOrderId && isTpUpdateBelowThreshold(coreTp.lastTpPrice, tpPrice, {
-      currentSize: coreTp.lastTpSize,
+    if (!forceUpdate && legacyTp.activeTpOrderId && isTpUpdateBelowThreshold(legacyTp.lastTpPrice, tpPrice, {
+      currentSize: legacyTp.lastTpSize,
       nextSize: assetQty,
       tpUpdateThresholdPct: config.tpUpdateThresholdPct,
     })) {
       return {
         success: true,
-        orderId: coreTp.activeTpOrderId,
+        orderId: legacyTp.activeTpOrderId,
         updated: false,
       };
     }
 
     // Cancel existing TP order if present
-    if (coreTp.activeTpOrderId) {
+    if (legacyTp.activeTpOrderId) {
       await cancelTpOrder();
     }
 
@@ -279,9 +296,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     };
 
     pendingOrders.set(orderId, order);
-    coreTp.activeTpOrderId = orderId;
-    coreTp.lastTpPrice = roundedPrice;
-    coreTp.lastTpSize = roundedQty;
+    legacyTp.activeTpOrderId = orderId;
+    legacyTp.lastTpPrice = roundedPrice;
+    legacyTp.lastTpSize = roundedQty;
 
     logDecision('tp_placed', marketStateRef.regime || 'UNKNOWN', marketStateRef.lastPrice || 0, {
       orderId,
@@ -306,19 +323,19 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    * @returns {Promise<boolean>}
    */
   const cancelTpOrder = async () => {
-    if (!coreTp.activeTpOrderId) return true;
+    if (!legacyTp.activeTpOrderId) return true;
 
-    const order = pendingOrders.get(coreTp.activeTpOrderId);
+    const order = pendingOrders.get(legacyTp.activeTpOrderId);
     if (order) {
       order.status = 'cancelled';
       logDecision('tp_cancelled', 'N/A', marketStateRef.lastPrice || 0, {
-        orderId: coreTp.activeTpOrderId,
+        orderId: legacyTp.activeTpOrderId,
       });
     }
 
-    pendingOrders.delete(coreTp.activeTpOrderId);
-    coreTp.activeTpOrderId = null;
-    coreTp.lastTpSize = 0;
+    pendingOrders.delete(legacyTp.activeTpOrderId);
+    legacyTp.activeTpOrderId = null;
+    legacyTp.lastTpSize = 0;
     return true;
   };
 
@@ -570,10 +587,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
         { orderId, orderType: 'take_profit', assetQty: order.size, fillPrice, pnl, usdcProfit, holdbackAsset, holdbackValue }
       );
 
-      if (orderId === coreTp.activeTpOrderId) {
-        coreTp.activeTpOrderId = null;
-        coreTp.lastTpPrice = 0;
-        coreTp.lastTpSize = 0;
+      if (orderId === legacyTp.activeTpOrderId) {
+        legacyTp.activeTpOrderId = null;
+        legacyTp.lastTpPrice = 0;
+        legacyTp.lastTpSize = 0;
       }
 
       // Record cycle analytics for optimal TP analysis
@@ -1023,9 +1040,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     filledOrders.length = 0;
     cycleAnalytics.length = 0;
     currentCycleTracking = null;
-    coreTp.activeTpOrderId = null;
-    coreTp.lastTpPrice = 0;
-    coreTp.lastTpSize = 0;
+    legacyTp.activeTpOrderId = null;
+    legacyTp.lastTpPrice = 0;
+    legacyTp.lastTpSize = 0;
     simulatedRealizedPnL = 0;
     simulatedRealizedAssetPnL = 0;
     simulatedBodyRealizedPnL = 0;
@@ -1041,9 +1058,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const exportState = () => ({
     pendingOrders: Array.from(pendingOrders.values()),
     filledOrders: [...filledOrders],
-    activeTpOrderId: coreTp.activeTpOrderId,
-    lastTpPrice: coreTp.lastTpPrice,
-    lastTpSize: coreTp.lastTpSize,
+    activeTpOrderId: legacyTp.activeTpOrderId,
+    lastTpPrice: legacyTp.lastTpPrice,
+    lastTpSize: legacyTp.lastTpSize,
     simulatedRealizedPnL,
     simulatedRealizedAssetPnL,
     simulatedBodyRealizedPnL,
@@ -1082,9 +1099,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     }
 
     // Restore TP tracking
-    coreTp.activeTpOrderId = state.activeTpOrderId || null;
-    coreTp.lastTpPrice = state.lastTpPrice || 0;
-    coreTp.lastTpSize = state.lastTpSize || 0;
+    legacyTp.activeTpOrderId = state.activeTpOrderId || null;
+    legacyTp.lastTpPrice = state.lastTpPrice || 0;
+    legacyTp.lastTpSize = state.lastTpSize || 0;
 
     // Restore P&L tracking
     simulatedRealizedPnL = state.simulatedRealizedPnL || 0;

@@ -165,31 +165,14 @@ const createPlacementReconciler = ({
     return adopted;
   };
 
-  /**
-   * @returns {PlacementAdoption}
-   */
-  const adoptLegacyTpPlacement = (intent, found) => {
-    const positionState = getPositionState();
-    if (positionState.activeTpOrderId && positionState.activeTpOrderId !== found.orderId) return { success: false, error: 'The position already owns another TP; reconcile the exchange orders before adopting this placement' };
-    const adopted = getOrderExecutor().adoptPlacement(found, intent);
-    positionState.activeTpOrderId = found.orderId;
-    positionState.lastTpPrice = intent.price ?? 0;
-    positionState.assetOnOrder = intent.size ?? 0;
-    const sourceIds = new Set(fillLedger.getCurrentCycleFills()
-      .filter(f => f.side === 'buy' && !f.isBodyOwned && !f.isSatellite && !f.bodyId && f.cycleAttribution !== 'timeframe')
-      .map(f => f.orderId));
-    fillLedger.annotateFillsByOrderIds(sourceIds, { sellOrderId: found.orderId });
-    return adopted;
-  };
-
   const placementAdopters = new Map(/** @type {[string, (intent: object, found: import('./types').OrderDetails) => PlacementAdoption][]} */ ([
     ['entry_bid', adoptEntryPlacement],
     ['entry_replacement', adoptEntryPlacement],
     ['ladder_entry', adoptLadderPlacement],
     ['body_tp', adoptBodyTpPlacement],
-    ['take_profit', adoptLegacyTpPlacement],
-    ['take_profit_taker', adoptLegacyTpPlacement],
-    ['take_profit_replacement', adoptLegacyTpPlacement],
+    // A legacy `take_profit*` intent (#2576) has no adopter: it is cleared once
+    // the exchange shows the order absent or terminal with nothing filled, and
+    // otherwise stays blocking for the operator, like any unknown action.
   ]));
 
   /** Remove an intent and drop every engine-side cache of it. */
@@ -319,7 +302,7 @@ const createPlacementReconciler = ({
     const pendingOrderIds = new Set(getOrderExecutor().getPendingOrdersList().map(o => o.orderId));
     return {
       isKnownOrder: (orderId) => pendingOrderIds.has(orderId) || ledgerOrderIds.has(orderId)
-        || getOrderExecutor().isBodyTpOrder(orderId) || getOrderExecutor().isTrackedTpOrder(orderId),
+        || getOrderExecutor().isBodyTpOrder(orderId),
       isKnownTrade: (tradeId) => fillLedger.hasProcessedTrade(tradeId),
     };
   };

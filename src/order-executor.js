@@ -17,7 +17,7 @@ const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-st
 const { placeWithUnknownReconcile } = require('./placement-reconcile');
 const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
-const { computeEntryBid, isTpUpdateBelowThreshold } = require('./executor-order-math');
+const { computeEntryBid } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 
 /**
@@ -73,8 +73,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       logger.error(`🚨 [${exchange}] WS fill for untracked order ${orderId} — likely orphan`, { orderId, orphan: true });
     },
   });
-  const { pendingOrders, bodyTpOrders, coreTp, orderLookups, getPendingCounts, getPendingEntries,
-    getPendingLadderOrders, getActiveTpOrderId, isTrackedTpOrder, isBodyTpOrder,
+  const { pendingOrders, bodyTpOrders, orderLookups, getPendingCounts, getPendingEntries,
+    getPendingLadderOrders, isBodyTpOrder,
     getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill, handleOrderCancel } = orderState;
   const baseCurrency = getBaseCurrency(productId);
   const withStaleCheckFence = callbacks.withStaleCheckFence || ((run) => run());
@@ -82,6 +82,15 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   let staleTimeoutMultiplier = 1.0; // Can be adjusted by regime
   let priceIncrement = 0.01; // Updated via setPriceIncrement from product details
 
+  // Auto-release of the per-body TP mutex. A body TP's critical section can
+  // legitimately run for a long time: safeCancelOrder polls up to ~5.5s, and
+  // each placeLimitSell has a 30s per-attempt timeout with up to 3 retries +
+  // backoff (~127s worst case under a degraded network). The auto-release is
+  // ONLY a last-resort deadlock guard and MUST sit well above that ceiling, or
+  // it would admit a second concurrent section and two live TP sells for one
+  // body (issue #209 B). Callers release via try/finally, so this timer should
+  // essentially never fire.
+  const TP_MUTEX_DEADLOCK_GUARD_MS = 5 * 60 * 1000; // 300s, > 2× the ~127s ceiling
   /** @type {Map<string, ReturnType<typeof createMutex>>} bodyId -> per-body TP mutex */
   const bodyTpMutexes = new Map();
 
@@ -89,8 +98,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * Acquire the per-body TP mutex, serializing concurrent placeBodyTpOrder/
    * cancelBodyTpOrder calls for the SAME bodyId (a price-driven resize racing
    * a merge/rollup could otherwise place two live TP sells for one body,
-   * silently orphaning the older one — the legacy tpMutex above only guards
-   * the single-TP-per-executor path, never the per-body path).
+   * silently orphaning the older one).
    * @param {string} bodyId
    * @returns {Promise<() => void>} Release function
    */
@@ -160,20 +168,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     }
     return null;
   });
-
-  // Mutex to serialize concurrent TP updates (prevents duplicate TP sells).
-  //
-  // The TP critical section in placeTakeProfitOrder can legitimately run for a
-  // long time: cancelTpOrder → safeCancelOrder polls up to ~5.5s, and each
-  // placeLimitSell has a 30s per-attempt timeout with up to 3 retries + backoff
-  // (~127s worst case under a degraded network). The mutex's auto-release is
-  // ONLY a last-resort deadlock guard and MUST sit well above that ceiling —
-  // at the default 30s it would auto-release mid-section and admit a second
-  // concurrent placeTakeProfitOrder, producing two live TP sells for one
-  // position (issue #209 B). placeTakeProfitOrder already guarantees release
-  // via try/finally, so this timer should essentially never fire.
-  const TP_MUTEX_DEADLOCK_GUARD_MS = 5 * 60 * 1000; // 300s, > 2× the ~127s ceiling
-  const tpMutex = createMutex(TP_MUTEX_DEADLOCK_GUARD_MS);
 
   /**
    * Safe cancel: cancel order, then check status on failure to detect fills
@@ -450,229 +444,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   };
 
   /**
-   * Place or update take-profit sell order (mutex-serialized)
-   * @param {number} assetQty - BTC quantity to sell
-   * @param {number} tpPrice - Take-profit price
-   * @param {Object} [options] - Options
-   * @param {boolean} [options.forceUpdate] - Bypass anti-churn (use after buy fills)
-   * @returns {Promise<{success: boolean, orderId?: string, updated?: boolean, filledDuringCancel?: boolean, filledOrderId?: string, filledSize?: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number, errorMessage?: string}>}
-   */
-  const placeTakeProfitOrder = async (assetQty, tpPrice, options = {}) => {
-    // Serialize concurrent TP updates to prevent duplicate sells.
-    // try/finally guarantees release even if cancelTpOrder() or the
-    // non-POST_ONLY_REJ rethrow below throws — otherwise the lock leaks and
-    // (until the mutex auto-release) every later TP placement stalls.
-    const release = await tpMutex.acquire();
-    try {
-      // Snapshot the TP id we entered the critical section with. If the mutex's
-      // deadlock-guard timer ever fired mid-section and admitted a concurrent
-      // placeTakeProfitOrder, that section would mutate activeTpOrderId out from
-      // under us; we re-read it before placing (below) and abort rather than
-      // create a second live TP sell (issue #209 B).
-      const entryTpId = coreTp.activeTpOrderId;
-
-      // Skip a small TP update unless it was forced.
-      if (!options.forceUpdate && entryTpId && isTpUpdateBelowThreshold(coreTp.lastTpPrice, tpPrice, {
-        currentSize: coreTp.lastTpSize,
-        nextSize: assetQty,
-        tpUpdateThresholdPct: config.tpUpdateThresholdPct,
-      })) {
-        return {
-          success: true,
-          orderId: entryTpId,
-          updated: false,
-        };
-      }
-
-      // Cancel existing TP order if present
-      if (entryTpId) {
-        const oldTpId = entryTpId;
-        const cancelResult = await cancelTpOrder();
-
-        if (cancelResult.filled) {
-          // Old TP filled in-flight — abort new TP placement, signal caller.
-          // Fill details are already known from the cancel attempt above —
-          // pass them through so the caller doesn't need a second,
-          // redundant getOrder() call whose own failure would otherwise
-          // silently drop this fill (issue #227 follow-up).
-          return {
-            success: false,
-            filledDuringCancel: true,
-            filledOrderId: cancelResult.filledOrderId,
-            filledSize: cancelResult.filledSize || 0,
-            filledValue: cancelResult.filledValue || 0,
-            averageFilledPrice: cancelResult.averageFilledPrice || 0,
-            totalFees: cancelResult.totalFees || 0,
-            errorMessage: `TP ${oldTpId} filled during cancel`,
-          };
-        }
-
-        if (!cancelResult.cancelled) {
-          logger.warn(`⚠️ [${exchange}] Failed to cancel old TP order ${oldTpId}, keeping it tracked to avoid duplicate sells`, { orderId: oldTpId });
-          return {
-            success: false,
-            errorMessage: `Cannot place new TP: failed to cancel existing TP order ${oldTpId}`,
-          };
-        }
-      }
-
-      // Re-read activeTpOrderId under the lock before placing. After our own
-      // cancel above nulls it (or it was null on entry), any non-null value
-      // that differs from what we entered with means a concurrent section
-      // already placed a TP — abort rather than stack a second live sell.
-      if (coreTp.activeTpOrderId && coreTp.activeTpOrderId !== entryTpId) {
-        logger.warn(`⚠️ [${exchange}] activeTpOrderId changed (${entryTpId || 'none'} → ${coreTp.activeTpOrderId}) during TP placement — aborting to avoid duplicate TP sell`, {
-          previousOrderId: entryTpId,
-          activeOrderId: coreTp.activeTpOrderId,
-        });
-        return {
-          success: false,
-          errorMessage: `Concurrent TP placement detected (activeTpOrderId=${coreTp.activeTpOrderId})`,
-        };
-      }
-
-      const roundedPrice = roundPrice(tpPrice, priceIncrement);
-      const roundedQty = roundAsset(assetQty);
-
-      logger.info(`📝 [${exchange}] Placing TP sell: ${roundedQty} ${baseCurrency} @ ${fmtPrice(roundedPrice)}`, {
-        orderType: 'take_profit',
-        assetQty: roundedQty,
-        baseCurrency,
-        price: roundedPrice,
-      });
-
-      let result;
-      let makerRejected = false;
-      const retryTakeProfitAsTaker = async () => {
-        logger.info(`⚡ [${exchange}] TP price ${fmtPrice(roundedPrice)} below bid — retrying as taker order`, {
-          orderType: 'take_profit',
-          price: roundedPrice,
-          retryMode: 'taker',
-        });
-        const takerClientOrderId = newClientOrderId();
-        return placeWithUnknownReconcile(
-          adapter,
-          productId,
-          () => adapter.placeLimitSell(productId, roundedQty, roundedPrice, { postOnly: false, clientOrderId: takerClientOrderId }),
-          intentFor('take_profit_taker', 'sell', { price: roundedPrice, size: roundedQty, clientOrderId: takerClientOrderId }),
-        );
-      };
-      try {
-        // Reconcile an ambiguous 'unknown' outcome by client_order_id (issue
-        // #226 follow-up) instead of treating a network error as a clean
-        // failure — a real TP sell may have reached the exchange despite it.
-        const clientOrderId = newClientOrderId();
-        result = await placeWithUnknownReconcile(
-          adapter,
-          productId,
-          async () => {
-            const placement = await adapter.placeLimitSell(productId, roundedQty, roundedPrice, { clientOrderId });
-            // Only a direct adapter rejection permits immediate taker fallback.
-            // A synthesized reconcile result is not an exchange rejection.
-            makerRejected = placement?.success === false && !(placement.filledSize > 0) && isPostOnlyRejection(placement.errorMessage);
-            return placement;
-          },
-          intentFor('take_profit', 'sell', { price: roundedPrice, size: roundedQty, clientOrderId }),
-        );
-      } catch (err) {
-        // POST_ONLY_REJ means TP price is below current bid — price already passed TP level.
-        // Retry without POST_ONLY so the order fills immediately as a taker.
-        if (isPostOnlyRejection(err)) {
-          // The post-only order was definitively rejected; this is a new order.
-          result = await retryTakeProfitAsTaker();
-        } else {
-          throw err;
-        }
-      }
-
-      if (makerRejected && !result.success && !result.pending) {
-        result = await retryTakeProfitAsTaker();
-      }
-
-      if (result.success) {
-        logger.info(`✅ [${exchange}] TP sell placed: orderId=${result.orderId} ${roundedQty} ${baseCurrency} @ ${fmtPrice(roundedPrice)}`, {
-          orderId: result.orderId,
-          orderType: 'take_profit',
-          assetQty: roundedQty,
-          baseCurrency,
-          price: roundedPrice,
-        });
-        coreTp.activeTpOrderId = result.orderId;
-        coreTp.lastTpPrice = roundedPrice;
-        coreTp.lastTpSize = roundedQty;
-
-        pendingOrders.set(result.orderId, {
-          type: 'take_profit',
-          price: roundedPrice,
-          size: roundedQty,
-          sizeUsdc: roundedQty * roundedPrice,
-          placedAt: Date.now(),
-        });
-
-        return {
-          success: true,
-          orderId: result.orderId,
-          updated: true,
-        };
-      }
-
-      return {
-        success: false,
-        errorMessage: result.errorMessage || 'TP order placement failed',
-      };
-    } finally {
-      release();
-    }
-  };
-
-  /**
-   * Cancel take-profit order using safeCancelOrder to detect in-flight fills
-   * @returns {Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledOrderId?: string, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>}
-   */
-  const cancelTpOrder = async () => {
-    if (!coreTp.activeTpOrderId) return { cancelled: true, filled: false, filledSize: 0 };
-
-    const orderToCancel = coreTp.activeTpOrderId;
-    const result = await safeCancelOrder(orderToCancel);
-
-    if (result.cancelled) {
-      logger.info(`🗑️ [${exchange}] Cancelled TP order: ${orderToCancel}`, {
-        orderId: orderToCancel,
-        orderType: 'take_profit',
-        filledSize: result.filledSize || 0,
-      });
-      pendingOrders.delete(orderToCancel);
-      coreTp.activeTpOrderId = null;
-      coreTp.lastTpSize = 0;
-      return { cancelled: true, filled: false, filledSize: result.filledSize || 0 };
-    }
-
-    if (result.filled) {
-      logger.info(`📋 [${exchange}] TP order ${orderToCancel.slice(0, 8)} filled during cancel attempt`, {
-        orderId: orderToCancel,
-        orderType: 'take_profit',
-        filledSize: result.filledSize || 0,
-      });
-      pendingOrders.delete(orderToCancel);
-      markSettled(orderToCancel, 'take_profit');
-      coreTp.activeTpOrderId = null;
-      coreTp.lastTpSize = 0;
-      return {
-        cancelled: false,
-        filled: true,
-        filledSize: result.filledSize || 0,
-        filledOrderId: orderToCancel,
-        filledValue: result.filledValue || 0,
-        averageFilledPrice: result.averageFilledPrice || 0,
-        totalFees: result.totalFees || 0,
-      };
-    }
-
-    logger.warn(`⚠️ [${exchange}] Cancel TP failed for ${orderToCancel}: unknown state`, { orderId: orderToCancel, status: 'unknown' });
-    return { cancelled: false, filled: false, filledSize: 0 };
-  };
-
-  /**
    * Set stale timeout multiplier (for regime-based adjustment)
    * @param {number} multiplier - Multiplier to apply to orderStaleMs (e.g., 0.7 for faster timeout)
    */
@@ -692,7 +463,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const settleFilledOrder = async (orderId, order, status, context) => {
     pendingOrders.delete(orderId);
     partialFillTracker.delete(orderId);
-    markSettled(orderId, order.type);
+    markSettled(orderId);
     try {
       await callbacks.onFillDetected?.(orderId, { ...status, placedAt: order.placedAt });
     } catch (err) {
@@ -742,7 +513,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     // to rediscover it.
     if (order.type === 'entry' || order.type === 'ladder_entry') callbacks.onEntryCancelled?.(orderId, { filledSize });
     if (filledSize > 0 && callbacks.onFillDetected) {
-      markSettled(orderId, order.type);
+      markSettled(orderId);
       // Await the fill callback (async in live mode) before returning. Most
       // callers fire-and-forget this (they have no synchronous continuation
       // that depends on ledger state), but cancelAllLadderOrders is awaited
@@ -878,7 +649,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   /**
    * Check all pending orders for fills (backup fill detection)
    * Call this periodically to catch fills that WebSocket missed
-   * Checks entries, take_profit, and body_tp orders
+   * Checks entry, ladder and body_tp orders
    * @returns {Promise<{filled: number, cancelled: number, polled: number}>}
    */
   const checkPendingOrderFills = async () => {
@@ -1076,12 +847,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         scheduleStaleOrderTimeout(orderId, Math.max(RESTORED_STALE_MIN_MS, windowMs - elapsedMs));
       }
     }
-
-    if (order.type === 'take_profit') {
-      coreTp.activeTpOrderId = orderId;
-      coreTp.lastTpPrice = order.price;
-      coreTp.lastTpSize = order.size;
-    }
     // body_tp orders are restored via restoreBodyTpOrder
   };
 
@@ -1164,7 +929,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * Value, average price, and fees accompany cancelled execution for immediate
    * booking; optional fields remain absent on other outcomes.
    *
-   * Body-TP postconditions (not the legacy cancelTpOrder wrapper): cancellation
+   * Postconditions: cancellation
    * removes pendingOrders, tpOrderToKey, and bodyTpOrders tracking, so callers
    * must handle any executed tranche immediately instead of waiting for polling.
    * A fully-filled outcome removes the body mappings but retains pendingOrders
@@ -1250,9 +1015,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     entry_bid: 'entry',
     entry_replacement: 'entry',
     ladder_entry: 'ladder_entry',
-    take_profit: 'take_profit',
-    take_profit_taker: 'take_profit',
-    take_profit_replacement: 'take_profit',
     body_tp: 'body_tp',
   });
 
@@ -1570,8 +1332,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       liveReconciliation: true,
     },
     placeEntryBid,
-    placeTakeProfitOrder,
-    cancelTpOrder,
     cancelAllEntries,
     // Bounded cancel-and-confirm for an order this executor does not track
     // (startup's orphaned-order rectification).
@@ -1587,7 +1347,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     getPendingCounts,
     getPendingEntries,
     getPendingOrdersList,
-    isTrackedTpOrder,
     restorePendingOrder,
     checkPendingOrderFills,
     // Fill time tracking
@@ -1603,7 +1362,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     removeBodyTracking,
     adoptPlacement,
     // Test-only observability (issue #1611): no production caller
-    _test: { getActiveTpOrderId, getBodyByTpOrderId },
+    _test: { getBodyByTpOrderId },
     // Ladder mode functions
     placeLadderOrders,
     cancelAllLadderOrders,

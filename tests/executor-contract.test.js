@@ -134,13 +134,22 @@ describe('Order Executor Contract - Interface Parity', () => {
     const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
 
-    for (const method of ['getActiveTpOrderId', 'getBodyByTpOrderId']) {
+    for (const method of ['getBodyByTpOrderId']) {
       assert.ok(!REQUIRED_EXECUTOR_METHODS.includes(method), `${method} should not be contract-required`);
       assert.equal(liveExec[method], undefined, `Live executor exposes ${method} at top level`);
       assert.equal(dryRunExec[method], undefined, `Dry-run executor exposes ${method} at top level`);
       assert.equal(typeof liveExec._test[method], 'function', `Live executor missing _test.${method}`);
       assert.equal(typeof dryRunExec._test[method], 'function', `Dry-run executor missing _test.${method}`);
     }
+  });
+
+  it('the live executor has no legacy single take-profit (#2576)', () => {
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), makeMockAdapter(), TEST_PAIR, {}, TEST_PAIR);
+    for (const method of ['placeTakeProfitOrder', 'cancelTpOrder', 'isTrackedTpOrder']) {
+      assert.ok(!REQUIRED_EXECUTOR_METHODS.includes(method), `${method} should not be contract-required`);
+      assert.equal(liveExec[method], undefined, `Live executor still exposes ${method}`);
+    }
+    assert.equal(liveExec._test.getActiveTpOrderId, undefined);
   });
 
   it('both live and dry-run executors implement every required contract method', () => {
@@ -202,7 +211,7 @@ describe('Order Executor Contract - Interface Parity', () => {
     const place = async (exec) => {
       const { orders } = await exec.placeLadderOrders([{ index: 0, price: 49000, sizeUsdc: 100, assetQty: 0.002 }]);
       const entry = await exec.placeEntryBid(100, 50000, 50010);
-      const tp = await exec.placeTakeProfitOrder(0.002, 52000, { forceUpdate: true });
+      const tp = await exec.placeBodyTpOrder(0.002, 52000, 'body-1', 50000);
       const settled = await exec.placeLadderOrders([{ index: 1, price: 48000, sizeUsdc: 100, assetQty: 0.002 }]);
       exec.handleOrderCancel(settled.orders[0].orderId);
       exec.markSettled(settled.orders[0].orderId);
@@ -472,7 +481,6 @@ describe('Order Executor Contract - Order state policies', () => {
       });
       assert.equal(exec.isLadderOrder('ladder-closed'), true, 'classification is independent of visibility');
       assert.equal(exec.getOrderPlacedAt('entry-filled'), 1000);
-      assert.equal(exec.isTrackedTpOrder('tp-filled'), true, 'TP identity is independent of visibility');
       exec.handleOrderCancel('entry-open');
       exec.handleOrderCancel('entry-open');
       assert.equal(exec.getPendingCounts().total, 6);
@@ -502,33 +510,20 @@ describe('Order Executor Contract - Order state policies', () => {
     });
   }
 
-  it('live remembers core TP settlements through duplicate fills and expires recognition after five minutes', (t) => {
-    let now = 1000000;
+  it('live remembers settled orders through duplicate fills without warning', (t) => {
     const errors = [];
-    t.mock.method(Date, 'now', () => now);
     t.mock.method(console, 'error', message => errors.push(message));
     const exec = makeExecutor('live');
-    exec.restorePendingOrder('core-tp', order('core-tp', 'take_profit'));
-    assert.equal(exec._test.getActiveTpOrderId(), 'core-tp');
-    exec.handleOrderFill('core-tp');
-    exec.handleOrderFill('core-tp');
-    assert.equal(exec._test.getActiveTpOrderId(), null);
-    assert.equal(exec.getPendingCounts().total, 0);
-    assert.equal(exec.isTrackedTpOrder('core-tp'), true);
-    assert.equal(exec.isTrackedTpOrder('foreign-sell'), false);
-    exec.markSettled('offline-tp', 'take_profit');
-    exec.markSettled('offline-entry', 'entry');
-    assert.equal(exec.isTrackedTpOrder('offline-tp'), true);
-    assert.equal(exec.isTrackedTpOrder('offline-entry'), false);
-    now += 5 * 60 * 1000;
-    assert.equal(exec.isTrackedTpOrder('core-tp'), false);
-    assert.equal(exec.isTrackedTpOrder('offline-tp'), false);
+    exec.restorePendingOrder('entry-a', order('entry-a', 'entry'));
+    exec.handleOrderFill('entry-a');
+    exec.handleOrderFill('entry-a');
+    exec.markSettled('offline-entry');
+    exec.handleOrderFill('offline-entry');
     exec.restoreBodyTpOrder('body-a', 'body-tp-a', 0.002, 52000);
     exec.handleOrderFill('body-tp-a');
     exec.handleOrderFill('body-tp-a');
     assert.equal(exec.isBodyTpOrder('body-tp-a'), false);
     assert.equal(exec.getPendingCounts().total, 0);
-    assert.equal(exec.isTrackedTpOrder('body-tp-a'), false);
     assert.deepEqual(errors, [], 'duplicate cleanup must not warn about settled orders');
     exec.handleOrderFill('foreign-sell');
     assert.equal(errors.length, 1);

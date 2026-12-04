@@ -3,8 +3,7 @@
 /**
  * Take-profit placement for one fund: the base dynamic TP percent, the
  * per-body TP (`placeBodyTp`) with its single retry, and
- * `placeTakeProfitOrder`, which places every body's missing TP and falls
- * through to the legacy single TP when the position has no bodies. Extracted
+ * `placeTakeProfitOrder`, which places every body's missing TP. Extracted
  * verbatim from regime-engine (issue #1980); the engine wires
  * `createTpPlacement({...})` and hands these functions to the fill handlers,
  * the reconcile loop, startup recovery, the operator actions and the dry-run
@@ -15,14 +14,13 @@
  * position sizer with the tier's holdback scale, and the remainder is kept as
  * asset-side profit. The percent floors (round-trip fees, one-satoshi
  * holdback), the override / manual / merge-cap precedence, the price rounding
- * and the minimum-order fallback are unchanged. Nothing here books P&L: a
- * legacy TP that fills during its own cancel-and-replace is routed through
- * the engine's `handleOrderFill`, so realized P&L still comes only from the
- * fill ledger's cycle-pair annotations (refreshRealizedFromCyclePairs).
+ * and the minimum-order fallback are unchanged. Nothing here books P&L:
+ * realized P&L comes only from the fill ledger's cycle-pair annotations
+ * (refreshRealizedFromCyclePairs).
  *
  * `positionState` is passed directly: the engine keeps one object identity
- * (replacePositionState, #1594). `getAdapter`, `getOrderExecutor`,
- * `getPriceIncrement` and `getProductDetails` are accessors because the
+ * (replacePositionState, #1594). `getOrderExecutor`, `getPriceIncrement`
+ * and `getProductDetails` are accessors because the
  * engine reassigns those bindings (tests swapping the exchange deps, product
  * details loaded at start); `getMarketState` reads the engine's `let` binding
  * the same way the operator actions do. The in-flight placement guard
@@ -57,14 +55,13 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
 
 /**
  * @typedef {object} TpPlacementDeps
- * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks' | 'hasBlockingEntries' | 'describeFor' | 'add'>}} core
+ * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks' | 'describeFor' | 'add'>}} core
  * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
  * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
  * @property {Set<string>} tpPlacementInFlight
  * @property {Map<string, number>} dustWaitLoggedQty
  * @property {() => import('./types').MarketState} getMarketState
  * @property {() => import('./types').ProductIncrements} getProductDetails
- * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
  */
 
@@ -74,15 +71,13 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
 const createTpPlacement = ({
   core: {
     exchange, baseCurrency, isDryRun, config, logger, positionState, fillLedger, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
-    orphanGate = { blocks: () => false, hasBlockingEntries: () => false, describeFor: () => '', add: () => {} },
+    getOrderExecutor, getPriceIncrement,
+    orphanGate = { blocks: () => false, describeFor: () => '', add: () => {} },
   },
   regimeDetector, getMacroRegime,
   // Placement guard and log throttle owned by the engine
   tpPlacementInFlight, dustWaitLoggedQty,
   getMarketState, getProductDetails,
-  // Live fill pipeline
-  handleOrderFill,
   // State persistence (regime-state-persistence)
   saveLiveStateGuarded,
 }) => {
@@ -464,119 +459,25 @@ const createTpPlacement = ({
   };
 
   /**
-   * Place or update take-profit order (legacy compat for untracked core position)
-   * In celestial mode, body TPs are managed via placeBodyTp()
+   * Place a TP for every body that has none. A position without bodies has
+   * nothing to sell: the legacy single take-profit is retired (#2576), and
+   * asset no body owns is never sold automatically.
    * @param {Object} [options] - Options
-   * @param {boolean} [options.forceUpdate] - Bypass anti-churn (use after buy fills)
-   * @param {() => boolean} [options.yieldWhile] - Celestial mode: stop placing body TPs once this returns true (checked before each body)
+   * @param {() => boolean} [options.yieldWhile] - Stop placing body TPs once this returns true (checked before each body)
    */
   const placeTakeProfitOrder = async (options = {}) => {
-    // In celestial mode, update all body TPs instead
-    if (positionState.celestialBodies && positionState.celestialBodies.length > 0) {
-      // Cancel any lingering legacy TP order — but only if no body owns it
-      if (positionState.activeTpOrderId) {
-        const ownedByBody = positionState.celestialBodies.some(b => b.tpOrderId === positionState.activeTpOrderId);
-        if (!ownedByBody) {
-          logger.info(`🧹 [${exchange}] Cancelling legacy TP ${positionState.activeTpOrderId.substring(0, 8)} — celestial mode active`);
-          await getOrderExecutor().cancelTpOrder();
-        }
-        positionState.activeTpOrderId = null;
-        positionState.lastTpPrice = 0;
-        positionState.assetOnOrder = 0;
-      }
-
-      // Snapshot the array to avoid visiting bodies added concurrently by fill handlers
-      const bodiesToCheck = [...positionState.celestialBodies];
-      for (const body of bodiesToCheck) {
-        // Each placement awaits the exchange; re-check before every body.
-        // A caller that must not race a merge/reconcile/fill stops here, and
-        // a body removed meanwhile (merged away, closed) is never given a TP.
-        if (options.yieldWhile?.()) return;
-        if (!(positionState.celestialBodies || []).includes(body)) continue;
-        if (!body.tpOrderId) {
-          await placeBodyTp(body);
-        }
-      }
-      return;
-    }
-
-    // Legacy path for untracked core position (no bodies). A gated orphan
-    // sized for a body, or an unclassified one, may be selling this very
-    // position, so no legacy TP is (re)placed while such an entry exists.
-    if (orphanGate.hasBlockingEntries()) return;
-    const tpPrice = calculateDynamicTP();
-
-    const { sellQty, holdbackQty, profitAssetValue } = positionSizer.calculateTakeProfitSize(
-      positionState.totalAsset,
-      positionState.avgCostBasis,
-      tpPrice
-    );
-
-    if (sellQty <= 0) return;
-
-    const result = await getOrderExecutor().placeTakeProfitOrder(sellQty, tpPrice, options);
-
-    if (result.filledDuringCancel && result.filledOrderId) {
-      // Old TP filled while we were trying to cancel-and-replace — route to fill handler.
-      // The cancel-replace path already removed the order from pendingOrders, so the
-      // engine's terminal handleOrderFill cleanup would log a spurious "orphan" warning
-      // without this markSettled.
-      logger.info(`📋 [${exchange}] TP filled during cancel-and-replace, routing to fill handler: ${result.filledOrderId}`);
-      // placeTakeProfitOrder's cancel attempt already fetched this order's terminal
-      // status to discover the fill — use those fields directly rather than
-      // re-fetching via a second, redundant getOrder() call whose own failure
-      // would otherwise silently drop the fill entirely (issue #227 follow-up).
-      // Fall back to a fresh fetch only if that data is missing for some reason.
-      /** @type {import('./regime-engine-context').TpCancelExecution|null} */
-      let fillData = result.filledSize > 0 ? result : null;
-      if (!fillData) {
-        fillData = await lookupOrNull('getOrder', result.filledOrderId, getAdapter().getOrder(result.filledOrderId));
-      }
-      if (fillData) {
-        getOrderExecutor().markSettled(result.filledOrderId);
-        await handleOrderFill({
-          orderId: result.filledOrderId,
-          side: 'sell',
-          status: 'FILLED',
-          filledSize: parseFloat(String(fillData.filledSize || 0)),
-          filledValue: parseFloat(String(fillData.filledValue || 0)),
-          averageFilledPrice: parseFloat(String(fillData.averageFilledPrice || 0)),
-          totalFees: parseFloat(String(fillData.totalFees || 0)),
-        });
-      }
-      return;
-    }
-
-    if (result.success) {
-      positionState.activeTpOrderId = result.orderId;
-      positionState.lastTpPrice = tpPrice;
-      positionState.assetOnOrder = sellQty;
-
-      // Link all current-cycle non-body buys to this sell order (skip body-owned buys)
-      const cycleFills = fillLedger.getCurrentCycleFills();
-      const coreBuyOrderIds = new Set();
-      for (const fill of cycleFills) {
-        // Timestamp-folded buys (#705) are not in the core position this TP sells.
-        if (fill.side === 'buy' && !(fill.isBodyOwned || fill.isSatellite) && !fill.bodyId && fill.cycleAttribution !== 'timeframe') {
-          coreBuyOrderIds.add(fill.orderId);
-        }
-      }
-      fillLedger.annotateFillsByOrderIds(coreBuyOrderIds, { sellOrderId: result.orderId });
-
-      if (result.updated) {
-        logger.info(`📝 [${exchange}] TP ${result.orderId ? 'updated' : 'placed'}: ${sellQty} ${baseCurrency} @ ${fmtPrice(tpPrice)} (holdback=${holdbackQty.toFixed(6)} ${baseCurrency} ≈$${profitAssetValue.toFixed(2)})`);
+    // Snapshot the array to avoid visiting bodies added concurrently by fill handlers
+    const bodiesToCheck = [...(positionState.celestialBodies || [])];
+    for (const body of bodiesToCheck) {
+      // Each placement awaits the exchange; re-check before every body.
+      // A caller that must not race a merge/reconcile/fill stops here, and
+      // a body removed meanwhile (merged away, closed) is never given a TP.
+      if (options.yieldWhile?.()) return;
+      if (!(positionState.celestialBodies || []).includes(body)) continue;
+      if (!body.tpOrderId) {
+        await placeBodyTp(body);
       }
     }
-  };
-
-  /**
-   * Calculate dynamic take-profit price (legacy for core position)
-   * @returns {number}
-   */
-  const calculateDynamicTP = () => {
-    const { avgCostBasis } = positionState;
-    const tpPercent = calculateDynamicTpPercent();
-    return roundPrice(avgCostBasis * (1 + tpPercent / 100), getPriceIncrement());
   };
 
   return { calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder, planBodyTp, sizeBodyTpAt, linkBodyBuysToTp };

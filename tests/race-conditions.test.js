@@ -164,141 +164,33 @@ describe('Mutex utility', () => {
 });
 
 // ============================================================================
-// Race 1: Duplicate TP Sell Orders
+// Race 1: Duplicate body TP sells (issue #209 B)
 // ============================================================================
-describe('Race 1: Duplicate TP prevention', () => {
+describe('Race 1: per-body TP placements stay serialized under a slow exchange', () => {
   const { createOrderExecutor } = require('../src/order-executor');
 
-  const createMockAdapter = (overrides = {}) => ({
-    cancelOrder: async () => ({ success: true }),
-    getOrder: async () => ({ status: 'CANCELLED' }),
-    placeLimitBuy: async () => ({ success: true, orderId: 'buy-1' }),
-    placeLimitSell: async () => ({ success: true, orderId: 'sell-new' }),
-    getBidAsk: async () => ({ bid: 100000, ask: 100010 }),
-    ...overrides,
-  });
-
-  const createTestConfig = () => ({
-    entryOffsetBps: 10,
-    entryMaxRetries: 3,
-    tpUpdateThresholdPct: 0.5,
-    orderStaleMs: 30000,
-    cancelRateLimitMs: 500,
-    maxOpenOrders: 20,
-  });
-
-  it('cancelTpOrder returns {cancelled, filled} instead of boolean', async (t) => {
-    const clock = useVirtualClock(t); // the executor's post-place/post-cancel verify delays run on virtual time
-    const adapter = createMockAdapter();
-    const executor = createOrderExecutor('test', createTestConfig(), adapter, 'BTC-USDC');
-
-    // First place a TP so there's something to cancel
-    const placeResult = await clock.run(executor.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true }));
-    assert.ok(placeResult.success);
-
-    const result = await clock.run(executor.cancelTpOrder());
-    assert.equal(typeof result.cancelled, 'boolean');
-    assert.equal(typeof result.filled, 'boolean');
-    assert.equal(result.cancelled, true);
-    assert.equal(result.filled, false);
-  });
-
-  it('detects fill-during-cancel and returns filledDuringCancel', async () => {
-    // Adapter: cancel fails, getOrder shows FILLED
-    const adapter = createMockAdapter({
-      cancelOrder: async () => ({ success: false }),
-      getOrder: async () => ({ status: 'FILLED', completionPercentage: 100 }),
-      placeLimitSell: async () => ({ success: true, orderId: 'sell-1' }),
-    });
-
-    const executor = createOrderExecutor('test', createTestConfig(), adapter, 'BTC-USDC');
-
-    // Place initial TP
-    await executor.placeTakeProfitOrder(0.01, 100000, { forceUpdate: true });
-    assert.ok(executor._test.getActiveTpOrderId());
-
-    // Now try to place a new TP — should detect fill-during-cancel
-    const result = await executor.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true });
-    assert.equal(result.filledDuringCancel, true);
-    assert.ok(result.filledOrderId);
-    assert.equal(result.success, false);
-  });
-
-  it('filledDuringCancel carries the fill details already fetched during the cancel attempt (issue #227 follow-up)', async () => {
-    // The status read that DISCOVERS the fill (inside safeCancelOrder) already
-    // has filledSize/filledValue/averageFilledPrice/totalFees — the caller
-    // (regime-engine.js) must be able to read them off the result directly
-    // instead of re-fetching via a second getOrder() call whose own failure
-    // would otherwise silently drop the fill.
-    const adapter = createMockAdapter({
-      cancelOrder: async () => ({ success: false }),
-      getOrder: async () => ({
-        status: 'FILLED',
-        completionPercentage: 100,
-        filledSize: 0.01,
-        filledValue: 1050,
-        averageFilledPrice: 105000,
-        totalFees: 1.05,
-      }),
-      placeLimitSell: async () => ({ success: true, orderId: 'sell-1' }),
-    });
-
-    const executor = createOrderExecutor('test', createTestConfig(), adapter, 'BTC-USDC');
-
-    await executor.placeTakeProfitOrder(0.01, 100000, { forceUpdate: true });
-    const result = await executor.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true });
-
-    assert.equal(result.filledDuringCancel, true);
-    assert.equal(result.filledSize, 0.01);
-    assert.equal(result.filledValue, 1050);
-    assert.equal(result.averageFilledPrice, 105000);
-    assert.equal(result.totalFees, 1.05);
-  });
-
-  it('concurrent placeTakeProfitOrder under a slow cancel leaves exactly one live TP (issue #209 B)', async (t) => {
-    const clock = useVirtualClock(t); // slow cancels and verify delays run on virtual time
-    // Two placeTakeProfitOrder calls race while each TP cancel is slow. With
-    // the deadlock guard sitting well above the section duration the mutex
-    // fully serializes them, so the position ends with a single live TP sell —
-    // not two (which would over-sell from holdback/reserves).
-    let sellSeq = 0;
-    const live = new Set();      // order IDs currently resting on the "exchange"
-    const cancelledIds = new Set();
-
-    const adapter = createMockAdapter({
-      cancelOrder: async (orderId) => {
-        // Slow cancel: simulate the degraded-network stall that used to trip
-        // the 30s auto-release. Kept short so the test is fast; serialization
-        // is what we assert, not wall-clock.
-        await new Promise(r => setTimeout(r, 30));
-        live.delete(orderId);
-        cancelledIds.add(orderId);
-        return { success: true };
-      },
-      getOrder: async (orderId) =>
-        cancelledIds.has(orderId)
-          ? { status: 'CANCELLED', completionPercentage: 0 }
-          : { status: 'OPEN', completionPercentage: 0 },
+  it('a second placement for the same body waits out a placement slower than 30s', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 1000, maxMs: 200_000 });
+    // The deadlock guard on the per-body mutex must sit well above the worst
+    // placement section (~127s), or it would admit a concurrent placement
+    // and leave two live TP sells for one body.
+    const events = [];
+    let seq = 0;
+    const adapter = {
       placeLimitSell: async () => {
-        const orderId = `tp-${++sellSeq}`;
-        live.add(orderId);
-        return { success: true, orderId };
+        const id = `tp-${++seq}`;
+        events.push(`start ${id}`);
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        events.push(`end ${id}`);
+        return { success: true, orderId: id };
       },
-    });
-
-    const executor = createOrderExecutor('test', createTestConfig(), adapter, 'BTC-USDC');
-
-    // Seed an existing active TP so both concurrent calls have to cancel first.
-    executor.restorePendingOrder('tp-0', { type: 'take_profit', price: 99000, size: 0.01, sizeUsdc: 990, placedAt: Date.now() });
-    live.add('tp-0');
-
+    };
+    const executor = createOrderExecutor('test', { orderStaleMs: 30000, cancelRateLimitMs: 0, maxOpenOrders: 20 }, adapter, 'BTC-USDC');
     await clock.run(Promise.all([
-      executor.placeTakeProfitOrder(0.01, 100000, { forceUpdate: true }),
-      executor.placeTakeProfitOrder(0.01, 101000, { forceUpdate: true }),
+      executor.placeBodyTpOrder(0.01, 100000, 'body-1'),
+      executor.placeBodyTpOrder(0.01, 101000, 'body-1'),
     ]));
-
-    assert.equal(live.size, 1, `exactly one TP should be live, found ${[...live].join(',')}`);
-    assert.ok(live.has(executor._test.getActiveTpOrderId()), 'the tracked active TP is the live one');
+    assert.deepEqual(events, ['start tp-1', 'end tp-1', 'start tp-2', 'end tp-2']);
   });
 });
 

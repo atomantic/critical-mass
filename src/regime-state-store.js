@@ -73,8 +73,6 @@ const createInitialRegimePositionState = () => ({
   lastEntryPrice: 0,
   lastEntryTime: 0,
   anchorPrice: 0,
-  activeTpOrderId: null,
-  lastTpPrice: 0,
   cyclesCompleted: 0,
   unrealizedPnL: 0,
   realizedPnL: 0,
@@ -228,6 +226,14 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger }) 
   delete position.satellitesCompleted;
   delete position.satelliteRealizedPnL;
   delete position.satelliteRealizedBtcPnL;
+
+  // The legacy single take-profit is retired (#2576): every sell belongs to a
+  // body. A body that owns the saved order keeps it through its own tpOrderId
+  // (the core migration above copies it); a resting sell no body owns is left
+  // to startup's orphaned-order rectification, which cancels it only when it
+  // carries this fund's client order id.
+  delete position.activeTpOrderId;
+  delete position.lastTpPrice;
 };
 
 /**

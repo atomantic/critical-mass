@@ -74,7 +74,6 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     catchUpTerminalEntry: log('catchUpTerminalEntry', async () => ({ outcome: 'empty' })),
     cancelBodyTpForReplace: log('cancelBodyTpForReplace', async () => 'cancelled'),
     placeBodyTp: log('placeBodyTp', async () => {}),
-    placeTakeProfitOrder: log('placeTakeProfitOrder', async () => {}),
     planBodyTp: () => ({ skip: 'test' }),
     sizeBodyTpAt: (body) => ({ sellQty: body.assetQty, holdbackQty: 0, fullQtyFallback: false }),
     linkBodyBuysToTp: log('linkBodyBuysToTp'),
@@ -143,7 +142,7 @@ describe('createStartupRecovery (issue #1601)', () => {
       getOpenOrders: async () => { calls.push('swapped.getOpenOrders'); return []; },
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
     });
-    assert.deepEqual(await api.checkOfflineOrderFills(), { tpFilled: false, entriesFilled: 0 });
+    assert.deepEqual(await api.checkOfflineOrderFills(), { entriesFilled: 0 });
     assert.ok(calls.includes('swapped.getOpenOrders'));
     // Cancelled without partials: tracking cleared for re-placement.
     assert.ok(calls.includes('removeBodyTracking'));
@@ -189,13 +188,12 @@ describe('createStartupRecovery (issue #1601)', () => {
 
   for (const [label, openOrders] of [
     ['truncated listing', Object.defineProperty([], 'incomplete', { value: true })],
-    ['orders still open', [{ orderId: 'legacy-tp', side: 'SELL' }, { orderId: 'body-tp', side: 'SELL' }]],
+    ['orders still open', [{ orderId: 'body-tp', side: 'SELL' }]],
   ]) {
     it(`retains saved TPs throughout startup with ${label}`, async () => {
       const restored = [];
       const { api, calls, positionState } = make({
         loadLiveState: () => {
-          positionState.activeTpOrderId = 'legacy-tp';
           positionState.celestialBodies = [{
             id: 'body-1', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100,
             tpOrderId: 'body-tp', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [],
@@ -205,10 +203,7 @@ describe('createStartupRecovery (issue #1601)', () => {
       }, {
         adapter: {
           getOpenOrders: async () => openOrders,
-          getOrder: async (orderId) => {
-            if (orderId === 'legacy-tp') throw new Error('order legacy-tp not found');
-            return { status: 'CANCELLED', filledSize: 0 };
-          },
+          getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
         },
         executor: {
           restorePendingOrder: (id) => { restored.push(id); },
@@ -217,11 +212,9 @@ describe('createStartupRecovery (issue #1601)', () => {
       });
 
       assert.equal(await api.restoreAll(), null);
-      assert.equal(positionState.activeTpOrderId, 'legacy-tp');
       assert.equal(positionState.celestialBodies[0].tpOrderId, 'body-tp');
       assert.equal(positionState.celestialBodies[0].needsTpReprice, true);
-      assert.deepEqual(restored, ['legacy-tp', 'body-tp']);
-      assert.ok(!calls.includes('placeTakeProfitOrder'));
+      assert.deepEqual(restored, ['body-tp']);
       assert.ok(!calls.includes('placeBodyTp'));
       assert.ok(!calls.includes('cancelBodyTpForReplace'));
     });
@@ -254,6 +247,68 @@ describe('createStartupRecovery (issue #1601)', () => {
     await api.restoreAll();
     assert.ok(calls.includes('cancelOrder'), 'the orphan (sized for no body) is cancelled');
     assert.ok(calls.indexOf('cancelOrder') < calls.indexOf('placeBodyTp'), 'before missing body TPs are placed');
+  });
+});
+
+describe('zero-body startup never sells asset no body owns (#2576)', () => {
+  const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+
+  it('places no sell, holds totalAsset at 0 and warns about current-cycle buys no body owns', async () => {
+    const warnings = [];
+    const sells = [];
+    const { api, calls, positionState, fillLedger } = make({
+      logger: { ...noopLogger, warn: (m) => warnings.push(String(m)) },
+      loadLiveState: () => {
+        // A saved pre-upgrade core position: buys accrued, no bodies, no TP.
+        Object.assign(positionState, { celestialBodies: [], cyclesCompleted: 2, cycleBuys: 2, totalAsset: 0.02, totalCostBasis: 2 });
+        return true;
+      },
+    }, { adapter: { placeLimitSell: async (...args) => { sells.push(args); return { success: true, orderId: 'never' }; } } });
+    fillLedger.startNewCycle();
+    for (const [orderId, size] of [['unowned-buy-1', 0.01], ['unowned-buy-2', 0.01]]) {
+      fillLedger.ingestFill({ tradeId: `${orderId}-t`, orderId, side: 'buy', price: 100, size, tradeTime: new Date().toISOString() });
+    }
+
+    assert.equal(await api.restoreAll(), null);
+
+    assert.deepEqual(sells, [], 'no sell reaches the exchange');
+    assert.ok(!calls.includes('placeBodyTp'), 'no body TP either: there is no body');
+    assert.equal(positionState.totalAsset, 0, 'totals come only from bodies');
+    assert.equal('activeTpOrderId' in positionState, false);
+    assert.ok(
+      warnings.some(w => /0\.02000000 BTC in the current cycle not tracked by any body — no sell placed/.test(w)),
+      `untracked-asset warning expected, got: ${warnings.join(' | ')}`,
+    );
+  });
+
+  it('cancels a tagged resting legacy sell no body owns (the old core TP after upgrade)', async () => {
+    const cancelled = [];
+    const legacyTp = {
+      orderId: 'legacy-core-tp', side: 'SELL', status: 'OPEN', size: 0.02, originalSize: 0.02, price: 105, filledSize: 0,
+      clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR),
+    };
+    const { api, calls, positionState } = make({
+      loadLiveState: () => { positionState.celestialBodies = []; return true; },
+    }, { adapter: {
+      getOpenOrders: async () => [legacyTp],
+      cancelOrder: async (id) => { cancelled.push(id); return { success: true }; },
+    } });
+
+    assert.equal(await api.restoreAll(), null);
+    assert.deepEqual(cancelled, ['legacy-core-tp']);
+    assert.ok(!calls.includes('placeBodyTp'));
+  });
+
+  it('leaves an untagged resting legacy sell (placed before client-id tagging) on the exchange', async () => {
+    const cancelled = [];
+    const { api, positionState } = make({
+      loadLiveState: () => { positionState.celestialBodies = []; return true; },
+    }, { adapter: {
+      getOpenOrders: async () => [{ orderId: 'old-untagged-tp', side: 'SELL', status: 'OPEN', size: 0.02, originalSize: 0.02, price: 105, filledSize: 0 }],
+      cancelOrder: async (id) => { cancelled.push(id); return { success: true }; },
+    } });
+    assert.equal(await api.restoreAll(), null);
+    assert.deepEqual(cancelled, [], 'an order this fund cannot prove it placed is the operator\'s to cancel');
   });
 });
 

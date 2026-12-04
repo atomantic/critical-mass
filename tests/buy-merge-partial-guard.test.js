@@ -26,6 +26,7 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
 const { createRegimeEngine } = require('../src/regime-engine');
+const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
 
 const TEST_PAIR = '__test201__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);
@@ -566,8 +567,8 @@ it('closes the last body cycle when its TP fills after a rejected buy-merge canc
   assert.equal(pos.cycleBuys, 0, 'the cycle resets after the last body closes');
 });
 
-describe('untracked sell with no bodies — only the engine\'s own TP closes the cycle (issue #672)', () => {
-  const makeCoreEngine = ({ orderId, activeTpOrderId = null, executor } = {}) => {
+describe('untracked sell with no bodies — no body owns it, so it never closes a cycle (issues #672, #2576)', () => {
+  const makeCoreEngine = ({ orderId, executor } = {}) => {
     const acknowledged = [];
     const eng = makeEngine({
       bodies: [],
@@ -578,7 +579,6 @@ describe('untracked sell with no bodies — only the engine\'s own TP closes the
     pos.totalAsset = 0.0105;
     pos.avgCostBasis = 49000;
     pos.totalCostBasis = 0.0105 * 49000;
-    pos.activeTpOrderId = activeTpOrderId;
     eng._getConfig().maxUsdcDeployed = 10000;
     return { eng, pos, acknowledged, fill: { orderId, side: 'sell', status: 'FILLED', filledSize: 0.01, averageFilledPrice: 50000 } };
   };
@@ -586,10 +586,12 @@ describe('untracked sell with no bodies — only the engine\'s own TP closes the
   it('a foreign (manual) sell is annotated untrackedSell and never credits capital, bumps cycles, or records a trade', async () => {
     const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'manual-672' });
     const closedBefore = readClosed().length;
+    const pnlBefore = computeRealizedFromCyclePairs(eng.getFillLedger().getAllFills()).realizedPnL;
     await eng._test.handleOrderFill(fill);
     assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
     assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'maxUsdcDeployed unchanged');
     assert.equal(pos.cyclesCompleted || 0, 0, 'cyclesCompleted unchanged');
+    assert.equal(pos.realizedPnL, pnlBefore, 'realizedPnL unchanged');
     assert.equal(readClosed().length, closedBefore, 'no closed trade written');
     assert.equal(findTrade('manual-672'), undefined);
     const fills = eng.getFillLedger().getFillsForOrder('manual-672');
@@ -598,41 +600,33 @@ describe('untracked sell with no bodies — only the engine\'s own TP closes the
     assert.equal(pos.avgCostBasis, 49000, 'cycle not reset');
   });
 
-  it('the engine\'s own core TP (activeTpOrderId) still closes the cycle', async () => {
-    const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'tp-core-672', activeTpOrderId: 'tp-core-672' });
+  it('a sell carrying a retired core-TP id is untracked too: no capital, P&L, cycle or trade (#2576)', async () => {
+    // Before #2576 the engine's own single take-profit closed the cycle here.
+    // Every sell now needs a body owner; the load-time migration hands a saved
+    // core TP to its migrated body, so a sell with zero bodies is never ours.
+    const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'tp-core-672' });
+    const closedBefore = readClosed().length;
+    const pnlBefore = computeRealizedFromCyclePairs(eng.getFillLedger().getAllFills()).realizedPnL;
     await eng._test.handleOrderFill(fill);
     assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
-    assert.equal(pos.cyclesCompleted, 1);
-    assert.ok(eng._getConfig().maxUsdcDeployed > 10000, 'capital credited with the cycle profit');
-    assert.ok(findTrade('tp-core-672'), 'closed trade recorded');
-    assert.equal(pos.activeTpOrderId, null, 'cycle reset');
+    assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'maxUsdcDeployed unchanged');
+    assert.equal(pos.realizedPnL, pnlBefore, 'realizedPnL unchanged');
+    assert.equal(pos.cyclesCompleted || 0, 0, 'cyclesCompleted unchanged');
+    assert.equal(readClosed().length, closedBefore, 'no closed trade written');
+    assert.ok(eng.getFillLedger().getFillsForOrder('tp-core-672').every(f => f.untrackedSell === true), 'fill carries untrackedSell');
+    assert.equal('activeTpOrderId' in pos, false, 'no legacy TP field is reintroduced');
   });
 
-  it('an executor-tracked take_profit closes the cycle even after activeTpOrderId was cleared', async () => {
-    const { eng, pos, acknowledged, fill } = makeCoreEngine({
-      orderId: 'tp-exec-672',
-      executor: { isTrackedTpOrder: (id) => id === 'tp-exec-672' },
-    });
-    await eng._test.handleOrderFill(fill);
-    assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
-    assert.equal(pos.cyclesCompleted, 1);
-    assert.ok(findTrade('tp-exec-672'), 'closed trade recorded');
-  });
-
-  it('a retry of an already-claimed close finishes idempotently without re-crediting capital', async () => {
-    // First pass claimed the credit and resetCycle() nulled activeTpOrderId,
-    // then something after it threw — the retry must still be treated as the
-    // engine's own TP (not downgraded to untrackedSell) and must not re-credit.
-    const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'tp-retry-672' });
+  it('a sell whose capital was already claimed before upgrade is never credited again', async () => {
+    const { eng, pos, fill } = makeCoreEngine({ orderId: 'tp-retry-672' });
     const ledger = eng.getFillLedger();
     for (const f of sellFills('tp-retry-672', 0.01, 50000)) ledger.ingestFill(f, null);
     assert.equal(ledger.claimCapitalCredit('tp-retry-672'), true);
+    const pnlBefore = computeRealizedFromCyclePairs(eng.getFillLedger().getAllFills()).realizedPnL;
     await eng._test.handleOrderFill(fill);
-    assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
     assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'capital not credited a second time');
-    assert.equal(pos.cyclesCompleted || 0, 0, 'cycle counter not bumped a second time');
-    assert.ok(findTrade('tp-retry-672'), 'closed trade recorded on the retry');
-    assert.ok(ledger.getFillsForOrder('tp-retry-672').every(f => !f.untrackedSell), 'not mislabelled untrackedSell');
+    assert.equal(pos.cyclesCompleted || 0, 0, 'cycle counter not bumped');
+    assert.equal(pos.realizedPnL, pnlBefore, 'realizedPnL unchanged');
   });
 
   for (const pendingReset of [false, true]) {
@@ -649,7 +643,7 @@ describe('untracked sell with no bodies — only the engine\'s own TP closes the
       assert.deepEqual(acknowledged, [], 'the replay guard skips executor acknowledgement');
       assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'replay never credits capital');
       assert.equal(pos.cyclesCompleted || 0, 0, 'replay never counts a second cycle');
-      assert.equal(findTrade(orderId), undefined, 'replay never creates a legacy core trade');
+      assert.equal(findTrade(orderId), undefined, 'replay never creates a trade');
       if (pendingReset) {
         assert.equal(pos.pendingCycleResetFor, null, 'the owed reset is completed');
         assert.equal(pos.avgCostBasis, 0, 'the old position was reset');

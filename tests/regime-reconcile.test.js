@@ -77,7 +77,7 @@ describe('createReconcileLoop (issue #1979)', () => {
   it('exposes the engine-facing reconcile steps', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
-      'catchUpTerminalEntry', 'reconcileBodyTps', 'reconcileEntryFills', 'reconcileLegacyTp',
+      'catchUpTerminalEntry', 'reconcileBodyTps', 'reconcileEntryFills',
       'reconcileTick', 'sweepOrphanedSavedOrders',
     ]);
   });
@@ -105,7 +105,7 @@ describe('createReconcileLoop (issue #1979)', () => {
     assert.equal(locks.getFlags().reconcileInProgress, true);
     releasePoll({ polled: 0, filled: 0, cancelled: 0 });
     const settled = await pass;
-    // Entry-fill poll and orphan sweep; no legacy or body TP is resting.
+    // Entry-fill poll and orphan sweep; no body TP is resting.
     assert.deepEqual(settled.map((r) => r.status), ['fulfilled', 'fulfilled']);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(locks.getFlags().reconcileInProgress, false);
@@ -137,9 +137,9 @@ describe('createReconcileLoop (issue #1979)', () => {
     };
     await api.reconcileEntryFills();
     live.adapter = { getOrder: async (orderId) => { seen.push(['swapped-adapter', orderId]); return { status: 'OPEN', filledSize: 0 }; } };
-    positionState.activeTpOrderId = 'tp-legacy';
-    await api.reconcileLegacyTp();
-    assert.deepEqual(seen, ['swapped-executor', ['swapped-adapter', 'tp-legacy']]);
+    positionState.celestialBodies = [{ id: 'body-1', tpOrderId: 'tp-body', tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 }];
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(seen, ['swapped-executor', ['swapped-adapter', 'tp-body']]);
   });
 
   it('the orphan sweep skips an order the engine dedup stores already own, then re-arms it once they clear', async () => {
@@ -194,32 +194,29 @@ describe('createReconcileLoop (issue #1979)', () => {
 
 describe('take-profit absence checks', () => {
   const bodyId = 'body-tp';
-  const legacyId = 'legacy-tp';
   const notFound = (orderId) => Object.assign(new Error(`order ${orderId} not found`), { orderNotFound: true });
   const listings = {
     'truncated listing': async () => Object.defineProperty([], 'incomplete', { value: true }),
     'failed listing': async () => { throw new Error('network unavailable'); },
     'malformed listing': async () => ({ orders: [] }),
-    'orders still open': async () => [{ orderId: bodyId }, { orderId: legacyId }],
+    'orders still open': async () => [{ orderId: bodyId }],
     'orders absent': async () => [],
   };
 
   for (const [label, getOpenOrders] of Object.entries(listings)) {
     for (const status of ['CANCELLED', 'not found']) {
-      it(`checks ${label} before clearing a body TP reported ${status} or a missing legacy TP`, async () => {
+      it(`checks ${label} before clearing a body TP reported ${status}`, async () => {
         const placed = [];
         const { api, calls, live, positionState } = make({
           placeBodyTp: async (body) => { placed.push(body.id); },
         });
         const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
         const before = { ...body };
-        positionState.activeTpOrderId = legacyId;
         positionState.celestialBodies = [body];
         live.orderExecutor.removeBodyTracking = (id) => { calls.push(['removeBodyTracking', id]); };
-        live.orderExecutor.handleOrderCancel = (id) => { calls.push(['handleOrderCancel', id]); };
         live.adapter = {
           getOrder: async (orderId) => {
-            if (orderId === legacyId || status === 'not found') throw notFound(orderId);
+            if (status === 'not found') throw notFound(orderId);
             return { status, filledSize: 0 };
           },
           getOpenOrders: async (productId) => {
@@ -228,20 +225,16 @@ describe('take-profit absence checks', () => {
           },
         };
 
-        await api.reconcileLegacyTp();
         await Promise.all(api.reconcileBodyTps());
         if (label === 'orders absent') {
-          assert.equal(positionState.activeTpOrderId, null);
           assert.deepEqual(body, { ...before, tpOrderId: null, tpPrice: 0, assetOnOrder: 0 });
           assert.deepEqual(calls, [
-            ['getOpenOrders', 'BTC-USD'], ['handleOrderCancel', legacyId],
             ['getOpenOrders', 'BTC-USD'], ['removeBodyTracking', bodyId], 'saveLiveState',
           ]);
           assert.deepEqual(placed, [body.id]);
         } else {
-          assert.equal(positionState.activeTpOrderId, legacyId);
           assert.deepEqual(body, before);
-          assert.deepEqual(calls, [['getOpenOrders', 'BTC-USD'], ['getOpenOrders', 'BTC-USD']]);
+          assert.deepEqual(calls, [['getOpenOrders', 'BTC-USD']]);
           assert.deepEqual(placed, []);
         }
       });
@@ -251,28 +244,23 @@ describe('take-profit absence checks', () => {
   it('preserves newer TP IDs when an older listing finishes', async () => {
     const { api, calls, live, positionState } = make();
     const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
-    positionState.activeTpOrderId = legacyId;
     positionState.celestialBodies = [body];
     const { promise, resolve } = Promise.withResolvers();
     const { promise: listingStarted, resolve: startListing } = Promise.withResolvers();
-    let requests = 0;
     live.adapter = {
       getOrder: async (orderId) => { throw notFound(orderId); },
       getOpenOrders: () => {
-        if (++requests === 2) startListing();
+        startListing();
         return promise;
       },
     };
     live.orderExecutor.removeBodyTracking = (id) => { calls.push(['removeBodyTracking', id]); };
-    live.orderExecutor.handleOrderCancel = (id) => { calls.push(['handleOrderCancel', id]); };
 
-    const checks = [api.reconcileLegacyTp(), ...api.reconcileBodyTps()];
+    const checks = api.reconcileBodyTps();
     await listingStarted;
-    positionState.activeTpOrderId = 'new-legacy-tp';
     body.tpOrderId = 'new-body-tp';
     resolve([]);
     await Promise.all(checks);
-    assert.equal(positionState.activeTpOrderId, 'new-legacy-tp');
     assert.equal(body.tpOrderId, 'new-body-tp');
     assert.deepEqual(calls, []);
   });
