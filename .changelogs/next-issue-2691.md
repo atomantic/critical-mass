@@ -1,0 +1,1 @@
+- The CLI's `run` and `status` commands and `npm run cli` / `npm run cli:status` are removed with Simple DCA. Running `node index.js` with no command now prints usage. `debug` (`npm run cli:debug`) and `exchanges` still work. Use the admin dashboard, and Convert DCA for leftover Simple DCA funds.

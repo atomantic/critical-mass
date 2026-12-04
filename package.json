@@ -22,8 +22,6 @@
     "pm2:restart": "node scripts/pm2-stack.js start",
     "pm2:logs": "pm2 logs critical-mass",
     "pm2:status": "pm2 status",
-    "cli": "node index.js",
-    "cli:status": "node index.js status",
     "cli:debug": "node index.js debug",
     "install:all": "npm install && cd admin && npm install",
     "test": "node scripts/test.js",
