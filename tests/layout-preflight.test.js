@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { inspectLegacyLayout, guardCurrentLayout } = require('../src/layout-preflight');
+const { EXIT_STARTUP_REFUSED } = require('../src/layout-preflight');
 
 const fixture = (t) => {
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-layout-floor-'));
@@ -52,7 +53,8 @@ it('blocks mixed generations and named legacy artifacts without changing files',
     logger: { error: (message, detail) => messages.push({ message, detail }) },
     exit: (status) => exits.push(status),
   }), false);
-  assert.deepEqual(exits, [1]);
+  assert.deepEqual(exits, [78]);
+  assert.equal(EXIT_STARTUP_REFUSED, 78);
   assert.match(messages[0].message, /fixture gateway.*v3\.1\.0.*UPGRADE\.md/);
   assert.deepEqual(messages[0].detail.legacyPaths, [...oldPaths].sort());
   oldPaths.forEach((file, i) => assert.equal(fs.readFileSync(file, 'utf8'), rels[i]));
@@ -63,11 +65,13 @@ it('does not mistake an unreadable layout for a fresh install', (t) => {
   const f = fixture(t);
   f.write('data/gemini');
   const errors = [];
+  const exits = [];
   assert.equal(guardCurrentLayout({
     ...f,
     processLabel: 'fixture engine',
     logger: { error: (message) => errors.push(message) },
-    exit: (status) => assert.equal(status, 1),
+    exit: (status) => exits.push(status),
   }), false);
+  assert.deepEqual(exits, [EXIT_STARTUP_REFUSED]);
   assert.match(errors[0], /could not inspect the data layout/);
 });

@@ -1,0 +1,1 @@
+- A refused startup (legacy data layout, or a restore recovery that needs a manual repair) now leaves the gateway or engine stopped instead of restarting it every 5 seconds forever.

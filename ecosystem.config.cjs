@@ -18,6 +18,11 @@ const ENGINE_KILL_TIMEOUT_MS = 25000;
 // live engine once at ~540 MB, which interrupts trading. Leave wide headroom.
 const MAX_MEMORY_RESTART = "4G";
 
+// Exit status of a permanent startup refusal (EXIT_STARTUP_REFUSED in
+// src/layout-preflight.js). PM2 leaves such a process stopped instead of
+// restarting it into the same refusal every restart_delay.
+const STARTUP_REFUSED_EXIT_CODE = 78;
+
 function engineApp({ name, ipcPort, pm2Name }) {
   return {
     name: pm2Name,
@@ -35,6 +40,7 @@ function engineApp({ name, ipcPort, pm2Name }) {
     max_restarts: 10,
     min_uptime: "10s",
     restart_delay: 5000,
+    stop_exit_codes: [STARTUP_REFUSED_EXIT_CODE],
     kill_timeout: ENGINE_KILL_TIMEOUT_MS,
     max_memory_restart: MAX_MEMORY_RESTART,
     out_file: `./logs/${pm2Name}-out.log`,
@@ -66,6 +72,7 @@ module.exports = {
       max_restarts: 10,
       min_uptime: "10s",
       restart_delay: 5000,
+      stop_exit_codes: [STARTUP_REFUSED_EXIT_CODE],
       kill_timeout: 35000, // Gateway drain deadline is 30s; leave time for its exit.
       max_memory_restart: MAX_MEMORY_RESTART,
       out_file: "./logs/critical-mass-out.log",
