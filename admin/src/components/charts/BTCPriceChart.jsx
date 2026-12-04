@@ -82,7 +82,7 @@ function BTCPriceChart({
   ariaLabel,
 }) {
   const { chartData, overlayCloses, isLoading, error, retry, bucketMs } = useCandleData(exchange, {
-    defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource,
+    defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource, overlays,
   })
 
   // The other venue per bucket: its last close inside the bucket, and the live price on the forming one.
