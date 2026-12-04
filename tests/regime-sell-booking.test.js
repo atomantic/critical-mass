@@ -22,11 +22,6 @@ const {
   planClosedSnapshotDetach,
   buildMergedSnapshotSellBooking,
   isSellBookedAsBody,
-  isOwnLegacyCoreTp,
-  untrackedSellRejectReason,
-  planCoreTpClose,
-  collectCoreCycleBuyOrderIds,
-  buildCoreTpClosedTrade,
   planTerminalFillGap,
   buildSyntheticGapFill,
 } = require('../src/regime-sell-booking');
@@ -257,37 +252,6 @@ describe('untracked sell planners', () => {
     assert.equal(isSellBookedAsBody([{}]), false);
   });
 
-  it('proves core TP ownership in order and only asks the executor when ids do not match', () => {
-    let asked = 0;
-    const isTrackedTpOrder = () => { asked++; return true; };
-    const base = { sellOrderId: 's', entryCoreTpOrderId: null, activeTpOrderId: null, isTrackedTpOrder, existingFills: [] };
-    assert.equal(isOwnLegacyCoreTp({ ...base, entryCoreTpOrderId: 's' }), true);
-    assert.equal(isOwnLegacyCoreTp({ ...base, activeTpOrderId: 's' }), true);
-    assert.equal(asked, 0);
-    assert.equal(isOwnLegacyCoreTp(base), true);
-    assert.equal(asked, 1);
-    assert.equal(isOwnLegacyCoreTp({ ...base, isTrackedTpOrder: undefined }), false);
-    assert.equal(isOwnLegacyCoreTp({ ...base, isTrackedTpOrder: undefined, existingFills: [{ capitalCredited: true }] }), true);
-    assert.equal(isOwnLegacyCoreTp({ ...base, sellOrderId: '' }), false);
-  });
-
-  it('rejects while bodies remain, then a foreign sell, else allows the close', () => {
-    assert.equal(untrackedSellRejectReason({ remainingBodies: 2, isOwnCoreTp: true }), '2 celestial bodies still active');
-    assert.equal(untrackedSellRejectReason({ remainingBodies: 0, isOwnCoreTp: false }), 'not the engine\'s take-profit order (manual/external sell?)');
-    assert.equal(untrackedSellRejectReason({ remainingBodies: 0, isOwnCoreTp: true }), null);
-  });
-
-  it('collects only unowned, non-timeframe current-cycle buys', () => {
-    const ids = collectCoreCycleBuyOrderIds([
-      { side: 'buy', orderId: 'a' },
-      { side: 'buy', orderId: 'b', isBodyOwned: true },
-      { side: 'buy', orderId: 'c', bodyId: 'x' },
-      { side: 'buy', orderId: 'd', cycleAttribution: 'timeframe' },
-      { side: 'sell', orderId: 'e' },
-      { side: 'buy', orderId: 'a' },
-    ]);
-    assert.deepEqual([...ids], ['a']);
-  });
 });
 
 describe('terminal fill gap', () => {
@@ -528,34 +492,6 @@ describe('planners match the pre-extraction inline code', () => {
           assert.equal(d.consumedCostFraction, 1 - (1 - 0.1) * (1 - ref.liveConsumedRatio));
         }
       }
-    }
-  });
-
-  it('legacy core TP close: pricing and closed trade', () => {
-    for (const { body, summary } of cases.slice(0, 500)) {
-      const avgCostBasis = body.avgPrice;
-      const totalAsset = body.assetQty;
-      const close = planCoreTpClose({ summary, avgCostBasis, totalAsset });
-      const proceeds = summary.totalValue - summary.totalFees;
-      const soldCostBasis = summary.totalSize * avgCostBasis;
-      assert.deepEqual(close, {
-        proceeds, soldCostBasis, pnl: proceeds - soldCostBasis, holdbackAsset: roundAsset(totalAsset - summary.totalSize),
-      });
-      const buyOrderIds = new Set(['a', 'b']);
-      const trade = buildCoreTpClosedTrade({
-        sellOrderId: 's', stamp: { timestamp: 1, cycleId: null }, recordedAt: 2, summary, close, avgCostBasis, buyOrderIds, source: undefined,
-      });
-      assert.deepEqual(trade, {
-        sellOrderId: 's', timestamp: 1, cycleId: null, recordedAt: 2,
-        qtySold: summary.totalSize,
-        sellProceeds: roundUSDC(proceeds),
-        sellFees: roundUSDC(summary.totalFees),
-        costBasis: roundUSDC(soldCostBasis),
-        buyAvgPrice: roundUSDC(avgCostBasis),
-        pnl: roundUSDC(proceeds - soldCostBasis),
-        holdbackAsset: roundAsset(totalAsset - summary.totalSize),
-        isPartial: false, bodyId: null, bodyTier: null, buyOrderIds: ['a', 'b'], source: 'live',
-      });
     }
   });
 });

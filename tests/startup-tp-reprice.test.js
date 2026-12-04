@@ -44,6 +44,7 @@ const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
 const { createRegimeEngine } = require('../src/regime-engine');
+const { saveRegimeState } = require('../src/regime-state-store');
 
 const engines = [];
 after(async () => {
@@ -119,7 +120,6 @@ const makeEngine = (pair, adapterOverrides, executorOverrides = {}) => {
     exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
     ...executorOverrides,
   });
@@ -128,27 +128,22 @@ const makeEngine = (pair, adapterOverrides, executorOverrides = {}) => {
 };
 
 describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue #726 delta review, round 5)', () => {
-  it('retains legacy and body TP tracking when status lookups are temporarily unavailable', async () => {
-    const legacyRestores = [];
+  it('retains body TP tracking when status lookups are temporarily unavailable', async () => {
+    const pendingRestores = [];
     const { eng, restores, cancels, placed } = makeEngine('__startup_tp_unknown__', {
       getOrder: async () => { throw new Error('exchange temporarily unavailable'); },
     }, {
-      restorePendingOrder: (id, options) => legacyRestores.push({ id, ...options }),
+      restorePendingOrder: (id, options) => pendingRestores.push({ id, ...options }),
     });
     const pos = eng._getPositionState();
-    pos.activeTpOrderId = 'legacy-tp';
-    pos.lastTpPrice = 95000;
-    pos.assetOnOrder = 0.002;
     pos.lastEntryTime = 123456;
     pos.celestialBodies = [{ ...makeBody(), needsTpReprice: false }];
 
     assert.equal((await eng.start()).success, true);
-    assert.deepEqual(legacyRestores, [{ id: 'legacy-tp', type: 'take_profit',
-      price: 95000, size: 0.002, sizeUsdc: 190, placedAt: 123456, status: 'open' }]);
+    assert.deepEqual(pendingRestores.filter(r => r.type === 'take_profit'), [], 'no legacy single TP is restored');
     assert.equal(restores.length, 1);
     assert.equal(restores[0].tpOrderId, TP_ORDER_ID);
     assert.equal(restores[0].assetOnOrder, 0.004, 'retain the resting size, not the grown body size');
-    assert.equal(eng._getPositionState().activeTpOrderId, 'legacy-tp');
     assert.equal(eng._getPositionState().celestialBodies[0].tpOrderId, TP_ORDER_ID);
     assert.deepEqual(cancels, []);
     assert.deepEqual(placed, [], 'uncertainty must not produce a duplicate sell');
@@ -161,14 +156,10 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
         getOrderFills: async () => { throw new Error('fills unavailable'); },
       });
       const pos = eng._getPositionState();
-      pos.activeTpOrderId = 'legacy-tp';
-      pos.lastTpPrice = 95000;
-      pos.assetOnOrder = 0.002;
       pos.celestialBodies = [makeBody()];
 
       assert.equal((await eng.start()).success, true);
       const restored = eng._getPositionState();
-      assert.equal(restored.activeTpOrderId, 'legacy-tp');
       assert.equal(restored.celestialBodies[0].tpOrderId, TP_ORDER_ID);
       assert.equal(restored.celestialBodies[0].needsTpReprice, true);
       assert.deepEqual(cancels, []);
@@ -176,9 +167,10 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
     });
   }
 
-  it('migrates a body-owned legacy TP and restores all bodies before repricing', async () => {
+  it('drops a saved legacy TP pointer a body owns, and restores all bodies before repricing (#2576)', async () => {
     const calls = [];
-    const { eng } = makeEngine('__startup_tp_owned__', {}, {
+    const pair = '__startup_tp_owned__';
+    const { eng } = makeEngine(pair, {}, {
       restorePendingOrder: () => assert.fail('a body-owned legacy TP must use body tracking'),
       restoreBodyTpOrder: (bodyId, orderId) => calls.push(`restore:${orderId}`),
       cancelBodyTpOrder: async (bodyId, orderId) => {
@@ -190,20 +182,19 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
         return { success: true, orderId: 'replacement-tp' };
       },
     });
-    const pos = eng._getPositionState();
-    pos.activeTpOrderId = TP_ORDER_ID;
-    pos.lastTpPrice = 92700;
-    pos.assetOnOrder = 0.004;
-    pos.celestialBodies = [makeBody(), { ...makeBody(), id: 'body-sibling',
-      tpOrderId: 'sibling-tp', needsTpReprice: false, sourceOrderIds: ['sibling-buy'],
-      buyOrders: [{ orderId: 'sibling-buy', price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }] }];
+    // A state saved by the release before #2576, with the body's TP also
+    // recorded as the legacy single take-profit.
+    saveRegimeState({ ...eng._getPositionState(), activeTpOrderId: TP_ORDER_ID, lastTpPrice: 92700, assetOnOrder: 0.004,
+      celestialBodies: [makeBody(), { ...makeBody(), id: 'body-sibling',
+        tpOrderId: 'sibling-tp', needsTpReprice: false, sourceOrderIds: ['sibling-buy'],
+        buyOrders: [{ orderId: 'sibling-buy', price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }] }] },
+    null, 'coinbase', null, null, pair);
 
     assert.equal((await eng.start()).success, true);
-    assert.deepEqual(calls, [`restore:${TP_ORDER_ID}`, `restore:${TP_ORDER_ID}`,
-      'restore:sibling-tp', `cancel:${TP_ORDER_ID}`, 'place']);
+    assert.deepEqual(calls, [`restore:${TP_ORDER_ID}`, 'restore:sibling-tp', `cancel:${TP_ORDER_ID}`, 'place']);
     const live = eng._getPositionState();
-    assert.equal(live.activeTpOrderId, null);
-    assert.equal(live.lastTpPrice, 0);
+    assert.equal('activeTpOrderId' in live, false);
+    assert.equal('lastTpPrice' in live, false);
     assert.equal(live.celestialBodies[0].tpOrderId, 'replacement-tp');
     assert.equal(live.celestialBodies[0].needsTpReprice, false);
     assert.equal(live.celestialBodies[1].tpOrderId, 'sibling-tp');

@@ -36,7 +36,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
-    lookupStoppedFundTpOrder, createManualTradeImporter,
+    createManualTradeImporter,
     fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks,
     isStartInFlight, convertingFunds, isDcaImportPending = hasPendingDcaImport,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
@@ -280,27 +280,12 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     }
 
     const marketService = getMarketDataService(exchange, resolvedPair);
-    const { state: savedState, error: stateError } = loadRegimeStateSafe(exchange, resolvedPair);
+    // Load the saved state only to surface a corrupt file to the operator.
+    const { error: stateError } = loadRegimeStateSafe(exchange, resolvedPair);
     if (stateError) {
       return { running: false, success: false, error: stateError };
     }
-    const orders = [];
-
-    if (marketService?.getOpenOrders) {
-      orders.push(...marketService.getOpenOrders());
-    }
-
-    if (orders.length === 0 && savedState.position?.activeTpOrderId) {
-      const adapter = getAdapter(exchange);
-      const lookup = await lookupStoppedFundTpOrder({
-        adapter, position: savedState.position, exchange, pair: resolvedPair,
-        logger: logger(exchange, resolvedPair),
-      });
-      // The exchange order lookup failed: an upstream outage, so 503 (the gateway
-      // no longer infers it from the word "unavailable" in the message).
-      if (!lookup.ok) return { running: false, success: false, error: lookup.error, statusCode: 503 };
-      if (lookup.order) orders.push(lookup.order);
-    }
+    const orders = marketService?.getOpenOrders ? [...marketService.getOpenOrders()] : [];
 
     return { running: false, orders, exchange, pair: resolvedPair };
   });

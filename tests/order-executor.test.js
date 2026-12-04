@@ -601,11 +601,10 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
     exec.restorePendingOrder('e-1', { type: 'entry', price: 100, size: 1, sizeUsdc: 100, placedAt });
     exec.restorePendingOrder('l-1', { type: 'ladder_entry', price: 99, size: 1, sizeUsdc: 99, placedAt });
     exec.restorePendingOrder('tp-1', { type: 'body_tp', price: 110, size: 1, sizeUsdc: 110, placedAt });
-    exec.restorePendingOrder('tp-2', { type: 'take_profit', price: 111, size: 1, sizeUsdc: 111, placedAt });
 
     assert.equal(await exec.cancelAllEntries(), 1);
     assert.deepEqual(cancelledIds, ['e-1']);
-    assert.deepEqual(exec.getPendingOrdersList().map(o => o.orderId).sort(), ['l-1', 'tp-1', 'tp-2']);
+    assert.deepEqual(exec.getPendingOrdersList().map(o => o.orderId).sort(), ['l-1', 'tp-1']);
   });
 });
 
@@ -636,7 +635,7 @@ describe('getPendingCounts — ladder_entry visibility (issue #107 M5)', () => {
 });
 
 describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue #227)', () => {
-  // safeCancelOrder is internal; exercise it via cancelBodyTpOrder / cancelTpOrder.
+  // safeCancelOrder is exercised here via cancelBodyTpOrder.
   // The `cancelOrder` returns {success:false} + `getOrder` reporting a terminal
   // CANCELLED status takes the fast reject-path branch (no poll timers).
   const makeCancelAdapter = (getOrderResult) => ({
@@ -989,21 +988,6 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     assert.equal(placeCalls, 0);
   });
 
-  it('placeTakeProfitOrder adopts a reconciled order', async () => {
-    let placeCalls = 0;
-    const adapter = {
-      placeLimitSell: async () => { placeCalls++; throw unknownError('coid-tp-1'); },
-      findOrderByClientOrderId: async () => ({ orderId: 'real-tp-1', status: 'OPEN' }),
-    };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
-
-    const result = await exec.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true });
-
-    assert.equal(placeCalls, 1);
-    assert.equal(result.success, true);
-    assert.equal(result.orderId, 'real-tp-1');
-  });
-
   it('placeBodyTpOrder adopts a reconciled order', async () => {
     let placeCalls = 0;
     const adapter = {
@@ -1051,7 +1035,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     };
     const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
 
-    const result = await clock.run(exec.placeTakeProfitOrder(0.01, 105000, { forceUpdate: true }));
+    const result = await clock.run(exec.placeBodyTpOrder(0.01, 105000, 'body-x'));
 
     assert.equal(placeCalls, 1, 'placement attempted exactly once, never blind-retried');
     assert.equal(result.success, false);
@@ -1505,28 +1489,6 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
   });
 });
 
-describe('isTrackedTpOrder — legacy core TP ownership (issue #672)', () => {
-  it('is true for the active/pending take_profit and stays true after the fill settles it', async () => {
-    const exec = createOrderExecutor('gemini', baseConfig(), makeAdapter({ status: 'OPEN' }), 'ETH-USD', {});
-    exec.restorePendingOrder('tp-core', { type: 'take_profit', price: 2400, size: 0.1, sizeUsdc: 240, placedAt: Date.now() });
-    assert.equal(exec.isTrackedTpOrder('tp-core'), true);
-    exec.handleOrderFill('tp-core');
-    assert.equal(exec._test.getActiveTpOrderId(), null, 'fill cleared the active TP');
-    assert.equal(exec.isTrackedTpOrder('tp-core'), true, 'recently-settled take_profit still counts as the engine\'s own TP');
-  });
-
-  it('is false for foreign orders, body TPs, and entries', () => {
-    const exec = createOrderExecutor('gemini', baseConfig(), makeAdapter({ status: 'OPEN' }), 'ETH-USD', {});
-    exec.restorePendingOrder('body-tp', { type: 'body_tp', price: 2400, size: 0.1, sizeUsdc: 240, placedAt: Date.now() });
-    exec.handleOrderFill('body-tp');
-    exec.markSettled('entry-1', 'entry');
-    assert.equal(exec.isTrackedTpOrder('manual-1'), false);
-    assert.equal(exec.isTrackedTpOrder('body-tp'), false);
-    assert.equal(exec.isTrackedTpOrder('entry-1'), false);
-    assert.equal(exec.isTrackedTpOrder(null), false);
-  });
-});
-
 describe('entry admission — stop/close fences pending entry dispatch (issue #1009)', () => {
   const configFor = () => ({
     entryOffsetBps: 10,
@@ -1849,20 +1811,19 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
     assert.deepEqual(call.intentClientOrderIds, [call.clientOrderId], 'the durable intent carries the id that is sent');
   };
 
-  it('entry bid, legacy TP, body TP and ladder rung each send a tagged id recorded on their intent', async (t) => {
+  it('entry bid, body TP and ladder rung each send a tagged id recorded on their intent', async (t) => {
     const clock = useVirtualClock(t); // entry bid's fixed post-place verify delay
     const PAIR = nextPair();
     const { sent, adapter } = recordingAdapter(PAIR, (side, _o, n) => ({ success: true, orderId: `${side}-${n}` }));
     const exec = createOrderExecutor(EXCHANGE, configFor(), adapter, 'BTC-USDC', {}, PAIR);
 
     await clock.run(exec.placeEntryBid(1000, 100_000, 100_010));
-    await exec.placeTakeProfitOrder(0.01, 105_000, { forceUpdate: true });
     await exec.placeBodyTpOrder(0.01, 106_000, 'body-a');
     await clock.run(exec.placeLadderOrders([{ index: 0, price: 90_000, sizeUsdc: 900, assetQty: 0.01 }]));
 
-    assert.equal(sent.length, 4);
+    assert.equal(sent.length, 3);
     sent.forEach(assertTagged(PAIR));
-    assert.equal(new Set(sent.map(c => c.clientOrderId)).size, 4, 'each logical order has its own id');
+    assert.equal(new Set(sent.map(c => c.clientOrderId)).size, 3, 'each logical order has its own id');
     exec.clearTimers();
   });
 
@@ -1882,24 +1843,6 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
     assert.equal(sent.length, 1, 'never re-placed');
     assertTagged(PAIR)(sent[0]);
     assert.deepEqual(lookups, [sent[0].clientOrderId]);
-  });
-
-  it('the taker retry after a post-only rejection is a new order with its own tagged id', async () => {
-    const PAIR = nextPair();
-    const { sent, adapter } = recordingAdapter(PAIR, (_side, options) => {
-      if (options.postOnly !== false) throw new Error('INVALID_LIMIT_PRICE_POST_ONLY');
-      return { success: true, orderId: 'taker-tp' };
-    });
-    const exec = createOrderExecutor(EXCHANGE, configFor(), adapter, 'BTC-USDC', {}, PAIR);
-
-    const result = await exec.placeTakeProfitOrder(0.01, 105_000, { forceUpdate: true });
-
-    assert.equal(result.success, true);
-    assert.equal(sent.length, 2);
-    sent.forEach(assertTagged(PAIR));
-    // Coinbase answers a reused client_order_id with the ORIGINAL (rejected)
-    // order, so a retry after a definite reject must not reuse it.
-    assert.notEqual(sent[0].clientOrderId, sent[1].clientOrderId);
   });
 
   it('an entry bid re-placed after a post-only rejection gets a new tagged id', async (t) => {

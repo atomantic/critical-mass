@@ -46,11 +46,6 @@ describe('reconcileTick steps (issue #1610)', () => {
     assert.equal(eng._test.sweepOrphanedSavedOrders(), null);
   });
 
-  it('legacy TP step returns null when no TP order is active', () => {
-    const eng = makeEngine();
-    assert.equal(eng._test.reconcileLegacyTp(), null);
-  });
-
   it('body TP step returns no chains when no body has a resting TP', () => {
     const eng = makeEngine();
     assert.deepEqual(eng._test.reconcileBodyTps(), []);

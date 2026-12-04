@@ -2,8 +2,8 @@
 
 /**
  * The reconcile loop for one fund: one pass (`reconcileTick`) and the steps it
- * dispatches — the entry-fill poll, the orphaned entry/ladder sweep, the legacy
- * single-TP check, the per-body TP check and the recovered-position merge —
+ * dispatches — the entry-fill poll, the orphaned entry/ladder sweep, the
+ * per-body TP check and the recovered-position merge —
  * plus `catchUpTerminalEntry`, which the orphan sweep shares with startup
  * recovery. Extracted verbatim from regime-engine (issue #1979); the engine
  * wires `createReconcileLoop({...})`, keeps the same `_test` entries and passes
@@ -54,7 +54,7 @@ const { buildPartialFillData } = require('./regime-pure-helpers');
  */
 const createReconcileLoop = ({
   core: {
-    exchange, productId, isDryRun, logger, positionState, fillLedger, positionSizer,
+    exchange, productId, logger, positionState, fillLedger, positionSizer,
     engineLocks, getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
     saveLiveState,
     orphanGate = { blocks: () => false },
@@ -314,49 +314,6 @@ const createReconcileLoop = ({
   };
 
   /**
-   * Reconcile step: detect a fill/not-found on the legacy single TP order the
-   * WebSocket may have missed. Returns the dispatched chain, or null.
-   */
-  const reconcileLegacyTp = () => {
-    const orderId = positionState.activeTpOrderId;
-    if (isDryRun || !orderId) return null;
-    return getAdapter().getOrder(orderId)
-      .then(async (orderStatus) => {
-        // Coinbase can report completion=100 before status flips to FILLED (#155).
-        if (positionState.activeTpOrderId !== orderId || !isFilledStatus(orderStatus)) return;
-        logger.info(
-          `✅ [${exchange}] Reconcile detected TP order ${orderId} filled (WebSocket missed)`,
-          { orderId, orderType: 'take_profit', status: orderStatus.status }
-        );
-        getOrderExecutor().markSettled(orderId);
-        await handleOrderFill({
-          orderId,
-          side: 'sell',
-          status: 'FILLED',
-          filledSize: parseFloat(String(orderStatus.filledSize || 0)),
-          filledValue: parseFloat(String(orderStatus.filledValue || 0)),
-          averageFilledPrice: parseFloat(String(orderStatus.averageFilledPrice || 0)),
-        });
-      }, async (err) => {
-        if (!isOrderNotFoundError(err)) throw err;
-        if (positionState.activeTpOrderId !== orderId) return;
-        if (!await confirmTpAbsent(orderId, 'not found') || positionState.activeTpOrderId !== orderId) return;
-        logger.warn(
-          `⚠️ [${exchange}] TP order ${orderId} is absent from the open-order listing — clearing`,
-          { orderId, orderType: 'take_profit', error: err.message }
-        );
-        positionState.activeTpOrderId = null;
-        getOrderExecutor().handleOrderCancel(orderId);
-      })
-      .catch(err => {
-        logger.error(
-          `❌ [${exchange}] TP order check failed: ${err.message}`,
-          { orderId, orderType: 'take_profit', error: err.message }
-        );
-      });
-  };
-
-  /**
    * Reconcile step: check each celestial body TP for fills/cancellations the
    * WebSocket may have missed. Returns one dispatched chain per body with a TP.
    */
@@ -526,7 +483,7 @@ const createReconcileLoop = ({
         logger.error(`❌ [${exchange}] Owed cycle reset failed (will retry next reconcile): ${err.message}`, { error: err.message });
       });
       const pending = [];
-      for (const chain of [reconcileEntryFills(), sweepOrphanedSavedOrders(), reconcileLegacyTp()]) {
+      for (const chain of [reconcileEntryFills(), sweepOrphanedSavedOrders()]) {
         if (chain) pending.push(chain);
       }
       pending.push(...reconcileBodyTps());
@@ -540,7 +497,6 @@ const createReconcileLoop = ({
     catchUpTerminalEntry,
     reconcileEntryFills,
     sweepOrphanedSavedOrders,
-    reconcileLegacyTp,
     reconcileBodyTps,
     reconcileTick,
   };

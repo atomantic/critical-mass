@@ -41,21 +41,18 @@ describe('orphan gate', () => {
     const { gate } = make();
     gate.add('o-zero', { matchedBodyIds: [], reason: 'sized for no body' });
     assert.equal(gate.blocks('b-1'), false);
-    assert.equal(gate.hasBlockingEntries(), false, 'zero-candidate entries only retry and log');
     gate.add('o-1', { matchedBodyIds: ['b-1', 'b-2'], reason: 'r' });
     assert.equal(gate.blocks('b-1'), true);
     assert.equal(gate.blocks('b-2'), true);
     assert.equal(gate.blocks('b-3'), false, 'every other body runs normally');
-    assert.equal(gate.hasBlockingEntries(), true);
     assert.match(gate.describeFor('b-1'), /o-1/);
     assert.doesNotMatch(gate.describeFor('b-1'), /o-zero/);
   });
 
-  it('a sentinel always counts as blocking for the legacy (no-bodies) path, even when it names no body', () => {
+  it('a sentinel that names no body blocks no body', () => {
     const { gate, logs } = make();
     gate.addUnknown('rectification failed', []);
     assert.equal(gate.blocks('b-1'), false);
-    assert.equal(gate.hasBlockingEntries(), true, 'the legacy core position may be what the unclassified orphan sells');
     assert.ok(!logs.some(([, m]) => m.includes('sized for no body')), 'the sentinel is not described as zero-candidate');
   });
 

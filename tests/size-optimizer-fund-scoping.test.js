@@ -130,9 +130,17 @@ const makeEngine = () => {
   return eng;
 };
 
-const setupLegacyTp = (eng, orderId) => {
+// One body whose TP is `orderId`: its fill closes the last body and the cycle.
+const setupLastBodyTp = (eng, orderId) => {
+  eng._test.setAdapter(makeAdapter({
+    getOrder: async () => ({ status: 'FILLED', filledSize: 0.009, averageFilledPrice: 51000 }),
+    getOrderFills: async () => sellFill(orderId, 0.009, 51000),
+  }));
   Object.assign(eng._getPositionState(), {
-    activeTpOrderId: orderId,
+    celestialBodies: [{
+      id: 'last-body', tier: 'satellite', assetQty: 0.01, costBasis: 500, avgPrice: 50000,
+      tpOrderId: orderId, tpPrice: 51000, assetOnOrder: 0.009, sourceOrderIds: ['buy-1'], buyOrders: [],
+    }],
     totalAsset: 0.01,
     totalCostBasis: 500,
     avgCostBasis: 50000,
@@ -148,7 +156,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     STUBBED_FUNDS = [{ exchange: 'coinbase', pair: TEST_PAIR }];
     const orderId = 'fund-scoping-solo';
     const eng = makeEngine();
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
@@ -165,7 +173,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     ];
     const orderId = 'fund-scoping-shared';
     const eng = makeEngine();
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
@@ -188,7 +196,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     ];
     const orderId = 'fund-scoping-other-exchange';
     const eng = makeEngine();
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
@@ -205,7 +213,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     ];
     const orderId = 'fund-scoping-other-quote';
     const eng = makeEngine();
-    setupLegacyTp(eng, orderId);
+    setupLastBodyTp(eng, orderId);
     Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
@@ -229,7 +237,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
       ];
       const orderId = 'fund-scoping-productid-override';
       const eng = makeEngine();
-      setupLegacyTp(eng, orderId);
+      setupLastBodyTp(eng, orderId);
       Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
       await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
@@ -263,7 +271,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
       ];
       const orderId = 'fund-scoping-no-productid-field';
       const eng = makeEngine();
-      setupLegacyTp(eng, orderId);
+      setupLastBodyTp(eng, orderId);
       Object.assign(eng._getConfig(), { sizeAutoManaged: true });
 
       await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });

@@ -123,7 +123,6 @@ const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrd
     },
     getPendingOrdersList: () => [],
     isBodyTpOrder: () => false,
-    isTrackedTpOrder: () => false,
     setPriceIncrement: () => {},
     getPendingCounts: () => ({ total: 0 }),
     getOrderPlacedAt: () => null,
@@ -150,7 +149,6 @@ const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrd
     exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
   engines.push(eng);
@@ -674,7 +672,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
     const { eng, events } = await startGated([twin('cand-r'), twin('free-r')], ['cand-r'], {});
     eng._getPositionState().celestialBodies.find(b => b.id === 'free-r').tpOrderId = null;
     eng._test.setRunning(true);
-    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
+    await eng._test.placeTakeProfitOrder();
     assert.deepEqual(events.filter(e => e[0] === 'placeBodyTpOrder').map(e => e[1]), ['free-r', 'free-r']);
   });
 
@@ -787,7 +785,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
       cancelOrder: async () => ({ success: false }),
     });
     eng._test.setRunning(true);
-    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
+    await eng._test.placeTakeProfitOrder();
     assert.deepEqual(events.filter(e => e[0] === 'placeBodyTpOrder'), [], 'the rebuild does not bypass the gate');
 
     const later = Date.now() + 2 * 60 * 60 * 1000; // past the hourly summary's interval

@@ -113,7 +113,7 @@ describe('placement intent reconciliation IPC', () => {
 
 describe('regime open-orders IPC', () => {
   const channel = IPC_CHANNELS.REGIME_OPEN_ORDERS;
-  const position = { activeTpOrderId: 'saved-tp' };
+  const position = { celestialBodies: [] };
 
   it('uses the running engine pending orders, including partial fills', async () => {
     const orders = [{ orderId: 'running-tp', filledSize: 0.25 }];
@@ -127,7 +127,7 @@ describe('regime open-orders IPC', () => {
     assert.deepEqual(argsOf(getStatus), [[]]);
   });
 
-  it('returns stopped market-service orders without looking up the saved TP', async () => {
+  it('returns stopped market-service orders without an exchange lookup', async () => {
     const orders = [{ orderId: 'market-tp' }];
     const getOpenOrders = mock.fn(() => orders);
     const getMarketDataService = mock.fn(() => ({ getOpenOrders }));
@@ -143,36 +143,6 @@ describe('regime open-orders IPC', () => {
     assert.deepEqual(argsOf(loadRegimeStateSafe), [[EXCHANGE, PAIR]]);
     assert.deepEqual(argsOf(getOpenOrders), [[]]);
   });
-
-  const savedOrder = { orderId: 'saved-tp' };
-  for (const [name, lookup, reply] of [
-    ['returns the saved TP found on the exchange', { ok: true, order: savedOrder },
-      { running: false, orders: [savedOrder], ...fund }],
-    ['returns no orders for a missing saved TP', { ok: true, order: null },
-      { running: false, orders: [], ...fund }],
-    ['reports an exchange lookup outage as 503', { ok: false, error: 'Exchange lookup timed out' },
-      { running: false, success: false, error: 'Exchange lookup timed out', statusCode: 503 }],
-  ]) {
-    it(name, async () => {
-      const adapter = {};
-      const fundLogger = {};
-      const getAdapter = mock.fn(() => adapter);
-      const logger = mock.fn(() => fundLogger);
-      const lookupStoppedFundTpOrder = mock.fn(async () => lookup);
-      const call = register({
-        getMarketDataService: () => ({ getOpenOrders: () => [] }),
-        loadRegimeStateSafe: () => ({ state: { position } }),
-        getAdapter,
-        logger,
-        lookupStoppedFundTpOrder,
-      });
-
-      assert.deepEqual(await call(channel), reply);
-      assert.deepEqual(argsOf(getAdapter), [[EXCHANGE]]);
-      assert.deepEqual(argsOf(logger), [[EXCHANGE, PAIR]]);
-      assert.deepEqual(argsOf(lookupStoppedFundTpOrder), [[{ adapter, position, ...fund, logger: fundLogger }]]);
-    });
-  }
 
   it('returns a saved-state corruption error before inspecting stopped orders', async () => {
     const error = 'Saved regime state is corrupt; repair it before restarting';

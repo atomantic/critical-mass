@@ -93,7 +93,6 @@ const makeEngine = (pair, adapter) => {
     exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
   engines.push(eng);

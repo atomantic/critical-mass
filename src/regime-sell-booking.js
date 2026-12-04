@@ -296,106 +296,6 @@ const buildMergedSnapshotSellBooking = ({ mergeSnapshot, summary, fill, liveOwns
 const isSellBookedAsBody = (existingFills) => existingFills.some(f => f.isBodyOwned || f.isSatellite);
 
 /**
- * Whether an untracked sell is the engine's OWN legacy core TP (issue #672):
- * the core TP id snapshotted before any await or still current; tracked by the
- * executor as `take_profit`; or a prior pass already claimed its capital
- * credit. Short-circuits in that order, so the executor is only asked when the
- * ids do not match.
- * @param {Object} args
- * @param {string} args.sellOrderId
- * @param {string|null|undefined} args.entryCoreTpOrderId
- * @param {string|null|undefined} args.activeTpOrderId
- * @param {((orderId: string) => boolean)|undefined} args.isTrackedTpOrder
- * @param {Array<Object>} args.existingFills
- * @returns {boolean}
- */
-const isOwnLegacyCoreTp = ({ sellOrderId, entryCoreTpOrderId, activeTpOrderId, isTrackedTpOrder, existingFills }) =>
-  !!sellOrderId && (
-    sellOrderId === entryCoreTpOrderId
-    || sellOrderId === activeTpOrderId
-    || (typeof isTrackedTpOrder === 'function' && isTrackedTpOrder(sellOrderId))
-    || existingFills.some(f => f.capitalCredited)
-  );
-
-/**
- * Why an untracked sell must not close the cycle, or null when it may.
- * @param {Object} args
- * @param {number} args.remainingBodies
- * @param {boolean} args.isOwnCoreTp
- * @returns {string|null}
- */
-const untrackedSellRejectReason = ({ remainingBodies, isOwnCoreTp }) => {
-  if (remainingBodies > 0) return `${remainingBodies} celestial bodies still active`;
-  if (!isOwnCoreTp) return 'not the engine\'s take-profit order (manual/external sell?)';
-  return null;
-};
-
-/**
- * Price a legacy core TP close against the aggregate position.
- * @param {Object} args
- * @param {{totalSize: number, totalValue: number, totalFees: number}} args.summary
- * @param {number} args.avgCostBasis - positionState.avgCostBasis
- * @param {number} args.totalAsset - positionState.totalAsset
- * @returns {{proceeds: number, soldCostBasis: number, pnl: number, holdbackAsset: number}}
- */
-const planCoreTpClose = ({ summary, avgCostBasis, totalAsset }) => {
-  const proceeds = summary.totalValue - summary.totalFees;
-  const soldCostBasis = summary.totalSize * avgCostBasis;
-  const pnl = proceeds - soldCostBasis;
-  const holdbackAsset = roundAsset(totalAsset - summary.totalSize);
-  return { proceeds, soldCostBasis, pnl, holdbackAsset };
-};
-
-/**
- * The current-cycle buy orders a legacy core TP sold: unowned buys, skipping
- * body/satellite-owned rows and timestamp-folded buys (#705), which are not in
- * the core position.
- * @param {Array<Object>} cycleFills
- * @returns {Set<string>}
- */
-const collectCoreCycleBuyOrderIds = (cycleFills) => {
-  const buyOrderIds = new Set();
-  for (const fill of cycleFills) {
-    if (fill.side === 'buy' && !(fill.isBodyOwned || fill.isSatellite) && !fill.bodyId && fill.cycleAttribution !== 'timeframe') {
-      buyOrderIds.add(fill.orderId);
-    }
-  }
-  return buyOrderIds;
-};
-
-/**
- * The legacy audit record for a core TP close, built before resetCycle clears
- * its cost basis.
- * @param {Object} args
- * @param {string} args.sellOrderId
- * @param {{timestamp: number, cycleId: string|null}} args.stamp - sellTradeStamp(summary)
- * @param {number} args.recordedAt
- * @param {{totalSize: number, totalFees: number}} args.summary
- * @param {ReturnType<typeof planCoreTpClose>} args.close
- * @param {number} args.avgCostBasis
- * @param {Set<string>} args.buyOrderIds
- * @param {string|undefined} args.source - fillData.source
- * @returns {Object}
- */
-const buildCoreTpClosedTrade = ({ sellOrderId, stamp, recordedAt, summary, close, avgCostBasis, buyOrderIds, source }) => ({
-  sellOrderId,
-  ...stamp,
-  recordedAt,
-  qtySold: summary.totalSize,
-  sellProceeds: roundUSDC(close.proceeds),
-  sellFees: roundUSDC(summary.totalFees),
-  costBasis: roundUSDC(close.soldCostBasis),
-  buyAvgPrice: roundUSDC(avgCostBasis),
-  pnl: roundUSDC(close.pnl),
-  holdbackAsset: close.holdbackAsset,
-  isPartial: false,
-  bodyId: null,
-  bodyTier: null,
-  buyOrderIds: [...buyOrderIds],
-  source: source || 'live',
-});
-
-/**
  * Measure the gap between what order status says filled (cumulative) and what
  * the ledger holds for the order, and price that gap from the cumulative quote
  * left after earlier executions. Only a TERMINAL fill with a positive gap is
@@ -487,11 +387,6 @@ module.exports = {
   planClosedSnapshotDetach,
   buildMergedSnapshotSellBooking,
   isSellBookedAsBody,
-  isOwnLegacyCoreTp,
-  untrackedSellRejectReason,
-  planCoreTpClose,
-  collectCoreCycleBuyOrderIds,
-  buildCoreTpClosedTrade,
   planTerminalFillGap,
   buildSyntheticGapFill,
 };

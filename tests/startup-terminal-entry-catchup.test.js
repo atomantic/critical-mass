@@ -115,7 +115,6 @@ const makeEngine = (pair, adapterOverrides) => {
     exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
   engines.push(eng);
@@ -159,7 +158,6 @@ describe('startup catch-up for saved entries that went terminal offline (issue #
       exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
     });
 
@@ -263,7 +261,6 @@ describe('startup catch-up for saved entries that went terminal offline (issue #
       exportState: () => ({}),
       cancelAllEntries: async () => {},
       cancelAllLadderOrders: async () => {},
-      cancelTpOrder: async () => ({ cancelled: true }),
       handleOrderCancel: () => {},
     });
 

@@ -10,8 +10,7 @@ const { makeFillDedupKey } = require('./regime-pure-helpers');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
   buildBodyTpClosedTrade, isMergedSnapshotClosed, planLiveMergedDeduction, planClosedSnapshotDetach,
-  buildMergedSnapshotSellBooking, isSellBookedAsBody, isOwnLegacyCoreTp, untrackedSellRejectReason,
-  planCoreTpClose, collectCoreCycleBuyOrderIds, buildCoreTpClosedTrade,
+  buildMergedSnapshotSellBooking, isSellBookedAsBody,
 } = require('./regime-sell-booking');
 
 /**
@@ -25,7 +24,7 @@ const {
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
- * @property {(cycle: {stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {() => void} resaveAfterSizeOptimizerLive
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => object} getState
@@ -842,14 +841,13 @@ const createSellFillBooking = ({
   };
 
   /**
-   * Record a sell that must not close the cycle (synchronous): bodies are
-   * still active, or it is not the engine's own take-profit order. The
+   * Record a sell no body owns (synchronous): it never closes the cycle. The
    * position model is deliberately left untouched (issue #750); the ledger
    * keeps the fact as `untrackedSell`.
    * @param {Object} args
    * @param {string} args.sellOrderId
    * @param {Object} args.summary - aggregateFills result for the sell
-   * @param {string} args.reason - From untrackedSellRejectReason
+   * @param {string} args.reason - Why no body owns it (logged)
    * @param {number} args.remainingBodies
    */
   const markUntrackedSell = ({ sellOrderId, summary, reason, remainingBodies }) => {
@@ -875,171 +873,21 @@ const createSellFillBooking = ({
   };
 
   /**
-   * The claim-gated half of a legacy core TP close (synchronous): bump
-   * cyclesCompleted, apply the capital credit, emit tp_filled and feed the
-   * TP optimizer — once per order, gated by fillLedger.claimCapitalCredit
-   * (issue #679 follow-up).
-   *
-   * Only these truly non-idempotent counter bumps are gated, not the whole
-   * close. An earlier round of this fix gated resetCycle() and
-   * closedTrades.record behind this SAME claim, which stranded an in-progress
-   * cycle close forever whenever resetCycle()'s own network cancel call failed
-   * afterward: the claim was already persisted by claimCapitalCredit, so a
-   * retry never got back into the block to finish closing. Both of those retry
-   * safely on their own — closedTrades.record dedupes by sellOrderId alone (see
-   * dedupKeyFor in closed-trades.js), and resetCycle's state resets are already
-   * state-gated/idempotent (its one non-idempotent step,
-   * fillLedger.startNewCycle(), landing twice on a genuine retry only costs a
-   * spare cycle-number boundary — cosmetic, never a P&L figure) — so they stay
-   * UNGATED in the caller and always run.
-   *
-   * The size-optimizer sample is captured here (claim-gated, same reasoning as
-   * tp_filled) and fed AFTER resetCycle() runs — not inline — so the
-   * optimizer's real-balance network fetch (issue #694) never sits between the
-   * capital credit and resetCycle()'s fillLedger.startNewCycle() cycle-boundary
-   * flip. Widening that gap with an awaited round-trip would let a concurrent
-   * entry evaluation (gated only by isEntryInProgress(), not
-   * isMutatingPosition() — unlike refreshDrawdownGuard/consolidateDustBodies)
-   * land a buy fill that gets attributed to the closing cycle instead of the
-   * new one.
-   * @param {Object} args
-   * @param {string} args.sellOrderId
-   * @param {Object} args.summary - aggregateFills result for the sell
-   * @param {ReturnType<typeof planCoreTpClose>} args.close
-   * @returns {{stepsUsed: number, capitalDeployed: number}|null} The size-optimizer
-   *   sample, or null when a prior pass already claimed the credit
-   */
-  const claimCoreTpCapitalCredit = ({ sellOrderId, summary, close }) => {
-    const { pnl, holdbackAsset, soldCostBasis } = close;
-    if (!fillLedger.claimCapitalCredit(sellOrderId)) {
-      logger.info(
-        `ℹ️ [${exchange}] Untracked sell ${sellOrderId.slice(0, 8)} capital already credited — skipping re-apply, still completing the cycle close`,
-        { orderId: sellOrderId }
-      );
-      return null;
-    }
-    positionState.cyclesCompleted += 1;
-
-    // Capital was already claimed (fillLedger.claimCapitalCredit)
-    // above as the idempotency gate — apply it directly rather
-    // than calling creditCapitalGrowth, which would re-claim and
-    // (seeing it already claimed) skip applying pnl.
-    const prevMaxUsdc = config.maxUsdcDeployed;
-    config.maxUsdcDeployed = roundUSDC(config.maxUsdcDeployed + pnl);
-    updateRegimeConfig(exchange, pair, { maxUsdcDeployed: config.maxUsdcDeployed });
-
-    logger.info(`✅ [${exchange}] TP filled (untracked): ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}, capital: $${prevMaxUsdc}→$${config.maxUsdcDeployed}`);
-
-    // tp_filled + the optimizer recorders belong to the SAME
-    // claim-gated commit as cyclesCompleted++ / the capital credit.
-    // They were previously ungated, alongside
-    // resetCycle()/closedTrades.record — so a
-    // retry after the claim already succeeded (capital credited,
-    // resetCycle awaiting a network cancel that then failed) would
-    // re-emit tp_filled and re-feed the optimizers on every retry,
-    // and once resetCycle() DID complete, avgCostBasis is reset to
-    // 0, so a subsequent retry's actualTpPct calc below would also
-    // be wrong. resetCycle()/closedTrades.record stay outside this
-    // gate (they retry idempotently on their own).
-    const actualTpPct = positionState.avgCostBasis > 0
-      ? ((summary.avgPrice - positionState.avgCostBasis) / positionState.avgCostBasis) * 100
-      : 0;
-    tradeEvents.emitTradeEvent('tp_filled', exchange, `${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}`, {
-      assetAmount: summary.totalSize,
-      price: summary.avgPrice,
-      pnl,
-      holdbackAsset,
-      capitalGrowth: pnl,
-      newMaxUsdcDeployed: config.maxUsdcDeployed,
-    });
-    recordCycleForOptimizer({ optimalTpPct: actualTpPct, actualTpPct });
-    return {
-      stepsUsed: positionState.cycleBuys,
-      capitalDeployed: soldCostBasis,
-    };
-  };
-
-  /**
-   * Close the cycle on the engine's own legacy core TP fill, then acknowledge
-   * the order to the executor. Everything up to resetCycle() runs in one
-   * synchronous block, exactly as before; the acknowledgement follows the
-   * final save with no await between them.
-   * @param {Object} args
-   * @param {Object} args.fillData
-   * @param {Object} args.summary - aggregateFills result for the sell
-   * @param {Object} args.booking - Planned sell booking
-   */
-  const closeLegacyCoreTp = async ({ fillData, summary, booking }) => {
-    const close = planCoreTpClose({
-      summary, avgCostBasis: positionState.avgCostBasis, totalAsset: positionState.totalAsset,
-    });
-
-    positionState.assetOnOrder = 0;
-
-    const sizeOptimizerCycleData = claimCoreTpCapitalCredit({ sellOrderId: fillData.orderId, summary, close });
-
-    // Link current-cycle buy fills to this sell order for buy→sell display
-    // linkage (skip body-owned and timestamp-folded buys, #705).
-    const buyOrderIds = collectCoreCycleBuyOrderIds(fillLedger.getCurrentCycleFills());
-    fillLedger.annotateFillsByOrderIds(buyOrderIds, { sellOrderId: fillData.orderId });
-
-    // Preserve the legacy audit record before resetCycle clears its
-    // cost basis. Safe to call every pass — record() accumulates only a
-    // newly-booked tranche and leaves a replay unchanged.
-    closedTrades.record(buildCoreTpClosedTrade({
-      sellOrderId: fillData.orderId,
-      stamp: sellTradeStamp(summary),
-      recordedAt: Date.now(),
-      summary,
-      close,
-      avgCostBasis: positionState.avgCostBasis,
-      buyOrderIds,
-      source: fillData.source,
-    }), { additive: booking.additive });
-
-    // Record the optimizer sample even if resetCycle() throws: the retry
-    // of this fill finds claimCapitalCredit already spent and would never
-    // rebuild sizeOptimizerCycleData, dropping the cycle from the stats.
-    // (A throw comes from the ladder cancel, before any state mutation.)
-    // Not awaited, so its balance fetch (up to a 30s timeout) cannot delay
-    // the P&L-critical saves below; it never rejects, and re-saves once
-    // it resolves so the sample is not held only in memory.
-    try {
-      await resetCycle();
-    } finally {
-      if (sizeOptimizerCycleData) {
-        recordCycleForSizeOptimizer({
-          ...sizeOptimizerCycleData,
-          closedCoreTpOrderId: fillData.orderId,
-        }).catch(() => {}).finally(resaveAfterSizeOptimizerLive);
-      }
-    }
-    saveLiveState();
-    fillLedger.persist();
-
-    getOrderExecutor().handleOrderFill(fillData.orderId);
-  };
-
-  /**
-   * Book a sell with no matching live body: reject body-TP replays and foreign
-   * sells, or finish an owned legacy core TP close. Own the final executor
-   * acknowledgement here so guard returns keep their original skip semantics.
-   * The caller returns this promise directly: no new await separates the close's
-   * mutations, persistence, and acknowledgement.
+   * Book a sell with no matching live body or merge snapshot: finish a body
+   * TP close whose cycle reset is still owed, skip a body-TP replay, and mark
+   * every other sell `untrackedSell`. No body owns it, so it never closes a
+   * cycle, credits capital or books P&L (#2576).
    * @param {Object} args
    * @param {Object} args.fillData
    * @param {Array<Object>} args.fillsToAggregate - This pass's sell rows
-   * @param {Object} args.booking - Planned sell booking
-   * @param {string|null|undefined} args.entryCoreTpOrderId - Core TP id snapshotted before any await
    */
-  const handleUntrackedSellFill = async ({ fillData, fillsToAggregate, booking, entryCoreTpOrderId }) => {
-    // UNTRACKED SELL — could be a core TP from before migration
+  const handleUntrackedSellFill = async ({ fillData, fillsToAggregate }) => {
     const summary = fillLedger.aggregateFills(fillsToAggregate);
 
     // Guard: check if fills for this order are already annotated as body TP.
     // This catches duplicate body TP fills from cancel-and-replace races where both the
     // old and new TP orders fill simultaneously — the first is processed correctly, the
-    // second arrives after the body is removed and would otherwise trigger a false cycle.
+    // second arrives after the body is removed and would otherwise be marked untracked.
     const existingFills = fillLedger.getFillsForOrder(fillData.orderId);
     if (isSellBookedAsBody(existingFills)) {
       // A retry of a body TP close whose cycle reset failed after the sell
@@ -1057,44 +905,19 @@ const createSellFillBooking = ({
       return;
     }
 
-    // Guard (issue #672): only the engine's OWN legacy core TP may close
-    // the cycle. The exchange user channel delivers every sell on the
-    // product — a manual sale of reserves, the DCA/manual-trades tooling,
-    // scripts — and between celestial cycles there are no bodies, so
-    // without this a foreign sell was booked as a cycle close crediting
-    // its full proceeds to maxUsdcDeployed. Ownership is proven by:
-    //  - the core TP id snapshotted before any await, or still current;
-    //  - the executor tracking it as `take_profit` (pending, active, or
-    //    recently settled — covers polling-backstop / cancel-race paths);
-    //  - a prior pass having already claimed its capital credit — a
-    //    retry of a close whose resetCycle() already nulled
-    //    activeTpOrderId must still finish closing idempotently.
-    const sellOrderId = fillData.orderId;
-    const isOwnCoreTp = isOwnLegacyCoreTp({
-      sellOrderId,
-      entryCoreTpOrderId,
-      activeTpOrderId: positionState.activeTpOrderId,
-      isTrackedTpOrder: typeof getOrderExecutor().isTrackedTpOrder === 'function'
-        ? (orderId) => getOrderExecutor().isTrackedTpOrder(orderId)
-        : undefined,
-      existingFills,
-    });
-
-    // Guard: if celestial bodies still exist, this is NOT a legitimate cycle-closing TP.
-    // It's likely a duplicate/untracked satellite sell. Log and annotate but don't complete the cycle.
+    // The exchange user channel delivers every sell on the product — a manual
+    // sale of reserves, the DCA/manual-trades tooling, scripts, another fund's
+    // order — so a sell no body owns is never this fund's cycle close.
     const remainingBodies = (positionState.celestialBodies || []).length;
-    const reason = untrackedSellRejectReason({ remainingBodies, isOwnCoreTp });
-    if (reason) {
-      markUntrackedSell({ sellOrderId, summary, reason, remainingBodies });
-      getOrderExecutor().handleOrderFill(fillData.orderId);
-      return;
-    }
-
-    return closeLegacyCoreTp({ fillData, summary, booking });
+    const reason = remainingBodies > 0
+      ? `${remainingBodies} celestial bodies still active`
+      : 'no celestial body owns it (manual/external sell?)';
+    markUntrackedSell({ sellOrderId: fillData.orderId, summary, reason, remainingBodies });
+    getOrderExecutor().handleOrderFill(fillData.orderId);
   };
 
   const handleSellOrderFill = async (fillData, dedupRef, keepEntryTracked, {
-    ingestedFills, fillsToAggregate, entryCoreTpOrderId,
+    ingestedFills, fillsToAggregate,
   }) => {
     const unbookedSellFills = fillLedger.getUnbookedSellFills(fillData.orderId) || [];
     // Sell-fill dedup: skip if already processed (prevents double-processing across WS/reconcile/polling)
@@ -1154,7 +977,7 @@ const createSellFillBooking = ({
     if (bodyIdx !== -1) {
       await handleBodyTpFill({ fillData, summary, booking, bodies, bodyIdx, bookedTradeIds });
     } else {
-      return handleUntrackedSellFill({ fillData, fillsToAggregate, booking, entryCoreTpOrderId });
+      return handleUntrackedSellFill({ fillData, fillsToAggregate });
     }
 
     if (!keepEntryTracked) getOrderExecutor().handleOrderFill(fillData.orderId);

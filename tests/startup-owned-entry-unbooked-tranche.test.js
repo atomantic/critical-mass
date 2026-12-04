@@ -163,7 +163,6 @@ const bootEngine = async (pair, exchange, { trackerIngested = false } = {}) => {
     exportState: () => ({}),
     cancelAllEntries: async () => {},
     cancelAllLadderOrders: async () => {},
-    cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
   if (trackerIngested) {

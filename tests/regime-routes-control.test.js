@@ -1322,28 +1322,6 @@ describe('GET /api/:exchange/regime/open-orders', () => {
     });
   }
 
-  it('preserves the registered stopped-fund lookup failure as HTTP 503', async () => {
-    const handlers = new Map();
-    registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
-      resolvePair: (_exchange, pair) => pair,
-      fundKey: (exchange, pair) => `${exchange}/${pair}`,
-      regimeEngines: new Map(),
-      getMarketDataService: () => null,
-      loadRegimeStateSafe: () => ({ state: { position: { activeTpOrderId: 'saved-tp' } } }),
-      getAdapter: () => ({}),
-      logger: () => ({}),
-      lookupStoppedFundTpOrder: async () => ({ ok: false, error: 'Exchange lookup timed out' }),
-    });
-    const app = setupApp((channel, ...args) => handlers.get(channel)(...args));
-
-    const res = await invoke(app, route, reqFor({}));
-
-    assert.equal(res.statusCode, 503);
-    assert.deepEqual(res.body, {
-      running: false, success: false, error: 'Exchange lookup timed out', statusCode: 503,
-    });
-  });
-
   it('returns a corrupt-state refusal as HTTP 400 with the repair message', async () => {
     const reply = { running: false, success: false, error: 'Saved regime state is corrupt; repair it before restarting' };
     const app = setupApp(async () => reply);

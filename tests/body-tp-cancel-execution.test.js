@@ -112,7 +112,6 @@ const makeEngine = ({ cancelResult, adapter = {}, executor = {}, productDetails 
   pos.celestialBodies = [makeBody('tp-old')];
   pos.totalAsset = 0.01;
   pos.totalCostBasis = 500;
-  pos.activeTpOrderId = null;
   engines.push(eng);
   return { eng, placed, cancels };
 };
@@ -293,7 +292,6 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
         exportState: () => ({}),
         cancelAllEntries: async () => {},
         cancelAllLadderOrders: async () => {},
-        cancelTpOrder: async () => ({ cancelled: true }),
         handleOrderCancel: () => {},
       },
     });
@@ -466,7 +464,6 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
           exportState: () => ({}),
           cancelAllEntries: async () => {},
           cancelAllLadderOrders: async () => {},
-          cancelTpOrder: async () => ({ cancelled: true }),
           handleOrderCancel: () => {},
         },
       });

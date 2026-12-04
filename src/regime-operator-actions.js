@@ -139,7 +139,7 @@ const createOperatorActions = ({
    * handler so it never has to (a) instantiate a second ledger on the same
    * file (lost-update race), (b) write FIFO/closed-trades totals as
    * realizedPnL, or (c) blind-merge a rebuilt position into the live engine
-   * (which would null activeTpOrderId and resurrect stale bodies). It mutates
+   * (which would resurrect stale bodies). It mutates
    * derived accounting fields, including live-cycle counters when orphan
    * fills are recovered. A body owning recovered rows of its own buy order is
    * then grown through extendBody, which re-places that body's TP (#752).
@@ -481,18 +481,6 @@ const createOperatorActions = ({
     // instead (issue #232 follow-up).
     if (positionState.lifecycle === LIFECYCLE.DRAINING || positionState.lifecycle === LIFECYCLE.CLOSED) {
       return { success: false, message: `Fund lifecycle is ${positionState.lifecycle} — cycle reset is not applicable` };
-    }
-    // resetCycle() unconditionally nulls positionState.activeTpOrderId/assetOnOrder
-    // without cancelling the exchange order first — safe when it's called after
-    // that TP already filled (its only other call sites). A legacy core TP
-    // can still be live after reaching the cycle-buy cap, covering the whole
-    // accumulated position. Wiping tracking here would orphan a real order: a
-    // later fill would arrive with no positionState.activeTpOrderId to match,
-    // and a restart before it fills would lose the ability to restore it
-    // (issue #232 follow-up). Celestial mode is unaffected — its TPs live on
-    // each body, not on this legacy field.
-    if (positionState.activeTpOrderId) {
-      return { success: false, message: 'A take-profit order is still resting — cancel or wait for it before resetting the cycle' };
     }
     logger.info(`🔄 [${exchange}] Operator reset-cycle: cycleBuys ${positionState.cycleBuys} -> 0, starting new cycle`);
     await resetCycle({ resetKind: 'operator' });

@@ -10,8 +10,6 @@
 // Keep this list aligned with required OrderExecutor properties in types.js.
 const REQUIRED_EXECUTOR_METHODS = [
   'placeEntryBid',
-  'placeTakeProfitOrder',
-  'cancelTpOrder',
   'cancelAllEntries',
   'handleOrderFill',
   'handleOrderCancel',
@@ -19,7 +17,6 @@ const REQUIRED_EXECUTOR_METHODS = [
   'getPendingEntries',
   'restorePendingOrder',
   'markSettled',
-  'isTrackedTpOrder',
   'getOrderPlacedAt',
   'placeBodyTpOrder',
   'cancelBodyTpOrder',
@@ -33,8 +30,8 @@ const REQUIRED_EXECUTOR_METHODS = [
   'clearTimers',
 ];
 
-// Test-only accessors (`getActiveTpOrderId`, `getBodyByTpOrderId`) are exposed by
-// both executors under a `_test` namespace, not as contract methods (issue #1611).
+// The test-only accessor `getBodyByTpOrderId` is exposed by both executors
+// under a `_test` namespace, not as a contract method (issue #1611).
 
 /**
  * Validate that an executor implements all required methods

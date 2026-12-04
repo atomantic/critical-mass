@@ -316,9 +316,9 @@ describe('startup recovered position reconciliation', () => {
   });
 
   for (const scenario of [
-    { name: 'completed cycle keeps reserves outside the active position', buys: false, owned: false, active: false },
-    { name: 'legacy current-cycle buys override a stale completed snapshot', buys: true, owned: false, active: true },
-    { name: 'body-owned buys restore the cycle limit despite the retired setting', buys: true, owned: true, active: true,
+    { name: 'completed cycle keeps reserves outside the active position', buys: false, owned: false },
+    { name: 'unowned current-cycle buys count toward the cycle limit but add no position (#2576)', buys: true, owned: false },
+    { name: 'body-owned buys restore the cycle limit despite the retired setting', buys: true, owned: true,
       storedRegime: { celestialEnabled: false } },
   ]) {
     it(scenario.name, async () => {
@@ -358,13 +358,14 @@ describe('startup recovered position reconciliation', () => {
       };
       await assert.rejects(eng.start(), err => err === priceFailure);
       const position = eng._getPositionState();
-      assert.equal(position.totalAsset, scenario.active ? 0.01 : 0);
-      assert.equal(position.totalCostBasis, scenario.active ? 20 : 0);
-      assert.equal(position.avgCostBasis, scenario.active ? 2000 : 0);
-      assert.equal(position.cycleBuys, scenario.active ? 1 : 0, 'ledger count overrides both saved and rebuilt counters');
+      // Position totals come only from bodies; there are none here.
+      assert.equal(position.totalAsset, 0);
+      assert.equal(position.totalCostBasis, 0);
+      assert.equal(position.avgCostBasis, 0);
+      assert.equal(position.cycleBuys, scenario.buys ? 1 : 0, 'ledger count overrides both saved and rebuilt counters');
       assert.equal(position.cyclesCompleted, 3);
-      assert.equal(position.activeTpOrderId, 'saved-tp');
-      assert.equal(position.lastTpPrice, 2050);
+      assert.equal('activeTpOrderId' in position, false, 'the retired TP pointer is dropped on load');
+      assert.equal('lastTpPrice' in position, false);
       assert.equal(position.lastEntryPrice, 1900, 'zero rebuilt price preserves saved price');
       assert.equal(position.lastEntryTime, 5678, 'nonzero rebuilt time supersedes saved time');
       assert.equal(position.anchorPrice, 1800);

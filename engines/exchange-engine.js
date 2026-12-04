@@ -63,7 +63,6 @@ const { getAdapter } = require('../src/adapters');
 const { scrubSecretText } = require('../src/ai-security');
 const { registerProcessGuards } = require('../src/process-guard');
 const { resolveIpcPort } = require('../src/ipc-port-defaults');
-const { lookupStoppedFundTpOrder } = require('../src/stopped-fund-tp-lookup');
 const { createEngineShutdown } = require('../src/engine-shutdown');
 
 /**
@@ -313,7 +312,7 @@ registerRegimeIpcHandlers(ipcServer, {
   getFundConfig, getMarketDataService, getChartData, getAdapter,
   loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
   LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
-  lookupStoppedFundTpOrder, createManualTradeImporter,
+  createManualTradeImporter,
   fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks,
   isStartInFlight, convertingFunds,
 });

@@ -3,8 +3,8 @@
 // factory's contract in isolation — the exposed surface, the sell size a body
 // TP is placed for (body quantity less the planned holdback), the order of the
 // executor call, the ownership handoff and the buy-link annotation, the
-// engine-owned in-flight guard, the legacy single-TP fall-through, and the
-// call-time accessors for the bindings the engine reassigns. Engine-level
+// engine-owned in-flight guard, the zero-body no-op (the legacy single TP is
+// retired, #2576), and the call-time accessors for the bindings the engine reassigns. Engine-level
 // behavior stays covered by the body-TP, merge, reconcile and startup suites
 // that drive a real engine.
 const { describe, it } = require('node:test');
@@ -28,18 +28,12 @@ const make = (overrides = {}) => {
   const positionState = createInitialRegimePositionState();
   const positionSizer = createPositionSizer('coinbase', config);
   const live = {
-    adapter: { getOrder: async (orderId) => { calls.push(['getOrder', orderId]); return { filledSize: '0.4', filledValue: '40.4', averageFilledPrice: '101', totalFees: '0.04' }; } },
     orderExecutor: {
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
         calls.push(['placeBodyTpOrder', sellQty, tpPrice, bodyId, avgPrice]);
         if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-1' });
         return { success: true, orderId: 'tp-1' };
       },
-      placeTakeProfitOrder: async (sellQty, tpPrice, options) => {
-        calls.push(['placeTakeProfitOrder', sellQty, tpPrice, options]);
-        return { success: true, orderId: 'legacy-tp', updated: true };
-      },
-      cancelTpOrder: async () => { calls.push('cancelTpOrder'); },
       markSettled: (orderId) => { calls.push(['markSettled', orderId]); },
     },
     marketState: { recentSwing: 0, lastPrice: 100 },
@@ -57,24 +51,21 @@ const make = (overrides = {}) => {
     getMacroRegime: () => null,
     positionSizer,
     tpPlacementInFlight: new Set(), dustWaitLoggedQty: new Map(),
-    getAdapter: () => live.adapter,
     getOrderExecutor: () => live.orderExecutor,
     getMarketState: () => live.marketState,
     getPriceIncrement: () => live.priceIncrement,
     getProductDetails: () => live.productDetails,
-    lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
-    handleOrderFill: async (fillData) => { calls.push(['handleOrderFill', fillData]); },
     saveLiveStateGuarded: (reason) => { calls.push(['saveLiveStateGuarded', reason]); return true; },
     ...overrides,
   };
   const {
     regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
-    getProductDetails, handleOrderFill, saveLiveStateGuarded,
+    getProductDetails, saveLiveStateGuarded,
     ...core
   } = deps;
   const api = createTpPlacement({
     core, regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
-    getProductDetails, handleOrderFill, saveLiveStateGuarded,
+    getProductDetails, saveLiveStateGuarded,
   });
   return { api, calls, config, positionState, positionSizer, live, deps };
 };
@@ -212,66 +203,43 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.equal(b.tpOrderId, 'tp-2');
   });
 
-  it('placeTakeProfitOrder with bodies cancels an unowned legacy TP and places only the missing body TPs', async () => {
+  it('placeTakeProfitOrder places only the missing body TPs', async () => {
     const { api, calls, positionState } = make();
     const covered = body('buy-1', 0.4, 100);
     covered.tpOrderId = 'tp-existing';
     const missing = body('buy-2', 0.4, 100);
     positionState.celestialBodies = [covered, missing];
-    positionState.activeTpOrderId = 'legacy-tp';
-    positionState.lastTpPrice = 105;
     await api.placeTakeProfitOrder();
-    assert.equal(calls[0], 'cancelTpOrder');
     assert.deepEqual(calls.filter((call) => call[0] === 'placeBodyTpOrder').map((call) => call[3]), [missing.id]);
-    assert.equal(positionState.activeTpOrderId, null);
-    assert.equal(positionState.lastTpPrice, 0);
     assert.equal(covered.tpOrderId, 'tp-existing');
     assert.equal(missing.tpOrderId, 'tp-1');
   });
 
-  it('with no bodies it falls through to the legacy single TP, sized after the holdback, and links the core buys', async () => {
-    const { api, calls, positionState, positionSizer, deps } = make();
-    deps.fillLedger.getCurrentCycleFills = () => [
-      { side: 'buy', orderId: 'core-1' },
-      { side: 'buy', orderId: 'body-owned', isBodyOwned: true },
-      { side: 'buy', orderId: 'folded', cycleAttribution: 'timeframe' },
-      { side: 'sell', orderId: 'sell-1' },
-    ];
+  it('with no bodies it places no sell, even with asset no body owns in the position (#2576)', async () => {
+    const { api, calls, positionState, live } = make();
+    let placements = 0;
+    live.orderExecutor = new Proxy({}, { get: () => () => { placements += 1; } });
     positionState.celestialBodies = [];
     positionState.totalAsset = 0.4;
+    positionState.totalCostBasis = 40;
     positionState.avgCostBasis = 100;
-    const expected = positionSizer.calculateTakeProfitSize(0.4, 100, 101);
-    await api.placeTakeProfitOrder({ forceUpdate: true });
-    assert.deepEqual(calls, [
-      ['placeTakeProfitOrder', expected.sellQty, 101, { forceUpdate: true }],
-      ['annotateFillsByOrderIds', ['core-1'], { sellOrderId: 'legacy-tp' }],
-    ]);
-    assert.ok(expected.sellQty < 0.4);
-    assert.equal(positionState.activeTpOrderId, 'legacy-tp');
-    assert.equal(positionState.lastTpPrice, 101);
-    assert.equal(positionState.assetOnOrder, expected.sellQty);
+    await api.placeTakeProfitOrder();
+    assert.equal(placements, 0, 'the executor is never asked to place or cancel anything');
+    assert.deepEqual(calls, []);
+    assert.equal('activeTpOrderId' in positionState, false);
   });
 
-  it('a legacy TP that filled during its own cancel-and-replace is settled, then routed through the fill pipeline', async () => {
-    const { api, calls, positionState, live } = make();
-    positionState.celestialBodies = [];
-    positionState.totalAsset = 0.4;
-    positionState.avgCostBasis = 100;
-    live.orderExecutor = {
-      placeTakeProfitOrder: async () => ({ filledDuringCancel: true, filledOrderId: 'old-tp', filledSize: 0 }),
-      markSettled: (orderId) => { calls.push(['markSettled', orderId]); },
-    };
-    await api.placeTakeProfitOrder();
-    assert.deepEqual(calls, [
-      // No fill fields on the cancel result: fetched through the swapped-in adapter.
-      ['getOrder', 'old-tp'],
-      ['markSettled', 'old-tp'],
-      ['handleOrderFill', {
-        orderId: 'old-tp', side: 'sell', status: 'FILLED',
-        filledSize: 0.4, filledValue: 40.4, averageFilledPrice: 101, totalFees: 0.04,
-      }],
-    ]);
-    assert.equal(positionState.activeTpOrderId, null);
+  it('stops before the next body once yieldWhile turns true', async () => {
+    const { api, calls, positionState } = make();
+    const first = body('buy-1', 0.4, 100);
+    const second = body('buy-2', 0.4, 100);
+    positionState.celestialBodies = [first, second];
+    let yieldNow = false;
+    const placing = api.placeTakeProfitOrder({ yieldWhile: () => yieldNow });
+    yieldNow = true;
+    await placing;
+    assert.deepEqual(calls.filter((call) => call[0] === 'placeBodyTpOrder').map((call) => call[3]), [first.id]);
+    assert.equal(second.tpOrderId, null);
   });
 });
 

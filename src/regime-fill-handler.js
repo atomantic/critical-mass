@@ -382,11 +382,6 @@ const createFillHandler = ({
     // CANCELLED-with-execution is terminal even when isPartialFill is true.
     const keepEntryTracked = fillData.isPartialFill
       && fillData.side?.toLowerCase() === 'buy' && !isTerminalStatus(fillData);
-    // Snapshot the legacy core TP id BEFORE any await (issue #672): a
-    // concurrent fill's resetCycle() nulls positionState.activeTpOrderId, and
-    // the untracked-sell branch must still recognise this order as the
-    // engine's own TP when deciding whether it may close the cycle.
-    const entryCoreTpOrderId = positionState.activeTpOrderId;
     // Freeze a partially-filled sell before resizing — see cancelPartialFillOrder.
     if (fillData.isPartialFill && fillData.side?.toLowerCase() === 'sell') {
       // A body a gated orphan may be selling keeps its working TP: freezing
@@ -422,7 +417,7 @@ const createFillHandler = ({
       });
     } else if (fillData.side.toLowerCase() === 'sell') {
       return handleSellOrderFill(fillData, dedupRef, keepEntryTracked, {
-        ingestedFills, fillsToAggregate, entryCoreTpOrderId,
+        ingestedFills, fillsToAggregate,
       });
     }
 

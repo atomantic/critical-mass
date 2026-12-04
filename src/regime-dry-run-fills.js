@@ -20,7 +20,7 @@
  * @property {() => import('./types').RegimePositionState} getPositionState
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
- * @property {(cycle: {stepsUsed: number, capitalDeployed: number, closedCoreTpOrderId?: string}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveDryRunState']} saveDryRunState
  * @property {() => void} resaveAfterSizeOptimizerDryRun
  * @property {typeof import('./volatility-utils').roundPrice} roundPrice

@@ -55,7 +55,7 @@ const make = (overrides = {}) => {
     getState: () => ({}), getStatus: () => ({}),
     bookMergeTpCancelExecution: async () => 'booked', completeMergeSnapshot: () => {},
     cancelBodyTpForReplace: async () => 'cancelled',
-    placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true, placeTakeProfitOrder: async () => {},
+    placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true,
     resetCycle: async () => {},
     getAllocatedCapital: () => 0,
     buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0 }),

@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Decide what startup recovery does with each open SELL on the fund's product
- * that no celestial body and no legacy TP tracks (an "untracked" sell).
+ * that no celestial body tracks (an "untracked" sell).
  *
  * Ownership is proven only by the fund-scoped client order id every regime
  * placement carries (src/engine-client-order-id.js). The cases, first match

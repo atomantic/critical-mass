@@ -468,23 +468,10 @@ const createStoppedFundOrderTracker = ({
 
   // Pre-populate trackedOrders from a position (called at startup and on
   // every cache reload) so the WS feed can detect fills/cancels for every
-  // persisted live order — TPs (sell), pending entries (buy), and ladder
+  // persisted live order — body TPs (sell), pending entries (buy), and ladder
   // entries (buy) — while the engine is stopped. Skips anything already
   // seen settled.
   const trackPersistedOrders = (pos) => {
-    if (pos?.activeTpOrderId && !trackedOrders.has(pos.activeTpOrderId) && !settledOrderIds.has(pos.activeTpOrderId)) {
-      trackedOrders.set(pos.activeTpOrderId, {
-        type: 'take_profit',
-        price: pos.lastTpPrice || 0,
-        size: pos.assetOnOrder || pos.totalAsset || 0,
-        placedAt: pos.lastEntryTime || Date.now(),
-        status: 'open',
-      });
-      getLogger().info(`📋 [${exchange}] Market data service tracking core TP: ${pos.activeTpOrderId}`, {
-        orderId: pos.activeTpOrderId,
-        orderType: 'take_profit',
-      });
-    }
     for (const body of (pos?.celestialBodies || [])) {
       if (!body.tpOrderId || trackedOrders.has(body.tpOrderId) || settledOrderIds.has(body.tpOrderId)) continue;
       trackedOrders.set(body.tpOrderId, {
