@@ -117,10 +117,6 @@ const createHarness = (overrides = {}) => {
     return queue.length ? queue.shift() : { drained: true };
   };
 
-  const wireMarketDataCallbacks = (exchange, pair) => {
-    calls.push({ op: 'wireMarketDataCallbacks', exchange, pair });
-  };
-
   const invalidateStandaloneLedger = (exchange, pair) => {
     calls.push({ op: 'invalidateStandaloneLedger', exchange, pair });
   };
@@ -144,7 +140,6 @@ const createHarness = (overrides = {}) => {
     createEngineCallbacks,
     startMarketDataService,
     fenceMarketDataService,
-    wireMarketDataCallbacks,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
   };
@@ -255,7 +250,6 @@ describe('engine-lifecycle-handlers', () => {
       const restoreIdx = firstIndex(h.calls, 'startMarketDataService', PAIR_A);
       assert.ok(restoreIdx > firstIndex(h.calls, 'engine.stop', PAIR_A), 'standalone consumer restored after engine teardown');
       assert.equal(h.calls[restoreIdx].engineRegistered, false);
-      assert.ok(firstIndex(h.calls, 'wireMarketDataCallbacks', PAIR_A) > restoreIdx);
     });
 
     it('does not strand a registered engine when engine.start() throws instead of resolving (issue #679 follow-up)', async () => {
@@ -432,13 +426,11 @@ describe('engine-lifecycle-handlers', () => {
 
       const stopIdx = firstIndex(h.calls, 'engine.stop', PAIR_A);
       const startIdx = firstIndex(h.calls, 'startMarketDataService', PAIR_A);
-      const wireIdx = firstIndex(h.calls, 'wireMarketDataCallbacks', PAIR_A);
       const flagIdx = firstIndex(h.calls, 'saveRegimeRunningFlag', PAIR_A);
 
-      assert.ok(stopIdx > -1 && startIdx > -1 && wireIdx > -1 && flagIdx > -1);
+      assert.ok(stopIdx > -1 && startIdx > -1 && flagIdx > -1);
       assert.ok(stopIdx < startIdx, 'the consumer must not load the ledger until the engine has flushed it');
       assert.ok(stopIdx < flagIdx && flagIdx < startIdx, 'stop intent is persisted before the handover (#1552)');
-      assert.ok(startIdx < wireIdx);
       assert.equal(h.calls[startIdx].engineRegistered, true, 'the engine keeps the fund until the transfer completes');
       assert.ok(firstIndex(h.calls, 'invalidateStandaloneLedger', PAIR_A) > startIdx);
 
@@ -524,7 +516,6 @@ describe('engine-lifecycle-handlers', () => {
         // reported via warning logs, not surfaced as a failed stop.
         assert.deepEqual(result, { success: true, exchange: EXCHANGE, pair: PAIR_A, stopped: true });
         assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 1, 'one attempt, after the flush');
-        assert.equal(countOf(h.calls, 'wireMarketDataCallbacks', PAIR_A), 0);
         assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
         assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_A)), false);
       });

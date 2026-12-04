@@ -39,9 +39,8 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string, pair: string) => boolean} [isDryRunFund] - Whether the fund runs on paper (defaults to the config check); a dry-run fund's lifecycle is read from its paper state
  * @property {(exchange: string, pair: string, fundConfig: Object, callbacks: Object) => Object} createRegimeEngine - Regime engine factory
  * @property {(exchange: string, pair: string) => Object} createEngineCallbacks - Builds the callbacks handed to a new regime engine
- * @property {(exchange: string, pair: string) => Promise<{success: boolean, error?: string, message?: string}>} startMarketDataService - Starts the standalone market-data service for a fund
+ * @property {(exchange: string, pair: string) => Promise<{success: boolean, error?: string, message?: string}>} startMarketDataService - Starts the standalone market-data service with status forwarding
  * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} fenceMarketDataService - Stops the standalone service and joins its in-flight start and order work; drained:false when it could not confirm. Required: a fence that cannot join would let two ledger writers overlap
- * @property {(exchange: string, pair: string) => void} wireMarketDataCallbacks - Wires a running standalone market-data service's callbacks
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string, isRunning: boolean) => void} saveRegimeRunningFlag - Persists the fund's running flag to disk
  * @property {(exchange: string, pair: string) => {recovered: boolean}} [recoverPendingImport] - Completes/discards an interrupted DCA import; throws when the fund must stay offline (issue #860)
@@ -76,7 +75,6 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     createRegimeEngine,
     createEngineCallbacks,
     startMarketDataService,
-    wireMarketDataCallbacks,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     fenceMarketDataService,
@@ -100,7 +98,6 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
       fundLogger.warn(`⚠️ [${label}] Standalone market-data-service not available (${result?.error || 'unknown'}) — fund has no WS service while stopped`, { error: result?.error || 'unknown' });
       return result;
     }
-    wireMarketDataCallbacks(exchange, pair);
     const unrecovered = result.gapRecovery?.failed || [];
     if (unrecovered.length) {
       fundLogger.warn(`⚠️ [${label}] Handover gap recovery could not confirm ${unrecovered.length} order(s); engine startup reconciliation will recheck them`, { orderIds: unrecovered });

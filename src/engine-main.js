@@ -182,6 +182,12 @@ const runEngine = ({ proc = process } = {}) => {
     });
   };
 
+  const startMarketDataServiceWithCallbacks = async (exchange, pair) => {
+    const result = await startMarketDataService(exchange, pair);
+    if (result?.success) wireMarketDataCallbacks(exchange, pair);
+    return result;
+  };
+
   const createEngineCallbacks = (exchange, pair) => ({
     onHealthChange: (mode, reason) =>
       ioProxy.emit('regime:health', { exchange, pair, mode, reason, message: reason || `Health: ${mode}` }),
@@ -245,9 +251,8 @@ const runEngine = ({ proc = process } = {}) => {
     LIFECYCLE,
     createRegimeEngine,
     createEngineCallbacks,
-    startMarketDataService,
+    startMarketDataService: startMarketDataServiceWithCallbacks,
     fenceMarketDataService,
-    wireMarketDataCallbacks,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     recoverPendingImport: recoverDcaImport,
@@ -262,7 +267,7 @@ const runEngine = ({ proc = process } = {}) => {
   backupRecovery = registerEngineBackupHandlers(ipcServer, {
     regimeEngines, getMarketFunds: getActiveMarketDataFunds,
     stopMarketServices: stopAllMarketDataServices, drainMarketStarts: drainMarketDataStarts,
-    drainPendingWrites, startMarketService: startMarketDataService, drainStarts: async () => { await settleStarts(); },
+    drainPendingWrites, startMarketService: startMarketDataServiceWithCallbacks, drainStarts: async () => { await settleStarts(); },
     pauseBuffers: shutdownAllBuffers, resumeBuffers: resumeAllBuffers,
     // A gateway that dies mid-backup can never send backup-resume; the window
     // reopens the held fences and restarts paused producers itself once its
@@ -326,7 +331,7 @@ const runEngine = ({ proc = process } = {}) => {
     loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
-    fenceMarketDataService, startMarketDataService, wireMarketDataCallbacks,
+    fenceMarketDataService, startMarketDataService: startMarketDataServiceWithCallbacks,
     isStartInFlight, convertingFunds,
   });
 
@@ -394,8 +399,7 @@ const runEngine = ({ proc = process } = {}) => {
         const regimeConfig = getRegimeConfig(exchange, fundPair);
         if (regimeConfig && Object.keys(regimeConfig).length > 0) {
           fundLogger.info(`ℹ️ 📊 [${label}] Starting market data service...`);
-          startMarketDataService(exchange, fundPair)
-            .then(() => wireMarketDataCallbacks(exchange, fundPair))
+          startMarketDataServiceWithCallbacks(exchange, fundPair)
             .catch((err) => {
               fundLogger.warn(`⚠️ [${label}] Failed to start market data service: ${err.message}`, { error: err.message });
             });
