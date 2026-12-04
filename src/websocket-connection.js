@@ -28,7 +28,7 @@ const { EventEmitter } = require('node:events');
  *   state: 'connecting' | 'open' | 'closing' | 'closed',
  *   isOpen: () => boolean,
  *   isConnecting: () => boolean,
- *   send: (data: string | Buffer<ArrayBuffer>) => boolean,
+ *   send: (data: string | Buffer) => boolean,
  *   close: (code?: number, reason?: string) => void,
  *   terminate: (reason?: string) => void,
  * }} WebSocketConnection
@@ -108,7 +108,9 @@ const connectWebSocket = (url, init) => {
   emitter.isConnecting = () => state === 'connecting';
   emitter.send = (data) => {
     if (state !== 'open') return false;
-    socket.send(data);
+    // lib.dom types send() as BufferSource over ArrayBuffer only; Node's
+    // WebSocket sends any Buffer, whatever its backing store.
+    socket.send(/** @type {string | Buffer<ArrayBuffer>} */ (data));
     return true;
   };
   emitter.terminate = (reason = 'terminated') => {

@@ -21,13 +21,17 @@
 const { createContextLogger } = require('./logger');
 const { scrubSecretText } = require('./ai-security');
 
-// Whether a value is a usable HTTP status code for our own response — guards
-// against adapter/exchange errors whose `.status` carries a different
-// convention (e.g. the string 'network' or 'unknown' set by the exchange
-// adapters — see src/adapters/*/api.js), which would otherwise crash
-// `res.status()` or produce a nonsensical code.
-/** @param {unknown} value @returns {value is number} */
-const isHttpStatus = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 400 && value < 600;
+/**
+ * The value when it is a usable HTTP error status (400-599) for our own
+ * response. Guards against adapter/exchange errors whose `.status` carries a
+ * different convention (e.g. the string 'network' or 'unknown' set by the
+ * exchange adapters — see each src/adapters/<exchange>/api.js), which would otherwise crash
+ * `res.status()` or produce a nonsensical code.
+ * @param {unknown} value
+ * @returns {number|undefined}
+ */
+const asHttpErrorStatus = (value) =>
+  (typeof value === 'number' && Number.isInteger(value) && value >= 400 && value < 600 ? value : undefined);
 
 const routeErrorLogger = createContextLogger({ module: 'server' });
 
@@ -40,11 +44,7 @@ const routeErrorLogger = createContextLogger({ module: 'server' });
 const errorMiddleware = (err, req, res, next) => {
   if (res.headersSent) return next(err);
 
-  const status = isHttpStatus(err?.status)
-    ? err.status
-    : isHttpStatus(err?.statusCode)
-      ? err.statusCode
-      : 500;
+  const status = asHttpErrorStatus(err?.status) ?? asHttpErrorStatus(err?.statusCode) ?? 500;
 
   // Unexpected details are useful to the signed-in operator, but must not be
   // disclosed on errors raised before authentication succeeds. Never include
