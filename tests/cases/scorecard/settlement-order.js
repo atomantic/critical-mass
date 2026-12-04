@@ -5,6 +5,7 @@ const fs = require('fs/promises')
 const os = require('os')
 const path = require('path')
 const { createScorecard, buildOutcomeRecord } = require('../../../src/updown/scorecard')
+const { tempDir, stopOnExit } = require('./temp-dir')
 
 const io = { to: () => ({ emit() {} }) }
 const MIN = 60_000
@@ -75,8 +76,7 @@ describe('scorecard settlement order and rolling tallies (#2525)', () => {
   it('orders restart-backfilled outcomes by settlement time before trimming the ring', async (t) => {
     const now = Date.parse('2026-05-01T12:00:00.000Z')
     t.mock.timers.enable({ apis: ['Date'], now })
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-settlement-order-'))
-    t.after(() => fs.rm(dir, { recursive: true, force: true }))
+    const dir = tempDir(t, 'scorecard-settlement-order-')
     const prediction = (id, ts, price) => ({
       type: 'prediction', id, ts: new Date(ts).toISOString(), price,
       compositeScore: 30, compositeDirection: 'up', timeframes: {}, contract: null,

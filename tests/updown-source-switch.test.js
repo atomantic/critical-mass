@@ -20,9 +20,14 @@ const { readJSON, writeJSON } = require('../src/shared-utils')
 const T0 = Date.UTC(2026, 0, 1)
 const ARCHIVE_NAME = 'source-coinbase-2026-01-01T00-00-00-000Z'
 const candle = (timestamp, close) => ({ timestamp, open: close, high: close, low: close, close, volume: 1 })
+// A cleanup hook that throws skips the hooks after it, so a failed removal is ignored:
+// the test wrapper deletes its whole temp root at the end of every run.
+const removeDir = (dir) => {
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) } catch {}
+}
 const tempDir = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => removeDir(dir))
   return dir
 }
 const jsonl = (records) => records.map(r => JSON.stringify(r)).join('\n') + '\n'
@@ -178,13 +183,17 @@ describe('archiveAndReset', () => {
 
 describe('scorecard.resetHistory', () => {
   it('adaptive weights reset to defaults', async t => {
+    /** @type {any} */
+    let scorecard = null
+    // Registered before tempDir so the scorecard stops before its directory is removed.
+    t.after(() => scorecard?.stop())
     const scorecardDir = tempDir(t)
     const lead = INDICATORS[0]
     const trained = Array.from({ length: 12 }, (_, i) => outcome(`p${i}`, '1m', true, {
       indicatorTfResults: { [lead]: { '1m': { direction: 'up', correct: true } } },
     }))
     fs.writeFileSync(path.join(scorecardDir, '2025-12-31.jsonl'), jsonl([prediction('p0', 'up'), ...trained]))
-    const scorecard = createScorecard({
+    scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => null,
       contractFn: () => null,
@@ -192,7 +201,6 @@ describe('scorecard.resetHistory', () => {
       journalWriter: async () => {},
     })
     await scorecard.start(() => null)
-    t.after(() => scorecard.stop())
     const hydrated = scorecard.getMetrics()
     assert.notDeepEqual(hydrated.adaptiveWeights, INDICATOR_WEIGHTS, 'fixture trains the weights')
     assert.equal(hydrated.totalPredictions, 1)
@@ -217,7 +225,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
   let service = null
   // One hook: stop (which saves) before the directory is removed.
   t.after(() => {
-    try { service?.stop() } finally { fs.rmSync(DATA_DIR, { recursive: true, force: true }) }
+    try { service?.stop() } finally { removeDir(DATA_DIR) }
   })
   const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
   const statePath = path.join(DATA_DIR, 'updown-state.json')

@@ -1,0 +1,1 @@
+- Developer tooling only: the scorecard tests now wait for a released journal write and stop the scorecard before removing its temp directory, so a cleanup race can no longer hang the backend suite, and the test runner now fails a hung run after 5 minutes instead of 15.

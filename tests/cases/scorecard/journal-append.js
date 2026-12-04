@@ -2,15 +2,10 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { tempDir, stopOnExit } = require('./temp-dir');
 const { appendScorecardRecord } = require('../../../src/updown/scorecard-maintenance');
 
-const tempDir = (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-append-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return directory;
-};
 
 // Each append finishes sooner than the one before it, so appends that were not
 // ordered in process would land newest first.
@@ -25,7 +20,7 @@ const slowerFirst = (t) => {
 };
 
 it('concurrent batched appends land as whole lines in call order, with no lock directory', async (t) => {
-  const directory = tempDir(t);
+  const directory = tempDir(t, 'scorecard-append-');
   const file = path.join(directory, '2026-01-01.jsonl');
   slowerFirst(t);
   const batches = Array.from({ length: 8 }, (_, b) =>
@@ -49,7 +44,7 @@ it('concurrent batched appends land as whole lines in call order, with no lock d
 });
 
 it('a failed append rejects its own caller and the next append still runs', async (t) => {
-  const directory = tempDir(t);
+  const directory = tempDir(t, 'scorecard-append-');
   const file = path.join(directory, '2026-01-01.jsonl');
   const missing = path.join(directory, 'missing', '2026-01-01.jsonl');
 
@@ -65,7 +60,7 @@ it('a failed append rejects its own caller and the next append still runs', asyn
 // in-flight append held. A stop() + start() must still see that append.
 it('a restart hydrates an append that was still running when the scorecard stopped', async (t) => {
   const { createScorecard } = require('../../../src/updown/scorecard');
-  const directory = tempDir(t);
+  const directory = tempDir(t, 'scorecard-append-');
   const original = fs.promises.appendFile;
   t.mock.method(fs.promises, 'appendFile', async (...args) => {
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -77,7 +72,7 @@ it('a restart hydrates an append that was still running when the scorecard stopp
     scorecardDir: directory,
     retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
   });
-  t.after(() => scorecard.stop());
+  stopOnExit(t, scorecard);
 
   await scorecard.start(() => null);
   scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
@@ -91,23 +86,30 @@ it('a restart hydrates an append that was still running when the scorecard stopp
 // scorecard while the append it timed out on is still running.
 it('startup hydrates after a bounded wait when an append stalls', async (t) => {
   const { createScorecard } = require('../../../src/updown/scorecard');
-  const directory = tempDir(t);
+  /** @type {any} */
+  let scorecard = null;
+  // Registered before tempDir so the scorecard stops before its directory is removed.
+  t.after(() => scorecard?.stop());
+  const directory = tempDir(t, 'scorecard-append-');
   /** @type {() => void} */
   let release = () => {};
   const stalled = new Promise(resolve => { release = () => resolve(undefined); });
   const original = fs.promises.appendFile;
+  /** @type {Promise<unknown>[]} */
+  const writes = [];
   t.mock.method(fs.promises, 'appendFile', async (...args) => {
     await stalled;
-    return original(...args);
+    const write = original(...args);
+    writes.push(write);
+    return write;
   });
-  const scorecard = createScorecard({
+  scorecard = createScorecard({
     io: { to: () => ({ emit: () => {} }) },
     lastPriceFn: () => 100,
     scorecardDir: directory,
     retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
     appendSettleWaitMs: 50,
   });
-  t.after(() => scorecard.stop());
 
   await scorecard.start(() => null);
   scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
@@ -117,4 +119,7 @@ it('startup hydrates after a bounded wait when an append stalls', async (t) => {
   release();
   assert.equal(outcome, 'started');
   await restarted;
+  // The released write must land before the temp dir goes away.
+  await new Promise(resolve => setImmediate(resolve));
+  await Promise.allSettled(writes);
 });

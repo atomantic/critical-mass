@@ -8,10 +8,10 @@ const registerRoutes = require('../../../src/routes/updown-routes')
 const { createScorecardJournalReader } = require('../../../src/updown/scorecard-journal-reader')
 const { createScorecard } = require('../../../src/updown/scorecard')
 const analytics = require('../../../src/updown/scorecard-analytics')
+const { tempDir, stopOnExit } = require('./temp-dir')
 
 it('live hydration and the registered historical endpoint agree on mixed-version outcomes', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-parity-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'scorecard-parity-')
   const journalDir = path.join(dir, 'scorecard')
   fs.mkdirSync(journalDir)
   const date = new Date().toISOString().slice(0, 10)
