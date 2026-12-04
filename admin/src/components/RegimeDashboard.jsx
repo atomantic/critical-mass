@@ -120,7 +120,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} />
 
       {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
-        <EmptyRegimeState isDryRun={isDryRun} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+        <>
+          <EmptyRegimeState isDryRun={isDryRun} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+          {/* A fund with no price or position still shows the backfilled candle history. */}
+          {priceHistory.length > 0 && (
+            <RegimePriceChart priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
+          )}
+        </>
       ) : status ? (
         <>
           {/* Live Status Bar */}
