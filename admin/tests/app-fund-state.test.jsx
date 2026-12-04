@@ -9,6 +9,9 @@ import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { deferred } from './fixtures/deferred'
 
+// The Simple DCA banner has its own tests (legacy-dca-notice.test.jsx).
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+
 
 // Keep App, router, fund selector and ConfigEditor real. Socket traffic is the
 // only mocked UI boundary: all HTTP below is synthetic and never leaves jsdom.

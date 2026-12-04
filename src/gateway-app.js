@@ -257,6 +257,7 @@ const createGateway = () => {
   require('./routes/exchange-routes')(routes, sharedDeps);
   require('./routes/regime-routes')(routes, sharedDeps);
   require('./routes/keys-routes')(routes, sharedDeps);
+  require('./routes/legacy-dca-routes')(routes);
 
   // ============ Health Aggregation ============
 

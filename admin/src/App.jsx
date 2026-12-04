@@ -17,6 +17,7 @@ import {
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import AlertBanner from './components/sentinel/AlertBanner'
+import LegacyDcaBanner from './components/LegacyDcaBanner'
 import { ToastProvider } from './components/ui/Toast'
 import { useToast } from './components/useToast'
 import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES } from './utils/tradeEventToToast.mjs'
@@ -203,6 +204,9 @@ function AppContent() {
 
         {/* Global Alert Banner */}
         <AlertBanner />
+
+        {/* Funds that still hold unconverted Simple DCA records */}
+        <LegacyDcaBanner fundKey={`${currentExchange}/${currentPair}`} />
 
         <FundLifecycleDialogs
           currentExchange={currentExchange}

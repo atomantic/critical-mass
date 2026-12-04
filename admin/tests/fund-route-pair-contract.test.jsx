@@ -6,6 +6,9 @@ import { pairQuery } from '../src/utils/api'
 import { jsonReply, mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
+// The Simple DCA banner has its own tests (legacy-dca-notice.test.jsx).
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 vi.mock('@react-three/fiber', async (importOriginal) => ({

@@ -1,8 +1,6 @@
-import RetryBanner from '../ui/RetryBanner'
-import Button from '../ui/Button'
 import React from 'react'
 
-export default function EmptyRegimeState({ isDryRun, dcaState, dcaStateError, retryDcaState, handlePreviewConvert }) {
+export default function EmptyRegimeState({ isDryRun }) {
   return (
     <>
       <div className="bg-gray-800 rounded-lg p-8 text-center">
@@ -22,23 +20,6 @@ export default function EmptyRegimeState({ isDryRun, dcaState, dcaStateError, re
               ' Click Start in the header to begin adaptive trading.'
             )}
           </p>
-          {dcaStateError && (
-            <RetryBanner
-              variant="inline"
-              className="mt-4"
-              message={<>Could not check for DCA orders to upgrade: {dcaStateError}{' '}</>}
-              onRetry={retryDcaState}
-              size="xs"
-            />
-          )}
-          {dcaState?.orders?.some(o => o.status === 'pending') && (
-            <Button
-              variant="primary" size="lg" className="mt-4 font-medium"
-              onClick={handlePreviewConvert}
-            >
-              Upgrade DCA Orders to Regime Engine
-            </Button>
-          )}
         </div>
       </div>
     </>
