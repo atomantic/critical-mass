@@ -336,9 +336,9 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
             <RegimePriceChart
               priceData={priceHistory}
               regimeData={regimeHistory}
-              currentPrice={market.lastPrice}
+              currentPrice={priceHistory.length ? undefined : market.lastPrice}
               anchorPrice={position.anchorPrice}
-              atr={market.atr1m}
+              atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
               kFactor={config?.kFactor}
               height={320}
             />
