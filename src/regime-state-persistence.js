@@ -469,7 +469,6 @@ const createEngineStatePersistence = ({
       || (pos.pendingLadderOrders && pos.pendingLadderOrders.length > 0)
       || pos.ladderActive
       || (pos.orphanGate && pos.orphanGate.orders && Object.keys(pos.orphanGate.orders).length > 0)
-      || (pos._cancelOnStartup && pos._cancelOnStartup.length > 0)
       || pos.pendingCycleResetFor
       || (pos.lifecycle && pos.lifecycle !== LIFECYCLE.ACTIVE)
       || pos.depositedCapital > 0

@@ -372,7 +372,6 @@
  * @property {number} [lastHourlySummaryEventAt]
  * @property {string[]} [appliedSellCorrections]
  * @property {{orders: Record<string, import('./orphan-gate').GateEntry>}} [orphanGate] - Persisted orphan orders held for reconciliation
- * @property {string[]} [_cancelOnStartup] - Stale exchange order IDs awaiting cancellation on startup
  * @property {number} [_saveVersion] - Version acknowledged after a committed state write
  * @property {'active'|'draining'|'closed'} [lifecycle]
  * @property {number|null} [lifecycleChangedAt]
@@ -402,8 +401,6 @@
  * @property {boolean} spreadPaused - Paused due to wide spread
  * @property {number} spreadPausedUntil - Resume timestamp for spread pause
  * @property {number} lastSpreadBps - Last observed spread in bps
- * @property {boolean} depthPaused - Paused due to thin depth
- * @property {number} depthPausedUntil - Resume timestamp for depth pause
  */
 
 /**
@@ -620,7 +617,6 @@
  * @property {true} [isDryRun] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkTpFills] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkEntryFills] - Dry-run executor only
- * @property {(limit?: number) => import('./dry-run-executor').DecisionLogEntry[]} [getDecisionLog] - Dry-run executor only
  * @property {() => import('./dry-run-executor').SimulatedOrder[]} [getFilledOrders] - Dry-run executor only
  * @property {() => Object} [getSimulatedPnL] - Dry-run executor only
  * @property {() => Object} [getDryRunState] - Dry-run executor only

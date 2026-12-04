@@ -1,0 +1,1 @@
+- Removed unused depth checks and the decision log from dry-run fund status. Loading a fund with a legacy startup cancellation list now logs the affected order IDs and drops the list from saved state.

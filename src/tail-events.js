@@ -4,7 +4,6 @@
  *
  * Monitors for abnormal market conditions:
  * - Spread widening beyond threshold
- * - Depth dropping below minimum
  * - Flash moves (sudden large price changes)
  *
  * Implements pause logic and cooldown periods.
@@ -26,8 +25,6 @@ const createInitialPauseState = () => ({
   spreadPaused: false,
   spreadPausedUntil: 0,
   lastSpreadBps: 0,
-  depthPaused: false,
-  depthPausedUntil: 0,
 });
 
 /**
@@ -36,7 +33,6 @@ const createInitialPauseState = () => ({
  * @param {RegimeStrategyConfig & {productId?: string}} config - Configuration
  * @param {Object} [callbacks] - Event callbacks
  * @param {Function} [callbacks.onSpreadPause] - Called once on entering a spread pause with (spreadBps, maxSpreadBps)
- * @param {Function} [callbacks.onDepthPause] - Called on depth pause
  * @param {Function} [callbacks.onFlashMove] - Called on flash move
  * @param {Function} [callbacks.onRegimeTransition] - Called to trigger regime transition
  * @returns {Object} Tail events monitor instance
@@ -101,46 +97,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
 
     if (callbacks.onSpreadPause) {
       callbacks.onSpreadPause(spreadBps, config.maxSpreadBps);
-    }
-  };
-
-  /**
-   * Check depth health (if L2 data available)
-   * @param {number} bidDepthUsdc - Bid depth in USDC within band
-   * @returns {{healthy: boolean, depth: number}}
-   */
-  const checkDepthHealth = (bidDepthUsdc) => {
-    if (bidDepthUsdc === undefined || bidDepthUsdc === null) {
-      // No depth data available, assume healthy
-      return { healthy: true, depth: 0 };
-    }
-
-    if (bidDepthUsdc < config.minDepthUsdc) {
-      if (!pauseState.depthPaused) {
-        enterDepthPause(bidDepthUsdc);
-      }
-      return { healthy: false, depth: bidDepthUsdc };
-    }
-
-    return { healthy: true, depth: bidDepthUsdc };
-  };
-
-  /**
-   * Enter depth pause
-   * @param {number} depth - Current depth in USDC
-   */
-  const enterDepthPause = (depth) => {
-    pauseState.depthPaused = true;
-    pauseState.depthPausedUntil = Date.now() + config.depthPauseMs;
-
-    logger.warn(`⏸️ [${exchange}] Depth pause: $${depth} < $${config.minDepthUsdc} threshold, pausing for ${config.depthPauseMs / 1000}s`, {
-      depthUsdc: depth,
-      minDepthUsdc: config.minDepthUsdc,
-      pauseMs: config.depthPauseMs,
-    });
-
-    if (callbacks.onDepthPause) {
-      callbacks.onDepthPause(depth);
     }
   };
 
@@ -214,11 +170,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
       pauseState.spreadPaused = false;
       logger.info(`✅ [${exchange}] Spread pause expired`, { event: 'spread_pause_expired' });
     }
-
-    if (pauseState.depthPaused && now >= pauseState.depthPausedUntil) {
-      pauseState.depthPaused = false;
-      logger.info(`✅ [${exchange}] Depth pause expired`, { event: 'depth_pause_expired' });
-    }
   };
 
   /**
@@ -232,10 +183,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
 
     if (pauseState.spreadPaused && now < pauseState.spreadPausedUntil) {
       return { allowed: false, reason: 'spread_pause' };
-    }
-
-    if (pauseState.depthPaused && now < pauseState.depthPausedUntil) {
-      return { allowed: false, reason: 'depth_pause' };
     }
 
     // Scaling disabled means no additional entries beyond first
@@ -253,19 +200,16 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
    * @param {number} tickerData.bid - Best bid
    * @param {number} tickerData.ask - Best ask
    * @param {number} atr - Current ATR value
-   * @param {number} [bidDepth] - Bid depth in USDC (optional)
-   * @returns {{spreadHealthy: boolean, depthHealthy: boolean, isFlashMove: boolean}}
+   * @returns {{spreadHealthy: boolean, isFlashMove: boolean}}
    */
-  const processTicker = (tickerData, atr, bidDepth) => {
+  const processTicker = (tickerData, atr) => {
     const { price, bid, ask } = tickerData;
 
     const spreadResult = checkSpreadHealth(bid, ask, price);
-    const depthResult = checkDepthHealth(bidDepth);
     const flashResult = checkFlashMove(price, atr);
 
     return {
       spreadHealthy: spreadResult.healthy,
-      depthHealthy: depthResult.healthy,
       isFlashMove: flashResult.isFlash,
     };
   };
@@ -295,11 +239,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
     if (pauseState.spreadPaused) {
       const remaining = Math.max(0, pauseState.spreadPausedUntil - Date.now());
       parts.push(`spread_paused:${Math.round(remaining / 1000)}s`);
-    }
-
-    if (pauseState.depthPaused) {
-      const remaining = Math.max(0, pauseState.depthPausedUntil - Date.now());
-      parts.push(`depth_paused:${Math.round(remaining / 1000)}s`);
     }
 
     if (scalingDisabled) {
@@ -350,7 +289,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
 
   return {
     checkSpreadHealth,
-    checkDepthHealth,
     checkFlashMove,
     updatePauseStates,
     canPlaceEntry,

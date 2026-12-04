@@ -448,16 +448,6 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     return parts.join(' ');
   };
 
-  /**
-   * Reset error counts (for testing or manual reset)
-   */
-  const resetErrorCounts = () => {
-    errorTimestamps = [];
-    rateLimitTimestamps = [];
-    state.healthChecks.restErrorCount = 0;
-    state.healthChecks.rateLimitCount = 0;
-  };
-
   return {
     recordWsStatus,
     recordTickerUpdate,
@@ -476,7 +466,6 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     canPlaceEntry,
     getState,
     getSummary,
-    resetErrorCounts,
   };
 };
 

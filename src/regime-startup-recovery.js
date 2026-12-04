@@ -873,33 +873,6 @@ const createStartupRecovery = ({
     return cycleWasCompleted ? 0 : position.totalAsset;
   };
 
-  const cancelStaleStartupOrders = async () => {
-    for (const staleOrderId of [...positionState._cancelOnStartup]) {
-      const cancelResult = await getAdapter().cancelOrder(staleOrderId).catch(() => ({ success: false }));
-      if (cancelResult.success) {
-        logger.info(`🗑️ [${exchange}] Cancelled stale order from _cancelOnStartup: ${staleOrderId}`);
-      } else {
-        const status = await lookupOrNull('getOrder', staleOrderId, getAdapter().getOrder(staleOrderId));
-        if (isTerminalStatus(status)) {
-          // Keep this identity for another pass while the ledger does not
-          // yet cover the terminal size.
-          if (status.filledSize > fillLedger.getRecordedSizeForOrder(staleOrderId)) {
-            logger.warn(`⚠️ [${exchange}] Stale order ${staleOrderId} still has unrecorded execution`);
-            continue;
-          }
-          logger.info(`ℹ️ [${exchange}] Stale order ${staleOrderId} already ${status.status}`);
-        } else {
-          logger.warn(`⚠️ [${exchange}] Failed to cancel stale order ${staleOrderId}`);
-          continue; // Keep failed IDs for next startup
-        }
-      }
-      positionState._cancelOnStartup = positionState._cancelOnStartup.filter(id => id !== staleOrderId);
-    }
-    if (positionState._cancelOnStartup.length === 0) {
-      delete positionState._cancelOnStartup;
-    }
-  };
-
   const restoreStartupCycleAccounting = (sealedLegacy) => {
     // Recalculate cycles from fill ledger for cycle counting and per-cycle details.
     const recalcResult = fillLedger.recalculateCycles();
@@ -1035,9 +1008,9 @@ const createStartupRecovery = ({
     );
   };
 
-  /** Sell ids the fund already owns: body TPs and _cancelOnStartup's. */
+  /** Sell IDs the fund already owns through body take-profits. */
   const trackedSellIds = () => {
-    const ids = new Set(positionState._cancelOnStartup || []);
+    const ids = new Set();
     for (const body of (positionState.celestialBodies || [])) {
       if (body.tpOrderId) ids.add(body.tpOrderId);
     }
@@ -1420,11 +1393,6 @@ const createStartupRecovery = ({
     const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
       'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
     );
-
-    // Cancel stale orders flagged for cleanup (e.g. partially-filled TPs from prior crashes)
-    if (positionState._cancelOnStartup?.length > 0) {
-      await cancelStaleStartupOrders();
-    }
 
     await restoreStartupBodyTakeProfits(getStartupTpOpenOrders);
 

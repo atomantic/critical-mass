@@ -642,10 +642,6 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     reset,
     // For testing
     _getHistogram: () => histogram,
-    _getRecentCycles: () => recentCycles,
-    _getVolSamples: () => volSamples,
-    _getVolHistogram: () => volHistogram,
-    _calculatePercentiles: calculatePercentiles,
     _calculateAdjustment: calculateAdjustment,
   };
 };
