@@ -147,11 +147,7 @@ const createDryRunFillHandlers = ({
         positionState.cyclesCompleted += 1;
         const actualTpPct = body.avgPrice > 0 ? ((price - body.avgPrice) / body.avgPrice) * 100 : 0;
 
-        const optimalAnalytics = orderExecutor.getOptimalTpAnalytics();
-        const lastCycle = optimalAnalytics?.cycles?.[optimalAnalytics.cycles.length - 1];
-        const optimalTpPct = lastCycle?.optimalTpPct || actualTpPct;
-
-        recordCycleForOptimizer({ optimalTpPct, actualTpPct });
+        recordCycleForOptimizer({ optimalTpPct: actualTpPct, actualTpPct });
         // Capture before resetCycle() zeroes cycleBuys; run the optimizer's
         // real-balance fetch (issue #694) AFTER resetCycle() flips the
         // cycle boundary — see the live-mode call site's comment for why.
@@ -173,43 +169,10 @@ const createDryRunFillHandlers = ({
         }
       }
     } else {
-      // Fallback: untracked sell (legacy core TP or unknown)
-      const holdbackAsset = roundAsset(positionState.totalAsset - assetQty);
-      positionState.assetOnOrder = 0;
-      positionState.cyclesCompleted += 1;
-
-      const prevMaxUsdc = config.maxUsdcDeployed;
-      config.maxUsdcDeployed = roundUSDC(config.maxUsdcDeployed + pnl);
-
-      logger.info(`💰 [${exchange}] [DRY-RUN] Capital growth: $${prevMaxUsdc.toFixed(2)} → $${config.maxUsdcDeployed.toFixed(2)} (+$${pnl.toFixed(2)})`);
-
-      tradeEvents.emitTradeEvent('tp_filled', exchange, `[DRY-RUN] ${assetQty} ${baseCurrency} @ ${fmtPrice(price)}, PnL=$${pnl.toFixed(2)}`, {
-        assetAmount: assetQty, price, pnl, holdbackAsset, isDryRun: true,
-      });
-
-      const actualTpPct = positionState.avgCostBasis > 0
-        ? ((price - positionState.avgCostBasis) / positionState.avgCostBasis) * 100 : 0;
-      recordCycleForOptimizer({ optimalTpPct: actualTpPct, actualTpPct });
-      // Capture before resetCycle() zeroes cycleBuys/totalCostBasis; run the
-      // optimizer's real-balance fetch (issue #694) AFTER resetCycle() flips
-      // the cycle boundary — see the live-mode call site's comment for why.
-      const cycleBuysAtClose = positionState.cycleBuys;
-      const totalCostBasisAtClose = positionState.totalCostBasis;
-      // try/finally: see the live-mode call site's comment — a resetCycle()
-      // failure must not permanently drop this cycle from the optimizer's
-      // stats on retry.
-      // Deliberately NOT awaited — the optimizer's balance fetch cannot
-      // delay saveDryRunState() below. Once it resolves, re-save so the
-      // recorded sample/balance isn't left only in memory until some
-      // unrelated future save picks it up.
-      try {
-        await resetCycle();
-      } finally {
-        recordCycleForSizeOptimizer({
-          stepsUsed: cycleBuysAtClose,
-          capitalDeployed: totalCostBasisAtClose,
-        }).catch(() => {}).finally(resaveAfterSizeOptimizerDryRun);
-      }
+      // No body owns this sell: follow the live rule (markUntrackedSell). It
+      // never closes a cycle, grows capital or emits a tp_filled event; the
+      // dry-run position is left unchanged.
+      logger.warn(`⚠️ [${exchange}] [DRY-RUN] Untracked sell ${String(orderId).slice(0,8)} (${assetQty} ${baseCurrency} @ ${fmtPrice(price)}) — no body owns it, skipping cycle completion`);
     }
 
     saveDryRunState();

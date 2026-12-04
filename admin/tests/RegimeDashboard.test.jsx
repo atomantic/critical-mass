@@ -269,13 +269,10 @@ describe('RegimeDashboard behavior pin', () => {
     expect(JSON.parse(options.body)).toEqual({ aggressiveness: 'moderate', kFactor: 0.8 })
   })
 
-  it('renders historical dry-run analytics without live placement intents', async () => {
+  it('renders a dry-run dashboard without live placement intents', async () => {
     fixture.status.isDryRun = true
-    fixture.status.dryRun = { optimalTpAnalytics: { cycleCount: 2, avgOptimalTpPct: 1.5, avgActualTpPct: 1, avgMissedProfitPct: 0.5, avgTimeToMaxMs: 5000, recommendedTpRange: { min: 1, max: 2, median: 1.5 } } }
     await renderDashboard()
-    expect(screen.getByRole('heading', { name: 'Optimal TP Analysis' })).toBeTruthy()
-    expect(screen.getByText('Avg Optimal TP')).toBeTruthy()
-    expect(screen.getByText('Recommended TP Range')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Optimal TP Analysis' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Unresolved Placements (1)' })).toBeNull()
   })
 })

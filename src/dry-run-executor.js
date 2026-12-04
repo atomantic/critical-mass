@@ -18,7 +18,7 @@ const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
-const { computeEntryBid, isTpUpdateBelowThreshold } = require('./executor-order-math');
+const { computeEntryBid } = require('./executor-order-math');
 
 /**
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -99,23 +99,8 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const { pendingOrders, bodyTpOrders, orderLookups, getPendingCounts, getPendingEntries,
     getPendingLadderOrders, isBodyTpOrder,
     getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill } = orderState;
-  // The simulated legacy single take-profit. The live executor no longer has
-  // one (#2576); this copy goes with the dry-run legacy TP simulation.
-  const legacyTp = { activeTpOrderId: /** @type {string|null} */ (null), lastTpPrice: 0, lastTpSize: 0 };
-  const getActiveTpOrderId = () => legacyTp.activeTpOrderId;
   /** @param {string} orderId */
-  const isTrackedTpOrder = (orderId) => !!orderId
-    && (orderId === legacyTp.activeTpOrderId || pendingOrders.get(orderId)?.type === 'take_profit');
-  /** @param {string} orderId */
-  const handleOrderCancel = (orderId) => {
-    const order = pendingOrders.get(orderId);
-    orderState.handleOrderCancel(orderId);
-    if (order?.type === 'take_profit' && orderId === legacyTp.activeTpOrderId) {
-      legacyTp.activeTpOrderId = null;
-      legacyTp.lastTpPrice = 0;
-      legacyTp.lastTpSize = 0;
-    }
-  };
+  const handleOrderCancel = (orderId) => orderState.handleOrderCancel(orderId);
   const baseCurrency = getBaseCurrency(productId);
   const logger = deps.logger || createContextLogger({ exchange, pair: productId, mode: 'dry-run' });
   let priceIncrement = 0.01; // Updated via setPriceIncrement from product details
@@ -147,13 +132,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   let simulatedRealizedAssetPnL = 0;
   let simulatedTotalBought = 0;
   let simulatedTotalSold = 0;
-
-  // Optimal TP tracking
-  /** @type {{entryPrice: number, entryTime: number, maxPrice: number, maxPriceTime: number, minPrice: number, cycleQty: number}|null} */
-  let currentCycleTracking = null;
-
-  /** @type {Array<{entryPrice: number, exitPrice: number, maxPrice: number, minPrice: number, optimalTpPct: number, actualTpPct: number, missedProfitPct: number, timeToMax: number, cycleNumber: number}>} */
-  const cycleAnalytics = [];
 
   /**
    * Log a decision
@@ -246,100 +224,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   };
 
   /**
-   * Place or update take-profit sell order (simulated)
-   * @param {number} assetQty - BTC quantity to sell
-   * @param {number} tpPrice - Take-profit price
-   * @param {Object} [options] - Options (matches the live executor signature)
-   * @param {boolean} [options.forceUpdate] - Bypass anti-churn (use after buy fills)
-   * @returns {Promise<{success: boolean, orderId?: string, updated?: boolean, errorMessage?: string}>}
-   */
-  const placeTakeProfitOrder = async (assetQty, tpPrice, options = {}) => {
-    // Match the live executor: the engine passes {forceUpdate:true} after buy
-    // fills to force a TP resize. The dry-run path previously took a `regime`
-    // string here and ignored forceUpdate, so anti-churn could skip resizes the
-    // live path forces — order-flow divergence between dry-run and live (#109).
-    const forceUpdate = options && options.forceUpdate;
-    // Skip a small TP update unless it was forced.
-    if (!forceUpdate && legacyTp.activeTpOrderId && isTpUpdateBelowThreshold(legacyTp.lastTpPrice, tpPrice, {
-      currentSize: legacyTp.lastTpSize,
-      nextSize: assetQty,
-      tpUpdateThresholdPct: config.tpUpdateThresholdPct,
-    })) {
-      return {
-        success: true,
-        orderId: legacyTp.activeTpOrderId,
-        updated: false,
-      };
-    }
-
-    // Cancel existing TP order if present
-    if (legacyTp.activeTpOrderId) {
-      await cancelTpOrder();
-    }
-
-    const roundedPrice = roundPrice(tpPrice, priceIncrement);
-    const roundedQty = roundAsset(assetQty);
-
-    const orderId = generateOrderId();
-
-    const order = {
-      orderId,
-      type: 'take_profit',
-      side: 'sell',
-      price: roundedPrice,
-      size: roundedQty,
-      sizeUsdc: roundedQty * roundedPrice,
-      placedAt: Date.now(),
-      status: 'open',
-      filledAt: null,
-      fillPrice: null,
-    };
-
-    pendingOrders.set(orderId, order);
-    legacyTp.activeTpOrderId = orderId;
-    legacyTp.lastTpPrice = roundedPrice;
-    legacyTp.lastTpSize = roundedQty;
-
-    logDecision('tp_placed', marketStateRef.regime || 'UNKNOWN', marketStateRef.lastPrice || 0, {
-      orderId,
-      tpPrice: roundedPrice,
-      assetQty: roundedQty,
-    });
-
-    logger.info(
-      `🧪 [${exchange}] [DRY-RUN] TP sell placed: ${roundedQty} ${baseCurrency} @ ${fmtPrice(roundedPrice)}`,
-      { orderId, orderType: 'take_profit', side: 'sell', assetQty: roundedQty, price: roundedPrice }
-    );
-
-    return {
-      success: true,
-      orderId,
-      updated: true,
-    };
-  };
-
-  /**
-   * Cancel take-profit order (simulated)
-   * @returns {Promise<boolean>}
-   */
-  const cancelTpOrder = async () => {
-    if (!legacyTp.activeTpOrderId) return true;
-
-    const order = pendingOrders.get(legacyTp.activeTpOrderId);
-    if (order) {
-      order.status = 'cancelled';
-      logDecision('tp_cancelled', 'N/A', marketStateRef.lastPrice || 0, {
-        orderId: legacyTp.activeTpOrderId,
-      });
-    }
-
-    pendingOrders.delete(legacyTp.activeTpOrderId);
-    legacyTp.activeTpOrderId = null;
-    legacyTp.lastTpSize = 0;
-    return true;
-  };
-
-  /**
    * Check all pending entry orders for fills based on current price
    * Also cancels stale entries that haven't filled within orderStaleMs
    * Called periodically from regime engine alongside checkTpFills
@@ -377,25 +261,13 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   };
 
   /**
-   * Check if any TP orders should fill based on current price
-   * Also tracks price extremes for optimal TP analysis
+   * Check if any body TP orders should fill based on current price
    * Called periodically from regime engine
    * @param {number} currentPrice - Current market price
    */
   const checkTpFills = (currentPrice) => {
-    // Update price tracking for optimal TP analysis
-    if (currentCycleTracking && currentPrice > 0) {
-      if (currentPrice > currentCycleTracking.maxPrice) {
-        currentCycleTracking.maxPrice = currentPrice;
-        currentCycleTracking.maxPriceTime = Date.now();
-      }
-      if (currentPrice < currentCycleTracking.minPrice) {
-        currentCycleTracking.minPrice = currentPrice;
-      }
-    }
-
     for (const [orderId, order] of pendingOrders) {
-      if ((order.type === 'take_profit' || order.type === 'body_tp') && order.status === 'open') {
+      if (order.type === 'body_tp' && order.status === 'open') {
         // TP fills if price reaches or exceeds our ask
         if (currentPrice >= order.price) {
           simulateFill(orderId, order.price);
@@ -417,7 +289,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     order.filledAt = Date.now();
     order.fillPrice = fillPrice;
 
-    // Note: Don't push to filledOrders yet - we need to add P&L data first for TP orders
+    // Note: Don't push to filledOrders yet - we need to add P&L data first for body TP orders
     pendingOrders.delete(orderId);
 
     if (order.type === 'entry' || order.type === 'ladder_entry') {
@@ -433,29 +305,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
 
       // Store cost basis on order for UI display
       order.costBasis = costBasis;
-
-      // Start or update cycle tracking for optimal TP analysis
-      if (!currentCycleTracking) {
-        currentCycleTracking = {
-          entryPrice: fillPrice,
-          entryTime: Date.now(),
-          maxPrice: fillPrice,
-          maxPriceTime: Date.now(),
-          minPrice: fillPrice,
-          cycleQty: order.size,
-        };
-      } else {
-        // Update weighted average entry price for multi-entry cycles.
-        // Weight by THIS cycle's accumulated quantity (cycleQty), not the global
-        // simulatedTotalBought — the global figure includes prior cycles' volume and
-        // is never reset on sells, so using it skews entryPrice (and the downstream
-        // optimalTpPct/actualTpPct/missedProfitPct analytics) on the 2nd+ entry of
-        // any cycle after the first (#152).
-        const prevTotal = currentCycleTracking.entryPrice * currentCycleTracking.cycleQty;
-        const newTotal = prevTotal + (fillPrice * order.size);
-        currentCycleTracking.cycleQty += order.size;
-        currentCycleTracking.entryPrice = newTotal / currentCycleTracking.cycleQty;
-      }
 
       logDecision('entry_filled', 'N/A', fillPrice, {
         orderId,
@@ -534,98 +383,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       if (callbacks.onSellFill) {
         callbacks.onSellFill(orderId, order.size, fillPrice, proceeds, pnl);
       }
-    } else if (order.type === 'take_profit') {
-      simulatedTotalSold += order.size;
-
-      // Calculate simulated P&L for this TP
-      const proceeds = order.size * fillPrice;
-      // Apply the configured per-side fee rate (see entry-fill note above) (#109).
-      const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee dry run) is honored, not replaced
-      const estimatedFee = proceeds * feeRate;
-      const netProceeds = proceeds - estimatedFee;
-
-      // Estimate cost basis from filled orders
-      const avgBuyPrice = getAverageEntryPrice();
-      const costBasis = order.size * avgBuyPrice;
-      const pnl = netProceeds - costBasis;
-      simulatedRealizedPnL += pnl;
-
-      // Calculate profit-based BTC holdback for this cycle
-      // holdbackQty = sellQty * (price - cost) * ratio / (price * (1 - ratio) + cost * ratio)
-      const holdbackRatio = config.holdbackRatio ?? 0.5;
-      const profitPerAsset = fillPrice - avgBuyPrice;
-      const denominator = fillPrice * (1 - holdbackRatio) + avgBuyPrice * holdbackRatio;
-      const holdbackAsset = denominator > 0 ? order.size * profitPerAsset * holdbackRatio / denominator : 0;
-      const holdbackValue = holdbackAsset * fillPrice;
-      simulatedRealizedAssetPnL += holdbackAsset;
-
-      // Calculate USDC profit (this is what grows the capital)
-      const usdcProfit = order.size * profitPerAsset;
-
-      // Store P&L data on the order for UI display
-      order.pnl = pnl;
-      order.holdbackAsset = holdbackAsset;
-      order.holdbackValue = holdbackValue;
-      order.usdcProfit = usdcProfit;
-      order.avgCostBasis = avgBuyPrice;
-
-      // Push to filled orders after all data is populated
-      recordFilledOrder({ ...order });
-
-      logDecision('tp_filled', 'N/A', fillPrice, {
-        orderId,
-        assetQty: order.size,
-        fillPrice,
-        pnl,
-        holdbackAsset,
-        holdbackValue,
-        usdcProfit,
-        totalRealizedPnL: simulatedRealizedPnL,
-      });
-      logger.info(
-        `🧪 [${exchange}] [DRY-RUN] TP FILLED: ${order.size} ${baseCurrency} @ ${fmtPrice(fillPrice)}, USDC profit=$${usdcProfit.toFixed(2)}, holdback=${holdbackAsset.toFixed(8)} ${baseCurrency} (≈$${holdbackValue.toFixed(2)})`,
-        { orderId, orderType: 'take_profit', assetQty: order.size, fillPrice, pnl, usdcProfit, holdbackAsset, holdbackValue }
-      );
-
-      if (orderId === legacyTp.activeTpOrderId) {
-        legacyTp.activeTpOrderId = null;
-        legacyTp.lastTpPrice = 0;
-        legacyTp.lastTpSize = 0;
-      }
-
-      // Record cycle analytics for optimal TP analysis
-      if (currentCycleTracking) {
-        const entryPrice = currentCycleTracking.entryPrice;
-        const actualTpPct = ((fillPrice - entryPrice) / entryPrice) * 100;
-        const optimalTpPct = ((currentCycleTracking.maxPrice - entryPrice) / entryPrice) * 100;
-        const missedProfitPct = optimalTpPct - actualTpPct;
-        const timeToMax = currentCycleTracking.maxPriceTime - currentCycleTracking.entryTime;
-
-        cycleAnalytics.push({
-          entryPrice,
-          exitPrice: fillPrice,
-          maxPrice: currentCycleTracking.maxPrice,
-          minPrice: currentCycleTracking.minPrice,
-          optimalTpPct,
-          actualTpPct,
-          missedProfitPct,
-          timeToMax,
-          cycleNumber: cycleAnalytics.length + 1,
-        });
-
-        logger.info(
-          `📊 [${exchange}] [DRY-RUN] Cycle ${cycleAnalytics.length} analytics: optimal=${optimalTpPct.toFixed(2)}% actual=${actualTpPct.toFixed(2)}% missed=${missedProfitPct.toFixed(2)}%`,
-          { cycleNumber: cycleAnalytics.length, entryPrice, exitPrice: fillPrice, optimalTpPct, actualTpPct, missedProfitPct, timeToMax }
-        );
-
-        // Reset tracking for next cycle
-        currentCycleTracking = null;
-      }
-
-      // Notify callback for position update
-      if (callbacks.onSellFill) {
-        callbacks.onSellFill(orderId, order.size, fillPrice, netProceeds, pnl);
-      }
     }
   };
 
@@ -633,27 +390,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    * Get average entry price from filled buy orders
    * @returns {number}
    */
-  // Average gross fill PRICE (not fee-inclusive) for the CURRENT cycle. Used for
-  // the state-export avgEntryPrice display and the legacy-TP/body-TP cost-basis
-  // estimate.
-  //
-  // Scoped to the current cycle via currentCycleTracking, whose entryPrice is
-  // the quantity-weighted average of THIS cycle's entry fills and is reset on
-  // each legacy TP fill (cycle boundary). Reducing the whole filledOrders array
-  // instead — the old behavior — produced a lifetime cross-cycle average that,
-  // in a trending market, drifts arbitrarily far from the current cycle; a new
-  // cycle's TP would then price its cost basis against buys from months/20%
-  // lower and overstate P&L (#213E). It is also why the unbounded history was an
-  // O(n) re-scan on every fill.
-  //
-  // The legacy-TP P&L derived from this still omits the buy-side fee (dry-run
-  // cost-basis gap #133, dry-run-only, no real-money impact).
+  // Average gross fill PRICE (not fee-inclusive) over the retained buy fills.
+  // Used for the state-export avgEntryPrice display and as the body-TP cost-basis
+  // fallback when the caller supplies no per-body avgBuyPrice.
   const getAverageEntryPrice = () => {
-    if (currentCycleTracking && currentCycleTracking.cycleQty > 0) {
-      return currentCycleTracking.entryPrice;
-    }
-    // Fallback when no cycle is active (e.g. after a legacy TP closed the cycle):
-    // average the retained buy fills so the display/basis is still populated.
     const buyFills = filledOrders.filter(o => o.type === 'entry' && o.side === 'buy');
     if (buyFills.length === 0) return 0;
 
@@ -923,7 +663,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const getAssetOnOrder = () => {
     let total = 0;
     for (const order of pendingOrders.values()) {
-      if ((order.type === 'take_profit' || order.type === 'body_tp') && order.status === 'open') {
+      if (order.type === 'body_tp' && order.status === 'open') {
         total += order.size;
       }
     }
@@ -954,70 +694,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   });
 
   /**
-   * Get optimal TP analytics
-   */
-  const getOptimalTpAnalytics = () => {
-    const completedCycles = cycleAnalytics;
-    const cycleCount = completedCycles.length;
-
-    if (cycleCount === 0) {
-      return {
-        cycleCount: 0,
-        currentCycle: currentCycleTracking ? {
-          entryPrice: currentCycleTracking.entryPrice,
-          currentMaxPrice: currentCycleTracking.maxPrice,
-          currentMinPrice: currentCycleTracking.minPrice,
-          currentOptimalPct: ((currentCycleTracking.maxPrice - currentCycleTracking.entryPrice) / currentCycleTracking.entryPrice) * 100,
-          timeInPosition: Date.now() - currentCycleTracking.entryTime,
-        } : null,
-        avgOptimalTpPct: 0,
-        avgActualTpPct: 0,
-        avgMissedProfitPct: 0,
-        avgTimeToMaxMs: 0,
-        recommendedTpRange: null,
-        cycles: [],
-      };
-    }
-
-    const avgOptimalTpPct = completedCycles.reduce((sum, c) => sum + c.optimalTpPct, 0) / cycleCount;
-    const avgActualTpPct = completedCycles.reduce((sum, c) => sum + c.actualTpPct, 0) / cycleCount;
-    const avgMissedProfitPct = completedCycles.reduce((sum, c) => sum + c.missedProfitPct, 0) / cycleCount;
-    const avgTimeToMaxMs = completedCycles.reduce((sum, c) => sum + c.timeToMax, 0) / cycleCount;
-
-    // Calculate percentiles for recommended range
-    const sortedOptimal = completedCycles.map(c => c.optimalTpPct).sort((a, b) => a - b);
-    const p25 = sortedOptimal[Math.floor(cycleCount * 0.25)] || sortedOptimal[0];
-    const p50 = sortedOptimal[Math.floor(cycleCount * 0.50)] || sortedOptimal[0];
-    const p75 = sortedOptimal[Math.floor(cycleCount * 0.75)] || sortedOptimal[sortedOptimal.length - 1];
-
-    // Min/max observed
-    const minOptimal = Math.min(...sortedOptimal);
-    const maxOptimal = Math.max(...sortedOptimal);
-
-    return {
-      cycleCount,
-      currentCycle: currentCycleTracking ? {
-        entryPrice: currentCycleTracking.entryPrice,
-        currentMaxPrice: currentCycleTracking.maxPrice,
-        currentMinPrice: currentCycleTracking.minPrice,
-        currentOptimalPct: ((currentCycleTracking.maxPrice - currentCycleTracking.entryPrice) / currentCycleTracking.entryPrice) * 100,
-        timeInPosition: Date.now() - currentCycleTracking.entryTime,
-      } : null,
-      avgOptimalTpPct,
-      avgActualTpPct,
-      avgMissedProfitPct,
-      avgTimeToMaxMs,
-      recommendedTpRange: {
-        min: p25,
-        median: p50,
-        max: p75,
-        observed: { min: minOptimal, max: maxOptimal },
-      },
-      cycles: completedCycles.slice(-20), // Last 20 cycles
-    };
-  };
-
-  /**
    * Get dry-run state for API/UI
    * @returns {Object}
    */
@@ -1027,7 +703,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     filledOrders: [...filledOrders],
     decisionLog: decisionLog.slice(-50),
     pnl: getSimulatedPnL(),
-    optimalTpAnalytics: getOptimalTpAnalytics(),
   });
 
   /**
@@ -1038,11 +713,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     bodyTpOrders.clear();
     decisionLog.length = 0;
     filledOrders.length = 0;
-    cycleAnalytics.length = 0;
-    currentCycleTracking = null;
-    legacyTp.activeTpOrderId = null;
-    legacyTp.lastTpPrice = 0;
-    legacyTp.lastTpSize = 0;
     simulatedRealizedPnL = 0;
     simulatedRealizedAssetPnL = 0;
     simulatedBodyRealizedPnL = 0;
@@ -1058,17 +728,12 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const exportState = () => ({
     pendingOrders: Array.from(pendingOrders.values()),
     filledOrders: [...filledOrders],
-    activeTpOrderId: legacyTp.activeTpOrderId,
-    lastTpPrice: legacyTp.lastTpPrice,
-    lastTpSize: legacyTp.lastTpSize,
     simulatedRealizedPnL,
     simulatedRealizedAssetPnL,
     simulatedBodyRealizedPnL,
     simulatedBodyRealizedBtcPnL,
     simulatedTotalBought,
     simulatedTotalSold,
-    currentCycleTracking,
-    cycleAnalytics: [...cycleAnalytics],
     orderIdCounter: getOrderIdCounter(),
     bodyTpOrders: Array.from(bodyTpOrders.entries()).map(([bodyId, body]) => ({
       bodyId, ...body,
@@ -1086,6 +751,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     pendingOrders.clear();
     if (state.pendingOrders) {
       for (const order of state.pendingOrders) {
+        // A pre-upgrade save may carry an open legacy single take-profit; nothing
+        // fills or cancels it any more, so drop it. The old single-TP and
+        // optimal-TP analytics keys in such a save are simply never read.
+        if (order.type === 'take_profit') continue;
         pendingOrders.set(order.orderId, order);
       }
     }
@@ -1098,11 +767,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       filledOrders.push(...restored);
     }
 
-    // Restore TP tracking
-    legacyTp.activeTpOrderId = state.activeTpOrderId || null;
-    legacyTp.lastTpPrice = state.lastTpPrice || 0;
-    legacyTp.lastTpSize = state.lastTpSize || 0;
-
     // Restore P&L tracking
     simulatedRealizedPnL = state.simulatedRealizedPnL || 0;
     simulatedRealizedAssetPnL = state.simulatedRealizedAssetPnL || 0;
@@ -1110,26 +774,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     simulatedBodyRealizedBtcPnL = state.simulatedBodyRealizedBtcPnL || state.simulatedSatelliteRealizedBtcPnL || 0;
     simulatedTotalBought = state.simulatedTotalBought || 0;
     simulatedTotalSold = state.simulatedTotalSold || 0;
-
-    // Restore cycle tracking
-    currentCycleTracking = state.currentCycleTracking || null;
-    // Backward-compat: states serialized before #152 lack cycleQty. The optimal-TP
-    // analytics cycle is bounded by take_profit fills (which reset currentCycleTracking)
-    // and accumulates ONLY entry fills in between — no sells occur inside it — so the
-    // net open quantity (totalBought - totalSold) exactly equals the current cycle's
-    // accumulated buy size for that flow. (The lone inexact case is the celestial
-    // body_tp path, which increments totalSold without resetting the cycle; for that
-    // mixed mode this is a best-effort one-time approximation that only nudges the
-    // weighting of the first post-restart entry in the operator-facing analytics —
-    // never any financial figure.) Clamp to >= 0 so the next weighted average stays
-    // finite even on an inconsistent ledger.
-    if (currentCycleTracking && !Number.isFinite(currentCycleTracking.cycleQty)) {
-      currentCycleTracking.cycleQty = Math.max(simulatedTotalBought - simulatedTotalSold, 0);
-    }
-    cycleAnalytics.length = 0;
-    if (state.cycleAnalytics) {
-      cycleAnalytics.push(...state.cycleAnalytics);
-    }
 
     // Restore body TP tracking (supports legacy satelliteTpOrders key)
     bodyTpOrders.clear();
@@ -1164,8 +808,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     },
     // Standard executor interface
     placeEntryBid,
-    placeTakeProfitOrder,
-    cancelTpOrder,
     cancelAllEntries,
     handleOrderFill,
     handleOrderCancel,
@@ -1173,7 +815,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     ...orderLookups,
     getPendingCounts,
     getPendingEntries,
-    isTrackedTpOrder,
     clearTimers,
     restorePendingOrder,
 
@@ -1190,7 +831,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     removeBodyTracking,
 
     // Test-only observability (issue #1611): no production caller
-    _test: { getActiveTpOrderId, getBodyByTpOrderId },
+    _test: { getBodyByTpOrderId },
 
     // Dry-run specific methods
     checkTpFills,
@@ -1198,7 +839,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     getDecisionLog,
     getFilledOrders,
     getSimulatedPnL,
-    getOptimalTpAnalytics,
     getDryRunState,
     resetDryRunState,
 

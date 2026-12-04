@@ -36,15 +36,10 @@ const pendingStates = new Map();
  * @typedef {Object} DryRunExecutorState
  * @property {Array} pendingOrders - Pending orders array
  * @property {Array} filledOrders - Filled orders array
- * @property {string|null} activeTpOrderId - Active TP order ID
- * @property {number} lastTpPrice - Last TP price
- * @property {number} lastTpSize - Last TP size
  * @property {number} simulatedRealizedPnL - Realized USD P&L
  * @property {number} simulatedRealizedAssetPnL - Realized BTC P&L (holdback)
  * @property {number} simulatedTotalBought - Total BTC bought
  * @property {number} simulatedTotalSold - Total BTC sold
- * @property {Object|null} currentCycleTracking - Current cycle tracking data
- * @property {Array} cycleAnalytics - Cycle analytics history
  * @property {number} orderIdCounter - Order ID counter
  */
 

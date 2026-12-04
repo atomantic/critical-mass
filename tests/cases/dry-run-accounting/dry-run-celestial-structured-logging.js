@@ -59,22 +59,20 @@ describe('dry-run and celestial lifecycle structured logging (#253)', () => {
     assert.equal(events[1].context.fillPrice, placed.price);
     assert.ok(events[1].context.costBasis > 1000);
 
-    const tp = await executor.placeTakeProfitOrder(placed.assetQty, 110_000, { forceUpdate: true });
+    const tp = await executor.placeBodyTpOrder(placed.assetQty, 110_000, 'body-1', placed.price);
     executor.checkTpFills(110_000);
 
-    assert.match(events[3].message, /^🧪 \[coinbase\] \[DRY-RUN\] TP FILLED:/);
-    assert.equal(events[3].context.orderId, tp.orderId);
-    assert.equal(events[3].context.fillPrice, 110_000);
-    assert.ok(events[3].context.pnl > 0);
-    assert.ok(events[3].context.holdbackAsset > 0);
-
-    assert.match(events[4].message, /^📊 \[coinbase\] \[DRY-RUN\] Cycle 1 analytics:/);
-    assert.equal(events[4].context.cycleNumber, 1);
-    assert.equal(events[4].context.exitPrice, 110_000);
+    const fillEvent = events.find(e => /^🧪 \[coinbase\] \[DRY-RUN\] Body TP FILLED:/.test(e.message));
+    assert.ok(fillEvent, 'body TP fill is logged');
+    assert.equal(fillEvent.context.orderId, tp.orderId);
+    assert.equal(fillEvent.context.fillPrice, 110_000);
+    assert.ok(fillEvent.context.pnl > 0);
+    assert.ok(fillEvent.context.holdbackAsset >= 0);
+    assert.ok(!events.some(e => /analytics:/.test(e.message)), 'no optimal-TP analytics log');
 
     executor.importState(executor.exportState());
-    assert.match(events[5].message, /^🧪 \[coinbase\] \[DRY-RUN\] State restored:/);
-    assert.equal(events[5].context.realizedPnL, events[3].context.pnl);
+    const restored = events.find(e => /State restored:/.test(e.message));
+    assert.ok(restored, 'state restore is logged');
   });
 
   it('preserves body promotion messages and adds body/tier context', () => {

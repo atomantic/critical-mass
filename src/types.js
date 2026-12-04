@@ -739,7 +739,7 @@
  * @property {() => Promise<number>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill
  * @property {(orderId: string) => void} handleOrderCancel
- * @property {() => {entries: number, ladderEntries: number, takeProfits: number, bodies: number, total: number}} getPendingCounts
+ * @property {() => {entries: number, ladderEntries: number, bodies: number, total: number}} getPendingCounts
  * @property {() => Map<string, any>} getPendingEntries
  * @property {(orderId: string, orderData: any) => void} restorePendingOrder
  * @property {(orderId: string) => void} markSettled
@@ -769,12 +769,8 @@
  * @property {() => void} [resetDryRunState] - Dry-run executor only
  * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
  * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
- * @property {() => {cycles: {optimalTpPct: number}[]}} [getOptimalTpAnalytics] - Dry-run executor only
- * @property {(assetQty: number, tpPrice: number, options?: {forceUpdate?: boolean}) => Promise<{success: boolean, orderId?: string, updated?: boolean}>} [placeTakeProfitOrder] - Dry-run executor only: its legacy single-TP simulation (the live executor has none since #2576)
- * @property {() => Promise<boolean>} [cancelTpOrder] - Dry-run executor only: its legacy single-TP simulation
- * @property {(orderId: string) => boolean} [isTrackedTpOrder] - Dry-run executor only: its legacy single-TP simulation
  * @property {(orderId: string) => boolean} [isBodyTpOrder] - Not contract-required: called by regime-placement-reconciler, not regime-engine
- * @property {{getBodyByTpOrderId: (tpOrderId: string) => Object|null, getActiveTpOrderId?: () => string|null}} [_test] - Test-only observability (issue #1611); no production caller. `getActiveTpOrderId` is the dry-run executor's simulated legacy TP only
+ * @property {{getBodyByTpOrderId: (tpOrderId: string) => Object|null}} [_test] - Test-only observability (issue #1611); no production caller
  */
 
 /**

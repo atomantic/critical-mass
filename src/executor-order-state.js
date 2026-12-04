@@ -39,16 +39,14 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
   const getPendingCounts = () => {
     let entries = 0;
     let ladderEntries = 0;
-    let takeProfits = 0;
     let bodies = 0;
     for (const order of pendingOrders.values()) {
       if (!visible(order)) continue;
       if (order.type === 'entry') entries++;
       else if (order.type === 'ladder_entry') ladderEntries++;
-      else if (order.type === 'take_profit') takeProfits++;
       else if (order.type === 'body_tp') bodies++;
     }
-    return { entries, ladderEntries, takeProfits, bodies, total: pendingOrders.size };
+    return { entries, ladderEntries, bodies, total: pendingOrders.size };
   };
   const getPendingEntries = () => {
     const entries = new Map();
