@@ -1,1 +1,0 @@
-- Sentinel alert banner now reflects the whole undismissed alert list: a critical alert shows red `ALERT` with its title even when several newer warnings are active, and the "+N more" count is no longer capped at +2.

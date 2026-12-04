@@ -1,1 +1,0 @@
-- UpDown now clearly marks locked amounts on imported trades, wraps contract details to keep trade actions visible, and makes the AI provider Retry button easier to tap.

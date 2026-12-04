@@ -1,1 +1,0 @@
-- Centralize exchange process and IPC settings so the gateway, PM2, and Docker use the same exchange definitions.

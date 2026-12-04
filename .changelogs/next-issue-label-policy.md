@@ -1,1 +1,0 @@
-- Documented that Critical Mass does not use GitHub’s `good first issue` label.

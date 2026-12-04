@@ -1,1 +1,0 @@
-- Give manual trade and placement intent adoption requests a 60-second IPC deadline so long exchange operations can finish without a false gateway timeout.

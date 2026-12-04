@@ -1,1 +1,0 @@
-- Fixed the take-profit safety net never running on live funds: it waited on the minute's reconcile pass every time, so a body that lost its take-profit order (and stranded dust awaiting consolidation) could stay without a resting sell indefinitely. The safety net now runs right after every reconcile pass, and only one pass runs at a time.

@@ -1,1 +1,0 @@
-- Overview keeps each fund’s status during live badge updates, preserves the unreachable warning, and refreshes statuses when you retry an unavailable card.

@@ -1,1 +1,0 @@
-- JSON read diagnostics now report parser line and column when available without exposing file contents.

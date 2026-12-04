@@ -1,1 +1,0 @@
-- Show the size-weighted average cost basis in the Open Orders sell totals.

@@ -1,1 +1,0 @@
-- The admin shell and open fund tab now re-render once per status update instead of twice, and the shell no longer re-renders on every price tick. The Funds overview re-renders only the card whose fund changed.

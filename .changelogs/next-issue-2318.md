@@ -1,2 +1,0 @@
-- Retry price-crossing Gemini maker orders and preserve partial Gemini limit-order fills when the remainder is cancelled.
-- Preserve Coinbase order rejection codes when the exchange omits a message.

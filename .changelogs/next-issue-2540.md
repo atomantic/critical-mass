@@ -1,1 +1,0 @@
-- UpDown dashboard: charts now compute optional RSI/Stochastic/MACD/Atomoku series only when requested, live-tick eviction no longer sorts every second, the collapsed Scorecard no longer re-renders on ticks, and running panels share one 2s clock.

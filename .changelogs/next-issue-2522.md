@@ -1,1 +1,0 @@
-- Fixed UpDown tick momentum flipping a stabilized BUY/SELL direction (it may now only adjust same-side strength), and walk-forward validation no longer drops negative-score flush-setup BUYs at `minScore: 0`.

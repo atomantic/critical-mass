@@ -1,1 +1,0 @@
-- When a buy merge fails to cancel a take-profit order, a later fill on that order records the closed trade and completes the cycle if it closes the last body.

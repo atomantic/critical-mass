@@ -1,1 +1,0 @@
-- Reject malformed manual-trade checks and recovery retries before any exchange requests or recovery work.

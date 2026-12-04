@@ -1,2 +1,0 @@
-- Fixed reactive entries being rejected with a false USDC cap alert when a macro size boost pushed the final order past the remaining budget; the order now fits the remaining budget, and a budget below the minimum order size is treated as exhausted.
-- Ladder entries now respect the max asset exposure and max cycle buys limits (trimming rungs to fit, honoring the cycle-buys auto-reset) and wait while a reactive entry order is pending.

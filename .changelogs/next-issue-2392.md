@@ -1,1 +1,0 @@
-- Added `npm run upgrade` for native PM2 installs to check the checkout, pull updates, install dependencies, build the admin UI, and restart Critical Mass in order.

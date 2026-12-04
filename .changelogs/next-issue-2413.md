@@ -1,1 +1,0 @@
-- Share fund status across admin tabs and show the same Engine Unreachable banner on Dashboard, Charts, Cost Basis, and Transactions when the engine stops responding.

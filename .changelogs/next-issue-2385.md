@@ -1,1 +1,0 @@
-- Make `npm test` show failures and a concise count summary by default, with `--test-reporter=spec` available for full output.

@@ -1,1 +1,0 @@
-- Require an explicit `?pair=` on fund-scoped API requests so reads and actions always target the selected fund. The admin UI and gateway audit scripts now send the pair.

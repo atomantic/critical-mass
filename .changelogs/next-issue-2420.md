@@ -1,1 +1,0 @@
-- UpDown Vision forwards the original screenshot when it can't strip embedded metadata, so the provider can still try to read it.

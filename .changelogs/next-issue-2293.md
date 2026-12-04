@@ -1,1 +1,0 @@
-- Fixed placement intent discard on stopped funds while the exchange engine is connected. If the fund is starting, retry after startup finishes.

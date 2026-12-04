@@ -1,1 +1,0 @@
-- Use the same volatility thresholds to classify UpDown signals and cap neutral scores, preserving signal confirmation timing.

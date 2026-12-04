@@ -1,1 +1,0 @@
-- Fund APY and return figures no longer show a false -100% unrealized loss or -100% APY when the current price is unavailable; the unrealized value is shown as zero and projections wait for a price.

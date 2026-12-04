@@ -1,1 +1,0 @@
-- Deprecate Simple DCA, its Backtest and Optimizer tabs, and the legacy CLI for one release without removing them. The gateway reports locally tracked legacy positions and orders at startup so you can verify them with the exchange and plan a move to Regime.

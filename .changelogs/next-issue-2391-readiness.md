@@ -1,1 +1,0 @@
-- Added a read-only Simple DCA removal preflight. It checks local config and finds legacy, orphaned or unreadable DCA state before a future upgrade; it does not check exchanges or change trading behavior.

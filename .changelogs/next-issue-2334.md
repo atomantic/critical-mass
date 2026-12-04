@@ -1,1 +1,0 @@
-- Reduced startup memory use when UpDown seeds Crypto.com candles from recorded BTC index history.

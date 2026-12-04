@@ -1,1 +1,0 @@
-- Regime strategy settings and aggressiveness presets now share their defaults and validation limits. Backups automatically record the number of supported settings.

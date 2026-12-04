@@ -1,1 +1,0 @@
-- Crypto.com reconciliation retries rate-limited responses, and account balances preserve zero withdrawable amounts for fully held funds.

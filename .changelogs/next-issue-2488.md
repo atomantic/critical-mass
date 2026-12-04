@@ -1,1 +1,0 @@
-- Backend test runs are about half as long: the Crypto.com and Gemini adapter tests no longer sleep through real rate-limit retry backoff.
