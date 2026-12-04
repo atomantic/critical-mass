@@ -1,0 +1,1 @@
+- Remove closed funds from the dashboard while keeping their trading history on disk and in backups.

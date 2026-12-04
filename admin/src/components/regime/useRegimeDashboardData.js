@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useFundStatus } from '../../hooks/useFundStatus'
 import { useChartDataBuffer } from '../../hooks/useChartDataBuffer'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet } from '../../utils/apiClient'
 import { shareStructure } from '../../utils/structuralShare.mjs'
 import { deriveFillMarker } from '../../utils/regimeFillMarker.mjs'
+
+const EMPTY_CANDLES = []
 
 export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, reload } = useFundStatus(exchange, pair)
@@ -14,18 +17,12 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // (Retry, action, silent-engine probe) never swaps the dashboard back to the
   // full-page loading state.
   const [gateOpen, setGateOpen] = useState(false)
-  // Chart history and presets load behind their own placeholders (not the gate).
-  const [chartLoading, setChartLoading] = useState(true)
-  const [presetsLoading, setPresetsLoading] = useState(true)
   const [reads, setReads] = useState({
     config: { state: 'loading', hasData: false },
     fills: { state: 'loading', hasData: false },
   })
   const [liveFills, setLiveFills] = useState([])
   const [fillAggregates, setFillAggregates] = useState(null)
-  const [presets, setPresets] = useState(null)
-  // null = not failed; string = the presets read failed (presets stay null)
-  const [presetsError, setPresetsError] = useState(null)
   const prevPriceRef = useRef(null)
   // Per-mount ownership fence for fills reads (#508). Initial load, the live
   // fill marker refresh and action handlers all refetch fills concurrently; only
@@ -41,16 +38,48 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // A silent engine adds no synthetic point at its frozen price.
   const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable ? null : status)
   // The last hour of 1-minute candles backfills the price chart, so a stopped
-  // fund still draws a line. Only candles older than the live buffer's first
-  // point are kept, and the result is sorted, so candle points never overlap
-  // or reorder live points.
-  const [candlePrices, setCandlePrices] = useState([])
+  // fund still draws a line. A failed or empty candle read is ignored (the live
+  // buffer still feeds the chart). Only candles older than the live buffer's
+  // first point are kept, and the result is sorted, so candle points never
+  // overlap or reorder live points.
+  const fundKey = `${exchange}${pairQuery}`
+  const readCandles = useCallback(async options => {
+    const result = await apiGet(`/api/${exchange}/candles${pairQuery}&granularity=ONE_MINUTE&limit=60`, options)
+    const candles = result.ok ? result.data?.candles : null
+    if (!Array.isArray(candles) || !candles.length) return { ok: false, error: 'No candles' }
+    return {
+      ok: true,
+      data: candles
+        .map(c => ({ timestamp: c.timestamp, price: parseFloat(c.close), high: parseFloat(c.high), low: parseFloat(c.low) }))
+        .sort((a, b) => a.timestamp - b.timestamp),
+    }
+  }, [exchange, pairQuery])
+  const { data: candleData } = useOwnedResource(readCandles, { key: `candles|${fundKey}` })
+  const candlePrices = candleData ?? EMPTY_CANDLES
   const priceHistory = useMemo(() => {
     if (!candlePrices.length) return livePrices
     const earliestLive = livePrices[0]?.timestamp
     const older = earliestLive != null ? candlePrices.filter(point => point.timestamp < earliestLive) : candlePrices
     return older.length ? [...older, ...livePrices].sort((a, b) => a.timestamp - b.timestamp) : livePrices
   }, [candlePrices, livePrices])
+
+  // Cached chart history seeds the live buffer; it loads behind its own
+  // placeholder (not the first-paint gate).
+  const { loading: chartLoading } = useOwnedResource(`/api/${exchange}/regime/chart-data${pairQuery}`, {
+    key: `chart|${fundKey}`,
+    errorMessage: 'Chart history unavailable.',
+    onData: data => { if (data?.data) initializeFromCache(data.data) },
+  })
+
+  // Aggressiveness presets: a failed read is reported (presets stay null).
+  const readPresets = useCallback(async options => {
+    const result = await apiGet('/api/presets/aggressiveness', options)
+    if (result.status === 0) return { ok: false, error: 'Presets unavailable: request failed' }
+    if (result.ok && result.data?.presets && typeof result.data.presets === 'object') return { ok: true, data: result.data.presets }
+    return { ok: false, error: `Presets unavailable${result.ok ? '' : ` (HTTP ${result.status})`}` }
+  }, [])
+  const { data: presets, error: presetsError, loading: presetsReading, reload: fetchPresets } = useOwnedResource(readPresets, { key: 'presets' })
+  const presetsLoading = presetsReading && !presets && !presetsError
 
   // Sync config from status updates (hot-reload without refresh)
   useEffect(() => {
@@ -89,22 +118,6 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     setFillAggregates(data)
     setLiveFills(data.detailFills)
   }), [readSnapshot, fillsOwner])
-  // Fetch aggressiveness presets
-  const fetchPresets = useCallback(async () => {
-    try {
-      const result = await apiGet('/api/presets/aggressiveness')
-      if (result.status === 0) throw new Error(result.error || 'request failed')
-      const data = result.ok ? result.data : null
-      if (data?.presets && typeof data.presets === 'object') {
-        setPresets(data.presets)
-        setPresetsError(null)
-      } else setPresetsError(`Presets unavailable${result.ok ? '' : ` (HTTP ${result.status})`}`)
-    } catch {
-      setPresetsError('Presets unavailable: request failed')
-    } finally {
-      setPresetsLoading(false)
-    }
-  }, [])
   const retry = useCallback(() => Promise.all([
     ...(presetsError ? [fetchPresets()] : []),
     ...(statusError ? [reload()] : []),
@@ -133,23 +146,6 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     return () => clearTimeout(t)
   }, [fillMarker, fetchFills])
 
-  // A failed or empty candle read is ignored: the live buffer still feeds the chart.
-  const fetchCandles = useCallback(async () => {
-    const result = await apiGet(`/api/${exchange}/candles${pairQuery}&granularity=ONE_MINUTE&limit=60`)
-    const candles = result.ok ? result.data?.candles : null
-    if (!Array.isArray(candles) || !candles.length) return
-    setCandlePrices(candles
-      .map(c => ({ timestamp: c.timestamp, price: parseFloat(c.close), high: parseFloat(c.high), low: parseFloat(c.low) }))
-      .sort((a, b) => a.timestamp - b.timestamp))
-  }, [exchange, pairQuery])
-
-  // Fetch cached chart data from server
-  const fetchCachedChartData = useCallback(async () => {
-    const result = await apiGet(`/api/${exchange}/regime/chart-data${pairQuery}`)
-    if (result.status === 0) throw new Error(result.error || 'Network error')
-    if (result.ok && result.data?.data) initializeFromCache(result.data.data)
-  }, [exchange, pairQuery, initializeFromCache])
-
   const isRunning = status?.isRunning
   // First paint waits only for status + config. A socket snapshot that lands
   // before the HTTP status read satisfies the status half (the newest snapshot
@@ -165,17 +161,12 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // keeps showing the last good snapshot instead.
   const fillsLoading = reads.fills.state === 'loading' && !reads.fills.hasData
 
-  // Initial load only - no polling needed, socket provides live updates. All
-  // reads start in parallel; only status + config gate the first paint.
+  // Initial fund read: config and fills start together; only status + config
+  // gate the first paint. Chart, candle and preset reads own themselves above.
   useEffect(() => {
-    setChartLoading(true)
-    setPresetsLoading(true)
     fetchConfig()
     fetchFills()
-    fetchPresets()
-    fetchCachedChartData().catch(() => {}).finally(() => setChartLoading(false))
-    fetchCandles().catch(() => {})
-  }, [exchange, fetchConfig, fetchFills, fetchCachedChartData, fetchCandles, fetchPresets])
+  }, [exchange, fetchConfig, fetchFills])
 
   return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPriceRef, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

@@ -71,7 +71,7 @@ const resolveCapitalBasis = (positionState, config) => {
  * @param {Object} marketState
  * @returns {{realizedReturn: number, unrealizedReturn: number, totalReturn: number,
  *   realizedReturnPercent: number, unrealizedReturnPercent: number,
- *   totalReturnPercent: number, priceUnknown: boolean}}
+ *   totalReturnPercent: number, reservesValue: number, priceUnknown: boolean, capitalBasis: number}}
  */
 const decomposeReturns = (positionState, config, marketState) => {
   const { depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
@@ -81,16 +81,20 @@ const decomposeReturns = (positionState, config, marketState) => {
   // docs/pnl-architecture.md), so their whole market value is return.
   const reservesQty = positionState.realizedAssetPnL || 0;
   const held = valueHeldPosition(positionState, currentPrice);
-  const priceUnknown = !(currentPrice > 0) && (reservesQty + held.qty > 0 || held.cost > 0);
+  const priceUnknown = !(currentPrice > 0) && (reservesQty !== 0 || held.qty > 0 || held.cost > 0);
+  const reservesValue = priceUnknown ? 0 : reservesQty * currentPrice;
   // The held position is valued exactly as the engine tick values it, so APY,
   // Overview, Cost Basis and the position card all agree.
-  const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + reservesQty * currentPrice;
+  const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + reservesValue;
   const totalReturn = realizedReturn + unrealizedReturn;
-  const denom = depositedCapital || initialCapital || 1;
+  const capitalBasis = depositedCapital || initialCapital;
+  const denom = capitalBasis || 1;
   return {
     realizedReturn,
     unrealizedReturn,
     totalReturn,
+    reservesValue,
+    capitalBasis,
     realizedReturnPercent: (realizedReturn / denom) * 100,
     unrealizedReturnPercent: (unrealizedReturn / denom) * 100,
     totalReturnPercent: (totalReturn / denom) * 100,
@@ -123,7 +127,10 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const now = Date.now();
   const startTime = positionState.engineStartTime;
   const { maxUsdcDeployed, depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
-  const { realizedReturn, totalReturnPercent, priceUnknown } = decomposeReturns(positionState, config, marketState);
+  const { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent } =
+    decomposeReturns(positionState, config, marketState);
+  /** @type {import('./types').StatusReturns} */
+  const returns = { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis };
 
   // Cost basis of currently-held position (bodies + reserves).
   const bodyCost = (positionState.celestialBodies || [])
@@ -145,6 +152,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
 
   // Zero return template
   const zeroMetrics = {
+    ...returns,
     engineStartTime: startTime,
     depositedCapital, maxUsdcDeployed, deployedInPosition, availableCapital,
     initialCapital,
@@ -189,6 +197,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const estimatedDailyAsset = hasEnoughData && elapsedDays > 0 ? reservesQty / elapsedDays : 0;
 
   return {
+    ...returns,
     engineStartTime: startTime,
     depositedCapital: roundUSDC(depositedCapital),
     maxUsdcDeployed: roundUSDC(maxUsdcDeployed),

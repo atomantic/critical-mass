@@ -12,8 +12,6 @@ const baseProps = (overrides = {}) => ({
   dryRunFilled: [],
   isDryRun: false,
   celestialBodies: [],
-  avgCostBasis: 50000,
-  config: { holdbackRatio: 0.5, feeRate: 0.001 },
   asset: 'BTC',
   isRunning: true,
   openSearchId: '',
@@ -23,7 +21,7 @@ const baseProps = (overrides = {}) => ({
 })
 
 const now = Date.now()
-const sellOrder = { orderId: 'tp-sell-1', type: 'take_profit', status: 'open', size: 0.01, price: 52000, placedAt: now - 60_000 }
+const sellOrder = { orderId: 'tp-sell-1', type: 'take_profit', status: 'open', size: 0.01, price: 52000, placedAt: now - 60_000, estCostBasis: 500, estPnl: 19.48 }
 const entryOrder = { orderId: 'entry-buy-1', type: 'entry', status: 'open', size: 0.02, price: 49000, placedAt: now - 120_000 }
 const ladderOrder = { orderId: 'ladder-buy-1', type: 'ladder_entry', status: 'open', size: 0.03, price: 48000, placedAt: now - 30_000 }
 
@@ -64,7 +62,7 @@ describe('OpenOrdersTable', () => {
   it('shows the size-weighted cost basis for the sell orders included in Totals', () => {
     const bodyOrder = {
       ...sellOrder, orderId: 'body-tp', type: 'body_tp', size: 0.03, price: 65000,
-      bodyAvgCost: 59000, bodyCostBasis: 2400, bodyBtcQty: 0.04,
+      estCostBasis: 1800,
     }
     const props = baseProps({ pendingOrdersList: [sellOrder, entryOrder, bodyOrder], openFillsTruncated: true })
     const { rerender } = render(<OpenOrdersTable {...props} />)
@@ -76,7 +74,7 @@ describe('OpenOrdersTable', () => {
     rerender(<OpenOrdersTable {...props} openSearchId={sellOrder.orderId} />)
     expect(within(averageCell()).getByText('$50,000.00')).toBeTruthy()
 
-    rerender(<OpenOrdersTable {...props} avgCostBasis={0} />)
+    rerender(<OpenOrdersTable {...props} pendingOrdersList={[{ ...sellOrder, estCostBasis: null }, entryOrder, bodyOrder]} />)
     expect(within(averageCell()).getByText('—')).toBeTruthy()
   })
 

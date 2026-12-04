@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -14,14 +14,6 @@ const FIELDS = [
 const project = row => Object.fromEntries(FIELDS.filter(field => field in row).map(field => [field, row[field]]))
 const cycleNumber = id => parseInt((id || '').replace('cycle-', ''), 10) || 0
 const liveCycleNumber = id => /^cycle-(\d+)$/.test(id || '') ? Number(id.slice(6)) : -1
-const compareCycles = (a, b) => {
-  if (a === b) return 0
-  if (a === 'current') return -1
-  if (b === 'current') return 1
-  if (a === 'unknown') return 1
-  if (b === 'unknown') return -1
-  return cycleNumber(b) - cycleNumber(a)
-}
 const time = row => {
   const value = row.timestamp || row.filledAt || 0
   if (typeof value === 'number') return value
@@ -116,8 +108,8 @@ export function aggregateRegimeFills(rows) {
   }
   const pnlPoints = allPoints.length <= MAX_POINTS ? allPoints
     : Array.from({ length: MAX_POINTS }, (_, i) => allPoints[Math.floor(i * (allPoints.length - 1) / (MAX_POINTS - 1))])
-  const sortedCycles = [...cycles.values()].sort((a, b) => compareCycles(a.cycleId, b.cycleId))
-  const fillCycleGroups = [...fillCycleMap.values()].sort((a, b) => compareCycles(a.cycleId, b.cycleId))
+  const sortedCycles = [...cycles.values()].sort((a, b) => compareCycleIds(a.cycleId, b.cycleId))
+  const fillCycleGroups = [...fillCycleMap.values()].sort((a, b) => compareCycleIds(a.cycleId, b.cycleId))
   const latestCycleId = [...cycles.keys()].filter(id => id !== 'current')
     .sort((a, b) => cycleNumber(b) - cycleNumber(a))[0] || null
 

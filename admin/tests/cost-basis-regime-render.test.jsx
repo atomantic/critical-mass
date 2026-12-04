@@ -10,23 +10,24 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 // local table overflow wrapper, rendered rather than read from source text.
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
-const serve = ({ position, isDryRun = false, cycles = [], detailFills = [] }) => {
+const serve = ({ position, apy, lastPrice = 120, isDryRun = false, cycles = [], detailFills = [] }) => {
   mockApi([
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async (url) => {
     url = String(url)
     const data = url.includes('/regime/status')
-      ? { status: { isDryRun, position, market: { lastPrice: 120 } } }
+      ? { status: { isDryRun, position, apy, market: { lastPrice } } }
       : { cycles, detailFills, revision: 'r1' }
     return Response.json(data)
   })
 }
 const row = (label) => screen.getAllByText(label)[0].parentElement
 
-it('derives unrealized, realized and total-return figures and shows the dry-run badge', async () => {
+it('shows server unrealized, realized and total-return figures and shows the dry-run badge', async () => {
   serve({
     isDryRun: true,
+    apy: { realizedReturn: 30, reservesValue: 60, totalReturn: 130 },
     position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, cyclesCompleted: 3, unrealizedPnL: 40 },
   })
   render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -52,13 +53,24 @@ it('omits the dry-run badge for live funds and shows negative unrealized P&L wit
 
 it('shows the server-valued unrealized P&L instead of recomputing it in the browser (#2642)', async () => {
   // A browser recomputation would give 2 x 120 - 200 = +40; the server's value wins.
-  serve({ position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, unrealizedPnL: 25 } })
+  serve({ apy: { realizedReturn: 30, reservesValue: 67, totalReturn: 122 },
+    position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, unrealizedPnL: 25 } })
   render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
   await screen.findByText('Unrealized P&L:')
   expect(row('Unrealized P&L:').textContent).toContain('+$25.00')
   expect(row('Unrealized P&L:').textContent).toContain('(+12.50%)')
-  // Total Return = realized 30 + unrealized 25 + reserves 0.5 x 120 = 115, APY's totalReturn by construction.
-  expect(row('Total Return:').textContent).toContain('+$115.00')
+  expect(screen.getByText('$67.00')).toBeTruthy()
+  expect(row('Total Return:').textContent).toContain('+$122.00')
+})
+
+it('marks reserves value and total return unavailable when inventory has no price', async () => {
+  serve({ lastPrice: 0, position: { realizedAssetPnL: 0.5 },
+    apy: { priceUnknown: true, reservesValue: 0, realizedReturn: 30, totalReturn: 30 } })
+  render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
+  await screen.findByText('Total Return:')
+  expect(screen.getAllByText('Price unavailable')).toHaveLength(3)
+  expect(row('Total Return:').textContent).toContain('Price unavailable')
+  expect(row('USDC Profit:').textContent).toContain('+$30.00')
 })
 
 it('shows paired USD even for sells with no buys in their cycle and discloses older fills', async () => {

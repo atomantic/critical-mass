@@ -3,7 +3,9 @@
  * Exchange Management & Per-Exchange API Routes
  */
 
+const fs = require('fs');
 const dcaLegacyState = require('../dca-legacy-state');
+const dryRunState = require('../dry-run-state');
 const regimeStateStore = require('../regime-state-store');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const {
@@ -224,36 +226,49 @@ module.exports = (app, deps) => {
     const { exchange } = req.params;
     const resolved = resolveConfiguredPair(exchange, req.params.pair);
     if (resolved.error) {
-      const malformed = /^Invalid pair\./i.test(resolved.error);
+      const malformed = resolved.error === 'pair is required' || /^Invalid pair\./i.test(resolved.error);
       return res.status(malformed ? 400 : 404).json({ success: false, error: resolved.error });
     }
     const pair = resolved.pair;
-    const regimeState = regimeStateStore.loadFundRegimeState(exchange, pair);
+    const dryRun = getFundConfig(exchange, pair).dryRun === true;
+    const regimeState = dryRun
+      ? dryRunState.peekState(exchange, pair)
+      : regimeStateStore.loadFundRegimeState(exchange, pair);
     const lifecycle = regimeState?.position?.lifecycle || 'active';
     if (lifecycle !== 'closed') {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         error: `Refusing to remove fund: lifecycle is '${lifecycle}'. Close the fund first via POST /api/${exchange}/regime/close?pair=${encodeURIComponent(pair)}, then wait for it to drain.`,
       });
     }
+    // A closed simulation cannot make a previously live fund safe to remove.
+    if (dryRun && fs.statSync(regimeStateStore.getRegimeStateFile(exchange, pair), { throwIfNoEntry: false })
+      && regimeStateStore.loadFundRegimeState(exchange, pair).position.lifecycle !== 'closed') {
+      return res.status(409).json({
+        success: false,
+        error: 'Refusing to remove fund: its live lifecycle is still open. Close the live fund first.',
+      });
+    }
     if (shouldAutoResumeRegime(exchange, pair)) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         error: 'Refusing to remove fund: regime engine is still flagged as running. Stop it first.',
       });
     }
     try {
       removeFund(exchange, pair);
-      exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair').info(`ℹ️ 🗑️  [${exchange}/${pair}] Fund removed from config`, { action: 'remove-fund' });
-      res.json({
-        success: true,
-        exchange,
-        pair,
-        note: `On-disk state at data/${exchange}/${pair}/ was not deleted. Re-adding ${exchange}/${pair} is refused until that directory is moved or archived.`,
-      });
     } catch (err) {
-      res.status(400).json({ success: false, error: err.message });
+      const status = err.code === 'FUND_LAST_REMAINING' ? 409 : err.code === 'FUND_NOT_FOUND' ? 404 : null;
+      if (!status) throw err;
+      return res.status(status).json({ success: false, error: err.message });
     }
+    exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair').info(`ℹ️ 🗑️  [${exchange}/${pair}] Fund removed from config`, { action: 'remove-fund' });
+    res.json({
+      success: true,
+      exchange,
+      pair,
+      note: `On-disk state at data/${exchange}/${pair}/ was not deleted. Re-adding ${exchange}/${pair} is refused until that directory is moved or archived.`,
+    });
   });
 
   const readFundConfig = fundRoute((req, res) => {

@@ -37,7 +37,8 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8,
 const setup = () => {
   delete require.cache[require.resolve('../src/fill-ledger')];
   delete require.cache[require.resolve('../src/regime-engine')];
-  const { createRegimeEngine, repairHistoricalFillAnnotations } = require('../src/regime-engine');
+  const { createRegimeEngine } = require('../src/regime-engine');
+  const { repairHistoricalFillAnnotations } = require('../src/regime-fill-annotations');
   engine = createRegimeEngine('coinbase', PAIR, { productId: PAIR, dryRun: false });
   const ledger = engine.getFillLedger();
   ledger.setCurrentCycleId('cycle-1', T0);

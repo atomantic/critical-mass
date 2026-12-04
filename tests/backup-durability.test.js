@@ -7,7 +7,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBackup, createFundStateBackup, listFundStateBackups, restoreBackup } = require('../src/backup-service');
+const { createBackup, createFundStateBackup, listFundStateBackups } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 
 let root, paths, backupsDir, fundBackupsDir;

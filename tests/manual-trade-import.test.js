@@ -96,6 +96,7 @@ const readRegimeStateFile = () => {
 };
 
 describe('Manual Trade Import', () => {
+  const pendingBuyOrderIds = () => new Set(store.getAll().filter(t => t.status === STATUS.BUY_PENDING && t.buyOrderId).map(t => t.buyOrderId));
   /** @type {Object} */ let fillLedger;
   /** @type {Object} */ let store;
 
@@ -1041,7 +1042,8 @@ describe('Manual Trade Import', () => {
 
       const sellResult = await importer.importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '91000' });
       const recoveryBuyOrderId = sellResult.trade.buyOrderId;
-      store.dismiss(sellResult.trade.id);
+      // DISMISSED survives only as legacy persisted state; seed it on the live record.
+      store.getById(sellResult.trade.id).status = STATUS.DISMISSED;
       assert.equal(store.getById(sellResult.trade.id).status, STATUS.DISMISSED);
 
       const pairResult = await importer.importPair({ buyOrderId: recoveryBuyOrderId, sellOrderId: 'sell-1' });
@@ -1310,7 +1312,7 @@ describe('Manual Trade Import', () => {
       assert.equal(trade.recoveryAttempts[0].exchangeStatus, 'CANCELLED');
       assert.match(trade.lastCheck.message, /no executions/);
       // A terminal order needs no orphan protection any more.
-      assert.equal(store.getPendingBuyOrderIds().has(buyOrderId), false);
+      assert.equal(pendingBuyOrderIds().has(buyOrderId), false);
     });
 
     it('reports an open order without mutating the ledger', async () => {
@@ -1526,7 +1528,7 @@ describe('Manual Trade Import', () => {
       assert.notEqual(newBuy, buyOrderId);
       assert.equal(retried.trade.status, STATUS.BUY_PENDING);
       assert.deepEqual(retried.trade.recoveryAttempts.map((a) => [a.orderId, a.outcome]), [[buyOrderId, 'cancelled'], [newBuy, null]]);
-      assert.equal(store.getPendingBuyOrderIds().has(newBuy), true);
+      assert.equal(pendingBuyOrderIds().has(newBuy), true);
 
       ex.orders[newBuy] = { status: 'FILLED', completionPercentage: 100, filledSize: 0.003 };
       ex.fills[newBuy] = [makeFill({ tradeId: 'rec-buy-2', price: 94000, size: 0.003 })];
@@ -1986,6 +1988,35 @@ describe('Manual Trade Import', () => {
       makeFill({ tradeId: 'imp-buy-1', side: 'buy', price: 90000, size: 0.002, commission: 0.5, totalCommission: 0.5 }),
       makeFill({ tradeId: 'imp-buy-2', side: 'buy', price: 92000, size: 0.001, commission: 0.25, totalCommission: 0.25 }),
     ];
+
+    it('refuses a converted DCA buy before fetching fills or changing its body', async () => {
+      const buyOrderId = 'buy-1';
+      const body = { id: 'converted-body', assetQty: 0.003, costBasis: 272.75, sourceOrderIds: [buyOrderId] };
+      const { saveFundRegimeState } = require('../src/regime-state-store');
+      saveFundRegimeState(EXCHANGE, PAIR, { position: { celestialBodies: [body] } });
+      fillLedger.ingestFill({ tradeId: 'dca-convert-buy-buy-1', orderId: buyOrderId,
+        side: 'buy', price: 272 / 0.003, size: 0.003, netFee: 0.75 });
+      fillLedger.annotateFillsByOrderId(buyOrderId, { bodyId: body.id, isBodyOwned: true });
+      fillLedger.persist();
+      const ledgerPath = path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'fill-ledger.json');
+      const savedLedger = fs.readFileSync(ledgerPath, 'utf8');
+      const savedState = readRegimeStateFile();
+      const adapter = createFakeAdapter({ fillsByOrder: { [buyOrderId]: buyFills } });
+
+      const result = await createImporter({
+        adapter,
+        injectBody: async () => assert.fail('must not create a duplicate body'),
+        extendBody: async () => assert.fail('must not extend the converted body'),
+      }).importBuy({ buyOrderId });
+
+      assert.deepEqual(result, { success: false, error: 'Order buy-1 was already imported by Convert DCA.' });
+      assert.deepEqual(adapter.calls.getOrderFills, []);
+      assert.deepEqual(adapter.calls.getOrder, []);
+      assert.deepEqual(fillLedger.getAllFills().map(({ tradeId }) => tradeId), ['dca-convert-buy-buy-1']);
+      assert.equal(fs.readFileSync(ledgerPath, 'utf8'), savedLedger);
+      assert.deepEqual(readRegimeStateFile(), savedState);
+      assert.deepEqual(store.getAll(), []);
+    });
 
     it('persists the new body to regime-state.json when no engine is running', async () => {
       const adapter = createFakeAdapter({ fillsByOrder: { 'buy-1': buyFills } });

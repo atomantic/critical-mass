@@ -19,6 +19,7 @@ const dryRunState = require('./dry-run-state');
 const { describePlacementIntents } = require('./placement-intent-storage');
 const { getCachedFillLedger, createFillLedger } = require('./fill-ledger');
 const { calculateApyMetrics, valueHeldPosition } = require('./apy-calculator');
+const { buildPendingOrderFinancials } = require('./regime-engine-status');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { getRegimeConfig, isDryRunFund } = require('./config-utils');
 const { resolveFundDataDir } = require('./fund-paths');
@@ -70,6 +71,9 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
 
   const lastPrice = market?.lastPrice || 0;
   position.unrealizedPnL = valueHeldPosition(position, lastPrice).unrealizedPnL;
+  // No exchange order lookup applies to simulated orders.
+  const { pendingOrders, expectedGainAtTarget } = buildPendingOrderFinancials(
+    celestialHierarchy.buildPersistedPendingOrders(position), position, config);
 
   const status = {
     isRunning: false,
@@ -77,8 +81,7 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
     position,
     market,
     regime: regime || null,
-    // Rebuilt from the paper position's bodies; no exchange order lookup applies to simulated orders.
-    pendingOrders: celestialHierarchy.buildPersistedPendingOrders(position),
+    pendingOrders,
     apy: calculateApyMetrics(position, config, { lastPrice }),
     lifecycle: {
       lifecycle: position.lifecycle || LIFECYCLE.ACTIVE,
@@ -86,7 +89,7 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
       lifecycleReason: position.lifecycleReason || null,
       lifecycleClosedCycle: position.lifecycleClosedCycle || null,
     },
-    celestial: celestialHierarchy.buildCelestialPayload(position),
+    celestial: { ...celestialHierarchy.buildCelestialPayload(position), expectedGainAtTarget },
     config: { maxCycleBuys: config?.maxCycleBuys },
     placementIntents: describePlacementIntents(exchange, pair),
     isDryRun: true,
@@ -193,8 +196,9 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   // position at the same price this payload carries and APY uses.
   if (position) position.unrealizedPnL = valueHeldPosition(position, lastPrice).unrealizedPnL;
   const apy = position ? calculateApyMetrics(position, config, { lastPrice }) : {};
-  const pendingOrders = celestialHierarchy.buildPersistedPendingOrders(position, getOrderStatus);
-  const celestial = celestialHierarchy.buildCelestialPayload(position);
+  const { pendingOrders, expectedGainAtTarget } = buildPendingOrderFinancials(
+    celestialHierarchy.buildPersistedPendingOrders(position, getOrderStatus), position, config);
+  const celestial = { ...celestialHierarchy.buildCelestialPayload(position), expectedGainAtTarget };
 
   const status = {
     isRunning: false,

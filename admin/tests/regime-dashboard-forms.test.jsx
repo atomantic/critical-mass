@@ -55,7 +55,7 @@ async function mount({ apy = {}, Component } = {}) {
     isRunning: true, config, market: { lastPrice: 100 },
     position: { cycleBuys: 1, lastEntryTime: 1, cyclesCompleted: 0, totalAsset: 0 },
     health: { mode: 'ACTIVE' },
-    apy: { engineStartTime: 1, availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000, ...apy },
+    apy: { engineStartTime: 1, availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000, ...apy },
   }
   const routes = {
     [`GET ${base}/status${pair}`]: { status },
@@ -96,14 +96,14 @@ describe('RegimeDashboard expanded operational forms', () => {
   })
 
   it('blocks a capital adjust that would drop max deployed below $1000 (#701)', async () => {
-    const { calls } = await mount({ apy: { availableCapital: 1200, depositedCapital: 5000, maxUsdcDeployed: 1200 } })
+    const { calls } = await mount({ apy: { availableCapital: 1200, capitalBasis: 5000, maxUsdcDeployed: 1200 } })
     await adjustCapital('900')
     expect(await payloads(calls)).toHaveLength(0)
     expect(screen.getByRole('alert').textContent).toMatch(/\$1000/)
   })
 
   it('blocks a capital adjust that would land deposited capital between $0 and $100 (#701)', async () => {
-    const { calls } = await mount({ apy: { availableCapital: 1000, depositedCapital: 1000, maxUsdcDeployed: 1000 } })
+    const { calls } = await mount({ apy: { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 1000 } })
     await adjustCapital('50')
     expect(await payloads(calls)).toHaveLength(0)
     expect(screen.getByRole('alert').textContent).toMatch(/\$100/)

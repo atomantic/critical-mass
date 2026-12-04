@@ -3,7 +3,7 @@ import { render, screen, cleanup as unmountRendered } from '@testing-library/rea
 import SignalPanel from '../src/components/updown/SignalPanel'
 import SignalBanner from '../src/components/updown/SignalBanner'
 
-vi.mock('../src/utils/apiClient', () => ({ apiGet: async () => ({ data: { signals: [] } }) }))
+vi.mock('../src/utils/apiClient', () => ({ apiGet: async () => ({ ok: true, data: { signals: [] } }) }))
 
 const signal = { type: 'SELL', action: 'HOLD', score: -14.8, confidence: 0.25, timestamp: 1 }
 

@@ -38,7 +38,6 @@ const {
   updateExchangeConfig,
   addFund,
   updateRegimeConfig,
-  updateExchangeRegimeConfig,
   updateNotificationConfig,
   updateAggressivenessPresets,
   updateBackupConfig,
@@ -1257,30 +1256,6 @@ describe('getRegimeConfig', () => {
 describe('updateRegimeConfig', () => {
   afterEach(() => mock.restoreAll());
 
-  it('updates regime config for existing exchange (default-fund alias)', () => {
-    const baseConfig = {
-      exchanges: { coinbase: { regime: { enabled: false } } },
-      global: {},
-    };
-    const mocks = setupFsMocks({ base: baseConfig, user: null });
-    const result = updateExchangeRegimeConfig('coinbase', { enabled: true, baseSizeUsdc: 200 });
-    assert.equal(result.exchanges.coinbase.regime.enabled, true);
-    assert.equal(result.exchanges.coinbase.regime.baseSizeUsdc, 200);
-    assert.ok(mocks.written() !== null);
-  });
-
-  it('creates exchange with DEFAULTS and sets regime for new exchange (default-fund alias)', () => {
-    const baseConfig = {
-      exchanges: { coinbase: { enabled: true } },
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    const result = updateExchangeRegimeConfig('kraken', { enabled: true });
-    assert.ok(result.exchanges.kraken);
-    assert.equal(result.exchanges.kraken.regime.enabled, true);
-    assert.equal(result.exchanges.kraken.dryRun, DEFAULTS.dryRun);
-  });
-
   // Issue #689: the old typeof-dispatched overload let an unresolved `pair`
   // (e.g. undefined) silently fall through to the legacy 2-arg
   // interpretation, reading `updates` from the wrong argument and dropping
@@ -1322,7 +1297,7 @@ describe('updateRegimeConfig', () => {
     });
 
     assert.throws(
-      () => updateExchangeRegimeConfig('coinbase', { baseSizeUsdc: 999 }),
+      () => updateRegimeConfig('coinbase', 'BTC-USDC', { baseSizeUsdc: 999 }),
       /ENOSPC/,
     );
 

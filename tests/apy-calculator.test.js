@@ -28,12 +28,12 @@ const baseMarketState = () => ({
   lastPrice: 100000,
 });
 
-// The keys the admin reads — nothing else is returned (#2644).
+// Keep the APY and return status fields identical in both metrics paths.
 const APY_KEYS = [
-  'availableCapital', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
+  'availableCapital', 'capitalBasis', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
   'elapsedDays', 'engineStartTime', 'estimatedApy', 'estimatedDailyAsset',
   'estimatedDailyUsdc', 'initialCapital', 'isApyClamped', 'maxUsdcDeployed',
-  'projectionReady',
+  'priceUnknown', 'projectionReady', 'realizedReturn', 'reservesValue', 'totalReturn', 'unrealizedReturn',
 ].sort();
 
 // ============================================================================
@@ -470,6 +470,24 @@ describe('calculateApyMetrics without a usable price', () => {
     assert.equal(decomposed.priceUnknown, true);
     assert.equal(decomposed.unrealizedReturn, 0);
     assert.equal(result.projectionReady, false);
+  });
+
+  it('marks negative reserve inventory as unpriced without a market mark', () => {
+    const pos = { ...basePositionState(), realizedPnL: 25, realizedAssetPnL: -0.002 };
+    const result = calculateApyMetrics(pos, baseConfig(), { lastPrice: 0 });
+    assert.partialDeepStrictEqual(result, {
+      realizedReturn: 25, unrealizedReturn: 0, totalReturn: 25, reservesValue: 0, priceUnknown: true,
+    });
+  });
+
+  it('publishes returns and the legacy capital fallback before tracking starts', () => {
+    const pos = { ...basePositionState(), engineStartTime: undefined, realizedPnL: 1000,
+      realizedAssetPnL: 0.5, initialCapital: 750, originalCapital: 0, depositedCapital: 0 };
+    const result = calculateApyMetrics(pos, { maxUsdcDeployed: 1000 }, { lastPrice: 100 });
+    assert.partialDeepStrictEqual(result, {
+      realizedReturn: 1000, unrealizedReturn: 50, totalReturn: 1050, reservesValue: 50,
+      priceUnknown: false, capitalBasis: 750,
+    });
   });
 
   it('keeps the existing unrealized math and projections when lastPrice > 0', () => {

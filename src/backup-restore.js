@@ -542,13 +542,4 @@ const applyStaged = (handle) => {
   }
 };
 
-/** Restore directly when the caller already owns writer quiescence. */
-const restoreBackup = async (filename, options = {}) => {
-  const result = await stageRestore(filename, options);
-  if (result.ok === false) {
-    return { success: false, error: result.error, ...(result.code && { code: result.code }) };
-  }
-  return applyStaged(result.handle);
-};
-
-module.exports = { inspectBackup, stageRestore, applyStaged, restoreBackup };
+module.exports = { inspectBackup, stageRestore, applyStaged };

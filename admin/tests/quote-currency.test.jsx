@@ -105,7 +105,7 @@ it('keeps mixed-fund overview quote totals and card suffixes distinct', async ()
     'GET /api/gemini/regime/status?pair=BTC-USDC',
     'GET /api/gemini/regime/status?pair=BTCUSD',
     'GET /api/gemini/regime/status?pair=BTC_USDT',
-  ], async () => Response.json({ status: { position: { realizedPnL: 12, totalCostBasis: 100 }, market: { lastPrice: 100 }, apy: { elapsedDays: 30, depositedCapital: 100, estimatedDailyUsdc: 2, estimatedApy: 5 }, isRunning: true } }))
+  ], async () => Response.json({ status: { position: { realizedPnL: 12, totalCostBasis: 100 }, market: { lastPrice: 100 }, apy: { elapsedDays: 30, capitalBasis: 100, realizedReturn: 12, totalReturn: 12, estimatedDailyUsdc: 2, estimatedApy: 5 }, isRunning: true } }))
   render(<Overview funds={exchanges} fundsLoaded refreshFunds={async () => exchanges} />)
   await screen.findAllByText('$12.00 USDT')
   for (const quote of ['USD', 'USDC', 'USDT']) {

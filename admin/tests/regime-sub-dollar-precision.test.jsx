@@ -69,7 +69,7 @@ const positionFixture = (realizedAssetPnL) => ({
 const renderPosition = (position) => render(
   <PositionCard
     position={position}
-    apy={{ depositedCapital: 1000, elapsedDays: 5 }}
+    apy={{ capitalBasis: 1000, elapsedDays: 5, realizedReturn: position.realizedPnL, reservesValue: position.realizedAssetPnL * 100 }}
     market={{ lastPrice: 100 }}
     config={{}}
     asset="BTC"

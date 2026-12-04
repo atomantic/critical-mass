@@ -1,9 +1,10 @@
 import RetryBanner from '../ui/RetryBanner'
 import { formatDateTime } from '../../utils/format.mjs'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
 import { signalBadgeColors, getSignalIcon, getActionLabel, labelHistoryActions } from '../../constants/signals'
 import { apiGet } from '../../utils/apiClient'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 
 function ConfidenceBar({ value }) {
   const pct = Math.max(0, Math.min(100, (value ?? 0) * 100))
@@ -15,43 +16,39 @@ function ConfidenceBar({ value }) {
   )
 }
 
+const HISTORY_ERROR = 'Signal history unavailable.'
+// A reply without a signals array is a failed read, never an empty history.
+const readSignals = async options => {
+  const result = await apiGet('/api/updown/signals', options)
+  return Array.isArray(result.data?.signals)
+    ? { ok: true, data: result.data }
+    : { ok: false, error: HISTORY_ERROR }
+}
+
 export default function SignalPanel({ signal, indicators, position }) {
-  const [history, setHistory] = useState([])
-  const [historyError, setHistoryError] = useState(null)
+  // Live signals that arrived before (or after) the history read resolved are
+  // merged with it rather than replaced; a failed read is reported, not shown
+  // as an empty history.
+  const [liveSignals, setLiveSignals] = useState([])
+  const { data, error: historyError, reload: fetchHistory } = useOwnedResource(readSignals)
+  const loaded = Array.isArray(data?.signals) ? data.signals : null
 
   useEffect(() => {
     if (!signal?.timestamp) return
-    setHistory(prev => {
+    setLiveSignals(prev => {
       const exists = prev.some(h => h.timestamp === signal.timestamp)
       if (exists) return prev
       return [signal, ...prev].slice(0, 50)
     })
   }, [signal])
 
-  // Fetch initial history. Live signals that arrived before the read resolved
-  // are merged in rather than replaced; a failed read is reported, not shown
-  // as an empty history.
-  const fetchHistory = useCallback(async (isActive = () => true) => {
-    const { data } = await apiGet('/api/updown/signals')
-    if (!isActive()) return
-    if (!Array.isArray(data?.signals)) {
-      setHistoryError('Signal history unavailable.')
-      return
-    }
-    setHistoryError(null)
-    setHistory(prev => {
-      const loaded = new Set(data.signals.map(h => h.timestamp))
-      return [...prev.filter(h => !loaded.has(h.timestamp)), ...data.signals]
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-        .slice(0, 50)
-    })
-  }, [])
-
-  useEffect(() => {
-    let active = true
-    fetchHistory(() => active)
-    return () => { active = false }
-  }, [fetchHistory])
+  const history = useMemo(() => {
+    if (!loaded) return liveSignals
+    const loadedStamps = new Set(loaded.map(h => h.timestamp))
+    return [...liveSignals.filter(h => !loadedStamps.has(h.timestamp)), ...loaded]
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      .slice(0, 50)
+  }, [liveSignals, loaded])
 
   // Show loading state until live indicators arrive to avoid displaying stale signals
   const liveReady = !!indicators?.type || !!indicators?.timeframes
@@ -108,7 +105,7 @@ export default function SignalPanel({ signal, indicators, position }) {
           variant="inline"
           className="justify-between mb-2 text-xs"
           message={historyError}
-          onRetry={() => fetchHistory()}
+          onRetry={fetchHistory}
           size="xs"
         />
       )}
