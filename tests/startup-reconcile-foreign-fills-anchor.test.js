@@ -65,7 +65,7 @@ const PRODUCT_DETAILS = { baseMinSize: '0.0001', baseIncrement: '0.00000001', qu
 const makeEngine = (pair, adapter) => {
   currentAdapter = {
     getReconciliationFills: async () => [],
-    getProductDetails: async () => PRODUCT_DETAILS,
+    getProductIncrements: async () => PRODUCT_DETAILS,
     getCurrentPrice: async () => PRICE,
     getOpenOrders: async () => [],
     getOrder: async (orderId) => ({ orderId, status: 'OPEN', filledSize: 0 }),
