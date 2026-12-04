@@ -25,81 +25,24 @@ Buy fill (orderId: "abc123")
 
 ### Annotation Code Paths
 
-1. **Body TP placement** (`regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
-2. **Body TP fill** (`regime-engine.js:handleOrderFill` sell path) — When a body's TP fills, source buys get linked to the fill orderId
-3. **Retroactive annotation** (`regime-engine.js:startReconciliation`) — On startup, iterates all celestial bodies and annotates their buy fills
-4. **Core TP placement** (`regime-tp-placement.js:placeTakeProfitOrder`) — Non-satellite buys get linked to the core TP orderId
-5. **Offline fill detection** (`regime-engine.js:recoverFromFills`) — Bodies that filled while bot was offline get annotated
-6. **New body creation** (`regime-engine.js:handleOrderFill` buy path) — New buy fills get `bodyId` when their body is created
+1. **Body TP placement** (`src/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
+2. **Body TP fill** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-sell-fill.js`) — When a body's TP fills, source buys get linked to the fill orderId and record `consumedBy`
+3. **Retroactive annotation** (`src/regime-startup-recovery.js` / `src/regime-fill-annotations.js` & `src/regime-reconcile.js:createReconcileLoop`) — On startup and reconcile, iterates celestial bodies and ensures their buy fills are annotated
+4. **Core TP placement** (`src/regime-tp-placement.js:placeTakeProfitOrder`) — Non-satellite buys get linked to the core TP orderId
+5. **Offline fill detection** (`src/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
+6. **New body creation** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
 
-## Incident: Stale sellOrderId Mismapping (2025-06-10)
+## Historical Lesson: Stale `sellOrderId` Mismapping (2025-06-10)
 
-### What Happened
+An early incident left 14 satellite sells with wrong/missing linkage from three root causes (all fixed; the one-time `repair-sell-linkage.js` script was retired at commit `93fb60c`):
 
-14 satellite sells in cycle `cycle-1770195737025-k9ae9wd2v` had incorrect buy→sell linkage:
-- **5 mismapped**: Buy's `sellOrderId` pointed to wrong sell
-- **3 unmapped**: Buy had no `sellOrderId` at all
-- **12 orphaned**: Buys pointed to stale legacy TP `3b5737ff` (already filled, not a real sell)
-- **2 pre-existing wrong links**: Buys linked to sells they didn't belong to
-
-### Root Causes
-
-#### 1. `sourceOrderIds: ['core-migration']` doesn't match real fills
-
-When the celestial body system was introduced, existing position buys were migrated into a body with `sourceOrderIds: ['core-migration']`. The annotation code iterated `sourceOrderIds` to find buy fills:
-
-```javascript
-for (const srcId of (body.sourceOrderIds || [])) {
-  fillLedger.annotateFillsByOrderId(srcId, { sellOrderId: result.orderId });
-}
-```
-
-Since no fill has `orderId: 'core-migration'`, this matched nothing. All the real buy fills retained their old stale `sellOrderId`.
-
-**Fix**: Also iterate `body.buyOrders` (which contains real exchange orderIds) when annotating. Applied in `placeBodyTp`, body TP fill handler, retroactive annotation, and offline fill detection.
-
-#### 2. Core TP path steals satellite buys
-
-When the core TP order is placed/updated, it annotates ALL non-satellite buys:
-
-```javascript
-// Before fix:
-if (fill.side === 'buy' && !fill.isSatellite) {
-  fillLedger.annotateFillsByOrderId(fill.orderId, { sellOrderId: result.orderId });
-}
-```
-
-Buys that belong to celestial bodies but haven't been marked `isSatellite` yet get incorrectly claimed by the core TP. This happened when a buy filled and was processed before the body annotation code ran.
-
-**Fix**: Also check `!fill.bodyId` — buys with a `bodyId` belong to a celestial body and should not be claimed by the core TP.
-
-#### 3. TP re-placement creates stale references
-
-When a body's TP order is cancelled and re-placed (e.g., on merge or reprice), the new TP gets a new orderId. If the annotation for the new orderId fails (root cause 1), the buys retain their old `sellOrderId` pointing to the cancelled TP. This TP orderId may later be reused or become an orphan reference.
-
-**Fix**: Root cause 1 fix ensures annotations succeed. The `annotateFillsByOrderId` function uses `Object.assign`, so successful annotation overwrites the stale `sellOrderId`.
-
-### Historical repair script
-
-The one-time repair script for this incident (`repair-sell-linkage.js`) was removed once its work was done; it remains in git history at commit `93fb60c`.
-It was **not a general repair command**: it hardcoded a historical cycle and TP
-order IDs against the legacy exchange-level ledger path, which is why it was
-retired rather than ported to the per-pair layout.
-
-The incident repair matched single-buy sells by recorded average price, checked
-the total quantity before remapping the known multi-buy body, and cleared the
-known stale TP reference. It marked repaired buys `isBodyOwned: true` and added
-`bodyId` where available; it does not set `isSatellite: true`.
+1. **Sentinel `sourceOrderIds: ['core-migration']`:** Iterating only `sourceOrderIds` missed real buy fills on migrated bodies. **Rule:** Always iterate `body.buyOrders` alongside `sourceOrderIds` and skip `'core-migration'`.
+2. **Core TP stealing body buys:** Core TP annotation checked `!fill.isSatellite` without `!fill.bodyId`, claiming celestial buys not yet marked `isSatellite`. **Rule:** Exclude both `fill.isSatellite` and `fill.bodyId`.
+3. **Stale `sellOrderId` after TP cancel/replace:** Failed re-annotation left buys pointing at cancelled TP orderIds. Re-annotating via both `sourceOrderIds` and `buyOrders` overwrites stale links via `Object.assign`.
 
 ### Data repair procedure
 
-The engine holds the fill ledger in memory and persists annotation changes.
-External disk edits can be overwritten while it is running. For a new incident,
-use the [P&L recovery playbook](pnl-architecture.md#recovery-playbook) to gather
-fund-specific evidence, drain the gateway before stopping the associated engine,
-and validate a targeted repair against copies before applying it. Preserve the
-current consumption records described below; reassigning `sellOrderId` alone
-cannot establish how much of a buy has been consumed.
+The engine holds the fill ledger in memory and persists annotation changes. External disk edits can be overwritten while it is running. For a new incident, use the [P&L recovery playbook](pnl-architecture.md#recovery-playbook), drain the gateway before stopping the associated engine, and validate a targeted repair against copies before applying it. Preserve the current `consumedBy` records described below; reassigning `sellOrderId` alone cannot establish how much of a buy has been consumed.
 
 ### Prevention Checklist
 
@@ -125,7 +68,7 @@ gemini/ETHUSD:
 
 **1. Inventory that vanished from the position model.**
 `computeRealizedFromCyclePairs` counts a buy as held open only when `sellOrderId` is
-absent *or* names a sell with no fills (`fill-ledger.js`). Orders whose TP was sized
+absent *or* names a sell with no fills (`src/fill-ledger-realized.js`). Orders whose TP was sized
 from only their first tranche — see the partial-fill leak below — therefore counted
 as fully closed, and their unsold remainder left the model: in no body, no
 take-profit, absent from the UI. 1.14 ETH sat in that state.

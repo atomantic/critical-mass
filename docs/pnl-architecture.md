@@ -86,8 +86,9 @@ be partly closed. See `docs/fill-ledger-sell-linkage.md`.
 
 All three are derived by the pure `computeRealizedFromCyclePairs(fills)` in
 `src/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
-fill ledger's `computeRealizedFromCyclePairs()` method and invoked by `src/regime-engine.js:refreshRealizedFromCyclePairs()` on every
-state save and status emit. closed-trades.json is an audit log only.
+fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
+`src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
+state save and status emit. `closed-trades.json` is an audit log only.
 
 ### Why per-sell annotations
 
@@ -136,8 +137,7 @@ to match them.
 
 ## What is NOT a source of truth
 
-These all have memory entries documenting incidents — don't relearn the hard
-way.
+Each of these caused a real accounting regression — see the catalog below.
 
 - **Exchange balance** (`adapter.getAccountBalance()`): includes non-bot
   assets. Never derive bot metrics from it (see [R2](#r2-auto-orphan-startup-recovery-sold-242k-of-btc)).
@@ -165,8 +165,7 @@ that ledger is not a self-healing operation and can cause P&L drift.
 
 ## Regression catalog
 
-These all happened. If you're tempted to undo one of these fixes, read the
-linked memory or commit first.
+These all happened in production. Review the relevant entry before changing P&L logic.
 
 ### R1: `realizedAssetPnL` cumulative inflation
 - **Symptom**: reserves CRO grew to 66,534 when exchange held 38k total.
@@ -316,14 +315,14 @@ For a new repair:
    Preserve cycle ownership, consumption records and intentional holdback.
 2. Drain the gateway, then stop the associated exchange engine and any manual
    writers before editing files. Follow the ordered shutdown in
-   [UPGRADE.md](../UPGRADE.md#tldr); stopping just the gateway leaves engines
+   [UPGRADE.md](../UPGRADE.md#routine-upgrade); stopping just the gateway leaves engines
    writing, and each engine owns every fund on its exchange.
 3. Preserve copies of the affected fund files and export. Validate a targeted
    repair on disposable copies first, reviewing the diff and cycle-pair totals.
 4. Apply only that validated repair while writers remain stopped. Restart the
    engine before the gateway, then repeat the diagnostics and verify open orders
-   against the exchange. Gemini requires a running heartbeat; orders can be
-   auto-cancelled during engine downtime.
+   against the exchange. For a Gemini key with **Requires Heartbeat** enabled,
+   open orders can auto-cancel ~5 minutes after the last heartbeat.
 
 ## Invariants — code review checklist
 
