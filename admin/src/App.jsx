@@ -133,11 +133,7 @@ function AppContent() {
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
-    starting, stopping, resetting, closing, reopening,
-    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, reopenFundError,
-    reopenFundDialogOpen, setReopenFundDialogOpen, resetDryRunConfirm, setResetDryRunConfirm,
-    handleStartRegime, handleStopRegime, openCloseFundDialog, submitCloseFund,
-    openReopenFundDialog, submitReopenFund, handleResetDryRun, handleExecuteResetDryRun,
+    fundActions,
   } = useFundController({
     location, navigate, addToast,
     isGlobalRoute: globalRoutes.some(({ path }) => matchPath(path, location.pathname)),
@@ -203,16 +199,7 @@ function AppContent() {
             regimeDryRun={regimeDryRun}
             regimeLifecycle={regimeLifecycle}
             wsConnected={wsConnected}
-            resetting={resetting}
-            closing={closing}
-            stopping={stopping}
-            reopening={reopening}
-            starting={starting}
-            onResetDryRun={handleResetDryRun}
-            onOpenCloseFund={openCloseFundDialog}
-            onStop={handleStopRegime}
-            onOpenReopenFund={openReopenFundDialog}
-            onStart={handleStartRegime}
+            fundActions={fundActions}
           />
         )}
 
@@ -226,24 +213,9 @@ function AppContent() {
           navigate={navigate}
           addToast={addToast}
           fetchExchanges={fetchExchanges}
-          closeFundDialogOpen={closeFundDialogOpen}
-          setCloseFundDialogOpen={setCloseFundDialogOpen}
-          closeFundReason={closeFundReason}
-          setCloseFundReason={setCloseFundReason}
-          closing={closing}
-          submitCloseFund={submitCloseFund}
-          closeFundError={closeFundError}
-          reopenFundError={reopenFundError}
           addFundDialogOpen={addFundDialogOpen}
           setAddFundDialogOpen={setAddFundDialogOpen}
-          reopenFundDialogOpen={reopenFundDialogOpen}
-          setReopenFundDialogOpen={setReopenFundDialogOpen}
-          reopening={reopening}
-          submitReopenFund={submitReopenFund}
-          resetDryRunConfirm={resetDryRunConfirm}
-          setResetDryRunConfirm={setResetDryRunConfirm}
-          resetting={resetting}
-          handleExecuteResetDryRun={handleExecuteResetDryRun}
+          fundActions={fundActions}
         />
 
         {/* Main Content */}

@@ -113,19 +113,15 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const [summarySnapshot, setSummarySnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [stopping, setStopping] = useState(false)
-  const [starting, setStarting] = useState(false)
-  const [resetting, setResetting] = useState(false)
-  const [resetDryRunConfirm, setResetDryRunConfirm] = useState(false)
-  const [closing, setClosing] = useState(false)
-  const [reopening, setReopening] = useState(false)
-  const [closeFundDialogOpen, setCloseFundDialogOpen] = useState(false)
+  // The lifecycle action awaiting its response: null | 'start' | 'stop' |
+  // 'close' | 'reopen' | 'reset'. Mirrors pendingActionRef for rendering.
+  const [pendingAction, setPendingAction] = useState(null)
+  // The open lifecycle confirmation: null | 'close' | 'reopen' | 'reset'.
+  const [openDialog, setOpenDialog] = useState(null)
+  // Inline failure text for the open dialog: toasts render behind the native
+  // <dialog> backdrop, so a failed request must be shown inside the modal.
+  const [dialogError, setDialogError] = useState('')
   const [closeFundReason, setCloseFundReason] = useState('')
-  const [reopenFundDialogOpen, setReopenFundDialogOpen] = useState(false)
-  // Inline failure text for the open lifecycle dialogs: toasts render behind the
-  // native <dialog> backdrop, so a failed request must be shown inside the modal.
-  const [closeFundError, setCloseFundError] = useState('')
-  const [reopenFundError, setReopenFundError] = useState('')
   const [simpleDcaEnabled, setSimpleDcaEnabled] = useState(false)
   // Fund list load state. Until the list has loaded once, strategy/badge
   // defaults are guesses, so a failed load must not render default-derived
@@ -198,21 +194,16 @@ export default function useFundController({ location, navigate, addToast, isGlob
       setSummarySnapshot(null)
       setLoading(true)
       setError(null)
-      setCloseFundDialogOpen(false)
-      setReopenFundDialogOpen(false)
-      setResetDryRunConfirm(false)
-
-      setStarting(false)
-      setStopping(false)
-      setClosing(false)
-      setReopening(false)
-      setResetting(false)
+      setPendingAction(null)
+      setOpenDialog(null)
+      setDialogError('')
     }
 
     return () => summaryRequest.invalidate()
   }, [selectedFund, summaryRequest])
 
-  const beginFundAction = (action, setPending) => {
+  // A newer action owns the controls, so it replaces any superseded one.
+  const beginFundAction = (action) => {
     if (pendingActionRef.current === action) return null
     pendingActionRef.current = action
 
@@ -220,14 +211,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       navigationGeneration: actionFenceRef.current.navigationGeneration,
       actionGeneration: ++actionFenceRef.current.actionGeneration,
     }
-    // A newer action owns the controls now. Clear flags left by any superseded
-    // request before marking this action pending.
-    setStarting(false)
-    setStopping(false)
-    setClosing(false)
-    setReopening(false)
-    setResetting(false)
-    setPending(true)
+    setPendingAction(action)
     return token
   }
   const isCurrentFundAction = (token) =>
@@ -352,160 +336,124 @@ export default function useFundController({ location, navigate, addToast, isGlob
     patchSelectedFund()
   }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle])
 
-  // Start regime engine
-  const handleStartRegime = async () => {
-    const token = beginFundAction('start', setStarting)
+  // Every lifecycle action: claim the action fence, POST, and act on the
+  // response only while this action still owns the fund's controls. A failure
+  // from the open dialog shows inside it (a toast would render beneath the
+  // <dialog>); Start and Stop toast theirs.
+  const runFundAction = async (action, { path, body, onSuccess, failureTitle }) => {
+    const token = beginFundAction(action)
     if (!token) return
+    const inDialog = openDialog === action
+    if (inDialog) setDialogError('')
     try {
-      const result = await apiPost(`/api/${currentExchange}/regime/start${pairQuery()}`, undefined, { allowEmpty: true })
+      const result = await apiPost(`/api/${currentExchange}/regime/${path}${pairQuery()}`, body, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
-        if (result.data?.autoClosed) {
-          const patch = { regimeRunning: false, lifecycle: 'closed', engineDown: false }
-          updateRegimeControls(patch)
-          addToast({
-            type: 'info',
-            title: 'Fund closed automatically',
-            message: `${currentExchange}/${currentPair} had already drained when the engine started.`,
-          })
-          return
-        }
-        const status = result.data?.status
-        const patch = {
-          regimeRunning: true,
-          dryRun: status?.isDryRun ?? regimeDryRun ?? Boolean(urlFund?.dryRun),
-          lifecycle: status?.lifecycle?.lifecycle ?? regimeLifecycle ?? urlFund?.lifecycle ?? 'active',
-          engineDown: false,
-        }
-        updateRegimeControls(patch)
-        fetchRegimeStatus()
+        onSuccess(result)
+      } else if (inDialog) {
+        setDialogError(describeMutationFailure(result))
       } else {
-        addToast({ type: 'error', title: 'Failed to start regime engine', message: describeMutationFailure(result) })
+        addToast({ type: 'error', title: failureTitle, message: describeMutationFailure(result) })
       }
     } finally {
       if (isCurrentFundAction(token)) {
         pendingActionRef.current = null
-        setStarting(false)
+        setPendingAction(null)
       }
     }
   }
 
-  // Stop regime engine
-  const handleStopRegime = async () => {
-    const token = beginFundAction('stop', setStopping)
-    if (!token) return
-    try {
-      const result = await apiPost(`/api/${currentExchange}/regime/stop${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(token)) return
-      if (result.ok) {
-        updateRegimeControls({ regimeRunning: false })
-      } else {
-        addToast({ type: 'error', title: 'Failed to stop regime engine', message: describeMutationFailure(result) })
-      }
-    } finally {
-      if (isCurrentFundAction(token)) {
-        pendingActionRef.current = null
-        setStopping(false)
-      }
-    }
-  }
-
-  // Open the Close Fund confirmation dialog
-  const openCloseFundDialog = () => {
-    setCloseFundReason('')
-    setCloseFundError('')
-    setCloseFundDialogOpen(true)
-  }
-
-  // Submit close — drain current cycle, then auto-stop
-  const submitCloseFund = async () => {
-    const token = beginFundAction('close', setClosing)
-    if (!token) return
-    setCloseFundError('')
-    try {
-      const result = await apiPost(`/api/${currentExchange}/regime/close${pairQuery()}`, { reason: closeFundReason || undefined }, { allowEmpty: true })
-      if (!isCurrentFundAction(token)) return
-      if (result.ok) {
-        updateRegimeControls({ lifecycle: 'draining' })
-        setCloseFundDialogOpen(false)
-        fetchRegimeStatus()
-        fetchExchanges()
+  const start = () => runFundAction('start', {
+    path: 'start',
+    failureTitle: 'Failed to start regime engine',
+    onSuccess: (result) => {
+      if (result.data?.autoClosed) {
+        updateRegimeControls({ regimeRunning: false, lifecycle: 'closed', engineDown: false })
         addToast({
-          type: 'success',
-          title: `Draining ${currentExchange}/${currentPair}`,
-          message: 'New entries blocked. Fund will close after the current cycle\'s TP fills.',
+          type: 'info',
+          title: 'Fund closed automatically',
+          message: `${currentExchange}/${currentPair} had already drained when the engine started.`,
         })
-      } else {
-        setCloseFundError(describeMutationFailure(result))
-        addToast({ type: 'error', title: 'Failed to close fund', message: describeMutationFailure(result) })
+        return
       }
-    } finally {
-      if (isCurrentFundAction(token)) {
-        pendingActionRef.current = null
-        setClosing(false)
-      }
-    }
-  }
+      const status = result.data?.status
+      updateRegimeControls({
+        regimeRunning: true,
+        dryRun: status?.isDryRun ?? regimeDryRun ?? Boolean(urlFund?.dryRun),
+        lifecycle: status?.lifecycle?.lifecycle ?? regimeLifecycle ?? urlFund?.lifecycle ?? 'active',
+        engineDown: false,
+      })
+      fetchRegimeStatus()
+    },
+  })
 
-  // Open the Reopen confirmation dialog
-  const openReopenFundDialog = () => {
-    setReopenFundError('')
-    setReopenFundDialogOpen(true)
-  }
+  const stop = () => runFundAction('stop', {
+    path: 'stop',
+    failureTitle: 'Failed to stop regime engine',
+    onSuccess: () => updateRegimeControls({ regimeRunning: false }),
+  })
 
-  // Submit reopen — lifecycle 'closed' → 'active'. Does NOT restart the engine.
-  const submitReopenFund = async () => {
-    const token = beginFundAction('reopen', setReopening)
-    if (!token) return
-    setReopenFundError('')
-    try {
-      const result = await apiPost(`/api/${currentExchange}/regime/reopen${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(token)) return
-      if (result.ok) {
-        updateRegimeControls({ lifecycle: 'active' })
-        setReopenFundDialogOpen(false)
-        fetchRegimeStatus()
-        fetchExchanges()
-        addToast({
-          type: 'success',
-          title: `Reopened ${currentExchange}/${currentPair}`,
-          message: 'Fund lifecycle restored to active. Click Start to resume trading.',
-        })
-      } else {
-        setReopenFundError(describeMutationFailure(result))
-        addToast({ type: 'error', title: 'Failed to reopen fund', message: describeMutationFailure(result) })
-      }
-    } finally {
-      if (isCurrentFundAction(token)) {
-        pendingActionRef.current = null
-        setReopening(false)
-      }
-    }
-  }
+  // Close drains the current cycle, then auto-stops.
+  const submitClose = () => runFundAction('close', {
+    path: 'close',
+    body: { reason: closeFundReason || undefined },
+    failureTitle: 'Failed to close fund',
+    onSuccess: () => {
+      updateRegimeControls({ lifecycle: 'draining' })
+      setOpenDialog(null)
+      fetchRegimeStatus()
+      fetchExchanges()
+      addToast({
+        type: 'success',
+        title: `Draining ${currentExchange}/${currentPair}`,
+        message: 'New entries blocked. Fund will close after the current cycle\'s TP fills.',
+      })
+    },
+  })
 
-  // Reset dry-run state
-  const handleResetDryRun = () => {
-    setResetDryRunConfirm(true)
-  }
+  // Reopen moves lifecycle 'closed' → 'active'. It does NOT restart the engine.
+  const submitReopen = () => runFundAction('reopen', {
+    path: 'reopen',
+    failureTitle: 'Failed to reopen fund',
+    onSuccess: () => {
+      updateRegimeControls({ lifecycle: 'active' })
+      setOpenDialog(null)
+      fetchRegimeStatus()
+      fetchExchanges()
+      addToast({
+        type: 'success',
+        title: `Reopened ${currentExchange}/${currentPair}`,
+        message: 'Fund lifecycle restored to active. Click Start to resume trading.',
+      })
+    },
+  })
 
-  const handleExecuteResetDryRun = async () => {
-    const token = beginFundAction('reset', setResetting)
-    if (!token) return
-    try {
-      const result = await apiPost(`/api/${currentExchange}/regime/dry-run/reset${pairQuery()}`, undefined, { allowEmpty: true })
-      if (!isCurrentFundAction(token)) return
-      if (result.ok) {
-        fetchRegimeStatus({ replace: true })
-      } else {
-        addToast({ type: 'error', title: 'Failed to reset dry-run state', message: describeMutationFailure(result) })
-      }
-    } finally {
-      if (isCurrentFundAction(token)) {
-        pendingActionRef.current = null
-        setResetting(false)
-        setResetDryRunConfirm(false)
-      }
-    }
+  const submitReset = () => runFundAction('reset', {
+    path: 'dry-run/reset',
+    failureTitle: 'Failed to reset dry-run state',
+    onSuccess: () => {
+      setOpenDialog(null)
+      fetchRegimeStatus({ replace: true })
+    },
+  })
+
+  const requestDialog = (dialog) => {
+    setDialogError('')
+    setOpenDialog(dialog)
+  }
+  const submitDialog = { close: submitClose, reopen: submitReopen, reset: submitReset }
+
+  const fundActions = {
+    pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason,
+    start, stop,
+    requestClose: () => {
+      setCloseFundReason('')
+      requestDialog('close')
+    },
+    requestReopen: () => requestDialog('reopen'),
+    requestReset: () => requestDialog('reset'),
+    confirm: () => submitDialog[openDialog]?.(),
+    cancel: () => setOpenDialog(null),
   }
 
   // Initial load of exchanges
@@ -565,10 +513,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     // Reads
     fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
     // Lifecycle actions and their dialog state
-    starting, stopping, resetting, closing, reopening,
-    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, reopenFundError,
-    reopenFundDialogOpen, setReopenFundDialogOpen, resetDryRunConfirm, setResetDryRunConfirm,
-    handleStartRegime, handleStopRegime, openCloseFundDialog, submitCloseFund,
-    openReopenFundDialog, submitReopenFund, handleResetDryRun, handleExecuteResetDryRun,
+    fundActions,
   }
 }
