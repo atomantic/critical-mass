@@ -165,7 +165,6 @@ to match them.
 | Source | What it is | When it diverges |
 |---|---|---|
 | `closed-trades.json` | Audit log with one aggregate entry per sell order | A newly booked tranche updates the existing row; replays remain unchanged. It should match cycle-pair sums within rounding when data is clean |
-| `closedTradesSummary.totalPnl` API field | Σ over closed-trades entries | May lag if recovery scripts inserted bodies but didn't backfill closed-trades |
 | `body.avgPrice` | Weighted average of body's recorded buys | Drifts when bodies consolidate; only meaningful for the current snapshot |
 
 ## What is NOT a source of truth

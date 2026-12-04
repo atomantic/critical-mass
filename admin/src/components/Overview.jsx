@@ -182,12 +182,12 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
 
     // Realized P&L includes USD profits + asset holdback valued at current price
-    const realizedUsdcPnL = position?.realizedPnL ?? celestial?.bodiesRealizedPnL ?? 0
+    const realizedUsdcPnL = position?.realizedPnL ?? 0
     const realizedAssetPnL = position?.realizedAssetPnL ?? 0
     const realizedPnL = realizedUsdcPnL + (realizedAssetPnL * lastPrice)
     const availableCapital = apy?.availableCapital ?? 0
     const estimatedApy = apy?.estimatedApy ?? 0
-    const depositedCapital = apy?.depositedCapital ?? apy?.originalCapital ?? apy?.initialCapital ?? 0
+    const depositedCapital = apy?.depositedCapital ?? apy?.initialCapital ?? 0
     const elapsedDays = apy?.elapsedDays ?? 0
     const cyclesPerDay = apy?.cyclesPerDay ?? 0
     const projectionReady = apy != null && (apy.projectionReady ?? elapsedDays >= 1)

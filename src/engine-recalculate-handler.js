@@ -200,13 +200,6 @@ const registerEngineRecalculateHandler = (registry, deps) => {
           position.cycleBuys = deriveCycleBuys(position, fillLedger);
         }
         result.cycleBuys = position.cycleBuys ?? 0;
-        if (position.celestialState) {
-          position.celestialState = {
-            ...position.celestialState,
-            bodiesRealizedPnL: derived.realizedPnL,
-            bodiesRealizedAssetPnL: derived.realizedAssetPnL,
-          };
-        }
         saveFundRegimeState(exchange, resolvedPair, { ...currentState, position });
         fillLedger.persist();
       }

@@ -250,7 +250,6 @@ describe('fund data change notifications', () => {
         orders: { total: orders.length, entries: orders.length, bodies: 0 },
         pendingOrders: orders.map((orderId) => ({ orderId })),
         position: { cyclesCompleted: cycles, cycleBuys: 1, realizedPnL: pnl, realizedAssetPnL: 0, totalAsset: held, totalCostBasis: held * 100 },
-        closedTradesSummary: { count: cycles, totalPnl: pnl },
       },
     });
     bus.emit('regime:status', status('BTCUSD'));
@@ -285,7 +284,6 @@ describe('fund data change notifications after a booked sell', () => {
         pendingOrders: [{ orderId: 'tp-1' }],
         position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: pnl, realizedAssetPnL: reserves,
           totalAsset: held, totalCostBasis: cost, assetOnOrder: held, unrealizedPnL: held * 70 - cost },
-        closedTradesSummary: { count: 1, totalPnl: pnl },
       },
     });
     bus.emit('regime:status', status({ pnl: 30, reserves: 0.4, held: 3, cost: 160 }));

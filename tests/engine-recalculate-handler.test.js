@@ -348,18 +348,19 @@ describe('engine-recalculate-handler', () => {
       assert.deepEqual(saveCall.sizeOptimizer, { marker: 'size-opt' });
     });
 
-    it('updates celestialState.bodiesRealizedPnL/AssetPnL in place, preserving other celestialState fields', async () => {
+    it('leaves celestialState untouched on apply (realized P&L lives on the position)', async () => {
       const h = createHarness();
       const staleFixture = makeStaleFixture({
-        celestialState: { bodiesCompleted: 7, bodiesRealizedPnL: 1, bodiesRealizedAssetPnL: 0.00001, stateVersion: 3 },
+        celestialState: { bodiesCompleted: 7, stateVersion: 3 },
       });
       h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), { position: staleFixture, regime: {} });
 
       await h.recalculate({ apply: true }, EXCHANGE, PAIR_A);
 
       const saveCall = h.calls.find((c) => c.op === 'saveFundRegimeState' && c.pair === PAIR_A);
-      assert.equal(saveCall.position.celestialState.bodiesRealizedPnL, 42);
-      assert.equal(saveCall.position.celestialState.bodiesRealizedAssetPnL, 0.002);
+      assert.equal(saveCall.position.realizedPnL, 42);
+      assert.equal(saveCall.position.realizedAssetPnL, 0.002);
+      assert.deepEqual(saveCall.position.celestialState, { bodiesCompleted: 7, stateVersion: 3 });
       assert.equal(saveCall.position.celestialState.bodiesCompleted, 7, 'unrelated celestialState fields preserved');
       assert.equal(saveCall.position.celestialState.stateVersion, 3, 'unrelated celestialState fields preserved');
     });

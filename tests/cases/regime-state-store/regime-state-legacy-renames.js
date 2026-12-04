@@ -54,7 +54,6 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
         [old('btcOn', 'Order')]: 0.75,
         ladderStep: 4,
         celestialState: {
-          [old('bodiesRealizedBtc', 'PnL')]: 0.5,
           bodiesCompleted: 2,
         },
         celestialBodies: [
@@ -75,9 +74,7 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
       assert.equal(key in position, false, `${key} should be gone`);
     }
 
-    assert.equal(position.celestialState.bodiesRealizedAssetPnL, 0.5);
     assert.equal(position.celestialState.bodiesCompleted, 2);
-    assert.equal(old('bodiesRealizedBtc', 'PnL') in position.celestialState, false);
 
     const [b1, b2] = position.celestialBodies;
     assert.equal(b1.assetQty, 0.2);
@@ -85,6 +82,30 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
     assert.equal(old('btc', 'Qty') in b1, false);
     assert.equal(old('btcOn', 'Order') in b1, false);
     assert.deepEqual(b2, { id: 'b2', assetQty: 0.3, assetOnOrder: 0.25 });
+  });
+
+  it('drops the saved celestialState realized mirrors, current and BTC-named (#2644)', () => {
+    const st = freshModule();
+    writeState(st, {
+      position: {
+        celestialState: {
+          bodiesCompleted: 2,
+          bodiesRealizedPnL: 12.5,
+          bodiesRealizedAssetPnL: 0.5,
+          [old('bodiesRealizedBtc', 'PnL')]: 0.4,
+        },
+        realizedPnL: 12.5,
+      },
+    });
+    for (const loaded of [
+      st.loadRegimeState('cb', 'BTC-USD').position,
+      st.loadRegimeStateSafe('cb', 'BTC-USD').state.position,
+      st.loadFundRegimeStateReadOnly('cb', 'BTC-USD').position,
+    ]) {
+      assert.deepEqual(loaded.celestialState, { bodiesCompleted: 2 });
+      assert.equal(loaded.realizedPnL, 12.5);
+    }
+    st.evictFundRegimeStateReadOnly('cb', 'BTC-USD');
   });
 
   it('drops a saved heldAssetCostBasis (#2642) on every load path', () => {
@@ -113,7 +134,7 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
       maxAssetExposure: 5,
       assetOnOrder: 0.5,
       cycleBuys: 3,
-      celestialState: { bodiesRealizedAssetPnL: 0.25, bodiesCompleted: 1 },
+      celestialState: { bodiesCompleted: 1 },
       celestialBodies: [{ id: 'b1', assetQty: 0.4, assetOnOrder: 0.3 }],
     };
     writeState(st, { position: JSON.parse(JSON.stringify(position)) });

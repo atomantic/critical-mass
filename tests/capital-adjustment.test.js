@@ -92,9 +92,9 @@ test('deposited-capital clamp is reported ahead of a simultaneous max clamp', as
   assert.match(result.error, /deposited capital/);
 });
 
-test('falls back through originalCapital/initialCapital and currentCapital legacy aliases', async () => {
+test('falls back to initialCapital when depositedCapital is absent', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 500, originalCapital: 1000, currentCapital: 1000 };
+  const apy = { availableCapital: 500, initialCapital: 1000, maxUsdcDeployed: 1000 };
 
   const result = computeCapitalAdjustment(apy, 750);
   assert.equal(result.ok, true);

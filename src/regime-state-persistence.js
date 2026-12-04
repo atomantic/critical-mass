@@ -178,10 +178,6 @@ const createEngineStatePersistence = ({
     const realizedAssetPnL = simulated.realizedAssetPnL || 0;
     positionState.realizedPnL = realizedPnL;
     positionState.realizedAssetPnL = realizedAssetPnL;
-    if (positionState.celestialState) {
-      positionState.celestialState.bodiesRealizedPnL = realizedPnL;
-      positionState.celestialState.bodiesRealizedAssetPnL = realizedAssetPnL;
-    }
   };
 
   /**
@@ -212,10 +208,6 @@ const createEngineStatePersistence = ({
     positionState.realizedAssetPnL = derived.realizedAssetPnL;
     // The held position (Σ body qty and cost) is valued by valueHeldPosition,
     // not from the ledger's open-buy cost (#2642).
-    if (positionState.celestialState) {
-      positionState.celestialState.bodiesRealizedPnL = derived.realizedPnL;
-      positionState.celestialState.bodiesRealizedAssetPnL = derived.realizedAssetPnL;
-    }
   };
 
   /**

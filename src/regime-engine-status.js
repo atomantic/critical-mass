@@ -77,7 +77,7 @@ const buildRegimeEngineStatus = ({
   exchange, pair, isRunning, isDryRun, config, marketState, positionState,
   regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
   orderExecutor, fillDrift, positionCoverage, calculateApyMetrics,
-  tpOptimizer, sizeOptimizer, fillLedger, closedTrades,
+  tpOptimizer, sizeOptimizer, fillLedger,
 }) => {
   const executorOrders = orderExecutor.capabilities?.liveReconciliation
     ? orderExecutor.getPendingOrdersList()
@@ -113,11 +113,6 @@ const buildRegimeEngineStatus = ({
     tpOptimizer: tpOptimizer.getStatus(),
     sizeOptimizer: sizeOptimizer.getStatus(),
     fillTimeStats: fillLedger.getFillTimeStats ? fillLedger.getFillTimeStats(7) : null,
-    closedTradesSummary: {
-      totalPnl: closedTrades.getTotalPnL(),
-      totalHoldback: closedTrades.getTotalHoldback(),
-      count: closedTrades.getCount(),
-    },
     effectiveStaleMs: orderExecutor.capabilities?.liveReconciliation ? orderExecutor.getEffectiveStaleMs() : config.orderStaleMs,
     pendingEntryStaleMs: pendingEntry?.staleMs ?? null,
     // Include current config for real-time dashboard updates
@@ -167,23 +162,6 @@ const buildRegimeEngineStatus = ({
       committedUsdc: (positionState.pendingLadderOrders || []).reduce((sum, o) => sum + (o.sizeUsdc || 0), 0),
     } : null,
     celestial: celestialHierarchy.buildCelestialPayload(positionState),
-    // Body TP aggregates (legacy key "satellites" kept for UI compat)
-    satellites: {
-      active: (positionState.celestialBodies || []).length,
-      completed: positionState.celestialState?.bodiesCompleted || 0,
-      realizedPnL: positionState.celestialState?.bodiesRealizedPnL || 0,
-      realizedAssetPnL: positionState.celestialState?.bodiesRealizedAssetPnL || 0,
-      orders: (positionState.celestialBodies || []).map(b => ({
-        buyOrderId: b.id?.substring(0, 8),
-        tpOrderId: b.tpOrderId,
-        assetQty: b.assetQty,
-        costBasis: b.costBasis,
-        avgPrice: b.avgPrice,
-        tpPrice: b.tpPrice,
-        assetOnOrder: b.assetOnOrder,
-        placedAt: b.createdAt,
-      })),
-    },
     lifecycle: {
       lifecycle: positionState.lifecycle || LIFECYCLE.ACTIVE,
       lifecycleChangedAt: positionState.lifecycleChangedAt || null,

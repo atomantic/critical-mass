@@ -214,7 +214,7 @@ describe('state store hardening (issue #108)', () => {
     const file = st.getRegimeStateFile('cb', 'BTC-USD');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const old = {
-      celestialBodies: [{ id: 'old' }], celestialState: { bodiesRealizedPnL: 42 },
+      celestialBodies: [{ id: 'old' }], celestialState: { bodiesCompleted: 42 },
       realizedPnL: 42, realizedAssetPnL: 0.5,
       appliedBuyCorrections: ['old-buy'], appliedSellCorrections: ['old-sell'],
       _saveVersion: 99,
@@ -222,7 +222,7 @@ describe('state store hardening (issue #108)', () => {
     fs.writeFileSync(file, JSON.stringify({ position: old, regime: {} }));
     const position = {
       ...st.createInitialRegimePositionState(),
-      celestialBodies: [{ id: 'new' }], celestialState: { bodiesRealizedPnL: 11 },
+      celestialBodies: [{ id: 'new' }], celestialState: { bodiesCompleted: 11 },
       realizedPnL: 11, realizedAssetPnL: 0.1,
       appliedBuyCorrections: ['new-buy'], appliedSellCorrections: ['new-sell'],
     };

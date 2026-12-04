@@ -36,6 +36,7 @@ configUtils.updateRegimeConfig = () => {};
 
 const { useVirtualClock } = require('./virtual-clock');
 const { createRegimeEngine } = require('../src/regime-engine');
+const { createClosedTrades, getClosedTradesPath } = require('../src/closed-trades');
 
 const TEST_PAIR = '__test367__';
 const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
@@ -113,7 +114,16 @@ const buyFill = (orderId, size, price) => [{
   tradeTime: new Date().toISOString(),
 }];
 
+// The audit log on disk, read through the closed-trades module.
+const closedTradeCount = () => {
+  const closedTrades = createClosedTrades('coinbase', TEST_PAIR);
+  closedTrades.load();
+  return closedTrades.getCount();
+};
+
 const makeEngine = ({ bodies = [], adapter, executor } = {}) => {
+  // Every test starts with an empty audit log (earlier tests persist entries).
+  fs.rmSync(getClosedTradesPath('coinbase', TEST_PAIR), { force: true });
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);
   eng._test.setProductDetails(PRODUCT_DETAILS);
@@ -363,7 +373,7 @@ describe('#2576 offline recovery — no legacy single take-profit', () => {
     assert.deepEqual(result, { entriesFilled: 1 });
     assert.deepEqual([...new Set(queried)], ['entry-offline']);
     assert.equal(eng._getPositionState().cyclesCompleted, 0);
-    assert.equal(eng.getStatus().closedTradesSummary.count, 0);
+    assert.equal(closedTradeCount(), 0);
   });
 });
 
@@ -374,7 +384,7 @@ describe('#367 canonical untracked sell audit', () => {
       adapter: { getOrderFills: async () => sellFill('untracked-with-body', 0.009, 51000) },
     });
     await eng._test.handleOrderFill({ orderId: 'untracked-with-body', side: 'sell', isPartialFill: false });
-    assert.equal(eng.getStatus().closedTradesSummary.count, 0);
+    assert.equal(closedTradeCount(), 0);
     assert.equal(eng._getPositionState().cyclesCompleted, 0);
     assert.equal(eng._getPositionState().celestialBodies.length, 1);
   });

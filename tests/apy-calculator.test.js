@@ -2,7 +2,7 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { calculateApyMetrics, initializeApyTracking, backfillEngineStart, valueHeldPosition } = require('../src/apy-calculator');
+const { calculateApyMetrics, decomposeReturns, initializeApyTracking, backfillEngineStart, valueHeldPosition } = require('../src/apy-calculator');
 
 // Helpers
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -28,10 +28,29 @@ const baseMarketState = () => ({
   lastPrice: 100000,
 });
 
+// The keys the admin reads — nothing else is returned (#2644).
+const APY_KEYS = [
+  'availableCapital', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
+  'elapsedDays', 'engineStartTime', 'estimatedApy', 'estimatedDailyAsset',
+  'estimatedDailyUsdc', 'initialCapital', 'isApyClamped', 'maxUsdcDeployed',
+  'projectionReady',
+].sort();
+
 // ============================================================================
 // calculateApyMetrics
 // ============================================================================
 describe('calculateApyMetrics', () => {
+
+  it('returns exactly the keys the admin reads, for the zero template and a funded state', () => {
+    const zero = calculateApyMetrics(basePositionState(), baseConfig(), baseMarketState());
+    assert.deepEqual(Object.keys(zero).sort(), APY_KEYS);
+
+    const funded = basePositionState();
+    funded.engineStartTime = Date.now() - 5 * MS_PER_DAY;
+    funded.realizedPnL = 50;
+    funded.cyclesCompleted = 10;
+    assert.deepEqual(Object.keys(calculateApyMetrics(funded, baseConfig(), baseMarketState())).sort(), APY_KEYS);
+  });
 
   // --------------------------------------------------------------------------
   // Zero-return scenarios
@@ -41,15 +60,11 @@ describe('calculateApyMetrics', () => {
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
     assert.equal(result.engineStartTime, null);
-    assert.equal(result.elapsedMs, 0);
     assert.equal(result.elapsedDays, 0);
-    assert.equal(result.totalUsdcReturn, 0);
-    assert.equal(result.totalAssetReturn, 0);
-    assert.equal(result.totalLiquidValue, 0);
     assert.equal(result.estimatedApy, 0);
-    assert.equal(result.dailyReturnPercent, 0);
+    assert.equal(result.estimatedDailyUsdc, 0);
+    assert.equal(result.estimatedDailyAsset, 0);
     assert.equal(result.cyclesPerDay, 0);
-    assert.equal(result.avgPnlPerCycle, 0);
   });
 
   it('returns zero metrics when engineStartTime set but no PnL', () => {
@@ -58,9 +73,8 @@ describe('calculateApyMetrics', () => {
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
     assert.equal(result.engineStartTime, pos.engineStartTime);
-    assert.ok(result.elapsedMs > 0, 'elapsedMs should be non-zero since start time exists');
     assert.equal(result.elapsedDays, 0);
-    assert.equal(result.totalUsdcReturn, 0);
+    assert.equal(result.estimatedDailyUsdc, 0);
     assert.equal(result.estimatedApy, 0);
   });
 
@@ -71,7 +85,6 @@ describe('calculateApyMetrics', () => {
     pos.realizedAssetPnL = 0;
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.equal(result.totalLiquidValue, 0);
     assert.equal(result.estimatedApy, 0);
   });
 
@@ -88,17 +101,14 @@ describe('calculateApyMetrics', () => {
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
     assert.ok(result.elapsedDays >= 9.9 && result.elapsedDays <= 10.1, `elapsedDays ~10: ${result.elapsedDays}`);
-    assert.equal(result.totalUsdcReturn, 100);
-    assert.ok(result.totalUsdcReturnPercent > 0, 'USDC return percent should be positive');
+    assert.equal(result.estimatedDailyUsdc, 10);
     assert.ok(result.estimatedApy > 0, 'APY should be positive');
-    assert.ok(result.estimatedAnnualReturn > 0, 'Annual return should be positive');
-    assert.ok(result.dailyReturnPercent > 0, 'Daily return percent should be positive');
   });
 
   // --------------------------------------------------------------------------
   // Both USDC and BTC returns combined into total liquid value
   // --------------------------------------------------------------------------
-  it('combines USDC and BTC returns into totalLiquidValue', () => {
+  it('combines USDC and BTC returns into the total return', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - 5 * MS_PER_DAY;
     pos.realizedPnL = 50;        // $50 USDC
@@ -111,14 +121,12 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), market);
 
-    // BTC value in USD: 0.001 * 100000 = $100
-    assert.equal(result.assetValueUsd, 100);
-    // Total liquid: $50 + $100 = $150
-    assert.equal(result.totalLiquidValue, 150);
-    assert.equal(result.totalReturn, 150);
-    // Percent of principal
-    assert.equal(result.totalLiquidValuePercent, 1.5); // 150/10000 * 100 = 1.5%
-    assert.equal(result.totalReturnPercent, 1.5);
+    // BTC value in USD: 0.001 * 100000 = $100; total $50 + $100 = $150 (1.5% of principal)
+    const decomposed = decomposeReturns(pos, baseConfig(), market);
+    assert.equal(decomposed.totalReturn, 150);
+    assert.equal(decomposed.totalReturnPercent, 1.5);
+    assert.equal(result.estimatedDailyAsset, 0.0002);
+    assert.ok(result.estimatedApy > 0);
   });
 
   it('handles BTC returns with zero USDC returns', () => {
@@ -135,9 +143,8 @@ describe('calculateApyMetrics', () => {
     const result = calculateApyMetrics(pos, baseConfig(), market);
 
     // BTC value: 0.0005 * 100000 = $50
-    assert.equal(result.assetValueUsd, 50);
-    assert.equal(result.totalLiquidValue, 50);
-    assert.equal(result.totalUsdcReturn, 0);
+    assert.equal(decomposeReturns(pos, baseConfig(), market).totalReturn, 50);
+    assert.equal(result.estimatedDailyUsdc, 0);
     assert.ok(result.estimatedApy > 0, 'APY should be positive from BTC returns');
   });
 
@@ -155,7 +162,6 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, config, baseMarketState());
     assert.equal(result.depositedCapital, 8000);
-    assert.equal(result.originalCapital, 8000);
   });
 
   it('falls back to positionState.depositedCapital when config.depositedCapital is 0', () => {
@@ -230,10 +236,7 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.ok(result.elapsedMs > 0, 'elapsedMs should be positive');
-    assert.equal(result.dailyReturnPercent, 0, 'Daily return should be 0 under 1 hour');
     assert.equal(result.estimatedApy, 0, 'APY should be 0 under 1 hour');
-    assert.equal(result.estimatedAnnualReturn, 0, 'Annual return should be 0 under 1 hour');
     assert.equal(result.estimatedDailyUsdc, 0, 'Daily USDC should be 0 under 1 hour');
     assert.equal(result.cyclesPerDay, 0, 'Cycles per day should be 0 under 1 hour');
   });
@@ -247,7 +250,6 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.ok(result.dailyReturnPercent > 0, 'Daily return should be positive after a full day');
     assert.ok(result.estimatedApy > 0, 'APY should be positive after a full day');
     assert.ok(result.estimatedDailyUsdc > 0, 'Daily USDC should be positive after a full day');
     assert.ok(result.cyclesPerDay > 0, 'Cycles per day should be positive after a full day');
@@ -288,7 +290,7 @@ describe('calculateApyMetrics', () => {
   // --------------------------------------------------------------------------
   // Cycles per day and avg PnL per cycle
   // --------------------------------------------------------------------------
-  it('calculates cyclesPerDay and avgPnlPerCycle', () => {
+  it('calculates cyclesPerDay', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - 5 * MS_PER_DAY;
     pos.realizedPnL = 250;
@@ -299,11 +301,9 @@ describe('calculateApyMetrics', () => {
 
     // cyclesPerDay = 50 / 5 = 10
     assert.ok(result.cyclesPerDay >= 9.9 && result.cyclesPerDay <= 10.1, `cyclesPerDay ~10: ${result.cyclesPerDay}`);
-    // avgPnlPerCycle = 250 / 50 = 5
-    assert.equal(result.avgPnlPerCycle, 5);
   });
 
-  it('returns avgPnlPerCycle as 0 when no cycles completed', () => {
+  it('returns cyclesPerDay as 0 when no cycles completed', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - 2 * MS_PER_DAY;
     pos.realizedPnL = 0;
@@ -313,7 +313,7 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.equal(result.avgPnlPerCycle, 0);
+    assert.equal(result.cyclesPerDay, 0);
   });
 
   // --------------------------------------------------------------------------
@@ -335,8 +335,6 @@ describe('calculateApyMetrics', () => {
     assert.equal(result.maxUsdcDeployed, 10000);
     assert.equal(result.deployedInPosition, 3000);
     assert.equal(result.availableCapital, 7000);
-    assert.equal(result.currentCapital, 10000);
-    assert.equal(result.deployedCapital, 3000);
   });
 
   it('defaults maxUsdcDeployed to 10000 when not in config', () => {
@@ -368,9 +366,8 @@ describe('calculateApyMetrics', () => {
     const result = calculateApyMetrics(pos, baseConfig(), market);
 
     assert.ok(Number.isFinite(result.estimatedApy), 'APY should be finite');
-    assert.ok(Number.isFinite(result.totalLiquidValue), 'Total liquid value should be finite');
-    // totalLiquidValue = 500000 + 5.0 * 100000 = 1000000
-    assert.equal(result.totalLiquidValue, 1000000);
+    // total return = 500000 + 5.0 * 100000 = 1000000
+    assert.equal(decomposeReturns(pos, baseConfig(), market).totalReturn, 1000000);
     assert.ok(result.estimatedApy <= 99999, 'APY should be capped at 99999');
   });
 
@@ -383,7 +380,6 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.equal(result.dailyReturnPercent, 0);
     assert.equal(result.estimatedApy, 0);
     assert.equal(result.projectionReady, false);
   });
@@ -392,10 +388,11 @@ describe('calculateApyMetrics', () => {
     const position = { ...basePositionState(), engineStartTime: Date.now() - MS_PER_DAY,
       totalAsset: 2, totalCostBasis: 180, depositedCapital: 200 };
     const metrics = () => calculateApyMetrics(position, baseConfig(), { lastPrice: 100 });
-    assert.equal(metrics().unrealizedReturn, 20);
+    const unrealized = () => decomposeReturns(position, baseConfig(), { lastPrice: 100 }).unrealizedReturn;
+    assert.equal(unrealized(), 20);
     assert.equal(metrics().isApyClamped, true);
     position.celestialBodies = [{ assetQty: 2, costBasis: 180 }];
-    assert.equal(metrics().unrealizedReturn, 20);
+    assert.equal(unrealized(), 20);
   });
 
   it('handles negative USDC PnL with positive BTC PnL', () => {
@@ -411,10 +408,11 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), market);
 
-    // totalLiquid = -50 + 0.002 * 100000 = -50 + 200 = 150
-    assert.equal(result.totalLiquidValue, 150);
-    assert.equal(result.totalUsdcReturn, -50);
-    assert.equal(result.assetValueUsd, 200);
+    // total = -50 + 0.002 * 100000 = -50 + 200 = 150
+    const decomposed = decomposeReturns(pos, baseConfig(), market);
+    assert.equal(decomposed.totalReturn, 150);
+    assert.equal(decomposed.realizedReturn, -50);
+    assert.equal(result.estimatedDailyUsdc, -10);
   });
 
   it('clamps availableCapital to zero when totalCostBasis exceeds maxUsdcDeployed', () => {
@@ -448,21 +446,19 @@ describe('calculateApyMetrics without a usable price', () => {
   it('does not report a -100% unrealized loss or APY when lastPrice is 0 with open bodies', () => {
     const result = calculateApyMetrics(openPosition(), baseConfig(), { lastPrice: 0 });
 
-    assert.equal(result.priceAvailable, false);
-    assert.equal(result.unrealizedReturn, 0);
-    assert.equal(result.unrealizedReturnPercent, 0);
-    assert.equal(result.totalReturn, 50);
+    const decomposed = decomposeReturns(openPosition(), baseConfig(), { lastPrice: 0 });
+    assert.equal(decomposed.priceUnknown, true);
+    assert.equal(decomposed.unrealizedReturn, 0);
+    assert.equal(decomposed.unrealizedReturnPercent, 0);
+    assert.equal(decomposed.totalReturn, 50);
     assert.equal(result.estimatedApy, 0);
-    assert.equal(result.estimatedAnnualReturn, 0);
-    assert.equal(result.dailyReturnPercent, 0);
     assert.equal(result.projectionReady, false);
   });
 
   it('treats an omitted lastPrice the same as zero', () => {
     const result = calculateApyMetrics(openPosition(), baseConfig(), {});
 
-    assert.equal(result.priceAvailable, false);
-    assert.equal(result.unrealizedReturn, 0);
+    assert.equal(decomposeReturns(openPosition(), baseConfig(), {}).unrealizedReturn, 0);
     assert.notEqual(result.estimatedApy, -100);
   });
 
@@ -470,9 +466,9 @@ describe('calculateApyMetrics without a usable price', () => {
     const pos = { ...openPosition(), celestialBodies: [], heldAssetCostBasis: 0, totalCostBasis: 0, realizedAssetPnL: 0.002 };
     const result = calculateApyMetrics(pos, baseConfig(), { lastPrice: undefined });
 
-    assert.equal(result.priceAvailable, false);
-    assert.equal(result.unrealizedReturn, 0);
-    assert.equal(result.assetValueUsd, 0);
+    const decomposed = decomposeReturns(pos, baseConfig(), { lastPrice: undefined });
+    assert.equal(decomposed.priceUnknown, true);
+    assert.equal(decomposed.unrealizedReturn, 0);
     assert.equal(result.projectionReady, false);
   });
 
@@ -480,8 +476,9 @@ describe('calculateApyMetrics without a usable price', () => {
     const result = calculateApyMetrics(openPosition(), baseConfig(), { lastPrice: 200000 });
 
     // 0.001 BTC at 200000 = 200 market value, minus 100 cost basis.
-    assert.equal(result.priceAvailable, true);
-    assert.equal(result.unrealizedReturn, 100);
+    const decomposed = decomposeReturns(openPosition(), baseConfig(), { lastPrice: 200000 });
+    assert.equal(decomposed.priceUnknown, false);
+    assert.equal(decomposed.unrealizedReturn, 100);
     assert.equal(result.projectionReady, true);
     assert.notEqual(result.estimatedApy, 0);
   });
@@ -490,9 +487,11 @@ describe('calculateApyMetrics without a usable price', () => {
     const pos = { ...basePositionState(), engineStartTime: Date.now() - 3 * MS_PER_DAY, realizedPnL: 25, cyclesCompleted: 1 };
     const result = calculateApyMetrics(pos, baseConfig(), { lastPrice: 0 });
 
-    assert.equal(result.priceAvailable, false);
-    assert.equal(result.unrealizedReturn, 0);
-    assert.equal(result.totalReturn, 25);
+    const decomposed = decomposeReturns(pos, baseConfig(), { lastPrice: 0 });
+    assert.equal(decomposed.priceUnknown, false);
+    assert.equal(decomposed.unrealizedReturn, 0);
+    assert.equal(decomposed.totalReturn, 25);
+    assert.equal(result.estimatedApy > 0, true);
   });
 });
 
@@ -540,11 +539,12 @@ describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
 
     assert.equal(result.depositedCapital, 1000);
     assert.equal(result.elapsedDays, 365);
-    assert.equal(result.unrealizedReturn, 85);  // 50 + 0.5 × 70
-    assert.equal(result.totalReturn, 125);      // 40 + 85 (was 95 against the $190 ledger cost)
+    const decomposed = decomposeReturns(pos, { maxUsdcDeployed: 1000 }, { lastPrice: 70 });
+    assert.equal(decomposed.unrealizedReturn, 85);  // 50 + 0.5 × 70
+    assert.equal(decomposed.totalReturn, 125);      // 40 + 85 (was 95 against the $190 ledger cost)
     assert.equal(result.estimatedApy, 12.5);
     // Same figure as the Cost Basis page's Total Return: realized + unrealized + reserves × price.
-    assert.equal(result.totalReturn, 40 + valueHeldPosition(pos, 70).unrealizedPnL + 0.5 * 70);
+    assert.equal(decomposed.totalReturn, 40 + valueHeldPosition(pos, 70).unrealizedPnL + 0.5 * 70);
   });
 
   it('keeps the unknown-price guard (#2519): no price gives zero unrealized and no projection', (t) => {
@@ -553,8 +553,9 @@ describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
     const pos = { ...workedPosition(), engineStartTime: now - 365 * MS_PER_DAY };
     for (const lastPrice of [0, undefined]) {
       const result = calculateApyMetrics(pos, { maxUsdcDeployed: 1000 }, { lastPrice });
-      assert.equal(result.unrealizedReturn, 0);
-      assert.equal(result.totalReturn, 40);
+      const decomposed = decomposeReturns(pos, { maxUsdcDeployed: 1000 }, { lastPrice });
+      assert.equal(decomposed.unrealizedReturn, 0);
+      assert.equal(decomposed.totalReturn, 40);
       assert.equal(result.estimatedApy, 0);
       assert.equal(result.projectionReady, false);
     }

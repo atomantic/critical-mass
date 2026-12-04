@@ -743,8 +743,6 @@ const stageConversion = (exchange, pair, importId) => {
     celestialState: {
       totalBodiesCreated: celestialBodies.length,
       totalBodiesSold: 0,
-      bodiesRealizedPnL: 0,
-      bodiesRealizedAssetPnL: 0,
     },
     engineStartTime: earliestTime,
     depositedCapital: allocation,
@@ -974,7 +972,7 @@ const stageMerge = (exchange, pair, importId) => {
   syncPositionState(position, position.celestialBodies);
 
   // 7. Update celestialState counters
-  const cs = position.celestialState || { bodiesCompleted: 0, bodiesRealizedPnL: 0, bodiesRealizedAssetPnL: 0, stateVersion: 1 };
+  const cs = position.celestialState || { bodiesCompleted: 0, stateVersion: 1 };
   cs.totalBodiesCreated = (cs.totalBodiesCreated || 0) + newBodies.length;
   position.celestialState = cs;
 

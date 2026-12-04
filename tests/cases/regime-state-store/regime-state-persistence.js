@@ -59,8 +59,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     assert.equal(positionState.realizedPnL, 12.5);
     assert.equal(positionState.realizedAssetPnL, 0.25);
     assert.equal('heldAssetCostBasis' in positionState, false, 'the ledger open-buy cost is not copied onto the position (#2642)');
-    assert.equal(positionState.celestialState.bodiesRealizedPnL, 12.5);
-    assert.equal(positionState.celestialState.bodiesRealizedAssetPnL, 0.25);
+    assert.equal('bodiesRealizedPnL' in positionState.celestialState, false, 'no realized mirror on celestialState (#2644)');
   });
 
   it('describeReloadBlocker reports the first blocker in priority order, else null', () => {

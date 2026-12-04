@@ -99,8 +99,6 @@ const createInitialRegimePositionState = () => ({
   celestialBodies: [],          // CelestialBody[]
   celestialState: {
     bodiesCompleted: 0,
-    bodiesRealizedPnL: 0,
-    bodiesRealizedAssetPnL: 0,
     stateVersion: 1,
   },
   // Macro regime state (persisted for recovery)
@@ -136,14 +134,20 @@ const LEGACY_FIELD_RENAMES = {
     [legacyKey('maxBtc', 'Exposure'), 'maxAssetExposure'],
     [legacyKey('btcOn', 'Order'), 'assetOnOrder'],
   ],
-  celestialState: [
-    [legacyKey('bodiesRealizedBtc', 'PnL'), 'bodiesRealizedAssetPnL'],
-  ],
   celestialBody: [
     [legacyKey('btc', 'Qty'), 'assetQty'],
     [legacyKey('btcOn', 'Order'), 'assetOnOrder'],
   ],
 };
+
+// Retired celestialState mirrors of position.realizedPnL / realizedAssetPnL (#2644),
+// including the BTC-named spelling. Dropped on load; realized P&L is derived from
+// the cycle pairing.
+const RETIRED_CELESTIAL_STATE_FIELDS = [
+  'bodiesRealizedPnL',
+  'bodiesRealizedAssetPnL',
+  legacyKey('bodiesRealizedBtc', 'PnL'),
+];
 
 const renameLegacyFields = (obj, pairs) => {
   for (const [oldKey, newKey] of pairs) {
@@ -164,7 +168,9 @@ const migrateLegacyPositionFields = (data) => {
     delete p.ladderStep;
   }
   renameLegacyFields(p, LEGACY_FIELD_RENAMES.position);
-  if (p.celestialState) renameLegacyFields(p.celestialState, LEGACY_FIELD_RENAMES.celestialState);
+  if (p.celestialState) {
+    for (const key of RETIRED_CELESTIAL_STATE_FIELDS) delete p.celestialState[key];
+  }
   for (const body of p.celestialBodies || []) renameLegacyFields(body, LEGACY_FIELD_RENAMES.celestialBody);
   // Retired (#2642): the held position is valued from its bodies on every read.
   delete p.heldAssetCostBasis;
@@ -176,8 +182,6 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger }) 
   if (position.satellitesCompleted || position.satelliteRealizedPnL || position.satelliteRealizedBtcPnL) {
     const cs = position.celestialState || createInitialCelestialState();
     cs.bodiesCompleted = (cs.bodiesCompleted || 0) + (position.satellitesCompleted || 0);
-    cs.bodiesRealizedPnL = (cs.bodiesRealizedPnL || 0) + (position.satelliteRealizedPnL || 0);
-    cs.bodiesRealizedAssetPnL = (cs.bodiesRealizedAssetPnL || 0) + (position.satelliteRealizedBtcPnL || 0);
     position.celestialState = cs;
     delete position.satellitesCompleted;
     delete position.satelliteRealizedPnL;
@@ -202,8 +206,6 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger }) 
       if (!position.celestialState) {
         position.celestialState = {
           bodiesCompleted: position.cyclesCompleted || 0,
-          bodiesRealizedPnL: position.realizedPnL || 0,
-          bodiesRealizedAssetPnL: position.realizedAssetPnL || 0,
           stateVersion: 1,
         };
       }

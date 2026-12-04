@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const { createEngineStatePersistence } = require('../src/regime-state-persistence');
 const { createDryRunExecutor } = require('../src/dry-run-executor');
 const { createRegimeEngine } = require('../src/regime-engine');
-const { calculateApyMetrics, valueHeldPosition } = require('../src/apy-calculator');
+const { decomposeReturns, valueHeldPosition } = require('../src/apy-calculator');
 const { getUserConfigFile } = require('../src/config-reader');
 
 const noop = () => {};
@@ -49,8 +49,7 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     assert.equal(positionState.realizedAssetPnL, 0.001);
     assert.equal('heldAssetCostBasis' in positionState, false);
     assert.equal(valueHeldPosition(positionState, 1).cost, 150.5, 'held cost is the open dry-run bodies');
-    assert.equal(positionState.celestialState.bodiesRealizedPnL, 12.5);
-    assert.equal(positionState.celestialState.bodiesRealizedAssetPnL, 0.001);
+    assert.deepEqual(positionState.celestialState, {}, 'no realized mirror is written onto celestialState (#2644)');
   });
 
   it('charges an open dry-run body its cost in APY (it is not treated as pure profit)', () => {
@@ -62,12 +61,12 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     });
     refreshRealizedFromCyclePairs();
     // Body bought at 100k: at an unchanged price its unrealized return is ~0, not +$1000.
-    const apy = calculateApyMetrics(
+    const { unrealizedReturn } = decomposeReturns(
       { ...positionState, engineStartTime: Date.now() - 2 * 86_400_000 },
       { maxUsdcDeployed: 1000, depositedCapital: 1000 },
       { lastPrice: 100_000 },
     );
-    assert.ok(Math.abs(apy.unrealizedReturn) < 1e-6, `flat price => zero unrealized, got ${apy.unrealizedReturn}`);
+    assert.ok(Math.abs(unrealizedReturn) < 1e-6, `flat price => zero unrealized, got ${unrealizedReturn}`);
   });
 
   it('falls back to totalAsset/totalCostBasis without bodies', () => {
@@ -76,13 +75,13 @@ describe('dry-run realized P&L derivation (#2516)', () => {
       isDryRun: true, positionState, executor: { getSimulatedPnL: () => simulated }, ledgerDerived: liveLedger,
     });
     refreshRealizedFromCyclePairs();
-    const apy = calculateApyMetrics(
+    const { unrealizedReturn } = decomposeReturns(
       { ...positionState, engineStartTime: Date.now() - 2 * 86_400_000 },
       { maxUsdcDeployed: 1000, depositedCapital: 1000 },
       { lastPrice: 100 },
     );
     // 1 coin at $100 against $77 cost, plus 0.001 reserves at $100.
-    assert.equal(apy.unrealizedReturn, 23.1);
+    assert.equal(unrealizedReturn, 23.1);
   });
 
   it('live funds still derive from the ledger', () => {
