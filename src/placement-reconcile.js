@@ -14,8 +14,84 @@ const {
 
 /**
  * @typedef {import('./types').ExchangeAdapter} ExchangeAdapter
- * @typedef {import('./types').BuyResult} BuyResult
- * @typedef {import('./types').SellOrder} SellOrder
+ * @typedef {import('./types').LimitBuyResult} LimitBuyResult
+ * @typedef {import('./types').LimitSellResult} LimitSellResult
+ */
+
+/**
+ * What a placement thunk resolves to: the adapter's limit-order result,
+ * accepted (`success: true`) or cleanly rejected by the exchange.
+ * @typedef {LimitBuyResult|LimitSellResult} PlacedOrder
+ */
+
+/**
+ * Fields a caller may read on any `PlaceResult` that the given shape never
+ * carries; declared absent so every member exposes the same read surface.
+ * @typedef {Object} NotPending
+ * @property {undefined} [pending] - Never pending
+ * @property {undefined} [intentId] - No held intent
+ * @property {undefined} [blockedByIntentId] - Not refused by an earlier intent
+ */
+
+/**
+ * An unknown outcome that was reconciled by client order id: the exchange
+ * holds a live or executed order carrying the id we sent, so it is adopted.
+ * @typedef {Object} PlacementAdopted
+ * @property {true} success - The order reached the exchange
+ * @property {true} reconciled - Adopted by the client-order-id lookup
+ * @property {string} orderId - Exchange order id of the adopted order
+ * @property {string} clientOrderId - Client order id the placement carried
+ * @property {undefined} [errorMessage] - Never set on an adopted order
+ * @property {undefined} [filledSize] - Not known from the reconcile lookup
+ */
+
+/**
+ * A placement whose outcome is not known to be safe to re-place. Nothing may
+ * be tracked (`success` is false), and the durable placement intent keeps
+ * every later placement for the fund refused until an operator reconciles it.
+ * Exactly one of `blockedByIntentId` (refused before dispatch because an
+ * earlier intent is unresolved) and `intentId` (this placement's own intent,
+ * null when no intent scope was given) is present.
+ * @typedef {Object} PlacementPending
+ * @property {false} success - Never a tracked placement
+ * @property {true} pending - Not safe to re-place
+ * @property {string} errorMessage - Why the placement is pending
+ * @property {string|null} [intentId] - This placement's held intent
+ * @property {string|null} [clientOrderId] - Client order id the placement carried, when known
+ * @property {string} [blockedByIntentId] - Oldest unresolved intent that refused this placement
+ * @property {number} [pendingIntents] - Unresolved intents on the fund when it was refused
+ * @property {true} [handoffFailed] - The exchange accepted the order but `onAccepted` threw
+ * @property {string} [orderId] - Accepted order id, when the handoff failed
+ */
+
+/**
+ * A placement that definitively did not reach the exchange: an unknown outcome
+ * reconciled as absent or terminally failed, or (`intentPersistenceFailed`) a
+ * placement never submitted because its intent could not be persisted. Safe to
+ * re-place.
+ * @typedef {Object} PlacementFailed
+ * @property {false} success - Nothing was placed
+ * @property {string} errorMessage - Why the placement failed
+ * @property {true} [intentPersistenceFailed] - The intent write failed, so the order was not submitted
+ * @property {undefined} [orderId] - No order was placed
+ */
+
+/**
+ * Every shape `placeWithUnknownReconcile` resolves to.
+ * @typedef {(PlacedOrder & NotPending)|(PlacementAdopted & NotPending)|PlacementPending|(PlacementFailed & NotPending)} PlaceResult
+ */
+
+/**
+ * The error an adapter throws for an ambiguous order-POST outcome (`status`
+ * 'unknown' or `unknownOutcome`), carrying the client order id it sent.
+ * @typedef {Error & {status?: string, unknownOutcome?: boolean, clientOrderId?: string}} UnknownOutcomeError
+ */
+
+/**
+ * What the placement thunk settled to inside `placeWithUnknownReconcile`: the
+ * adapter's result, or its caught ambiguous outcome awaiting reconciliation.
+ * The `__unknownError` wrapper never leaves the function.
+ * @typedef {(PlacedOrder & {__unknownError?: false})|{__unknownError: UnknownOutcomeError, success?: false, orderId?: undefined}} PlacementAttempt
  */
 
 /**
@@ -41,6 +117,26 @@ const orderLogger = (adapter, productId) => createContextLogger({
  */
 const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || hasOrderExecution(found));
 
+// Backoff between reconcile-lookup attempts when the first comes back empty —
+// the exchange's order-history endpoint can be briefly eventually-consistent
+// right after a network error on the placement POST, so a single immediate
+// lookup risks declaring a real order absent and letting a caller re-place it
+// (double exposure) purely because the lookup raced ahead of propagation.
+const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
+
+/**
+ * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null,
+ *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}} PlaceOptions
+ */
+
+/**
+ * Accept either the legacy positional `retryDelaysMs` array or an options bag.
+ * @param {number[]|PlaceOptions} [options] - Caller options
+ * @returns {PlaceOptions} Normalized options
+ */
+const normalizePlaceOptions = (options) =>
+  Array.isArray(options) ? { retryDelaysMs: options } : (options ?? {});
+
 /**
  * Place an order and, if the adapter reports an ambiguous 'unknown' outcome
  * (order-POST network error that may have reached the matching engine — issue
@@ -65,9 +161,7 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
  * It is held PENDING against a durable placement intent, written to disk before
  * the POST was dispatched, and every later placement for that fund is refused
  * until an operator reconciles it — across restarts (#472).
- * @param {ExchangeAdapter} adapter - Exchange adapter
- * @param {string} productId - Product ID (scopes the reconcile lookup)
- * @param {() => Promise<BuyResult|SellOrder>} placeFn - Placement thunk
+ *
  * An accepted placement can be handed to its owner through `onAccepted` BEFORE
  * the dispatch intent is released (issue #963). The callback persists whatever
  * makes the caller own the order (e.g. a pending DCA buy record); only once it
@@ -76,29 +170,12 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
  * blocking (in this process immediately, and on disk as unresolved with the
  * accepted order id) and a PENDING result is returned — never an ordinary
  * failure, because the exchange did accept the order.
- * @param {number[]|{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null, onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}} [options] - Backoff array (legacy positional form), or `{retryDelaysMs, intent, onAccepted}`. `intent` names the fund and the order being placed and turns on durable intent tracking; omit it only where no fund owns the placement (unit tests).
- * @returns {Promise<BuyResult|SellOrder|{success: false, pending: true, intentId: string|null, errorMessage: string, handoffFailed?: boolean, orderId?: string}>} Placement result (possibly reconciled, possibly pending)
+ * @param {ExchangeAdapter} adapter - Exchange adapter
+ * @param {string} productId - Product ID (scopes the reconcile lookup)
+ * @param {() => Promise<PlacedOrder>} placeFn - Placement thunk
+ * @param {number[]|PlaceOptions} [options] - Backoff array (legacy positional form), or `{retryDelaysMs, intent, onAccepted}`. `intent` names the fund and the order being placed and turns on durable intent tracking; omit it only where no fund owns the placement (unit tests).
+ * @returns {Promise<PlaceResult>} Placement result (possibly reconciled, possibly pending)
  */
-// Backoff between reconcile-lookup attempts when the first comes back empty —
-// the exchange's order-history endpoint can be briefly eventually-consistent
-// right after a network error on the placement POST, so a single immediate
-// lookup risks declaring a real order absent and letting a caller re-place it
-// (double exposure) purely because the lookup raced ahead of propagation.
-const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
-
-/**
- * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null,
- *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}} PlaceOptions
- */
-
-/**
- * Accept either the legacy positional `retryDelaysMs` array or an options bag.
- * @param {number[]|PlaceOptions} [options] - Caller options
- * @returns {PlaceOptions} Normalized options
- */
-const normalizePlaceOptions = (options) =>
-  Array.isArray(options) ? { retryDelaysMs: options } : (options ?? {});
-
 const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = {}) => {
   const { retryDelaysMs = RECONCILE_RETRY_DELAYS_MS, intent: intentScope = null, onAccepted = null } = normalizePlaceOptions(options);
   const logger = orderLogger(adapter, productId);
@@ -184,7 +261,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * caller does with the flag.
    * @param {string|undefined} clientOrderId - Id the placement carried, if known
    * @param {string} reason - Why the outcome could not be resolved
-   * @returns {{success: false, pending: true, intentId: string|null, clientOrderId: string|null, errorMessage: string}} Pending result
+   * @returns {PlacementPending} Pending result
    */
   const holdIntentPending = (clientOrderId, reason) => {
     if (intent) {
@@ -208,9 +285,10 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * Hand an accepted order to its owner, then release the dispatch intent.
    * A handoff failure keeps the intent blocking and reports the placement as
    * pending — the exchange accepted it, so it is never a rejection.
-   * @param {{orderId: string, clientOrderId?: string|null, success?: boolean, reconciled?: boolean}} accepted - Accepted placement
+   * @template {{orderId: string, clientOrderId?: string|null, success?: boolean, reconciled?: boolean}} T
+   * @param {T} accepted - Accepted placement
    * @param {string} context - Human label for the clear, for the log line
-   * @returns {Promise<Object>} The accepted placement, or a pending result
+   * @returns {Promise<T|PlacementPending>} The accepted placement, or a pending result
    */
   const handOffAccepted = async (accepted, context) => {
     const clientOrderId = accepted.clientOrderId || intent?.clientOrderId || null;
@@ -270,6 +348,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   };
 
   const dispatchedAt = Date.now();
+  /** @type {PlacementAttempt} */
   const placement = await placeFn().catch((err) => {
     // Only the ambiguous order-POST outcome is reconcilable; anything else
     // (validation errors, hard network failure on non-order POSTs) propagates.
@@ -293,7 +372,9 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
       return handOffAccepted(placement, 'accepted');
     }
     safeClearIntent('cleanly rejected');
-    return placement;
+    // Without strictNullChecks a falsy `__unknownError` check cannot drop the
+    // wrapper from PlacementAttempt, so state what this branch guarantees.
+    return /** @type {PlacedOrder & NotPending} */ (placement);
   }
 
   const err = placement.__unknownError;
