@@ -195,7 +195,7 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     const engineStartTime = apy?.engineStartTime
     const cycleBuys = position?.cycleBuys ?? position?.ladderStep ?? 0
     const maxCycleBuys = status?.config?.maxCycleBuys ?? 10
-    const cyclesCompleted = celestial?.bodiesCompleted ?? position?.cyclesCompleted ?? 0
+    const cyclesCompleted = position?.cyclesCompleted ?? 0
     const bodiesActive = celestial?.bodiesActive ?? 0
     const tierSummary = celestial?.tierSummary || ''
     const regimeMode = regime?.mode || (status?.config?.regimeMode) || null

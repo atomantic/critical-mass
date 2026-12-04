@@ -39,6 +39,7 @@ export function aggregateRegimeFills(rows) {
   const sellsByOrder = new Map()
   let buyCount = 0
   let sellCount = 0
+  const buyOrderIds = new Set()
   for (const row of rows) {
     const id = row.cycleId || 'current'
     let cycle = cycles.get(id)
@@ -55,6 +56,7 @@ export function aggregateRegimeFills(rows) {
     }
     if (row.side === 'buy') {
       buyCount++
+      buyOrderIds.add(row.orderId ?? row.tradeId ?? row)
       cycle.entryCount++
       cycle.totalBought += row.size || 0
       // Match the Cost Basis view's existing raw-fill formula. Its cycle
@@ -174,7 +176,7 @@ export function aggregateRegimeFills(rows) {
   }
   if (latestCoreSell) openFills.push(project(latestCoreSell))
   return {
-    fillCount: rows.length, buyCount, sellCount, sellOrderCount: pairing.sells.size,
+    fillCount: rows.length, buyCount, sellCount, buyOrderCount: buyOrderIds.size, sellOrderCount: pairing.sells.size,
     cycleCount: sortedCycles.length, cycles: sortedCycles.slice(0, MAX_CYCLES),
     cyclesTruncated: sortedCycles.length > MAX_CYCLES, latestCycleId,
     fillCycleCount: fillCycleGroups.length, fillCycleGroups: fillCycleGroups.slice(0, MAX_CYCLES),

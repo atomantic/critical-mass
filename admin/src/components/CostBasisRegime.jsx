@@ -348,7 +348,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
                         {isActive ? `Current Cycle (${cycle.cycleId})` : cycle.cycleId === 'current' ? 'Unassigned fills' : cycle.cycleId}
                       </span>
                       <span className="min-w-0 wrap-break-word text-sm text-gray-400">
-                        {plural(cycle.entryCount, "entry", "entries")}, {plural(cycle.exitCount, "exit")}
+                        {plural(cycle.entryCount, "buy fill")}, {plural(cycle.exitCount, "sell fill")}
                       </span>
                     </div>
                     {cycle.exitCount > 0 && (

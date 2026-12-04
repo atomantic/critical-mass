@@ -46,7 +46,7 @@ it('renders the regime charts after the initial loading transition', async () =>
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async () => {
     await responseReady
-    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    return Response.json({ status: { isRunning: true }, config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
   })
   render(<RenderBoundary><ChartsRegime exchange="coinbase" pair="BTC-USDC" /></RenderBoundary>)
   expect(screen.getByText('Loading regime charts...')).toBeTruthy()
@@ -65,7 +65,7 @@ it('shows a retryable error instead of stopped and zero-fill data when status fa
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => url.includes('/regime/status')
     ? Response.json({}, { status: 504 })
-    : Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }))
+    : Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] }))
   render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
   expect(await screen.findByText('Error: Status fetch failed: HTTP 504')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
@@ -82,7 +82,7 @@ it.each(['/regime/status', '/regime/config', '/regime/fills/cycles'])('blocks th
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => url.includes(failedPath)
     ? Response.json({}, { status: 503 })
-    : Response.json({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [] }))
+    : Response.json({ status: { isRunning: true }, config: {}, buyOrderCount: 7, sellOrderCount: 3, pnlPoints: [], candles: [] }))
   render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy()
   expect(screen.queryByText('Price chart')).toBeNull()
@@ -92,7 +92,7 @@ it.each(['/regime/status', '/regime/config', '/regime/fills/cycles'])('blocks th
 it('retries a network failure and displays the successful snapshot', async () => {
   const fetchMock = vi.fn(async url => {
     if (fetchMock.mock.calls.filter(([called]) => called.includes('/regime/status')).length === 1) throw new Error('offline')
-    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+    return Response.json({ status: { isRunning: true }, config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
   })
   mockApi([
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
@@ -110,7 +110,7 @@ it('keeps the last snapshot and marks it stale after a later required read fails
   const fetchMock = vi.fn(async url => {
     const statusReads = fetchMock.mock.calls.filter(([called]) => called.includes('/regime/status')).length
     if (url.includes('/regime/status') && statusReads > 1) return Response.json({}, { status: 504 })
-    return Response.json({ status: { isRunning: true }, config: {}, buyCount: 7, sellCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] })
+    return Response.json({ status: { isRunning: true }, config: {}, buyOrderCount: 7, sellOrderCount: 3, pnlPoints: [], candles: [{ timestamp: 1, close: '100', high: '101', low: '99' }] })
   })
   mockApi([
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
@@ -140,7 +140,7 @@ it('reports optional candle and cache failures while retaining the dashboard', a
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => url.includes('/candles') || url.includes('/chart-data')
     ? Response.json({}, { status: 503 })
-    : Response.json({ status: { isRunning: true }, config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] }))
+    : Response.json({ status: { isRunning: true }, config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] }))
   render(<ChartsRegime pair="BTC-USDC" />)
   expect(await screen.findByText('Price history unavailable.')).toBeTruthy()
   expect(screen.getByText('Price chart')).toBeTruthy()
@@ -189,7 +189,7 @@ describe('live fill marker refreshes', () => {
         return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return Response.json({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 3, sellOrderCount: fillsCount, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -237,7 +237,7 @@ describe('live fill marker refreshes', () => {
         return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 3, sellOrderCount: 2, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -287,7 +287,7 @@ describe('live fill marker refreshes', () => {
         return Response.json({ config: {} })
       }
       if (url.includes('/regime/fills/cycles')) {
-        return Response.json({ buyCount: 3, sellCount: fillsCount, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 3, sellOrderCount: fillsCount, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -351,7 +351,7 @@ describe('live fill marker refreshes', () => {
         fillsCalls++
         if (fillsCalls === 1) {
           // initial snapshot
-          return Response.json({ buyCount: 3, sellCount: 1, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }] })
+          return Response.json({ buyOrderCount: 3, sellOrderCount: 1, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }] })
         }
         if (fillsCalls === 2) {
           // hold second call
@@ -360,7 +360,7 @@ describe('live fill marker refreshes', () => {
           })
         }
         // third call (trailing read)
-        return Response.json({ buyCount: 5, sellCount: 4, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 2000, pnl: 40, cumulative: 50 }] })
+        return Response.json({ buyOrderCount: 5, sellOrderCount: 4, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 2000, pnl: 40, cumulative: 50 }] })
       }
       return Response.json({ candles: [] })
     })
@@ -418,7 +418,7 @@ describe('live fill marker refreshes', () => {
 
     // 4. Release older response for read 2
     await act(async () => {
-      fillsResolve(Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 1500, pnl: 10, cumulative: 20 }] }))
+      fillsResolve(Response.json({ buyOrderCount: 3, sellOrderCount: 2, pnlPoints: [{ timestamp: 1000, pnl: 10, cumulative: 10 }, { timestamp: 1500, pnl: 10, cumulative: 20 }] }))
     })
 
     // Read 3 (trailing read) must have fired automatically and settled
@@ -449,7 +449,7 @@ describe('live fill marker refreshes', () => {
           return new Promise(resolve => { releaseFills = resolve })
         }
         // trailing fills
-        return Response.json({ buyCount: 3, sellCount: 2, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 3, sellOrderCount: 2, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -481,7 +481,7 @@ describe('live fill marker refreshes', () => {
 
     // Finish the older HTTP status and the older fills page.
     await act(async () => {
-      releaseFills(Response.json({ buyCount: 2, sellCount: 1, pnlPoints: [] }))
+      releaseFills(Response.json({ buyOrderCount: 2, sellOrderCount: 1, pnlPoints: [] }))
       statusResolve(Response.json({ status: { isRunning: true, position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: 10 } } }))
     })
 
@@ -508,7 +508,7 @@ describe('live fill marker refreshes', () => {
         if (fillsFails) {
           return Response.json({}, { status: 503 })
         }
-        return Response.json({ buyCount: 4, sellCount: fillsCalls === 1 ? 1 : 2, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 4, sellOrderCount: fillsCalls === 1 ? 1 : 2, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -569,7 +569,7 @@ describe('live fill marker refreshes', () => {
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
         if (fillsCalls === 1) {
-          return Response.json({ buyCount: 2, sellCount: 1, pnlPoints: [] })
+          return Response.json({ buyOrderCount: 2, sellOrderCount: 1, pnlPoints: [] })
         }
         return new Promise(resolve => {
           fillsResolve = resolve
@@ -616,7 +616,7 @@ describe('live fill marker refreshes', () => {
 
     // Release held read
     await act(async () => {
-      fillsResolve(Response.json({ buyCount: 2, sellCount: 2, pnlPoints: [] }))
+      fillsResolve(Response.json({ buyOrderCount: 2, sellOrderCount: 2, pnlPoints: [] }))
     })
 
     // Trailing read must NOT be executed after unmount
@@ -635,7 +635,7 @@ describe('live fill marker refreshes', () => {
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return Response.json({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 2, sellOrderCount: currentCycles, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -682,7 +682,7 @@ describe('live fill marker refreshes', () => {
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return Response.json({ buyCount: 2, sellCount: fillsCalls, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 2, sellOrderCount: fillsCalls, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -738,7 +738,7 @@ describe('live fill marker refreshes', () => {
       }
       if (url.includes('/regime/fills/cycles')) {
         fillsCalls++
-        return Response.json({ buyCount: 2, sellCount: currentCycles, pnlPoints: [] })
+        return Response.json({ buyOrderCount: 2, sellOrderCount: currentCycles, pnlPoints: [] })
       }
       return Response.json({ candles: [] })
     })
@@ -801,7 +801,7 @@ describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
         return Response.json({ status: currentHttpStatus })
       }
       if (url.includes('/regime/config')) return Response.json({ config: {} })
-      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [] })
       return Response.json({ candles: [] })
     })
 
@@ -836,7 +836,7 @@ describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
         })
       }
       if (url.includes('/regime/config')) return Response.json({ config: {} })
-      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [] })
       return Response.json({ candles: [] })
     })
 
@@ -870,7 +870,7 @@ describe('HTTP and realtime status snapshot arbitration (#1817)', () => {
         return Response.json({ status: currentHttpStatus })
       }
       if (url.includes('/regime/config')) return Response.json({ config: {} })
-      if (url.includes('/regime/fills/cycles')) return Response.json({ buyCount: 0, sellCount: 0, pnlPoints: [] })
+      if (url.includes('/regime/fills/cycles')) return Response.json({ buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [] })
       return Response.json({ candles: [] })
     })
 
@@ -907,7 +907,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         }
         return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
     })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -949,7 +949,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         }
         return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
     })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -982,7 +982,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         }
         return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return Response.json({ config: {}, buyCount: 5, sellCount: 2, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 5, sellOrderCount: 2, pnlPoints: [], candles: [] })
     })
 
     render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -1026,7 +1026,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         }
         return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
     })
 
     const { rerender } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -1059,7 +1059,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         statusCalls++
         return Response.json({ status: { isRunning: false, health: { mode: 'STOPPED' } } })
       }
-      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
     })
 
     const { unmount } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
@@ -1094,7 +1094,7 @@ describe('ChartsRegime silent engine status expiration', () => {
         statusCalls++
         return Response.json({ status: { isRunning: true, market: { lastPrice: 50000 } } })
       }
-      return Response.json({ config: {}, buyCount: 0, sellCount: 0, pnlPoints: [], candles: [] })
+      return Response.json({ config: {}, buyOrderCount: 0, sellOrderCount: 0, pnlPoints: [], candles: [] })
     })
     const { unmount } = render(<ChartsRegime exchange="coinbase" pair="BTC-USDC" />)
     expect(await screen.findByText('Price chart')).toBeTruthy()

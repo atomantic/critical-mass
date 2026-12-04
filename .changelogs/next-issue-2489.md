@@ -1,0 +1,1 @@
+- Fund pages now agree on counts: Overview and closed-fund cards show completed cycles (not body take-profits), stopped funds show the real max buys, and Charts and Transactions count distinct orders (partial fills no longer inflate them); Cost Basis labels its counts as fills.
