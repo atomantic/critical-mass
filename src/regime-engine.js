@@ -321,8 +321,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // Listener ownership is runtime state; persisted position projections must
   // remain cloneable during buy/sell economic correction transactions.
   let stateReloadSignalInstalled = false;
-  let priceIncrement = 0.01; // Updated from product details in start()
-  let productDetails = null; // Cached from start() for min-order-size checks
+  let priceIncrement = 0.01; // Updated from the product increments in start()
+  /** @type {import('./types').ProductIncrements|null} */
+  let productDetails = null; // Cached from start() (or the metrics-tick retry) for min-order-size checks
 
   // Entry-block kinds (risk-manager reason prefixes, e.g. 'drawdown_paused')
   // already logged for the current block episode. Entries are evaluated on
@@ -1067,19 +1068,16 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     }
     logger.info(`🚀 [${exchange}] ${modeLabel}Starting regime engine for ${productId}`);
 
-    // Fetch product details for price tick size (affects TP price rounding)
-    productDetails = await adapter.getProductDetails(productId).catch((err) => {
+    // Fetch product increments for price tick size (affects TP price rounding).
+    // A failed fetch leaves productDetails null; the metrics tick retries it.
+    productDetails = await adapter.getProductIncrements(productId).catch((err) => {
       logger.warn(
-        `⚠️ [${exchange}] Could not fetch product details: ${err.message}, using default price increment`,
+        `⚠️ [${exchange}] Could not fetch product increments: ${err.message}, using default price increment (retrying every minute)`,
         { error: err.message, productId }
       );
       return null;
     });
-    if (productDetails?.quoteIncrement) {
-      priceIncrement = parseFloat(productDetails.quoteIncrement) || 0.01;
-      logger.info(`📏 [${exchange}] Price increment: ${priceIncrement}`);
-    }
-    orderExecutor.setPriceIncrement(priceIncrement);
+    applyProductIncrements();
 
     // Recover state from exchange (skip in dry-run mode). The live sequence
     // lives in regime-startup-recovery (issue #1601).
@@ -1505,6 +1503,34 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
 
+  /** Derive the price tick from the loaded product increments and hand it to the executor. */
+  const applyProductIncrements = () => {
+    if (productDetails?.quoteIncrement) {
+      priceIncrement = parseFloat(productDetails.quoteIncrement) || 0.01;
+      logger.info(`📏 [${exchange}] Price increment: ${priceIncrement}`);
+    }
+    orderExecutor.setPriceIncrement(priceIncrement);
+  };
+
+  // While the start-time fetch is missing, the metrics tick retries it; once
+  // loaded the adapter's own cache serves every later read.
+  let productIncrementsRetryInFlight = false;
+  const retryMissingProductIncrements = async () => {
+    if (productDetails || productIncrementsRetryInFlight) return;
+    productIncrementsRetryInFlight = true;
+    try {
+      const increments = await adapter.getProductIncrements(productId);
+      if (!productDetails && increments) {
+        productDetails = increments;
+        applyProductIncrements();
+      }
+    } catch {
+      // Still unavailable: stay on the default tick and try again next tick.
+    } finally {
+      productIncrementsRetryInFlight = false;
+    }
+  };
+
   /**
    * Start periodic metrics updater
    */
@@ -1526,7 +1552,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
           metricsInFlight = false;
         });
     };
-    metricsInterval = setInterval(runMetrics, METRICS_INTERVAL_MS);
+    metricsInterval = setInterval(() => {
+      retryMissingProductIncrements();
+      runMetrics();
+    }, METRICS_INTERVAL_MS);
     // Initial update
     runMetrics();
   };

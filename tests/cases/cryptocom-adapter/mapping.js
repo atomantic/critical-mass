@@ -241,7 +241,7 @@ describe('Crypto.com getCandles mapping', () => {
   });
 });
 
-describe('Crypto.com getBidAsk and getProductDetails mapping', () => {
+describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
   it('maps b to bid and k to ask, defaulting blanks to 0', async () => {
     mockReply({ code: 0, result: { data: [{ i: 'BTC_USDT', b: '60000.5', k: '60001' }] } });
     assert.deepEqual(await adapter.getBidAsk('BTC-USDT'), { bid: 60000.5, ask: 60001 });
@@ -257,20 +257,17 @@ describe('Crypto.com getBidAsk and getProductDetails mapping', () => {
   it('maps instrument tick sizes and falls back to defaults when absent', async () => {
     global.fetch = async (url) => {
       const u = String(url);
-      const text = u.includes('get-instruments')
-        ? { code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: 0.0001, price_tick_size: 0.5, min_quantity: 0.002 }, { symbol: 'ETH_USDT' }] } }
-        : { code: 0, result: { data: [{ i: 'BTC_USDT', a: '100' }, { i: 'ETH_USDT', a: '10' }] } };
+      assert.ok(u.includes('get-instruments'), 'increments never read the ticker');
+      const text = { code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: 0.0001, price_tick_size: 0.5, min_quantity: 0.002 }, { symbol: 'ETH_USDT' }] } };
       return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(text) };
     };
-    const btc = await adapter.getProductDetails('BTC-USDT');
-    assert.deepEqual(btc, {
-      baseIncrement: '0.0001', quoteIncrement: '0.5', baseMinSize: '0.002', quoteMinSize: '0.2', price: 100,
-    });
-    const eth = await adapter.getProductDetails('ETH-USDT');
+    const btc = await adapter.getProductIncrements('BTC-USDT');
+    assert.deepEqual(btc, { baseIncrement: '0.0001', quoteIncrement: '0.5', baseMinSize: '0.002' });
+    const eth = await adapter.getProductIncrements('ETH-USDT');
     assert.equal(eth.baseIncrement, '0.00000001');
     assert.equal(eth.quoteIncrement, '0.01');
     assert.equal(eth.baseMinSize, '0.00001');
-    await assert.rejects(() => adapter.getProductDetails('DOGE-USDT'), /Instrument not found: DOGE_USDT/);
+    await assert.rejects(() => adapter.getProductIncrements('DOGE-USDT'), /Instrument not found: DOGE_USDT/);
   });
 });
 

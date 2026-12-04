@@ -232,7 +232,7 @@ describe('regime engine survives persistence failures', () => {
     fs.mkdirSync(FUND_DIR, { recursive: true });
     executorCalls = [];
     engine = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: 'BTC-USDC' }, {});
-    engine._test.setAdapter({ getProductDetails: async () => null });
+    engine._test.setAdapter({ getProductIncrements: async () => null });
     engine._test.setOrderExecutor({
       setPriceIncrement: () => executorCalls.push('setPriceIncrement'),
       clearTimers: () => executorCalls.push('clearTimers'),

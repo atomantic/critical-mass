@@ -41,11 +41,11 @@ const installFetchMock = (handler) => {
 const networkError = (msg = 'socket disconnected', code = 'ECONNRESET') =>
   Object.assign(new Error(msg), { code });
 
-// Lets any already-queued microtasks (e.g. a stubbed getProductDetails()
+// Lets any already-queued microtasks (e.g. a stubbed getProductIncrements()
 // resolving) drain before advancing mock timers — `mock.timers.tick()` is
 // synchronous and does not itself flush the microtask queue, so a request
 // path with an extra `await` before it reaches `setTimeout` (placeLimitBuy/
-// placeLimitSell first await getProductDetails) needs this or the abort
+// placeLimitSell first await getProductIncrements) needs this or the abort
 // timer for that attempt may not be registered yet when tick() runs.
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -100,10 +100,10 @@ afterEach(() => {
 it('retains a Coinbase placement rejection code when its message is missing or blank', async (t) => {
   const clock = useVirtualClock(t);
   const adapter = createCoinbaseAdapter(keysPath);
-  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = async () => ({
     baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',
-    quoteMinSize: '1', price: 100,
   });
+  adapter.getCurrentPrice = async () => 100;
 
   const code = 'INVALID_LIMIT_PRICE_POST_ONLY';
   for (const rejection of [
@@ -161,13 +161,12 @@ describe('coinbase order-placement network-error handling (issue #199)', () => {
   it('does NOT retry a limit-buy POST on a network error (status:unknown)', async () => {
     const adapter = createCoinbaseAdapter(keysPath);
     // Stub product details so placeLimitBuy reaches the order POST.
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
-      quoteMinSize: '0.1',
-      price: 50000,
     });
+    adapter.getCurrentPrice = async () => 50000;
     let orderPosts = 0;
     global.fetch = async (url) => {
       const parsed = new URL(url);
@@ -248,13 +247,12 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('aborts a stalled 2xx placement body read on a limit sell and preserves the request client_order_id', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
-      quoteMinSize: '0.1',
-      price: 50000,
     });
+    adapter.getCurrentPrice = async () => 50000;
     let sentClientOrderId = null;
     global.fetch = async (url, options) => {
       sentClientOrderId = JSON.parse(options.body).client_order_id;
@@ -274,7 +272,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
       (err) => err.unknownOutcome === true && err.clientOrderId === sentClientOrderId
     );
 
-    await flushMicrotasks(); // let the stubbed getProductDetails() resolve first
+    await flushMicrotasks(); // let the stubbed getProductIncrements() resolve first
     mock.timers.tick(30000);
     await pending;
   });
@@ -333,13 +331,12 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
   it('does not blind-retry a stalled placement POST body read into a second order (single attempt)', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
-      quoteMinSize: '0.1',
-      price: 50000,
     });
+    adapter.getCurrentPrice = async () => 50000;
     let orderPosts = 0;
     global.fetch = async (url, options) => {
       const parsed = new URL(url);
@@ -359,7 +356,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     };
 
     const pending = assert.rejects(() => adapter.placeLimitBuy('BTC-USDC', 0.001, 50000));
-    await flushMicrotasks(); // let the stubbed getProductDetails() resolve first
+    await flushMicrotasks(); // let the stubbed getProductIncrements() resolve first
     mock.timers.tick(30000);
     await pending;
 

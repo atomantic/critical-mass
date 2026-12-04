@@ -73,7 +73,7 @@ const makeExchange = () => {
     o.status = o.filled >= o.size - 1e-12 ? 'FILLED' : 'PARTIALLY_FILLED';
   };
   const methods = {
-    getProductDetails: async () => ({ baseMinSize: '0.00001', baseIncrement: '0.00000001', quoteIncrement: '0.01', price: 92000 }),
+    getProductIncrements: async () => ({ baseMinSize: '0.00001', baseIncrement: '0.00000001', quoteIncrement: '0.01', price: 92000 }),
     getCurrentPrice: async () => 92000,
     getAccountBalance: async () => ({ available: 0, hold: 0 }),
     getCandles: async () => [],

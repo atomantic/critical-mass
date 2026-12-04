@@ -64,7 +64,7 @@ const makeMockAdapter = (overrides = {}) => ({
   getOrderFills: async () => [],
   getPositions: async () => [],
   getAccountBalance: async () => ({ available: '10000', total: '10000' }),
-  getProductDetails: async () => ({
+  getProductIncrements: async () => ({
     baseMinSize: '0.0001',
     baseIncrement: '0.0001',
     quoteIncrement: '0.01',

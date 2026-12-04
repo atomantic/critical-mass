@@ -514,13 +514,12 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
   it('does NOT retry a 429 on order placement — fails fast to avoid a double-place', async () => {
     const adapter = createGeminiAdapter(keysPath);
     // Stub product details so placeLimitSell reaches the order/new call.
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.00001',
-      quoteMinSize: '0.1',
-      price: 2500,
     });
+    adapter.getCurrentPrice = async () => 2500;
     const { calls } = installFetchMock(() => ({ __error: true, status: 429 }));
     await assert.rejects(
       () => adapter.placeLimitSell('ETH-USD', 0.5, 2500),
@@ -534,13 +533,12 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
 describe('Gemini shared limit-order placement', () => {
   it('preserves buy/sell sides and optional maker-or-cancel behavior', async () => {
     const adapter = createGeminiAdapter(keysPath);
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.001',
       quoteIncrement: '0.01',
       baseMinSize: '0.01',
-      quoteMinSize: '1',
-      price: 100,
     });
+    adapter.getCurrentPrice = async () => 100;
     const { calls } = installFetchMock((endpoint) => {
       assert.equal(endpoint, '/v1/order/new');
       return { order_id: '123', is_cancelled: false };
@@ -566,9 +564,10 @@ describe('Gemini shared limit-order placement', () => {
   it('keeps zero-fill cancellations rejected and labels the fallback by order mode', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
-      baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.01', quoteMinSize: '1', price: 100,
+    adapter.getProductIncrements = async () => ({
+      baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.01',
     });
+    adapter.getCurrentPrice = async () => 100;
     let reason = 'MakerOrCancelWouldTake';
     installFetchMock(() => ({ order_id: '123', is_cancelled: true, executed_amount: '0', reason }));
 
@@ -592,14 +591,13 @@ describe('Gemini shared limit-order placement', () => {
 
 describe('gemini placeMarketBuy tick sizing (issue #208B)', () => {
   const stubProduct = (adapter, overrides = {}) => {
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.000001', // 1e-6 tick, like ETH-USD
       quoteIncrement: '0.01',
       baseMinSize: '0.0001',
-      quoteMinSize: '0.1',
-      price: 2500,
       ...overrides,
     });
+    adapter.getCurrentPrice = async () => 2500;
   };
 
   it('floors amount to the symbol tick and price to the quote increment (not hardcoded toFixed(8)/(2))', async () => {
@@ -643,13 +641,12 @@ describe('gemini placeMarketBuy tick sizing (issue #208B)', () => {
 
 describe('gemini placeMarketBuy partial-IOC handling (issue #208A)', () => {
   const stubProduct = (adapter) => {
-    adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+    adapter.getProductIncrements = async () => ({
       baseIncrement: '0.000001',
       quoteIncrement: '0.01',
       baseMinSize: '0.0001',
-      quoteMinSize: '0.1',
-      price: 2500,
     });
+    adapter.getCurrentPrice = async () => 2500;
   };
 
   it('reports success with the real filled size/price when a partially-filled IOC comes back is_cancelled', async () => {

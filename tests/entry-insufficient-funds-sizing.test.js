@@ -46,7 +46,7 @@ const makeEngine = async ({ balance = 1_000_000, place, config: overrides = {}, 
   engines.push(eng);
   const calls = [];
   eng._test.setAdapter({
-    getProductDetails: async () => null,
+    getProductIncrements: async () => null,
     loadCredentials: () => ({}),
     getCandles: async () => { throw new Error('offline (test)'); },
     getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),

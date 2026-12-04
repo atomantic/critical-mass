@@ -411,9 +411,10 @@ describe('adapter order status contract', () => {
       let payload;
       global.fetch = async () => jsonResponse(payload);
       const adapter = create(writeKeys(name));
-      adapter.getProductIncrements = adapter.getProductDetails = async () => ({
-        baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001', price: 100,
+      adapter.getProductIncrements = async () => ({
+        baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',
       });
+      adapter.getCurrentPrice = async () => 100;
       payload = fixture.detail(fixture.order);
       const detail = await clock.run(adapter.getOrder('matched'));
       payload = fixture.lookup(fixture.order);

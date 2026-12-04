@@ -46,7 +46,7 @@ const runCli = async (command, productId, cycleStatus = 'dry_run_success',
     './src/adapters': {
       getAdapter: () => ({
         getAccountBalance: async () => ({ available: 12.34, hold: 0, total: 12.34 }),
-        getProductDetails: async pid => ({ id: pid, status: 'online' }),
+        getProductIncrements: async pid => ({ id: pid, status: 'online' }),
       }),
     },
     './src/config-utils': { getConfiguredExchanges: () => ['coinbase'],

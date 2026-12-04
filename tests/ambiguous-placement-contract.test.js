@@ -45,13 +45,12 @@ afterEach(() => {
 });
 
 const stubProduct = (adapter) => {
-  adapter.getProductIncrements = adapter.getProductDetails = async () => ({
+  adapter.getProductIncrements = async () => ({
     baseIncrement: '0.001',
     quoteIncrement: '0.01',
     baseMinSize: '0.01',
-    quoteMinSize: '1',
-    price: 100,
   });
+  adapter.getCurrentPrice = async () => 100;
 };
 
 const textResponse = (body, { ok = true, status = 200 } = {}) => ({

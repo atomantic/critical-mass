@@ -44,7 +44,7 @@ for (const side of ['buy', 'sell']) {
     const listenersBefore = process.listeners('SIGUSR1');
     const engine = createRegimeEngine('coinbase', pair, { productId: 'BTC-USDC', dryRun: false });
     engine._test.setAdapter({
-      getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+      getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
       getCurrentPrice: async () => 100,
       getOpenOrders: async () => [],
       getAccountBalance: async () => ({ available: 0, hold: 0 }),

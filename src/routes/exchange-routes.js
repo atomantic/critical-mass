@@ -184,8 +184,8 @@ module.exports = (app, deps) => {
     const resolvedProductId = productId || pair;
     if (adapter.hasValidKeys && adapter.hasValidKeys()) {
       try {
-        const details = await adapter.getProductDetails(resolvedProductId);
-        if (!details) {
+        const increments = await adapter.getProductIncrements(resolvedProductId);
+        if (!increments) {
           return res.status(400).json({ success: false, error: `Product ${resolvedProductId} not found on ${exchange}` });
         }
       } catch (err) {

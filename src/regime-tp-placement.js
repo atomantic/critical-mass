@@ -63,7 +63,7 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
  * @property {Set<string>} tpPlacementInFlight
  * @property {Map<string, number>} dustWaitLoggedQty
  * @property {() => import('./types').MarketState} getMarketState
- * @property {() => import('./types').ProductDetails} getProductDetails
+ * @property {() => import('./types').ProductIncrements} getProductDetails
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
  */

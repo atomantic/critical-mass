@@ -165,8 +165,8 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
 
   // Without the product's increments the exchange-rounded order may not match.
   let increments = null;
-  if (typeof adapter.getProductDetails === 'function') {
-    increments = await adapter.getProductDetails(productId).catch(() => null);
+  if (typeof adapter.getProductIncrements === 'function') {
+    increments = await adapter.getProductIncrements(productId).catch(() => null);
     if (!increments) return inconclusive('product increments are unavailable to match the exchange-rounded order');
   }
   const placement = placementCandidates(intent, increments);

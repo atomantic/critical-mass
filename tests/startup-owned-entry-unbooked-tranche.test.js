@@ -129,7 +129,7 @@ const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
 const bootEngine = async (pair, exchange, { trackerIngested = false } = {}) => {
   const eng = createRegimeEngine(EXCHANGE, pair, { dryRun: false, productId: pair }, {});
   const adapter = {
-    getProductDetails: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
+    getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     getCurrentPrice: async () => PRICE,
     // Engine entries carry the fund tag; startup only acts on tagged orphans (#2574).
     getOpenOrders: async () => exchange.openOrders.map(o => ({ clientOrderId: createEngineClientOrderId(EXCHANGE, pair), ...o })),

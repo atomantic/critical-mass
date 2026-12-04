@@ -176,12 +176,10 @@
 // ============================================================================
 
 /**
- * @typedef {Object} ProductDetails
+ * @typedef {Object} ProductIncrements
  * @property {string} baseIncrement - Minimum base currency increment
  * @property {string} quoteIncrement - Minimum quote currency increment
  * @property {string} baseMinSize - Minimum order size in base currency
- * @property {string} quoteMinSize - Minimum order size in quote currency
- * @property {number} price - Current price
  */
 
 // ============================================================================
@@ -718,7 +716,7 @@
  * @property {(currency: string) => Promise<AccountBalance>} getAccountBalance - Get account balance
  * @property {(productId: string) => Promise<number>} getCurrentPrice - Get current price
  * @property {(productId: string) => Promise<{bid: number, ask: number}>} [getBidAsk] - Get current bid/ask
- * @property {(productId: string) => Promise<ProductDetails>} getProductDetails - Get product details
+ * @property {(productId: string) => Promise<Readonly<ProductIncrements>>} getProductIncrements - Get the product's cached order increments and minimum size
  * @property {(productId: string, quoteAmount: number, options?: {clientOrderId?: string}) => Promise<MarketBuyResult>} placeMarketBuy - Place market buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} [placeLimitBuy] - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell

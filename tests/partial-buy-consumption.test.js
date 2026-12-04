@@ -694,7 +694,7 @@ describe('legacy seal ordering at boot (issue #607)', () => {
     let sealedWhenOfflineCheckRan = null;
     let eng;
     eng = makeEngine({
-      getProductDetails: async () => PRODUCT_DETAILS,
+      getProductIncrements: async () => PRODUCT_DETAILS,
       getOpenOrders: async () => {
         sealedWhenOfflineCheckRan = eng.getFillLedger().getBuyOrderConsumption('buy-p').consumedBy;
         return [];
