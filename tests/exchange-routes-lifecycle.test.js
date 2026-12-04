@@ -182,6 +182,16 @@ describe('fund lifecycle routes', () => {
         assert.equal(exchangeFund.regimeRunning, expectedRunning);
       });
     }
+
+    it('returns only { exchanges } with no retired enabled flag on the body or the fund rows', async () => {
+      const { app } = setup(undefined, true);
+      const res = await invoke(app, 'GET /api/exchanges');
+      assert.deepEqual(Object.keys(res.body).sort(), ['exchanges']);
+      assert.ok(res.body.exchanges.length > 0);
+      for (const fund of res.body.exchanges) {
+        assert.equal(Object.prototype.hasOwnProperty.call(fund, 'enabled'), false);
+      }
+    });
   });
 
   describe('POST /api/:exchange/funds', () => {

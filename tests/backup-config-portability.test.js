@@ -781,12 +781,12 @@ describe('backup config portability — inspectBackup pre-flight (#430)', () => 
     assert.equal(report.compatible, true);
     assert.equal(report.manifestVersion, 1);
     assert.deepEqual(report.funds, [{
-      exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 1234, enabled: true, dryRun: false,
+      exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 1234, dryRun: false,
     }]);
     // DEST_BASE's own coinbase/BTC-USDC fund is not in the archive — disclosed
     // as a removal, not silently dropped (issue #533).
     assert.deepEqual(report.removedFunds, [{
-      exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 10000, enabled: false, dryRun: true, hasStateOnDisk: false,
+      exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 10000, dryRun: true, hasStateOnDisk: false,
     }]);
     // Pre-flight is read-only.
     assert.deepEqual(fundIdentities(dest), ['coinbase/BTC-USDC']);
@@ -847,8 +847,8 @@ describe('backup config portability — disclosing and gating removed funds (#53
     assert.deepEqual(
       [...report.removedFunds].sort((a, b) => a.pair.localeCompare(b.pair)),
       [
-        { exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 10000, enabled: false, dryRun: true, hasStateOnDisk: true },
-        { exchange: 'cryptocom', pair: 'CRO_USD', productId: 'CRO_USD', totalAllocation: 500, enabled: true, dryRun: true, hasStateOnDisk: false },
+        { exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 10000, dryRun: true, hasStateOnDisk: true },
+        { exchange: 'cryptocom', pair: 'CRO_USD', productId: 'CRO_USD', totalAllocation: 500, dryRun: true, hasStateOnDisk: false },
       ],
     );
   });

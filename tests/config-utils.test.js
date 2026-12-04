@@ -27,7 +27,6 @@ const {
   loadConfig,
   saveConfig,
   getExchangeConfig,
-  getEnabledExchanges,
   getConfiguredExchanges,
   getGlobalConfig,
   getRegimeConfig,
@@ -902,35 +901,8 @@ describe('maskSecret / isMaskedSecret', () => {
 });
 
 // ============================================================================
-// getEnabledExchanges / getConfiguredExchanges
+// getRequiredFunds
 // ============================================================================
-
-describe('getEnabledExchanges', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('returns only exchanges with enabled: true', () => {
-    const baseConfig = {
-      exchanges: {
-        coinbase: { enabled: true },
-        gemini: { enabled: false },
-        kraken: { enabled: true },
-      },
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    const result = getEnabledExchanges();
-    assert.deepStrictEqual(result.sort(), ['coinbase', 'kraken']);
-  });
-
-  it('returns empty array when no exchanges enabled', () => {
-    const baseConfig = {
-      exchanges: { coinbase: { enabled: false } },
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    assert.deepStrictEqual(getEnabledExchanges(), []);
-  });
-});
 
 describe('getRequiredFunds', () => {
   afterEach(() => mock.restoreAll());
