@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const load = () => import(pathToFileURL(path.join(__dirname, '../admin/src/utils/regimeFillGroups.mjs')).href);
+const cumulativePnlPoints = require('./helpers/regime-cumulative-pnl');
 const buy = (orderId, extra = {}) => ({ orderId, side: 'buy', size: 2, price: 100, quoteAmount: 200, timestamp: 1, cycleId: 'cycle-1', ...extra });
 const sell = (orderId, extra = {}) => ({ orderId, side: 'sell', size: 1, price: 120, quoteAmount: 120, timestamp: 3, cycleId: 'cycle-1', ...extra });
 
@@ -323,10 +324,9 @@ test('Filled Orders reserves net a stale-TP reserves drawdown, matching the serv
 test('deriveRegimeCumulativePnl derives chronological points matching totalPnl and cycle-pairing model', async () => {
   const { deriveRegimeCumulativePnl, deriveRegimeFillGroups } = await load();
 
-  // Empty cases
+  // Empty cases (dry-run path; live points come from the server's pnlPoints)
   assert.deepEqual(deriveRegimeCumulativePnl(), []);
-  assert.deepEqual(deriveRegimeCumulativePnl({ fills: [] }), []);
-  assert.deepEqual(deriveRegimeCumulativePnl({ fills: [buy('b1')] }), []);
+  assert.deepEqual(cumulativePnlPoints(deriveRegimeFillGroups([buy('b1')])), []);
 
   // Live fills with paired cycles and body annotations
   const fills = [
@@ -337,7 +337,7 @@ test('deriveRegimeCumulativePnl derives chronological points matching totalPnl a
     sell('s3', { timestamp: 5000, bodyPnl: 15.0 }),
   ];
 
-  const points = deriveRegimeCumulativePnl({ fills });
+  const points = cumulativePnlPoints(deriveRegimeFillGroups(fills));
   assert.equal(points.length, 3);
   assert.equal(points[0].pnl, 25.5);
   assert.equal(points[0].cumulative, 25.5);
@@ -357,7 +357,7 @@ test('deriveRegimeCumulativePnl derives chronological points matching totalPnl a
 });
 
 test('deriveRegimeCumulativePnl handles string timestamps and dry-run filled orders', async () => {
-  const { deriveRegimeCumulativePnl } = await load();
+  const { deriveRegimeCumulativePnl, deriveRegimeFillGroups } = await load();
 
   // String timestamps
   const fillsWithStrings = [
@@ -365,7 +365,7 @@ test('deriveRegimeCumulativePnl handles string timestamps and dry-run filled ord
     sell('s1', { timestamp: '2026-01-01T01:00:00.000Z', bodyPnl: 50 }),
     sell('s2', { timestamp: '2026-01-01T02:00:00.000Z', bodyPnl: 30 }),
   ];
-  const pts = deriveRegimeCumulativePnl({ fills: fillsWithStrings });
+  const pts = cumulativePnlPoints(deriveRegimeFillGroups(fillsWithStrings));
   assert.equal(pts.length, 2);
   assert.equal(pts[0].cumulative, 50);
   assert.equal(pts[1].cumulative, 80);

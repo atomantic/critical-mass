@@ -4,9 +4,8 @@
  *
  * Pure, read-only functions over the ledger's fill rows: the cycle-pair
  * source of truth (`computeRealizedFromCyclePairs`) behind
- * position.realizedPnL / realizedAssetPnL / heldOpenBuyCostBasis, and the
- * diagnostics-only FIFO replay (`computeFifoRealized`). Neither mutates a
- * fill. `createFillLedger` (fill-ledger.js) owns the fills Map and the
+ * position.realizedPnL / realizedAssetPnL / heldOpenBuyCostBasis. It does
+ * not mutate a fill. `createFillLedger` (fill-ledger.js) owns the fills Map and the
  * ledgerVersion memoization, and exposes both under its unchanged method
  * names.
  *
@@ -195,66 +194,8 @@ const computeRealizedFromCyclePairs = (fills) => {
   };
 };
 
-/**
- * FIFO replay. Diagnostic only — not the source of truth.
- * Uncovered-sell handling: only the covered portion contributes to
- * realizedPnL; `remainingAssetQty` uses `total_buys − total_sells`.
- * @param {Map<string, Fill>|Fill[]} fills - the ledger rows
- * @returns {{realizedPnL: number, remainingAssetQty: number, uncoveredSellQty: number, remainingLotCost: number, remainingLotQty: number}}
- */
-const computeFifoRealized = (fills) => {
-  const allFills = Array.from(fills.values()).sort((a, b) => a.timestamp - b.timestamp);
-  let realizedPnL = 0;
-  let totalBuyQty = 0;
-  let totalSellQty = 0;
-  let uncoveredSellQty = 0;
-  const costLots = [];
-  for (const fill of allFills) {
-    if (fill.side === 'buy') {
-      totalBuyQty += fill.size || 0;
-      const cost = fill.quoteAmount + (fill.netFee || 0);
-      costLots.push({ qty: fill.size, unitCost: fill.size > 0 ? cost / fill.size : 0 });
-    } else if (fill.side === 'sell') {
-      const sellQty = fill.size || 0;
-      totalSellQty += sellQty;
-      const proceeds = fill.quoteAmount - (fill.netFee || 0);
-      let remain = sellQty;
-      let costBasis = 0;
-      while (remain > 1e-12 && costLots.length > 0) {
-        const lot = costLots[0];
-        const use = Math.min(remain, lot.qty);
-        costBasis += use * lot.unitCost;
-        lot.qty -= use;
-        remain -= use;
-        if (lot.qty <= 1e-12) costLots.shift();
-      }
-      // Count only the covered portion's proceeds — uncovered means the bot
-      // didn't own that asset at sell time, so no profit to claim.
-      const coveredQty = sellQty - remain;
-      const adjustedProceeds = sellQty > 0 ? proceeds * (coveredQty / sellQty) : 0;
-      realizedPnL += adjustedProceeds - costBasis;
-      if (remain > 1e-9) uncoveredSellQty += remain;
-    }
-  }
-  const remainingLotCost = costLots.reduce((s, l) => s + (l.qty * l.unitCost), 0);
-  const remainingLotQty = costLots.reduce((s, l) => s + l.qty, 0);
-  return {
-    realizedPnL: roundUSDC(realizedPnL),
-    remainingAssetQty: roundAsset(totalBuyQty - totalSellQty),
-    uncoveredSellQty: roundAsset(uncoveredSellQty),
-    // FIFO cost basis of the remaining (unsold) buy lots. Useful for
-    // unrealized P&L: held_qty × current_price − remainingLotCost.
-    // Note: when uncoveredSellQty > 0, remainingLotQty > true held qty
-    // because uncovered sells didn't reduce lots. Callers should prefer
-    // remainingAssetQty (the conservative buys−sells number) for qty.
-    remainingLotCost: roundUSDC(remainingLotCost),
-    remainingLotQty: roundAsset(remainingLotQty),
-  };
-};
-
 module.exports = {
   sumConsumedBy,
   mergeConsumedBy,
   computeRealizedFromCyclePairs,
-  computeFifoRealized,
 };

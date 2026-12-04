@@ -1,20 +1,21 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fixture = require('./helpers/regime-aggregate-fixture');
+const cumulativePnlPoints = require('./helpers/regime-cumulative-pnl');
 const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
 const { computeFillsWithPnL } = require('../shared/transactions-regime-pnl.mjs');
 const { summarizeFills } = require('../shared/transactions-regime-page.mjs');
 const { createTransactionsReadView } = require('../src/transactions-regime-query');
 
 test('cached aggregate parity with legacy dashboard, chart and cost-basis results', async () => {
-  const { deriveRegimeFillGroups, deriveRegimeCumulativePnl } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
   let rows = fixture();
   let revision = 'one';
   let reads = 0;
   const view = createTransactionsReadView(() => { reads++; return rows; }, () => revision);
   const actual = view.aggregates();
   const history = deriveRegimeFillGroups(rows);
-  const points = deriveRegimeCumulativePnl({ fills: rows });
+  const points = cumulativePnlPoints(history);
   assert.equal(actual.totalPnl, history.totalPnl);
   assert.ok(Math.abs(actual.totalHoldback - history.totalHoldback) < 1e-10);
   assert.deepEqual(actual.fillCycleGroups.map(c => [c.cycleId, c.totalPnl, c.totalHoldback, c.buyCount]),
@@ -37,11 +38,11 @@ test('cached aggregate parity with legacy dashboard, chart and cost-basis result
 });
 
 test('out-of-order partial annotations keep the raw ledger pairing order', async () => {
-  const { deriveRegimeFillGroups, deriveRegimeCumulativePnl } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
   const rows = fixture().reverse();
   const result = createTransactionsReadView(() => rows, () => 'reverse').aggregates();
   const legacy = deriveRegimeFillGroups(rows);
-  const points = deriveRegimeCumulativePnl({ fills: rows });
+  const points = cumulativePnlPoints(legacy);
   assert.equal(result.totalPnl, legacy.totalPnl);
   assert.equal(result.totalHoldback, legacy.totalHoldback);
   assert.deepEqual(result.pnlPoints, points.map(point => ({

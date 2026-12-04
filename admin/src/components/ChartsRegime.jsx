@@ -242,7 +242,7 @@ function ChartsRegime({ exchange = 'coinbase', pair, fillDebounceMs = 1500 }) {
   // Calculate cumulative P&L distribution from fills aligned with cycle-pairing ruleset
   const pnlData = useMemo(() => {
     return isDryRun
-      ? deriveRegimeCumulativePnl({ isDryRun, dryRunFilled })
+      ? deriveRegimeCumulativePnl({ dryRunFilled })
       : (fillAggregates?.pnlPoints || []).map(point => ({ date: new Date(point.timestamp), pnl: point.pnl, cumulative: point.cumulative }))
   }, [fillAggregates, isDryRun, dryRunFilled])
 

@@ -4,7 +4,7 @@ import { sellPairKey, buyFillCost, feeOf, quoteOf, isBodyOwnedFill, pairCycleFil
 //
 // The engine writes server-annotated bodyPnl/satellitePnl/bodyHoldbackAsset/
 // bodyCostBasis identically to EVERY partial-fill row of the same orderId
-// (see src/fill-ledger.js:1243-1245 and the project CLAUDE.md P&L section:
+// (see src/fill-ledger-booking.js and the project CLAUDE.md P&L section:
 // "don't sum bodyPnl across an orderId's partial fill rows — it multiplies
 // pnl by N"). Summing per row would therefore multiply Total P&L and
 // Holdback by the number of partial fills for any TP that filled in N
@@ -14,7 +14,7 @@ import { sellPairKey, buyFillCost, feeOf, quoteOf, isBodyOwnedFill, pairCycleFil
 //     order's value repeated on every partial, and
 //   - summing the prorated shares across all rows of an order reproduces
 //     exactly the single annotated total (not N× it) — matching
-//     RegimeDashboard.jsx and fill-ledger.js:computeRealizedFromCyclePairs.
+//     RegimeDashboard.jsx and fill-ledger-realized.js:computeRealizedFromCyclePairs.
 //
 // Exported as a standalone pure function (no React) so it can be unit
 // tested directly.

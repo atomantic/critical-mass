@@ -717,7 +717,7 @@ const createSellFillBooking = ({
     const cs = positionState.celestialState || celestialHierarchy.createInitialCelestialState();
     if (!isPartial) cs.bodiesCompleted += 1;
     positionState.celestialState = cs;
-    // Partial fills are handled naturally — FIFO sees only the actual sold qty.
+    // Partial fills are handled naturally — the pairing sees only the actual sold qty.
 
     // Grow capital (idempotent per booked amount — issues #210-B, #777)
     const prevMaxUsdc = creditCapitalGrowth(fillData.orderId, pnl, booking);

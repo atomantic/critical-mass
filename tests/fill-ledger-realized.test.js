@@ -1,11 +1,11 @@
 // @ts-check
 //
 // Issue #1613: the realized-P&L derivation (cycle-pair source of truth and the
-// diagnostics-only FIFO replay) lives in the pure src/fill-ledger-realized.js;
+// cycle-pair derivation) lives in the pure src/fill-ledger-realized.js;
 // createFillLedger keeps the same method names and only memoizes.
 //
 // The pinned values below were produced by the pre-extraction ledger methods
-// (computeRealizedFromCyclePairs / computeFifoRealized on main) over the same
+// (computeRealizedFromCyclePairs on main) over the same
 // fixture, so the extraction is held to the exact same output. The fixture
 // exercises every held-open branch: legacy open, legacy closed by a filled
 // linked sell, consumedCostFraction, quantity-aware consumedBy (unioned across
@@ -60,7 +60,7 @@ const fixture = () => [
   fill('u-2', 'sell', 'u-ord', 0.05, 130, 1910),
   fill('s-uncovered', 'sell', 's-unc', 10, 100, 2000),
 ];
-/** The fixture without the uncovered sell, so FIFO has remaining lots. */
+/** The fixture without the uncovered sell, for the covered-only pairing snapshot. */
 const coveredFixture = () => fixture().filter(f => f.tradeId !== 's-uncovered');
 
 const EXPECTED_PAIRS = {
@@ -73,21 +73,6 @@ const EXPECTED_PAIRS = {
   untrackedSellQty: 0.15,
 };
 const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0.15 };
-const EXPECTED_FIFO = {
-  realizedPnL: 56.67,
-  remainingAssetQty: -6.65,
-  uncoveredSellQty: 6.65,
-  remainingLotCost: 0,
-  remainingLotQty: 0,
-};
-const EXPECTED_FIFO_COVERED = {
-  realizedPnL: 29.69,
-  remainingAssetQty: 3.35,
-  uncoveredSellQty: 0,
-  remainingLotCost: 307.99,
-  remainingLotQty: 3.35,
-};
-
 const toMap = (rows) => new Map(rows.map(r => [r.tradeId, r]));
 
 let ledgerSeq = 0;
@@ -112,18 +97,11 @@ describe('fill-ledger-realized (issue #1613)', () => {
     assert.deepStrictEqual(realized.computeRealizedFromCyclePairs(toMap(coveredFixture())), EXPECTED_PAIRS_COVERED);
   });
 
-  it('computeFifoRealized matches the pre-extraction snapshot (Map and array input)', () => {
-    assert.deepStrictEqual(realized.computeFifoRealized(toMap(fixture())), EXPECTED_FIFO);
-    assert.deepStrictEqual(realized.computeFifoRealized(fixture()), EXPECTED_FIFO);
-    assert.deepStrictEqual(realized.computeFifoRealized(toMap(coveredFixture())), EXPECTED_FIFO_COVERED);
-  });
-
   it('never mutates the rows it reads', () => {
     const rows = fixture();
     const snapshot = JSON.parse(JSON.stringify(rows));
     const map = toMap(rows);
     realized.computeRealizedFromCyclePairs(map);
-    realized.computeFifoRealized(map);
     assert.deepStrictEqual(JSON.parse(JSON.stringify(rows)), snapshot);
     assert.deepStrictEqual(Array.from(map.keys()), snapshot.map(r => r.tradeId), 'fills order unchanged');
   });
@@ -132,7 +110,6 @@ describe('fill-ledger-realized (issue #1613)', () => {
     const ledger = loadLedger(fixture());
     assert.deepStrictEqual(ledger.computeRealizedFromCyclePairs(), EXPECTED_PAIRS);
     assert.deepStrictEqual(ledger.getDerivedRealizedPnL(), EXPECTED_PAIRS);
-    assert.deepStrictEqual(ledger.computeFifoRealized(), EXPECTED_FIFO);
     assert.deepStrictEqual(ledger.computeRealizedFromCyclePairs(), realized.computeRealizedFromCyclePairs(ledger.getAllFills()));
   });
 

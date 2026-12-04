@@ -44,7 +44,7 @@ For P&L and APY calculations, always trace the full data flow from raw fills →
 
 ## P&L Model — Read Before Changing `fill-ledger*.js`, `regime-engine.js`, or Filled Orders UI
 
-This engine flips buy orders profitably. The accounting unit is the **cycle**, structured as **buy(n) → sell(1)**: many buys accumulate, then one TP sell closes them. **Cycles are atomic** — a sell only consumes its own cycle's buys (the one cross-cycle exception is the operator-triggered "Collapse All" merge action). Do NOT model this as FIFO over the global ledger; the FIFO replay (`computeFifoRealized` in `fill-ledger.js`) is retained only for diagnostics.
+This engine flips buy orders profitably. The accounting unit is the **cycle**, structured as **buy(n) → sell(1)**: many buys accumulate, then one TP sell closes them. **Cycles are atomic** — a sell only consumes its own cycle's buys (the one cross-cycle exception is the operator-triggered "Collapse All" merge action). Do NOT model this as FIFO over the global ledger: cycle pairing (`computeRealizedFromCyclePairs` in `fill-ledger-realized.js`) is the only realized-P&L model.
 
 **Holdback is the design, not a partial fill.** A body buys X asset, then the engine places a TP for `body.assetOnOrder = X − planned_holdback`. The TP fills 100% of `assetOnOrder` and the remainder (`body.assetQty − summary.totalSize`) is intentionally retained as asset-side profit. This is why `summary.totalSize === body.assetQty` is NEVER true on a healthy fill, and why `classifyTpFill` in `src/regime-sell-booking.js` prorates cost basis: `proratedCostBasis = body.costBasis × (summary.totalSize / body.assetQty)`. The "partial fill" case worth guarding against is `summary.totalSize < body.assetOnOrder` (TP placed for X, exchange filled <X) — distinct from designed holdback.
 
@@ -53,7 +53,7 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 - `realizedAssetPnL` = Σ per-sell `bodyHoldbackAsset` − Σ `bodyReservesSoldAsset` (zero-cost reserves)
 - `heldOpenBuyCostBasis` = per buy order, the unconsumed remainder `cost × (size − Σ consumedBy) / size`, where `consumedBy` is the per-sell consumption record (sold + booked holdback) that every body sale writes, keyed by sell order. Orders with no record fall back to the legacy rule: cost over buys whose `sellOrderId` is absent **or has no sell fills in the ledger**.
 
-**Total P&L display** = `realizedPnL` (USD) + `realizedAssetPnL × current_price` (reserves marked-to-market). Reserves are treated as zero-cost: their cost basis was attributed to the paired sell, and going forward they are pure profit-in-asset. The UI's per-cycle rows and the grand-total header are both derived from this same pairing, so they always agree.
+**Total P&L display** = `realizedPnL` (USD) + `realizedAssetPnL × current_price` (reserves marked-to-market). Reserves are treated as zero-cost: the unattributed cost of the held-back portion is implicitly written off (see `docs/pnl-architecture.md`), and going forward they are pure profit-in-asset. The UI's per-cycle rows and the grand-total header are both derived from this same pairing, so they always agree.
 
 **Don't:** re-introduce FIFO as the source of truth (it ignores cycle boundaries and over-counts), don't sum `bodyPnl` across an `orderId`'s partial fill rows (it multiplies pnl by N), don't conflate `body.assetQty` with the planned TP size, and don't add `+=` accumulators on `positionState.realizedPnL`/`realizedAssetPnL` (R1 inflation bug — see `docs/pnl-architecture.md`).
 

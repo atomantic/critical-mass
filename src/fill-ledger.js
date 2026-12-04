@@ -794,7 +794,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
 
     let totalAsset = 0;
     let totalCostBasis = 0;
-    let realizedPnL = 0;
     let lastEntryPrice = 0;
     let lastEntryTime = 0;
     const uniqueBuyOrders = new Set();
@@ -821,10 +820,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
         lastEntryPrice = fill.price;
         lastEntryTime = fill.timestamp;
       } else if (fill.side === 'sell') {
-        const proceeds = fill.quoteAmount - fill.netFee;
         const avgCost = totalAsset > 0 ? totalCostBasis / totalAsset : 0;
         const soldCostBasis = fill.size * avgCost;
-        realizedPnL = roundUSDC(realizedPnL + (proceeds - soldCostBasis));
 
         totalAsset = roundAsset(totalAsset - fill.size);
         if (totalAsset < 0) {
@@ -855,7 +852,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       lastTpPrice: 0,
       cyclesCompleted: 0,
       unrealizedPnL: 0,
-      realizedPnL,
       maxDrawdownSeen: 0,
       scalingDisabled: false,
       scalingDisabledReason: null,
@@ -927,35 +923,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * @returns {Fill[]}
    */
   const getAllFills = () => Array.from(fills.values());
-
-  /**
-   * Get fill statistics
-   * @returns {Object} Stats summary
-   */
-  const getStats = () => {
-    const allFills = Array.from(fills.values());
-    const buyFills = allFills.filter(f => f.side === 'buy');
-    const sellFills = allFills.filter(f => f.side === 'sell');
-
-    const totalBuyValue = buyFills.reduce((sum, f) => sum + f.quoteAmount, 0);
-    const totalSellValue = sellFills.reduce((sum, f) => sum + f.quoteAmount, 0);
-    const totalBuyAsset = buyFills.reduce((sum, f) => sum + f.size, 0);
-    const totalSellAsset = sellFills.reduce((sum, f) => sum + f.size, 0);
-    const totalFees = allFills.reduce((sum, f) => sum + f.netFee, 0);
-
-    return {
-      totalFills: allFills.length,
-      buyFills: buyFills.length,
-      sellFills: sellFills.length,
-      totalBuyValue: roundUSDC(totalBuyValue),
-      totalSellValue: roundUSDC(totalSellValue),
-      totalBuyAsset: roundAsset(totalBuyAsset),
-      totalSellAsset: roundAsset(totalSellAsset),
-      netAsset: roundAsset(totalBuyAsset - totalSellAsset),
-      totalFees: roundUSDC(totalFees),
-      currentCycleId,
-    };
-  };
 
   /**
    * Get fill time statistics for entry orders
@@ -1035,17 +1002,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     fillTimeStatsRecomputeCount += 1;
     cachedFillTimeStats = { sinceDays, bucket, version: ledgerVersion, result };
     return { ...result };
-  };
-
-  /**
-   * Get fills since a timestamp
-   * @param {number} since - Timestamp
-   * @returns {Fill[]}
-   */
-  const getFillsSince = (since) => {
-    return Array.from(fills.values())
-      .filter(f => f.timestamp >= since)
-      .sort((a, b) => a.timestamp - b.timestamp);
   };
 
   /**
@@ -1218,8 +1174,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     persist,
   });
 
-  // Realized P&L derivation (cycle-pair source of truth and the FIFO
-  // diagnostic) is the pure, read-only fill-ledger-realized.js (issue #1613);
+  // Realized P&L derivation (cycle-pair source of truth) is the pure,
+  // read-only fill-ledger-realized.js (issue #1613);
   // the ledger owns only the memoization over ledgerVersion.
   //
   // Memoization for realized.computeRealizedFromCyclePairs (issue #365). The
@@ -1246,38 +1202,15 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   };
 
   /**
-   * FIFO replay. Diagnostic only — not the source of truth.
-   * See computeFifoRealized in fill-ledger-realized.js.
-   */
-  const computeFifoRealized = () => realized.computeFifoRealized(fills);
-
-  /**
    * Source-of-truth derivation for position.realizedPnL and realizedAssetPnL.
    * @returns {{realizedPnL: number, realizedAssetPnL: number, unpairedSellQty: number, heldOpenBuyCostBasis: number, heldOpenAssetQty: number, ledgerNetAsset: number, untrackedSellQty: number}}
    */
   const getDerivedRealizedPnL = () => computeRealizedFromCyclePairs();
 
   /**
-   * Get the count of unique buy orders in the current cycle
-   * @returns {number} Unique buy order count
-   */
-  const getCurrentCycleBuysCount = () => {
-    const cycleFills = getCurrentCycleFills();
-    const uniqueBuyOrders = new Set();
-    for (const fill of cycleFills) {
-      // Skip body-owned buys — they have independent position tracking
-      if (fill.side === 'buy' && !isBodyOwnedFill(fill)) {
-        uniqueBuyOrders.add(fill.orderId);
-      }
-    }
-    return uniqueBuyOrders.size;
-  };
-
-  /**
    * Count unique buy ORDERS in the current cycle regardless of body ownership.
-   * In celestial mode every engine buy is body-owned, so getCurrentCycleBuysCount
-   * (which excludes body-owned buys) returns 0 and silently zeroes the restored
-   * cycleBuys counter. This matches the live commitBuyAccounting, which increments
+   * In celestial mode every engine buy is body-owned, so a count that excluded
+   * body-owned buys returned 0 and zeroed the restored cycleBuys counter. This matches the live commitBuyAccounting, which increments
    * once per unique buy order (body-owned or core) in the cycle (issue #210-A).
    * @returns {number} Unique buy order count (all ownership)
    */
@@ -1305,7 +1238,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     /** O(1) watermark lookup. Use this in hot paths instead of getFillsForOrder + reduce. */
     getRecordedSizeForOrder: (orderId) => orderSizeIndex.get(orderId) || 0,
     getCurrentCycleFills,
-    getCurrentCycleBuysCount,
     getCurrentCycleAllBuysCount,
     getCurrentCycleStartedAt,
     rebuildPositionFromFills,
@@ -1317,13 +1249,10 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     getAllFills,
     getFillPage: (input, currentPrice) => transactionsReadView.query(input, currentPrice),
     getFillAggregates: input => transactionsReadView.aggregates(input),
-    getStats,
     getFillTimeStats,
-    getFillsSince,
     aggregateFills,
     recalculateCycles,
     previewRecalculateCycles,
-    computeFifoRealized,
     computeRealizedFromCyclePairs,
     getDerivedRealizedPnL,
     updateFillCycleId,
