@@ -2,7 +2,7 @@ import React from 'react'
 import { expect, it } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
-import ManualTrades from '../src/components/ManualTrades'
+import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 
 

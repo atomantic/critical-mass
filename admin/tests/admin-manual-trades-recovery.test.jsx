@@ -1,7 +1,7 @@
 import React from 'react'
 import { expect, it } from 'vitest'
 import { act, fireEvent, screen, cleanup as unmountRendered } from '@testing-library/react'
-import ManualTrades from '../src/components/ManualTrades'
+import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
