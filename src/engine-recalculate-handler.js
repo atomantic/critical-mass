@@ -87,7 +87,7 @@ const registerEngineRecalculateHandler = (registry, deps) => {
     const apply = applyFlag.value;
 
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    const liveState = engine?.recalculateAndRefresh ? engine.getState?.() : null;
+    const liveState = engine?.recalculateAndRefresh ? engine.getStatus?.() : null;
     const currentState = liveState?.position ? liveState : loadFundRegimeState(exchange, resolvedPair);
     const beforePosition = currentState.position;
     const before = {

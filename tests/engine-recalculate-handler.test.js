@@ -85,7 +85,7 @@ const createFakeLedger = (calls, pair, fixture = {}) => {
 const createFakeEngine = (calls, pair, { ledgerFixture = {}, recalculateResult, position = makeStaleFixture() } = {}) => {
   const ledger = createFakeLedger(calls, pair, ledgerFixture);
   return {
-    getState: () => ({ position }),
+    getStatus: () => ({ position }),
     getFillLedger: () => ledger,
     recalculateAndRefresh: () => {
       calls.push({ op: 'engine.recalculateAndRefresh', pair });
