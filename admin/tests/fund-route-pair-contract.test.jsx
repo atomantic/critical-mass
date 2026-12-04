@@ -48,7 +48,6 @@ beforeEach(() => {
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/state?pair=BTC-USDC',
@@ -96,7 +95,7 @@ beforeEach(() => {
     if (path === '/regime/fills') return reply({ fills: [], pageInfo: { page: 0, totalPages: 1 }, summary: {}, cycleIds: [] })
     if (path === '/regime/manual-trades') return reply({ trades: [] })
     if (path === '/regime/chart-data') return reply({ data: {} })
-    if (path === '/state' || path === '/regime/open-orders') return reply({ orders: [] })
+    if (path === '/state') return reply({ orders: [] })
     return reply({ success: true })
   })
 })

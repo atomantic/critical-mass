@@ -33,7 +33,6 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
     url = String(url)
@@ -43,7 +42,6 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
       return response(view.query(query))
     }
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
-    if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
@@ -66,8 +64,6 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
     'GET /api/coinbase/regime/fills?pair=ETH-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=eth-search&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/regime/manual-trades?pair=ETH-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=ETH-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
   ], async url => {
@@ -78,7 +74,6 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
       return response(view.query(query))
     }
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
-    if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   let page
@@ -118,7 +113,6 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle-0&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
     url = String(url)
@@ -129,7 +123,6 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
       return response(body, body.statusCode || 200)
     }
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
-    if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })

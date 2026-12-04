@@ -152,7 +152,7 @@ export function createFundStatusOwner({
           ? { ...res.data.status, isRunning: false, engineDown: true }
           : res.data?.status
       } else {
-        error = res.status ? `Status fetch failed: HTTP ${res.status}` : 'Status request failed'
+        error = res.data?.error || (res.status ? `Status fetch failed: HTTP ${res.status}` : 'Status request failed')
       }
     }
 

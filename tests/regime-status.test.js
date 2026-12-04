@@ -200,7 +200,7 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
     const regimeState = makeRegimeState({
       celestialBodies: [
         { id: 'body-1', tier: 'MOON', tpOrderId: 'tp-closed', assetQty: 0.001, costBasis: 100, avgPrice: 100000, tpPrice: 105000 },
-        { id: 'body-2', tier: 'MOON', tpOrderId: 'tp-open', assetQty: 0.001, costBasis: 100, avgPrice: 100000, tpPrice: 105000 },
+        { id: 'body-2', tier: 'moon', tpOrderId: 'tp-open', assetQty: 0.001, assetOnOrder: 0.0009, costBasis: 100, avgPrice: 100000, tpPrice: 105000 },
       ],
     });
     const getOrderStatus = (orderId) => (orderId === 'tp-closed' ? 'filled' : null);
@@ -212,9 +212,11 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
       getOrderStatus,
     });
 
-    const orderIds = status.pendingOrders.map(o => o.orderId);
-    assert.ok(orderIds.includes('tp-open'), 'still-open TP must be surfaced');
-    assert.ok(!orderIds.includes('tp-closed'), 'known-closed TP must be dropped, not shown as a phantom row');
+    assert.deepEqual(status.pendingOrders.map(o => o.orderId), ['tp-open']);
+    assert.partialDeepStrictEqual(status.pendingOrders[0], {
+      type: 'body_tp', side: 'sell', status: 'open', size: 0.0009, price: 105000,
+    });
+    assert.ok(status.pendingOrders[0].tierEmoji);
   });
 
   it('handles a null/empty position gracefully: no crash, empty pendingOrders, empty apy, disabled-looking celestial', () => {

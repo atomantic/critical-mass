@@ -6,7 +6,6 @@ import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/fo
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
 import { getBaseCurrency } from '../utils/productId.mjs'
-import { pairQuery as buildPairQuery } from '../utils/api'
 import ManualTrades from './manual-trades/ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
@@ -20,10 +19,10 @@ const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev:
 function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
-  const [openOrders, setOpenOrders] = useState([])
-  const [ordersError, setOrdersError] = useState(null)
   const [fillsError, setFillsError] = useState(null)
-  const { status, unreachable, reload } = useFundStatus(exchange, pair)
+  const { status, loading: ordersLoading, error: statusError, unreachable, reload } = useFundStatus(exchange, pair)
+  const openOrders = status?.pendingOrders ?? []
+  const ordersError = statusError || (unreachable ? 'Engine status is unavailable' : null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
@@ -39,7 +38,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const settledCycleSearch = searchQuery.selection === selection ? searchQuery.value : ''
   const activeFund = useRef(fund)
   activeFund.current = fund
-  const pairQuery = buildPairQuery(pair)
 
   // Coalesce typing before reading the ledger; a new fund never inherits an
   // earlier fund's settled search or a pending search timer.
@@ -53,8 +51,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
   useEffect(() => {
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
-    setOpenOrders([])
-    setOrdersError(null)
     setFillsError(null)
     setPage(0)
     setCycleSearch('')
@@ -65,26 +61,20 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const fetchData = useCallback(async () => {
     const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
     if (revision.current) query.set('revision', revision.current)
-    const { owned, data } = await reader.read({ exchange, pairQuery, query })
+    const { owned, ok, status: fillsStatus, data: fillsData } = await reader.read({ exchange, query })
     if (!owned || activeFund.current !== fund) return
-    if (data) {
-      const { fillsOk, fillsStatus, fillsData, ordersOk, ordersStatus, ordersData } = data
-      if (fillsOk && fillsData?.pageInfo && fillsData?.summary && Array.isArray(fillsData.fills)) {
-        revision.current = fillsData.revision
-        setSnapshot(fillsData)
-        setPage(fillsData.pageInfo.page)
-        setFillsError(null)
-      } else setFillsError(fillsData?.error || `Transactions unavailable (HTTP ${fillsStatus})`)
-      if (ordersOk) {
-        setOpenOrders(ordersData?.orders || [])
-        setOrdersError(null)
-      } else setOrdersError(ordersData?.error || `Open orders unavailable (HTTP ${ordersStatus})`)
+    if (ok && fillsData?.pageInfo && fillsData?.summary && Array.isArray(fillsData.fills)) {
+      revision.current = fillsData.revision
+      setSnapshot(fillsData)
+      setPage(fillsData.pageInfo.page)
+      setFillsError(null)
     } else {
-      setFillsError('Transactions unavailable: request failed')
-      setOrdersError('Open orders unavailable: request failed')
+      setFillsError(fillsData?.error || (fillsStatus
+        ? `Transactions unavailable (HTTP ${fillsStatus})`
+        : 'Transactions unavailable: request failed'))
     }
     setLoading(false)
-  }, [exchange, pair, pairQuery, fund, page, filter, cycleFilter, settledCycleSearch, sortField, sortDir, reader])
+  }, [exchange, pair, fund, page, filter, cycleFilter, settledCycleSearch, sortField, sortDir, reader])
 
   // Only the first read gates the page. A page/filter/sort change or a poll
   // keeps the current view mounted: the gate would unmount Manual Trades and
@@ -146,7 +136,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             className="mb-2"
             tone="warning"
             message={openOrders.length > 0 ? `Open orders may be stale: ${ordersError}` : `Open orders unavailable: ${ordersError}`}
-            onRetry={() => fetchData()}
+            onRetry={() => reload()}
             size="xs"
           />
         )}
@@ -213,7 +203,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             </table>
           </div>
         )}
-        {openOrders.length === 0 && !ordersError && (
+        {ordersLoading && <LoadingState className="text-sm" message="Loading open orders..." />}
+        {openOrders.length === 0 && !ordersLoading && !ordersError && (
           <div className="text-sm text-gray-400">No open orders</div>
         )}
       </Card>
