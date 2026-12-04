@@ -182,7 +182,13 @@ for (const mode of [0, 7, 'signal']) {
         return realKill.call(process, pid, signal);
       };
     }
-    assert.equal(await launch([fixture('parent', source)], { ...io, killGraceMs: 100 }), mode === 7 ? 1 : 0);
+    // In 'signal' mode the parent exits on SIGTERM by itself; the grace timer
+    // is only a backstop, so it must be far longer than a loaded machine's
+    // exit latency or the launcher legitimately reports escalation (exit 1).
+    // The descendant is still reaped by group cleanup after the parent closes.
+    const killGraceMs = mode === 'signal' ? 5000 : 100;
+    assert.equal(await launch([fixture('parent', source)], { ...io, killGraceMs }), mode === 7 ? 1 : 0);
+    if (mode === 'signal') assert.doesNotMatch(io.errors(), /shutdown grace period/);
     const child = JSON.parse(fs.readFileSync(witness, 'utf8'));
     assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' });
     const socket = require('net').connect(child.port, '127.0.0.1');
