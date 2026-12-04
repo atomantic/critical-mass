@@ -45,9 +45,10 @@ const ruleError = (rule, value) => {
 const warningKey = (path, value) => `${path}:${createHash('sha256').update(String(JSON.stringify(value))).digest('hex')}`;
 
 /**
- * @param {SectionDeclaration} declaration
+ * @template {Record<string, any>} T
+ * @param {SectionDeclaration & { defaults: T }} declaration
  * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, logger: SectionLogger }} deps
- * @returns {{ get: () => Record<string, any>, update: (updates: Record<string, any>) => any }}
+ * @returns {{ get: () => T, update: (updates: Record<string, any>) => any }}
  */
 const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, logger }) => {
   const warned = new Set();
@@ -113,7 +114,7 @@ const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, lo
     return result;
   };
 
-  const get = () => resolve(defaults, schema, loadConfig().global?.[key], '');
+  const get = () => /** @type {T} */ (resolve(defaults, schema, loadConfig().global?.[key], ''));
 
   /** @param {Record<string, any>} updates */
   const update = (updates) => mutateConfig((config) => {
