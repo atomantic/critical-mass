@@ -437,8 +437,8 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
     ms.momentum = { magnitude: 0.2, direction: 'up' };
     ms.vwapDistance = 8.0;
 
-    engine.forceRegime('CAUTION', 'test setup');
-    assert.equal(engine.getState().regime.mode, 'CAUTION');
+    engine._test.forceRegimeMode('CAUTION', 'test setup');
+    assert.equal(engine.getStatus().regime.mode, 'CAUTION');
 
     // Gemini candle adapter behavior on API error: swallows and resolves []
     engine._test.setAdapter({
@@ -456,7 +456,7 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
     assert.equal(ms.vwapDistance, 8.0, 'vwapDistance must be unchanged');
 
     // Assert regime does NOT transition to HARVEST
-    assert.equal(engine.getState().regime.mode, 'CAUTION', 'regime must not demote to HARVEST');
+    assert.equal(engine.getStatus().regime.mode, 'CAUTION', 'regime must not demote to HARVEST');
   });
 
   it('calls logHourlySummary and ensureTakeProfitPlaced when candle fetch throws (fetchFailed branch)', async () => {

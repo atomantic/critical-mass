@@ -326,7 +326,7 @@ describe('regime operator IPC', () => {
   for (const { channel, method, payload, args, result, reply } of cases) {
     it(`${channel} delegates to ${method} with ${args.join(', ') || result?.message || 'no arguments'}`, async () => {
       const action = mock.fn(
-        ['pause', 'resume', 'close', 'forceRegime', 'forceResumeDrawdown'].includes(method) ? () => result : async () => result,
+        ['pause', 'resume', 'close', 'forceResumeDrawdown'].includes(method) ? () => result : async () => result,
       );
       const getStatus = mock.fn(() => status);
       const call = register({}, { [method]: action, getStatus });

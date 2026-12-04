@@ -67,9 +67,8 @@ describe('body TP ownership is durable before the placement intent is released',
     pos.totalCostBasis = 500;
     pos.activeTpOrderId = null;
 
-    const result = await eng.rebuildTP();
+    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
 
-    assert.equal(result.success, true);
     assert.equal(onDiskAtHandoff?.tpOrderId, 'tp-accepted-1', 'a crash right after the handoff restarts with the TP owned');
     assert.ok(onDiskAtHandoff.tpPrice > onDiskAtHandoff.avgPrice);
     assert.ok(onDiskAtHandoff.assetOnOrder > 0);

@@ -678,14 +678,11 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
     assert.deepEqual(events.filter(e => e[0] === 'placeBodyTpOrder'), []);
   });
 
-  it('round 5: rebuildTP rebuilds every other body and names the candidate it left without a TP', async () => {
+  it('round 5: a forced TP placement rebuilds every other body and leaves the gated candidate alone', async () => {
     const { eng, events } = await startGated([twin('cand-r'), twin('free-r')], ['cand-r'], {});
     eng._getPositionState().celestialBodies.find(b => b.id === 'free-r').tpOrderId = null;
     eng._test.setRunning(true);
-    const result = await eng.rebuildTP();
-    assert.equal(result.success, false);
-    assert.match(result.message, /orphan gate/i);
-    assert.match(result.message, /cand-r/);
+    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
     assert.deepEqual(events.filter(e => e[0] === 'placeBodyTpOrder').map(e => e[1]), ['free-r', 'free-r']);
   });
 
@@ -789,7 +786,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
     assert.equal(loadFundRegimeState('coinbase', pair).position.orphanGate, undefined, 'the release reached disk');
   });
 
-  it('E: while the gate is closed, rebuildTP reports it instead of claiming success, and the hourly summary lists it', async (t) => {
+  it('E: while the gate is closed, a forced TP placement is held and the hourly summary lists it', async (t) => {
     const { size, price } = await plannedTpFor(twin('probe-e'));
     const pair = nextPair();
     const orphan = sell(pair, { size, originalSize: size, price });
@@ -798,10 +795,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
       cancelOrder: async () => ({ success: false }),
     });
     eng._test.setRunning(true);
-    const result = await eng.rebuildTP();
-    assert.equal(result.success, false);
-    assert.match(result.message, /orphan gate/i);
-    assert.match(result.message, new RegExp(orphan.orderId.slice(0, 8)));
+    await eng._test.placeTakeProfitOrder({ forceUpdate: true });
     assert.deepEqual(events.filter(e => e[0] === 'placeBodyTpOrder'), [], 'the rebuild does not bypass the gate');
 
     const later = Date.now() + 2 * 60 * 60 * 1000; // past the hourly summary's interval

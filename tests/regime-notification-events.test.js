@@ -96,7 +96,7 @@ describe('regime engine publishes advertised notification events (issue #1030)',
     tradeEvents.on('trade', listener);
     t.after(() => tradeEvents.off('trade', listener));
 
-    eng.forceRegime('TREND', 'test transition');
+    eng._test.forceRegimeMode('TREND', 'test transition');
 
     assert.equal(changes.length, 1);
     assert.equal(changes[0].exchange, 'coinbase');

@@ -88,9 +88,8 @@ describe('createOperatorActions (issue #1978)', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
       '_mergeBodyImpl', 'cancelLadder', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
-      'isExtendInFlight', 'manualMergeBody', 'previewLadder', 'rebuildLadder', 'rebuildTP',
+      'isExtendInFlight', 'manualMergeBody', 'previewLadder', 'rebuildLadder',
       'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice',
-      'updatePosition',
     ]);
   });
 
@@ -104,15 +103,12 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.deepEqual(await api.resetCycleBuys(), stopped);
     assert.deepEqual(await api.setBodyTpPercent('b', 2), stopped);
     assert.deepEqual(await api.setBodyTpPrice('b', 200), stopped);
-    assert.deepEqual(await api.rebuildTP(), stopped);
     assert.deepEqual(await api.previewLadder(), stopped);
     assert.deepEqual(await api.rebuildLadder(), stopped);
     assert.deepEqual(await api.cancelLadder(), stopped);
     assert.deepEqual(await api.injectBody(body('buy-1', 0.01, 100)), { success: false, error: 'Engine not running' });
     assert.deepEqual(await api.extendBody('b', { assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy-1'),
       { success: false, error: 'Engine not running' });
-    live.isRunning = true;
-    assert.deepEqual(await api.rebuildTP(), { success: false, message: 'No position to protect' });
   });
 
   it('runs each action under the lock or fence it used inside the engine', async () => {
@@ -189,14 +185,6 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.equal(grown.assetQty, 0.03);
   });
 
-  it('updatePosition replaces the shared position object in place and saves it', () => {
-    const { api, calls, positionState } = make();
-    positionState.cycleBuys = 1;
-    api.updatePosition({ cycleBuys: 4, cyclesCompleted: 2 });
-    assert.equal(positionState.cycleBuys, 4);
-    assert.equal(positionState.cyclesCompleted, 2);
-    assert.deepEqual(calls, ['saveLiveState']);
-  });
 });
 
 describe('Body take-profit edits', () => {
