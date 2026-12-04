@@ -9,7 +9,7 @@ port: 5570
 description: >-
   Critical Mass is a multi-exchange BTC accumulation engine with celestial
   position management. It supports Coinbase, Gemini, and Crypto.com with
-  regime-based trading, DCA scheduling, and real-time market data monitoring.
+  regime-based trading and real-time market data monitoring.
 developer: Adam Eivy
 website: https://github.com/atomantic/critical-mass
 repo: https://github.com/atomantic/critical-mass

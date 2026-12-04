@@ -14,19 +14,20 @@ Charts have no third-party charting dependency. `admin/src/lib/chart-math.js`
 owns the scales, nice ticks, local-time ticks, monotone-x paths, bins and
 time formatting (ported from d3 7.9), and `admin/src/components/charts/primitives/`
 owns the axis, grid, tooltip, legend, reference-line and responsive pieces
-plus `CartesianChart`, the line/area frame the BTC price, backtest and
+plus `CartesianChart`, the line/area frame the BTC price and
 scorecard charts use. BTC candles, Atomoku clouds and signal markers read
 that frame's own scales through `usePriceChartCoordinates`. The main price
 chart uses a unique index category and formats ticks/tooltips with the
 original time label, so repeated labels across days occupy distinct
-coordinates. The backtest portfolio grid explicitly selects its USD axis.
+coordinates.
 
 `admin/tests/fixtures/d3-parity.json` is the frozen output of d3 and of the
 former d3 charts for flat, monotonic, spiky, two-point, one-point and empty
 fixtures (`admin/tests/fixtures/chart-series.js`); `chart-math-parity` and
 `chart-parity` hold the owned code to it within 1e-6. d3 is no longer
 installed, so the snapshot cannot be regenerated — add new fixture cases
-rather than editing the existing ones.
+rather than editing the existing ones. The legacy Simple DCA chart cases were
+removed with those charts; the remaining fixtures are unchanged.
 
 Run the ordinary tests and production build:
 

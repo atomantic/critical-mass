@@ -46,14 +46,13 @@ bound pending replies; engine slots remain owned until the actual handler
 settles, even after timeout, disconnect or shutdown. Internal fills do not use
 request slots, and engine lock/reentrancy rules are unchanged.
 
-Gateway DCA operations admit at most **8 outstanding operations per fund**
-(including running and queued operations) and **32 across the gateway**. Cycles,
-recovery, sell retries, status checks, sync and consolidation share this bound.
+Convert DCA imports run under a per-fund write lock (`src/fund-write-queue.js`)
+that admits at most **8 outstanding operations per fund** (including running and
+queued operations) and **32 across the gateway**.
 Excess operations are refused immediately before pending-write registration or
 lock chaining with a typed failure mapped to `{ success: false, code: "dca-busy", statusCode: 503 }`
 and `Retry-After: 1`. Accepted operations preserve per-fund FIFO ordering and
-maintenance drain ownership, and scheduled retries remain eligible within their
-interval.
+maintenance drain ownership.
 
 Each engine bounds queued output to **8 MiB per IPC peer**, including the next
 UTF-8 message and its WebSocket frame header. Events, held-event replay, replies
@@ -203,10 +202,10 @@ sequence, and unrelated PM2 processes are left untouched. In Docker,
 
 The gateway binds every HTTP listener (`bindGatewayListeners` in
 `src/gateway-listen.js`) before it starts anything with side effects: engine
-IPC connections, the UpDown and Sentinel writers, the notifier, the backup and
-DCA schedulers and the immediate DCA check. A port another gateway already owns
+IPC connections, the UpDown and Sentinel writers, the notifier, the backup
+scheduler. A port another gateway already owns
 therefore exits with code 1 and a single `failed to bind` log line, with no
-state file rewritten, no engine attached, no scheduled buy and no notification
+state file rewritten, no engine attached and no notification
 sent — the gateway-side counterpart of the engines' IPC-bind-first rule
 (issue #816). Routes and services are constructed before the bind so a request
 admitted immediately afterwards finds them. `tests/gateway-startup-order.test.js`
@@ -215,9 +214,9 @@ runs the production start block against that contract.
 ## Gateway shutdown grace period
 
 The gateway handles SIGTERM and SIGINT through one drain coordinator. It stops
-admitting HTTP requests and realtime client commands, cancels the DCA and backup timers,
+admitting HTTP requests and realtime client commands, cancels the backup timer,
 and stops the local producers (UpDown, Sentinel, log tails), which save their own
-state, before it waits for accepted request handlers and scheduled DCA cycles. A
+state, before it waits for accepted request handlers. A
 deadline exit therefore never skips the producers' final save, and UpDown's startup
 lock wait, which only its stop cancels, cannot hold the drain. Producers are stopped
 again after the drain in case drained work restarted one. A failed teardown step
@@ -226,10 +225,7 @@ every later step, the drain and the notifier included, still runs. While a resto
 holds the maintenance lock it owns UpDown and Sentinel (and keeps them stopped after
 an incomplete rollback), so shutdown leaves them alone rather than persisting
 pre-restore memory over restored files. An aborted HTTP client does not cancel the
-handler's ownership. Optimizer runs from `POST .../optimizer/run` answer early and register their
-terminal work with the drain through `trackBackgroundWork` (`gatewayShutdown.track`, passed
-in the shared route dependencies). The optimizer's cache write and completion/error
-event finish before the listeners close.
+handler's ownership.
 The 30-second deadline still applies to a job that never finishes.
 IPC remains connected through that drain. IPC then disconnects, so an engine
 event raised from here on is held by the engine for the next gateway instead of
