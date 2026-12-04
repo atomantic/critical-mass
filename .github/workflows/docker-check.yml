@@ -14,11 +14,13 @@ on:
       - admin/postcss.config.js
       - admin/index.html
       - ecosystem.config.cjs
-      - engines/exchange-engine.js
+      - engines/**
       - server.js
       - config.example.json
+      - src/**
       - shared/**
       - scripts/docker-*.sh
+      - scripts/pm2-stack.js
       - scripts/prepare-docker-storage.sh
       - .github/workflows/docker-build.yml
       - .github/workflows/docker-check.yml
@@ -70,6 +72,21 @@ jobs:
 
       - name: Seed config smoke test
         run: npm run test:docker-seed
+
+      - name: Boot smoke test
+        run: |
+          time npm run test:docker-boot
+          broken_image=critical-mass-pr-check:missing-engine
+          printf 'FROM %s\nRUN rm /app/engines/exchange-engine.js\n' "$IMAGE" |
+            docker build --builder default --network none -t "$broken_image" -
+          output="$(mktemp)"
+          trap 'rm -f "$output"' EXIT
+          if IMAGE="$broken_image" npm run test:docker-boot >"$output" 2>&1; then
+            echo 'Boot smoke test unexpectedly accepted an image without its engine entrypoint'
+            exit 1
+          fi
+          cat "$output"
+          grep -E 'Script not found: .*exchange-engine\.js|Expected critical-mass-.+ to be online with zero restarts' "$output"
 
       - name: Storage smoke test
         env:
