@@ -392,7 +392,11 @@ const createStartupRecovery = ({
     const tranchesOf = () => (positionState.celestialBodies || [])
       .flatMap(b => (b.buyOrders || []).filter(bo => bo && bo.orderId === order.orderId));
     const tranchesBefore = new Set(tranchesOf());
-    const entryBefore = (positionState.pendingEntryOrders || []).find(e => e.orderId === order.orderId);
+    // The order is tracked as an entry or as a ladder rung.
+    const trackedListBefore = {
+      pendingEntryOrders: (positionState.pendingEntryOrders || []).find(e => e.orderId === order.orderId),
+      pendingLadderOrders: (positionState.pendingLadderOrders || []).find(e => e.orderId === order.orderId),
+    };
     try {
       if (legacyRows.length > 0) {
         // A current-cycle order was already counted by the cycleBuys
@@ -420,22 +424,24 @@ const createStartupRecovery = ({
         incompleteFills: err.incompleteFills === true,
       });
       // A throw after a body took a tranche but before the pending entry
-      // shrank would leave the entry at its full notional beside that
-      // body, overstating deployed capital. Shrink it by exactly the
+      // (or ladder rung) shrank would leave it at its full notional beside
+      // that body, overstating deployed capital. Shrink it by exactly the
       // tranches this call committed — not to the exchange's remainder,
       // which would also subtract tranches that are still unbooked (a
       // legacy-row pass that committed and then threw leaves the main
       // pass's tranches to the live path, which shrinks the entry
       // itself when it books them).
-      if (entryBefore) {
-        const committed = tranchesOf().filter(bo => !tranchesBefore.has(bo));
-        const qty = committed.reduce((sum, bo) => sum + (Number(bo.assetQty) || 0), 0);
-        const cost = committed.reduce((sum, bo) => sum + (Number(bo.sizeUsdc) || 0), 0);
-        positionState.pendingEntryOrders = (positionState.pendingEntryOrders || []).map(e => (
+      const committed = tranchesOf().filter(bo => !tranchesBefore.has(bo));
+      const qty = committed.reduce((sum, bo) => sum + (Number(bo.assetQty) || 0), 0);
+      const cost = committed.reduce((sum, bo) => sum + (Number(bo.sizeUsdc) || 0), 0);
+      for (const list of /** @type {const} */ (['pendingEntryOrders', 'pendingLadderOrders'])) {
+        const before = trackedListBefore[list];
+        if (!before) continue;
+        positionState[list] = (positionState[list] || []).map(e => (
           e.orderId !== order.orderId ? e : {
             ...e,
-            assetQty: Math.max(0, (Number(entryBefore.assetQty) || 0) - qty),
-            sizeUsdc: Math.max(0, (Number(entryBefore.sizeUsdc) || 0) - cost),
+            assetQty: Math.max(0, (Number(before.assetQty) || 0) - qty),
+            sizeUsdc: Math.max(0, (Number(before.sizeUsdc) || 0) - cost),
           }
         ));
       }

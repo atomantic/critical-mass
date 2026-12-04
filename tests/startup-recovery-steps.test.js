@@ -282,6 +282,36 @@ describe('startup recovery step boundaries (#1006)', () => {
       assert.ok(Math.abs(position.celestialBodies[0].assetQty - 0.004) < 1e-9);
     }
   });
+
+  it('subtracts only a committed open ladder-rung tranche after booking throws (issue #2572)', async () => {
+    const pair = '__startup_steps_postcommit_ladder__';
+    const eng = makeEngine(pair, {
+      getOpenOrders: async () => [openRow('rung', 0.004)],
+      getOrderFills: async () => [{ tradeId: 'rung-fill', orderId: 'rung', side: 'buy',
+        size: 0.004, price: 2000, netFee: 0, tradeTime: new Date().toISOString() }],
+    });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    pos.pendingLadderOrders = [savedRow('rung', { ladderIndex: 0 })];
+    let threwAfterCommit = false;
+    const onTrade = event => {
+      if (event.type !== 'buy_filled') return;
+      threwAfterCommit = true;
+      throw new Error('trade notification failed after commitment');
+    };
+    tradeEvents.on('trade', onTrade);
+    try {
+      assert.equal((await eng.start()).success, true);
+    } finally {
+      tradeEvents.off('trade', onTrade);
+    }
+    assert.equal(threwAfterCommit, true);
+    for (const position of [eng._getPositionState(), persistedPosition(pair)]) {
+      assert.ok(Math.abs(position.pendingLadderOrders[0].assetQty - 0.006) < 1e-9);
+      assert.equal(position.pendingLadderOrders[0].sizeUsdc, 12);
+      assert.ok(Math.abs(position.celestialBodies[0].assetQty - 0.004) < 1e-9);
+    }
+  });
 });
 
 // Pin the saved-state/exchange handoff through start(), before later startup
