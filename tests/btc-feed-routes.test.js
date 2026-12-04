@@ -1,7 +1,8 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
+const http = require('node:http');
+const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const registerBtcFeedRoutes = require('../src/routes/btc-feed-routes');
 
 const request = (query) => {
@@ -33,11 +34,31 @@ describe('GET /api/btc-feed/seconds', () => {
     });
   }
 
-  it('is registered behind operator authentication', () => {
-    const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-    const auth = source.indexOf("app.use('/api', gatewayShutdown.handler(operatorAuth.requireAuth))");
-    assert.match(source, /require\('\.\/src\/btc-feed'\)\.createFeature/);
-    const route = source.indexOf('features.register(routes, io)');
-    assert.ok(auth > 0 && route > auth);
+  it('is registered behind operator authentication', async () => {
+    const { app } = createTestGateway({
+      ...featureFakes({ btcFeedService: { getWindow: () => ({ bars: [], index: [], status: { now: 1 } }) } }),
+      // A fixed bearer stands in for the operator; anything else gets the real check.
+      'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => {
+        const auth = actual.createOperatorAuth(options);
+        return { ...auth, requireAuth: (/** @type {any} */ req, /** @type {any} */ res, /** @type {() => void} */ next) => (
+          req.headers.authorization === 'Bearer fixture-operator' ? next() : auth.requireAuth(req, res, next)
+        ) };
+      } }),
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    try {
+      const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+      const url = `http://127.0.0.1:${port}/api/btc-feed/seconds?seconds=5`;
+      const refused = await fetch(url);
+      assert.equal(refused.status, 401);
+      assert.deepEqual(await refused.json(), { success: false, error: 'Operator authentication required' });
+      const served = await fetch(url, { headers: { authorization: 'Bearer fixture-operator' } });
+      assert.equal(served.status, 200);
+      assert.deepEqual(await served.json(), { success: true, bars: [], index: [], status: { now: 1 } });
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(() => resolve(undefined)));
+    }
   });
 });
