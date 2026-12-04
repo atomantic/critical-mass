@@ -216,8 +216,8 @@ describe('admin/src bg-green/yellow/red-600 button-fill sweep (issue #538)', () 
     const sentinelDashboard = fs.readFileSync(path.join(ADMIN_SRC, 'components', 'sentinel', 'Dashboard.jsx'), 'utf8')
 
     assert.match(backtest, /onClick={runBacktest}[\s\S]{0,100}variant="success"/) // Run Backtest
-    assert.match(sentinelDashboard, /onClick={handleStart}[\s\S]{0,180}variant="success"/) // Start
-    assert.match(sentinelDashboard, /onClick={handleAddFeed}[\s\S]{0,180}variant="success"/) // Add Feed
+    assert.match(sentinelDashboard, /onClick={toggleEnabled}[\s\S]{0,180}'warning' : 'success'/) // Enable service
+    assert.match(sentinelDashboard, /type="submit"[\s\S]{0,180}variant="success"/) // Add Feed
     // The contrast floor now lives in the shared Button variants.
     const button = fs.readFileSync(path.join(ADMIN_SRC, 'components', 'ui', 'Button.jsx'), 'utf8')
     assert.match(backupRestore, /variant="warning"/) // Confirm Restore / Restore

@@ -2,10 +2,11 @@ import LoadingState from './ui/LoadingState'
 import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
+import ConfirmDialog from './ui/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import { Link } from '../lib/router'
-import { KeyRound, ScrollText } from './icons'
-import { apiDelete, apiGet, apiPut } from '../utils/apiClient'
+import { KeyRound, RotateCcw, ScrollText } from './icons'
+import { apiDelete, apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
 
 export default function GatewayAccess() {
@@ -18,6 +19,27 @@ export default function GatewayAccess() {
   // Form validation stays inline next to the form; request results are toasts.
   const [validationError, setValidationError] = useState(null)
   const notify = useNotify()
+  const [confirmRestart, setConfirmRestart] = useState(false)
+  const [restarting, setRestarting] = useState(false)
+  const [restartError, setRestartError] = useState('')
+
+  const handleRestart = async () => {
+    setRestartError('')
+    setRestarting(true)
+    try {
+      const res = await apiPost('/api/updown/restart')
+      if (!res.ok || res.data?.success !== true) {
+        setRestartError(describeMutationFailure(res, 'Restart request failed'))
+        return
+      }
+      setConfirmRestart(false)
+      notify('info', 'Gateway restart requested — reconnecting shortly.')
+    } catch (err) {
+      setRestartError(err.message || 'Restart request failed')
+    } finally {
+      setRestarting(false)
+    }
+  }
 
   const refresh = async () => {
     setRequired(null)
@@ -71,9 +93,6 @@ export default function GatewayAccess() {
             {' '}Authenticated browsers stay signed in for 30 days after each visit.
           </>}
         />
-        <Link to="/systems" className="mt-2 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
-          Celestial visualization showcase
-        </Link>
       </div>
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -156,6 +175,35 @@ export default function GatewayAccess() {
         </>
         )}
       </div>
+
+      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">Restart gateway</h2>
+          <p className="text-xs text-gray-400">Restarts the gateway server. Open dashboards briefly disconnect.</p>
+        </div>
+        <Button
+          onClick={() => { setRestartError(''); setConfirmRestart(true) }}
+          variant="secondary" size="compact" touchTarget="always" className="shrink-0 gap-1.5"
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+          Restart gateway
+        </Button>
+      </div>
+
+      {confirmRestart && (
+        <ConfirmDialog
+          title="Restart the gateway?"
+          description="This restarts the Critical Mass gateway server (critical-mass) via PM2. Active dashboards will briefly disconnect."
+          variant="danger"
+          confirmLabel="Restart gateway"
+          busyLabel="Restarting..."
+          touchTarget="always"
+          busy={restarting}
+          error={restartError}
+          onConfirm={handleRestart}
+          onClose={() => setConfirmRestart(false)}
+        />
+      )}
 
       <Link
         to="/gateway/logs"

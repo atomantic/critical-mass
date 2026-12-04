@@ -179,7 +179,6 @@ export default function SentinelDashboard() {
     return { ...result, ok: result.ok && Array.isArray(result.data?.config?.feeds) }
   }, {
     key: '/api/sentinel/status',
-    refreshKey: filter,
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
     errorMessage: 'Could not load Sentinel status.',
@@ -191,8 +190,9 @@ export default function SentinelDashboard() {
       }
     },
   })
-  const alertsUrl = filter === 'all' ? '/api/sentinel/alerts' : `/api/sentinel/alerts?severity=${filter}`
-  const { data: alerts, error: alertsError, reload: fetchAlerts, setData: setAlerts } = useOwnedResource(async options => {
+  // The severity filter is applied client-side, so changing it never refetches.
+  const alertsUrl = '/api/sentinel/alerts'
+  const { data: allAlerts, error: alertsError, reload: fetchAlerts, setData: setAlerts } = useOwnedResource(async options => {
     const result = await apiGet(alertsUrl, options)
     if (!result.ok || !Array.isArray(result.data?.items)) return { ...result, ok: false }
     try {
@@ -206,6 +206,7 @@ export default function SentinelDashboard() {
     rooms: ['sentinel'],
     errorMessage: 'Could not load alerts.',
   })
+  const alerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
   const request = async (label, send, { throwOnError = false } = {}) => {
@@ -290,13 +291,7 @@ export default function SentinelDashboard() {
   const { run: toggleEnabled, busy: toggling } = useServiceAction(
     () => saveConfig({ enabled: !status?.config?.enabled }),
   )
-  const { run: handleStart, busy: starting } = useServiceAction(async () => {
-    if (await request('Could not start Sentinel', () => apiPost('/api/sentinel/start'))) await fetchStatus()
-  })
-  const { run: handleStop, busy: stopping } = useServiceAction(async () => {
-    if (await request('Could not stop Sentinel', () => apiPost('/api/sentinel/stop'))) await fetchStatus()
-  })
-  const serviceBusy = starting || stopping || toggling
+  const serviceBusy = toggling
 
   const updateFeeds = (feeds, options) => saveConfig({ feeds }, options)
 
@@ -339,7 +334,7 @@ export default function SentinelDashboard() {
   }
 
   const serviceEnabled = !!status?.config?.enabled
-  const stateLabel = starting ? 'Starting' : !status
+  const stateLabel = !status
     ? (statusError ? 'Status unavailable' : 'Loading...')
     : !serviceEnabled
     ? 'Disabled'
@@ -364,25 +359,11 @@ export default function SentinelDashboard() {
       {/* Status + Controls */}
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <ServiceStatusBar
-          serviceState={starting ? 'starting' : status?.running ? 'running' : 'stopped'}
+          serviceState={status?.running ? 'running' : 'stopped'}
           serviceLabel={stateLabel}
           connectionState={connected ? 'live' : 'offline'}
           actionsClassName="ml-auto"
           actions={<>
-            {status?.running ? (
-              <Button onClick={handleStop} disabled={serviceBusy} variant="destructive" size="compact" touchTarget="always" className="shrink-0">
-                Stop
-              </Button>
-            ) : (
-              <Button
-                onClick={handleStart}
-                disabled={!serviceEnabled || serviceBusy}
-                title={serviceEnabled ? undefined : 'Enable the service first'}
-                variant="success" size="compact" touchTarget="always" className="shrink-0"
-              >
-                Start
-              </Button>
-            )}
             <Button
               onClick={handleForcePoll}
               disabled={polling || !serviceEnabled}
@@ -394,7 +375,7 @@ export default function SentinelDashboard() {
             <Button
               onClick={toggleEnabled}
               disabled={!status?.config || configWriteBlocked || serviceBusy}
-              variant={status?.config?.enabled ? 'warning' : 'secondary'} size="compact" touchTarget="always" className="shrink-0"
+              variant={status?.config?.enabled ? 'warning' : 'success'} size="compact" touchTarget="always" className="shrink-0"
             >
               {serviceEnabled ? 'Disable service' : 'Enable service'}
             </Button>
@@ -427,7 +408,7 @@ export default function SentinelDashboard() {
           />
         )}
         <p className="mt-3 text-xs text-gray-400">
-          Enable turns the service on and saves that choice; Start/Stop runs or pauses polling now.
+          Enabling starts polling and saves that choice; disabling stops it.
         </p>
       </div>
 
@@ -466,7 +447,10 @@ export default function SentinelDashboard() {
             </div>
           ))}
         </div>
-        <div className="flex flex-col sm:flex-row gap-2">
+        <form
+          className="flex flex-col sm:flex-row gap-2"
+          onSubmit={e => { e.preventDefault(); handleAddFeed() }}
+        >
           <input
             aria-label="Feed name"
             type="text"
@@ -484,13 +468,13 @@ export default function SentinelDashboard() {
             className="px-3 py-1.5 bg-gray-900 border border-gray-600 rounded-sm text-sm text-white w-full min-w-0 sm:flex-1"
           />
           <Button
-            onClick={handleAddFeed}
+            type="submit"
             disabled={configWriteBlocked || !status?.config || !newFeedName.trim() || !newFeedUrl.trim()}
             variant="success" size="compact" touchTarget="always"
           >
             Add Feed
           </Button>
-        </div>
+        </form>
       </div>
 
       {confirmationError && <p role="alert" className="text-red-300">{confirmationError}</p>}
@@ -511,7 +495,7 @@ export default function SentinelDashboard() {
               <option value="warning">Warning</option>
               <option value="info">Info</option>
             </select>
-            {alerts?.length > 0 && (
+            {allAlerts?.length > 0 && (
               <Button onClick={requestClearAll} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
                 Clear all alerts
               </Button>
@@ -532,7 +516,9 @@ export default function SentinelDashboard() {
         {!alerts ? (
           !alertsError && <LoadingState className="text-center py-8" />
         ) : alerts.length === 0 ? (
-          <div className="text-gray-400 text-center py-8">No alerts yet. Enable the service, add at least one RSS feed, then Start.</div>
+          <div className="text-gray-400 text-center py-8">
+            {allAlerts.length > 0 ? `No ${filter} alerts.` : 'No alerts yet. Add at least one RSS feed and enable the service.'}
+          </div>
         ) : (
           <div className="space-y-3">
             {alerts.map(alert => (

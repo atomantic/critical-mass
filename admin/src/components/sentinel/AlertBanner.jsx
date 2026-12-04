@@ -2,7 +2,7 @@ import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from '../../lib/router'
-import { apiGet } from '../../utils/apiClient'
+import { apiGet, apiPost } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
 import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
 
@@ -20,7 +20,12 @@ export default function AlertBanner() {
   const pending = useRef(false)
   const rerun = useRef(false)
   const [loading, setLoading] = useState(false)
-  const visible = activeAlerts.length > 0 || !!loadError
+  const [dismissing, setDismissing] = useState(false)
+  // Status says alerts are active but their details could not be read. A failed
+  // status read alone never raises the banner: with nothing known to be active
+  // there is nothing to warn about.
+  const [detailsUnavailable, setDetailsUnavailable] = useState(false)
+  const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
   // while visible; otherwise it permanently covers the last rows of the page.
@@ -33,6 +38,18 @@ export default function AlertBanner() {
     return () => { document.body.style.paddingBottom = prev }
   }, [visible])
 
+  // Status already reported live alerts, so a failure here is real, not noise.
+  const readAlerts = async () => {
+    try {
+      const { ok, data } = await apiGet('/api/sentinel/alerts')
+      if (!ok) throw new Error('Alerts unavailable')
+      return await completePagedItems('/api/sentinel/alerts', data)
+    } catch (error) {
+      setDetailsUnavailable(true)
+      throw error
+    }
+  }
+
   const fetchAlerts = async () => {
     // A change that lands mid-read must not be lost: re-read once this one ends.
     if (pending.current) { rerun.current = true; return }
@@ -41,10 +58,10 @@ export default function AlertBanner() {
     try {
       const { ok, data } = await apiGet('/api/sentinel/status')
       if (!ok) throw new Error('Status unavailable')
-      if (data.criticalAlerts > 0 || data.warningAlerts > 0) {
-        const { ok: alertsOk, data: alertsData } = await apiGet('/api/sentinel/alerts')
-        if (!alertsOk) throw new Error('Alerts unavailable')
-        const undismissed = (await completePagedItems('/api/sentinel/alerts', alertsData))
+      setDetailsUnavailable(false)
+      // A disabled Sentinel has no live alerts worth a global banner; skip the alerts read.
+      if (data.config?.enabled !== false && (data.criticalAlerts > 0 || data.warningAlerts > 0)) {
+        const undismissed = (await readAlerts())
           .filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
         const nextAlerts = undismissed
         const previous = alertSnapshot.current
@@ -109,6 +126,16 @@ export default function AlertBanner() {
       }
     }
   }
+  const dismissAll = async () => {
+    setDismissing(true)
+    try {
+      const results = await Promise.all(activeAlerts.map(alert => apiPost(`/api/sentinel/dismiss/${alert.id}`)))
+      await fetchAlerts()
+      if (results.some(result => !result.ok)) setLoadError('Could not dismiss alerts.')
+    } finally {
+      setDismissing(false)
+    }
+  }
   // Initial read, then re-read when the gateway reports a new alert or a status
   // change (dismiss, clear) rather than on a timer (#1880).
   useEffect(() => {
@@ -151,6 +178,14 @@ export default function AlertBanner() {
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>
+    {activeAlerts.length > 0 && <button
+      type="button"
+      onClick={dismissAll}
+      disabled={dismissing}
+      className="shrink-0 min-h-11 px-3 text-xs font-medium underline hover:no-underline disabled:opacity-50"
+    >
+      {dismissing ? 'Dismissing...' : 'Dismiss'}
+    </button>}
     {loadError && (
       <RetryBanner
         variant="inline"

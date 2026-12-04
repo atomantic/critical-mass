@@ -104,18 +104,15 @@ describe('KeysConfig Test Connection', () => {
     for (const [label] of values) expect(inputFor(label).value).toBe('')
   })
 
-  it('redacts the Coinbase PEM draft while keeping it available for editing', async () => {
+  it('lets the Coinbase PEM be pasted immediately and only masks it until Show Secrets', async () => {
     mockApi(['GET /api/coinbase/keys'], async () => ok({ configured: false, fields: {} }))
     render(<KeysConfig exchange="coinbase" />)
     const key = await screen.findByLabelText('Private Key')
-    expect(key.readOnly).toBe(true)
+    expect(key.readOnly).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show Secrets' }))
     const draft = '-----BEGIN EC PRIVATE KEY-----\nexample\n-----END EC PRIVATE KEY-----'
     fireEvent.change(key, { target: { value: draft } })
-    fireEvent.click(screen.getByRole('button', { name: 'Hide Secrets' }))
-    expect(key.value).toBe('••••••••')
-    expect(key.readOnly).toBe(true)
+    expect(key.value).toBe(draft)
     fireEvent.click(screen.getByRole('button', { name: 'Show Secrets' }))
     expect(key.value).toBe(draft)
     expect(key.readOnly).toBe(false)

@@ -363,7 +363,7 @@ export default function ArbitrageDashboard() {
 
       {status?.dashboardVersion > DASHBOARD_VERSION && (
         <div role="alert" className="rounded-lg border border-yellow-700 bg-yellow-900/30 p-3 text-sm text-yellow-200">
-          This page is older than the gateway. Rebuild the admin UI (<code>npm run build</code>, or <code>docker compose up -d --build</code> for Docker) and reload.
+          This page is older than the gateway. Reload the page to pick up the latest version; if this persists, the admin UI needs to be updated.
         </div>
       )}
 

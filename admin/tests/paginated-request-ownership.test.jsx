@@ -20,34 +20,6 @@ function heldPage() {
 }
 async function release(held, response) { await act(async () => { held.resolve(response); await held.promise }) }
 
-it.each(['success', 'failure'])('keeps the completed Critical selection when an obsolete All page returns %s despite abort', async outcome => {
-  const held = heldPage()
-  let firstSignal, laterSignal
-  mockApi([
-    'GET /api/sentinel/alerts',
-    'GET /api/sentinel/alerts?offset=1',
-    'GET /api/sentinel/alerts?severity=critical',
-    'GET /api/sentinel/status',
-  ], (url, options) => {
-    if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
-    if (url.includes('offset=')) { laterSignal = options.signal; return held.promise }
-    if (url.includes('severity=')) return Promise.resolve(ok(page([alert(3, 'Current critical')])))
-    firstSignal = options.signal
-    return Promise.resolve(ok(page([alert(1, 'Old first')], 3)))
-  })
-  render(<SentinelDashboard />)
-  await waitFor(() => expect(laterSignal).toBeTruthy())
-  expect(laterSignal).toBe(firstSignal)
-  fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
-  await screen.findByText('Current critical')
-  expect(laterSignal.aborted).toBe(true)
-  await release(held, outcome === 'success' ? ok(page([alert(2, 'Old last')])) : Response.json({}, { status: 500 }))
-  expect(screen.getByText('Current critical')).toBeTruthy()
-  expect(screen.queryByText('Loading...')).toBeNull()
-  expect(screen.queryByText('Could not load alerts.')).toBeNull()
-  expect(fetch.mock.calls.filter(([url]) => url.includes('offset='))).toHaveLength(1)
-})
-
 it('keeps a post-save list and summary when the old mount page ignores abort', async () => {
   const held = heldPage()
   let reads = 0, signal

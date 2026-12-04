@@ -353,11 +353,15 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               {field.type === 'textarea' ? (
                 <textarea
                   id={field.key}
-                  value={showSecrets ? keys[field.key] || '' : (keys[field.key] ? '••••••••' : '')}
-                  readOnly={!showSecrets}
+                  value={keys[field.key] || ''}
                   disabled={writePending}
-                  onChange={showSecrets ? (e) => handleChange(field.key, e.target.value) : undefined}
-                  placeholder={showSecrets ? placeholder : 'Choose Show Secrets to edit the private key'}
+                  onChange={(e) => handleChange(field.key, e.target.value)}
+                  placeholder={placeholder}
+                  // The field starts blank (the server never echoes stored secrets), so it is always
+                  // editable; Show Secrets only controls the masking, where the browser supports it.
+                  style={showSecrets ? undefined : { WebkitTextSecurity: 'disc' }}
+                  spellCheck={false}
+                  autoComplete="off"
                   rows={5}
                   className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white font-mono text-sm focus:outline-hidden focus:border-blue-500 resize-none"
                 />

@@ -7,6 +7,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 vi.mock('../src/utils/apiClient', () => ({
+  apiPost: vi.fn(),
   apiGet: vi.fn(async (url) => url.endsWith('/status')
     ? { ok: true, data: { criticalAlerts: 1, warningAlerts: 0 } }
     : { ok: true, data: { items: [{ id: 'a1', title: 'Feed down', severity: 'critical' }], total: 1, limit: 500, offset: 0 } }),
