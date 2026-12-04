@@ -6,8 +6,8 @@ import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardD
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn() }))
-vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
+const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [] }))
+vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: fixture.livePrices, atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 // Canvas/WebGL/chart engines are separately covered by the browser smoke harness.
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
@@ -43,6 +43,7 @@ beforeEach(() => {
   fixture.status = runningStatus()
   mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -59,7 +60,10 @@ beforeEach(() => {
     return {}
   })
 })
-afterEach(() => { vi.clearAllMocks() })
+afterEach(() => {
+  vi.clearAllMocks()
+  fixture.livePrices = []
+})
 
 async function renderDashboard() {
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
@@ -76,6 +80,7 @@ describe('RegimeDashboard progressive paint', () => {
     }
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -147,6 +152,7 @@ describe('RegimeDashboard progressive paint', () => {
   it('shows a fills error notice, not a loading state, when the first fills read fails', async () => {
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -284,6 +290,7 @@ describe('RegimeDashboard failed reads', () => {
     let failing = true
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -315,6 +322,7 @@ describe('RegimeDashboard failed reads', () => {
     fixture.status = null
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -338,6 +346,7 @@ describe('RegimeDashboard failed reads', () => {
     let failing = false
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -374,6 +383,7 @@ describe('RegimeDashboard recalculate apply', () => {
   it('re-reads fills after Apply even when the fill marker is unchanged', async () => {
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -403,6 +413,7 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
   it('shows a body-owned cycle with its buys and non-zero P&L', async () => {
     mockApi([
       'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       'GET /api/coinbase/regime/config?pair=BTC-USDC',
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -434,3 +445,118 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
   })
 })
 
+describe('RegimeDashboard cumulative P&L card', () => {
+  const routes = [
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ]
+  const serve = (fills) => mockApi(routes, async (url) => {
+    if (url.includes('/regime/fills')) return typeof fills === 'function' ? fills() : Response.json(fills)
+    return Response.json(url.includes('/regime/config') ? { config } : url.includes('/regime/status') ? { status: fixture.status } : url.includes('/presets/') ? { presets } : {})
+  })
+  const card = () => screen.getByRole('heading', { name: 'Cumulative P&L' }).closest('.bg-gray-800')
+
+  it('plots the server pnlPoints for a live fund with the entries caption and truncation note', async () => {
+    serve({
+      detailFills: [], fillCount: 0, fillCycleGroups: [], buyOrderCount: 7, sellOrderCount: 2, pnlPointsTruncated: true,
+      pnlPoints: [{ timestamp: 1_700_000_000_000, pnl: 12.5, cumulative: 12.5 }, { timestamp: 1_700_000_600_000, pnl: 30, cumulative: 42.5 }],
+    })
+    await renderDashboard()
+    await waitFor(() => expect(within(card()).getByText('7 entries · 2 TPs filled')).toBeTruthy())
+    expect(within(card()).getByText('Chart samples historical sells; cumulative total includes every sell.')).toBeTruthy()
+    expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
+    expect(within(card()).getByText('Total: $42.50')).toBeTruthy()
+  })
+
+  it('derives a dry-run fund from the simulated fills and counts distinct orders per side', async () => {
+    fixture.status.isDryRun = true
+    fixture.status.dryRun = {
+      filledOrders: [
+        { orderId: 'b1', side: 'buy', timestamp: 1000 },
+        { orderId: 'b1', side: 'buy', timestamp: 1001 },
+        { orderId: 'b2', side: 'buy', timestamp: 1100 },
+        { orderId: 's1', side: 'sell', timestamp: 2000, pnl: 4 },
+        { orderId: 'b3', side: 'buy', timestamp: 3000 },
+        { orderId: 's2', side: 'sell', timestamp: 4000, pnl: -1.5 },
+      ],
+    }
+    serve({ detailFills: [], fillCount: 0, fillCycleGroups: [], buyOrderCount: 99, sellOrderCount: 99, pnlPoints: [], pnlPointsTruncated: true })
+    await renderDashboard()
+    expect(within(card()).getByText('3 entries · 2 TPs filled')).toBeTruthy()
+    expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
+    expect(within(card()).getByText('Total: $2.50')).toBeTruthy()
+    expect(within(card()).queryByText(/Chart samples historical sells/)).toBeNull()
+  })
+
+  it('shows a placeholder during the first fills read, then an unavailable line when it fails', async () => {
+    let fail
+    serve(() => new Promise(resolve => { fail = () => resolve(Response.json({}, { status: 500 })) }))
+    await renderDashboard()
+    expect(screen.getByText('Loading cumulative P&L...')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Cumulative P&L' })).toBeNull()
+    await act(async () => { fail() })
+    await waitFor(() => expect(within(card()).getByText('Cumulative P&L unavailable.')).toBeTruthy())
+    expect(within(card()).queryByRole('img')).toBeNull()
+    expect(within(card()).queryByText(/entries/)).toBeNull()
+  })
+
+  it('renders the ATR for a sub-dollar pair with its magnitude precision', async () => {
+    fixture.status.market = { ...fixture.status.market, lastPrice: 0.0859, atr1m: 0.00234 }
+    await renderDashboard()
+    expect(screen.getAllByText('$0.00234').length).toBeGreaterThan(0)
+  })
+})
+
+describe('RegimeDashboard candle backfill', () => {
+  const candlesRoute = 'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60'
+  const serveCandles = (candles) => mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    candlesRoute,
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async (url) => {
+    if (url.includes('/candles')) return typeof candles === 'function' ? candles() : Response.json({ candles })
+    return Response.json(url.includes('/regime/config') ? { config } : url.includes('/regime/status') ? { status: fixture.status } : url.includes('/regime/fills') ? { detailFills: [] } : url.includes('/presets/') ? { presets } : {})
+  })
+  const candle = (timestamp, close) => ({ timestamp, open: String(close), high: String(close + 1), low: String(close - 1), close: String(close) })
+
+  it('prepends only candles older than the live buffer and keeps the series sorted', async () => {
+    fixture.livePrices = [{ timestamp: 3000, price: 30 }, { timestamp: 4000, price: 40 }]
+    // Newest first, as the exchange returns them; 3500 overlaps the live window.
+    serveCandles([candle(3500, 35), candle(2000, 20), candle(1000, 10)])
+    const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
+    await waitFor(() => expect(result.current.priceHistory.map(point => point.timestamp)).toEqual([1000, 2000, 3000, 4000]))
+    expect(result.current.priceHistory.map(point => point.price)).toEqual([10, 20, 30, 40])
+  })
+
+  it('backfills a stopped fund with no live points from candles alone', async () => {
+    serveCandles([candle(2000, 20), candle(1000, 10)])
+    const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
+    await waitFor(() => expect(result.current.priceHistory.map(point => point.price)).toEqual([10, 20]))
+  })
+
+  it('ignores a failed or hanging candle read without holding back chartLoading', async () => {
+    fixture.livePrices = [{ timestamp: 3000, price: 30 }]
+    serveCandles(() => new Promise(() => {}))
+    const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
+    await waitFor(() => expect(result.current.chartLoading).toBe(false))
+    expect(result.current.priceHistory).toBe(fixture.livePrices)
+    expect(result.current.error).toBe('')
+  })
+
+  it('shows no banner when the candle read fails', async () => {
+    serveCandles(() => Response.json({}, { status: 500 }))
+    await renderDashboard()
+    await waitFor(() => expect(screen.queryByText('Loading price history...')).toBeNull())
+    expect(screen.queryByText(/Price history unavailable/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

@@ -153,7 +153,8 @@ it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
   [regimePair, '/config', 'Bot Configuration', '/summary'],
   [regimePair, '/transactions', 'Open Orders', '/regime/fills'],
-  [regimePair, '/charts', 'No chart data available', '/candles'],
+  // A regime fund has no Charts tab: old links open the Dashboard, which backfills candles.
+  [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Cycle-Based Cost Breakdown', '/regime/fills/cycles'],
   [dcaPair, '', 'Fund Assets', '/status'],
   [dcaPair, '/config', 'Bot Configuration', '/summary'],
@@ -164,9 +165,10 @@ it.each([
   [dcaPair, '/optimizer', 'DCA Parameter Optimizer', '/optimizer/run', /run \d+ tests/i],
   [dcaPair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
   [dcaPair, '/logs', 'Tail:'],
-])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action) => {
+])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
   selectedPair = pair
   await mount(`/coinbase/${pair}${tab}`)
+  if (landsAt) await waitFor(() => expect(window.location.pathname).toBe(landsAt))
   await screen.findByText(visible, {}, { timeout: 5000 })
   const headings = screen.getAllByRole('heading', { level: 1 })
   expect(headings).toHaveLength(1)

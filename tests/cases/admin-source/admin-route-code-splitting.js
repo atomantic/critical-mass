@@ -18,7 +18,6 @@ const routeComponents = [
   'TransactionsDCA',
   'TransactionsRegime',
   'ChartsDCA',
-  'ChartsRegime',
   'CostBasisDCA',
   'CostBasisRegime',
   'Backtest',

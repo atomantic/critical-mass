@@ -11,7 +11,7 @@ import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
 import {
-  routePaths, Dashboard, ConfigEditor, TransactionsDCA, TransactionsRegime, ChartsDCA, ChartsRegime,
+  routePaths, Dashboard, ConfigEditor, TransactionsDCA, TransactionsRegime, ChartsDCA,
   CostBasisDCA, CostBasisRegime, Backtest, Optimizer, Overview, KeysConfig, NotificationsConfig,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
@@ -285,7 +285,7 @@ function AppContent() {
                     } />
                     <Route path={routePaths.charts} element={
                       currentStrategy === 'regime'
-                        ? <ChartsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
+                        ? <Navigate to={buildPath('')} replace />
                         : <ChartsDCA summary={summary} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} />
                     } />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} config={summary?.config} regimeDefaults={summary?.regimeDefaults} loadError={error || (!loading && !summary?.config ? 'Configuration is unavailable' : null)} onRetry={fetchData} onSave={refreshFund} exchange={currentExchange} pair={currentPair} strategy={currentStrategy} engineRunning={regimeRunning} engineDryRun={regimeDryRun} onRestart={fetchRegimeStatus} />} />

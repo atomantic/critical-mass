@@ -62,6 +62,7 @@ async function mount({ apy = {}, Component } = {}) {
     [`GET ${base}/config${pair}`]: { config },
     [`GET ${base}/fills/cycles${pair}`]: { detailFills: [], fillCount: 0, fillCycleGroups: [] },
     [`GET ${base}/chart-data${pair}`]: {},
+    [`GET /api/coinbase/candles${pair}&granularity=ONE_MINUTE&limit=60`]: {},
     'GET /api/coinbase/state?pair=BTC-USD': {},
     'GET /api/presets/aggressiveness': { presets },
     [readPreview]: () => preview(1),

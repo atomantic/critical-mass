@@ -37,7 +37,6 @@ export const ConfigEditor = lazyRoute(routePaths.config, () => import('./compone
 export const TransactionsDCA = lazyRoute(routePaths.transactions, () => import('./components/TransactionsDCA'))
 export const TransactionsRegime = lazyRoute(routePaths.transactions, () => import('./components/TransactionsRegime'))
 export const ChartsDCA = lazyRoute(routePaths.charts, () => import('./components/ChartsDCA'))
-export const ChartsRegime = lazyRoute(routePaths.charts, () => import('./components/ChartsRegime'))
 export const CostBasisDCA = lazyRoute(routePaths.costBasis, () => import('./components/CostBasisDCA'))
 export const CostBasisRegime = lazyRoute(routePaths.costBasis, () => import('./components/CostBasisRegime'))
 export const Backtest = lazyRoute(routePaths.backtest, () => import('./components/Backtest'))
