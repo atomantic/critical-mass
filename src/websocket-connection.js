@@ -108,7 +108,9 @@ const connectWebSocket = (url, init) => {
   emitter.isConnecting = () => state === 'connecting';
   emitter.send = (data) => {
     if (state !== 'open') return false;
-    socket.send(data);
+    // lib.dom types send() as BufferSource over ArrayBuffer only; Node's
+    // WebSocket sends any Buffer, whatever its backing store.
+    socket.send(/** @type {string | Buffer<ArrayBuffer>} */ (data));
     return true;
   };
   emitter.terminate = (reason = 'terminated') => {

@@ -40,6 +40,16 @@ const INGEST_RETRY_REASON = {
 const INGEST_NEEDS_RETRY = new Set(Object.keys(INGEST_RETRY_REASON));
 
 /**
+ * The fill-ledger surface this tracker uses. `getRecordedSizeForOrder` is the
+ * O(1) path; ledgers without it (test doubles) fall back to `getFillsForOrder`.
+ * @typedef {Object} TrackerFillLedger
+ * @property {Function} ingestFill
+ * @property {Function} persist
+ * @property {(orderId: string) => number} [getRecordedSizeForOrder]
+ * @property {(orderId: string) => Array<{size?: number}>} [getFillsForOrder]
+ */
+
+/**
  * Fetch and ingest any new fills for an order, advancing the
  * lastIngestedFilledSize watermark on the tracked-order object only on
  * success. ingestFill is idempotent on tradeId, so re-fetching overlapping
@@ -47,10 +57,11 @@ const INGEST_NEEDS_RETRY = new Set(Object.keys(INGEST_RETRY_REASON));
  *
  * @param {Object} deps
  * @param {{getOrderFills: Function}} deps.adapter
- * @param {{ingestFill: Function, persist: Function}} deps.fillLedger
+ * @param {TrackerFillLedger} deps.fillLedger
  * @param {string} deps.exchange - For log prefixes only
  * @param {string} [deps.pair] - Stable fund pair for structured context
  * @param {Object} [deps.logger] - Existing contextual logger from the service factory
+ * @param {() => boolean} [deps.isStopped] - True once the owning service stopped
  * @param {string} orderId
  * @param {Object} trackedOrder - Mutated: lastIngestedFilledSize updated on success
  * @param {number} cumulativeFilledSize - From the WS event (always cumulative)
@@ -284,7 +295,7 @@ const retryBudgetsFor = (adapter) => (adapter.capabilities?.durableOrderFills
  *
  * @param {Object} deps
  * @param {{getOrderFills: Function}} deps.adapter
- * @param {{ingestFill: Function, persist: Function}} deps.fillLedger
+ * @param {TrackerFillLedger} deps.fillLedger
  * @param {string} deps.exchange
  * @param {string} [deps.pair] - Stable fund pair for structured context
  * @param {Object} [deps.logger] - Existing contextual logger from the service factory
@@ -292,15 +303,20 @@ const retryBudgetsFor = (adapter) => (adapter.capabilities?.durableOrderFills
  * @param {(orderId: string) => void} deps.untrackOrder
  * @param {number} [deps.retryDelayBaseMs=CANCEL_RETRY_BASE_MS]
  * @param {number} [deps.retryDelayMaxMs=CANCEL_RETRY_MAX_MS]
+ * @param {number} [deps.retryTimeBudgetMs=CANCEL_RETRY_TIME_BUDGET_MS] - Settle anyway after this long
  * @param {number} [deps.untrackDelayMs=60000]
  * @param {Function} [deps.scheduleTimeout=setTimeout] - Injected for tests
  *   AND so the factory can wrap it for cancellation on service stop
+ * @param {() => boolean} [deps.isStopped] - True once the owning service stopped
+ * @param {Function} [deps.getCurrentFilledSize]
+ * @param {() => number} [deps.now=Date.now] - Clock, injectable for tests
+ * @param {(orderId: string, run: () => Promise<unknown>) => Promise<unknown>} [deps.enqueueWork] - Serializes the retry against other work for the order
  * @param {string} orderId
  * @param {Object} trackedOrder - Mutated: status flipped synchronously
  * @param {string} status - 'CANCELLED' | 'FAILED'
  * @param {number} filledSize - Cumulative filledSize from WS event
  * @param {number} [attempt=0] - Current attempt index (0 = initial call)
- * @returns {Promise<{settledNow: boolean, retryScheduled: boolean}>}
+ * @returns {Promise<{settledNow: boolean, retryScheduled: boolean, exhausted?: boolean}>}
  */
 const settleCancelledOrder = async (deps, orderId, trackedOrder, status, filledSize, attempt = 0) => {
   const {

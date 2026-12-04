@@ -105,7 +105,7 @@ const createRealtimeBus = ({
    * @type {Map<string, string>}
    */
   const lastRegimeData = new Map();
-  /** @type {Set<import('./ipc/ws-server').WebSocketConnection>} */
+  /** @type {Set<InstanceType<typeof import('./ipc/ws-server').WebSocketConnection>>} */
   const live = new Set();
   let closing = false;
   let credentialRevision = 0;
@@ -197,7 +197,7 @@ const createRealtimeBus = ({
   };
 
   /**
-   * @param {import('./ipc/ws-server').WebSocketConnection} connection
+   * @param {InstanceType<typeof import('./ipc/ws-server').WebSocketConnection>} connection
    * @param {import('node:http').IncomingMessage} req
    */
   const register = (connection, req) => {

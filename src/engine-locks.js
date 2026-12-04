@@ -402,12 +402,29 @@ const createEngineLocks = (opts = {}) => {
    * - A caller inside a merge never waits (a merge must never wait on a
    *   holder whose own fills can wait on that merge): it takes the lock if
    *   free, otherwise runs `fn` unserialised with a warning.
+   *
+   * A waiting caller that proceeds on timeout always gets `fn`'s result: only
+   * `wait: false` or `onTimeout: 'refuse'` can produce the busy result.
+   * @template T
+   * @overload
+   * @param {() => (T | Promise<T>)} fn
+   * @param {{wait?: true, onTimeout: 'proceed', label?: string, exchange?: string}} opts
+   * @returns {Promise<T>}
+   */
+  /**
+   * @template T
+   * @overload
+   * @param {() => (T | Promise<T>)} fn
+   * @param {{wait?: boolean, onTimeout?: 'proceed' | 'refuse', label?: string, exchange?: string}} [opts]
+   * @returns {Promise<T | {success: false, message: string}>}
+   */
+  /**
    * @template T
    * @param {() => (T | Promise<T>)} fn
    * @param {{wait?: boolean, onTimeout?: 'proceed' | 'refuse', label?: string, exchange?: string}} [opts]
    * @returns {Promise<T | {success: false, message: string}>}
    */
-  const withLadderLock = async (fn, opts = {}) => {
+  async function withLadderLock(fn, opts = {}) {
     const held = ladderOwner.getStore();
     if (held && held.active) {
       return fn();
@@ -418,7 +435,7 @@ const createEngineLocks = (opts = {}) => {
       return { success: false, message: BUSY_LADDER };
     }
     return withBackupFence(() => enterLadderLock(fn, opts));
-  };
+  }
   /**
    * @template T
    * @param {() => (T | Promise<T>)} fn

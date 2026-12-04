@@ -313,7 +313,7 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
  * its exit — the same state machine the live engine runs.
  * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
  * @param {typeof FLUSH_SETUP_PARAMS} [params]
- * @returns {{entries: Array<{enteredAt: number, entryPrice: number, flushLow: number|null, armedMetrics: object|null, exit: object|null}>, summary: {entries: number, target: number, stop: number, timeout: number, open: number, avgPnlPct: number|null}}}
+ * @returns {{entries: Array<{enteredAt: number, entryPrice: number, flushLow: number|null, armedMetrics: FlushSetupState['armedMetrics'], exit: FlushSetupState['lastExit']}>, summary: {entries: number, target: number, stop: number, timeout: number, open: number, avgPnlPct: number|null}}}
  */
 const replayFlushSetup = (candles, params = FLUSH_SETUP_PARAMS) => {
   for (let i = 0; i < candles.length; i++) {

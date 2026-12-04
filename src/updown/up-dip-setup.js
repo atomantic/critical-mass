@@ -40,6 +40,12 @@ const { calculateRSI: rsi } = require('./indicators');
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
+/**
+ * @typedef {Readonly<Record<'emaPeriod'|'rsiPeriod'|'dropWindowMin'|'minDropPct'|'maxVs15mPct'|'turnBandPct'|'maxRsi1m'|'maxLossPct'
+ *   |'maxBelow1hPct'|'minDaysToEnter'|'minDaysToAdd'|'addStepPct'|'maxContracts'|'minGainPct'|'floorOffset'|'range'|'cooldownMin', number>>} UpDipParams
+ */
+
+/** @type {UpDipParams} */
 const UP_DIP_PARAMS = Object.freeze({
   emaPeriod: 20,
   rsiPeriod: 14,

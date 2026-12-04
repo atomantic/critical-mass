@@ -640,6 +640,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   let lastWeightLogTs = 0
   let totalPredictions = 0
   let totalSkipped = 0
+  /** @type {Record<string, number>} */
   let adaptiveWeights = { ...BASE_WEIGHTS }
   let running = false
   let lifecycleGeneration = 0

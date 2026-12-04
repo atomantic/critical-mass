@@ -51,7 +51,7 @@ async function connectSocket(baseUrl, token, collector, client) {
     minDelayMs: 50,
     maxDelayMs: 1000,
     createSocket: (url) => {
-      const ws = new WebSocket(url, { headers });
+      const ws = new (/** @type {typeof globalThis.WebSocket & {new(url: string, options: import('undici-types').WebSocketInit): WebSocket}} */ (WebSocket))(url, { headers });
       // Gateway events only; heartbeats and the open frame are protocol traffic.
       ws.addEventListener('message', ({ data }) => {
         let frame;
@@ -65,6 +65,7 @@ async function connectSocket(baseUrl, token, collector, client) {
 }
 
 // Bounded wait: a refused upgrade (bad token) or unreachable gateway must surface as an error (UNVERIFIED), never hang.
+/** @returns {Promise<void>} */
 const connected = (socket, timeoutMs = 5000) => new Promise((resolve, reject) => {
   if (socket.connected) return resolve();
   const timer = setTimeout(() => done(new Error('websocket did not connect in time')), timeoutMs);

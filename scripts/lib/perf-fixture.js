@@ -60,9 +60,9 @@ async function startFixture({ fills = 30000, statusIntervalMs = 1000 } = {}) {
   const timer = setInterval(() => {
     for (const ex of EXCHANGES) io.to(ex).emit('regime:status', { exchange: ex, pair: PAIR, status: { regime: 'range', lastPrice: 50000 } });
   }, statusIntervalMs);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await /** @type {Promise<void>} */ (new Promise(resolve => server.listen(0, '127.0.0.1', resolve)));
   return {
-    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    baseUrl: `http://127.0.0.1:${/** @type {import('net').AddressInfo} */ (server.address()).port}`,
     dir,
     ledgerSize: ledger.length,
     /** Rooms joined by a connected client, by socket id. */

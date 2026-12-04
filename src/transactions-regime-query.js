@@ -12,8 +12,24 @@ const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size
 const projectPageRow = row => Object.fromEntries(PAGE_FIELDS.filter(key => key in row).map(key => [key, row[key]]));
 
 const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'holdbackAsset', 'pnl']);
+/**
+ * A rejected query. Accepted queries leave `success` unset; it is typed as an
+ * optional `true` because non-strict checking cannot narrow on an absent
+ * (`undefined`) discriminant, while `success === false` narrows this union.
+ * @typedef {{success: false, statusCode: number, error: string}} QueryRejection
+ */
+/**
+ * @typedef {{success?: true,
+ *   paged: true, page: number, pageSize: number, sortField: string, sortDir: string, side: string, cycle: string,
+ *   revision?: string, cycleOptionsPaged?: true, cycleOffset?: number, cycleLimit?: number, cycleSearch?: string}} FillsQuery
+ */
+/**
+ * @typedef {{success?: true, revision?: string}} AggregateQuery
+ */
+/** @param {string} error @returns {QueryRejection} */
 const badQuery = error => ({ success: false, statusCode: 400, error });
 
+/** @returns {QueryRejection | FillsQuery} */
 function parseFillsQuery(input = {}) {
   if (input.paged === undefined) return badQuery('paged=true required');
   if (input.paged !== 'true' && input.paged !== true) return badQuery('paged must be true');
@@ -52,6 +68,7 @@ function parseFillsQuery(input = {}) {
 }
 
 // Conditional aggregate reads accept only an opaque, bounded ledger revision.
+/** @returns {QueryRejection | AggregateQuery} */
 function parseAggregateQuery(input = {}) {
   if (input.revision !== undefined && (typeof input.revision !== 'string' || !input.revision || input.revision.length > 100)) {
     return badQuery('Invalid aggregate revision');

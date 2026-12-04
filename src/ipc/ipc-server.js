@@ -45,7 +45,7 @@ const createIPCServer = (port, name, options = {}) => {
   // Resolved at start() so a missing/unwritable secret fails startup loudly
   // instead of silently leaving the socket open.
   const resolveSecret = options.secret ? () => options.secret : () => getIpcSecret();
-  /** @type {WebSocketServer | null} */
+  /** @type {InstanceType<typeof WebSocketServer> | null} */
   let wss = null;
   /** @type {Promise<void> | null} */
   let startPromise = null;
@@ -53,7 +53,7 @@ const createIPCServer = (port, name, options = {}) => {
   let rejectStart = null;
   let initializing = false;
   let shuttingDown = false;
-  /** @type {Set<import('./ws-server').WebSocketConnection>} */
+  /** @type {Set<InstanceType<typeof import('./ws-server').WebSocketConnection>>} */
   const clients = new Set();
   /** @type {Set<Promise<void>>} Outbound frames awaiting their send callback. */
   const pendingBroadcasts = new Set();
@@ -193,7 +193,7 @@ const createIPCServer = (port, name, options = {}) => {
 
   /**
    * Handle an incoming message from the gateway
-   * @param {import('./ws-server').WebSocketConnection} ws
+   * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} ws
    * @param {Object} msg
    */
   const handleIncoming = async (ws, msg) => {
@@ -307,7 +307,7 @@ const createIPCServer = (port, name, options = {}) => {
    * Send held frames to a gateway that asked for them, in their original
    * order. A client that never subscribes (an older gateway, an offline
    * maintenance tool) leaves them held.
-   * @param {import('./ws-server').WebSocketConnection} ws
+   * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} ws
    */
   const replayHeldFrames = (ws) => {
     if (ws.readyState !== OPEN || (heldFrames.length === 0 && droppedHeldFrames === 0)) return;
@@ -323,7 +323,7 @@ const createIPCServer = (port, name, options = {}) => {
   };
 
   /**
-   * @param {import('./ws-server').WebSocketConnection} client
+   * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
    * @param {string} data - Serialized frame
    * @param {string} channel - For the failure log
    */

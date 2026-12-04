@@ -116,7 +116,7 @@ const validateTradeDescription = (body) => {
 async function readBodyWithLimit(req, maxBytes) {
   const declaredLength = Number(req.headers['content-length']);
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    const err = new Error(`Request body exceeds maximum of ${maxBytes} bytes`);
+    const err = /** @type {Error & {status?: number}} */ (new Error(`Request body exceeds maximum of ${maxBytes} bytes`));
     err.status = 413;
     throw err;
   }
@@ -126,7 +126,7 @@ async function readBodyWithLimit(req, maxBytes) {
   for await (const chunk of req) {
     total += chunk.length;
     if (total > maxBytes) {
-      const err = new Error(`Request body exceeds maximum of ${maxBytes} bytes`);
+      const err = /** @type {Error & {status?: number}} */ (new Error(`Request body exceeds maximum of ${maxBytes} bytes`));
       err.status = 413;
       throw err;
     }
@@ -161,7 +161,7 @@ const parseExpiryToMs = (value) => {
  * @param {import('express').Express} app
  * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
-module.exports = (app, deps) => {
+const registerUpdownRoutes = (app, deps) => {
   const {
     updownService,
     upDipPaper = null,
@@ -248,7 +248,7 @@ module.exports = (app, deps) => {
       mediaType,
       logger,
     });
-    if (!result.ok) {
+    if (result.ok === false) {
       const payload = { success: false, error: result.error };
       if (result.raw !== undefined) payload.raw = result.raw;
       return res.status(result.status).json(payload);
@@ -566,9 +566,11 @@ module.exports = (app, deps) => {
 // Exposed for direct unit testing (issue #215-B) alongside the default
 // route-registration export; callers that only need `registerUpdownRoutes(app, deps)`
 // are unaffected.
-module.exports.readBodyWithLimit = readBodyWithLimit;
-module.exports.MAX_SCREENSHOT_BYTES = MAX_SCREENSHOT_BYTES;
-module.exports.buildIndicatorTimeframeHeatmap = buildIndicatorTimeframeHeatmap;
-module.exports.parseFiniteNumber = parseFiniteNumber;
-module.exports.parseBoughtAt = parseBoughtAt;
-module.exports.sanitizeExtractedFields = sanitizeExtractedFields;
+module.exports = Object.assign(registerUpdownRoutes, {
+  readBodyWithLimit,
+  MAX_SCREENSHOT_BYTES,
+  buildIndicatorTimeframeHeatmap,
+  parseFiniteNumber,
+  parseBoughtAt,
+  sanitizeExtractedFields,
+});

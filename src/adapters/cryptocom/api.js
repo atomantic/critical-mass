@@ -126,7 +126,9 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   const resolvedKeysPath = keysPath || path.join(DATA_DIR, 'cryptocom-keys.json');
 
   // Start with base adapter
-  const adapter = createBaseAdapter('cryptocom');
+  // Built up by assignment below; every ExchangeAdapter method is attached
+  // before the factory returns (src/adapters/index.js validates it).
+  const adapter = /** @type {ExchangeAdapter} */ (createBaseAdapter('cryptocom'));
   const incrementsCache = createIncrementsCache();
   const logger = createContextLogger({ exchange: 'cryptocom' });
   const acquireTradeSlot = createRestThrottle({ minIntervalMs: TRADE_SCAN_INTERVAL_MS });

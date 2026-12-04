@@ -34,6 +34,7 @@ const MAX_MAINTENANCE_TTL_MS = 60 * 60_000;
  * This is an allowlist on purpose. A denylist silently admits every channel
  * added later, and the failure mode of getting it wrong here is a lost recovery
  * rather than a temporarily unavailable dashboard panel.
+ * @type {Set<string>}
  */
 const MAINTENANCE_SAFE_CHANNELS = new Set([
   IPC_CHANNELS.ENGINE_MAINTENANCE,
@@ -110,17 +111,17 @@ const setEngineMaintenance = (payload = {}) => {
  * @returns {{success: false, code: string, statusCode: number, error: string, heldBy: string, expiresAt: number} | null} Refusal, or null to allow
  */
 const refuseDuringMaintenance = (channel, requestExchange) => {
-  if (restoreQuiescing && ![IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.REGIME_STOP_ALL].includes(channel)) {
+  if (restoreQuiescing && !/** @type {string[]} */ ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.REGIME_STOP_ALL]).includes(channel)) {
     return { success: false, code: 'maintenance-in-progress', statusCode: 503, error: 'Engine restore writers are still quiescing', heldBy: 'restore writer drain', expiresAt: 0 };
   }
-  if (backupPaused && ![IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME].includes(channel)) {
+  if (backupPaused && !/** @type {string[]} */ ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME]).includes(channel)) {
     return { success: false, code: 'maintenance-in-progress', statusCode: 503, error: 'Engine backup writers are paused', heldBy: 'backup writer pause', expiresAt: 0 };
   }
   const backupWindow = getEngineMaintenance();
-  if (backupWindow?.kind === 'restore' && ![IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.REGIME_STOP_ALL].includes(channel)) {
+  if (backupWindow?.kind === 'restore' && !/** @type {string[]} */ ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.REGIME_STOP_ALL]).includes(channel)) {
     return { success: false, code: 'maintenance-in-progress', statusCode: 503, error: `Engine is paused for ${backupWindow.reason}`, heldBy: backupWindow.reason, expiresAt: backupWindow.expiresAt };
   }
-  if (backupWindow?.kind === 'backup' && ![IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME].includes(channel)) {
+  if (backupWindow?.kind === 'backup' && !/** @type {string[]} */ ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME]).includes(channel)) {
     return { success: false, code: 'maintenance-in-progress', statusCode: 503, error: 'Engine is paused for a backup', heldBy: backupWindow.reason, expiresAt: backupWindow.expiresAt };
   }
   if (MAINTENANCE_SAFE_CHANNELS.has(channel)) return null;

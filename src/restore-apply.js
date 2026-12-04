@@ -82,14 +82,33 @@ const STATUS = {
   INCOMPLETE: 'incomplete',
 };
 
+/** @type {{info: Function, warn: Function, error: Function}} */
 const NOOP_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
+
+/**
+ * Outcome of `attempt`. Each arm declares the other arm's field as absent so a
+ * caller can read `error` (or `value`) before narrowing on `ok`, which
+ * non-strict checking cannot do through a truthiness test.
+ * @typedef {{ok: true, value: any, error?: undefined} | {ok: false, value?: undefined, error: Error}} AttemptResult
+ */
+
+/**
+ * Outcome of `writeJournal`: the journal as written, or the failure.
+ * @typedef {{ok: true, journal: Object, error?: undefined} | {ok: false, journal?: undefined, error: Error}} JournalWriteResult
+ */
+
+/**
+ * Outcome of `withRestoreOwnership`: the operation's value, or why ownership
+ * or the operation failed.
+ * @typedef {{ok: true, value: any, error?: undefined} | {ok: false, value?: undefined, error: string}} OwnedResult
+ */
 
 /**
  * Run a filesystem operation and hand back the failure instead of throwing.
  * The whole module is fault-injection plumbing, so every step needs this; it is
  * the one try/catch here rather than one per call site.
  * @param {() => any} fn - Operation to run
- * @returns {{ok: true, value: any} | {ok: false, error: Error}} Outcome
+ * @returns {AttemptResult} Outcome
  */
 const attempt = (fn) => {
   try {
@@ -104,6 +123,11 @@ const attempt = (fn) => {
  * ESRCH is the only proof of death, and live or reused PIDs never expire with
  * time. Candidates use the restore bookkeeping prefix so archives skip them.
  */
+/**
+ * @param {string} dataDir
+ * @param {number} waitMs
+ * @returns {{ok: true, release: () => void, error?: undefined} | {ok: false, release?: undefined, error: string}}
+ */
 const acquireRestoreOwnership = (dataDir, waitMs) => {
   const acquired = attempt(() => acquireLock(path.join(dataDir, OWNER_DIR), {
     waitMs,
@@ -117,10 +141,16 @@ const acquireRestoreOwnership = (dataDir, waitMs) => {
   return { ok: true, release: acquired.value };
 };
 
-/** Never let a release error hide a result that must keep writers stopped. */
+/**
+ * Never let a release error hide a result that must keep writers stopped.
+ * @param {string} dataDir
+ * @param {number} waitMs
+ * @param {() => unknown} operation
+ * @returns {OwnedResult}
+ */
 const withRestoreOwnership = (dataDir, waitMs, operation) => {
   const owner = acquireRestoreOwnership(dataDir, waitMs);
-  if (!owner.ok) return owner;
+  if (owner.ok === false) return owner;
   const result = attempt(operation);
   const released = attempt(owner.release);
   if (!released.ok) return { ok: false, error: `Could not release restore ownership: ${released.error.message}` };
@@ -271,7 +301,7 @@ const planOperations = ({ dataDir, files, dirs, absent = [] }) => {
 /**
  * Read and validate the journal, if one is present.
  * @param {string} dataDir - Data directory
- * @returns {{present: false} | {present: true, ok: true, journal: Object} | {present: true, ok: false, error: string}} Journal state
+ * @returns {{present: false, ok?: undefined, journal?: undefined, error?: undefined} | {present: true, ok: true, journal: Object, error?: undefined} | {present: true, ok: false, journal?: undefined, error: string}} Journal state
  */
 const readJournal = (dataDir) => {
   const file = path.join(dataDir, JOURNAL_FILENAME);
@@ -320,7 +350,7 @@ const hasRestoreForExchange = (dataDir, exchange) => {
  * @param {string} dataDir - Data directory
  * @param {Object} journal - Journal object
  * @param {string} status - One of STATUS
- * @returns {{ok: true, journal: Object} | {ok: false, error: Error}} Write outcome
+ * @returns {JournalWriteResult} Write outcome
  */
 const writeJournal = (dataDir, journal, status) => {
   const next = { ...journal, status, updatedAt: new Date().toISOString() };
@@ -336,7 +366,7 @@ const writeJournal = (dataDir, journal, status) => {
  * @param {Object} journal - Journal object
  * The journal must be durably absent BEFORE any original is deleted. Otherwise
  * a crash during cleanup can leave a rollback marker with missing originals.
- * @returns {{ok: true, value: any} | {ok: false, error: Error}} Journal retirement outcome
+ * @returns {AttemptResult} Journal retirement outcome
  */
 const cleanupArtifacts = (dataDir, journal) => {
   const retired = attempt(() => {
@@ -601,7 +631,7 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
 
   // Success requires the durable commit marker too. A failed marker write is
   // still an uncommitted transaction and must use the same rollback path.
-  const committed = applied.ok ? writeJournal(dataDir, journal, STATUS.COMMITTED) : applied;
+  const committed = applied.ok === true ? writeJournal(dataDir, journal, STATUS.COMMITTED) : applied;
   if (!committed.ok) {
     const message = committed.error.message;
     logger.error(`❌ 💾 Restore failed after ${Date.now() - startedAt}ms applying ${filename}: ${message} — rolling back ${entries.length} destination(s)`, {

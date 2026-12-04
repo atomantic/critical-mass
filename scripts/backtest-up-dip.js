@@ -74,6 +74,12 @@ const parseSpread = (raw) => {
  * Run the strategy over candles[from..to). `decide` defaults to decideUpDip;
  * research variants wrap it (it also receives the bar index). `halfSpread` is BTC
  * dollars a side; `pick` chooses the contract.
+ * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
+ * @param {Array<Parameters<typeof decideUpDip>[0]['features']>} features
+ * @param {number} from
+ * @param {number} to
+ * @param {import('../src/updown/up-dip-setup').UpDipParams} params
+ * @param {{decide?: (input: Parameters<typeof decideUpDip>[0], index: number) => ReturnType<typeof decideUpDip>, halfSpread?: number, pick?: typeof pickContract}} [options]
  */
 function simulate(candles, features, from, to, params, { decide = decideUpDip, halfSpread = DEFAULT_HALF_SPREAD[params.range], pick = pickContract } = {}) {
   let pos = null, lastExitAt = null, pending = null

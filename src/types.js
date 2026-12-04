@@ -316,6 +316,7 @@
  * @property {number} vwapDistance - Distance from VWAP in ATR units
  * @property {number} recentSwing - Recent price swing range
  * @property {number} tradeImbalance - Buy/sell imbalance (-1 to +1)
+ * @property {number} volume24h - 24h rolling volume from the ticker feed (0 until a feed reports it)
  * @property {{magnitude: number, direction: 'up' | 'down' | 'neutral'}} momentum - Price momentum indicator
  * @property {Array<{price: number, size: number, side: string, timestamp: number}>} trades - Internal recent trades; non-enumerable and omitted from status snapshots
  * @property {number} lastUpdate - Timestamp of last market data update
@@ -368,6 +369,7 @@
  * @property {number} [initialCapital]
  * @property {number} [originalCapital] - Legacy capital before explicit deposits were tracked
  * @property {number} [depositedCapital] - Operator deposits, excluding profits
+ * @property {number} [dcaImportedAllocation] - DCA allocation already attributed to depositedCapital by a DCA import (#860 watermark)
  * @property {string[]} [announcedCaps]
  * @property {number} [lastHourlySummaryEventAt]
  * @property {string[]} [appliedSellCorrections]
@@ -419,6 +421,9 @@
  * @property {number} timestamp - Exchange timestamp
  * @property {number} ingestedAt - When fill was ingested
  * @property {string|null} cycleId - Trading cycle ID
+ * @property {number} [formatVersion] - Ledger row format version stamped on persist (LEDGER_FORMAT_VERSION)
+ * @property {number|null} [orderPlacedAt] - When the fill's order was placed, if known
+ * @property {number|null} [fillTimeMs] - Placement-to-fill latency (ms), null when placement time is unknown
  * @property {'order'|'link'|'timeframe'} [cycleAttribution] - How recalculateCycles placed a null-cycle fill into an existing cycle (#705)
  *
  * Order-level annotations (ORDER_LEVEL_FIELDS in fill-ledger.js; docs/pnl-architecture.md).
@@ -481,7 +486,12 @@
  */
 
 /**
- * @typedef {import('../shared/regime-fields.mjs').RegimeStrategyConfig & {feeRate?: number, insufficientFundsCooldownMs?: number}} RegimeStrategyConfig
+ * Stored fund config also carries fill-correction bookkeeping written by
+ * buy-/sell-fill-correction.js: the ids already credited to capital and the
+ * sub-cent remainder carried between capital corrections.
+ * @typedef {import('../shared/regime-fields.mjs').RegimeStrategyConfig & {feeRate?: number, insufficientFundsCooldownMs?: number,
+ *   appliedBuyCorrections?: string[], buyCorrectionCapitalRemainder?: number,
+ *   appliedSellCorrections?: string[], sellCorrectionCapitalRemainder?: number}} RegimeStrategyConfig
  */
 
 /**

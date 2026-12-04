@@ -1041,7 +1041,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   /**
    * Start the regime engine
-   * @returns {Promise<{success: boolean, error?: string}>}
+   * @returns {Promise<{success: boolean, error?: string, autoClosed?: boolean}>}
    */
   const startImpl = async () => {
     if (exchangeConfig.regime?.[LEGACY_CELESTIAL_FLAG] === false) {
@@ -1133,6 +1133,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     return { success: true };
   };
 
+  /** @type {ReturnType<typeof startImpl> | null} */
+  let startPromise = null;
   /**
    * Public start(): reentrancy-guarded wrapper around startImpl.
    *
@@ -1145,9 +1147,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * (startup recovery, getCurrentPrice, connectWebSocket) that can reject on a
    * transient exchange error — clearing isStarting in finally keeps a failed
    * start RETRYABLE instead of permanently bricking the engine instance (#113).
-   * @returns {Promise<{success: boolean, error?: string}>}
+   * @returns {Promise<{success: boolean, error?: string, autoClosed?: boolean}>}
    */
-  let startPromise = null;
   const start = async () => {
     if (isRunning || isStarting) {
       logger.warn(`⚠️ [${exchange}] ${modeLabel}Regime engine already ${isRunning ? 'running' : 'starting'}`);

@@ -46,6 +46,10 @@ const { clamp } = require('./volatility-utils');
  * @property {number} lastEvaluationTime - Last evaluation timestamp
  * @property {number} lastEvaluationCycle - Cycle count at last evaluation
  * @property {Array<{timestamp: number, tpMin: number, tpMax: number, holdbackRatio: number, reason: string}>} adjustmentHistory
+ * @property {Array<{impliedTpPct: number, timestamp: number}>} [volSamples] - Volatility-implied TP samples
+ * @property {HistogramBucket[]} [volHistogram] - Histogram of volSamples
+ * @property {number} [totalVolSampleCount]
+ * @property {number} [lastVolEvaluationTime]
  */
 
 const BUCKET_COUNT = 20;
@@ -102,7 +106,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   /** @type {CycleRecord[]} */
   let recentCycles = [];
 
-  /** @type {Array<{timestamp: number, tpMin: number, tpMax: number, holdback: number, reason: string}>} */
+  // Entries: {timestamp, tpMin, tpMax, holdbackRatio, reason}
   const adjustmentHistory = createAdjustmentHistory();
 
   let lastEvaluationTime = Date.now();

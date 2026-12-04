@@ -218,7 +218,7 @@ function runOwned(options = {}) {
     const handlers = FORWARDED_SIGNALS.map((signal) => {
       const handler = () => stop(signal);
       process.on(signal, handler);
-      return [signal, handler];
+      return /** @type {const} */ ([signal, handler]);
     });
 
     const finish = async (code) => {

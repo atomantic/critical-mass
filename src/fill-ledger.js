@@ -41,6 +41,9 @@ const { LEGACY_CONSUMPTION_KEY } = require('./fill-ledger-recalc');
 /**
  * @typedef {import('./types').Fill} Fill
  * @typedef {import('./types').RegimePositionState} RegimePositionState
+ * @typedef {Omit<RegimePositionState, 'realizedPnL' | 'realizedAssetPnL' | 'assetOnOrder'>} RebuiltPosition
+ *   Position totals rebuilt from ledger rows. Realized P&L and on-order asset
+ *   are not derivable from rows, so the rebuild leaves them out.
  */
 
 /**
@@ -120,6 +123,7 @@ const normalizeFillInput = (fillData) => {
  * @param {string} [productId] - Product ID (e.g. 'BTC-USDC') used to derive base currency for logs
  * @param {string} [pair] - Pair name; defaults to the exchange's default pair (resolved when ledger is created)
  * @param {Object} [opts] - Options
+ * @param {number} [opts.cycleCompleteSellRatio] - Sell/buy size ratio at which a cycle counts as complete
  * @param {boolean} [opts.quiet=false] - Suppress the routine "Loaded N fills" /
  *   "Restored active cycle" info logs. Read-only gateway consumers that
  *   construct a throwaway ledger per HTTP request set this so they don't spam
@@ -755,7 +759,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   /**
    * Rebuild position state from fills
    * @param {Fill[]} [fillsToProcess] - Specific fills to process (defaults to current cycle)
-   * @returns {RegimePositionState} Rebuilt position state
+   * @returns {RebuiltPosition} Rebuilt position state
    */
   const rebuildPositionFromFills = (fillsToProcess) => {
     const chronoFills = fillsToProcess || getCurrentCycleFills();

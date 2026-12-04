@@ -16,7 +16,7 @@ const freePort = async () => {
   const server = net.createServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const port = server.address().port;
+  const port = /** @type {import('net').AddressInfo} */ (server.address()).port;
   await new Promise(resolve => server.close(resolve));
   return port;
 };
@@ -59,7 +59,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       fs.mkdirSync(path.join(dir, 'admin/dist'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'admin/dist/index.html'), '<!doctype html><title>Synthetic audit fixture</title>');
     }
-    const config = JSON.parse(fs.readFileSync(path.join(dir, 'config.example.json')));
+    const config = JSON.parse(fs.readFileSync(path.join(dir, 'config.example.json'), 'utf8'));
     config.exchanges = {};
     for (const [exchange, pair] of FUNDS) {
       config.exchanges[exchange] ||= { pairs: {} };

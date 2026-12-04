@@ -134,6 +134,14 @@ const checkEngineStopped = async (exchange, pair) => {
 };
 
 /**
+ * $PORT and the PM2 port, deduplicated, valid ports only.
+ * @param {number} defaultPort
+ * @returns {number[]}
+ */
+const gatewayPorts = (defaultPort) =>
+  [...new Set([Number(process.env.PORT) || 0, defaultPort].filter(port => Number.isInteger(port) && port > 0))];
+
+/**
  * Is the gateway down? While it runs it owns its data writers (Convert DCA
  * serializes each fund's state.json under a process-local lock), so a second
  * process writing the same files races it.
@@ -143,9 +151,6 @@ const checkEngineStopped = async (exchange, pair) => {
  * @param {{defaultPort?: number}} [options] - defaultPort overrides the PM2 port (tests)
  * @returns {Promise<{safe: boolean, reason: string}>}
  */
-const gatewayPorts = (defaultPort) =>
-  [...new Set([Number(process.env.PORT) || 0, defaultPort].filter(port => Number.isInteger(port) && port > 0))];
-
 const checkGatewayStopped = async ({ defaultPort = PORTS.API } = {}) => {
   const ports = gatewayPorts(defaultPort);
   const explicit = (process.env.HOST || '').split(',').map(h => h.trim())
@@ -174,16 +179,16 @@ const checkGatewayStopped = async ({ defaultPort = PORTS.API } = {}) => {
 const claimGatewayListeners = async ({ defaultPort = PORTS.API, hosts = resolveListenHosts(process.env.HOST) } = {}) => {
   const servers = [];
   const release = async () => {
-    await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(() => resolve()))));
+    await Promise.all(servers.splice(0).map(server => /** @type {Promise<void>} */ (new Promise(resolve => server.close(() => resolve())))));
   };
   for (const host of hosts) {
     for (const port of gatewayPorts(defaultPort)) {
       const server = net.createServer(socket => socket.destroy());
       try {
-        await new Promise((resolve, reject) => {
+        await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
           server.once('error', reject);
           server.listen(port, host, resolve);
-        });
+        }));
       } catch (err) {
         await release();
         return {

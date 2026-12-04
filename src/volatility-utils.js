@@ -342,7 +342,7 @@ const calculateVWAPDistance = (price, vwap, atr) => {
 /**
  * Calculate EMA from a candle array and return the final value
  * Uses standard EMA: multiplier = 2/(period+1), seeded with SMA of first `period` values
- * @param {Candle[]} candles - Array of candles (oldest first)
+ * @param {Array<Pick<Candle, 'close'>>} candles - Array of candles (oldest first); only `close` is read
  * @param {number} period - EMA period
  * @returns {number} Final EMA value (0 if insufficient data)
  */
