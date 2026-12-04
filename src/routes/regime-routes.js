@@ -310,13 +310,6 @@ module.exports = (app, deps) => {
     res.json({ success: true, exchange, pair, ...result });
   }));
 
-  app.get('/api/:exchange/regime/open-orders', fundRoute(async (req, res) => {
-    const { exchange, pair } = req.fund;
-    const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_OPEN_ORDERS, {}, exchange, pair).catch(engineError);
-    if (result.success === false) return sendIpcFailure(res, result);
-    res.json({ success: true, exchange, pair, ...result });
-  }));
-
   app.post('/api/:exchange/regime/recalculate', proxyRegime(IPC_CHANNELS.REGIME_RECALCULATE, {
     payload: (req) => {
       const applyFlag = readBooleanFlag(req.body || {}, 'apply', false);

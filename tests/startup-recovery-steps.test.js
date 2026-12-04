@@ -372,50 +372,7 @@ describe('startup recovered position reconciliation', () => {
   }
 });
 
-describe('startup stale orders and cycle accounting', () => {
-  for (const retainUnknown of [true, false]) {
-    it(`cleans stale orders sequentially and ${retainUnknown ? 'retains unresolved IDs' : 'removes an exhausted retry list'}`, async () => {
-      const pair = `__startup_stale_${retainUnknown}__`;
-      const calls = [];
-      const eng = makeEngine(pair, {
-        cancelOrder: async id => {
-          calls.push(`cancel:${id}`);
-          if (id === 'cancelled-now') return { success: true };
-          throw new Error('cancellation unavailable');
-        },
-        getOrder: async id => {
-          calls.push(`status:${id}`);
-          return id === 'unknown' ? null : { status: id === 'still-open' ? 'OPEN' : id.toUpperCase() };
-        },
-      });
-      eng._getPositionState()._cancelOnStartup = ['cancelled-now', 'filled', 'cancelled', 'expired', 'failed', 'rejected',
-        ...(retainUnknown ? ['still-open', 'unknown', 'future-status'] : [])];
-
-      assert.equal((await eng.start()).success, true);
-      assert.deepEqual(calls, ['cancel:cancelled-now', 'cancel:filled', 'status:filled',
-        'cancel:cancelled', 'status:cancelled', 'cancel:expired', 'status:expired',
-        'cancel:failed', 'status:failed', 'cancel:rejected', 'status:rejected',
-        ...(retainUnknown ? ['cancel:still-open', 'status:still-open', 'cancel:unknown', 'status:unknown', 'cancel:future-status', 'status:future-status'] : [])]);
-      for (const position of [eng._getPositionState(), persistedPosition(pair)]) {
-        if (retainUnknown) assert.deepEqual(position._cancelOnStartup, ['still-open', 'unknown', 'future-status']);
-        else assert.equal(Object.hasOwn(position, '_cancelOnStartup'), false);
-      }
-    });
-  }
-
-  it('keeps a stale rejected order until its partial execution reaches the ledger', async () => {
-    const pair = '__startup_stale_partial__';
-    const eng = makeEngine(pair, {
-      cancelOrder: async () => ({ success: false }),
-      getOrder: async () => ({ status: 'REJECTED', filledSize: 0.001 }),
-    });
-    eng.getFillLedger().ingestFill({ tradeId: 'seen', orderId: 'accounted', side: 'sell',
-      price: '2000', size: '0.001', tradeTime: new Date().toISOString() });
-    eng._getPositionState()._cancelOnStartup = ['accounted', 'unaccounted'];
-    assert.equal((await eng.start()).success, true);
-    assert.deepEqual(persistedPosition(pair)._cancelOnStartup, ['unaccounted']);
-  });
-
+describe('startup cycle accounting', () => {
   for (const originalCapital of [500, 0]) {
     it(`restores completed cycles and the earliest APY date with original capital ${originalCapital}`, async () => {
       const pair = `__startup_accounting_${originalCapital}__`;

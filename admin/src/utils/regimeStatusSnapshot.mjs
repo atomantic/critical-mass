@@ -138,9 +138,7 @@ export function createFundStatusOwner({
 
     pendingProbe = null
     probeFailed = true
-    probeError = res.ok
-      ? 'Invalid status response'
-      : res.status ? `Status fetch failed: HTTP ${res.status}` : 'Status request failed'
+    probeError = res.ok ? 'Invalid status response' : res.error || 'Status request failed'
     notify()
     return false
   }

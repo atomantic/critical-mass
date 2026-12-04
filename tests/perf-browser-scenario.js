@@ -91,7 +91,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   check('Config idle makes no timer-driven HTTP reads', Object.keys(config.http).length === 0);
   check('Config idle receives only change-driven compact regime state frames', (config.ws['in regime:state']?.count || 0) <= 1 && (config.ws['in regime:state']?.bytes || 0) < 1024);
   check('Config does not hydrate historical fills', ![...Object.keys(configLoad.http), ...Object.keys(config.http)].some(key => /\/fills/.test(key)));
-  check('unmounted Transactions leaves no fills/open-orders polling', !Object.keys(config.http).some(key => /fills|open-orders|manual-trades/.test(key)));
+  check('unmounted Transactions leaves no fills and manual-trades polling', !Object.keys(config.http).some(key => /fills|manual-trades/.test(key)));
   check('stable Config reference reads are not repeatedly transferred', !Object.keys(config.http).some(key => /\/config(?:\?|$)/.test(key)));
   check('Transactions unmount preserves shell trade-event consumer', configState.tradeListeners === txState.tradeListeners);
   // A dashboard adds one fund status consumer; Overview adds one all-fund consumer.

@@ -84,7 +84,6 @@ beforeEach(() => {
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/preview-ladder?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',

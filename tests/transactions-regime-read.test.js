@@ -15,19 +15,13 @@ const harness = async () => {
 
   function readPage(pair, page = 0, revision) {
     const exchange = 'coinbase';
-    const pairQuery = `?pair=${pair}`;
     const query = new URLSearchParams({ paged: 'true', page: String(page), pair, ...(revision ? { revision } : {}) });
     const offset = calls.length;
-    const completion = reader.read({ exchange, pairQuery, query });
+    const completion = reader.read({ exchange, query });
     const requested = calls.slice(offset);
     const fillsUrl = `/api/${exchange}/regime/fills?${query}`;
-    const ordersUrl = `/api/${exchange}/regime/open-orders${pairQuery}`;
-    assert.deepEqual(requested.map(call => call.url).sort(), [fillsUrl, ordersUrl]);
-    return {
-      completion,
-      fills: requested.find(call => call.url === fillsUrl),
-      orders: requested.find(call => call.url === ordersUrl),
-    };
+    assert.deepEqual(requested.map(call => call.url), [fillsUrl]);
+    return { completion, fills: requested[0] };
   }
 
   return { reader, calls, readPage };
@@ -39,16 +33,13 @@ describe('Transactions page read ownership', () => {
     const old = readPage('BTC-USD');
     const fresh = readPage('ETH-USD');
     assert.equal(old.fills.signal.aborted, true);
-    assert.equal(old.orders.signal.aborted, true);
 
     fresh.fills.resolve(response({ fund: 'ETH-USD' }));
-    fresh.orders.resolve(response({ orders: [] }));
     const current = await fresh.completion;
     assert.equal(current.owned, true);
-    assert.equal(current.data.fillsData.fund, 'ETH-USD');
+    assert.equal(current.data.fund, 'ETH-USD');
 
     old.fills.resolve(response({ fund: 'BTC-USD' }));
-    old.orders.resolve(response({ orders: [] }));
     assert.equal((await old.completion).owned, false);
   });
 
@@ -64,16 +55,14 @@ describe('Transactions page read ownership', () => {
         return body.promise;
       },
     });
-    old.orders.resolve(response({ orders: [] }));
     await flush();
     assert.equal(decoding, true);
 
     const fresh = readPage('BTC-USD', 1);
     fresh.fills.resolve(response({ page: 1 }));
-    fresh.orders.resolve(response({ orders: [] }));
     const current = await fresh.completion;
     assert.equal(current.owned, true);
-    assert.equal(current.data.fillsData.page, 1);
+    assert.equal(current.data.page, 1);
     body.resolve({ page: 0 });
     assert.equal((await old.completion).owned, false);
   });
@@ -82,10 +71,9 @@ describe('Transactions page read ownership', () => {
     const { readPage, calls } = await harness();
     const initial = readPage('BTC-USD', 25, 'old');
     initial.fills.resolve(response({ code: 'STALE_FILL_REVISION' }, 409));
-    initial.orders.resolve(response({ orders: [] }));
     await flush();
 
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 2);
     const retry = calls.at(-1);
     const url = new URL(retry.url, 'http://localhost');
     assert.equal(url.pathname, '/api/coinbase/regime/fills');
@@ -96,7 +84,7 @@ describe('Transactions page read ownership', () => {
     retry.resolve(response({ revision: 'new', fills: [], pageInfo: { page: 0 } }));
     const result = await initial.completion;
     assert.equal(result.owned, true);
-    assert.equal(result.data.fillsData.revision, 'new');
+    assert.equal(result.data.revision, 'new');
     assert.ok(calls.filter(call => call.url.includes('/fills')).every(call => call.url.includes('paged=true')));
   });
 
@@ -104,10 +92,9 @@ describe('Transactions page read ownership', () => {
     const { reader, calls, readPage } = await harness();
     const initial = readPage('BTC-USD', 2, 'old');
     initial.fills.resolve(response({}, 409));
-    initial.orders.resolve(response({ orders: [] }));
     await flush();
 
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 2);
     const retry = calls.at(-1);
     reader.invalidate();
     assert.equal(retry.signal.aborted, true);

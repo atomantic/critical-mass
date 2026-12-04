@@ -3,7 +3,7 @@
  * Regime IPC request handlers.
  *
  * Registers the gateway -> engine `regime:*` request channels (status, pause,
- * resume, close, reopen, ladder, rollup, body TP, config, fills, open orders,
+ * resume, close, reopen, ladder, rollup, body TP, config, fills,
  * dry-run, unaccounted fills, manual trades, dismiss fills, convert DCA) on an
  * engine process's IPC server. Extracted verbatim from
  * engines/exchange-engine.js (issue #1325), following the same pattern as
@@ -286,26 +286,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     } catch (err) {
       return { running: false, success: false, error: err.message };
     }
-  });
-
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_OPEN_ORDERS, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (engine) {
-      // Use engine status pendingOrders which includes filledSize from partialFillTracker
-      const status = engine.getStatus();
-      return { running: true, orders: status.pendingOrders || [] };
-    }
-
-    const marketService = getMarketDataService(exchange, resolvedPair);
-    // Load the saved state only to surface a corrupt file to the operator.
-    const { error: stateError } = loadRegimeStateSafe(exchange, resolvedPair);
-    if (stateError) {
-      return { running: false, success: false, error: stateError };
-    }
-    const orders = marketService?.getOpenOrders ? [...marketService.getOpenOrders()] : [];
-
-    return { running: false, orders, exchange, pair: resolvedPair };
   });
 
   onRunningEngine(IPC_CHANNELS.REGIME_DRY_RUN_RESET, (engine) => (engine.isDryRun

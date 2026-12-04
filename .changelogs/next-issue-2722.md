@@ -1,0 +1,1 @@
+- A partly recovered manual sell now counts only the quantity bought back toward profit. The unrecovered proceeds stay out of realized P&L until the recovery buy fills.

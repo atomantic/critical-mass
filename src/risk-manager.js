@@ -346,24 +346,6 @@ const createRiskManager = (exchange, config, productId) => {
   };
 
   /**
-   * Calculate remaining capacity
-   * @param {RegimePositionState} position - Current position
-   * @param {number} currentPrice - Current BTC price
-   * @returns {{remainingAsset: number, remainingUsdc: number, remainingSteps: number}}
-   */
-  const getRemainingCapacity = (position, currentPrice) => {
-    const remainingAsset = config.maxAssetExposure ? roundAsset(config.maxAssetExposure - position.totalAsset) : Infinity;
-    const remainingUsdc = roundUSDC(config.maxUsdcDeployed - position.totalCostBasis);
-    const remainingSteps = config.maxCycleBuys - position.cycleBuys;
-
-    return {
-      remainingAsset: Math.max(0, remainingAsset),
-      remainingUsdc: Math.max(0, remainingUsdc),
-      remainingSteps: Math.max(0, remainingSteps),
-    };
-  };
-
-  /**
    * Get utilization percentages
    * @param {RegimePositionState} position - Current position
    * @returns {{btcUtilization: number, usdcUtilization: number, cycleBuysUtilization: number}}
@@ -540,7 +522,6 @@ const createRiskManager = (exchange, config, productId) => {
     updateDrawdown,
     checkAllCaps,
     canPlaceEntry,
-    getRemainingCapacity,
     getUtilization,
     getSummary,
     resetCycleTracking,

@@ -53,67 +53,38 @@ describe('getRegimeScale', () => {
 describe('calculateLiquidityFactor', () => {
   const sizer = makeSizer();
 
-  it('uses sqrt scaling when L2 depth is available', () => {
-    // depth / baseline = 4, sqrt(4) = 2.0
-    const factor = sizer.calculateLiquidityFactor(0, 40000, 10000);
-    assert.equal(factor, 2.0);
-  });
-
-  it('caps liquidity factor at liquidityFactorCap', () => {
-    // depth / baseline = 100, sqrt(100) = 10 => capped at 3.0
-    const factor = sizer.calculateLiquidityFactor(0, 1000000, 10000);
-    assert.equal(factor, 3.0);
-  });
-
-  it('returns sqrt(1) = 1.0 when depth equals baseline', () => {
-    const factor = sizer.calculateLiquidityFactor(0, 50000, 50000);
-    assert.equal(factor, 1.0);
-  });
-
   it('returns 1.0 for first entry (cycleBuys=0)', () => {
-    const factor = sizer.calculateLiquidityFactor(0, undefined, undefined, 100000, 100000);
+    const factor = sizer.calculateLiquidityFactor(0, 100000, 100000);
     assert.equal(factor, 1.0);
   });
 
   it('returns 1.0 when no avgCostBasis provided', () => {
-    const factor = sizer.calculateLiquidityFactor(3, undefined, undefined, 100000, undefined);
+    const factor = sizer.calculateLiquidityFactor(3, 100000, undefined);
     assert.equal(factor, 1.0);
   });
 
   it('returns 1.0 when price is at avg cost basis', () => {
-    const factor = sizer.calculateLiquidityFactor(3, undefined, undefined, 100000, 100000);
+    const factor = sizer.calculateLiquidityFactor(3, 100000, 100000);
     assert.equal(factor, 1.0);
   });
 
   it('scales proportionally when price is below avg cost', () => {
     // avgCost=100000, price=97500 => divergence=2.5%, scalePct=5
     // factor = 1 + (2.5/5) * (3.0-1) = 1 + 0.5 * 2 = 2.0
-    const factor = sizer.calculateLiquidityFactor(3, undefined, undefined, 97500, 100000);
+    const factor = sizer.calculateLiquidityFactor(3, 97500, 100000);
     assert.equal(factor, 2.0);
   });
 
   it('caps at liquidityFactorCap when divergence exceeds scale', () => {
     // avgCost=100000, price=90000 => divergence=10%, scalePct=5
     // factor = 1 + (10/5) * (3.0-1) = 1 + 2 * 2 = 5.0 => capped at 3.0
-    const factor = sizer.calculateLiquidityFactor(3, undefined, undefined, 90000, 100000);
+    const factor = sizer.calculateLiquidityFactor(3, 90000, 100000);
     assert.equal(factor, 3.0);
   });
 
   it('returns 1.0 when price is above avg cost (no negative divergence)', () => {
-    const factor = sizer.calculateLiquidityFactor(3, undefined, undefined, 105000, 100000);
+    const factor = sizer.calculateLiquidityFactor(3, 105000, 100000);
     assert.equal(factor, 1.0);
-  });
-
-  it('falls back to divergence path when baselineDepth is zero', () => {
-    // baselineDepth <= 0 triggers divergence fallback; price 2.5% below avg
-    const factor = sizer.calculateLiquidityFactor(5, 10000, 0, 97500, 100000);
-    assert.equal(factor, 2.0);
-  });
-
-  it('handles fractional depth ratios (< 1.0)', () => {
-    // depth / baseline = 0.25, sqrt(0.25) = 0.5
-    const factor = sizer.calculateLiquidityFactor(0, 2500, 10000);
-    assert.equal(factor, 0.5);
   });
 });
 
@@ -165,20 +136,6 @@ describe('calculateEntrySize', () => {
     });
     // remaining = max(0, 500-600) = 0
     assert.equal(result.sizeUsdc, 0);
-  });
-
-  it('includes bidDepth in liquidity factor when provided', () => {
-    const sizer = makeSizer();
-    const result = sizer.calculateEntrySize({
-      regime: 'HARVEST',
-      cycleBuys: 0,
-      totalCostBasis: 0,
-      bidDepthUsdc: 40000,
-      baselineDepth: 10000,
-    });
-    // base=100, harvestScale=0.5, liquidityFactor=sqrt(4)=2.0
-    // 100 * 0.5 * 2.0 = 100
-    assert.equal(result.sizeUsdc, 100);
   });
 
   it('sizeBTC is always 0 (calculated later after price known)', () => {
@@ -233,29 +190,6 @@ describe('calculateBTCQuantity', () => {
   it('handles very small USDC amounts', () => {
     // 0.01 / 100000 = 0.0000001 BTC = 10 sats
     assert.equal(sizer.calculateBTCQuantity(0.01, 100000), 0.0000001);
-  });
-});
-
-// ============================================================================
-// meetsMinimum
-// ============================================================================
-describe('meetsMinimum', () => {
-  const sizer = makeSizer();
-
-  it('returns true when size equals minimum', () => {
-    assert.equal(sizer.meetsMinimum(10, 10), true);
-  });
-
-  it('returns true when size exceeds minimum', () => {
-    assert.equal(sizer.meetsMinimum(15, 10), true);
-  });
-
-  it('returns false when size is below minimum', () => {
-    assert.equal(sizer.meetsMinimum(5, 10), false);
-  });
-
-  it('returns true for zero size when minimum is zero', () => {
-    assert.equal(sizer.meetsMinimum(0, 0), true);
   });
 });
 
@@ -321,110 +255,10 @@ describe('calculateTakeProfitSize', () => {
 });
 
 // ============================================================================
-// getSizingSummary
-// ============================================================================
-describe('getSizingSummary', () => {
-  it('formats factors into a readable summary string', () => {
-    const sizer = makeSizer();
-    const summary = sizer.getSizingSummary({
-      base: 100,
-      regimeScale: 1.5,
-      liquidityFactor: 1.2,
-      remainingBudget: 4500,
-      regime: 'TREND',
-      cycleBuys: 2,
-      currentPrice: 97500,
-      avgCostBasis: 100000,
-    });
-    assert.equal(summary, 'base=$100 regime=TREND(1.5) liq=1.20 div=2.5% buys=2 budget=$4500');
-  });
-
-  it('handles zero values gracefully', () => {
-    const sizer = makeSizer();
-    const summary = sizer.getSizingSummary({
-      base: 0,
-      regimeScale: 0,
-      liquidityFactor: 0,
-      remainingBudget: 0,
-      regime: 'HARVEST',
-      cycleBuys: 0,
-      currentPrice: undefined,
-      avgCostBasis: undefined,
-    });
-    assert.equal(summary, 'base=$0 regime=HARVEST(0) liq=0.00 div=0.0% buys=0 budget=$0');
-  });
-});
-
-// ============================================================================
-// previewLadder
-// ============================================================================
-describe('previewLadder', () => {
-  it('returns an array of uniform steps (no divergence data in preview)', () => {
-    const sizer = makeSizer();
-    const preview = sizer.previewLadder('TREND', 5);
-    assert.ok(Array.isArray(preview));
-    assert.ok(preview.length > 0);
-    assert.equal(preview[0].step, 0);
-    // Without price/avgCostBasis, all steps have factor=1.0 (uniform sizing)
-    for (let i = 1; i < preview.length; i++) {
-      assert.equal(preview[i].sizeUsdc, preview[0].sizeUsdc,
-        `step ${i} size ${preview[i].sizeUsdc} === step 0 size ${preview[0].sizeUsdc}`);
-    }
-  });
-
-  it('stops when budget is exhausted', () => {
-    const sizer = makeSizer({ maxUsdcDeployed: 200, baseSizeUsdc: 100 });
-    const preview = sizer.previewLadder('TREND', 20);
-    const totalDeployed = preview.reduce((sum, s) => sum + s.sizeUsdc, 0);
-    assert.ok(totalDeployed <= 200, `Total deployed ${totalDeployed} <= 200`);
-  });
-
-  it('defaults to 10 max steps', () => {
-    const sizer = makeSizer({ maxUsdcDeployed: 1000000 });
-    const preview = sizer.previewLadder('TREND');
-    assert.ok(preview.length <= 10);
-  });
-
-  it('returns empty array when budget is zero', () => {
-    const sizer = makeSizer({ maxUsdcDeployed: 0 });
-    const preview = sizer.previewLadder('TREND', 5);
-    assert.equal(preview.length, 0);
-  });
-});
-
-// ============================================================================
-// calculateTotalLadder
-// ============================================================================
-describe('calculateTotalLadder', () => {
-  it('sums all step sizes from previewLadder', () => {
-    const sizer = makeSizer();
-    const total = sizer.calculateTotalLadder('TREND', 5);
-    const preview = sizer.previewLadder('TREND', 5);
-    const expectedTotal = preview.reduce((sum, s) => sum + s.sizeUsdc, 0);
-    assert.equal(total, expectedTotal);
-  });
-
-  it('returns 0 when budget is zero', () => {
-    const sizer = makeSizer({ maxUsdcDeployed: 0 });
-    const total = sizer.calculateTotalLadder('TREND', 5);
-    assert.equal(total, 0);
-  });
-
-  it('respects regime differences in total deployment', () => {
-    const sizer = makeSizer();
-    const harvestTotal = sizer.calculateTotalLadder('HARVEST', 10);
-    const trendTotal = sizer.calculateTotalLadder('TREND', 10);
-    // TREND (scale 1.5) should deploy more than HARVEST (scale 0.5)
-    assert.ok(trendTotal > harvestTotal,
-      `TREND total ${trendTotal} > HARVEST total ${harvestTotal}`);
-  });
-});
-
-// ============================================================================
 // Integration / cross-function tests
 // ============================================================================
 describe('Integration: full sizing workflow', () => {
-  it('entry size -> BTC quantity -> meets minimum check', () => {
+  it('converts the calculated entry size to BTC', () => {
     const sizer = makeSizer();
     const entry = sizer.calculateEntrySize({
       regime: 'TREND',
@@ -434,8 +268,6 @@ describe('Integration: full sizing workflow', () => {
     const btcQty = sizer.calculateBTCQuantity(entry.sizeUsdc, 100000);
     // 150 USDC / 100000 = 0.0015 BTC
     assert.equal(btcQty, 0.0015);
-    assert.equal(sizer.meetsMinimum(entry.sizeUsdc, 10), true);
-    assert.equal(sizer.meetsMinimum(entry.sizeUsdc, 200), false);
   });
 
   it('sizes up when price drops below avg cost basis', () => {

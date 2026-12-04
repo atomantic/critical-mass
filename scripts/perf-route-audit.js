@@ -116,13 +116,11 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   [first] = await Promise.all([
     client.get(`/api/${exchange}${pagedQuery}`),
     client.get(`/api/${exchange}/regime/status${pairQuery}`),
-    client.get(`/api/${exchange}/regime/open-orders${pairQuery}`),
   ]);
   timeToUsefulMs = Math.round(collector.now() - t0);
   poll = setInterval(() => {
     client.get(`/api/${exchange}${pagedQuery}`).catch(() => {});
     client.get(`/api/${exchange}/regime/status${pairQuery}`).catch(() => {});
-    client.get(`/api/${exchange}/regime/open-orders${pairQuery}`).catch(() => {});
   }, pollMs);
   await sleep(pollMs + 300);
   clearInterval(poll); // unmount: Transactions leaves the route

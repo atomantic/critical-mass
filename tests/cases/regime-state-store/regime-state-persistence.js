@@ -4,7 +4,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { getRegimeStateFile } = require('../../../src/regime-state-store');
+const path = require('node:path');
+const { getRegimeStateFile, loadFundRegimeState, saveFundRegimeState } = require('../../../src/regime-state-store');
 
 const { createEngineStatePersistence, RELOADABLE_STATE_FIELDS } = require('../../../src/regime-state-persistence');
 
@@ -114,7 +115,6 @@ describe('createEngineStatePersistence (issue #1604)', () => {
       { realizedPnL: -15 },
       { pendingEntryOrders: [{ orderId: 'resting-entry' }] },
       { lifecycle: 'closed' },
-      { _cancelOnStartup: ['stale-sell'] },
       { orphanGate: { orders: { orphan: { matchedBodyIds: ['body'], maxExecuted: 0, reason: 'unresolved', since: 1 } } } },
     ]) {
       saved = { position };
@@ -124,6 +124,30 @@ describe('createEngineStatePersistence (issue #1604)', () => {
       assert.equal(restored.cyclesCompleted, 0);
       for (const [field, value] of Object.entries(position)) assert.deepEqual(restored[field], value);
     }
+  });
+
+  it('warns about retired startup cancellation IDs and drops the key on save', (t) => {
+    const exchange = 'coinbase';
+    const pair = '__test2715__';
+    const stateFile = getRegimeStateFile(exchange, pair);
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify({
+      position: { _saveVersion: 1, _cancelOnStartup: ['stale-sell', 'stale-buy'] },
+      regime: {},
+    }));
+
+    const warn = t.mock.method(console, 'warn', () => {});
+    const loaded = loadFundRegimeState(exchange, pair);
+    assert.equal(Object.hasOwn(loaded.position, '_cancelOnStartup'), false);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /stale-sell.*stale-buy/);
+
+    saveFundRegimeState(exchange, pair, loaded);
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(Object.hasOwn(saved.position, '_cancelOnStartup'), false);
+    assert.equal(saved.position._saveVersion, 2);
+    loadFundRegimeState(exchange, pair);
+    assert.equal(warn.mock.callCount(), 1);
   });
 
   it('syncActiveCycleIdAfterRecalc translates an existing marker through the rename map', () => {

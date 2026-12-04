@@ -39,20 +39,11 @@ const { computeEntryBid } = require('./executor-order-math');
  * @property {number|null} fillPrice - Actual fill price
  */
 
-/**
- * @typedef {Object} DecisionLogEntry
- * @property {number} timestamp - Decision timestamp
- * @property {'entry_placed' | 'entry_filled' | 'entry_cancelled' | 'tp_placed' | 'tp_filled' | 'tp_cancelled' | 'entry_blocked'} action - Action type
- * @property {string} regime - Current regime
- * @property {number} price - Market price at decision
- * @property {Object} details - Additional details
- */
-
 // Bound the retained filled-order history. Unbounded growth meant a long-lived
 // dry-run (e.g. 1-min cadence for weeks) accumulated tens of thousands of orders
 // that were serialized synchronously into dry-run-state.json on every debounced
 // save, and re-scanned on every fill — growing event-loop stalls on a live
-// process (#213E). Mirrors the decisionLog 1000-entry cap.
+// process (#213E).
 const MAX_FILLED_ORDERS = 1000;
 
 let orderIdCounter = 0;
@@ -105,9 +96,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const logger = deps.logger || createContextLogger({ exchange, pair: productId, mode: 'dry-run' });
   let priceIncrement = 0.01; // Updated via setPriceIncrement from product details
 
-  /** @type {DecisionLogEntry[]} */
-  const decisionLog = [];
-
   /** @type {SimulatedOrder[]} */
   const filledOrders = [];
 
@@ -134,29 +122,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   let simulatedTotalSold = 0;
 
   /**
-   * Log a decision
-   * @param {DecisionLogEntry['action']} action - Action type
-   * @param {string} regime - Current regime
-   * @param {number} price - Market price
-   * @param {Object} details - Additional details
-   */
-  const logDecision = (action, regime, price, details) => {
-    const entry = {
-      timestamp: Date.now(),
-      action,
-      regime,
-      price,
-      details,
-    };
-    decisionLog.push(entry);
-
-    // Keep log size manageable (last 1000 entries)
-    if (decisionLog.length > 1000) {
-      decisionLog.shift();
-    }
-  };
-
-  /**
    * Place entry bid (simulated)
    * @param {number} sizeUsdc - Order size in USDC
    * @param {number} currentBid - Current best bid
@@ -175,7 +140,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     const offsetBps = effectiveOffsetBps ?? config.entryOffsetBps;
     const entry = computeEntryBid({ bestBid: currentBid, bestAsk: currentAsk, offsetBps, priceIncrement });
     if ('rejected' in entry) {
-      logDecision('entry_blocked', 'N/A', currentBid, { reason: entry.rejected });
       return { success: false, errorMessage: entry.rejected };
     }
 
@@ -199,14 +163,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     };
 
     pendingOrders.set(orderId, order);
-
-    logDecision('entry_placed', 'N/A', currentBid, {
-      orderId,
-      bidPrice,
-      assetQty,
-      sizeUsdc,
-      offsetBps,
-    });
 
     logger.info(
       `🧪 [${exchange}] [DRY-RUN] Entry bid placed: ${assetQty} ${baseCurrency} @ ${fmtPrice(bidPrice)} (size $${sizeUsdc}) offset=${offsetBps}bps stale=${Math.round((staleMs ?? config.orderStaleMs) / 1000)}s`,
@@ -246,11 +202,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
           // Cancel stale entries that haven't filled (ladder entries are persistent)
           order.status = 'cancelled';
           pendingOrders.delete(orderId);
-          logDecision('entry_cancelled', 'N/A', currentPrice, {
-            orderId,
-            reason: 'stale_order',
-            ageMs: now - order.placedAt,
-          });
           logger.info(
             `🧪 [${exchange}] [DRY-RUN] Entry cancelled (stale after ${Math.round((now - order.placedAt) / 1000)}s): ${orderId}`,
             { orderId, orderType: 'entry', reason: 'stale_order', ageMs: now - order.placedAt, currentPrice }
@@ -306,13 +257,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       // Store cost basis on order for UI display
       order.costBasis = costBasis;
 
-      logDecision('entry_filled', 'N/A', fillPrice, {
-        orderId,
-        assetQty: order.size,
-        fillPrice,
-        costBasis,
-        totalBought: simulatedTotalBought,
-      });
       logger.info(
         `🧪 [${exchange}] [DRY-RUN] ${order.type === 'ladder_entry' ? 'Ladder entry' : 'Entry'} FILLED: ${order.size} ${baseCurrency} @ ${fmtPrice(fillPrice)}`,
         { orderId, orderType: order.type, assetQty: order.size, fillPrice, costBasis, totalBought: simulatedTotalBought }
@@ -364,13 +308,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
 
       recordFilledOrder({ ...order });
 
-      logDecision('tp_filled', 'N/A', fillPrice, {
-        orderId,
-        assetQty: order.size,
-        fillPrice,
-        pnl,
-        isBody: true,
-      });
       logger.info(
         `🧪 [${exchange}] [DRY-RUN] Body TP FILLED: ${order.size} ${baseCurrency} @ ${fmtPrice(fillPrice)}, PnL=$${pnl.toFixed(2)}`,
         { orderId, bodyId: bodyInfo?.bodyId, orderType: 'body_tp', assetQty: order.size, fillPrice, pnl, holdbackAsset }
@@ -578,15 +515,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
         assetQty: level.assetQty,
       });
 
-      logDecision('entry_placed', 'N/A', level.price, {
-        orderId,
-        bidPrice: level.price,
-        assetQty: level.assetQty,
-        sizeUsdc: level.sizeUsdc,
-        ladderIndex: level.index,
-        isLadder: true,
-      });
-
       logger.info(
         `🧪 [${exchange}] [DRY-RUN] Ladder order placed [rung ${level.index}]: ${level.assetQty} ${baseCurrency} @ ${fmtPrice(level.price)} ($${level.sizeUsdc})`,
         { orderId, orderType: 'ladder_entry', side: 'buy', assetQty: level.assetQty, sizeUsdc: level.sizeUsdc, price: level.price, ladderIndex: level.index }
@@ -609,11 +537,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
         order.status = 'cancelled';
         pendingOrders.delete(orderId);
         cancelled++;
-        logDecision('entry_cancelled', 'N/A', order.price, {
-          orderId,
-          reason: 'ladder_cancelled',
-          ladderIndex: order.ladderIndex,
-        });
         logger.info(
           `🧪 [${exchange}] [DRY-RUN] Ladder order cancelled: ${orderId}`,
           { orderId, orderType: 'ladder_entry', reason: 'ladder_cancelled' }
@@ -639,15 +562,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    */
   const clearTimers = () => {
     // No-op in dry-run mode
-  };
-
-  /**
-   * Get decision log
-   * @param {number} [limit] - Maximum entries to return
-   * @returns {DecisionLogEntry[]}
-   */
-  const getDecisionLog = (limit = 100) => {
-    return decisionLog.slice(-limit);
   };
 
   /**
@@ -701,7 +615,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     isDryRun: true,
     pendingOrders: Array.from(pendingOrders.values()),
     filledOrders: [...filledOrders],
-    decisionLog: decisionLog.slice(-50),
     pnl: getSimulatedPnL(),
   });
 
@@ -711,7 +624,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const resetDryRunState = () => {
     pendingOrders.clear();
     bodyTpOrders.clear();
-    decisionLog.length = 0;
     filledOrders.length = 0;
     simulatedRealizedPnL = 0;
     simulatedRealizedAssetPnL = 0;
@@ -836,7 +748,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     // Dry-run specific methods
     checkTpFills,
     checkEntryFills,
-    getDecisionLog,
     getFilledOrders,
     getSimulatedPnL,
     getDryRunState,

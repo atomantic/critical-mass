@@ -55,7 +55,6 @@ async function startFixture({ fills = 30000, statusIntervalMs = 1000 } = {}) {
     res.json({ success: true, exchange: req.params.exchange, ...result });
   });
   app.get('/api/:exchange/regime/status', (req, res) => res.json({ success: true, status: { regime: 'range' } }));
-  app.get('/api/:exchange/regime/open-orders', (req, res) => res.json({ success: true, orders: [] }));
   const server = http.createServer(app);
   const io = createRealtimeBus({ httpServer: server, rooms: EXCHANGES });
   const timer = setInterval(() => {

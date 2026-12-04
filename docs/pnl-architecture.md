@@ -109,6 +109,14 @@ derivation.
 takes ONE bodyPnl value per orderId — summing across partials would multiply
 the pnl by N. See the dedup logic in `computeRealizedFromCyclePairs`.
 
+For a sell without a P&L annotation, pairing charges linked buy cost only for
+the quantity sold. If a sell exceeds its positive linked buy quantity by more
+than the one-satoshi recovery tolerance, only the covered share of net proceeds
+is realized: `net proceeds × linked size / sold size − linked cost`. The
+uncovered quantity counts toward `unpairedSellQty` and the sale books no
+holdback. Each additional recovery buy stamped with the same sell order covers
+more of the original sale.
+
 ### Total P&L display
 
 ```
