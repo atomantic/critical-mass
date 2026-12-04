@@ -39,6 +39,7 @@ const { applyCycleBuysAutoReset } = require('./cycle-buys-baseline');
 const { tradeEvents } = require('./trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
+const { trimLadderToLimits } = require('./ladder-calculator');
 const { resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps } = require('./regime-pure-helpers');
 
 /**
@@ -259,6 +260,24 @@ const createEntryEvaluator = ({
     // re-evaluates — rather than queue: taken without waiting, so held for the
     // whole placement and a sweep requested meanwhile runs after it.
     await engineLocks.withEntryLock(() => engineLocks.withLadderLock(async () => {
+      // A reactive bid already resting would stack its cost on top of this
+      // ladder (reactive entries take the entry lock too, so under it this
+      // count is stable).
+      if (getOrderExecutor().getPendingCounts().entries > 0) return;
+
+      // Cycle-buys cap, as in reactive mode: each rung that fills is a cycle
+      // buy, so the ladder may not plan more rungs than the cap leaves room for.
+      const cycleCheck = riskManager.checkCycleBuysLimit(positionState.cycleBuys);
+      if (cycleCheck.shouldReset) {
+        logger.info(`🔄 [${exchange}] Cycle buys auto-reset triggered, resetting buys ${positionState.cycleBuys} -> 0`);
+        applyCycleBuysAutoReset(positionState, fillLedger);
+      }
+      if (!cycleCheck.allowed) {
+        reportEntryRiskCheck(cycleCheck);
+        return;
+      }
+      const remainingRungs = Math.max(0, config.maxCycleBuys - positionState.cycleBuys);
+
       // Calculate remaining budget, capped at actual available balance
       let remainingBudget = config.maxUsdcDeployed - getAllocatedCapital();
       const quoteCurrency = getQuoteCurrency(productId);
@@ -288,7 +307,20 @@ const createEntryEvaluator = ({
 
       const placeLadder = async () => {
         // Build ladder first to determine actual level count (may be fewer than config due to min-size filtering)
-        const ladder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement());
+        const builtLadder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement());
+        // Keep only the rungs the cycle-buys and asset-exposure caps still allow
+        const ladder = trimLadderToLimits(builtLadder, {
+          maxRungs: remainingRungs,
+          fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset, cumulativeAsset).allowed,
+        });
+        if (ladder.levels.length < builtLadder.levels.length) {
+          logger.info(`✂️ [${exchange}] Ladder trimmed ${builtLadder.levels.length} -> ${ladder.levels.length} rungs (maxCycleBuys=${config.maxCycleBuys}, cycleBuys=${positionState.cycleBuys}, maxAssetExposure=${config.maxAssetExposure || 'off'})`);
+        }
+        if (ladder.levels.length === 0 && builtLadder.levels.length > 0) {
+          // Nothing fits under the asset cap (the cycle-buys room was checked above)
+          reportEntryRiskCheck(riskManager.checkAssetCap(positionState.totalAsset, builtLadder.levels[0].assetQty));
+          return;
+        }
 
         if (ladder.levels.length === 0) {
           if (!getBudgetExhaustedWarningLogged()) {
@@ -306,6 +338,9 @@ const createEntryEvaluator = ({
           logger.warn(`⚠️ [${exchange}] Insufficient order slots for ladder: need ${requiredSlots}, max=${config.maxOpenOrders}, current=${pendingCounts.total}`);
           return;
         }
+
+        // Every ladder-level cap passed (the cycle-buys check above, the asset cap here)
+        reportEntryRiskCheck({ allowed: true, reason: null });
 
         logger.info(`📊 [${exchange}] Building ladder: ${ladderCalculator.getSummary(ladder)}`);
 
@@ -370,6 +405,31 @@ const createEntryEvaluator = ({
     setAnnouncedCaps(new Set(blocking.keys()));
   };
 
+  /**
+   * Announce and log a risk-check outcome, once per block episode. Shared by
+   * the reactive and ladder paths so both alert and log through the same
+   * latches.
+   * @param {{allowed: boolean, reason: string|null}} riskCheck
+   * @returns {boolean} true when the entry is allowed
+   */
+  const reportEntryRiskCheck = (riskCheck) => {
+    const reason = riskCheck.allowed ? '' : String(riskCheck.reason);
+    announceCapTransitions(reason);
+    if (riskCheck.allowed) {
+      setLoggedEntryBlockKinds(new Set());
+      return true;
+    }
+    // Log once per block episode: only when a new block kind appears, not on
+    // every tick while the same caps/pauses persist (values like the drawdown
+    // % drift tick to tick, so key on the kind, not the full reason).
+    const kinds = new Set(reason.split(',').map((part) => part.trim().split(':')[0]));
+    if ([...kinds].some((kind) => !getLoggedEntryBlockKinds().has(kind))) {
+      logger.warn(`⚠️ [${exchange}] Entry blocked: ${reason}`);
+    }
+    setLoggedEntryBlockKinds(kinds);
+    return false;
+  };
+
   /** Arm the insufficient-funds cooldown; returns its duration in ms. */
   const startInsufficientFundsCooldown = () => {
     const cooldownMs = config.insufficientFundsCooldownMs || 60000;
@@ -427,20 +487,7 @@ const createEntryEvaluator = ({
       applyCycleBuysAutoReset(positionState, fillLedger);
     }
 
-    announceCapTransitions(riskCheck.allowed ? '' : riskCheck.reason);
-
-    if (!riskCheck.allowed) {
-      // Log once per block episode: only when a new block kind appears, not on
-      // every tick while the same caps/pauses persist (values like the drawdown
-      // % drift tick to tick, so key on the kind, not the full reason).
-      const kinds = new Set(riskCheck.reason.split(',').map((part) => part.trim().split(':')[0]));
-      if ([...kinds].some((kind) => !getLoggedEntryBlockKinds().has(kind))) {
-        logger.warn(`⚠️ [${exchange}] Entry blocked: ${riskCheck.reason}`);
-      }
-      setLoggedEntryBlockKinds(kinds);
-      return;
-    }
-    setLoggedEntryBlockKinds(new Set());
+    if (!reportEntryRiskCheck(riskCheck)) return;
 
     // Check for zero/budget-exhausted (with spam protection)
     if (sizing.sizeUsdc <= 0) {

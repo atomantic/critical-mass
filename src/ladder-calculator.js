@@ -49,6 +49,29 @@ const applyAutoLadderSizing = (ladder, options) => {
 };
 
 /**
+ * Trim a ladder to the rungs the fund's risk limits still allow. Rungs run
+ * closest-to-price first and are kept in that order, stopping at the first
+ * rung that would break a limit: at most `maxRungs` rungs, and every kept
+ * prefix must satisfy `fitsAssetCap(Σ assetQty)`.
+ * @template {{levels: {assetQty: number, sizeUsdc: number}[], totalBudget: number}} T
+ * @param {T} ladder
+ * @param {{maxRungs: number, fitsAssetCap: (cumulativeAsset: number) => boolean}} limits
+ * @returns {T} the ladder itself when nothing is trimmed
+ */
+const trimLadderToLimits = (ladder, { maxRungs, fitsAssetCap }) => {
+  const levels = [];
+  let cumulativeAsset = 0;
+  for (const level of ladder.levels) {
+    if (levels.length >= maxRungs) break;
+    cumulativeAsset += level.assetQty;
+    if (!fitsAssetCap(cumulativeAsset)) break;
+    levels.push(level);
+  }
+  if (levels.length === ladder.levels.length) return ladder;
+  return { ...ladder, levels, totalBudget: roundUSDC(levels.reduce((sum, level) => sum + level.sizeUsdc, 0)) };
+};
+
+/**
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
  */
 
@@ -387,4 +410,5 @@ const createLadderCalculator = (exchange, config) => {
 module.exports = {
   createLadderCalculator,
   applyAutoLadderSizing,
+  trimLadderToLimits,
 };

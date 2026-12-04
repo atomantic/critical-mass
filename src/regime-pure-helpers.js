@@ -98,17 +98,19 @@ const isInsufficientFundsMessage = (msg) => {
 };
 
 /**
- * Final entry size after the macro multiplier: if the remaining budget can't fit
- * 2 orders at minimum, spend it all in one last order (only when it is at least
- * the minimum); otherwise floor at the minimum. Zero-size regimes stay zero.
+ * Final entry size after the macro multiplier, never above the remaining budget
+ * (a macro boost or the minimum-size floor must not push a buy past
+ * maxUsdcDeployed). A budget below the minimum order size is exhausted: 0. If
+ * the remaining budget can't fit 2 orders at minimum, spend it all in one last
+ * order; otherwise floor at the minimum. Zero-size regimes stay zero.
  * @param {{ sizing: { sizeUsdc: number }, macroMult: { sizeMult: number }, minSize: number, remainingBudget: number }} args
  * @returns {number}
  */
 const sizeEntry = ({ sizing, macroMult, minSize, remainingBudget }) => {
   const sizeUsdc = roundUSDC(sizing.sizeUsdc * macroMult.sizeMult);
-  if (sizeUsdc <= 0) return sizeUsdc;
-  if (remainingBudget >= minSize && remainingBudget < minSize * 2) return remainingBudget;
-  return Math.max(sizeUsdc, minSize);
+  if (sizeUsdc <= 0 || remainingBudget < minSize) return 0;
+  if (remainingBudget < minSize * 2) return remainingBudget;
+  return Math.min(Math.max(sizeUsdc, minSize), remainingBudget);
 };
 
 const ENTRY_OFFSET_KEY_BY_MOMENTUM = { up: 'entryOffsetUpBps', down: 'entryOffsetDownBps' };

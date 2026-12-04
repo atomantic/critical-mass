@@ -12,6 +12,8 @@ const { createEntryEvaluator, CAP_ALERT_LABELS } = require('../src/regime-entry'
 const { createEngineLocks } = require('../src/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
+const { createRiskManager } = require('../src/risk-manager');
+const { sizeEntry } = require('../src/regime-pure-helpers');
 
 const make = (overrides = {}) => {
   const calls = [];
@@ -73,6 +75,8 @@ const make = (overrides = {}) => {
     riskManager: {
       canPlaceEntry: () => { calls.push('riskManager.canPlaceEntry'); return riskCheck; },
       getState: () => ({ isDrawdownPaused: false }),
+      checkCycleBuysLimit: () => ({ allowed: true, reason: null, shouldReset: false }),
+      checkAssetCap: () => ({ allowed: true, reason: null }),
     },
     ladderCalculator: { getSummary: () => 'summary' },
     getAdapter: () => live.adapter,
@@ -104,12 +108,12 @@ const make = (overrides = {}) => {
   };
   const {
     exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
     ...specific
   } = deps;
   const core = {
     exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
   };
   return { api: createEntryEvaluator({ core, ...specific }), calls, logs, positionState, live, locks, riskCheck };
 };
@@ -310,5 +314,181 @@ describe('createEntryEvaluator (issue #1980)', () => {
     await api.evaluateEntryTrigger();
     assert.equal(calls[0], 'captureEntryAdmission');
     assert.deepEqual(calls[2], ['withLadderLock', { wait: false }]);
+  });
+});
+
+// Issue #2520: size clamping and ladder-mode risk caps
+describe('sizeEntry (issue #2520)', () => {
+  const size = (sizeUsdc, sizeMult, minSize, remainingBudget) =>
+    sizeEntry({ sizing: { sizeUsdc }, macroMult: { sizeMult }, minSize, remainingBudget });
+
+  it('clamps a macro-boosted size to the remaining budget', () => {
+    assert.equal(size(50, 1.3, 5, 55), 55);
+    assert.equal(size(50, 1.3, 5, 60), 60);
+    assert.equal(size(50, 1.3, 5, 200), 65);
+  });
+
+  it('exhausts the budget instead of flooring up to the minimum when it cannot fit one order', () => {
+    assert.equal(size(3, 1.3, 5, 3), 0);
+    assert.equal(size(10, 1, 5, 0), 0);
+  });
+
+  it('spends a remainder between one and two minimum orders in a single last order', () => {
+    assert.equal(size(50, 1.3, 5, 7), 7);
+  });
+
+  it('keeps zero-size regimes and the minimum floor', () => {
+    assert.equal(size(50, 0, 5, 100), 0);
+    assert.equal(size(2, 1, 5, 100), 5);
+  });
+});
+
+describe('reactive entry budget clamp (issue #2520)', () => {
+  const realRisk = (config) => createRiskManager('coinbase', config, 'BTC-USD');
+  const makeReal = (positionPatch, sizerSize, macroMult = 1.3) => {
+    const config = {
+      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 5, maxOpenOrders: 50,
+      maxCycleBuys: 20, maxAssetExposure: 0,
+    };
+    const ctx = make({
+      config,
+      riskManager: realRisk(config),
+      getMacroRegime: () => ({ getMode: () => 'ACCUMULATION', getMultipliers: () => ({ sizeMult: macroMult, tpMult: 1, offsetMult: 1 }) }),
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: sizerSize }), calculateBTCQuantity: (usdc, price) => usdc / price },
+    });
+    Object.assign(ctx.positionState, positionPatch);
+    return ctx;
+  };
+
+  it('a boosted entry below the remaining budget places at the remaining budget instead of hitting usdc_cap_exceeded', async () => {
+    // 6 USDC left, the sizer already capped the raw size to it, and 1.3x pushes it to 7.8
+    const { api, calls, logs } = makeReal({ totalCostBasis: 494 }, 6);
+    await api.evaluateEntryTrigger();
+    const bid = calls.find((call) => Array.isArray(call) && call[0] === 'placeEntryBid');
+    assert.ok(bid, 'entry placed');
+    assert.equal(bid[1], 6);
+    assert.ok(!logs.some(([, message]) => message.includes('usdc_cap_exceeded')));
+  });
+
+  it('a budget below the minimum order is exhausted cleanly, without a cap_reached alert', async () => {
+    const capEvents = [];
+    const onTrade = (event) => { if (event.type === 'cap_reached') capEvents.push(event); };
+    tradeEvents.on('trade', onTrade);
+    try {
+      const { api, calls, logs } = makeReal({ totalCostBasis: 497 }, 3);
+      await api.evaluateEntryTrigger();
+      assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+      assert.ok(logs.some(([, message]) => message.includes('Budget exhausted')));
+      assert.ok(!logs.some(([, message]) => message.includes('Entry blocked')));
+      assert.equal(capEvents.length, 0);
+    } finally {
+      tradeEvents.off('trade', onTrade);
+    }
+  });
+});
+
+describe('ladder entry risk caps (issue #2520)', () => {
+  const rung = (i) => ({ index: i, price: 100 - i, sizeUsdc: 100, assetQty: 1 });
+  const fourRungs = () => ({ levels: [0, 1, 2, 3].map(rung), lowerBound: 96, lowerBoundPct: 4, totalBudget: 400 });
+  const makeLadder = (configPatch = {}, overrides = {}) => {
+    const config = {
+      entryMode: 'ladder', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
+      maxCycleBuys: 20, maxAssetExposure: 0, cycleResetHours: 0, ...configPatch,
+    };
+    return make({
+      config,
+      riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
+      buildLadderFromMarket: fourRungs,
+      ...overrides,
+    });
+  };
+  const placedRungs = (calls) => calls.find((call) => Array.isArray(call) && call[0] === 'placeLadderOrders')?.[1];
+
+  it('places the full ladder when no cap binds', async () => {
+    const { api, calls } = makeLadder();
+    await api.evaluateLadderEntry();
+    assert.equal(placedRungs(calls), 4);
+  });
+
+  it('skips while a reactive entry order is pending', async () => {
+    const { api, calls, live } = makeLadder();
+    live.orderExecutor.getPendingCounts = () => ({ entries: 1, ladderEntries: 0, total: 1 });
+    await api.evaluateLadderEntry();
+    assert.equal(placedRungs(calls), undefined);
+    assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'getAccountBalance'));
+  });
+
+  it('caps the planned rungs at the cycle buys the limit still allows', async () => {
+    const { api, calls, positionState, live } = makeLadder({ maxCycleBuys: 5 });
+    positionState.cycleBuys = 3;
+    await api.evaluateLadderEntry();
+    assert.equal(placedRungs(calls), 2);
+    assert.equal(live.announcedCaps.size, 0);
+  });
+
+  it('places nothing and alerts once when the cycle buys limit is reached', async () => {
+    const capEvents = [];
+    const onTrade = (event) => { if (event.type === 'cap_reached') capEvents.push(event); };
+    tradeEvents.on('trade', onTrade);
+    try {
+      const { api, calls, positionState, logs } = makeLadder({ maxCycleBuys: 3 });
+      positionState.cycleBuys = 3;
+      await api.evaluateLadderEntry();
+      await api.evaluateLadderEntry();
+      assert.equal(placedRungs(calls), undefined);
+      assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'getAccountBalance'));
+      assert.equal(capEvents.length, 1);
+      assert.equal(logs.filter(([, message]) => message.includes('cycle_buys_limit_reached')).length, 1);
+    } finally {
+      tradeEvents.off('trade', onTrade);
+    }
+  });
+
+  it('applies the cycle buys auto-reset like reactive mode and then plans from a zero count', async () => {
+    const { api, calls, positionState } = makeLadder({ maxCycleBuys: 3, cycleResetHours: 1 }, {
+      fillLedger: { getCurrentCycleId: () => 'c1', getCurrentCycleAllBuysCount: () => 3 },
+    });
+    positionState.cycleBuys = 3;
+    const realNow = Date.now;
+    const start = realNow();
+    try {
+      Date.now = () => start;
+      // First evaluation blocks and starts the at-limit clock; an hour later the limit auto-resets.
+      await api.evaluateLadderEntry();
+      assert.equal(placedRungs(calls), undefined);
+      Date.now = () => start + 61 * 60 * 1000;
+      await api.evaluateLadderEntry();
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(positionState.cycleBuys, 0);
+    assert.deepEqual(positionState.cycleBuysBaseline, { cycleId: 'c1', count: 3 });
+    assert.equal(placedRungs(calls), 3);
+  });
+
+  it('trims rungs so held plus planned asset stays within maxAssetExposure', async () => {
+    const { api, calls, positionState } = makeLadder({ maxAssetExposure: 3 });
+    positionState.totalAsset = 1;
+    await api.evaluateLadderEntry();
+    assert.equal(placedRungs(calls), 2);
+  });
+
+  it('places nothing and alerts once when even the first rung would breach maxAssetExposure', async () => {
+    const capEvents = [];
+    const onTrade = (event) => { if (event.type === 'cap_reached') capEvents.push(event); };
+    tradeEvents.on('trade', onTrade);
+    try {
+      const { api, calls, positionState } = makeLadder({ maxAssetExposure: 3 });
+      positionState.totalAsset = 2.5;
+      await api.evaluateLadderEntry();
+      await api.evaluateLadderEntry();
+      assert.equal(placedRungs(calls), undefined);
+      assert.equal(positionState.ladderActive, false);
+      assert.equal(capEvents.length, 1);
+    } finally {
+      tradeEvents.off('trade', onTrade);
+    }
   });
 });
