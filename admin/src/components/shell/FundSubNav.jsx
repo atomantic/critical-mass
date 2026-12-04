@@ -7,7 +7,7 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 // The controller's action fence already drops a second Start or Stop sent
 // before the first response, so the buttons need no guard of their own.
 function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
-  const { pendingAction, start, stop, requestClose, requestReopen, requestReset } = fundActions
+  const { pendingAction, start, stop, requestClose, requestReopen, requestRemove, requestReset } = fundActions
   const starting = pendingAction === 'start'
   const serviceBusy = starting || pendingAction === 'stop'
 
@@ -72,7 +72,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               size="responsive"
               className="font-medium"
               onClick={requestReopen}
-              disabled={pendingAction === 'reopen'}
+              disabled={pendingAction === 'reopen' || pendingAction === 'remove'}
               title="Reopen fund (does not restart the engine)"
             >
               {pendingAction === 'reopen' ? '...' : 'Reopen'}
@@ -86,6 +86,17 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               disabled={serviceBusy}
             >
               {serviceBusy ? '...' : 'Start'}
+            </Button>
+          )}
+          {regimeLifecycle === 'closed' && (
+            <Button
+              variant="destructive"
+              size="responsive"
+              className="font-medium"
+              onClick={requestRemove}
+              disabled={pendingAction !== null}
+            >
+              Remove fund
             </Button>
           )}
         </>}

@@ -3,7 +3,7 @@ import { useRealtimeConnection } from './useRealtimeConnection'
 import useRegimeStateEvents from './useRegimeStateEvents'
 import findFund from '../utils/findFund'
 import { pairQuery as buildPairQuery } from '../utils/api'
-import { apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
+import { apiDelete, apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
 import { updateFundStatus, applyStatusPatch } from './useFundStatus'
 import { createFundStatusOwner } from '../utils/regimeStatusSnapshot.mjs'
 
@@ -93,9 +93,9 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   const [exchanges, setExchanges] = useState([])
   // The lifecycle action awaiting its response: null | 'start' | 'stop' |
-  // 'close' | 'reopen' | 'reset'. Mirrors pendingActionRef for rendering.
+  // 'close' | 'reopen' | 'remove' | 'reset'. Mirrors pendingActionRef for rendering.
   const [pendingAction, setPendingAction] = useState(null)
-  // The open lifecycle confirmation: null | 'close' | 'reopen' | 'reset'.
+  // The open lifecycle confirmation: null | 'close' | 'reopen' | 'remove' | 'reset'.
   const [openDialog, setOpenDialog] = useState(null)
   // Inline failure text for the open dialog: toasts render behind the native
   // <dialog> backdrop, so a failed request must be shown inside the modal.
@@ -143,6 +143,16 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const statusError = header.error || (header.hasStatus && !knownStatus && !unreachable)
     ? 'Failed to fetch engine status'
     : unreachable ? 'Engine unreachable' : null
+
+  const urlFundKey = `${urlExchange}::${urlPair}`
+  const removedSelection = useRef(null)
+  useLayoutEffect(() => {
+    if (removedSelection.current === null) return
+    const removed = removedSelection.current
+    removedSelection.current = null
+    // The removed fund's view has unmounted, releasing any unsaved draft blocker.
+    if (fundMissing && removed === urlFundKey) navigate('/', { replace: true })
+  }, [fundMissing, navigate, urlFundKey])
 
   // Committed navigation and request generations. These refs are only advanced
   // in event handlers or layout effects: an abandoned concurrent render must
@@ -250,17 +260,20 @@ export default function useFundController({ location, navigate, addToast, isGlob
     patchSelectedFund()
   }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle])
 
-  // Every lifecycle action: claim the action fence, POST, and act on the
-  // response only while this action still owns the fund's controls. A failure
+  // Claim the action fence before sending a lifecycle request. Only the
+  // current action can change the selected fund's controls. A failure
   // from the open dialog shows inside it (a toast would render beneath the
   // <dialog>); Start and Stop toast theirs.
-  const runFundAction = async (action, { path, body, onSuccess, failureTitle }) => {
+  const runFundAction = async (action, { path, body, request, onApplied, onSuccess, failureTitle }) => {
     const token = beginFundAction(action)
     if (!token) return
     const inDialog = openDialog === action
     if (inDialog) setDialogError('')
     try {
-      const result = await apiPost(`/api/${currentExchange}/regime/${path}${pairQuery()}`, body, { allowEmpty: true })
+      const result = request
+        ? await request()
+        : await apiPost(`/api/${currentExchange}/regime/${path}${pairQuery()}`, body, { allowEmpty: true })
+      if (result.ok) onApplied?.()
       if (!isCurrentFundAction(token)) return
       if (result.ok) {
         onSuccess(result)
@@ -342,6 +355,29 @@ export default function useFundController({ location, navigate, addToast, isGlob
     },
   })
 
+  const submitRemove = () => runFundAction('remove', {
+    request: () => apiDelete(`/api/${currentExchange}/funds/${encodeURIComponent(currentPair)}`),
+    failureTitle: 'Failed to remove fund',
+    // The fund list is shared across routes, so reconcile a confirmed removal
+    // even when the operator has navigated away while the request was pending.
+    onApplied: () => {
+      setExchanges(funds => {
+        const removed = findFund(funds, currentExchange, currentPair)
+        return funds.filter(fund => fund !== removed)
+      })
+      fetchExchanges()
+    },
+    onSuccess: ({ data }) => {
+      removedSelection.current = urlFundKey
+      setOpenDialog(null)
+      addToast({
+        type: 'success',
+        title: `Removed ${currentExchange}/${currentPair}`,
+        message: data?.note,
+      })
+    },
+  })
+
   const submitReset = () => runFundAction('reset', {
     path: 'dry-run/reset',
     failureTitle: 'Failed to reset dry-run state',
@@ -355,7 +391,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     setDialogError('')
     setOpenDialog(dialog)
   }
-  const submitDialog = { close: submitClose, reopen: submitReopen, reset: submitReset }
+  const submitDialog = { close: submitClose, reopen: submitReopen, remove: submitRemove, reset: submitReset }
 
   const fundActions = {
     pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason,
@@ -365,6 +401,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       requestDialog('close')
     },
     requestReopen: () => requestDialog('reopen'),
+    requestRemove: () => requestDialog('remove'),
     requestReset: () => requestDialog('reset'),
     confirm: () => submitDialog[openDialog]?.(),
     cancel: () => setOpenDialog(null),

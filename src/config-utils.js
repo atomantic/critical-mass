@@ -534,7 +534,7 @@ const addFund = (exchange, pair, initialConfig = {}) => {
 const removeFund = (exchange, pair) => mutateConfig((config) => {
   const block = config.exchanges?.[exchange];
   if (!block) {
-    throw new Error(`Exchange ${exchange} not found`);
+    throw Object.assign(new Error(`Exchange ${exchange} not found`), { code: 'FUND_NOT_FOUND' });
   }
 
   // Checked against the config re-read under the lock (#1396), not a
@@ -542,10 +542,10 @@ const removeFund = (exchange, pair) => mutateConfig((config) => {
   const normalized = normalizeExchangeBlock(block);
   const existing = Object.keys(normalized.pairs || {});
   if (!existing.includes(pair)) {
-    throw new Error(`Fund ${exchange}/${pair} not found`);
+    throw Object.assign(new Error(`Fund ${exchange}/${pair} not found`), { code: 'FUND_NOT_FOUND' });
   }
   if (existing.length === 1) {
-    throw new Error(`Cannot remove the last remaining fund on ${exchange}`);
+    throw Object.assign(new Error(`Cannot remove the last remaining fund on ${exchange}`), { code: 'FUND_LAST_REMAINING' });
   }
 
   delete normalized.pairs[pair];
