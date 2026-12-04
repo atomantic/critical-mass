@@ -66,7 +66,6 @@ describe('Dry Run changes only while the fund is stopped (#2638)', () => {
     app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: async (...args) => { calls.push(args); return { success: true, applied: true }; } } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     });
   });
 

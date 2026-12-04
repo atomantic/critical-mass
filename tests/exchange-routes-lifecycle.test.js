@@ -141,8 +141,6 @@ const setup = (ipcRequest = () => Promise.resolve({ success: true }), ipcConnect
   if (ipcConnected !== null) ipc.isConnected = () => ipcConnected;
   registerExchangeRoutes(app, {
     exchangeIPCMap: { coinbase: ipc },
-    calculateCostBasis: () => ({}),
-    getNextTradeInfo: () => ({}),
   });
   return { app, fsMocks };
 };

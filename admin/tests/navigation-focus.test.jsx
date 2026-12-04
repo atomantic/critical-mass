@@ -26,7 +26,7 @@ vi.mock('../src/components/NotificationsConfig', async () => {
   await lazyRoute.ready
   return { default: () => <button>Destination settings</button> }
 })
-const exchanges = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime' }]
+const exchanges = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }]
 const response = data => Response.json(data)
 
 let replyToApi

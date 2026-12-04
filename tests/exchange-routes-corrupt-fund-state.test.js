@@ -107,8 +107,6 @@ const setup = () => {
   const app = createFakeApp();
   registerExchangeRoutes(app, {
     exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }), isConnected: () => true } },
-    calculateCostBasis: () => ({}),
-    getNextTradeInfo: () => ({}),
   });
   return app;
 };

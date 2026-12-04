@@ -59,7 +59,12 @@ const inspect = async () => {
   return {
     funds,
     fundConfigs,
-    exchanges: { status: exchangesRes.statusCode, funds: exchangesRes.body.exchanges.map(({ exchange, pair, strategy }) => ({ exchange, pair, strategy })), simpleDcaEnabled: exchangesRes.body.simpleDcaEnabled },
+    exchanges: {
+      status: exchangesRes.statusCode,
+      funds: exchangesRes.body.exchanges.map(({ exchange, pair }) => ({ exchange, pair })),
+      bodyKeys: Object.keys(exchangesRes.body).sort(),
+      fundsWithStrategy: exchangesRes.body.exchanges.filter((fund) => 'strategy' in fund).length,
+    },
     warnings,
     inventory,
     legacyRoute: { status: legacyRes.statusCode, body: legacyRes.body },

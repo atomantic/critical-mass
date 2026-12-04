@@ -50,7 +50,7 @@ beforeAll(async () => {
   ], (url, options) => {
     if (options?.method && options.method !== 'GET') return Promise.resolve(response({}))
     if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: ['coinbase', 'gemini'].map(name => ({
-      name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime',
+      name, pair: 'BTC-USDC', productId: 'BTC-USDC',
     })) }))
     if (url.includes('/gemini/')) return Promise.resolve(response({}, false))
     if (url.includes('/regime/status')) return Promise.resolve(response(status(true, true)))
@@ -83,9 +83,9 @@ beforeEach(() => {
       if (options?.method && options.method !== 'GET') return Promise.resolve(response({}))
       if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: [
         ...['coinbase', 'gemini'].map(name => ({
-          name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime',
+          name, pair: 'BTC-USDC', productId: 'BTC-USDC',
         })),
-        { name: 'coinbase', productId: 'ETH-USDC', strategy: 'regime' },
+        { name: 'coinbase', productId: 'ETH-USDC' },
       ] }))
       return Promise.resolve(read(url, options))
     })
@@ -534,7 +534,7 @@ it('shows Closed in the selector and header when starting an already-drained fun
 })
 
 const overviewFunds = ['coinbase', 'gemini'].map(name => ({
-  name, pair: 'BTC-USDC', strategy: 'regime',
+  name, pair: 'BTC-USDC',
   regimeRunning: true, dryRun: false, lifecycle: 'active',
 }))
 const overviewFundLink = (name) => screen.getByRole('link', { name: new RegExp(`${name} */ *BTC-USDC`) })
@@ -655,7 +655,7 @@ it('applies broadcast state received before the initial exchange list arrives', 
     exchange: 'gemini', pair: 'BTC-USDC', isRunning: false, lifecycle: 'closed',
   }))
   await act(async () => list.resolve(response({ exchanges: ['coinbase', 'gemini'].map(name => ({
-    name, pair: 'BTC-USDC', strategy: 'regime', regimeRunning: true, lifecycle: 'active',
+    name, pair: 'BTC-USDC', regimeRunning: true, lifecycle: 'active',
   })) })))
   await screen.findByRole('button', { name: 'Stop', exact: true })
   fireEvent.click(selectorTrigger())

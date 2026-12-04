@@ -97,9 +97,6 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
-      parseTSV: () => [],
-      calculateCostBasis: () => ({}),
-      getNextTradeInfo: () => ({}),
     });
     return { app, fsMocks };
   };
@@ -181,7 +178,6 @@ describe('PUT /api/:exchange/config keeps engine-credited capital (#1395)', () =
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: async (channel, updates) => { ipcCalls.push({ channel, updates }); return { success: true }; } } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     });
     return { app, fsMocks, ipcCalls };
   };
@@ -234,9 +230,6 @@ describe('PUT /api/:exchange/config rejects out-of-range nested regime values', 
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: coinbaseRequest } },
-      parseTSV: () => [],
-      calculateCostBasis: () => ({}),
-      getNextTradeInfo: () => ({}),
     });
     return { app, fsMocks };
   };
@@ -307,7 +300,6 @@ describe('configured fund selection', () => {
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     });
 
     const res = await invoke(app, 'GET /api/:exchange/config', {
@@ -315,6 +307,31 @@ describe('configured fund selection', () => {
     });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /unknown configured fund/i);
+  });
+});
+
+describe('GET /api/:exchange/summary (#2697)', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('returns only exchange and config, even for a fund whose config still names a Simple DCA strategy', async () => {
+    const base = {
+      global: { simpleDcaEnabled: true },
+      exchanges: { coinbase: { pairs: { 'BTC-USDC': {
+        ...BASE_CONFIG.exchanges.coinbase.pairs['BTC-USDC'], dcaStrategy: 'fixed',
+      } } } },
+    };
+    setupFsMocks(base);
+    const app = createFakeApp();
+    registerExchangeRoutes(app, { exchangeIPCMap: {} });
+
+    const res = await invoke(app, 'GET /api/:exchange/summary', {
+      params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(Object.keys(res.body).sort(), ['config', 'exchange']);
+    assert.equal(res.body.exchange, 'coinbase');
+    assert.deepEqual(res.body.config, configUtils.getFundConfig('coinbase', 'BTC-USDC'));
+    assert.equal(res.body.config.dcaStrategy, 'fixed', 'the stored key is served as-is');
   });
 });
 
@@ -349,9 +366,6 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
         coinbase: { request: () => Promise.resolve({ success: true }) },
         gemini: { request: geminiRequest },
       },
-      parseTSV: () => [],
-      calculateCostBasis: () => ({}),
-      getNextTradeInfo: () => ({}),
     });
     return { app, fsMocks };
   };
@@ -415,9 +429,6 @@ describe('PUT /api/:exchange/config persists consolidation settings (#548)', () 
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
-      parseTSV: () => [],
-      calculateCostBasis: () => ({}),
-      getNextTradeInfo: () => ({}),
     });
     return { app, fsMocks };
   };
@@ -490,7 +501,6 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     });
     const res = await invoke(app, 'PUT /api/:exchange/config', {
       params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body,
@@ -624,7 +634,6 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { gemini: { request: async () => { otherCalls += 1; return { success: true }; } } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     });
     const res = await invoke(app, 'PUT /api/:exchange/config', {
       params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body: { dryRun: false },
