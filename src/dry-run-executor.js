@@ -394,7 +394,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   // Used for the state-export avgEntryPrice display and as the body-TP cost-basis
   // fallback when the caller supplies no per-body avgBuyPrice.
   const getAverageEntryPrice = () => {
-    const buyFills = filledOrders.filter(o => o.type === 'entry' && o.side === 'buy');
+    const buyFills = filledOrders.filter(o => (o.type === 'entry' || o.type === 'ladder_entry') && o.side === 'buy');
     if (buyFills.length === 0) return 0;
 
     const totalValue = buyFills.reduce((sum, o) => sum + (o.fillPrice * o.size), 0);
