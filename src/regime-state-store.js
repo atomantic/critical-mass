@@ -58,6 +58,9 @@ const createInitialRegimePositionState = () => ({
   totalCostBasis: 0,
   avgCostBasis: 0,
   cycleBuys: 0,
+  // Ledger buy count recorded by the time-based cycle-buys auto-reset; see
+  // cycle-buys-baseline.js. Null/absent = counter equals the ledger count (#2487).
+  cycleBuysBaseline: null,
   // Durable operator-selected cycle boundary. Null preserves the fill-ledger
   // heuristic for state files written before cycle resets became persistent.
   activeCycleId: null,

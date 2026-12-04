@@ -20,6 +20,7 @@ const { getUnaccountedFills } = require('./sync-fills');
 const { getRegimeConfig, updateRegimeConfig, getBaseCurrency, getQuoteCurrency, getConfiguredFunds, loadConfig, normalizeExchangeBlock } = require('./config-utils');
 const { LEGACY_CELESTIAL_FLAG } = require('./config-schema');
 const { createFillLedger, FillValidationError } = require('./fill-ledger');
+const { clearCycleBuysBaseline } = require('./cycle-buys-baseline');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('./buy-fill-correction');
 const { applySellCorrectionCapital } = require('./sell-fill-correction');
 const { createClosedTrades } = require('./closed-trades');
@@ -2262,6 +2263,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
     // Reset cycle counters and entry tracking
     positionState.cycleBuys = 0;
+    // A new cycle starts below; any auto-reset baseline named the closing one (#2487)
+    clearCycleBuysBaseline(positionState);
     positionState.activeTpOrderId = null;
     positionState.lastTpPrice = 0;
     positionState.assetOnOrder = 0;

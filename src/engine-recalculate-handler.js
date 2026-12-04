@@ -24,6 +24,7 @@
  */
 
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
+const { deriveCycleBuys, remapCycleBuysBaseline } = require('./cycle-buys-baseline');
 
 /**
  * @typedef {Object} EngineRecalculateDeps
@@ -188,13 +189,15 @@ const registerEngineRecalculateHandler = (registry, deps) => {
         };
         const nextCycleId = translateActiveCycleId(persistedCycleId, recalc);
         if (nextCycleId) position.activeCycleId = nextCycleId;
+        // Keep an auto-reset baseline naming the same cycle through a renumbering (#2487).
+        remapCycleBuysBaseline(position, recalc.idMap);
         // Fills attributed INTO the live cycle (#705) change its buy count;
         // a stopped fund's status reads the saved counter, and a later recalc
         // won't re-attribute them. Every buy is counted, as boot does in
         // celestial mode (in legacy mode there are no body-owned buys, so the
         // two counts agree). Boot re-derives position totals from the ledger.
         if (recalc.liveCycleOrphansAttributed > 0 && typeof fillLedger.getCurrentCycleAllBuysCount === 'function') {
-          position.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
+          position.cycleBuys = deriveCycleBuys(position, fillLedger);
         }
         result.cycleBuys = position.cycleBuys ?? 0;
         if (position.celestialState) {

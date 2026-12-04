@@ -23,6 +23,7 @@ const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('./regim
 const { restorePersistedCycleId } = require('./regime-fill-annotations');
 const { pruneStaleTpCancelMarkers } = require('./regime-pure-helpers');
 const celestialHierarchy = require('./celestial-hierarchy');
+const { deriveCycleBuys, remapCycleBuysBaseline } = require('./cycle-buys-baseline');
 
 // Position fields a SIGUSR1 reload merges from disk into memory.
 const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL', 'celestialState']);
@@ -205,10 +206,12 @@ const createEngineStatePersistence = ({
    * #606 fix on the next restart. Legacy state files without the marker only
    * gain one when the recalc actually renamed cycles.
    * @param {{idMap?: Object<string, string>}} recalc
-   * @returns {boolean} Whether activeCycleId changed (caller should persist)
+   * @returns {boolean} Whether activeCycleId (or the cycle-buys baseline) changed (caller should persist)
    */
   const syncActiveCycleIdAfterRecalc = (recalc) => {
     const idMap = recalc?.idMap || {};
+    // The cycle-buys auto-reset baseline names a cycle too (#2487).
+    const baselineRemapped = remapCycleBuysBaseline(positionState, idMap);
     const previous = positionState.activeCycleId;
     let next;
     if (typeof previous === 'string') {
@@ -216,7 +219,7 @@ const createEngineStatePersistence = ({
     } else if (Object.keys(idMap).length > 0) {
       next = fillLedger.getCurrentCycleId();
     }
-    if (!next || next === previous) return false;
+    if (!next || next === previous) return baselineRemapped;
     logger.info(`🔢 [${exchange}] Re-pointing persisted active cycle after recalc: ${previous ?? 'none'} → ${next}`, {
       previousCycleId: previous ?? null,
       cycleId: next,
@@ -258,7 +261,7 @@ const createEngineStatePersistence = ({
     if (bodies.length > 0) {
       celestialHierarchy.syncPositionState(positionState, bodies);
     }
-    positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
+    positionState.cycleBuys = deriveCycleBuys(positionState, fillLedger);
     logger.info(`🔧 [${exchange}] Resynced live-cycle counters after attributing ${recalc.liveCycleOrphansAttributed} orphan fill(s): cycleBuys ${before.cycleBuys} → ${positionState.cycleBuys}, ${baseCurrency} ${before.totalAsset} → ${positionState.totalAsset}`, {
       liveCycleOrphansAttributed: recalc.liveCycleOrphansAttributed,
       cycleBuys: positionState.cycleBuys,

@@ -28,6 +28,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
+const { deriveCycleBuys } = require('./cycle-buys-baseline');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { buildPartialFillData } = require('./regime-pure-helpers');
 
@@ -535,7 +536,7 @@ const createReconcileLoop = ({
           }
           // Restore the all-buys count after rebuilding so body-owned buys
           // still contribute to the per-cycle entry limit (issue #210-A).
-          positionState.cycleBuys = fillLedger.getCurrentCycleAllBuysCount();
+          positionState.cycleBuys = deriveCycleBuys(positionState, fillLedger);
           logger.info(`🔄 [${exchange}] Position reconciled from exchange (${bodies.length} bodies, lifecycle=${positionState.lifecycle || 'n/a'} preserved)`);
         }
       })

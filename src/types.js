@@ -464,6 +464,7 @@
  * @property {number} totalCostBasis - Total cost including fees
  * @property {number} avgCostBasis - Average cost per BTC
  * @property {number} cycleBuys - Number of buy orders filled in current cycle
+ * @property {{cycleId: string|null, count: number}|null} [cycleBuysBaseline] - Ledger buy count at the last time-based cycle-buys auto-reset; ignored once the ledger's cycle differs (#2487)
  * @property {string|null} [activeCycleId] - Durable operator-selected cycle boundary
  * @property {number|null} [activeCycleStartedAt] - When activeCycleId began (ms); live-cycle fill-attribution boundary (#705)
  * @property {string|null} [pendingCycleResetFor] - Body TP sell whose cycle-closing reset has not completed yet (#766)

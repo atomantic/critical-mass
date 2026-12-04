@@ -140,4 +140,31 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     assert.equal(api.resyncLiveCycleCountersAfterRecalc({ liveCycleOrphansAttributed: 0 }), false);
     assert.equal(api.resyncLiveCycleCountersAfterRecalc(undefined), false);
   });
+
+  describe('cycle-buys auto-reset baseline (#2487)', () => {
+    const ledgerAt = (cycleId, allBuys) => ({
+      getDerivedRealizedPnL: () => ({}), isDirty: () => false,
+      rebuildPositionFromFills: () => ({ cycleBuys: allBuys }),
+      getCurrentCycleAllBuysCount: () => allBuys,
+      getCurrentCycleId: () => cycleId,
+    });
+
+    it('resyncLiveCycleCountersAfterRecalc keeps the post-reset count after an orphan resync', () => {
+      const { api, positionState } = make({ fillLedger: ledgerAt('cycle-3', 982) });
+      positionState.cycleBuysBaseline = { cycleId: 'cycle-3', count: 980 };
+      assert.equal(api.resyncLiveCycleCountersAfterRecalc({ liveCycleOrphansAttributed: 1 }), true);
+      assert.equal(positionState.cycleBuys, 2);
+    });
+
+    it('syncActiveCycleIdAfterRecalc carries the baseline through a renumbering so the resync still nets it out', () => {
+      const { api, positionState } = make({ fillLedger: ledgerAt('cycle-4', 982) });
+      positionState.activeCycleId = 'cycle-3';
+      positionState.cycleBuysBaseline = { cycleId: 'cycle-3', count: 980 };
+      const recalc = { idMap: { 'cycle-3': 'cycle-4' }, liveCycleOrphansAttributed: 1 };
+      assert.equal(api.syncActiveCycleIdAfterRecalc(recalc), true);
+      assert.deepEqual(positionState.cycleBuysBaseline, { cycleId: 'cycle-4', count: 980 });
+      api.resyncLiveCycleCountersAfterRecalc(recalc);
+      assert.equal(positionState.cycleBuys, 2);
+    });
+  });
 });
