@@ -143,9 +143,10 @@ preview's Completed Cycles rows (`planCycleRecalculation`, over the planned
 cycle ids) both call it, so body-owned cycles price from their per-sell
 annotations like any other and a cycle's rows plus the live cycle's own sells
 equal `realizedPnL`. The planner keeps no P&L accumulator, and neither
-`recalculateCycles()` nor `previewRecalculateCycles()` returns one. The preview
-pairs the ledger before apply's legacy auto-link stamps core buys, like its
-header; a sell unlinked until then reads as unpaired in both.
+`recalculateCycles()` nor `previewRecalculateCycles()` returns one. The planner
+prices the rows as apply will leave the ledger, including the legacy auto-link's
+stamps on core buys (`planLegacyCycleLinks`, the same decision apply applies), so
+preview and apply rows agree.
 
 ## Subordinate display sources
 

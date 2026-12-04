@@ -459,6 +459,81 @@ const buildCycleDetail = (cycleId, totals) => {
 };
 
 /**
+ * Which buys the legacy auto-link stamps with their completed cycle's sell.
+ * Pure: reads the rows and returns the stamps, never mutating a fill, so
+ * `recalculateCycles` applies exactly what `planCycleRecalculation` priced
+ * (preview and apply cannot disagree on a cycle's rows).
+ *
+ * Auto-link buys to sells within completed cycles only (fixes orphaned buys display).
+ * Skip active cycles to avoid linking unsold buys to early partial sells.
+ *
+ * This is legacy-core-only (#677): body/satellite buy linkage is owned by
+ * TP placement (regime-engine.js) and boot annotation, not this heuristic.
+ * In celestial mode a cycle can hold many bodies and is marked "completed"
+ * once the sell ratio crosses CYCLE_COMPLETE_SELL_RATIO while other bodies
+ * in the SAME cycle are still open with no TP placed yet (their buy has no
+ * sellOrderId for a legitimate reason, not a crash to repair). Stamping
+ * those open buys with an unrelated body's sell falsely closes them and
+ * zeroes their heldOpenBuyCostBasis. Also never auto-link inside the
+ * ledger's current (still-live) cycle — a body there may not even have
+ * attempted its TP placement yet.
+ * @param {Iterable<Fill>} rows - Ledger fills (planned rows carry their planned cycleId)
+ * @param {Set<string>} completedCycleIds - Completed cycles, under the rows' cycle ids
+ * @param {string|null} currentCycleId - The live cycle, under the rows' cycle ids
+ * @returns {Map<Fill, string>} buy → sell order id to stamp as its `sellOrderId`
+ */
+const planLegacyCycleLinks = (rows, completedCycleIds, currentCycleId) => {
+  const cycleSellIds = new Map(); // cycleId -> first LEGACY (non-body/satellite) sell orderId
+  // A sell recalc attributed into a cycle (#705) is a re-imported row. It
+  // may serve as the cycle's legacy close only when core buys — and no
+  // body/satellite buy — link to it: then it is provably the core TP. A
+  // sell nothing links to, or one linked from body buys it could not
+  // inherit a single owner from, would stamp unrelated core buys with
+  // another order's sell (#752).
+  const sellLinkOwnership = new Map(); // sell orderId -> { core, owned }
+  // Ownership is tested once per fill; the later passes only see core fills.
+  const coreFills = [];
+  for (const fill of rows) {
+    const owned = isBodyOwnedFill(fill);
+    if (!owned) coreFills.push(fill);
+    if (fill.side !== 'buy') continue;
+    const linkedSellIds = new Set();
+    if (fill.sellOrderId) linkedSellIds.add(fill.sellOrderId);
+    if (fill.consumedBy && typeof fill.consumedBy === 'object') {
+      for (const id of Object.keys(fill.consumedBy)) linkedSellIds.add(id);
+    }
+    for (const id of linkedSellIds) {
+      const entry = sellLinkOwnership.get(id) || { core: false, owned: false };
+      if (owned) entry.owned = true; else entry.core = true;
+      sellLinkOwnership.set(id, entry);
+    }
+  }
+  for (const fill of coreFills) {
+    if (fill.side === 'sell' && fill.cycleAttribution) {
+      const links = sellLinkOwnership.get(fill.orderId);
+      if (!links || !links.core || links.owned) continue;
+    }
+    if (fill.side === 'sell' && fill.cycleId && completedCycleIds.has(fill.cycleId) && !cycleSellIds.has(fill.cycleId)) {
+      cycleSellIds.set(fill.cycleId, fill.orderId);
+    }
+  }
+  /** @type {Map<Fill, string>} */
+  const links = new Map();
+  for (const fill of coreFills) {
+    if (fill.cycleId && fill.cycleId === currentCycleId) continue;
+    // A buy folded in by timestamp alone (#705) was never part of the core
+    // position the cycle's TP sold — stamping it would book its cost as
+    // consumed by that sell (realized P&L / reserves / closed-trades).
+    if (fill.cycleAttribution === 'timeframe') continue;
+    if (fill.side === 'buy' && fill.cycleId && !fill.sellOrderId && completedCycleIds.has(fill.cycleId)) {
+      const sellId = cycleSellIds.get(fill.cycleId);
+      if (sellId) links.set(fill, sellId);
+    }
+  }
+  return links;
+};
+
+/**
  * Earliest timestamp that belongs to the live cycle (issue #705): the
  * persisted start time when known; otherwise (legacy state / inferred
  * cycle) the earliest fill already stamped into the live cycle. Null
@@ -589,9 +664,8 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     projectedCycleBuys = buyOrderIds.size;
   }
 
-  // Which planned cycle each completed-or-not row belongs to, resolved below
-  // once recovered cycles exist; rows are the ledger's own, or the patched
-  // copies the cycles above were evaluated on.
+  // Which planned cycle each row belongs to: the ledger's own rows, or the
+  // patched copies the cycles above were evaluated on.
   /** @type {Map<Fill, string>} */
   const plannedCycleOf = new Map();
   for (const [cycleId, cycleFills] of cycleMap) {
@@ -608,34 +682,44 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     for (const fill of cycleFills) plannedCycleOf.set(fill, cycleId);
   }
 
-  // Price every sell once through cycle pairing (pairing ignores cycleId), then
-  // read each cycle's pnl, holdback and counts off it, exactly as the Filled
-  // Orders view does, so the rows agree with getDerivedRealizedPnL() (the
-  // header). Body-owned cycles price from their per-sell annotations like any
-  // other; nothing here accumulates a second P&L (docs/pnl-architecture.md).
-  const plannedRows = ledgerFills.map(f => patched.get(f) || f);
-  const cycleTotals = sumPairedSellsByCycle(pairCycleFills(plannedRows), plannedRows, row => plannedCycleOf.get(row) ?? 'unknown');
-
   // Completed cycles (sells have closed most of the position) get a row.
-  const cycleDetails = [];
+  const completedCycleIds = [];
   for (const [cycleId, cycleFills] of cycleMap) {
-    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) {
-      cycleDetails.push(buildCycleDetail(cycleId, cycleTotals));
-    }
+    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) completedCycleIds.push(cycleId);
   }
-
   let orphansFixed = attributed.length;
   let adoptedCycleId = null;
   for (const { cycleId, fills: cycleFills } of orphanCycles) {
     orphansFixed += cycleFills.length;
     if (isCompletedCycle(cycleFills, cycleCompletionRatio)) {
-      cycleDetails.push(buildCycleDetail(cycleId, cycleTotals));
+      completedCycleIds.push(cycleId);
     } else if (!liveCycleId) {
       // No live cycle to preserve — adopt the latest incomplete orphan group.
       adoptedCycleId = cycleId;
     }
   }
   let activeCycleId = adoptedCycleId !== null ? adoptedCycleId : liveCycleId;
+
+  // Price every sell once through cycle pairing (pairing ignores cycleId), then
+  // read each cycle's pnl, holdback and counts off it, exactly as the Filled
+  // Orders view does, so the rows agree with getDerivedRealizedPnL() (the
+  // header). Body-owned cycles price from their per-sell annotations like any
+  // other; nothing here accumulates a second P&L (docs/pnl-architecture.md).
+  // The rows are the ledger's after apply: planned cycle ids and attribution
+  // stamped, inherited annotations patched, and the legacy auto-link's stamps
+  // on core buys, so a preview prices what apply will leave behind.
+  const reasonOf = new Map(attributed.map(a => [a.fill, a.reason]));
+  const plannedRows = ledgerFills.map(f => {
+    const row = patched.get(f) || f;
+    const planned = { ...row, cycleId: plannedCycleOf.get(row) ?? row.cycleId };
+    if (reasonOf.has(f)) planned.cycleAttribution = reasonOf.get(f);
+    return planned;
+  });
+  for (const [row, sellId] of planLegacyCycleLinks(plannedRows, new Set(completedCycleIds), activeCycleId)) {
+    row.sellOrderId = sellId;
+  }
+  const cycleTotals = sumPairedSellsByCycle(pairCycleFills(plannedRows), plannedRows, row => row.cycleId || 'unknown');
+  const cycleDetails = completedCycleIds.map(cycleId => buildCycleDetail(cycleId, cycleTotals));
 
   // Renumber cycles only when orphan fills created new (recovered) cycle
   // IDs that need sequential numbering. Attributing orphans into existing
@@ -685,4 +769,5 @@ module.exports = {
   buildCycleRenumberingMap,
   collectCycleTimestamps,
   planCycleRecalculation,
+  planLegacyCycleLinks,
 };
