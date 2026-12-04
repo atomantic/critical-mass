@@ -54,6 +54,9 @@ const EMIT_THROTTLE_MS = 5_000
 const DEDUP_WINDOW_MS = 55_000
 const WEIGHT_LOG_THROTTLE_MS = 300_000
 const EVAL_RETRY_MS = 5_000
+// How long start() lets an append from before a stop() land before it hydrates.
+// Bounded so a stalled write cannot hold startup (or a refused switch's restart).
+const APPEND_SETTLE_WAIT_MS = 5_000
 const MAX_EVAL_LAG_MS = 60_000
 /**
  * UTC days of window outcomes behind the per-hour tallies: the daily journals
@@ -631,13 +634,14 @@ const pendingContractEntry = ({ id, ts, price, compositeScore, compositeDirectio
  * @param {string} [opts.scorecardDir] - Directory for reading, writing, and pruning daily journals
  * @param {(file: string) => Promise<void>} [opts.unlinkFile] - Testable history deletion boundary
  * @param {typeof scorecardLogger} [opts.retentionLogger] - Testable retention logging boundary
+ * @param {number} [opts.appendSettleWaitMs] - How long startup waits for in-flight journal appends before hydrating
  * @param {{snapshot: Function, hydrate: Function, isLong: Function, serialize: Function}|null} [opts.perpBook] - Shared 0.01-BTC-per-contract paper book
  * @param {string | (() => string | null)} [opts.priceSource] - Venue the scorecard runs on (or a getter for it). Every
  *   journal record is stamped with it, and hydration skips records from another venue. Defaults to 'coinbase'.
  * @param {() => boolean} [opts.isSubstituteLatest] - True while the newest 1m bar is a stand-in; flags predictions and perp fills
  * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: Function, resetHistory: () => void}}
  */
-const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
+const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, appendSettleWaitMs = APPEND_SETTLE_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
   const useDefaultWriter = !journalWriter
   const writeJournal = journalWriter || ((record) =>
     appendScorecardRecord(scorecardDir, getJournalPath(scorecardDir), record))
@@ -1433,7 +1437,11 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     if (!running || generation !== lifecycleGeneration) return
 
     // An append from before a stop() may still be running; hydrate after it lands.
-    await appendsSettled(scorecardDir)
+    const settled = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), appendSettleWaitMs)
+      appendsSettled(scorecardDir).then(() => { clearTimeout(timer); resolve(true) })
+    })
+    if (!settled) scorecardLogger.warn(`⚠️ 📊 Scorecard journal append still running after ${appendSettleWaitMs}ms; hydrating without it`, { action: 'load-history' })
     if (!running || generation !== lifecycleGeneration) return
 
     // Hydrate from disk and emit initial metrics

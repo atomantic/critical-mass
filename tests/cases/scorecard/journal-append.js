@@ -86,3 +86,35 @@ it('a restart hydrates an append that was still running when the scorecard stopp
 
   assert.equal(scorecard.getMetrics().totalPredictions, 1);
 });
+
+// A stalled write must not hold startup: a refused source switch restarts the
+// scorecard while the append it timed out on is still running.
+it('startup hydrates after a bounded wait when an append stalls', async (t) => {
+  const { createScorecard } = require('../../../src/updown/scorecard');
+  const directory = tempDir(t);
+  /** @type {() => void} */
+  let release = () => {};
+  const stalled = new Promise(resolve => { release = () => resolve(undefined); });
+  const original = fs.promises.appendFile;
+  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+    await stalled;
+    return original(...args);
+  });
+  const scorecard = createScorecard({
+    io: { to: () => ({ emit: () => {} }) },
+    lastPriceFn: () => 100,
+    scorecardDir: directory,
+    retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
+    appendSettleWaitMs: 50,
+  });
+  t.after(() => scorecard.stop());
+
+  await scorecard.start(() => null);
+  scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
+  scorecard.stop();
+  const restarted = scorecard.start(() => null).then(() => 'started');
+  const outcome = await Promise.race([restarted, new Promise(resolve => setTimeout(() => resolve('blocked'), 2000))]);
+  release();
+  assert.equal(outcome, 'started');
+  await restarted;
+});
