@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createPositionSizer } = require('../src/position-sizer');
 const { floorToIncrement } = require('../src/shared-utils');
-const { isStrandedDustBody } = require('../src/regime-engine');
+const { isStrandedDustBody } = require('../src/regime-pure-helpers');
 const { loadWithFakes } = require('./helpers/module-fakes');
 
 const makeHarness = (assetQty, baseMinSize = '0.29') => {

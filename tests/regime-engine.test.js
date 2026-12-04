@@ -16,7 +16,9 @@ after(() => {
 });
 
 const { shouldSkipOwnedBuyRecommit } = require('../src/regime-pure-helpers');
-const { createRegimeEngine, cancelPartialFillOrder, resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, shouldSkipBuyRecommit, isStrandedDustBody } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime-engine');
+const { cancelPartialFillOrder } = require('../src/regime-fill-handler');
+const { resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, shouldSkipBuyRecommit, isStrandedDustBody } = require('../src/regime-pure-helpers');
 const { instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/health-monitor');
 const { getRegimeStateFile } = require('../src/regime-state-store');
 

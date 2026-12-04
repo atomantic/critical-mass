@@ -13,7 +13,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { createRegimeEngine, restorePersistedCycleId } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime-engine');
+const { restorePersistedCycleId } = require('../src/regime-fill-annotations');
 const { loadRegimeState } = require('../src/regime-state-store');
 
 const TEST_PAIR = '__test232__';
@@ -400,7 +401,7 @@ describe('#705 live-cycle start boundary and counter resync', () => {
 });
 
 describe('#705 boot orphan-buy recovery skips timestamp-folded fills', () => {
-  const { repairHistoricalFillAnnotations } = require('../src/regime-engine');
+  const { repairHistoricalFillAnnotations } = require('../src/regime-fill-annotations');
   const { createFillLedger } = require('../src/fill-ledger');
   const PAIR = '__test705s__';
   after(() => fs.rmSync(path.join(require('../src/paths').DATA_DIR, 'coinbase', PAIR), { recursive: true, force: true }));

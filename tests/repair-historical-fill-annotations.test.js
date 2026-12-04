@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-repair-hist-annot-test');
 
-const { repairHistoricalFillAnnotations } = require('../src/regime-engine');
+const { repairHistoricalFillAnnotations } = require('../src/regime-fill-annotations');
 const { createFillLedger } = require('../src/fill-ledger');
 const { createOrphanGate } = require('../src/orphan-gate');
 const celestialHierarchy = require('../src/celestial-hierarchy');
