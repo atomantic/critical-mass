@@ -65,7 +65,7 @@ it('retains matching Sentinel data on later-page failure, blocks Clear-all, and 
     'GET /api/sentinel/status',
     'POST /api/sentinel/poll',
   ], async url => {
-    if (url.endsWith('/status')) return ok({ config: { feeds: [] } })
+    if (url.endsWith('/status')) return ok({ config: { enabled: true, feeds: [] } })
     if (url.includes('offset=500')) return mode === 'down' ? unavailable : ok(page([critical]))
     return ok(mode === 'initial' ? page([alert('saved', 'critical')]) : page(first500, 501))
   })

@@ -387,7 +387,8 @@ export default function SentinelDashboard() {
             )}
             <Button
               onClick={handleForcePoll}
-              disabled={polling}
+              disabled={polling || !serviceEnabled}
+              title={serviceEnabled ? undefined : 'Enable the service first'}
               variant="primary" size="compact" touchTarget="always" className="shrink-0"
             >
               {polling ? 'Polling...' : 'Force Poll'}

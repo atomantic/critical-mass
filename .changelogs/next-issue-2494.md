@@ -1,0 +1,1 @@
+- Saving Sentinel settings no longer restarts a monitor you stopped, and Force Poll is disabled (with a 409 from the API) while Sentinel is off instead of reporting success.

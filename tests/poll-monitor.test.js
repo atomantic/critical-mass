@@ -73,3 +73,40 @@ it('replaces restored alerts and counters while preserving the state shape on sa
   assert.equal(monitor.dismissAlert('from-backup'), true);
   assert.deepEqual(state, { alerts: [{ id: 'from-backup', dismissed: true }], lastPollAt: null, pollCount: 3, counter: 2 });
 });
+
+it('does not resume a stopped monitor when settings are saved', (t) => {
+  let keywords = ['old'];
+  const monitor = makeMonitor({
+    runPoll: async () => {},
+    getConfig: () => ({ enabled: true, pollIntervalMs: 60_000, keywords }),
+  });
+  t.after(() => monitor.stop());
+
+  monitor.start();
+  monitor.stop();
+  keywords = ['new'];
+  monitor.applyConfig();
+
+  assert.equal(monitor.getStatus().running, false);
+});
+
+it('starts on applyConfig only when enabled flips false to true, and stops when it flips false', (t) => {
+  let enabled = false;
+  const monitor = makeMonitor({
+    runPoll: async () => {},
+    getConfig: () => ({ enabled, pollIntervalMs: 60_000 }),
+  });
+  t.after(() => monitor.stop());
+
+  enabled = true;
+  monitor.applyConfig();
+  assert.equal(monitor.getStatus().running, true);
+
+  enabled = false;
+  monitor.applyConfig();
+  assert.equal(monitor.getStatus().running, false);
+
+  enabled = true;
+  monitor.applyConfig();
+  assert.equal(monitor.getStatus().running, true);
+});

@@ -60,6 +60,7 @@ module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfi
     getAlertFilter: ({ severity }) => severity ? { severity } : {},
     // Feed acquisition can fail even when the force-poll request completes.
     getPollResponse: (status) => ({ acquisition: status.feedState, ...status }),
+    disabledPollError: 'Sentinel is disabled',
     stateSaveError: 'Config saved and Sentinel restarted, but its alert state could not be written',
   });
 
