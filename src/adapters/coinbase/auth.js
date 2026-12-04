@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { signJwt } = require('../../jwt');
+// Called through the module object so tests can stub signing failures.
+const jwt = require('../../jwt');
 
 /**
  * Prepare private key for JWT signing
@@ -35,29 +36,33 @@ const preparePrivateKey = (rawKey) => {
 };
 
 /**
- * Generate JWT token for Coinbase Advanced Trade API authentication
+ * Generate JWT token for Coinbase Advanced Trade authentication.
+ * REST requests pass a method and path, which add the `uri` claim; the
+ * WebSocket user channel omits both and gets a token without `uri`.
  * @param {string} apiKey - Coinbase API key
  * @param {string} apiSecret - Coinbase API secret (PEM or base64 format)
- * @param {string} requestMethod - HTTP method (GET, POST, etc.)
- * @param {string} requestPath - API endpoint path
+ * @param {string} [requestMethod] - HTTP method (GET, POST, etc.)
+ * @param {string} [requestPath] - API endpoint path
  * @returns {string} JWT token
  */
 const generateJWT = (apiKey, apiSecret, requestMethod, requestPath) => {
   const algorithm = 'ES256';
-  // Strip query parameters from path for JWT URI
-  const pathWithoutQuery = requestPath.split('?')[0];
-  const uri = `${requestMethod} api.coinbase.com${pathWithoutQuery}`;
+  const claims = {};
+  if (requestMethod && requestPath) {
+    // Strip query parameters from path for JWT URI
+    claims.uri = `${requestMethod} api.coinbase.com${requestPath.split('?')[0]}`;
+  }
 
   // Prepare the key
   const pemKey = preparePrivateKey(apiSecret);
 
-  const token = signJwt(
+  const token = jwt.signJwt(
     {
       iss: 'cdp',
       nbf: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 120, // 2 minutes
       sub: apiKey,
-      uri,
+      ...claims,
     },
     pemKey,
     {

@@ -17,7 +17,7 @@ describe('execution lifecycle structured logging', () => {
   it('keeps order and WebSocket lifecycle modules off direct console calls', () => {
     for (const relativePath of [
       '../src/order-executor.js',
-      '../src/websocket-feed.js',
+      '../src/adapters/coinbase/websocket.js',
       '../src/adapters/gemini/websocket.js',
       '../src/adapters/cryptocom/websocket.js',
     ]) {
