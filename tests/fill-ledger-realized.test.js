@@ -66,7 +66,6 @@ const coveredFixture = () => fixture().filter(f => f.tradeId !== 's-uncovered');
 const EXPECTED_PAIRS = {
   realizedPnL: 23.62,
   realizedAssetPnL: 0.3,
-  heldOpenBuyCostBasis: 248.87,
   heldOpenAssetQty: 2.7,
   ledgerNetAsset: -6.65,
   unpairedSellQty: 10,

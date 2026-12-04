@@ -474,7 +474,7 @@ const buildCycleDetail = (cycleId, totals) => {
  * in the SAME cycle are still open with no TP placed yet (their buy has no
  * sellOrderId for a legitimate reason, not a crash to repair). Stamping
  * those open buys with an unrelated body's sell falsely closes them and
- * zeroes their heldOpenBuyCostBasis. Also never auto-link inside the
+ * zeroes their heldOpenAssetQty. Also never auto-link inside the
  * ledger's current (still-live) cycle — a body there may not even have
  * attempted its TP placement yet.
  * @param {Iterable<Fill>} rows - Ledger fills (planned rows carry their planned cycleId)

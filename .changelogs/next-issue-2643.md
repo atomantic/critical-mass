@@ -1,0 +1,1 @@
+- Developer tooling only: retired the unused open-buy cost figure derived from the fill ledger; the open quantity used by position coverage is unchanged and no P&L value moves.

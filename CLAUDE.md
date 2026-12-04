@@ -52,7 +52,7 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 **Source of truth (`refreshRealizedFromCyclePairs` in `src/regime-state-persistence.js` → `computeRealizedFromCyclePairs` in `src/fill-ledger-realized.js`)** is per-sell `bodyPnl`/`satellitePnl` annotations on the fill ledger, summed once per `orderId` (annotations are written to every partial-fill row of the same `orderId` — taking the value once, not summing across partials, is essential):
 - `realizedPnL` = Σ per-sell `bodyPnl` (= sell proceeds − prorated cost)
 - `realizedAssetPnL` = Σ per-sell `bodyHoldbackAsset` − Σ `bodyReservesSoldAsset` (zero-cost reserves)
-- `heldOpenBuyCostBasis` = per buy order, the unconsumed remainder `cost × (size − Σ consumedBy) / size`, where `consumedBy` is the per-sell consumption record (sold + booked holdback) that every body sale writes, keyed by sell order. Orders with no record fall back to the legacy rule: cost over buys whose `sellOrderId` is absent **or has no sell fills in the ledger**.
+- `heldOpenAssetQty` = per buy order, the open quantity `size − Σ consumedBy` from the per-sell consumption record (sold + booked holdback) that every body sale writes, keyed by sell order; orders with no record fall back to the legacy `sellOrderId` rule. Used only by position coverage, never to value the position.
 
 **Total P&L display** = `realizedPnL` (USD) + `realizedAssetPnL × current_price` (reserves marked-to-market). Reserves are treated as zero-cost: the unattributed cost of the held-back portion is implicitly written off (see `docs/pnl-architecture.md`), and going forward they are pure profit-in-asset. The UI's per-cycle rows and the grand-total header are both derived from this same pairing, so they always agree.
 

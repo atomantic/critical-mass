@@ -84,7 +84,7 @@ describe('engine status projection', () => {
     const engine = makeEngine();
     const position = engine._getPositionState();
     engine.getFillLedger().getDerivedRealizedPnL = () => ({
-      realizedPnL: 42, realizedAssetPnL: 0.25, heldOpenBuyCostBasis: 80,
+      realizedPnL: 42, realizedAssetPnL: 0.25,
     });
     const installExecutor = staleMs => engine._test.setOrderExecutor({
       capabilities: { liveReconciliation: true },

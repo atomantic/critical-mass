@@ -251,8 +251,7 @@ test('#697 B: buys stamped with a re-placed TP id pair with the real sell throug
   // 99 − 100 × 0.9 = 9; holdback 0.1
   const { server, client } = await assertParity(ledger, { realizedPnL: 9, realizedAssetPnL: 0.1 });
   assert.deepEqual(client.sellGroups[0].buys.map(b => b.orderId), ['b1']);
-  // Its cost is now in realized, so it must not also be held open.
-  assert.equal(server.heldOpenBuyCostBasis, 0);
+  // It is booked on the sell, so it must not also be held open.
   assert.equal(server.heldOpenAssetQty, 0);
 });
 
@@ -301,7 +300,6 @@ test('#697 parity: a realistic fully-annotated ledger keeps its pre-#697 realize
   // Captured from the pre-#697 server implementation over this fixture —
   // annotated ledgers must never move.
   const { server } = await assertParity(ledger, { realizedPnL: 14.59, realizedAssetPnL: 0.00027 });
-  assert.equal(server.heldOpenBuyCostBasis, 244.85);
   assert.equal(server.heldOpenAssetQty, 0.0025);
   assert.equal(server.unpairedSellQty, 0);
 });

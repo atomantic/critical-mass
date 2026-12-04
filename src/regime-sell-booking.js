@@ -115,7 +115,7 @@ const planBodyTpBooking = ({ body, summary, fill, sellOrderId, additive }) => {
 /**
  * What a body keeps after a true partial TP fill. The cumulative fraction of
  * the body's ORIGINAL cost basis realized via partial sells composes as
- * consumed = 1 − Π(1 − soldRatioᵢ) (issue #128), so heldOpenBuyCostBasis can
+ * consumed = 1 − Π(1 − soldRatioᵢ) (issue #128), so heldOpenAssetQty can
  * subtract the already-realized portion while the residual TP rests.
  * avgPrice is unchanged (the weighted average of the buys does not move).
  * @param {Object} args

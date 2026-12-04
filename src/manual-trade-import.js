@@ -17,8 +17,8 @@
  *     rejected request leaves no trace on disk.
  *  2. Fetch ALL fill sets before ingesting ANY of them, so a late failure can
  *     never leave unpaired buy rows behind. Per CLAUDE.md, a buy whose
- *     `sellOrderId` is absent counts toward `heldOpenBuyCostBasis` — orphan buy
- *     rows permanently inflate the dashboard's open-position figure and are not
+ *     `sellOrderId` is absent counts toward `heldOpenAssetQty` — orphan buy
+ *     rows permanently inflate the open-position quantity position coverage sees and are not
  *     self-healing.
  */
 
@@ -1404,7 +1404,7 @@ const createManualTradeImporter = ({
 
     // Fetch BOTH legs before ingesting EITHER. Ingesting the buy first left
     // unpaired buy rows in the live ledger whenever the sell fetch failed,
-    // inflating heldOpenBuyCostBasis for a position that was already closed.
+    // inflating heldOpenAssetQty for a position that was already closed.
     const buy = await fetchOrderFills(buyOrderId, 'buy');
     if (buy.error) return fail(buy.error);
     const sell = await fetchOrderFills(sellOrderId, 'sell');

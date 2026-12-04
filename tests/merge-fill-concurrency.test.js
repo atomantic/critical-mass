@@ -1254,8 +1254,6 @@ describe('#718 merge-snapshot complete fill during a roll-up cancel', () => {
     assert.ok(Math.abs((inBodies + derived.realizedAssetPnL) - derived.ledgerNetAsset) < 1e-9,
       `bodies ${inBodies} + reserves ${derived.realizedAssetPnL} must equal the ledger net ${derived.ledgerNetAsset}`);
     assert.ok(Math.abs(derived.heldOpenAssetQty - inBodies) < 1e-9, 'held open inventory matches the bodies');
-    const bodyCost = pos.celestialBodies.reduce((sum, b) => sum + b.costBasis, 0);
-    assert.ok(Math.abs(derived.heldOpenBuyCostBasis - bodyCost) < 0.01, 'held cost matches the bodies');
   });
 });
 

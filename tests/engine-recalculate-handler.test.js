@@ -65,8 +65,8 @@ const makeStaleFixture = (overrides = {}) => ({
 const createFakeLedger = (calls, pair, fixture = {}) => {
   const {
     recalc = { cyclesCompleted: 5, cycleDetails: [{ id: 'cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6' },
-    preview = { cyclesCompleted: 5, cycleDetails: [{ id: 'preview-cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6', projectedCycleBuys: null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 } },
-    derived = { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 },
+    preview = { cyclesCompleted: 5, cycleDetails: [{ id: 'preview-cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6', projectedCycleBuys: null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002 } },
+    derived = { realizedPnL: 42, realizedAssetPnL: 0.002 },
     currentCycleFillsLength = 3,
   } = fixture;
   return {
@@ -193,7 +193,7 @@ describe('engine-recalculate-handler', () => {
         };
         const ledgerFixture = {
           recalc,
-          preview: { ...recalc, projectedCycleBuys: attributed ? afterCycleBuys : null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 } },
+          preview: { ...recalc, projectedCycleBuys: attributed ? afterCycleBuys : null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002 } },
         };
         h.regimeStateByFund.set(key, { position: diskPosition });
         if (running) {

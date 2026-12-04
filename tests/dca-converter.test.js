@@ -444,7 +444,6 @@ describe('dca-converter fund routing (issue #414)', () => {
           near(body.buyOrders[0].assetQty, scenario.qty + 4, 'tranche size');
 
           const pairs = freshPairs();
-          near(pairs.heldOpenBuyCostBasis, scenario.cost, 'heldOpenBuyCostBasis');
           near(pairs.heldOpenAssetQty, scenario.qty, 'heldOpenAssetQty');
           near(pairs.ledgerNetAsset, scenario.qty, 'ledgerNetAsset');
           near(pairs.realizedPnL, scenario.pnl, 'realizedPnL');
@@ -495,7 +494,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
       assert.equal(result.summary.celestialBodies, 0);
       const pairs = freshPairs();
-      assert.equal(pairs.heldOpenBuyCostBasis, 0);
+      assert.equal(pairs.heldOpenAssetQty, 0);
       assert.equal(pairs.ledgerNetAsset, 0);
       near(pairs.realizedPnL, 47.95, 'realizedPnL');
     });
@@ -594,7 +593,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       const freshLedger = createFillLedger(EXCHANGE, DEFAULT_PAIR, DEFAULT_PAIR, { quiet: true });
       const pairs = freshLedger.computeRealizedFromCyclePairs();
       assert.equal(pairs.realizedPnL, 12.8);
-      assert.equal(pairs.heldOpenBuyCostBasis, 962);
+      assert.equal(pairs.heldOpenAssetQty, 0.02);
       assert.equal(pairs.unpairedSellQty, 0);
 
       // Re-run the merge over the SAME still-'filled'/'pending' DCA orders

@@ -12,7 +12,7 @@ const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
 const make = (overrides = {}) => {
   const positionState = { realizedPnL: 999, realizedAssetPnL: 999, celestialState: {} };
-  const derived = { realizedPnL: 12.5, realizedAssetPnL: 0.25, heldOpenBuyCostBasis: 80 };
+  const derived = { realizedPnL: 12.5, realizedAssetPnL: 0.25 };
   const flags = { mutating: false, ladderBusy: false };
   const deps = {
     exchange: 'coinbase', pair: '__test1604__', baseCurrency: 'BTC', fundLabel: 'coinbase/__test1604__',
