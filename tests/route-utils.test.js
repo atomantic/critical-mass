@@ -48,6 +48,7 @@ describe('configured pair boundary', () => {
       calls.push(req.fund);
       return res.json(req.fund);
     });
+        // Local: calls a route handler directly with exchange/pair arguments, not a request key.
     const invoke = async (exchange, pair) => {
       const res = {
         statusCode: 200,

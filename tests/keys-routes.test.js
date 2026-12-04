@@ -18,6 +18,7 @@ const os = require('os');
 
 const fundPaths = require('../src/fund-paths');
 const paths = require('../src/paths');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
 const PEM_PRIVATE_KEY = '-----BEGIN EC PRIVATE KEY-----\nsynthetic-test-key\n-----END EC PRIVATE KEY-----';
 // Note: keys-routes is loaded dynamically in each test after mocking
 
@@ -33,33 +34,8 @@ const realFs = {
 };
 
 // Create a minimal fake Express app
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return {
-    handlers,
-    get: register('GET'),
-    post: register('POST'),
-    put: register('PUT'),
-    delete: register('DELETE'),
-  };
-};
-
 // Create a fake response object
-const createRes = () => ({
-  statusCode: 200,
-  body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
-
 // Invoke a handler by its route key
-const invoke = async (app, key, req = {}) => {
-  const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-  return res;
-};
-
 describe('API key routes', () => {
   let tempKeysDir;
   let registerKeysRoutes;

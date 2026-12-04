@@ -36,6 +36,7 @@ const { drainPendingWrites, isParkedWrite, getPendingWrites } = require('../src/
 const { getAdapter } = require('../src/adapters');
 const { useVirtualClock } = require('./virtual-clock');
 const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine-maintenance');
+const { deferred } = require('./helpers/deferred');
 
 const engines = [];
 after(() => {
@@ -47,11 +48,6 @@ afterEach(() => { setEngineMaintenance({ active: false }); setEngineBackupPaused
 
 const logger = { info() {}, warn() {}, error() {} };
 const PRODUCT_DETAILS = { baseMinSize: '0.0001', baseIncrement: '0.00000001' };
-const deferred = () => {
-  let resolve = () => {};
-  const promise = new Promise((r) => { resolve = () => r(undefined); });
-  return { promise, resolve };
-};
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
 const fillRow = (orderId) => ({ tradeId: `${orderId}-t1`, orderId, side: 'buy', size: 0.01, price: 2000,

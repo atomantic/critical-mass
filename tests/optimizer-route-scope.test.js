@@ -58,6 +58,7 @@ describe('optimizer route event scoping', () => {
     });
 
     const responses = [];
+        // Local: calls runHandler with exchange/pair/run arguments, not a request key.
     const invoke = (exchange, pair, _productId, runId) => runHandler(
       { params: { exchange }, query: { pair }, body: { forceRefresh: true, runId } },
       {

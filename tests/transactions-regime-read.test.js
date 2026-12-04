@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+const { deferred } = require('./helpers/deferred');
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 

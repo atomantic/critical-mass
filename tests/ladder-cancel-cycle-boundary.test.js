@@ -38,6 +38,7 @@ adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createOrderExecutor } = require('../src/order-executor');
 const celestialHierarchy = require('../src/celestial-hierarchy');
+const { deferred } = require('./helpers/deferred');
 
 let pairSeq = 0;
 const nextPair = () => `__test711${String.fromCharCode(97 + pairSeq++)}__`;
@@ -746,11 +747,6 @@ describe('rebuildLadder / cancelLadder refuse to sweep mid-mutation (#711)', () 
 });
 
 describe('ladder sweeps serialise on the ladder lock (#766)', () => {
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((r) => { resolve = r; });
-    return { promise, resolve };
-  };
   const until = async (cond, what) => {
     for (let i = 0; i < 200; i++) {
       if (cond()) return;

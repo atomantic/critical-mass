@@ -673,6 +673,7 @@ describe('operator authentication boundary', () => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
     const auth = createOperatorAuth({ authFile, readJSON, writeJSON });
+        // Local: calls auth.authorizeUpgrade with headers, not a route handler.
     const invoke = (headers = {}) => auth.authorizeUpgrade({ headers: { host: '127.0.0.1:5570', ...headers }, socket: { remoteAddress: '127.0.0.1' } });
     assert.equal(await invoke(), false);
     assert.equal(await invoke({ authorization: `Bearer ${PASSWORD}` }), true);

@@ -21,6 +21,7 @@ const regimeStateStore = require('../src/regime-state-store');
 const fundStateStorage = require('../src/fund-state-storage');
 const fundPaths = require('../src/fund-paths');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
+const { createFakeApp } = require('./helpers/route-harness');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(configDataDir, 'config.json');
@@ -83,12 +84,6 @@ const setupConfigFsMocks = (base) => {
     return realFs.mkdirSync(dir, ...rest);
   });
   supportConfigDescriptors(USER_CONFIG_FILE);
-};
-
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
 };
 
 const invokeGet = async (app, route) => {

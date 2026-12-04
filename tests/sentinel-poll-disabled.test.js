@@ -7,19 +7,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const registerSentinelRoutes = require('../src/routes/sentinel-routes');
-
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), post: register('POST'), delete: register('DELETE') };
-};
-
-const createRes = () => ({
-  statusCode: 200,
-  body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
+const { createFakeApp, createRes } = require('./helpers/route-harness');
 
 const setup = (enabled) => {
   let forcePolls = 0;

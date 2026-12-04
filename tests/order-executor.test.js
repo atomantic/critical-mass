@@ -10,6 +10,7 @@ after(() => isolatedData.cleanup());
 const assert = require('node:assert/strict');
 
 const { createOrderExecutor } = require('../src/order-executor');
+const { deferred } = require('./helpers/deferred');
 
 // Minimal config and adapter scaffolding. Only the surface area exercised
 // by these tests is filled in; everything else defaults harmlessly.
@@ -1497,11 +1498,6 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
     cancelRateLimitMs: 0,
     maxOpenOrders: 20,
   });
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((r) => { resolve = r; });
-    return { promise, resolve };
-  };
   const tick = () => new Promise((r) => setImmediate(r));
 
   it('placeEntryBid submits nothing when admission is already closed', async () => {

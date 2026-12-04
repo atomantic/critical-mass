@@ -14,14 +14,9 @@ const maintenance = require('../src/restore-maintenance');
 const backup = require('../src/backup-service');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
+const { deferred } = require('./helpers/deferred');
 
 const logger = { info() {}, warn() {}, error() {} };
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-};
-
 // Exercise the actual server registration wrapper and shared backup runner
 // without starting listeners, PM2, real exchange clients, or live services.
 const setup = (t, { disconnected = false, resumeFails = false, createFails = false, pausePrune = false, pruneFails = false } = {}) => {
@@ -112,6 +107,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   routeModule.exports(routes, {
     notifier: {}, exchangeIPCMap, rescheduleBackupTimer() {}, runBackup,
   });
+    // Local: posts to /api/backups with a request path and returns the operation promise.
   const invoke = (requestPath = '/api/backups') => {
     const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
     const operation = Promise.resolve(handlers['post /api/backups']({ method: 'POST', path: requestPath, body: {} }, res))

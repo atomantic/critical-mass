@@ -492,11 +492,6 @@ describe('createEngineLocks — ladder lock deadlock-freedom (#766)', () => {
 });
 
 describe('createEngineLocks — backup fence (#1945)', () => {
-  const deferred = () => {
-    let resolve = () => {};
-    const promise = new Promise((r) => { resolve = () => r(undefined); });
-    return { promise, resolve };
-  };
 
   it('parks new top-level writers until release, while a nested writer runs through', async () => {
     const locks = createEngineLocks();

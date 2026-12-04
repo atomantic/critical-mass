@@ -23,6 +23,7 @@ const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-han
 const { createEngineShutdown } = require('../src/engine-shutdown');
 const { fundKey, fundLabel } = require('../src/shared-utils');
 const { LIFECYCLE } = require('../src/regime-state-store');
+const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
 const PAIR_A = 'BTC-USD';
@@ -651,7 +652,6 @@ describe('engine-lifecycle-handlers', () => {
   });
 });
 
-const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const retryHarness = (overrides = {}) => {
   const timers = new Map();

@@ -33,6 +33,7 @@ const configUtils = require('../src/config-utils');
 const fundPaths = require('../src/fund-paths');
 const dcaEngine = require('../src/dca-engine');
 const orderManager = require('../src/order-manager');
+const { createFakeApp, createRes } = require('./helpers/route-harness');
 
 const EXCHANGE_ROUTES = require.resolve('../src/routes/exchange-routes');
 
@@ -63,18 +64,7 @@ const BASE_CONFIG = {
   },
 };
 
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
-};
-
-const createRes = () => ({
-  statusCode: 200, body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
-
+// Local: also passes a next() callback that rethrows, which the shared invoke does not.
 const invoke = async (app, key, req = {}) => {
   const res = createRes();
   await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res, (err) => { throw err; });

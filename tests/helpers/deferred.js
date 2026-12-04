@@ -1,11 +1,12 @@
 // @ts-check
 /**
- * Returns a promise plus its resolver, for tests that gate async code by hand.
+ * Returns a promise plus its resolve/reject functions, for tests that gate async code by hand.
  */
 const deferred = () => {
   let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 };
 
 module.exports = { deferred };

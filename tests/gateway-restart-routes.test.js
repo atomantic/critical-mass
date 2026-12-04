@@ -5,37 +5,10 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 /** Minimal express-like app that captures route handlers. */
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => {
-    handlers[`${method} ${route}`] = handler;
-  };
-  return {
-    handlers,
-    get: register('GET'),
-    put: register('PUT'),
-    patch: register('PATCH'),
-    post: register('POST'),
-    delete: register('DELETE'),
-  };
-};
-
 /** Minimal res stub capturing the JSON payload and status code. */
-const createRes = () => ({
-  statusCode: 200,
-  body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
-
-const invoke = async (app, key, req = {}) => {
-  const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-  return res;
-};
-
 describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
   it('responds 202 when PM2 pre-flight check succeeds', async () => {
     // `mock.method` proxies the original function, so the mock still exposes
