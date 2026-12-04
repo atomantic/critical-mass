@@ -428,6 +428,84 @@ it('allows the same action on another fund while the previous request is still p
   expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
 })
 
+it.each([
+  ['close', true, 'active', 'Close Fund', 'Close Fund', 'Failed to close fund'],
+  ['reopen', false, 'closed', 'Reopen', 'Reopen Fund', 'Failed to reopen fund'],
+  ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', 'Failed to reset dry-run state'],
+])('shows a failed %s once inside its open dialog and keeps the dialog open', async (
+  endpoint, running, lifecycle, control, confirmation, toastTitle,
+) => {
+  const request = replyToApi.getMockImplementation()
+  const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
+  replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
+    ? Promise.resolve(response({ error: 'Exchange refused' }, false))
+    : request(url, options))
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(running, true, lifecycle))
+    : response({ config: config(111, true) }))
+
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: control, exact: true }))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: confirmation, exact: true }))
+
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toMatch(/Exchange refused/)
+  // One alert in the dialog, and no toast repeating it beneath the modal.
+  expect(within(dialog).getAllByRole('alert')).toEqual([alert])
+  expect(screen.getAllByText(/Exchange refused/)).toEqual([alert])
+  expect(screen.getByRole('dialog')).toBe(dialog)
+  expect(within(dialog).getByRole('button', { name: confirmation, exact: true }).disabled).toBe(false)
+  expect(screen.queryByText(toastTitle)).toBeNull()
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: control, exact: true }))
+  expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull()
+})
+
+it.each([
+  ['start', false, 'Start', 'Failed to start regime engine'],
+  ['stop', true, 'Stop', 'Failed to stop regime engine'],
+])('toasts a failed %s', async (endpoint, running, control, toastTitle) => {
+  const request = replyToApi.getMockImplementation()
+  const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
+  replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
+    ? Promise.resolve(response({ error: 'Engine refused' }, false))
+    : request(url, options))
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(running, true))
+    : response({ config: config(111, true) }))
+
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: control, exact: true }))
+  expect(await screen.findByText(toastTitle)).toBeTruthy()
+  expect(screen.getByRole('button', { name: control, exact: true }).disabled).toBe(false)
+})
+
+it('changing fund closes the open dialog and clears the pending action', async () => {
+  const request = replyToApi.getMockImplementation()
+  const close = deferred()
+  replyToApi.mockImplementation((url, options) => url === '/api/coinbase/regime/close?pair=BTC-USDC' && options?.method === 'POST'
+    ? close.promise
+    : request(url, options))
+
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Close Fund', exact: true }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close Fund', exact: true }))
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Closing...' }).disabled).toBe(true)
+
+  await switchFund('gemini')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect((await screen.findByRole('button', { name: 'Close Fund', exact: true })).disabled).toBe(false)
+
+  await act(async () => close.resolve(response({ error: 'Coinbase close failed' }, false)))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText(/Coinbase close failed/)).toBeNull()
+  expect(screen.queryByText('Failed to close fund')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Close Fund', exact: true }).disabled).toBe(false)
+})
+
 it('shows Closed in the selector and header when starting an already-drained fund', async () => {
   const request = replyToApi.getMockImplementation()
   replyToApi.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'

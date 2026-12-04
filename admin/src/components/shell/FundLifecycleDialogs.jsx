@@ -1,20 +1,22 @@
 import ConfirmDialog from '../ui/ConfirmDialog'
 import AddFundModal from '../AddFundModal'
+import { FormInput } from '../ui/FormControls'
 import findFund from '../../utils/findFund'
 
 // Fund lifecycle confirmation dialogs (close, reopen, reset dry-run) and the
-// Add Fund modal, in the DOM order the shell has always used.
+// Add Fund modal, in the DOM order the shell has always used. The lifecycle
+// dialogs follow `fundActions` from useFundController: one open dialog, one
+// pending action and one inline error.
 export default function FundLifecycleDialogs({
   currentExchange, currentPair, exchanges, navigate, addToast, fetchExchanges,
-  closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, closing, submitCloseFund,
-  addFundDialogOpen, setAddFundDialogOpen,
-  reopenFundDialogOpen, setReopenFundDialogOpen, reopening, reopenFundError, submitReopenFund,
-  resetDryRunConfirm, setResetDryRunConfirm, resetting, handleExecuteResetDryRun,
+  addFundDialogOpen, setAddFundDialogOpen, fundActions,
 }) {
+  const { pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason, confirm, cancel } = fundActions
+  const closing = pendingAction === 'close'
   return (
     <>
       {/* Close Fund confirmation dialog */}
-      {closeFundDialogOpen && (
+      {openDialog === 'close' && (
         <ConfirmDialog
           id="close-fund"
           title={<>Close <span className="font-mono text-yellow-400">{currentExchange}/{currentPair}</span>?</>}
@@ -28,28 +30,24 @@ export default function FundLifecycleDialogs({
           busyLabel="Closing..."
           confirmVariant="warning"
           busy={closing}
-          error={closeFundError}
-          onConfirm={submitCloseFund}
-          onClose={() => setCloseFundDialogOpen(false)}
+          error={dialogError}
+          onConfirm={confirm}
+          onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
             You can reopen the fund later, but it will not auto-resume on engine restart.
           </p>
-          <div className="mb-4">
-            <label htmlFor="close-fund-reason" className="block text-xs uppercase tracking-wider text-gray-400 mb-1">
-              Reason (optional)
-            </label>
-            <input
-              id="close-fund-reason"
-              type="text"
-              value={closeFundReason}
-              onChange={(e) => setCloseFundReason(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !closing && submitCloseFund()}
-              placeholder="e.g. winding down for tax season"
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-2 text-white text-sm focus:border-yellow-500 focus:outline-hidden"
-              disabled={closing}
-            />
-          </div>
+          <FormInput
+            id="close-fund-reason"
+            density="standard"
+            className="mb-4"
+            label="Reason (optional)"
+            value={closeFundReason}
+            onChange={setCloseFundReason}
+            onKeyDown={(e) => e.key === 'Enter' && !closing && confirm()}
+            placeholder="e.g. winding down for tax season"
+            disabled={closing}
+          />
         </ConfirmDialog>
       )}
 
@@ -78,7 +76,7 @@ export default function FundLifecycleDialogs({
       />
 
       {/* Reopen Fund confirmation dialog */}
-      {reopenFundDialogOpen && (
+      {openDialog === 'reopen' && (
         <ConfirmDialog
           id="reopen-fund"
           title={<>Reopen <span className="font-mono text-blue-400">{currentExchange}/{currentPair}</span>?</>}
@@ -90,10 +88,10 @@ export default function FundLifecycleDialogs({
           confirmLabel="Reopen Fund"
           busyLabel="Reopening..."
           variant="default"
-          busy={reopening}
-          error={reopenFundError}
-          onConfirm={submitReopenFund}
-          onClose={() => setReopenFundDialogOpen(false)}
+          busy={pendingAction === 'reopen'}
+          error={dialogError}
+          onConfirm={confirm}
+          onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
             Reopening does <strong>not</strong> restart the engine. After confirming, click
@@ -104,7 +102,7 @@ export default function FundLifecycleDialogs({
       )}
 
       {/* Reset Dry-Run confirmation dialog */}
-      {resetDryRunConfirm && (
+      {openDialog === 'reset' && (
         <ConfirmDialog
           id="reset-dry-run"
           title="Reset Dry-Run State"
@@ -112,9 +110,10 @@ export default function FundLifecycleDialogs({
           confirmLabel="Reset Dry-Run"
           busyLabel="Resetting…"
           confirmVariant="purple"
-          busy={resetting}
-          onConfirm={handleExecuteResetDryRun}
-          onClose={() => setResetDryRunConfirm(false)}
+          busy={pendingAction === 'reset'}
+          error={dialogError}
+          onConfirm={confirm}
+          onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
             This wipes the in-memory dry-run history. Live positions and fills are not affected.

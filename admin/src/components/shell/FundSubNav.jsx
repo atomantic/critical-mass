@@ -3,15 +3,13 @@ import { Link } from '../../lib/router'
 import ExchangeSelector from '../ExchangeSelector'
 import Button from '../ui/Button'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
-import useServiceAction from '../../hooks/useServiceAction'
 
-function RegimeControls({
-  regimeRunning, regimeDryRun, regimeLifecycle, wsConnected,
-  resetting, closing, stopping, reopening, starting,
-  onResetDryRun, onOpenCloseFund, onStop, onOpenReopenFund, onStart,
-}) {
-  const { run, busy } = useServiceAction(regimeRunning ? onStop : onStart)
-  const serviceBusy = busy || starting || stopping
+// The controller's action fence already drops a second Start or Stop sent
+// before the first response, so the buttons need no guard of their own.
+function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
+  const { pendingAction, start, stop, requestClose, requestReopen, requestReset } = fundActions
+  const starting = pendingAction === 'start'
+  const serviceBusy = starting || pendingAction === 'stop'
 
   return (
     <>
@@ -40,11 +38,11 @@ function RegimeControls({
                 <Button
                   variant="purple"
                   size="responsive-xs"
-                  onClick={onResetDryRun}
-                  disabled={resetting}
+                  onClick={requestReset}
+                  disabled={pendingAction === 'reset'}
                   title="Reset dry-run state"
                 >
-                  {resetting ? '...' : 'Reset'}
+                  {pendingAction === 'reset' ? '...' : 'Reset'}
                 </Button>
               )}
               {regimeLifecycle === 'active' && (
@@ -52,18 +50,18 @@ function RegimeControls({
                   variant="warning"
                   size="responsive"
                   className="font-medium"
-                  onClick={onOpenCloseFund}
-                  disabled={closing}
+                  onClick={requestClose}
+                  disabled={pendingAction === 'close'}
                   title="Block new entries; auto-close after current cycle's TP fills"
                 >
-                  {closing ? '...' : 'Close Fund'}
+                  {pendingAction === 'close' ? '...' : 'Close Fund'}
                 </Button>
               )}
               <Button
                 variant="destructive"
                 size="responsive"
                 className="font-medium"
-                onClick={run}
+                onClick={stop}
                 disabled={serviceBusy}
               >
                 {serviceBusy ? '...' : 'Stop'}
@@ -73,18 +71,18 @@ function RegimeControls({
             <Button
               size="responsive"
               className="font-medium"
-              onClick={onOpenReopenFund}
-              disabled={reopening}
+              onClick={requestReopen}
+              disabled={pendingAction === 'reopen'}
               title="Reopen fund (does not restart the engine)"
             >
-              {reopening ? '...' : 'Reopen'}
+              {pendingAction === 'reopen' ? '...' : 'Reopen'}
             </Button>
           ) : (
             <Button
               variant="success"
               size="responsive"
               className="font-medium"
-              onClick={run}
+              onClick={start}
               disabled={serviceBusy}
             >
               {serviceBusy ? '...' : 'Start'}
@@ -101,7 +99,7 @@ function RegimeControls({
 export default function FundSubNav({
   tabs, buildPath, isActiveTab, fundsUnavailable, exchangesError, retryExchanges,
   currentExchange, currentPair, exchanges, onExchangeChange, onAddFund,
-  currentStrategy, regimeRunning, ...regimeControls
+  currentStrategy, regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
 }) {
   return (
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
@@ -145,7 +143,10 @@ export default function FundSubNav({
               <RegimeControls
                 key={`${currentExchange}:${currentPair}`}
                 regimeRunning={regimeRunning}
-                {...regimeControls}
+                regimeDryRun={regimeDryRun}
+                regimeLifecycle={regimeLifecycle}
+                wsConnected={wsConnected}
+                fundActions={fundActions}
               />
             )}
           </div>
