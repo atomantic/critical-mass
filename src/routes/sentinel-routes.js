@@ -6,7 +6,7 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { validateEndpointUrl } = require('../url-validator');
+const { checkHttpUrl } = require('../bounded-fetch');
 const { registerMonitorRoutes } = require('./route-utils');
 const { validateConfigUpdate } = require('../schema-validate');
 const { SENTINEL_CONFIG_SCHEMA } = require('../config-settings/sentinel');
@@ -23,24 +23,23 @@ const sentinelRouteLogger = (route) => createContextLogger({
   route,
 });
 
-const validateConfig = async (body, logger) => {
+const validateConfig = (body, logger) => {
   const { value, errors } = validateConfigUpdate(SENTINEL_CONFIG_SCHEMA, body, { unknown: 'error' });
   if (errors.length > 0) return { errors };
   if (Object.keys(value).length === 0) return { error: 'No settings to update' };
 
-  // SSRF guard (issue #215-A): validate every feed URL at config-write time,
-  // not just before each poll fetch, so an unsafe URL never even lands in
-  // config.json. The poller (feed-poller.js) re-validates before each fetch
-  // too, since config can also be edited by hand outside this endpoint.
+  // Reject unusable feed URLs at write time. The poller bounds redirects,
+  // size and time at fetch time; local and LAN feeds are allowed.
   for (const feed of value.feeds ?? []) {
-    const validation = await validateEndpointUrl(feed.url, { allowPrivate: feed.allowPrivate === true });
-    if (!validation.valid) {
-      logger.warn(`⚠️ Sentinel config rejected: unsafe feed url "${feed.url}": ${validation.error}`, {
+    const parsed = URL.parse(feed.url);
+    const problem = parsed ? checkHttpUrl(parsed) : 'must be a valid URL';
+    if (problem) {
+      logger.warn(`⚠️ Sentinel config rejected: unusable feed url "${feed.url}": ${problem}`, {
         action: 'update-config',
         url: feed.url,
-        error: validation.error,
+        error: problem,
       });
-      return { error: `Feed URL "${feed.url}" is not allowed: ${validation.error}` };
+      return { error: `Feed URL "${feed.url}" is not allowed: ${problem}` };
     }
   }
 

@@ -153,8 +153,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     // Enroll only in the disposable fixture. The browser subsequently uses the
     // ordinary sign-in form, rather than a bearer or authentication bypass.
     const password = require('node:crypto').randomBytes(24).toString('hex');
-    const bootstrapSecret = fs.readFileSync(path.join(dir, 'data/operator-bootstrap-secret'), 'utf8').trim();
-    const enrolled = await fetch(`${baseUrl}/api/auth/password`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-operator-bootstrap': bootstrapSecret }, body: JSON.stringify({ password }) });
+    const enrolled = await fetch(`${baseUrl}/api/auth/password`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) });
     if (!enrolled.ok) throw new Error('fixture enrollment failed');
     let sequence = 0;
     feed = setInterval(() => {

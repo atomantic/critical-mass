@@ -108,21 +108,17 @@ Then open http://localhost:5570 and complete [operator authentication](#operator
 
 ### Operator authentication
 
-The gateway starts in a fail-closed bootstrap state until the first operator password is enrolled. With no password or bootstrap credential, it binds loopback-only and generates a one-time owner-only secret at `data/operator-bootstrap-secret`. Enter that secret when creating a password in the local admin UI. The file is deleted on enrollment. With `HOST` unset, the gateway enables its default Tailscale listener after enrollment without a restart. To bootstrap over Tailscale or another non-loopback listener, set a one-time `OPERATOR_BOOTSTRAP_SECRET` of at least 32 bytes (for example, `openssl rand -hex 32`) and enter it in the setup screen. The secret is accepted only for enrollment and is never returned by the API or written to logs.
+The gateway starts in a fail-closed bootstrap state until the first operator password is enrolled. With no `OPERATOR_BOOTSTRAP_SECRET`, it binds loopback-only and the setup screen lets you create the password from a direct local browser; no secret is needed. With `HOST` unset, the gateway enables its default Tailscale listener after enrollment without a restart. To bootstrap over Tailscale or another non-loopback listener, set a one-time `OPERATOR_BOOTSTRAP_SECRET` of at least 32 bytes (for example, `openssl rand -hex 32`) and enter it in the setup screen. When a secret is configured it is required for enrollment on every connection, including loopback. A request that carries proxy headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) or a non-loopback `Host` is never treated as a direct local browser, but a reverse proxy that adds no headers cannot be told apart from one, so set `OPERATOR_BOOTSTRAP_SECRET` (or enroll the password first) before putting one in front. The secret is accepted only for enrollment and is never returned by the API or written to logs.
 
 The password is stored as a scrypt hash in `data/operator-auth.json`. After sign-in, a signed HttpOnly, SameSite=Strict browser session is renewed on each visit and remains valid for 30 days. HTTPS sessions are also Secure. Changing the password invalidates existing sessions and disconnects realtime clients.
 
 If you forget the operator password, recover it from the gateway host.
 
 1. Stop the gateway. For Docker, stop the container and use its mounted app data directory for the next step.
-2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting so enrollment uses a fresh credential. For intentional remote enrollment, replace it with a newly generated secret.
-3. Start the gateway. By default, it generates a new owner-only credential at `data/operator-bootstrap-secret`, including on Docker. For a native install, open the setup screen from the gateway host. Use the new credential to choose a password.
+2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting to enroll from the local browser, or replace it with a newly generated secret for intentional remote enrollment.
+3. Start the gateway. On a native install, open the setup screen from the gateway host and choose a password. On Docker, the entrypoint generates a new credential at `data/operator-bootstrap-secret`; enter it in the setup screen.
 
-On upgrade, an auth file left by the former Reset password control opens setup with a freshly generated credential at `data/operator-bootstrap-secret`.
-
-For a direct local connection, opt in to setup without the secret with `OPERATOR_TRUST_LOOPBACK_BOOTSTRAP=true`. A same-host proxy that omits forwarding headers looks like a direct local connection, so keep the default secret-based setup with such a proxy. In opt-in mode a proxy must send `X-Forwarded-For` with the real client address (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`). Without a usable `X-Forwarded-For` chain, proxy markers such as `Forwarded`, `Via` or `X-Real-IP` disqualify the request from local bootstrap.
-
-Sign-in attempts are throttled per peer (5 failures per minute); successful sign-ins do not count. Behind a reverse proxy or published Docker port every client shares one socket address, so set `OPERATOR_TRUST_PROXY=true` to key the budget on the last `X-Forwarded-For` hop (the address your trusted proxy wrote; earlier hops are client-controlled).
+Failed sign-in attempts share one process-wide limit (5 failures per minute); successful sign-ins do not count.
 
 Docker Compose and Umbrel must bind the container interface for their local proxy. On a fresh container start, the entrypoint therefore generates the one-time credential at `data/operator-bootstrap-secret` with owner-only permissions; read that file from the mounted app data directory and enter it in the setup screen. Successful enrollment deletes the file. You can instead supply a fresh `OPERATOR_BOOTSTRAP_SECRET` explicitly.
 
@@ -282,7 +278,7 @@ Save an OpenAI-compatible HTTP or HTTPS endpoint in **AI Providers** to test its
 
 ### Sentinel RSS feeds
 
-Sentinel RSS feeds use public destinations by default. To add a trusted LAN or Tailscale feed, select **Private LAN or Tailscale feed** and enter its numeric IP address (an RFC 1918 IPv4 or Tailscale address; the API/config field is `allowPrivate: true` on that feed). Private feeds may redirect only within that same origin (scheme, IP, and port).
+Sentinel RSS feeds may point at any `http` or `https` address, including localhost, LAN and Tailscale hosts. Fetches follow at most five redirects, time out after 15 seconds and are capped at 2 MiB.
 
 ## Backups
 

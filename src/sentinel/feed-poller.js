@@ -7,7 +7,7 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { safeFetch } = require('../url-validator');
+const { BoundedFetchEndpointError, fetchBounded } = require('../bounded-fetch');
 const { parseFeedXml, child, children, text } = require('./feed-xml');
 
 /** @typedef {import('./feed-xml').FeedNode} FeedNode */
@@ -16,7 +16,7 @@ const { parseFeedXml, child, children, text } = require('./feed-xml');
 const feedPollerLogger = createContextLogger({ module: 'sentinel-feed-poller' });
 /** Keep malicious feeds from retaining every response and parse tree together. */
 const MAX_CONCURRENT_FEEDS = 4;
-/** RSS/Atom feeds should not inherit the generic transport's 20 MiB ceiling. */
+/** RSS/Atom feeds should not inherit the generic 20 MiB ceiling. */
 const MAX_FEED_RESPONSE_BYTES = 2 * 1024 * 1024;
 /** Bound normalized output even when each item uses very few XML nodes. */
 const MAX_FEED_ITEMS = 1_000;
@@ -129,16 +129,16 @@ const normalizeAtomEntry = (entry, sourceName) => {
 
 /** Safe, credential-free failure category for public diagnostics. */
 const classifyFailure = (err) => {
-  if (err?.name === 'AbortError') return 'timeout';
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return 'timeout';
   if (err?.feedFailureCategory) return err.feedFailureCategory;
-  if (/^Blocked/.test(err?.message || '')) return 'blocked';
+  if (err instanceof BoundedFetchEndpointError) return 'blocked';
   return 'network';
 };
 
 /**
  * Fetch and parse a single feed, reporting whether acquisition succeeded.
  * A valid feed with zero items is a success; transport/HTTP/parse failures are not.
- * @param {{ name: string, url: string, allowPrivate?: boolean }} feed - Feed config
+ * @param {{ name: string, url: string }} feed - Feed config
  * @param {number} [timeoutMs=15000] - Request timeout
  * @returns {Promise<{ ok: boolean, items: Object[], feed: string, failure: string|null }>}
  */
@@ -146,27 +146,15 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
   const ok = (items) => ({ ok: true, items, feed: feed.name, failure: null });
   const failed = (failure) => ({ ok: false, items: [], feed: feed.name, failure });
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    let body;
-    try {
-      // safeFetch validates the URL (and any redirect target) against the
-      // SSRF denylist and re-checks the resolved IP at connect time — a
-      // bare fetch() here would follow redirects to internal addresses
-      // unchecked (issue #215-A).
-      const response = await safeFetch(feed.url, {
-        headers: { 'User-Agent': 'CriticalMass-Sentinel/1.0' },
-        signal: controller.signal,
-        maxResponseBytes: MAX_FEED_RESPONSE_BYTES,
-        allowPrivate: feed.allowPrivate === true,
-      });
-      if (!response.ok) {
-        throw Object.assign(new Error(`HTTP ${response.status}`), { feedFailureCategory: 'http' });
-      }
-      body = await response.text();
-    } finally {
-      clearTimeout(timeout);
+    // The timeout covers redirects and the body read; local feeds (RSSHub,
+    // LAN or Tailscale hosts) are fine, only scheme/redirect/size are bounded.
+    const response = await fetchBounded(feed.url, {
+      headers: { 'User-Agent': 'CriticalMass-Sentinel/1.0' },
+    }, { label: 'Feed', maxResponseBytes: MAX_FEED_RESPONSE_BYTES, timeoutMs });
+    if (!response.ok) {
+      throw Object.assign(new Error(`HTTP ${response.status}`), { feedFailureCategory: 'http' });
     }
+    const body = await response.text();
 
     const { root, unclosed, limitExceeded } = parseFeedXml(body);
     if (limitExceeded) {
@@ -208,7 +196,7 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
 
 /**
  * Fetch and parse a single RSS/Atom feed
- * @param {{ name: string, url: string, allowPrivate?: boolean }} feed - Feed config
+ * @param {{ name: string, url: string }} feed - Feed config
  * @param {number} [timeoutMs=15000] - Request timeout
  * @returns {Promise<Object[]>} Normalized items ([] on failure; use fetchFeedOutcome to distinguish)
  */
