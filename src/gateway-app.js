@@ -37,6 +37,7 @@ const { resolveIpcPort } = require('./ipc-port-defaults');
 const { PORTS, apps: pm2Apps } = require('../ecosystem.config.cjs');
 const { createLogRotator, getPm2LogPaths } = require('./log-rotator');
 const { createGatewayShutdown, closeGatewayListeners } = require('./gateway-shutdown');
+const { tightenCredentialFileModes } = require('./credential-permissions');
 
 /**
  * Ordered gateway feature factories. Shared sources register before the
@@ -56,6 +57,7 @@ const GATEWAY_FEATURES = [
  * binds, connects, writes or schedules until `start()` runs.
  */
 const createGateway = () => {
+  tightenCredentialFileModes();
   // ============ Server Setup ============
 
   const app = express();

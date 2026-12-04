@@ -741,12 +741,11 @@ describe('saveConfig', () => {
     } });
   });
 
-  it('preserves the existing config file permission mode on the atomic write', (t) => {
-    // A non-default seeded mode catches replacement with the 0600 fallback.
+  it('tightens an existing config file to 0600 on the atomic write', (t) => {
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } }, user: { global: { schedulerInterval: 2 } }, mode: 0o640 });
     saveConfig({ global: { schedulerInterval: 3 } });
     assert.deepStrictEqual(mocks.user(), { ...STORED, global: { schedulerInterval: 3 } });
-    assert.equal(mocks.mode(), 0o640, 'published file must preserve the existing 0640 mode');
+    assert.equal(mocks.mode(), 0o600, 'published file must tighten the existing mode');
   });
 
   it('uses a restrictive 0600 mode for a brand-new config file', (t) => {

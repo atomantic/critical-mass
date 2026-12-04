@@ -5,6 +5,8 @@ admin/dist/
 data/
 logs/
 keys/
+keys.json
+keys.json.*
 config.json
 *.backup
 .git/
