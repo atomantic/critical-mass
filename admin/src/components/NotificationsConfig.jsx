@@ -12,40 +12,10 @@ import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiCl
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { useNotify } from './useToast'
+import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
 
-const EVENT_GROUPS = {
-  'Critical': [
-    { key: 'safe_mode', label: 'SAFE Mode Activated' },
-    { key: 'error', label: 'Errors' },
-    { key: 'flash_move', label: 'Flash Moves' },
-    { key: 'cap_reached', label: 'Cap Reached' },
-    { key: 'fatal_error', label: 'Fatal Errors' },
-  ],
-  'Trading': [
-    { key: 'buy_filled', label: 'Buy Filled' },
-    { key: 'tp_filled', label: 'TP Filled' },
-    { key: 'sell_placed', label: 'Sell Placed' },
-    { key: 'tp_placed', label: 'TP Placed' },
-    { key: 'cycle_reset', label: 'Cycle Reset' },
-  ],
-  'Informational': [
-    { key: 'regime_change', label: 'Regime Change' },
-    { key: 'active_mode', label: 'Active Mode Restored' },
-    { key: 'spread_pause', label: 'Spread Pause' },
-    { key: 'regime_hourly', label: 'Hourly Summary' },
-    { key: 'aggressiveness_suggestion', label: 'Aggressiveness Suggestions (advisory)' },
-    { key: 'orders_consolidated', label: 'Orders Consolidated' },
-  ],
-  'Arbitrage monitor': [
-    { key: 'arbitrage_opportunity', label: 'Executable Opportunity Opened' },
-    { key: 'arbitrage_dislocation', label: 'Non-executable Price Dislocation' },
-    { key: 'arbitrage_closed', label: 'Opportunity Closed' },
-  ],
-  'News Sentinel': [
-    { key: 'sentinel_critical', label: 'Critical News Alerts' },
-    { key: 'sentinel_warning', label: 'News Warnings' },
-  ],
-}
+// Groups, labels and the legacy keys all come from the shared event catalog.
+const EVENT_GROUPS = notificationEventGroups()
 
 function NotificationsConfig() {
   const [savedConfig, setSavedConfig] = useState(null)
@@ -92,7 +62,9 @@ function NotificationsConfig() {
 
   const saveConfig = async ({ rawToken, ...config }) => {
     configRequest.invalidate()
-    const { depth_pause, entry_filled, ...events } = config.events || {}
+    const events = Object.fromEntries(
+      Object.entries(config.events || {}).filter(([key]) => !LEGACY_NOTIFICATION_EVENT_KEYS.includes(key)),
+    )
     const { botToken: _maskedToken, ...telegram } = config.telegram || {}
     const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
     const result = await apiPut('/api/notifications/config', payload, { allowEmpty: true })
@@ -342,7 +314,7 @@ function NotificationsConfig() {
         <Card padding="p-6">
           <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
           <div className="space-y-5">
-            {Object.entries(EVENT_GROUPS).map(([group, events]) => (
+            {EVENT_GROUPS.map(({ group, events }) => (
               <div key={group}>
                 <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h4>
                 {group === 'Critical' && (

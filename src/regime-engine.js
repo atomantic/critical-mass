@@ -266,7 +266,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
         { reason }
       );
       tradeEvents.emitTradeEvent('api_key_denied', exchange,
-        `API key denied — trading paused (check IP allowlist): ${reason}`, { reason });
+        `API key denied — trading paused (check IP allowlist): ${reason}`, { ...fundEventData, reason });
       // Deliberately NOT cancelling open orders here: cancelOrder is itself an
       // authenticated call that would fail (same IP block) and just churn. Live
       // orders are left untouched; new entries are blocked via canPlaceEntry.
@@ -282,7 +282,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
   const tailEvents = createTailEventsMonitor(exchange, config, {
     onFlashMove: (delta, multiple) => {
-      tradeEvents.emitTradeEvent('flash_move', exchange, `Flash move: ${multiple.toFixed(1)}x ATR`, { delta, multiple });
+      tradeEvents.emitTradeEvent('flash_move', exchange, `Flash move: ${multiple.toFixed(1)}x ATR`, { ...fundEventData, delta, multiple });
       cancelReactiveEntriesOnFlash();
     },
     // Fired once per pause entry; a breach during an active pause is a no-op.
@@ -296,7 +296,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
   const regimeDetector = createRegimeDetector(exchange, config, {
     onTransition: (prevMode, newMode, reason) => {
-      tradeEvents.emitTradeEvent('regime_change', exchange, `${prevMode} -> ${newMode}`, { prevMode, newMode, reason });
+      tradeEvents.emitTradeEvent('regime_change', exchange, `${prevMode} -> ${newMode}`, { ...fundEventData, prevMode, newMode, reason });
     },
   }, productId);
 
@@ -722,6 +722,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     });
 
     tradeEvents.emitTradeEvent('tp_adjusted', exchange, `TP adjusted: ${adjustment.tpMinPercent}%-${adjustment.tpMaxPercent}%`, {
+      ...fundEventData,
       tpMinPercent: adjustment.tpMinPercent,
       tpMaxPercent: adjustment.tpMaxPercent,
       holdbackRatio: adjustment.holdbackRatio,
@@ -762,6 +763,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     if (!isDryRun) updateRegimeConfig(exchange, pair, updates);
 
     tradeEvents.emitTradeEvent('size_adjusted', exchange, `Size adjusted: base=$${adjustment.baseSizeUsdc}`, {
+      ...fundEventData,
       baseSizeUsdc: adjustment.baseSizeUsdc,
       maxUsdcDeployed: adjustment.maxUsdcDeployed,
       maxCycleBuys: adjustment.maxCycleBuys,
@@ -2374,6 +2376,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       positionState.lifecycleClosedCycle = positionState.cyclesCompleted;
       logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
       tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
+        ...fundEventData,
         cyclesCompleted: positionState.cyclesCompleted,
         reason: positionState.lifecycleReason,
       });
@@ -2578,6 +2581,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     });
     logger.info(`🚦 [${exchange}] Fund draining${reason ? ` (${reason})` : ''} — new entries blocked, awaiting TP fill`);
     tradeEvents.emitTradeEvent('fund_draining', exchange, `Fund draining${reason ? `: ${reason}` : ''}`, {
+      ...fundEventData,
       reason: reason || null,
       cyclesCompleted: positionState.cyclesCompleted,
     });

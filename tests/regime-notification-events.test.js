@@ -27,7 +27,10 @@ const { createRegimeEngine } = require('../src/regime-engine');
 const { tradeEvents } = require('../src/trade-events');
 const { createNotifier } = require('../src/notifier');
 
-const NOTIFICATION_TYPES = new Set(['safe_mode', 'active_mode', 'cap_reached', 'cycle_reset', 'spread_pause', 'regime_hourly']);
+const NOTIFICATION_TYPES = new Set([
+  'safe_mode', 'active_mode', 'cap_reached', 'cycle_reset', 'spread_pause', 'regime_hourly',
+  'api_key_denied', 'flash_move', 'regime_change', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed',
+]);
 
 let pairSeq = 0;
 const engines = [];
@@ -90,9 +93,9 @@ const { deferred } = require('./helpers/deferred');
 
 describe('regime engine publishes advertised notification events (issue #1030)', () => {
   it('still publishes a micro-regime transition on the trade bus', (t) => {
-    const { eng } = makeEngine();
+    const { eng, pair } = makeEngine();
     const changes = [];
-    const listener = (event) => { if (event.type === 'regime_change') changes.push(event); };
+    const listener = (event) => { if (event.type === 'regime_change' && event.data?.pair === pair) changes.push(event); };
     tradeEvents.on('trade', listener);
     t.after(() => tradeEvents.off('trade', listener));
 
@@ -100,7 +103,27 @@ describe('regime engine publishes advertised notification events (issue #1030)',
 
     assert.equal(changes.length, 1);
     assert.equal(changes[0].exchange, 'coinbase');
-    assert.deepEqual(changes[0].data, { prevMode: 'HARVEST', newMode: 'TREND', reason: 'forced:test transition' });
+    assert.deepEqual(changes[0].data, { pair, prevMode: 'HARVEST', newMode: 'TREND', reason: 'forced:test transition' });
+  });
+
+  // issue #2619 — these events used to omit data.pair, so on an exchange with
+  // several funds the alert did not say which fund it was about.
+  it('names the fund on api_key_denied, tp_adjusted, size_adjusted and the fund lifecycle events', async (t) => {
+    const { eng, pair } = makeEngine({ onLifecycleClosed: async () => {} });
+    const events = captureEvents(t, pair);
+
+    eng._test.healthMonitor.recordAuthDenied('403 forbidden');
+    eng._test.handleTpAdjustment({ tpMinPercent: 0.5, tpMaxPercent: 1.5, holdbackRatio: 0.1, reason: 'volatility' });
+    eng._test.handleSizeAdjustment({ baseSizeUsdc: 25, maxUsdcDeployed: 1000, reason: 'equity' });
+    assert.equal(eng.close('operator test').success, true);
+    eng._getPositionState().ladderActive = true;
+    eng._getPositionState().cyclesCompleted = 2;
+    eng._test.getOrderExecutor().cancelAllLadderOrders = async () => ({ cancelled: 0, partialFills: 0 });
+    await eng._test.resetCycleUnserialised();
+
+    for (const type of ['api_key_denied', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed']) {
+      assert.equal(ofType(events, type).length, 1, `${type} carries this fund's pair`);
+    }
   });
 
   it('publishes SAFE before a stalled cancel resolves, and SAFE/ACTIVE once per transition', async (t) => {

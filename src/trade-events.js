@@ -18,12 +18,12 @@ const EventEmitter = require('events');
 /**
  * Notification-setting vocabulary: the celestial-body events `body_tp_placed`
  * and `body_tp_filled` are governed by the `tp_placed` / `tp_filled`
- * notification switches (see NOTIFICATION_EVENT_KEY_ALIASES in notifier.js).
+ * notification switches (see shared/notification-events.mjs).
  */
 class TradeEventEmitter extends EventEmitter {
   /**
    * Emit a trade event
-   * @param {string} type - Event type (e.g., 'starting', 'buy_placed', 'complete')
+   * @param {string} type - Event type (e.g., 'starting', 'buy_filled', 'complete')
    * @param {string} exchange - Exchange name
    * @param {string} message - Human-readable message
    * @param {Object} [data] - Additional event data
@@ -65,10 +65,6 @@ class TradeEventEmitter extends EventEmitter {
     this.emitTradeEvent('buy_placing', exchange, `Placing buy order: $${amount.toFixed(2)} ${productId}`, { amount, productId });
   }
 
-  buyPlaced(exchange, orderId, assetAmount, price) {
-    this.emitTradeEvent('buy_placed', exchange, `Buy order placed: ${assetAmount.toFixed(8)} @ $${price.toFixed(2)}`, { orderId, assetAmount, price });
-  }
-
   buyFilled(exchange, assetAmount, price, fees) {
     this.emitTradeEvent('buy_filled', exchange, `Buy filled: ${assetAmount.toFixed(8)} @ $${price.toFixed(2)} (fees: $${fees.toFixed(4)})`, { assetAmount, price, fees });
   }
@@ -105,58 +101,10 @@ class TradeEventEmitter extends EventEmitter {
   // The trailing `extra` argument carries fund identity (e.g. `{ pair }`) so a
   // multi-fund exchange's notifications say which fund they are about.
 
-  regimeChange(exchange, prevMode, newMode, reason) {
-    this.emitTradeEvent('regime_change', exchange,
-      `Regime: ${prevMode} -> ${newMode}`,
-      { prevMode, newMode, reason });
-  }
-
-  entryTriggered(exchange, trigger, regime, buys, sizeUsdc) {
-    this.emitTradeEvent('entry_triggered', exchange,
-      `Entry triggered: ${trigger} (${regime} buys ${buys})`,
-      { trigger, regime, buys, sizeUsdc });
-  }
-
-  entryPlaced(exchange, orderId, assetAmount, price, regime) {
-    this.emitTradeEvent('entry_placed', exchange,
-      `Entry placed: ${assetAmount.toFixed(8)} BTC @ $${price.toFixed(2)} (${regime})`,
-      { orderId, assetAmount, price, regime });
-  }
-
-  tpPlaced(exchange, orderId, assetAmount, price) {
-    this.emitTradeEvent('tp_placed', exchange,
-      `TP placed: ${assetAmount.toFixed(8)} BTC @ $${price.toFixed(2)}`,
-      { orderId, assetAmount, price });
-  }
-
-  tpUpdated(exchange, orderId, assetAmount, price) {
-    this.emitTradeEvent('tp_updated', exchange,
-      `TP updated: ${assetAmount.toFixed(8)} BTC @ $${price.toFixed(2)}`,
-      { orderId, assetAmount, price });
-  }
-
-  tpFilled(exchange, assetAmount, price, pnl, cyclesCompleted) {
-    this.emitTradeEvent('tp_filled', exchange,
-      `TP filled: ${assetAmount.toFixed(8)} BTC @ $${price.toFixed(2)}, PnL: $${pnl.toFixed(2)}`,
-      { assetAmount, price, pnl, cyclesCompleted });
-  }
-
-  flashMove(exchange, delta, multiple) {
-    this.emitTradeEvent('flash_move', exchange,
-      `Flash move: ${multiple.toFixed(1)}x ATR`,
-      { delta, multiple });
-  }
-
   spreadPause(exchange, spreadBps, threshold, extra = {}) {
     this.emitTradeEvent('spread_pause', exchange,
       `Spread pause: ${spreadBps.toFixed(1)} bps > ${threshold} bps`,
       { ...extra, spreadBps, threshold });
-  }
-
-  depthPause(exchange, depth, threshold) {
-    this.emitTradeEvent('depth_pause', exchange,
-      `Depth pause: $${depth.toFixed(0)} < $${threshold}`,
-      { depth, threshold });
   }
 
   safeMode(exchange, reason, extra = {}) {

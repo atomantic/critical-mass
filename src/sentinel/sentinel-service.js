@@ -296,21 +296,17 @@ const createSentinelService = (io, deps) => {
       // `*`/`_`/`` ` ``/`[`/`]` in a feed item could break Markdown parsing
       // (silently dropping delivery) or inject fake formatting. Sanitize only
       // for the Telegram message — the stored/emitted `alert` object keeps
-      // the raw title/summary for the dashboard display.
+      // the raw title/summary for the dashboard display. The notifier escapes
+      // Markdown again; sanitizeForTelegram stays because it also collapses
+      // newlines and truncates (#2493).
       const tgTitle = sanitizeForTelegram(alert.title, 200);
       const tgSummary = sanitizeForTelegram(alert.summary, 300);
       if (alert.severity === 'critical') {
-        tradeEvents.emit('trade', {
-          type: 'sentinel_critical',
-          exchange: 'sentinel',
-          message: `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}`,
-        });
+        tradeEvents.emitTradeEvent('sentinel_critical', 'sentinel',
+          `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}`);
       } else if (alert.severity === 'warning') {
-        tradeEvents.emit('trade', {
-          type: 'sentinel_warning',
-          exchange: 'sentinel',
-          message: `News Warning\n${tgTitle}\n${tgSummary}`,
-        });
+        tradeEvents.emitTradeEvent('sentinel_warning', 'sentinel',
+          `News Warning\n${tgTitle}\n${tgSummary}`);
       }
     }
 

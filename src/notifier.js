@@ -58,75 +58,15 @@ const escapeTelegramMarkdown = (text) => {
 };
 
 /**
- * Event emoji map
+ * Event emoji, critical set, TP-switch aliases and the opt-in rule all derive
+ * from the shared catalog (shared/notification-events.mjs).
  */
-const EVENT_EMOJI = {
-  buy_filled: '🛒',
-  buy_placed: '🛒',
-  buy_placing: '🛒',
-  entry_placed: '📥',
-  entry_triggered: '📥',
-  tp_filled: '💰',
-  tp_placed: '📤',
-  tp_updated: '📤',
-  sell_placed: '📤',
-  order_filled: '💰',
-  regime_change: '🔄',
-  flash_move: '⚡',
-  safe_mode: '🛑',
-  active_mode: '✅',
-  cap_reached: '🚫',
-  cycle_reset: '♻️',
-  error: '❌',
-  spread_pause: '⏸️',
-  depth_pause: '⏸️',
-  regime_hourly: '📊',
-  aggressiveness_suggestion: '💡',
-  orders_consolidated: '🔗',
-  starting: 'ℹ️',
-  complete: 'ℹ️',
-  skipped: 'ℹ️',
-  disabled: 'ℹ️',
-  checking_orders: 'ℹ️',
-  price_check: 'ℹ️',
-  balance_check: 'ℹ️',
-  sentinel_critical: '🚨',
-  sentinel_warning: '⚠️',
-  sentinel_info: 'ℹ️',
-  fatal_error: '💥',
-  arbitrage_opportunity: '💱',
-  arbitrage_dislocation: '📉',
-  arbitrage_closed: '✅',
-};
-
-/**
- * Critical events that bypass quiet hours
- */
-const CRITICAL_EVENTS = new Set([
-  'safe_mode', 'error', 'flash_move', 'cap_reached', 'sentinel_critical', 'fatal_error',
-]);
-
-/**
- * Celestial-body TP events notify under the same operator switches as the
- * core TP events (the UI only offers TP Filled / TP Placed). Emitted event
- * names stay unchanged so other consumers keep their detail; only the
- * settings lookup is canonicalized. Mirrors the vocabulary in trade-events.js.
- */
-const NOTIFICATION_EVENT_KEY_ALIASES = Object.freeze({
-  body_tp_filled: 'tp_filled',
-  body_tp_placed: 'tp_placed',
-});
-
-/**
- * Resolve the `config.events` key that governs an emitted event type.
- * Unknown types resolve to themselves.
- * @param {string} eventType
- * @returns {string}
- */
-const resolveNotificationEventKey = (eventType) =>
-  Object.hasOwn(NOTIFICATION_EVENT_KEY_ALIASES, eventType)
-    ? NOTIFICATION_EVENT_KEY_ALIASES[eventType]
-    : eventType;
+const {
+  CRITICAL_NOTIFICATION_EVENTS: CRITICAL_EVENTS,
+  resolveNotificationEventKey,
+  requiresNotificationOptIn,
+  notificationEmoji,
+} = require('../shared/notification-events.mjs');
 
 /**
  * Build the daily-summary lines for one fund. Pure with respect to its
@@ -190,11 +130,13 @@ const shouldSendEvent = (config, eventType, now = new Date()) => {
   if (!config.enabled) return false;
   if (!config.telegram.botToken || !config.telegram.chatId) return false;
 
+  const switchKey = resolveNotificationEventKey(eventType);
+
   // Advisory alerts require an explicit opt-in, even for partial configs.
-  if (eventType === 'aggressiveness_suggestion' && config.events.aggressiveness_suggestion !== true) return false;
+  if (requiresNotificationOptIn(eventType) && config.events[switchKey] !== true) return false;
 
   // Check event toggle
-  if (config.events[resolveNotificationEventKey(eventType)] === false) return false;
+  if (config.events[switchKey] === false) return false;
 
   // Quiet hours check - critical events bypass
   if (isQuietHours(config.quietHours, now) && !CRITICAL_EVENTS.has(eventType)) return false;
@@ -240,7 +182,6 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
   let flushTimer = null;
   let dailySummaryTimer = null;
   let tradeHandler = null;
-  let getEngines = null;
   const pendingSends = new Set();
   let stopPromise = null;
   // Set by stop(): retries are abandoned so a Telegram outage cannot hold shutdown.
@@ -278,7 +219,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
    * @returns {string}
    */
   const formatEvent = (event) => {
-    const emoji = EVENT_EMOJI[event.type] || 'ℹ️';
+    const emoji = notificationEmoji(event.type);
     // event.exchange is an internal identifier (e.g. "coinbase"), not
     // user/feed-derived text, so it's safe to wrap in bold unescaped.
     const exchange = event.exchange ? `*${event.exchange}*` : '';
@@ -594,13 +535,11 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
 
   /**
    * Start the notifier
-   * @param {Function} [engineGetter] - Callback to access regime engines
    */
-  const start = (engineGetter) => {
+  const start = () => {
     stopPromise = null;
     stopping = false;
     config = getNotificationConfig();
-    getEngines = engineGetter || null;
 
     if (!config.enabled) {
       notifierLogger.info('ℹ️ 📨 Notifications disabled', { action: 'start', enabled: false });
@@ -679,15 +618,14 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
   };
 
   /**
-   * Hot-reload configuration
-   * @param {Object} updates - Config updates
+   * Hot-reload configuration from the saved notification settings
    */
-  const updateConfig = (updates) => {
+  const updateConfig = () => {
     config = getNotificationConfig();
     const wasRunning = !!tradeHandler;
 
     if (config.enabled && !wasRunning) {
-      start(getEngines);
+      start();
     } else if (!config.enabled && wasRunning) {
       stop();
     } else if (wasRunning) {
@@ -710,31 +648,8 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
       return { success: false, error: 'Bot token and chat ID are required' };
     }
 
-    const url = `${TELEGRAM_API}${config.telegram.botToken}/sendMessage`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), NOTIFIER_REQUEST_TIMEOUT_MS);
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: config.telegram.chatId,
-          text: '🧪 *Critical Mass* - Test notification\nTelegram integration is working!',
-          parse_mode: 'Markdown',
-          disable_web_page_preview: true,
-        }),
-        signal: controller.signal,
-      });
-      const data = await resp.json().catch(() => ({}));
-      clearTimeout(timeout);
-      if (!resp.ok) {
-        return { success: false, error: data.description || resp.statusText };
-      }
-      return { success: true };
-    } catch (err) {
-      clearTimeout(timeout);
-      return { success: false, error: err.message };
-    }
+    const result = await attemptTelegramSend('🧪 *Critical Mass* - Test notification\nTelegram integration is working!', true);
+    return result.ok ? { success: true } : { success: false, error: result.desc };
   })());
 
   /**

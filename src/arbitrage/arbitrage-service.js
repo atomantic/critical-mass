@@ -33,13 +33,6 @@ const ARBITRAGE_DASHBOARD_VERSION = 4;
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * Telegram Markdown (legacy) treats these as formatting.
- * @param {unknown} value
- * @returns {string}
- */
-const tg = (value) => String(value ?? '').replace(/[*_`[\]]/g, '');
-
 const fmtUsd = (value) => Number.isFinite(value) ? `$${Math.round(value).toLocaleString('en-US')}` : 'n/a';
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : 'n/a';
 
@@ -255,33 +248,23 @@ const createArbitrageService = (io, deps) => {
   const notifyOpened = (alert) => {
     const m = alert.current;
     if (alert.type === 'opportunity') {
-      tradeEvents.emit('trade', {
-        type: 'arbitrage_opportunity',
-        exchange: 'arbitrage',
-        message: [
-          `ARBITRAGE ${tg(alert.venueLabel)}: buy BTC via ${tg(m.buyPair)}, sell via ${tg(m.sellPair)}`,
-          `Net ${fmtBps(m.netBps)} after taker fees at ${fmtUsd(m.notionalUsd)} (est. profit ${fmtUsd(m.profitUsd)})`,
-          `${tg(alert.pair)} implied ${fmtUsd(m.impliedMid)} vs venue median ${fmtUsd(m.medianImplied)} (${fmtBps(m.deviationBps)})`,
-          'Monitoring only: no orders placed.',
-        ].join('\n'),
-      });
+      tradeEvents.emitTradeEvent('arbitrage_opportunity', 'arbitrage', [
+        `ARBITRAGE ${alert.venueLabel}: buy BTC via ${m.buyPair}, sell via ${m.sellPair}`,
+        `Net ${fmtBps(m.netBps)} after taker fees at ${fmtUsd(m.notionalUsd)} (est. profit ${fmtUsd(m.profitUsd)})`,
+        `${alert.pair} implied ${fmtUsd(m.impliedMid)} vs venue median ${fmtUsd(m.medianImplied)} (${fmtBps(m.deviationBps)})`,
+        'Monitoring only: no orders placed.',
+      ].join('\n'));
     } else if (!m.executable) {
       // Dislocations are watch-only: the pair cannot round-trip on the venue.
-      tradeEvents.emit('trade', {
-        type: 'arbitrage_dislocation',
-        exchange: 'arbitrage',
-        message: `Price dislocation (watch only) ${tg(alert.venueLabel)} ${tg(alert.pair)}: ${fmtBps(m.edgeBps)} top-of-book edge at reference FX. Not executable on venue: no ${tg(alert.pair.split('/')[1])} conversion market there.`,
-      });
+      tradeEvents.emitTradeEvent('arbitrage_dislocation', 'arbitrage',
+        `Price dislocation (watch only) ${alert.venueLabel} ${alert.pair}: ${fmtBps(m.edgeBps)} top-of-book edge at reference FX. Not executable on venue: no ${alert.pair.split('/')[1]} conversion market there.`);
     }
   };
 
   const notifyClosed = (alert) => {
     const minutes = Math.max(1, Math.round((Date.parse(alert.lastSeenAt) - Date.parse(alert.openedAt)) / 60_000));
-    tradeEvents.emit('trade', {
-      type: 'arbitrage_closed',
-      exchange: 'arbitrage',
-      message: `Arbitrage ${alert.type} closed: ${tg(alert.venueLabel)} ${tg(alert.pair)} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtUsd(alert.peak.profitUsd)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`,
-    });
+    tradeEvents.emitTradeEvent('arbitrage_closed', 'arbitrage',
+      `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtUsd(alert.peak.profitUsd)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`);
   };
 
   /** @param {import('../poll-monitor').AlertContext} context */
