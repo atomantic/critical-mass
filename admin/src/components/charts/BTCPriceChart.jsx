@@ -53,7 +53,7 @@ const VWAP_SERIES = { dataKey: 'vwap', stroke: '#f59e0b', strokeWidth: 1, stroke
  * @param {{label: string, stroke: string, closes?: Array<{timestamp: number, close: number}>, livePrice?: number}} [props.overlay]
  *   - another venue drawn as a thin line: each bucket takes the last close inside it (the history's
  *   overlayCloses, then `closes`), and the forming bucket takes `livePrice`
- * @param {string} [props.historyUrl] - candle history endpoint (see useCandleData)
+ * @param {string} props.historyUrl - candle history endpoint (see useCandleData)
  * @param {string} [props.expectedSource] - the venue the history must come from (see useCandleData)
  *
  * @param {number} [props.height] - main chart height (260)

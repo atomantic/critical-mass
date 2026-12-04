@@ -52,7 +52,7 @@ describe('BTCPriceChart overlay', () => {
       bucketMs: 300_000,
     }
     const overlay = { label: 'Coinbase', stroke: '#94a3b8', closes: [{ timestamp: 360_000, close: 105 }, { timestamp: 620_000, close: 108 }], livePrice: 109 }
-    const { rerender } = render(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" overlay={overlay} />)
+    const { rerender } = render(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="5m" defaultRange="6h" overlay={overlay} />)
 
     expect(captured.cartesian.data.map(d => d.overlayPrice)).toEqual([103, 105, 109])
     const line = captured.cartesian.series.find(s => s.dataKey === 'overlayPrice')
@@ -61,10 +61,10 @@ describe('BTCPriceChart overlay', () => {
     expect(captured.cartesian.tooltip.formatter(105, 'overlayPrice')[1]).toBe('Coinbase')
 
     // Without a live price the forming bucket takes its last close.
-    rerender(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" overlay={{ ...overlay, livePrice: undefined }} />)
+    rerender(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="5m" defaultRange="6h" overlay={{ ...overlay, livePrice: undefined }} />)
     expect(captured.cartesian.data.map(d => d.overlayPrice)).toEqual([103, 105, 108])
 
-    rerender(<BTCPriceChart exchange="coinbase" defaultInterval="5m" defaultRange="6h" />)
+    rerender(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="5m" defaultRange="6h" />)
     expect(captured.cartesian.series.some(s => s.dataKey === 'overlayPrice')).toBe(false)
     expect(captured.cartesian.data.every(d => d.overlayPrice === undefined)).toBe(true)
   })

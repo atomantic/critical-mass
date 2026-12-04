@@ -905,13 +905,15 @@ describe('restore invalidates in-memory views of the restored files', () => {
   it('empties the shared candle cache so a pre-restore series is never served on', async () => {
     const { createCandleCache } = require('../src/candle-cache');
     const cache = createCandleCache();
-    cache.processTick('coinbase', 100, Date.now(), 1);
-    assert.ok(cache.getAggregator('coinbase').getCurrentCandle('1m'), 'cache is populated pre-restore');
+    const now = Date.now();
+    cache.processTick('coinbase', 100, now - 60_000, 1);
+    cache.processTick('coinbase', 100, now, 1);
+    assert.equal(cache.getCandles('coinbase', '1m').length, 1, 'cache is populated pre-restore');
 
     // reseed: false keeps the public APIs out of the suite; the behaviour under
     // test is that nothing pre-restore survives the call.
     await cache.invalidate({ reseed: false });
-    assert.deepEqual(cache.getAllCandles('coinbase'), {});
+    assert.deepEqual(cache.getCandles('coinbase', '1m'), []);
   });
 });
 

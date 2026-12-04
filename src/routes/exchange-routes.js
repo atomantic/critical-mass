@@ -328,7 +328,7 @@ module.exports = (app, deps) => {
 
     const granularitySeconds = {
       'ONE_MINUTE': 60, 'FIVE_MINUTE': 300, 'FIFTEEN_MINUTE': 900,
-      'ONE_HOUR': 3600, 'SIX_HOUR': 21600, 'ONE_DAY': 86400,
+      'ONE_HOUR': 3600, 'ONE_DAY': 86400,
     };
 
     const granularity = req.query.granularity || 'ONE_MINUTE';

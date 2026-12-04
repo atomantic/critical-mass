@@ -235,9 +235,6 @@ describe('Crypto.com getCandles mapping', () => {
     await adapter.getCandles('BTC-USDT', 0, 86400 * 2, 'WEIRD');
     assert.equal(new URL(calls[1].url).searchParams.get('timeframe'), '1D');
     assert.equal(new URL(calls[1].url).searchParams.get('count'), '2');
-    await adapter.getCandles('BTC-USDT', 0, 100, 'SIX_HOUR');
-    assert.equal(new URL(calls[2].url).searchParams.get('timeframe'), '4h');
-    assert.equal(new URL(calls[2].url).searchParams.get('count'), '1');
   });
 });
 

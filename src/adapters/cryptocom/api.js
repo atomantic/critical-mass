@@ -950,9 +950,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       'ONE_MINUTE': '1m',
       'FIVE_MINUTE': '5m',
       'FIFTEEN_MINUTE': '15m',
-      'THIRTY_MINUTE': '30m',
       'ONE_HOUR': '1h',
-      'SIX_HOUR': '4h', // Crypto.com doesn't have 6h, use 4h
       'ONE_DAY': '1D',
     };
 
@@ -961,9 +959,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       'ONE_MINUTE': 60,
       'FIVE_MINUTE': 300,
       'FIFTEEN_MINUTE': 900,
-      'THIRTY_MINUTE': 1800,
       'ONE_HOUR': 3600,
-      'SIX_HOUR': 14400,
       'ONE_DAY': 86400,
     };
 

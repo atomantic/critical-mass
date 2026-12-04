@@ -11,10 +11,10 @@ const okBody = { candles: { '1m': Array.from({ length: 5 }, (_, i) => ({ time: n
 describe('BTCPriceChart candle history failure', () => {
   it('shows an error with Retry on a 503, and recovers on retry', async () => {
     let healthy = false
-    mockApi(['GET /api/candles/coinbase'], async () => healthy
+    mockApi(['GET /api/updown/candles'], async () => healthy
       ? Response.json(okBody)
       : Response.json({}, { status: 503 }))
-    render(<BTCPriceChart exchange="coinbase" defaultInterval="1m" />)
+    render(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="1m" />)
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByText(/Waiting for price data/)).toBeNull()
     healthy = true
@@ -24,8 +24,8 @@ describe('BTCPriceChart candle history failure', () => {
   })
 
   it('shows the error on a rejected fetch', async () => {
-    mockApi(['GET /api/candles/coinbase'], async () => { throw new Error('network down') })
-    render(<BTCPriceChart exchange="coinbase" defaultInterval="1m" />)
+    mockApi(['GET /api/updown/candles'], async () => { throw new Error('network down') })
+    render(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="1m" />)
     expect((await screen.findByRole('alert')).textContent).toContain('network down')
   })
 })

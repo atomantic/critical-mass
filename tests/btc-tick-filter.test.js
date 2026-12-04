@@ -30,16 +30,19 @@ describe('acceptsBtcTick', () => {
 describe('gateway tick listener', () => {
   const status = (pair, lastPrice) => ({ channel: 'regime:status', payload: { pair, status: { market: { lastPrice, volume24h: 1 } } } });
 
-  it('keeps CRO prices out of the candle cache and lets BTC in', () => {
+  it('feeds the cache and predictor only Coinbase BTC ticks', () => {
     const ticks = [];
-    const defaults = { cryptocom: 'CRO_USD', coinbase: 'BTC-USDC' };
+    const predictions = [];
+    const defaults = { cryptocom: 'BTC_USD', gemini: 'BTCUSD', coinbase: 'BTC-USDC' };
     const onStatus = createBtcTickListener({
-      onCoinbaseTick: () => {},
+      onCoinbaseTick: (price) => predictions.push(price),
       getDefaultPair: (e) => defaults[e], candleCache: { processTick: (name, price) => ticks.push([name, price]) },
     });
-    onStatus('cryptocom', status('CRO_USD', 0.09));
+    onStatus('cryptocom', status('BTC_USD', 61001));
+    onStatus('gemini', status('BTCUSD', 61002));
     onStatus('coinbase', status('BTC-USDC', 61000));
     assert.deepEqual(ticks, [['coinbase', 61000]]);
+    assert.deepEqual(predictions, [61000]);
   });
 
   it('keeps a non-BTC Coinbase default out of the BTC predictor', () => {

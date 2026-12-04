@@ -135,9 +135,9 @@ describe('BTCPriceChart', () => {
   })
 
   it('names the price chart using its interval', () => {
-    const { rerender } = render(<BTCPriceChart exchange="coinbase" defaultInterval="1h" />)
+    const { rerender } = render(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="1h" />)
     expect(screen.getByRole('application', { name: /^BTC 1h price chart:/ })).toBeTruthy()
-    rerender(<BTCPriceChart exchange="coinbase" defaultInterval="1m" />)
+    rerender(<BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles" defaultInterval="1m" />)
     expect(screen.getByRole('application', { name: /^BTC 1m price chart:/ })).toBeTruthy()
   })
 
@@ -151,7 +151,7 @@ describe('BTCPriceChart', () => {
   it('renders price ticks, a positioned reference line and a hovered-index tooltip', () => {
     const { container } = render(
       <BTCPriceChart
-        exchange="coinbase"
+        exchange="coinbase" historyUrl="/api/updown/candles"
         defaultInterval="1m"
         referenceLines={[{ y: 50200, stroke: '#10b981', label: 'Target $50,200' }]}
       />,
