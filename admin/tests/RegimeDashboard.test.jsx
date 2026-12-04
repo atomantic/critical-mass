@@ -552,6 +552,23 @@ describe('RegimeDashboard candle backfill', () => {
     expect(result.current.error).toBe('')
   })
 
+  it('shows the candle history under the empty state of a stopped fund with no price or position', async () => {
+    fixture.status = { isRunning: false, lifecycle: { lifecycle: 'active' }, market: {}, position: {} }
+    serveCandles([candle(2000, 20), candle(1000, 10)])
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    expect(await screen.findByText('Regime Engine is not running')).toBeTruthy()
+    expect(await screen.findByText('Price chart')).toBeTruthy()
+  })
+
+  it('keeps the empty state chart-free when there is no candle history', async () => {
+    fixture.status = { isRunning: false, lifecycle: { lifecycle: 'active' }, market: {}, position: {} }
+    serveCandles(() => Response.json({}, { status: 500 }))
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    expect(await screen.findByText('Regime Engine is not running')).toBeTruthy()
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/candles'))).toBe(true))
+    expect(screen.queryByText('Price chart')).toBeNull()
+  })
+
   it('shows no banner when the candle read fails', async () => {
     serveCandles(() => Response.json({}, { status: 500 }))
     await renderDashboard()
