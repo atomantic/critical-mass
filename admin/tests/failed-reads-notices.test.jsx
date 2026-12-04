@@ -29,15 +29,14 @@ function stubTransactions({ statusDown } = {}) {
     'GET /api/coinbase/regime/fills?pair=SOL-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USD',
     'GET /api/coinbase/regime/manual-trades?pair=SOL-USD',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USD',
-    'GET /api/coinbase/regime/open-orders?pair=SOL-USD',
     'GET /api/coinbase/regime/status?pair=BTC-USD',
     'GET /api/coinbase/regime/status?pair=SOL-USD',
   ], async url => {
     url = String(url)
     if (url.includes('/regime/fills')) return ok(fillsBody)
-    if (url.includes('/regime/status')) return state.statusDown ? fail(503) : ok({ status: { isDryRun: true } })
-    if (url.includes('/regime/open-orders')) return ok({ orders: [] })
+    if (url.includes('/regime/status')) return state.statusDown
+      ? jsonReply({ error: 'Saved regime state is corrupt; repair it before restarting' }, 400)
+      : ok({ status: { isDryRun: true, pendingOrders: [] } })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
   return state
@@ -47,30 +46,31 @@ it('transactions shows the unreachable banner for a failed status read and recov
   const state = stubTransactions({ statusDown: true })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
   expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
+  expect(await screen.findByText(/Open orders unavailable: Saved regime state is corrupt/)).toBeTruthy()
   expect(screen.queryByText(/Viewing dry-run simulated transactions/)).toBeNull()
+  expect(screen.queryByText('No open orders')).toBeNull()
   state.statusDown = false
-  fireEvent.click(screen.getByRole('button', { name: 'Retry status' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }))
   expect(await screen.findByText(/Viewing dry-run simulated transactions/)).toBeTruthy()
   expect(screen.queryByText('Engine Unreachable')).toBeNull()
+  expect(screen.getByText('No open orders')).toBeTruthy()
 })
 
 it('transactions treats a 2xx status with an unreadable body as unavailable without failing fills', async () => {
   mockApi([
     'GET /api/coinbase/regime/fills?pair=BTC-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USD',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USD',
     'GET /api/coinbase/regime/status?pair=BTC-USD',
   ], async url => {
     url = String(url)
     if (url.includes('/regime/fills')) return ok(fillsBody)
     if (url.includes('/regime/status')) return new Response('Invalid JSON')
-    if (url.includes('/regime/open-orders')) return ok({ orders: [] })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
   expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
   expect(screen.queryByText(/Transactions unavailable/)).toBeNull()
-  expect(screen.queryByText(/Open orders unavailable/)).toBeNull()
+  expect(await screen.findByText(/Open orders unavailable/)).toBeTruthy()
 })
 
 it('transactions uses the fund pair when a separate product ID is unavailable', async () => {

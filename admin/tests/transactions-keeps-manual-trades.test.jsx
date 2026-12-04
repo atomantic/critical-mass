@@ -12,7 +12,6 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=buy&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
     if (url.includes('/regime/fills')) {
@@ -25,7 +24,6 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
       })
     }
     if (url.includes('/regime/status')) return ok({ status: { isDryRun: false } })
-    if (url.includes('/regime/open-orders')) return ok({ orders: [] })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)

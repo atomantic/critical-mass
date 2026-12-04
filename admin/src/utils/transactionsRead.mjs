@@ -1,27 +1,19 @@
 import { apiFetch } from './apiClient.js'
 import { createRequestOwner } from './requestOwner.mjs'
 
-// One owner covers the whole fund/page snapshot, including the stale-revision
-// retry and body parsing. An obsolete response cannot commit any sibling data.
+// The page read owns the stale-revision retry and JSON parsing too.
 export function createTransactionsReader(fetchImpl = apiFetch) {
   const owner = createRequestOwner({
-    fetchImpl: async (_url, { signal, exchange, pairQuery, query }) => {
+    readImpl: async (_url, { signal, exchange, query }) => {
       const params = new URLSearchParams(query)
-      const [initialFills, orders] = await Promise.all([
-        fetchImpl(`/api/${exchange}/regime/fills?${params}`, { signal }),
-        fetchImpl(`/api/${exchange}/regime/open-orders${pairQuery}`, { signal }),
-      ])
-      let fills = initialFills
+      let fills = await fetchImpl(`/api/${exchange}/regime/fills?${params}`, { signal })
       if (fills.status === 409 && !signal.aborted) {
         params.delete('revision')
         params.set('page', '0')
         fills = await fetchImpl(`/api/${exchange}/regime/fills?${params}`, { signal })
       }
-      const [fillsData, ordersData] = await Promise.all([
-        fills.json().catch(() => null),
-        orders.json().catch(() => null),
-      ])
-      return { ok: true, json: async () => ({ fillsOk: fills.ok, fillsStatus: fills.status, fillsData, ordersOk: orders.ok, ordersStatus: orders.status, ordersData }) }
+      const data = await fills.json().catch(() => null)
+      return { ok: fills.ok, status: fills.status, data }
     },
   })
   return {

@@ -1271,54 +1271,6 @@ describe('engine IPC failure contract (architecture #10)', () => {
   });
 });
 
-describe('GET /api/:exchange/regime/open-orders', () => {
-  afterEach(() => mock.restoreAll());
-
-  const route = 'GET /api/:exchange/regime/open-orders';
-  const fund = { exchange: 'cryptocom', pair: 'CRO_USD' };
-
-  for (const [name, reply] of [
-    ['running engine orders', { running: true, orders: [{ orderId: 'running-tp', filledSize: 0.25 }] }],
-    ['stopped market-service orders', { running: false, orders: [{ orderId: 'market-tp' }] }],
-    ['stopped exchange lookup orders', { running: false, orders: [{ orderId: 'saved-tp' }] }],
-    ['an empty stopped result', { running: false, orders: [] }],
-  ]) {
-    it(`wraps ${name} in a success envelope`, async () => {
-      const request = mock.fn(async () => reply);
-      const app = setupApp(request);
-
-      const res = await invoke(app, route, reqFor({}));
-
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(res.body, { success: true, ...fund, ...reply });
-      assert.deepEqual(request.mock.calls.map((call) => call.arguments), [
-        [IPC_CHANNELS.REGIME_OPEN_ORDERS, {}, fund.exchange, fund.pair],
-      ]);
-    });
-  }
-
-  it('returns a corrupt-state refusal as HTTP 400 with the repair message', async () => {
-    const reply = { running: false, success: false, error: 'Saved regime state is corrupt; repair it before restarting' };
-    const app = setupApp(async () => reply);
-
-    const res = await invoke(app, route, reqFor({}));
-
-    assert.equal(res.statusCode, 400);
-    assert.deepEqual(res.body, reply);
-  });
-
-  it('returns a transport failure as HTTP 503', async () => {
-    const app = setupApp(async () => {
-      throw Object.assign(new Error('socket closed'), { code: IPC_ERROR_CODE.TRANSPORT });
-    });
-
-    const res = await invoke(app, route, reqFor({}));
-
-    assert.equal(res.statusCode, 503);
-    assert.deepEqual(res.body, { success: false, error: 'Engine unavailable: socket closed' });
-  });
-});
-
 describe('regime operator and dry-run route forwarding', () => {
   afterEach(() => mock.restoreAll());
 

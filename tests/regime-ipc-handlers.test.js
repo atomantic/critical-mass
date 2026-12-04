@@ -111,55 +111,6 @@ describe('placement intent reconciliation IPC', () => {
   });
 });
 
-describe('regime open-orders IPC', () => {
-  const channel = IPC_CHANNELS.REGIME_OPEN_ORDERS;
-  const position = { celestialBodies: [] };
-
-  it('uses the running engine pending orders, including partial fills', async () => {
-    const orders = [{ orderId: 'running-tp', filledSize: 0.25 }];
-    const getStatus = mock.fn(() => ({ pendingOrders: orders }));
-    const call = register({
-      getMarketDataService: () => assert.fail('running fund must not consult the stopped market service'),
-      loadRegimeStateSafe: () => assert.fail('running fund must not read persisted state'),
-    }, { getStatus });
-
-    assert.deepEqual(await call(channel), { running: true, orders });
-    assert.deepEqual(argsOf(getStatus), [[]]);
-  });
-
-  it('returns stopped market-service orders without an exchange lookup', async () => {
-    const orders = [{ orderId: 'market-tp' }];
-    const getOpenOrders = mock.fn(() => orders);
-    const getMarketDataService = mock.fn(() => ({ getOpenOrders }));
-    const loadRegimeStateSafe = mock.fn(() => ({ state: { position } }));
-    const call = register({
-      getMarketDataService,
-      loadRegimeStateSafe,
-      getAdapter: () => assert.fail('market-service orders must short-circuit the exchange lookup'),
-    });
-
-    assert.deepEqual(await call(channel), { running: false, orders, ...fund });
-    assert.deepEqual(argsOf(getMarketDataService), [[EXCHANGE, PAIR]]);
-    assert.deepEqual(argsOf(loadRegimeStateSafe), [[EXCHANGE, PAIR]]);
-    assert.deepEqual(argsOf(getOpenOrders), [[]]);
-  });
-
-  it('returns a saved-state corruption error before inspecting stopped orders', async () => {
-    const error = 'Saved regime state is corrupt; repair it before restarting';
-    const loadRegimeStateSafe = mock.fn(() => ({ state: null, error }));
-    const call = register({
-      loadRegimeStateSafe,
-      getMarketDataService: () => ({
-        getOpenOrders: () => assert.fail('corrupt state must be surfaced before reading orders'),
-      }),
-      getAdapter: () => assert.fail('corrupt state must not reach an exchange lookup'),
-    });
-
-    assert.deepEqual(await call(channel), { running: false, success: false, error });
-    assert.deepEqual(argsOf(loadRegimeStateSafe), [[EXCHANGE, PAIR]]);
-  });
-});
-
 describe('regime reopen IPC', () => {
   const channel = IPC_CHANNELS.REGIME_REOPEN;
   const LIFECYCLE = { ACTIVE: 'active', CLOSED: 'closed' };

@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -20,7 +20,6 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
     url = String(url)
@@ -29,7 +28,6 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
       return response({ fills: [], summary: { totalBuys: 0, totalSells: 0 }, pageInfo: { page: 0, pageSize: 100, total: 0, totalPages: 1 }, cycleIds: [], revision: 'r1' })
     }
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
-    if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
@@ -47,22 +45,56 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
   expect(fillsReads().length).toBe(before + 1)
 })
 
-it('labels a resting ladder buy as an entry', async () => {
-  mockApi([
-    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
-    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-    'GET /api/coinbase/regime/open-orders?pair=BTC-USDC',
-    'GET /api/coinbase/regime/status?pair=BTC-USDC',
-  ], async url => {
-    if (url.includes('/regime/open-orders')) {
-      return response({ orders: [{ orderId: 'ladder-buy', type: 'ladder_entry', side: 'buy', size: 0.01, price: 50000 }] })
-    }
-    if (url.includes('/regime/fills?')) return response({ fills: [], pageInfo: { total: 0, totalPages: 1 } })
-    if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
-    if (url.includes('/manual-trades')) return response({ trades: [] })
+it('reads only fills on page, sort, and filter and updates the order card on a status push', async () => {
+  const base = '/api/coinbase/regime'
+  const fillsUrl = ({ page = 0, side = 'all', sortDir = 'desc', revision = '' } = {}) =>
+    `${base}/fills?pair=BTC-USDC&paged=true&page=${page}&pageSize=100&side=${side}&cycle=all&sortField=timestamp&sortDir=${sortDir}&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100${revision}`
+  const pageUrl = fillsUrl({ page: 1, revision: '&revision=r1' })
+  const sortUrl = fillsUrl({ sortDir: 'asc', revision: '&revision=r1' })
+  const filterUrl = fillsUrl({ side: 'buy', sortDir: 'asc', revision: '&revision=r1' })
+  const order = { orderId: 'ladder-buy', type: 'ladder_entry', side: 'buy', size: 0.01, price: 50000 }
+  const { calls } = mockApi({
+    [`GET ${base}/status?pair=BTC-USDC`]: { status: { isRunning: true, pendingOrders: [order] } },
+    [`GET ${base}/manual-trades?pair=BTC-USDC`]: { trades: [] },
+    ...Object.fromEntries([fillsUrl(), pageUrl, sortUrl, filterUrl].map((url, index) => [
+      `GET ${url}`,
+      { fills: [], summary: {}, cycleIds: [], revision: 'r1', pageInfo: { page: Number(index === 1), pageCount: 2, total: 150, hasNext: index !== 1 } },
+    ])),
+  })
+  await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  const ladderRow = screen.getByText('ladder-buy').closest('tr')
+  expect(within(ladderRow).getByTitle('Limit buy entry order').textContent).toBe('Entry')
+
+  for (const [button, url] of [['Next', pageUrl], ['Time', sortUrl], ['Buys', filterUrl]]) {
+    const before = calls.length
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: button })) })
+    expect(calls.slice(before).map(request => request.url)).toEqual([new URL(url, window.location.origin).href])
+  }
+
+  const before = calls.length
+  await act(async () => {
+    socket.emit('regime:status', {
+      exchange: 'coinbase', pair: 'BTC-USDC',
+      status: { isRunning: true, pendingOrders: [{ ...order, orderId: 'partially-filled-buy', filledSize: 0.001 }] },
+    })
+  })
+  expect(screen.queryByText('ladder-buy')).toBeNull()
+  expect(within(screen.getByText('partially-filled-buy').closest('tr')).getByText('partial')).toBeTruthy()
+  expect(calls.length).toBe(before)
+})
+
+it('shows a stopped fund’s persisted take profit from its status', async () => {
+  mockApi({
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100':
+      { fills: [], summary: {}, cycleIds: [], pageInfo: { page: 0, total: 0 } },
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': { trades: [] },
+    'GET /api/coinbase/regime/status?pair=BTC-USDC': { status: { isRunning: false, pendingOrders: [
+      { orderId: 'stopped-tp', side: 'sell', type: 'body_tp', status: 'open', size: 0.015, price: 50000, tierEmoji: '☄️' },
+    ] } },
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
-  const row = (await screen.findByText('ladder-buy')).closest('tr')
-  expect(within(row).getByTitle('Limit buy entry order').textContent).toBe('Entry')
-  expect(within(row).queryByText('TP')).toBeNull()
+  const row = (await screen.findByText('stopped-tp')).closest('tr')
+  expect(within(row).getByText('SELL')).toBeTruthy()
+  expect(within(row).getByText('☄️')).toBeTruthy()
+  expect(within(row).getByText('open')).toBeTruthy()
 })

@@ -120,7 +120,7 @@ describe('real disposable browser fixture', () => {
         assert.equal(rows.length, options.fills);
         assert.equal(new Set(rows.map(row => row.tradeId)).size, rows.length);
         assert.ok(rows.every(row => typeof row.tradeId === 'string' && row.tradeId && Number.isFinite(row.timestamp)));
-        for (const route of ['fills?paged=true&limit=100', 'fills/cycles?', 'status?', 'open-orders?', 'manual-trades?']) {
+        for (const route of ['fills?paged=true&limit=100', 'fills/cycles?', 'status?', 'manual-trades?']) {
           const response = await fetch(`${fixture.baseUrl}/api/${exchange}/regime/${route}&pair=${encodeURIComponent(pair)}`, { headers: { cookie } });
           assert.equal(response.status, 200, `${exchange}/${pair}/${route}`);
           const body = await response.json();

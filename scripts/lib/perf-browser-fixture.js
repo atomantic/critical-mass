@@ -99,7 +99,6 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       engine.onRequest('regime:fills:cycles', (_query, _exchange, pair) => viewFor(pair).aggregates());
       engine.onRequest('regime:update-config', () => ({ success: true }));
       engine.onRequest('regime:status', () => ({ success: true, status: { isRunning: false, isDryRun: true, market: { lastPrice: 50000 }, health: { mode: 'STOPPED' }, position: {} } }));
-      engine.onRequest('regime:open-orders', () => ({ success: true, orders: [] }));
       engine.onRequest('regime:manual-trades', () => ({ success: true, trades: [] }));
       await engine.start();
       engine.perfProxy = createRealtimeProxy(engine);
