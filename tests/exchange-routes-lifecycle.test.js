@@ -6,7 +6,7 @@
  *
  *  - POST   /api/:exchange/funds        — new-fund creation defaults
  *  - DELETE /api/:exchange/funds/:pair  — destructive deletion safety guards
- *  - PATCH  /api/:exchange/config       — live enabled/dryRun toggles + IPC
+ *  - PUT    /api/:exchange/config       — live enabled/dryRun toggles + IPC
  *
  * Config I/O (config.json / data/config.json) is mocked exactly like
  * tests/exchange-routes-config.test.js, but the mock falls through to the
@@ -302,7 +302,7 @@ describe('fund lifecycle routes', () => {
 
     // Parity regression for #452: a supplied regime seed used to be spread into
     // the new fund's config with no value validation at all (only the dedicated
-    // PUT /api/:exchange/regime/config route checked ranges), so a fund could be
+    // regime config save route checked ranges), so a fund could be
     // created with e.g. maxDrawdownPercent: 999 — a value the risk manager can
     // never legitimately compare a 0-100% drawdown against.
     for (const bad of [999, 'oops', '20', {}, [], true, null, NaN, Infinity, -Infinity]) {
@@ -443,7 +443,9 @@ describe('fund lifecycle routes', () => {
         });
 
         assert.equal(res.statusCode, 400, JSON.stringify(res.body));
-        assert.match(res.body.error, /does not match fund/i);
+        assert.deepEqual(res.body.errors, [
+          'productId "BTC-USDC" (BTC) does not match fund coinbase/ETH-USDC (ETH); a fund\'s traded asset must match its pair',
+        ]);
         assert.equal(getAdapterMock.mock.callCount(), 0, 'mismatched identity must be rejected before any adapter lookup');
         assert.ok(!JSON.stringify(fsMocks.user() || {}).includes('ETH-USDC'), 'mismatched fund must not be persisted');
       });
@@ -664,7 +666,7 @@ describe('fund lifecycle routes', () => {
     });
   });
 
-  describe('PATCH /api/:exchange/config', () => {
+  describe('PUT /api/:exchange/config enabled/dryRun toggles', () => {
     it('persists a dryRun toggle and dispatches regime:update-config over IPC', async () => {
       let seenOp = null;
       let seenPayload = null;
@@ -674,7 +676,7 @@ describe('fund lifecycle routes', () => {
         return Promise.resolve({ success: true });
       });
 
-      const res = await invoke(app, 'PATCH /api/:exchange/config', {
+      const res = await invoke(app, 'PUT /api/:exchange/config', {
         params: { exchange: 'coinbase' },
         query: { pair: 'BTC-USDC' },
         body: { dryRun: true },
@@ -696,7 +698,7 @@ describe('fund lifecycle routes', () => {
       let ipcCalled = false;
       const { app } = setup(() => { ipcCalled = true; return Promise.resolve({ success: true }); });
 
-      const res = await invoke(app, 'PATCH /api/:exchange/config', {
+      const res = await invoke(app, 'PUT /api/:exchange/config', {
         params: { exchange: 'coinbase' },
         query: { pair: 'BTC-USDC' },
         body: { enabled: true },
@@ -710,7 +712,7 @@ describe('fund lifecycle routes', () => {
     it('reports 503 and persisted:true/applied:false when the live engine rejects the dryRun change', async () => {
       const { app } = setup(() => Promise.reject(new Error('engine unavailable')));
 
-      const res = await invoke(app, 'PATCH /api/:exchange/config', {
+      const res = await invoke(app, 'PUT /api/:exchange/config', {
         params: { exchange: 'coinbase' },
         query: { pair: 'BTC-USDC' },
         body: { dryRun: true },

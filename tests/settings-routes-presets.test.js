@@ -10,6 +10,7 @@ const configUtils = require('../src/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
 const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/regime-preset-contract');
 const registerRegimeRoutes = require('../src/routes/regime-routes');
+const registerExchangeRoutes = require('../src/routes/exchange-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
@@ -84,14 +85,18 @@ describe('aggressiveness preset save/read/apply contract', () => {
         calls.push(args);
         return Promise.resolve({ success: true });
       } } },
+      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     };
     registerSettingsRoutes(app, deps);
     registerRegimeRoutes(app, deps);
+    registerExchangeRoutes(app, deps);
     return { app, calls };
   };
   const getPresets = app => invoke(app, 'GET /api/presets/aggressiveness');
   const savePreset = (app, update) => invoke(app, 'PUT /api/presets/aggressiveness', { body: { moderate: update } });
   const fundReq = body => ({ params: { exchange: 'cryptocom' }, query: { pair: 'CRO_USD' }, body });
+  // Dashboard selection and Apply Suggested send the preset as a fund regime save.
+  const applyPreset = (app, regime) => invoke(app, 'PUT /api/:exchange/config', fundReq({ regime }));
 
   it('rejects unknown preset fields without saving the valid subset', async () => {
     const { app, calls } = setup();
@@ -120,8 +125,7 @@ describe('aggressiveness preset save/read/apply contract', () => {
     assert.deepStrictEqual(untouched.body, beforeFund.body);
 
     // Dashboard selection and Apply Suggested spread the API preset into this PUT.
-    const applied = await invoke(app, 'PUT /api/:exchange/regime/config',
-      fundReq({ aggressiveness: 'moderate', ...read.body.presets.moderate }));
+    const applied = await applyPreset(app, { aggressiveness: 'moderate', ...read.body.presets.moderate });
     assert.equal(applied.statusCode, 200);
     assert.equal(applied.body.success, true);
     const fund = await invoke(app, 'GET /api/:exchange/regime/config', fundReq({}));
@@ -143,10 +147,9 @@ describe('aggressiveness preset save/read/apply contract', () => {
       assert.equal(saved.statusCode, 200, level);
       const read = await getPresets(app);
       for (const key of Object.keys(preset)) assert.equal(read.body.presets[level][key], preset[key], key);
-      const applied = await invoke(app, 'PUT /api/:exchange/regime/config',
-        fundReq({ aggressiveness: level, ...read.body.presets[level] }));
+      const applied = await applyPreset(app, { aggressiveness: level, ...read.body.presets[level] });
       assert.equal(applied.statusCode, 200, JSON.stringify(applied.body));
-      for (const key of Object.keys(preset)) assert.equal(applied.body.config[key], preset[key], key);
+      for (const key of Object.keys(preset)) assert.equal(applied.body.config.regime[key], preset[key], key);
     }
   });
 
@@ -165,10 +168,9 @@ describe('aggressiveness preset save/read/apply contract', () => {
         assert.equal(saved.statusCode, 200, key);
         const read = await getPresets(app);
         assert.equal(read.body.presets.moderate[key], effectiveValue, key);
-        const applied = await invoke(app, 'PUT /api/:exchange/regime/config',
-          fundReq({ aggressiveness: 'moderate', ...read.body.presets.moderate }));
+        const applied = await applyPreset(app, { aggressiveness: 'moderate', ...read.body.presets.moderate });
         assert.equal(applied.statusCode, 200, JSON.stringify(applied.body));
-        assert.equal(applied.body.config[key], effectiveValue, key);
+        assert.equal(applied.body.config.regime[key], effectiveValue, key);
       }
     }
   });
@@ -209,7 +211,7 @@ describe('aggressiveness preset save/read/apply contract', () => {
       assert.equal(rejected.body.success, false);
       assert.ok(rejected.body.errors.length);
       assert.deepStrictEqual((await getPresets(app)).body, before.body);
-      const fund = await invoke(app, 'PUT /api/:exchange/regime/config', fundReq(update));
+      const fund = await applyPreset(app, update);
       assert.equal(fund.statusCode, 400, JSON.stringify(update));
     }
     assert.equal(calls.length, 0);

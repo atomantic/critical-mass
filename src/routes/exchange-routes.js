@@ -16,16 +16,14 @@ const {
   getEnabledExchanges,
   resolveConfiguredPair,
   getRegimeConfig,
-  setFundEnabled,
-  setFundDryRun,
   addFund,
   removeFund,
-  productIdMatchesPair,
+  checkFundProduct,
   getFundStateConflict,
 } = require('../config-utils');
 const { createContextLogger } = require('../logger');
 const { syncFundOrders, runIntervalCycle, resumePendingBuy, executeConsolidation, reconcilePlacementIntent, retryFailedSell } = require('../dca-engine');
-const { shouldAutoResumeRegime, readBooleanFlag } = require('../shared-utils');
+const { shouldAutoResumeRegime } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
@@ -137,30 +135,22 @@ module.exports = (app, deps) => {
       return res.status(400).json({ success: false, error: 'pair is required (e.g. "ETH-USDC")' });
     }
 
-    if (productId !== undefined && productId !== null && (typeof productId !== 'string' || !productId)) {
-      return res.status(400).json({ success: false, error: 'productId must be a non-empty string' });
+    // A fund's stored identity (pair) must match what it actually trades
+    // (productId) — the rule PUT /api/:exchange/config also enforces.
+    // Checked before any adapter lookup or persistence so a mismatched
+    // request never reaches the exchange API or the config file.
+    if (productId !== undefined && productId !== null) {
+      const productErrors = checkFundProduct(exchange, pair, productId);
+      if (productErrors.length) {
+        exchangeLogger(exchange, pair, '/api/:exchange/funds').warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected fund creation: ${productErrors.join('; ')}`, {
+          action: 'create-fund', productId,
+        });
+        return sendValidationErrors(res, productErrors);
+      }
     }
 
     if (totalAllocation !== undefined && (!isFiniteNumber(totalAllocation) || totalAllocation < 100)) {
       return res.status(400).json({ success: false, error: 'totalAllocation must be a finite number of at least 100' });
-    }
-
-    // Guard against creating a fund whose stored identity (pair) doesn't
-    // match what it actually trades (productId) — the same base-asset rule
-    // PUT /api/:exchange/config enforces on updates. Enforced before any
-    // adapter lookup or persistence so a mismatched request never reaches
-    // the exchange API or the config file.
-    if (productId) {
-      const { ok, pairBase, incomingBase } = productIdMatchesPair(pair, productId);
-      if (!ok) {
-        exchangeLogger(exchange, pair, '/api/:exchange/funds').warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected fund creation: productId "${productId}" trades ${incomingBase}, not ${pairBase}`, {
-          action: 'create-fund',
-          productId,
-          incomingBase,
-          pairBase,
-        });
-        return res.status(400).json({ success: false, error: `productId "${productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}); a fund's traded asset must match its pair` });
-      }
     }
 
     // Verify the exchange has an adapter (guards against bogus exchange names)
@@ -308,10 +298,10 @@ module.exports = (app, deps) => {
 
     const { regime: rawRegime, schedulerInterval: _schedulerInterval, simpleDcaEnabled: _simpleDcaEnabled, daysToSpread: _daysToSpread, ...updates } = value;
     const prepared = prepareConfigUpdate({
-      exchange, pair, updates, fullConfig: true, rawRegime,
-      onProductMismatch: ({ productId, incomingBase, pairBase }) => {
-        logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected config save: productId "${productId}" trades ${incomingBase}, not ${pairBase}`, {
-          action: 'update-config', productId, incomingBase, pairBase,
+      exchange, pair, updates, rawRegime,
+      onProductRejected: ({ productId, errors: productErrors }) => {
+        logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected config save: ${productErrors.join('; ')}`, {
+          action: 'update-config', productId,
         });
       },
       onDroppedKeys: (droppedKeys) => {
@@ -345,69 +335,6 @@ module.exports = (app, deps) => {
     }
 
     res.json({ success: true, persisted: true, applied: true, config: getFundConfig(exchange, pair) });
-  }));
-
-  // Toggle enabled/dryRun for an exchange/fund
-  app.patch('/api/:exchange/config', fundRoute(async (req, res) => {
-    const { exchange, pair } = req.fund;
-    const body = req.body || {};
-    const enabledFlag = readBooleanFlag(body, 'enabled', undefined);
-    if (enabledFlag.error) return res.status(400).json({ success: false, error: enabledFlag.error });
-    const dryRunFlag = readBooleanFlag(body, 'dryRun', undefined);
-    if (dryRunFlag.error) return res.status(400).json({ success: false, error: dryRunFlag.error });
-    const { value: enabled } = enabledFlag;
-    const { value: dryRun } = dryRunFlag;
-    const logger = exchangeLogger(exchange, pair, '/api/:exchange/config');
-    let applied = false;
-    let restartRequired = false;
-
-    if (typeof enabled === 'boolean') {
-      setFundEnabled(exchange, pair, enabled);
-      applied = true;
-      logger.info(`ℹ️ [${exchange}/${pair}] Trading automation ${enabled ? 'ENABLED' : 'DISABLED'}`, {
-        action: 'toggle-enabled',
-        enabled,
-      });
-    }
-
-    if (typeof dryRun === 'boolean') {
-      setFundDryRun(exchange, pair, dryRun);
-      applied = true;
-      logger.info(`ℹ️ [${exchange}/${pair}] Dry-run mode ${dryRun ? 'ENABLED' : 'DISABLED'}`, {
-        action: 'toggle-dry-run',
-        dryRun,
-      });
-      try {
-        const engineResult = await getIPC(exchange).request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, { dryRun }, exchange, pair);
-        if (engineResult?.success === false) throw new Error(engineResult.error || engineResult.message || 'Engine rejected config update');
-        if (engineResult?.restartRequired === true) {
-          applied = false;
-          restartRequired = true;
-          logger.warn(`⚠️ [${exchange}/${pair}] Dry-run mode persisted; engine restart required`, {
-            action: 'toggle-dry-run', persisted: true, applied: false, restartRequired: true,
-          });
-        } else if (engineResult?.applied === false) {
-          throw new Error(engineResult.error || engineResult.message || 'Engine did not apply dry-run update');
-        }
-      } catch (err) {
-        logger.error(`❌ 🚨 [${exchange}/${pair}] Dry-run setting persisted but live engine update failed: ${err.message}`, {
-          action: 'toggle-dry-run',
-          channel: IPC_CHANNELS.REGIME_UPDATE_CONFIG,
-          persisted: true,
-          applied: false,
-          error: err.message,
-        });
-        return res.status(503).json({
-          success: false,
-          persisted: true,
-          applied: false,
-          error: `Dry-run setting was saved but the live engine did not apply it: ${err.message}`,
-          config: getFundConfig(exchange, pair),
-        });
-      }
-    }
-
-    res.json({ success: true, persisted: true, applied, restartRequired, config: getFundConfig(exchange, pair) });
   }));
 
   // Get state for an exchange/fund

@@ -132,7 +132,7 @@ const getQuoteCurrency = (productId) => {
  * fund's pair IS its identity, so a productId supplied at creation (POST
  * /api/:exchange/funds) or update (PUT /api/:exchange/config) must trade the
  * same base asset as the pair — a quote-only difference (e.g. USD -> USDC)
- * is allowed. Shared by both routes (and by `addFund`'s defensive check) so
+ * is allowed. `checkFundProduct` in config-utils.js is its only caller, so
  * the identity rule can't drift between entry points.
  *
  * @param {string} pair

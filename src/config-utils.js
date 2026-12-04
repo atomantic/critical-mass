@@ -425,6 +425,27 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
   }
 });
 
+const PRODUCT_ID_REQUIRED = 'productId must be a non-empty string';
+
+/**
+ * The one fund product-identity rule: a fund's pair IS its identity, so its
+ * productId must be a non-empty string trading the same base asset
+ * (quote-only differences, e.g. USD -> USDC, are fine). Every config write
+ * path (PUT /config, POST /funds, updateFundConfig, addFund) calls this
+ * before it writes anything (#685).
+ *
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {unknown} productId
+ * @returns {string[]} An empty array when the productId is acceptable.
+ */
+const checkFundProduct = (exchange, pair, productId) => {
+  if (typeof productId !== 'string' || !productId.trim()) return [PRODUCT_ID_REQUIRED];
+  const { ok, pairBase, incomingBase } = productIdMatchesPair(pair, productId);
+  if (ok) return [];
+  return [`productId "${productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}); a fund's traded asset must match its pair`];
+};
+
 /**
  * Update fund-level configuration for a specific (exchange, pair).
  * Auto-converts the exchange's block from legacy flat → nested if needed.
@@ -436,15 +457,12 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
  */
 const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, pair, (block, isNew) => {
   const hasProductId = Object.hasOwn(updates, 'productId') && updates.productId !== undefined;
-  if (hasProductId && (typeof updates.productId !== 'string' || !updates.productId.trim())) {
-    throw new Error('productId must be a non-empty string');
-  }
-  // Only existing funds have a traded asset to protect (#685).
-  if (!isNew && hasProductId) {
-    const { ok, pairBase, incomingBase } = productIdMatchesPair(pair, updates.productId);
-    if (!ok) {
-      throw new Error(`productId "${updates.productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}) — a config save cannot change a fund's traded asset`);
-    }
+  if (hasProductId) {
+    // Only existing funds have a traded asset to protect (#685); a new block
+    // still needs a usable productId.
+    const errors = checkFundProduct(exchange, pair, updates.productId);
+    const [message] = isNew ? errors.filter(error => error === PRODUCT_ID_REQUIRED) : errors;
+    if (message) throw Object.assign(new Error(message), { status: 400 });
   }
   // A regime block in the updates is merged into the stored one: a full save
   // carries only the operator's edits, never engine-owned values such as a
@@ -509,13 +527,8 @@ const addFund = (exchange, pair, initialConfig = {}) => {
   // at the request boundary, but that's an easy check to route around —
   // this repeats it here so no other caller can recreate the mismatch.
   if (initialConfig.productId !== undefined && initialConfig.productId !== null) {
-    if (typeof initialConfig.productId !== 'string' || !initialConfig.productId) {
-      throw new Error('productId must be a non-empty string');
-    }
-    const { ok, pairBase, incomingBase } = productIdMatchesPair(pair, initialConfig.productId);
-    if (!ok) {
-      throw new Error(`productId "${initialConfig.productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}); a fund's traded asset must match its pair`);
-    }
+    const [message] = checkFundProduct(exchange, pair, initialConfig.productId);
+    if (message) throw Object.assign(new Error(message), { status: 400 });
   }
 
   // Build the new fund block
@@ -597,19 +610,6 @@ const setFundEnabled = (exchange, pair, enabled) => {
  * @returns {MultiExchangeConfig} Updated configuration
  */
 const setExchangeEnabled = (exchange, enabled) => updateExchangeConfig(exchange, { enabled });
-
-/**
- * Set dry-run mode for a specific fund.
- * @param {string} exchange - Exchange name
- * @param {string} pair - Pair name
- * @param {boolean} dryRun
- * @returns {MultiExchangeConfig} Updated configuration
- * @throws {TypeError} When `pair` is not a non-empty string
- */
-const setFundDryRun = (exchange, pair, dryRun) => {
-  requirePairString('setFundDryRun', pair);
-  return updateFundConfig(exchange, pair, { dryRun });
-};
 
 /**
  * Get global configuration
@@ -747,7 +747,7 @@ module.exports = {
   updateExchangeConfig,
   setExchangeEnabled,
   setFundEnabled,
-  setFundDryRun,
+  checkFundProduct,
   getGlobalConfig,
   isMultiExchangeConfig,
   normalizeToMultiExchange,
@@ -801,7 +801,6 @@ module.exports = {
   // Currency parsing
   getBaseCurrency,
   getQuoteCurrency,
-  productIdMatchesPair,
   getFundStateConflict,
   USER_CONFIG_FILE,
   deepMerge,

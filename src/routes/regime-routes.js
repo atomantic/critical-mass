@@ -3,10 +3,11 @@
  * Regime Engine API Routes (Gateway Proxy)
  *
  * Forwards regime engine commands and queries to the Coinbase engine
- * process via IPC WebSocket. Config reads/writes stay local (file-based).
+ * process via IPC WebSocket. The config read stays local (file-based); fund
+ * config writes go through PUT /api/:exchange/config.
  */
 
-const { prepareConfigUpdate, persistConfigUpdate, buildClientConfig } = require('./config-update');
+const { buildClientConfig } = require('./config-update');
 const { resolvePlacementIntent } = require('../placement-intent-storage');
 const { buildStoppedRegimeStatus } = require('../regime-status');
 const { createContextLogger } = require('../logger');
@@ -14,7 +15,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
 const {
-  createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure, sendValidationErrors,
+  createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
@@ -133,62 +134,12 @@ module.exports = (app, deps) => {
     res.json(result);
   });
 
-  // ============ Config (file-based, stays in gateway) ============
+  // ============ Config read (file-based, stays in gateway) ============
 
   app.get('/api/:exchange/regime/config', fundRoute((req, res) => {
     const { exchange, pair } = req.fund;
     const config = buildClientConfig(exchange, pair);
     res.json({ success: true, exchange, pair, config });
-  }));
-
-  app.put('/api/:exchange/regime/config', fundRoute(async (req, res) => {
-    const { exchange, pair } = req.fund;
-    const logger = regimeLogger(exchange, pair, '/api/:exchange/regime/config');
-    const prepared = prepareConfigUpdate({
-      exchange, pair, updates: req.body,
-      onDroppedKeys: (droppedKeys) => {
-        logger.warn(`⚠️ 🧹 [${exchange}/${pair}] Ignored unknown regime config keys: ${droppedKeys.join(', ')}`, {
-          action: 'update-config', droppedKeys,
-        });
-      },
-      onProductMismatch: ({ productId, incomingBase, pairBase }) => {
-        logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Rejected config save: productId "${productId}" trades ${incomingBase}, not ${pairBase}`, {
-          action: 'update-config', productId, incomingBase, pairBase,
-        });
-      },
-    });
-    if (!prepared.valid) return sendValidationErrors(res, prepared.errors);
-
-    const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange), () => {
-      const { fundUpdates, regimeUpdates } = prepared;
-      logger.info(`ℹ️ 🔧 [${exchange}/${pair}] Config updated (fund: ${Object.keys(fundUpdates).join(',') || 'none'}, regime: ${Object.keys(regimeUpdates).join(',') || 'none'})`, {
-        action: 'update-config',
-        fundKeys: Object.keys(fundUpdates), regimeKeys: Object.keys(regimeUpdates),
-      });
-    });
-    const { config } = result;
-    if (result.restartRequired) {
-      logger.warn(`⚠️ [${exchange}/${pair}] Regime config persisted; dry-run mode requires an engine restart`, {
-        action: 'update-config', persisted: true, applied: false, restartRequired: true,
-      });
-      return res.json({
-        success: true, persisted: true, applied: false, restartRequired: true,
-        exchange, pair, config,
-      });
-    }
-    if (!result.applied) {
-      logger.error(`❌ 🚨 [${exchange}/${pair}] Regime config persisted but live engine update failed: ${result.error}`, {
-        action: 'update-config', channel: IPC_CHANNELS.REGIME_UPDATE_CONFIG,
-        persisted: true, applied: false, error: result.error,
-      });
-      return res.status(503).json({
-        success: false, persisted: true, applied: false,
-        error: `Config was saved but the live engine did not apply it: ${result.error}`,
-        exchange, pair, config,
-      });
-    }
-
-    res.json({ success: true, persisted: true, applied: true, exchange, pair, config });
   }));
 
   // ============ Engine Commands (forwarded via IPC) ============

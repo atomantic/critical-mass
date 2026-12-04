@@ -268,7 +268,6 @@ describe('API error response contract', () => {
     ['candle-routes', 'GET', '/api/candles/unsupported', 400],
     ['exchange-routes', 'PUT', `/api/coinbase/config${pair}`, 400, { regime: invalidRegime }],
     ['keys-routes', 'PUT', '/api/coinbase/keys', 400, {}],
-    ['regime-routes', 'PUT', `/api/coinbase/regime/config${pair}`, 400, invalidRegime],
     ['sentinel-routes', 'PUT', '/api/sentinel/config', 400, { enabled: 'yes', feeds: 'invalid' }],
     ['settings-routes', 'PUT', '/api/notifications/config', 400, { enabled: 'yes', rateLimitMs: 'fast' }],
     ['settings-routes', 'PUT', '/api/backups/config', 400, { enabled: 'yes', maxBackups: -1 }],
@@ -290,7 +289,7 @@ describe('API error response contract', () => {
         assert.equal(typeof body.error, 'string');
         assert.ok(body.error.trim());
         if (requestBody && Object.keys(requestBody).length &&
-            ['arbitrage-routes', 'exchange-routes', 'regime-routes', 'sentinel-routes', 'settings-routes'].includes(moduleName)) {
+            ['arbitrage-routes', 'exchange-routes', 'sentinel-routes', 'settings-routes'].includes(moduleName)) {
           assert.ok(body.errors?.length > 1);
           assert.equal(body.error, body.errors.join('; '));
         }
@@ -378,6 +377,7 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
     /** Endpoints whose own required-field check should now produce its documented 400. */
     const documented400 = [
       ['keys-routes', {}, 'PUT', '/api/coinbase/keys', /required/i],
+      ['exchange-routes', exchangeDeps, 'PUT', '/api/coinbase/config?pair=BTC-USDC', /must be an object/i],
       ['regime-routes', {}, 'POST', '/api/coinbase/regime/dismiss-fills?pair=BTC-USDC', /orderIds/i],
       ['updown-routes', updownDeps, 'PUT', '/api/updown/position', /required/i],
       ['updown-routes', updownDeps, 'POST', '/api/updown/trades', /required/i],
@@ -396,12 +396,10 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
     }
 
     /**
-     * These two have no documented 400 for an empty body — a body with neither
-     * toggle is a no-op today (tightening that is issue #569). What must never
+     * This one has no documented 400 for an empty body. What must never
      * happen is the TypeError-driven 500.
      */
     const neverFivexx = [
-      ['exchange-routes', exchangeDeps, 'PATCH', '/api/coinbase/config?pair=BTC-USDC'],
       ['updown-routes', updownDeps, 'PUT', '/api/updown/contract'],
     ];
 

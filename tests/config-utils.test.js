@@ -45,7 +45,7 @@ const {
   updateBackupConfig,
   setExchangeEnabled,
   setFundEnabled,
-  setFundDryRun,
+  checkFundProduct,
   getFundConfig,
   maskSecret,
   isMaskedSecret,
@@ -992,7 +992,7 @@ describe('updateExchangeConfig', () => {
 
 // ============================================================================
 // addFund — base-asset identity invariant (mirrors the PUT /api/:exchange/config
-// guard; see productIdMatchesPair). Route-level coverage for the same rule
+// guard; see checkFundProduct). Route-level coverage for the same rule
 // lives in tests/exchange-routes-lifecycle.test.js — these cover addFund
 // directly so no other caller can recreate the mismatch.
 // ============================================================================
@@ -1055,7 +1055,7 @@ describe('setExchangeEnabled', () => {
 });
 
 // ============================================================================
-// setFundEnabled / setFundDryRun (issue #689 explicit-pair siblings)
+// setFundEnabled (issue #689 explicit-pair sibling)
 // ============================================================================
 
 describe('setFundEnabled', () => {
@@ -1083,34 +1083,6 @@ describe('setFundEnabled', () => {
     setupFsMocks({ base: { exchanges: { coinbase: {} }, global: {} }, user: null });
     assert.throws(() => setFundEnabled('coinbase', undefined, true), TypeError);
     assert.throws(() => setFundEnabled('coinbase', '', true), TypeError);
-  });
-});
-
-describe('setFundDryRun', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('sets dry-run mode for a specific fund without touching the exchange default', () => {
-    const baseConfig = {
-      exchanges: {
-        coinbase: {
-          pairs: {
-            'BTC-USDC': { productId: 'BTC-USDC', dryRun: true },
-            'ETH-USDC': { productId: 'ETH-USDC', dryRun: true },
-          },
-        },
-      },
-      global: {},
-    };
-    setupFsMocks({ base: baseConfig, user: null });
-    const result = setFundDryRun('coinbase', 'ETH-USDC', false);
-    assert.equal(result.exchanges.coinbase.pairs['ETH-USDC'].dryRun, false);
-    assert.equal(result.exchanges.coinbase.pairs['BTC-USDC'].dryRun, true);
-  });
-
-  it('throws a TypeError when pair is not a non-empty string', () => {
-    setupFsMocks({ base: { exchanges: { coinbase: {} }, global: {} }, user: null });
-    assert.throws(() => setFundDryRun('coinbase', undefined, false), TypeError);
-    assert.throws(() => setFundDryRun('coinbase', '', false), TypeError);
   });
 });
 
@@ -1831,11 +1803,31 @@ describe('fund deletion', () => {
     const before = JSON.stringify(mocks.user());
     assert.throws(
       () => configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'ETH-USDC' }),
-      /cannot change a fund's traded asset/,
+      (err) => err.status === 400
+        && err.message === 'productId "ETH-USDC" (ETH) does not match fund coinbase/BTC-USDC (BTC); a fund\'s traded asset must match its pair',
     );
     assert.equal(JSON.stringify(mocks.user()), before, 'a refused save must not write');
     // A quote-only change on the same asset is still allowed.
     configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'BTC-USD' });
+  });
+});
+
+describe('checkFundProduct', () => {
+  it('accepts a productId trading the pair\'s base asset (quote-only differences are fine)', () => {
+    assert.deepEqual(checkFundProduct('coinbase', 'BTC-USDC', 'BTC-USDC'), []);
+    assert.deepEqual(checkFundProduct('coinbase', 'BTC-USDC', 'BTC-USD'), []);
+  });
+
+  it('rejects a missing, non-string or blank productId', () => {
+    for (const productId of [undefined, null, 12345, '', '   ']) {
+      assert.deepEqual(checkFundProduct('coinbase', 'BTC-USDC', productId), ['productId must be a non-empty string']);
+    }
+  });
+
+  it('rejects a productId trading a different base asset with one message', () => {
+    assert.deepEqual(checkFundProduct('cryptocom', 'CRO_USD', 'BTC_USD'), [
+      'productId "BTC_USD" (BTC) does not match fund cryptocom/CRO_USD (CRO); a fund\'s traded asset must match its pair',
+    ]);
   });
 });
 

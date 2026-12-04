@@ -1,0 +1,2 @@
+- Removed the two undocumented fund-config write endpoints, `PATCH /api/:exchange/config` and `PUT /api/:exchange/regime/config`. Every fund save now goes through `PUT /api/:exchange/config`, the endpoint the admin already uses. Scripts that called a removed endpoint now get a 404.
+- A fund save or a new fund whose product trades a different asset than the fund's pair is now refused with the same message everywhere, before anything is written. Creating a fund checks this before contacting the exchange.

@@ -30,7 +30,7 @@ it('full UI saves retain stored depth values while explicit legacy API edits sti
   const withoutDepth = configUtils.getFundConfig('coinbase', 'LTC-USDC').regime
   assert.ok(!('minDepthUsdc' in withoutDepth) && !('depthPauseMs' in withoutDepth), 'absent legacy keys are not invented')
   configUtils.updateNotificationConfig({ events: { depth_pause: false, spread_pause: true } })
-  const prepared = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC', fullConfig: true,
+  const prepared = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC',
     updates: { productId: 'BTC-USDC' }, rawRegime: { maxSpreadBps: 35, flashMoveMult: 4 } })
   assert.equal(prepared.valid, true)
   assert.ok(!('minDepthUsdc' in prepared.engineUpdates))
@@ -43,10 +43,10 @@ it('full UI saves retain stored depth values while explicit legacy API edits sti
   assert.equal(saved.flashMoveMult, 4)
   configUtils.updateNotificationConfig({ events: { spread_pause: false } })
   assert.equal(configUtils.getNotificationConfig().events.depth_pause, false)
-  const invalid = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC', fullConfig: true,
+  const invalid = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC',
     updates: {}, rawRegime: { minDepthUsdc: 9876, depthPauseMs: 0 } })
   assert.equal(invalid.valid, false)
-  const explicit = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC', fullConfig: true,
+  const explicit = prepareConfigUpdate({ exchange: 'coinbase', pair: 'BTC-USDC',
     updates: {}, rawRegime: { minDepthUsdc: 9876, depthPauseMs: 12345 } })
   assert.equal(explicit.valid, true)
   await persistConfigUpdate('coinbase', 'BTC-USDC', explicit, { request: async () => ({ success: true }) })
