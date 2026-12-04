@@ -6,7 +6,7 @@ const { isFilledStatus } = require('../../../src/shared-utils');
 
 // issue #174 — the `status === 'FILLED' || completionPercentage >= 100`
 // predicate was duplicated ~13 times across regime-engine, order-executor, and
-// order-manager. isFilledStatus is the single source of truth. The
+// the former Simple DCA order manager. isFilledStatus is the single source of truth. The
 // completionPercentage>=100 arm exists because Coinbase can flip completion to
 // 100 a tick before status flips to FILLED (issues #107, #155).
 describe('isFilledStatus (issue #174)', () => {

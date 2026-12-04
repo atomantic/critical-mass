@@ -51,8 +51,6 @@ const unknownError = (clientOrderId = 'coid-abc') =>
 describe('core trading module structured logging', () => {
   it('keeps core trading modules on the canonical context logger', () => {
     for (const relativePath of [
-      '../src/order-manager.js',
-      '../src/dca-engine.js',
       '../src/engine-main.js',
     ]) {
       const source = fs.readFileSync(path.join(__dirname, relativePath), 'utf8');

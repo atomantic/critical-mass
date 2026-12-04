@@ -2,9 +2,9 @@
 /**
  * The gateway owns every HTTP listener before it starts anything with side
  * effects: engine IPC connections, the UpDown/Sentinel writers, the notifier,
- * the log rotator, the backup and DCA schedulers and the immediate DCA check. A second gateway
+ * the log rotator and the backup scheduler. A second gateway
  * on the same port (`node server.js` or `npm run dev` beside the PM2 process)
- * must therefore exit on EADDRINUSE without having touched state, placed a buy
+ * must therefore exit on EADDRINUSE without having touched state
  * or sent a notification — the gateway-side counterpart of the engines'
  * bind-first rule (issue #816).
  *
@@ -108,14 +108,6 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) =
       reschedule: recorder('rescheduleBackupTimer'), stop() {}, getStatus: () => ({}),
     }) }),
     'dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: recorder('reportDcaDeprecation') }),
-    'dca-scheduler': (actual) => ({ ...actual, createDcaScheduler: (/** @type {any} */ options) => actual.createDcaScheduler({
-      ...options,
-      setTimer: (/** @type {Function} */ fn, /** @type {number} */ ms) => { started.push(`interval:${ms}`); return { fn }; },
-      config: {
-        getGlobalConfig: () => ({ schedulerInterval: 30000, simpleDcaEnabled: true }),
-        getEnabledFunds: () => { started.push('checkAndRunIntervalTrade'); return []; },
-      },
-    }) }),
   });
   // Only what start() does is under test; construction logs its sign-in mode.
   logs.length = 0;
@@ -140,7 +132,7 @@ describe('gateway startup order', () => {
       'notifier.start', ...exchanges.map(({ name }) => `ipc.connect:${name}`), 'candleCache.seedAll',
       'updown.start', 'sentinel.start', 'arbitrage.start', 'btcFeed.start',
       'cryptocomCandles.start', 'upDipPaper.start', 'upDipShadow.start',
-      'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation', 'interval:30000', 'checkAndRunIntervalTrade',
+      'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation',
     ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
   });

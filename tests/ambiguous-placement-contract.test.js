@@ -10,7 +10,7 @@
  * Every adapter must therefore:
  *   1. throw status:'unknown' / unknownOutcome:true carrying the client order
  *      id it actually sent (market AND limit placements),
- *   2. expose findOrderByClientOrderId so order-manager can resolve it,
+ *   2. expose findOrderByClientOrderId so placement-reconcile can resolve it,
  *   3. return null from that lookup ONLY on a positive "no such order" signal —
  *      an inconclusive lookup must throw, never read as absent,
  *   4. leave non-placement endpoints and definitive rejections unchanged.

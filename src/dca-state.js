@@ -323,9 +323,8 @@ const foldExecutedSells = (order) => {
  * the net proceeds and fees are credited here, once — the row leaves 'pending'
  * in the same mutation, so a repeated sync never sees it again. The unsold
  * remainder stays on the row as a 'sell_failed' sell of just that quantity,
- * visible and retryable through retryFailedSell without re-selling what
- * executed. A zero-fill cancellation credits nothing and keeps the whole
- * quantity retryable. A cancellation whose execution covered the whole sell
+ * so nothing that executed is counted as unsold. A zero-fill cancellation
+ * credits nothing and keeps the whole quantity on the row. A cancellation whose execution covered the whole sell
  * completes the row as filled. Holdback is untouched: it was booked with the
  * buy and never rested on the sell.
  * @param {BotState} state - Current state

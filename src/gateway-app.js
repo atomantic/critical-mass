@@ -9,20 +9,12 @@ const { log } = require('./logger');
 const { asyncRoute } = require('./routes/route-utils');
 const { errorMiddleware } = require('./error-middleware');
 const {
-  getFundConfig,
   getEnabledExchanges,
-  getEnabledFunds,
   getRequiredFunds,
   getConfiguredFunds,
   getConfiguredExchanges,
   getBackupConfig,
 } = require('./config-utils');
-const {
-  normalizeConfig,
-  formatInterval,
-  getTimeUntilNext,
-} = require('./interval-utils');
-const { createDcaScheduler } = require('./dca-scheduler');
 const { reportDcaDeprecation } = require('./dca-deprecation');
 const { createNotifier } = require('./notifier');
 const { createBackupScheduler, createBackupKinds } = require('./backup-scheduler');
@@ -32,7 +24,6 @@ const {
   writeJSON,
   calculateCostBasis,
   getNextTradeInfo,
-  fundLabel,
 } = require('./shared-utils');
 const { createIPCClient } = require('./ipc/ipc-client');
 const { forwardIPCEvent } = require('./ipc/realtime-proxy');
@@ -124,7 +115,6 @@ const createGateway = () => {
   };
   const gatewayShutdown = createGatewayShutdown({
     cancelSchedules: () => {
-      dcaScheduler.stop();
       gatewayShutdown.track(logRotator.stop());
       backupScheduler.stop();
       tailscaleWatcher?.stop();
@@ -342,17 +332,13 @@ const createGateway = () => {
     });
   });
 
-  // ============ Scheduler ============
-
-  const dcaScheduler = createDcaScheduler({ isStopping: gatewayShutdown.isStopping, track: gatewayShutdown.track });
-
   // ============ Start Server ============
   //
   // Own every HTTP listener BEFORE any writer, scheduler or exchange connection
   // starts — the gateway-side counterpart of the engines' bind-first rule
   // (#816). A second gateway on the same port (`node server.js` or `npm run dev`
   // beside the PM2 process) must fail here without connecting to the engines,
-  // rewriting UpDown/Sentinel state, placing a scheduled DCA buy or sending
+  // rewriting UpDown/Sentinel state, starting a backup or sending
   // Telegram. Routes and services are constructed above so a request admitted
   // right after the bind finds them; nothing below has side effects until the
   // bind resolves.
@@ -401,13 +387,6 @@ const createGateway = () => {
     log('INFO', `Configured exchanges: ${getConfiguredExchanges().join(', ')}`);
     log('INFO', `Enabled exchanges: ${enabledExchanges.length > 0 ? enabledExchanges.join(', ') : 'none'}`);
 
-    for (const { exchange, pair } of getEnabledFunds()) {
-      const config = normalizeConfig(getFundConfig(exchange, pair));
-      const intervalLabel = formatInterval(config.intervalType);
-      const timeUntilNext = getTimeUntilNext(config.intervalType);
-      log('INFO', `[${fundLabel(exchange, pair)}] Interval: ${intervalLabel}, next trade in ${timeUntilNext.formatted}`);
-    }
-
     // Notifier first, so every event the starts below emit is delivered.
     notifier.start();
 
@@ -426,7 +405,6 @@ const createGateway = () => {
     rescheduleBackupTimer();
 
     reportDcaDeprecation();
-    dcaScheduler.start();
   };
 
   const start = () => {

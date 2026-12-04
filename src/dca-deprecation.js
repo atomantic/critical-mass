@@ -10,7 +10,7 @@ const { fundLabel } = require('./shared-utils');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('./placement-intent-document');
 const { LEGACY_DCA_ORDER_STATUSES, countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../shared/legacy-dca.mjs');
 
-const FOLLOW_UP = 'Verify open orders in the exchange and review Convert DCA before upgrading past the deprecation release.';
+const FLAG_SET_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below, then set global.simpleDcaEnabled to false in config.json.';
 /** @typedef {{exchange: string, pair: string}} Fund */
 /** @typedef {{label: string, file?: string}} Source */
 
@@ -119,17 +119,24 @@ const recordsMessage = ({ label, orders, sells, pendingBuy, placements }) => {
   return message;
 };
 
+/**
+ * Whether `global.simpleDcaEnabled` is still set. Only `true` counts; an absent
+ * flag reads as false through the config defaults. The flag no longer does
+ * anything and is never rewritten here.
+ * @param {{simpleDcaEnabled?: unknown}} [globalConfig]
+ * @returns {boolean}
+ */
+const isSimpleDcaFlagSet = (globalConfig = getGlobalConfig()) => globalConfig?.simpleDcaEnabled === true;
+
 /** @param {{configuredFunds?: Fund[], enabled?: boolean, stateFile?: typeof stateFilePath, describeIntents?: (exchange: string, pair: string) => Array<any>, log?: typeof writeLog}} [options] */
 const reportDcaDeprecation = ({
   configuredFunds = getConfiguredFunds(),
-  enabled = getGlobalConfig().simpleDcaEnabled,
+  enabled = isSimpleDcaFlagSet(),
   stateFile = stateFilePath,
   describeIntents = readPlacementIntents,
   log = writeLog,
 } = {}) => {
-  if (enabled) {
-    log('WARN', 'Simple DCA is deprecated for one release. The scheduler, Backtest, Optimizer and legacy CLI still work. ' + FOLLOW_UP);
-  }
+  if (enabled === true) log('WARN', FLAG_SET_WARNING);
   for (const entry of inventoryLegacyDca({ configuredFunds, stateFile, describeIntents })) {
     log('WARN', 'orders' in entry
       ? recordsMessage(entry)
@@ -137,4 +144,4 @@ const reportDcaDeprecation = ({
   }
 };
 
-module.exports = { inspectDcaState, inventoryLegacyDca, reportDcaDeprecation, stateFilePath };
+module.exports = { inspectDcaState, inventoryLegacyDca, isSimpleDcaFlagSet, reportDcaDeprecation, stateFilePath };

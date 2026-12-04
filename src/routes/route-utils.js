@@ -208,12 +208,9 @@ const asyncRoute = (handler) => (req, res, next) =>
 
 /**
  * Require a configured fund before a handler can read state or dispatch work.
- * replyDca preserves each action's response contract for results other than
- * the shared admission refusal.
- * @param {(req: FundRequest, res: import('express').Response, replyDca: (result: unknown, reply: () => unknown) => unknown) => unknown} handler
- * @param {{requireSimpleDca?: boolean}} [options]
+ * @param {(req: FundRequest, res: import('express').Response) => unknown} handler
  */
-const fundRoute = (handler, { requireSimpleDca = false } = {}) => asyncRoute((req, res) => {
+const fundRoute = (handler) => asyncRoute((req, res) => {
   const { exchange } = req.params;
   if (typeof exchange !== 'string' || !exchanges.some(({ name }) => exchange === name)) {
     return res.status(400).json({ success: false, error: `Unknown exchange: ${exchange}` });
@@ -222,23 +219,8 @@ const fundRoute = (handler, { requireSimpleDca = false } = {}) => asyncRoute((re
   const { pair, error } = config.resolveConfiguredPair(exchange, req.query?.pair);
   if (pair === null) return res.status(400).json({ success: false, error });
 
-  if (requireSimpleDca && !config.getGlobalConfig().simpleDcaEnabled) {
-    return res.status(400).json({ success: false, error: 'Simple DCA is disabled. Use Regime engine.' });
-  }
-
-  const replyDca = (result, reply) => isDcaBusy(result) ? sendDcaBusyResponse(res, result) : reply();
-  return handler(Object.assign(req, { fund: { exchange, pair } }), res, replyDca);
+  return handler(Object.assign(req, { fund: { exchange, pair } }), res);
 });
-
-/**
- * HTTP status for a manual DCA trade result. An accepted buy whose fill is
- * still being recovered answers 202 Accepted (the exchange took the order; a
- * retry resumes it and will not buy again), distinct from a definitive
- * rejection, which propagates as an error (issue #963). Everything else is 200.
- * @param {{status?: string}} result - runIntervalCycle result
- * @returns {number} HTTP status code
- */
-const tradeResultStatusCode = (result) => result?.status === 'buy_fill_pending' ? 202 : 200;
 
 const MAX_PAGE_LIMIT = 500;
 
@@ -344,4 +326,4 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   }));
 };
 
-module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, tradeResultStatusCode, isDcaBusy, sendDcaBusyResponse, registerMonitorRoutes };
+module.exports = { httpError, sendValidationErrors, parsePaging, pagedEnvelope, MAX_PAGE_LIMIT, fundRoute, getIPC, getSafeIPC, createIPCResolver, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, asyncRoute, isDcaBusy, sendDcaBusyResponse, registerMonitorRoutes };

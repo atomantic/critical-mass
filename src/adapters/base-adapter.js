@@ -111,7 +111,7 @@ const REQUIRED_METHODS = [
  * outcome is UNKNOWN — never a clean failure and never safe to blind-retry.
  *
  * `clientOrderId` is the deterministic id the adapter sent with the placement:
- * order-manager's placeWithUnknownReconcile reconciles by it (via the adapter's
+ * placement-reconcile's placeWithUnknownReconcile reconciles by it (via the adapter's
  * findOrderByClientOrderId) and adopts the real exchange order instead of
  * placing a second one. Dropping the id here is what turns an accepted-but-
  * unacknowledged order into an untracked live position. (#199/#226/#427)

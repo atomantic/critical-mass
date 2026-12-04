@@ -709,17 +709,11 @@ describe('restore joins gateway work that was already in flight', () => {
     assert.deepEqual(await drainPendingWrites(5), { drained: true, pending: [] });
   });
 
-  it('wraps the exported DCA entry points so the scheduler is visible to the drain', () => {
-    // Invoking the real cycle here would talk to an exchange and write state
-    // files, so assert the wiring instead: both mutating entry points must be
-    // exported through the tracker, not as the raw implementations.
-    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'dca-engine.js'), 'utf8');
-    const exportsBlock = source.slice(source.lastIndexOf('module.exports = {'));
+  it('tracks every fund write so Convert DCA imports are visible to the restore drain', () => {
+    // Convert DCA runs its imports through runFundWrite, which registers each
+    // admitted write with the pending-write tracker the restore drain waits on.
     const queueSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'fund-write-queue.js'), 'utf8');
     assert.match(queueSource, /const runFundWrite = [\s\S]*?trackPendingWrite\(`\$\{label\}:\$\{key\}`/);
-    assert.match(exportsBlock, /runIntervalCycle:[\s\S]*?runFundWrite\('dca-cycle'/);
-    assert.match(exportsBlock, /executeConsolidation:[\s\S]*?runFundWrite\('dca-consolidation'/);
-    assert.match(exportsBlock, /retryFailedSell:[\s\S]*?runFundWrite\('dca-sell-retry'/);
   });
 });
 

@@ -163,19 +163,33 @@ describe('app Simple DCA banner', () => {
     expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()
   })
 
-  it('re-reads the inventory after trade activity', async () => {
+  it('says when global.simpleDcaEnabled is still set, with or without affected funds', async () => {
+    const flagLine = 'global.simpleDcaEnabled is still set in config.json. It no longer does anything. Set it to false once every fund is converted.'
+    let funds = []
+    mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds, simpleDcaEnabled: true }) })
+    renderBanner()
+    const region = await screen.findByRole('region', { name: 'Simple DCA was removed' })
+    expect(within(region).getByText((_, el) => el?.tagName === 'P' && el.textContent === flagLine)).toBeTruthy()
+    expect(within(region).queryByRole('listitem')).toBeNull()
+
+    funds = [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 1, sells: 0, pendingBuy: 0, placements: 0 }]
+    act(() => { window.dispatchEvent(new Event('legacy-dca:changed')) })
+    const withFunds = await screen.findByRole('region', { name: 'Simple DCA records need converting' })
+    expect(within(withFunds).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(withFunds).getByText((_, el) => el?.tagName === 'P' && el.textContent === flagLine)).toBeTruthy()
+  })
+
+  it('does not re-read the inventory on trade activity', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let funds = [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 0, sells: 0, pendingBuy: 0, placements: 1 }]
+    const funds = [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 0, sells: 0, pendingBuy: 0, placements: 1 }]
     const api = mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds }) })
     renderBanner()
     expect(await screen.findByRole('link', { name: 'coinbase/BTC-USDC' })).toBeTruthy()
-    funds = []
     await act(async () => {
       socket.emit('trade:event', { exchange: 'coinbase', pair: 'BTC-USDC' })
       await vi.advanceTimersByTimeAsync(5000)
     })
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull())
-    expect(api.fetch).toHaveBeenCalledTimes(2)
+    expect(api.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('re-reads the inventory after a conversion and when the selected fund changes', async () => {

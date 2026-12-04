@@ -44,7 +44,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const logger = createContextLogger({ exchange, pair: productId });
 
   /**
-   * Describe a placement so order-manager can persist a durable intent for it
+   * Describe a placement so placement-reconcile can persist a durable intent for it
    * BEFORE the POST is dispatched, and refuse a second placement on this fund
    * while an earlier one is unresolved — across restarts (#472).
    * @param {string} action - What is being placed, e.g. 'entry_bid'
@@ -1124,7 +1124,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       });
 
       // Stop the ladder immediately on an unresolved placement: every later
-      // rung would be refused by order-manager anyway, and continuing would
+      // rung would be refused by placement-reconcile anyway, and continuing would
       // report them as ordinary failures the engine is free to retry.
       if (result.pending) {
         logger.error(`⏸️ [${exchange}] Ladder halted at level ${level.index} — placement unresolved, operator reconcile required: ${result.errorMessage}`, {

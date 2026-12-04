@@ -506,7 +506,7 @@ const loadEligibleOrders = (exchange, pair) => {
   // conversion now would strand it outside both engines (issue #963).
   if (state.pendingDcaBuy?.orderId) {
     throw new Error(
-      `DCA buy ${state.pendingDcaBuy.orderId} for ${fundLabel(exchange, pair)} is awaiting fill recovery — run a DCA trade to resume it before converting`,
+      `DCA buy ${state.pendingDcaBuy.orderId} for ${fundLabel(exchange, pair)} is awaiting fill recovery, and Simple DCA can no longer resume it. Check the order on the exchange before converting; see "Simple DCA was removed" in the README.`,
     );
   }
   return { state, ...categorizeOrders(state.orders || []) };

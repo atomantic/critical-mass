@@ -1127,7 +1127,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     },
   });
   const restoredFund = (install) => effectiveConfig(install).exchanges.gemini.pairs.BTCUSD;
-  // dca-engine treats an absent setting exactly like its off value.
+  // The former Simple DCA engine treated an absent setting exactly like its off value.
   const consolidationOf = (fund) => ({
     consolidateAfterOrders: fund.consolidateAfterOrders ?? 0,
     consolidateInterval: fund.consolidateInterval ?? 'never',
