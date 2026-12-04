@@ -7,7 +7,7 @@ import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
-import { DurationInput, FormInput } from '../ui/FormControls'
+import { DurationInput, FormInput, inputClassName } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -461,7 +461,7 @@ export default function SentinelDashboard() {
             value={newFeedName}
             onChange={e => setNewFeedName(e.target.value)}
             placeholder="Feed name"
-            className="px-3 py-1.5 bg-gray-900 border border-gray-600 rounded-sm text-sm text-white w-full min-w-0 sm:w-40"
+            className={`${inputClassName('compact')} w-full min-w-0 sm:w-40`}
           />
           <input
             aria-label="RSS feed URL"
@@ -469,7 +469,7 @@ export default function SentinelDashboard() {
             value={newFeedUrl}
             onChange={e => setNewFeedUrl(e.target.value)}
             placeholder="RSS feed URL"
-            className="px-3 py-1.5 bg-gray-900 border border-gray-600 rounded-sm text-sm text-white w-full min-w-0 sm:flex-1"
+            className={`${inputClassName('compact')} w-full min-w-0 sm:flex-1`}
           />
           <Button
             type="submit"
@@ -492,7 +492,7 @@ export default function SentinelDashboard() {
               aria-label="Alert filter"
               value={filter}
               onChange={e => setFilter(e.target.value)}
-              className="bg-gray-900 border border-gray-600 rounded-sm text-sm text-white px-2 py-1"
+              className={inputClassName('compact')}
             >
               <option value="all">All</option>
               <option value="critical">Critical</option>

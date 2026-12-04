@@ -1,6 +1,7 @@
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
+import { FormInput } from './ui/FormControls'
 import { useState } from 'react'
 import { Link } from '../lib/router'
 import { KeyRound, RotateCcw, ScrollText } from './icons'
@@ -93,44 +94,38 @@ export default function GatewayAccess() {
         )}
 
         <form onSubmit={handleSet} className="space-y-3">
-          <div>
-            <label htmlFor="current-password" className="text-xs text-gray-400 block mb-1">Current password</label>
-            <input
-              id="current-password"
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label htmlFor="new-password" className="text-xs text-gray-400 block mb-1">New password (min 8 characters)</label>
-            <input
-              id="new-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password"
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500"
-              required
-              minLength={8}
-            />
-          </div>
-          <div>
-            <label htmlFor="confirm-password" className="text-xs text-gray-400 block mb-1">Confirm</label>
-            <input
-              id="confirm-password"
-              type="password"
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              autoComplete="new-password"
-              className="w-full bg-gray-900 border border-gray-700 rounded-sm px-3 py-1.5 text-sm text-white focus:outline-hidden focus:border-blue-500"
-              required
-              minLength={8}
-            />
-          </div>
+          <FormInput
+            id="current-password"
+            density="standard"
+            type="password"
+            label="Current password"
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoComplete="current-password"
+            required
+          />
+          <FormInput
+            id="new-password"
+            density="standard"
+            type="password"
+            label="New password (min 8 characters)"
+            value={password}
+            onChange={setPassword}
+            autoComplete="new-password"
+            required
+            minLength={8}
+          />
+          <FormInput
+            id="confirm-password"
+            density="standard"
+            type="password"
+            label="Confirm"
+            value={confirm}
+            onChange={setConfirm}
+            autoComplete="new-password"
+            required
+            minLength={8}
+          />
           <div className="flex gap-2">
             <Button
               type="submit"

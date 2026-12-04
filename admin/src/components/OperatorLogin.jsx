@@ -1,6 +1,7 @@
 import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
+import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
@@ -174,51 +175,48 @@ export default function OperatorLogin({ children }) {
           </p>
         )}
         {bootstrapRequired && bootstrapSecretRequired && (
-          <>
-            <label className="block mt-6 text-sm font-medium text-gray-300" htmlFor="operator-bootstrap-secret">Bootstrap secret</label>
-            <input
-              id="operator-bootstrap-secret"
-              type="password"
-              autoComplete="off"
-              value={bootstrapSecret}
-              onChange={(event) => setBootstrapSecret(event.target.value)}
-              className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-gray-100 focus:border-blue-500 focus:outline-hidden"
-              required
-              autoFocus
-              disabled={submitting}
-            />
-          </>
+          <FormInput
+            id="operator-bootstrap-secret"
+            density="standard"
+            className="mt-6"
+            label="Bootstrap secret"
+            type="password"
+            autoComplete="off"
+            value={bootstrapSecret}
+            onChange={setBootstrapSecret}
+            required
+            autoFocus
+            disabled={submitting}
+          />
         )}
-        <label className={`block ${bootstrapRequired && bootstrapSecretRequired ? 'mt-4' : 'mt-6'} text-sm font-medium text-gray-300`} htmlFor="operator-password">
-          {bootstrapRequired ? 'New password' : 'Password'}
-        </label>
-        <input
+        <FormInput
           id="operator-password"
+          density="standard"
+          className={bootstrapRequired && bootstrapSecretRequired ? 'mt-4' : 'mt-6'}
+          label={bootstrapRequired ? 'New password' : 'Password'}
           type="password"
           autoComplete={bootstrapRequired ? 'new-password' : 'current-password'}
           value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-gray-100 focus:border-blue-500 focus:outline-hidden"
+          onChange={setPassword}
           minLength={bootstrapRequired ? 8 : undefined}
           required
           autoFocus={!bootstrapSecretRequired}
           disabled={submitting}
         />
         {bootstrapRequired && (
-          <>
-            <label className="block mt-4 text-sm font-medium text-gray-300" htmlFor="operator-password-confirm">Confirm password</label>
-            <input
-              id="operator-password-confirm"
-              type="password"
-              autoComplete="new-password"
-              value={confirm}
-              onChange={(event) => setConfirm(event.target.value)}
-              className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-gray-100 focus:border-blue-500 focus:outline-hidden"
-              minLength={8}
-              required
-              disabled={submitting}
-            />
-          </>
+          <FormInput
+            id="operator-password-confirm"
+            density="standard"
+            className="mt-4"
+            label="Confirm password"
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={setConfirm}
+            minLength={8}
+            required
+            disabled={submitting}
+          />
         )}
         {error && <p className="mt-3 text-sm text-red-400" role="alert">{error}</p>}
         <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" disabled={submitting}>
