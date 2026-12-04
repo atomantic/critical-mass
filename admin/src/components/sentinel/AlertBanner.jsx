@@ -14,8 +14,6 @@ const EMPTY_ALERTS = []
  */
 export default function AlertBanner() {
   const [dismissError, setDismissError] = useState(null)
-  // Status says alerts are active but their details could not be read.
-  const [detailsUnavailable, setDetailsUnavailable] = useState(false)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState({ text: '', revision: 0 })
   const alertSnapshot = useRef({ initialized: false, alerts: [] })
@@ -30,27 +28,32 @@ export default function AlertBanner() {
   const readAlerts = useCallback(async ({ signal } = {}) => {
     const status = await apiGet('/api/sentinel/status', { signal })
     if (!status.ok || signal?.aborted) return { ok: false, error: 'Status unavailable' }
-    setDetailsUnavailable(false)
     const { data } = status
     if (data.config?.enabled === false || !(data.criticalAlerts > 0 || data.warningAlerts > 0)) {
-      return { ok: true, data: { alerts: [] } }
+      return { ok: true, data: { alerts: [], detailsUnavailable: false } }
     }
     try {
       const page = await apiGet('/api/sentinel/alerts', { signal })
       if (!page.ok) throw new Error('Alerts unavailable')
       const items = await completePagedItems('/api/sentinel/alerts', page.data, { signal })
       const alerts = items.filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
-      return { ok: true, data: { alerts } }
+      return { ok: true, data: { alerts, detailsUnavailable: false } }
     } catch (error) {
       if (signal?.aborted) throw error
-      // Keep the last known alerts (and announce nothing): only a successful
-      // read may confirm that alerts cleared.
-      setDetailsUnavailable(true)
-      return { ok: false, error: 'Sentinel alerts unavailable.' }
+      // Status reported live alerts but their details are unreadable: keep the
+      // last known alerts and announce nothing, since only a successful read may
+      // confirm that alerts cleared.
+      return {
+        ok: true,
+        data: { alerts: alertSnapshot.current.alerts, detailsUnavailable: true, failed: true },
+      }
     }
   }, [])
 
-  const announce = useCallback(({ alerts: nextAlerts }) => {
+  const announce = useCallback(({ alerts: nextAlerts, failed }) => {
+    // A new owned read reconciled the list, so an earlier dismissal failure is stale.
+    setDismissError(null)
+    if (failed) return
     const previous = alertSnapshot.current
     if (nextAlerts.length === 0) {
       if (previous.initialized && previous.alerts.length) {
@@ -108,8 +111,9 @@ export default function AlertBanner() {
     minIntervalMs: 3000,
   })
   const activeAlerts = data?.alerts ?? EMPTY_ALERTS
+  const detailsUnavailable = Boolean(data?.detailsUnavailable)
   const loadError = dismissError
-    || (error ? 'Sentinel alerts unavailable.' : null)
+    || (error || data?.failed ? 'Sentinel alerts unavailable.' : null)
   const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
@@ -180,7 +184,7 @@ export default function AlertBanner() {
       <RetryBanner
         variant="inline"
         role="group"
-        onRetry={() => { setDismissError(null); reload() }}
+        onRetry={reload}
         retrying={loading}
         retryingLabel="Loading..."
         buttonVariant="link"
