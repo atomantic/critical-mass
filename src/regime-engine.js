@@ -1151,6 +1151,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     return { success: true };
   };
 
+  /** @type {ReturnType<typeof startImpl> | null} */
+  let startPromise = null;
   /**
    * Public start(): reentrancy-guarded wrapper around startImpl.
    *
@@ -1165,7 +1167,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    * start RETRYABLE instead of permanently bricking the engine instance (#113).
    * @returns {Promise<{success: boolean, error?: string, autoClosed?: boolean}>}
    */
-  let startPromise = null;
   const start = async () => {
     if (isRunning || isStarting) {
       logger.warn(`⚠️ [${exchange}] ${modeLabel}Regime engine already ${isRunning ? 'running' : 'starting'}`);

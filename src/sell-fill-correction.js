@@ -103,7 +103,7 @@ const applyPersistedSellCorrection = (exchange, pair, correction, derived) => {
   const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
   const { createClosedTrades } = require('./closed-trades');
   const saved = loadFundRegimeState(exchange, pair);
-  const next = structuredClone(saved.position || /** @type {import('./types').RegimePositionState} */ ({}));
+  const next = structuredClone(saved.position || /** @type {Partial<import('./types').RegimePositionState>} */ ({}));
   next.appliedSellCorrections = [...new Set([...(next.appliedSellCorrections || []), correction.id])];
   next.realizedPnL = derived.realizedPnL;
   next.realizedAssetPnL = derived.realizedAssetPnL;
