@@ -1806,6 +1806,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // said so. A stuck lock flag would otherwise leave bodies without TPs silently.
   let tpSafetyNetDeferredSince = null;
   let tpSafetyNetDeferredWarnedAt = 0;
+  let tpSafetyNetInFlight = false;
   const warnIfTpSafetyNetDeferredLong = () => {
     const now = Date.now();
     tpSafetyNetDeferredSince ??= now;
@@ -1831,6 +1832,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    */
   const ensureTakeProfitPlaced = async () => {
     if (isDryRun || positionState.totalAsset <= 0) return;
+    // The metrics tick and the post-reconcile call can overlap; one pass at a
+    // time, so two never place TPs for the same bodies (#2486).
+    if (tpSafetyNetInFlight) return;
     // A merge, reconcile or fill in flight can leave a body without a TP for
     // an await — a roll-up clears the source's tpOrderId before removing the
     // source — and re-places the right TP itself. Placing one here in that
@@ -1840,6 +1844,16 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       return;
     }
     tpSafetyNetDeferredSince = null;
+    tpSafetyNetInFlight = true;
+    try {
+      await runTpSafetyNet();
+    } finally {
+      tpSafetyNetInFlight = false;
+    }
+  };
+
+  /** The safety net's pass itself; only ensureTakeProfitPlaced calls it. */
+  const runTpSafetyNet = async () => {
     // Recover stranded sub-min dust first so a merged body gets its TP below.
     await consolidateDustBodies();
     const bodies = positionState.celestialBodies || [];
@@ -2061,8 +2075,28 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     reconcileInterval = setInterval(() => {
       // A tick that lands under a backup fence is skipped, like a busy lock.
       if (engineLocks.isBackupFenced()) return;
-      fencedWrite(`engine-reconcile:${fundLabel}`, reconcileTick).catch((err) => logger.error(`Reconcile failed: ${err.message}`));
+      fencedWrite(`engine-reconcile:${fundLabel}`, reconcileThenEnsureTp)
+        .catch((err) => logger.error(`❌ [${exchange}] TP safety net after reconcile failed: ${err.message}`, { error: err.message }));
     }, config.reconcileIntervalMs);
+  };
+
+  /**
+   * One reconcile pass, then the TP safety net (#2486). The metrics and
+   * reconcile intervals start in the same tick and stay phase-locked, so the
+   * metrics tick's safety net always found the multi-second reconcile lock
+   * held and never ran. Running it here, once the pass settles, covers it.
+   */
+  const reconcileThenEnsureTp = async () => {
+    try {
+      await reconcileTick();
+    } catch (err) {
+      logger.error(`Reconcile failed: ${err.message}`);
+    }
+    // withReconcileLock attaches its release to the pass's promise before
+    // returning it, so that release runs before this await resumes and the
+    // lock is already free here.
+    if (!isRunning) return;
+    await ensureTakeProfitPlaced();
   };
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
@@ -3020,6 +3054,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       evaluateLadderEntry: () => evaluateLadderEntry(),
       setRecoveryModule: (v) => { recoveryModule = v; },
       startMetricsUpdater: () => startMetricsUpdater(),
+      scheduleReconciliation: () => scheduleReconciliation(),
       setMergeInProgress: engineLocks._test.setMergeInProgress,
       setReconcileInProgress: engineLocks._test.setReconcileInProgress,
       setFillInProgress: engineLocks._test.setFillInProgress,
