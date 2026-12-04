@@ -21,6 +21,7 @@
  */
 
 const path = require('path');
+const fs = require('fs');
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
 const { createContextLogger } = require('./logger');
 const {
@@ -60,6 +61,7 @@ const { guardIncompleteRestore } = require('./restore-apply');
 const { recoverDcaImport } = require('./dca-conversion-transaction');
 const { LIFECYCLE, closeDrainedEmptyPosition, loadFundRegimeState, loadRegimeStateSafe, saveFundRegimeState } = require('./regime-state-store');
 const { getAdapter } = require('./adapters');
+const { getExchangeKeysPath } = require('./fund-paths');
 const { scrubSecretText } = require('./ai-security');
 const { registerProcessGuards } = require('./process-guard');
 const { resolveIpcPort } = require('./ipc-port-defaults');
@@ -106,7 +108,24 @@ const runEngine = ({ proc = process } = {}) => {
 
   const ipcServer = createIPCServer(IPC_PORT, ENGINE_NAME, {
     redactHandlerError: (message, exchange) => {
-      const credentials = getAdapter(exchange || EXCHANGE_NAME).loadCredentials();
+      const resolvedExchange = (exchange || EXCHANGE_NAME).toLowerCase();
+      const adapter = getAdapter(resolvedExchange);
+      let credentials;
+      try {
+        credentials = adapter.loadCredentials();
+      } catch (error) {
+        // No key file means there are no exchange secrets to redact. Check the
+        // adapter's canonical path and only treat a definite ENOENT as empty;
+        // unreadable files, malformed JSON, and other lookup failures stay
+        // fail-closed so a possibly present secret is never relayed.
+        try {
+          fs.lstatSync(getExchangeKeysPath(resolvedExchange));
+          throw error;
+        } catch (statError) {
+          if (statError?.code !== 'ENOENT') throw error;
+        }
+        credentials = { apiKey: '', apiSecret: '' };
+      }
       return scrubSecretText(message, [credentials.apiKey, credentials.apiSecret])
         .replace(/\r?\n\s*at\s[\s\S]*$/, '');
     },

@@ -1,5 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const protocol = require('../src/ipc/ipc-protocol');
 const { apps } = require('../ecosystem.config.cjs');
@@ -18,6 +20,7 @@ const engineMaintenance = require('../src/engine-maintenance');
 const chartData = require('../src/chart-data-buffer');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
+const { getExchangeKeysPath } = require('../src/fund-paths');
 require('../src/unaccounted-fills-jobs');
 require('../src/ipc/regime-ipc-handlers');
 require('../src/ai-security');
@@ -46,7 +49,7 @@ const requireWithFakes = (target, fakes) => {
 
 // Run the engine with fake listeners, exchange adapters, config and ledgers.
 // The stopped-fund fixture can opt into real backup handlers and chart buffering.
-const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false, { marketData } = {}) => {
+const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false, { marketData, loadCredentials = () => { throw new Error('API keys not configured'); }, adapterFactory = null } = {}) => {
   const servers = [];
   const logs = [];
   const calls = [];
@@ -78,7 +81,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
   };
   const { createIPCServer } = requireWithFakes(ipcServerPath, ipcDependencies);
-  const ipc = createIPCServer(12345, 'test');
+  const ipcOptions = {};
+  const ipc = createIPCServer(12345, 'test', ipcOptions);
   const send = (type, channel, payload = {}) => {
     const socket = new EventEmitter();
     socket.readyState = 1;
@@ -125,7 +129,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
     '../src/fill-ledger': { createFillLedger: makePageLedger },
     '../src/manual-trade-import': {},
-    '../src/ipc/ipc-server': { createIPCServer: () => ipc },
+    '../src/ipc/ipc-server': { createIPCServer: (port, name, options) => { Object.assign(ipcOptions, options); return ipc; } },
     '../src/ipc/realtime-proxy': { createRealtimeProxy, forwardTradeEvents: () => {} },
     '../src/shared-utils': {
       fundKey: (name, pair) => `${name}::${pair}`,
@@ -145,7 +149,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/restore-apply': { guardIncompleteRestore: () => { calls.push('restore'); hooks.onRecovery?.(); } },
     '../src/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
     '../src/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
-    '../src/adapters': { getAdapter: () => { calls.push('adapter'); return { hasValidKeys: () => true }; } },
+    '../src/adapters': { getAdapter: () => { calls.push('adapter'); return adapterFactory ? adapterFactory() : { hasValidKeys: () => true, loadCredentials }; } },
     '../src/process-guard': { registerProcessGuards: () => {} },
     '../src/ipc-port-defaults': { resolveIpcPort: () => 12345 },
     '../src/engine-shutdown': { createEngineShutdown: () => ({ shutdown: async () => 0, isStopping: () => false }) },
@@ -156,12 +160,93 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   // Each run loads a fresh engine-main bound to this harness's fakes; the
   // module itself starts nothing until runEngine is called.
   const run = () => requireWithFakes(engineMainPath, dependencies).runEngine({ proc: processMock });
-  return { hooks, runningFlags, ipc, createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
+  return { hooks, runningFlags, ipc, ipcOptions, createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
 };
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('IPC bind ownership and exchange startup', () => {
+  it('relays a trimmed handler error when the exchange key file is absent', async (t) => {
+    const keysPath = getExchangeKeysPath('coinbase');
+    fs.rmSync(keysPath, { force: true });
+    const h = createHarness('coinbase');
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    const message = h.ipcOptions.redactHandlerError('X\n    at /private/engine.js:12', 'coinbase');
+    assert.equal(message, 'X');
+  });
+
+  it('keeps handler errors fail-closed when the existing key file cannot be parsed', async (t) => {
+    const keysPath = getExchangeKeysPath('coinbase');
+    fs.mkdirSync(path.dirname(keysPath), { recursive: true });
+    fs.writeFileSync(keysPath, '{invalid');
+    t.after(() => fs.rmSync(keysPath, { force: true }));
+    const h = createHarness('coinbase', false, false, {
+      loadCredentials: () => { throw new Error('Failed to parse API keys file: corrupted or invalid JSON'); },
+    });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    assert.throws(() => h.ipcOptions.redactHandlerError('possibly-sensitive error', 'COINBASE'), /Failed to parse API keys file/);
+  });
+
+  it('keeps handler errors fail-closed for a dangling key-file symlink', async (t) => {
+    const keysPath = getExchangeKeysPath('coinbase');
+    fs.mkdirSync(path.dirname(keysPath), { recursive: true });
+    fs.symlinkSync(path.join(path.dirname(keysPath), 'missing-key-target'), keysPath);
+    t.after(() => fs.rmSync(keysPath, { force: true }));
+    const h = createHarness('coinbase', false, false, {
+      loadCredentials: () => { throw new Error('credential file unreadable'); },
+    });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    assert.throws(() => h.ipcOptions.redactHandlerError('possibly-sensitive error', 'coinbase'), /credential file unreadable/);
+  });
+
+  it('does not treat adapter construction failures as missing-key errors', async (t) => {
+    const h = createHarness('coinbase', false, false, {
+      adapterFactory: () => { throw new Error('unsupported adapter configuration'); },
+    });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    assert.throws(() => h.ipcOptions.redactHandlerError('possibly-sensitive error', 'coinbase'), /unsupported adapter configuration/);
+  });
+
+  it('continues scrubbing credentials from handler errors when keys are valid', async (t) => {
+    const keysPath = getExchangeKeysPath('coinbase');
+    fs.mkdirSync(path.dirname(keysPath), { recursive: true });
+    fs.writeFileSync(keysPath, '{"apiKey":"fixture-key","apiSecret":"fixture-secret"}');
+    t.after(() => fs.rmSync(keysPath, { force: true }));
+    const h = createHarness('coinbase', false, false, {
+      loadCredentials: () => ({ apiKey: 'fixture-key', apiSecret: 'fixture-secret' }),
+    });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    const message = h.ipcOptions.redactHandlerError('Rejected fixture-key and fixture-secret\n    at /private/engine.js:12', 'coinbase');
+    assert.equal(message, 'Rejected [REDACTED] and [REDACTED]');
+    assert.equal(message.includes('fixture-key'), false);
+    assert.equal(message.includes('fixture-secret'), false);
+  });
+
   it('reconnects stopped-fund status and chart updates after a backup', async (t) => {
     const clock = useVirtualClock(t);
     const isolated = createIsolatedDataDir('cm-backup-stopped-status');
