@@ -86,12 +86,17 @@ const restQueueTiming = new AsyncLocalStorage();
 // Keep this list aligned with required ExchangeAdapter properties in types.js.
 const REQUIRED_METHODS = [
   'loadCredentials',
+  'hasValidKeys',
   'getAccountBalance',
   'getCurrentPrice',
   'getProductIncrements',
+  'getBidAsk',
   'placeMarketBuy',
+  'placeLimitBuy',
   'placeLimitSell',
   'getOrder',
+  'findOrderByClientOrderId',
+  'getOrderFillSummary',
   'getOpenOrders',
   'cancelOrder',
   'getOrderFills',
@@ -150,7 +155,11 @@ const validateAdapter = (adapter, name) => {
 const createBaseAdapter = (exchangeName) => ({
   name: exchangeName,
   capabilities: {
-    fillReconciliation: false,
+    // True only when getOrderFills still returns an order's fills however long
+    // ago it filled (Coinbase). Gemini and Crypto.com rebuild fills from
+    // recent-trade windows that age out, so the stopped-fund tracker bounds
+    // its catch-up retries for them.
+    durableOrderFills: false,
   },
 
   /**

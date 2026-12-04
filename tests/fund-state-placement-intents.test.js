@@ -21,6 +21,8 @@ const {
 } = require('../src/backup-service');
 
 const EXCHANGE = 'coinbase';
+// The client-id lookup is unavailable, so an unknown outcome stays pending.
+const unreconcilableAdapter = { name: EXCHANGE, findOrderByClientOrderId: async () => { throw new Error('lookup unavailable'); } };
 const PAIR = 'BTC-USDC';
 
 let root;
@@ -54,7 +56,7 @@ const scope = { intent: { exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', s
 
 /** Leaves one unresolved intent on disk the way a real ambiguous POST does. */
 const leaveUnresolvedIntent = async () => {
-  await placeWithUnknownReconcile({ name: EXCHANGE }, PAIR, async () => { throw unknownError('coid-1'); }, scope);
+  await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => { throw unknownError('coid-1'); }, scope);
   const [intent] = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
   assert.equal(intent.status, placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED);
   return intent;
@@ -68,7 +70,7 @@ const snapshot = (now = '2026-10-27T00:00:00.000Z') => {
 
 const attemptPlacement = async () => {
   let submitted = 0;
-  const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PAIR, async () => {
+  const result = await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => {
     submitted++;
     return { success: true, orderId: 'new-order' };
   }, scope);
@@ -134,7 +136,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     const original = await leaveUnresolvedIntent();
     const backup = snapshot();
     placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, original.id);
-    await placeWithUnknownReconcile({ name: EXCHANGE }, PAIR, async () => { throw unknownError('coid-2'); }, scope);
+    await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => { throw unknownError('coid-2'); }, scope);
     const newer = placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0];
 
     assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);

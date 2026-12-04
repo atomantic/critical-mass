@@ -22,7 +22,10 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'regime-adoption-'));
   mock.method(fundPaths, 'getExchangeDataDir', () => path.join(root, 'coinbase'));
   engine = createRegimeEngine('coinbase', PAIR, { dryRun: false, productId: PAIR }, {});
-  adapter = { findOrderByClientOrderId: async () => ({ orderId: 'adopted', status: 'OPEN' }) };
+  adapter = {
+    findOrderByClientOrderId: async () => ({ orderId: 'adopted', status: 'OPEN' }),
+    getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
+  };
   executor = createOrderExecutor('coinbase', {}, adapter, PAIR, {}, PAIR);
   engine._test.setAdapter(adapter);
   engine._test.setOrderExecutor(executor);

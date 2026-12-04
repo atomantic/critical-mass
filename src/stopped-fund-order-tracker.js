@@ -236,6 +236,20 @@ const CANCEL_RETRY_MAX_MS = 300000; // 5 min cap on backoff
 // failed catch-up, settle with a loud warning so the order isn't stuck
 // in retry indefinitely; an operator can manually reconcile if needed.
 const CANCEL_RETRY_TIME_BUDGET_MS = 6 * 60 * 60 * 1000; // 6 hours
+// Same bound for the FILLED catch-up chain.
+const FILLED_RETRY_TIME_BUDGET_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Catch-up retry budgets for an adapter. An adapter whose getOrderFills never
+ * ages fills out (`capabilities.durableOrderFills`, Coinbase) retries without a
+ * time bound, since a long outage can still recover; the others rebuild fills
+ * from recent-trade windows and stop after the bounded budget.
+ * @param {{capabilities?: {durableOrderFills?: boolean}}} adapter
+ * @returns {{filledMs: number, cancelMs: number}}
+ */
+const retryBudgetsFor = (adapter) => (adapter.capabilities?.durableOrderFills
+  ? { filledMs: Infinity, cancelMs: Infinity }
+  : { filledMs: FILLED_RETRY_TIME_BUDGET_MS, cancelMs: CANCEL_RETRY_TIME_BUDGET_MS });
 
 /**
  * Settle a tracked order on a CANCELLED/FAILED WS event, catching up any
@@ -263,8 +277,8 @@ const CANCEL_RETRY_TIME_BUDGET_MS = 6 * 60 * 60 * 1000; // 6 hours
  *          required), or
  *        - service stop (deps.scheduleTimeout is wrapped by the factory
  *          so stop() can clearTimeout the retry).
- *      The factory passes Infinity for retryTimeBudgetMs on Coinbase
- *      since its getOrderFills is the source of truth and never ages
+ *      The factory passes Infinity for retryTimeBudgetMs for an adapter with
+ *      capabilities.durableOrderFills (Coinbase), whose getOrderFills is the source of truth and never ages
  *      fills out, so the budget only applies to synthesized adapters.
  *
  * @param {Object} deps
@@ -516,7 +530,6 @@ const createStoppedFundOrderTracker = ({
     const adapter = getActiveAdapter();
     const failed = [];
     let checked = 0;
-    if (typeof adapter.getOrder !== 'function') return { checked, failed };
     for (const orderId of [...trackedOrders.keys()]) {
       if (timerTracker.isStopped()) break;
       try {
@@ -627,8 +640,7 @@ const createStoppedFundOrderTracker = ({
   // rely on service stop (timerTracker.cancelAll) to bound the chain.
   // Gemini and Crypto.com synthesize getOrderFills from recent-trade
   // queries that age out, so the bounded budget still applies.
-  const FILLED_RETRY_TIME_BUDGET_MS = 6 * 60 * 60 * 1000;
-  const filledRetryTimeBudgetMs = exchange === 'coinbase' ? Infinity : FILLED_RETRY_TIME_BUDGET_MS;
+  const getFilledRetryTimeBudgetMs = () => retryBudgetsFor(getActiveAdapter()).filledMs;
 
   // Bounded partial-fill ingest retry. Open orders are still active so
   // the next WS update will eventually trigger another attempt; this is
@@ -758,6 +770,7 @@ const createStoppedFundOrderTracker = ({
       trackedOrder._filledRetryStartedAt = Date.now();
     }
     const startedAt = trackedOrder._filledRetryStartedAt || Date.now();
+    const filledRetryTimeBudgetMs = getFilledRetryTimeBudgetMs();
     if (Date.now() - startedAt > filledRetryTimeBudgetMs) {
       getLogger().error(`❌ [${exchange}] FILLED retry time budget (${Math.round(filledRetryTimeBudgetMs / 60000)}min) exhausted for ${orderId} — settling. Manual reconciliation may be required if partials fell outside the adapter's recent-trade window.`, {
         orderId,
@@ -943,7 +956,7 @@ const createStoppedFundOrderTracker = ({
         // adapter would still return after a long outage. Gemini and
         // Crypto.com synthesize fills from recent-trade queries that age
         // out, so the bounded budget still applies there.
-        retryTimeBudgetMs: exchange === 'coinbase' ? Infinity : CANCEL_RETRY_TIME_BUDGET_MS,
+        retryTimeBudgetMs: retryBudgetsFor(getActiveAdapter()).cancelMs,
         // Mutable target: replayed CANCELLED events advance target.filledSize
         // so each retry attempt re-reads the latest cumulative.
         getCurrentFilledSize: () => target.filledSize,
@@ -1344,5 +1357,6 @@ module.exports = {
   createStoppedFundOrderTracker,
   ingestNewFillsForOrder,
   INGEST_RETRY_REASON,
+  retryBudgetsFor,
   settleCancelledOrder,
 };

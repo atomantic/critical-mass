@@ -70,7 +70,7 @@ const makeEngine = (adapter, executor = {}) => {
   const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
   eng._test.setRunning(true);
   eng._test.setProductDetails(PRODUCT_DETAILS);
-  eng._test.setAdapter({ getOrder: async () => ({ filledSize: 0, status: 'OPEN' }), ...adapter });
+  eng._test.setAdapter({ getOrder: async () => ({ filledSize: 0, status: 'OPEN' }), getAccountBalance: async () => ({}), ...adapter });
   eng._test.setOrderExecutor({
     cancelBodyTpOrder: async () => ({ cancelled: true }),
     placeBodyTpOrder: async () => ({ success: true, orderId: `tp-replaced-${++tp}` }),
@@ -159,13 +159,13 @@ describe('planBodyConsumption', () => {
 describe('actionable position ledger coverage', () => {
   for (const { label, balance, skipped, net, hasLedgerGap } of [
     { label: 'positive gap with a matching exchange balance', balance: 1, net: 1.0002, hasLedgerGap: true },
-    { label: 'negative gap without a balance API', skipped: 'adapter has no account balance', net: 0.9998, hasLedgerGap: true },
+    { label: 'negative gap without a balance reading', skipped: 'account balance unavailable', net: 0.9998, hasLedgerGap: true },
     { label: 'gap at the exact minimum', skipped: 'account balance unavailable', net: 1.0001, hasLedgerGap: false },
     { label: 'sub-minimum dust', balance: 2, net: 0.99995, hasLedgerGap: false },
   ]) {
     it(`reports ${label}`, async () => {
       const eng = makeEngine({
-        getAccountBalance: skipped === 'adapter has no account balance' ? undefined : async () => ({ total: balance }),
+        getAccountBalance: async () => ({ total: balance }),
       });
       const pos = eng._getPositionState();
       pos.engineStartTime = Date.now() - 86_400_000;
@@ -193,7 +193,7 @@ describe('actionable position ledger coverage', () => {
     { label: 'a positive gap still warns beside foreign sells', inBody: 0.1, hasLedgerGap: true },
   ]) {
     it(`treats ${label}`, async () => {
-      const eng = makeEngine({ getAccountBalance: undefined });
+      const eng = makeEngine({ getAccountBalance: async () => ({}) });
       const pos = eng._getPositionState();
       pos.engineStartTime = Date.now() - 86_400_000;
       pos.celestialBodies = [makeBody('body-g', 'buy-g', inBody, 2500, 'tp-g')];
@@ -216,8 +216,8 @@ describe('a TP that sold less than its buy order bought (issue #607)', () => {
   it('keeps the unsold remainder held open, and the coverage identity holds from the ledger alone', async () => {
     const eng = makeEngine({
       getOrderFills: async (orderId) => (orderId === 'tp-a' ? [rawFill('sell', 'tp-a', 'tp-a-t1', 0.8, 2600)] : []),
-      // No account-balance API: the check must stand on the ledger alone.
-      getAccountBalance: undefined,
+      // No usable balance reading: the check must stand on the ledger alone.
+      getAccountBalance: async () => ({}),
     });
     const pos = eng._getPositionState();
     const ledger = eng.getFillLedger();
@@ -767,7 +767,7 @@ describe('foreign sell with no bodies surfaces through position coverage, not th
   it('leaves totalAsset/totalCostBasis/reserves untouched and attributes the ledger gap to untrackedSold', async () => {
     const eng = makeEngine({
       getOrderFills: async (orderId) => (orderId === 'manual-750' ? [rawFill('sell', 'manual-750', 'manual-750-t1', 0.3, 2600)] : []),
-      getAccountBalance: undefined,
+      getAccountBalance: async () => ({}),
     });
     const pos = eng._getPositionState();
     const ledger = eng.getFillLedger();

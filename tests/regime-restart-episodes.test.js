@@ -290,7 +290,7 @@ describe('regime config hot-reload', () => {
     t.mock.method(globalThis, 'clearInterval', handle => active.delete(handle));
     const handles = ms => [...active].filter(([, delay]) => delay === ms).map(([handle]) => handle);
 
-    const eng = makeEngine('__hot_reconcile__', false, { capabilities: { fillReconciliation: true } });
+    const eng = makeEngine('__hot_reconcile__', false);
     eng.updateConfig({ reconcileIntervalMs: 71_000, fillDriftSweepMs: 73_000 });
     t.after(() => eng.stop());
     assert.equal((await eng.start()).success, true);

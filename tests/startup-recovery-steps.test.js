@@ -107,12 +107,8 @@ describe('startup recovery step boundaries (#1006)', () => {
       intervals.push(delay);
       return realSetInterval(callback, delay, ...args);
     });
-    const eng = makeEngine('__startup_drift_floor__', {
-      capabilities: { fillReconciliation: true },
-    }, {}, { fillDriftSweepMs: 1 });
-    const disabled = makeEngine('__startup_drift_disabled__', {
-      capabilities: { fillReconciliation: true },
-    }, {}, { fillDriftSweepMs: 0 });
+    const eng = makeEngine('__startup_drift_floor__', {}, {}, { fillDriftSweepMs: 1 });
+    const disabled = makeEngine('__startup_drift_disabled__', {}, {}, { fillDriftSweepMs: 0 });
     try {
       assert.equal((await disabled.start()).success, true);
       const baselineIntervals = intervals.splice(0);

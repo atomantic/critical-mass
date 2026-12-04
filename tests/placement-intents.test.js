@@ -27,6 +27,8 @@ const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
 const { createOrderExecutor } = require('../src/order-executor');
 
 const EXCHANGE = 'coinbase';
+// The client-id lookup is unavailable, so an unknown outcome stays pending.
+const unreconcilableAdapter = { name: EXCHANGE, findOrderByClientOrderId: async () => { throw new Error('lookup unavailable'); } };
 const PAIR = 'BTC-USDC';
 const PRODUCT = 'BTC-USDC';
 
@@ -161,9 +163,10 @@ describe('ladder placement halts on an unresolved rung', () => {
       placeLimitBuy: async (_product, qty, price) => {
         placed.push(price);
         if (placed.length === 1) return { success: true, orderId: 'rung-1' };
-        // No findOrderByClientOrderId on this adapter — unreconcilable.
+        // The client-id lookup is unavailable — unreconcilable.
         throw unknownError('coid-rung-2');
       },
+      findOrderByClientOrderId: async () => { throw new Error('lookup unavailable'); },
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     };
     const executor = createOrderExecutor(EXCHANGE, {}, adapter, PRODUCT, {}, PAIR);
@@ -201,7 +204,7 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
     let submitted = 0;
     mock.method(fs, 'writeFileSync', () => { throw new Error('ENOSPC: no space left on device'); });
 
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       return { success: true, orderId: 'must-not-happen' };
     }, scope());
@@ -215,7 +218,7 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
     const rejection = Object.assign(new Error('INVALID_PRICE'), { status: 'error' });
 
     await assert.rejects(
-      () => placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw rejection; }, scope()),
+      () => placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw rejection; }, scope()),
       /INVALID_PRICE/,
     );
     assert.deepEqual(readIntents(), [], 'the exchange never took the order — the fund must not stay blocked');
@@ -273,7 +276,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
       throw new Error('ENOSPC: no space left on device');
     });
 
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => (
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => (
       { success: true, orderId: 'ok-710' }
     ), scope());
 
@@ -295,7 +298,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
     const rejection = Object.assign(new Error('INVALID_PRICE'), { status: 'error' });
 
     await assert.rejects(
-      () => placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw rejection; }, scope()),
+      () => placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw rejection; }, scope()),
       /INVALID_PRICE/,
       'the genuine rejection error must surface, not a housekeeping disk error',
     );
@@ -365,7 +368,7 @@ describe('placeWithUnknownReconcile — a failed post-outcome cleanup is retried
     const rejection = Object.assign(new Error('InsufficientFunds'), { status: 'error' });
 
     await assert.rejects(
-      () => placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw rejection; }, scope()),
+      () => placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw rejection; }, scope()),
       /InsufficientFunds/,
     );
     assert.equal(readIntents().length, 1, 'the clear failed, so the row is still on disk');
@@ -384,7 +387,7 @@ describe('placeWithUnknownReconcile — a failed post-outcome cleanup is retried
   it('removes an accepted placement\'s intent once the disk recovers', async () => {
     const disk = failWritesAfterFirst();
 
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => (
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => (
       { success: true, orderId: 'ok-deferred' }
     ), scope());
     assert.equal(result.success, true);
@@ -399,7 +402,7 @@ describe('placeWithUnknownReconcile — a failed post-outcome cleanup is retried
 describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', () => {
   it('holds the intent pending when there is no way to reconcile', async () => {
     // No findOrderByClientOrderId — the adapter cannot look the order up at all.
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw unknownError('coid-2'); }, scope());
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw unknownError('coid-2'); }, scope());
 
     assert.equal(result.success, false);
     assert.equal(result.pending, true, 'must NOT be an ordinary failure — that shape means "safe to re-place"');
@@ -424,12 +427,12 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
   });
 
   it('refuses every later placement on the fund while an intent is unresolved', async () => {
-    await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw unknownError('coid-4'); }, scope());
+    await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw unknownError('coid-4'); }, scope());
 
     // Second tick: a different action on the same fund must also be refused —
     // the unknown order may be holding this fund's capital either way.
     let submitted = 0;
-    const retry = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const retry = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       return { success: true, orderId: 'second-order' };
     }, scope('take_profit', 'sell'));
@@ -443,7 +446,7 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
 
   it('keeps refusing after a restart (the guard lives on disk, not in memory)', async () => {
     let submitted = 0;
-    await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       throw unknownError('coid-5');
     }, scope());
@@ -451,7 +454,7 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
 
     simulateRestart();
 
-    const afterRestart = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const afterRestart = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       return { success: true, orderId: 'post-restart' };
     }, scope());
@@ -467,7 +470,7 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
     simulateRestart();
 
     let submitted = 0;
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       return { success: true, orderId: 'would-double-spend' };
     }, scope());
@@ -477,17 +480,17 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
   });
 
   it('resumes placing once the intent is resolved', async () => {
-    await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw unknownError('coid-6'); }, scope());
+    await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw unknownError('coid-6'); }, scope());
     const [blocked] = readIntents();
     placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, blocked.id);
 
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => ({ success: true, orderId: 'resumed-1' }), scope());
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => ({ success: true, orderId: 'resumed-1' }), scope());
     assert.equal(result.success, true);
     assert.equal(result.orderId, 'resumed-1');
   });
 
   it('leaves unscoped placements (no fund) on the legacy path', async () => {
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => ({ success: true, orderId: 'unscoped' }));
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => ({ success: true, orderId: 'unscoped' }));
     assert.equal(result.orderId, 'unscoped');
     assert.equal(fs.existsSync(intentsFile()), false, 'no fund scope, no intent file');
   });
@@ -562,7 +565,7 @@ describe('DCA operator reconcile', () => {
 
   it('discards an intent the operator has verified, unblocking the cycle', async () => {
     const dcaEngine = require('../src/dca-engine');
-    await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => { throw unknownError('coid-dca'); }, dcaScope());
+    await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => { throw unknownError('coid-dca'); }, dcaScope());
     const [intent] = dcaIntents();
     assert.equal(intent.status, placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED);
 
@@ -592,7 +595,7 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
 
   it('runs the handoff while the intent is still on disk, then clears it', async () => {
     let intentsDuringHandoff = null;
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, accepted, {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, accepted, {
       ...scope('dca_buy'),
       onAccepted: (placement) => {
         assert.equal(placement.orderId, 'ord-1');
@@ -606,7 +609,7 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
   });
 
   it('keeps the intent blocking and returns pending when the handoff fails', async () => {
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, accepted, {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, accepted, {
       ...scope('dca_buy'),
       onAccepted: () => { throw new Error('disk full'); },
     });
@@ -642,7 +645,7 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
 
   it('does not hand off a clean rejection', async () => {
     let called = false;
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => ({ success: false, errorMessage: 'INSUFFICIENT_FUND' }), {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => ({ success: false, errorMessage: 'INSUFFICIENT_FUND' }), {
       ...scope('dca_buy'),
       onAccepted: () => { called = true; },
     });
@@ -788,7 +791,7 @@ describe('placeWithUnknownReconcile — a failed unresolved-write still holds th
     });
 
     let submitted = 0;
-    const result = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const result = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       throw unknownError('coid-2096');
     }, scope());
@@ -801,7 +804,7 @@ describe('placeWithUnknownReconcile — a failed unresolved-write still holds th
     assert.equal(blocking.length, 1, 'the intent blocks this process even though its disk row could not be updated');
 
     diskHealthy = true;
-    const retry = await placeWithUnknownReconcile({ name: EXCHANGE }, PRODUCT, async () => {
+    const retry = await placeWithUnknownReconcile(unreconcilableAdapter, PRODUCT, async () => {
       submitted++;
       return { success: true, orderId: 'must-not-happen' };
     }, scope('take_profit', 'sell'));

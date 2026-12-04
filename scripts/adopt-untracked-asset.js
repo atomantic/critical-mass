@@ -105,10 +105,6 @@ async function main() {
   console.log(`\nAdopting untracked ${BASE} on ${EXCHANGE}/${PAIR}\n`);
 
   const adapter = getAdapter(EXCHANGE);
-  if (typeof adapter.getAccountBalance !== 'function') {
-    console.error(`❌ ${EXCHANGE} adapter cannot report account balances.`);
-    process.exit(1);
-  }
 
   const saved = loadRegimeState(EXCHANGE, PAIR);
   if (!saved.position) {

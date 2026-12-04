@@ -55,6 +55,7 @@ const makeAdapter = (over = {}) => ({
   getOrderFills: async () => [],
   cancelOrder: async () => ({ success: false }),
   getPositions: async () => [],
+  getAccountBalance: async () => ({ total: 0 }),
   ...over,
 });
 

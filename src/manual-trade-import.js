@@ -393,9 +393,6 @@ const createManualTradeImporter = ({
       log.warn(`⚠️ [${exchange}] Manual trade: ${error}`, { tradeId: trade.id, clientOrderId: intent.clientOrderId });
       return { blocked: true, error };
     };
-    if (typeof adapter.findOrderByClientOrderId !== 'function') {
-      return block(`${exchange} cannot look up orders by client order id`);
-    }
 
     let found = null;
     for (let attempt = 0; ; attempt++) {

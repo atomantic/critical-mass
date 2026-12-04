@@ -709,24 +709,26 @@
 /**
  * @typedef {Object} ExchangeAdapter
  * @property {string} [name] - Exchange name
- * @property {() => boolean} [hasValidKeys] - Check if keys are valid
+ * @property {() => boolean} hasValidKeys - Check if keys are valid
  * @property {() => ApiCredentials} loadCredentials - Load API credentials
  * @property {(currency: string) => Promise<AccountBalance>} getAccountBalance - Get account balance
  * @property {(productId: string) => Promise<number>} getCurrentPrice - Get current price
- * @property {(productId: string) => Promise<{bid: number, ask: number}>} [getBidAsk] - Get current bid/ask
+ * @property {(productId: string) => Promise<{bid: number, ask: number}>} getBidAsk - Get current bid/ask
  * @property {(productId: string) => Promise<Readonly<ProductIncrements>>} getProductIncrements - Get the product's cached order increments and minimum size
  * @property {(productId: string, quoteAmount: number, options?: {clientOrderId?: string}) => Promise<MarketBuyResult>} placeMarketBuy - Place market buy
- * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} [placeLimitBuy] - Place limit buy
+ * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} placeLimitBuy - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
- * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} [findOrderByClientOrderId] - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
+ * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} findOrderByClientOrderId - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
- * @property {{fillReconciliation: boolean}} [capabilities] - Optional exchange feature metadata
+ * @property {{durableOrderFills: boolean}} [capabilities] - True when getOrderFills never ages fills out (Coinbase); false when fills are rebuilt from recent-trade windows (Gemini, Crypto.com)
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[]>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
- * @property {(orderId: string) => Promise<FillSummary>} [getOrderFillSummary] - Get fill summary
+ * @property {(orderId: string) => Promise<FillSummary>} getOrderFillSummary - Get fill summary
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
+ * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member
+ * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
  */
 
 /**

@@ -987,8 +987,6 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     return fills;
   };
 
-  adapter.capabilities.fillReconciliation = true;
-
   /**
    * Get historical price candles
    * @param {string} productId - Product ID

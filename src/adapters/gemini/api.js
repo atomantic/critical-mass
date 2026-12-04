@@ -905,14 +905,6 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   };
 
   /**
-   * Get all trades for a symbol since a timestamp (paginated)
-   * @param {string} symbol - Trading pair symbol (e.g., 'btcusd')
-   * @param {number} sinceTimestampMs - Start timestamp in milliseconds
-   * @returns {Promise<Array>} All trades since the timestamp
-   */
-  adapter.getAllTrades = (symbol, sinceTimestampMs) => fetchTradesSince(symbol, sinceTimestampMs);
-
-  /**
    * Fetch and normalize every fill used by the ledger reconciliation tools.
    * @param {string|undefined} productId
    * @param {number} startTimestampMs
@@ -929,8 +921,6 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     if (isIncomplete(trades)) markIncomplete(fills, INCOMPLETE_TRADE_HISTORY);
     return fills;
   };
-
-  adapter.capabilities.fillReconciliation = true;
 
   return adapter;
 };

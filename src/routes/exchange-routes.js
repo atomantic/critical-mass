@@ -182,7 +182,7 @@ module.exports = (app, deps) => {
     // Verify the productId is valid on this exchange by hitting the API.
     // This catches typos before we persist anything to disk.
     const resolvedProductId = productId || pair;
-    if (adapter.hasValidKeys && adapter.hasValidKeys()) {
+    if (adapter.hasValidKeys()) {
       try {
         const increments = await adapter.getProductIncrements(resolvedProductId);
         if (!increments) {

@@ -121,7 +121,7 @@ module.exports = (app, deps) => {
     const productId = exchangeConfig.productId || '';
     const quoteCurrency = getQuoteCurrency(productId);
 
-    if (!adapter.hasValidKeys || !adapter.hasValidKeys()) {
+    if (!adapter.hasValidKeys()) {
       return res.status(400).json({ success: false, exchange, error: 'API keys not configured or invalid. Please save valid API keys first.' });
     }
 
