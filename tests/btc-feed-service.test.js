@@ -230,7 +230,7 @@ describe('BTC feed Crypto.com trades', () => {
     assert.deepEqual(secondRows.map((r) => r.btcUsd), [103]);
   });
 
-  it('an older trade arriving after a newer one does not move the last price', (t) => {
+  it('an older or repeated trade arriving after a newer one does not move the last price', (t) => {
     const { service, tradeClients, cryptoTrade, live, tick } = setup(t);
     live();
     cryptoTrade(tradeClients[0], { price: 200, timestamp: Date.now() });
@@ -239,20 +239,48 @@ describe('BTC feed Crypto.com trades', () => {
     cryptoTrade(tradeClients[0], { price: 150, timestamp: at - 1_000 });
     assert.deepEqual(service.getLatest().btcUsd, { value: 200, at });
     cryptoTrade(tradeClients[0], { price: 210, timestamp: at });
-    assert.equal(service.getLatest().btcUsd?.value, 210, 'a trade at the same exchange time still advances');
+    assert.deepEqual(service.getLatest().btcUsd, { value: 200, at }, 'a trade at the newest exchange time is a replay');
+    cryptoTrade(tradeClients[0], { price: 220, timestamp: at + 1 });
+    assert.deepEqual(service.getLatest().btcUsd, { value: 220, at: at + 500 });
   });
 
-  it('a trade more than 2s old is not written to the second file', (t) => {
+  it('a trade more than 2s old is not a live price', (t) => {
     const { service, tradeClients, cryptoTrade, secondRows, live, tick } = setup(t);
     live();
     secondRows.length = 0;
     cryptoTrade(tradeClients[0], { price: 90, timestamp: Date.now() - 2_001 }); // the newest seen, but stale
-    assert.equal(service.getLatest().btcUsd?.value, 90);
+    assert.equal(service.getLatest().btcUsd, null);
+    assert.equal(service.getStatus().trades.lastEventAt, null);
     tick(1000);
     assert.deepEqual(secondRows.map((r) => r.btcUsd), [], 'no row carries the stale price');
     cryptoTrade(tradeClients[0], { price: 91, timestamp: Date.now() - 2_000 });
+    assert.equal(service.getLatest().btcUsd?.value, 91);
     tick(1000);
     assert.deepEqual(secondRows.map((r) => r.btcUsd), [91]);
+  });
+
+  it('the snapshot replayed on reconnect neither refreshes the last trade nor ends the outage', (t) => {
+    const { service, tradeClients, cryptoTrade, live, tick } = setup(t);
+    live();
+    const start = Math.ceil((Date.now() + 1000) / 60_000) * 60_000;
+    while (Date.now() < start) { cryptoTrade(tradeClients[0]); tick(1000); }
+    const lastTs = Date.now() - 1000;
+    const lastTradeAt = service.getStatus().trades.lastEventAt;
+    tradeClients[0].callbacks.onDisconnect();
+    tick(5_000);
+    tradeClients[0].callbacks.onConnect();
+    // Newest first: the trade already seen, then older ones.
+    cryptoTrade(tradeClients[0], { price: 1, timestamp: lastTs, tradeId: 'replayed' });
+    cryptoTrade(tradeClients[0], { price: 2, timestamp: lastTs - 3_000 });
+    assert.equal(service.getStatus().trades.lastEventAt, lastTradeAt);
+    assert.notEqual(service.getLatest().btcUsd?.value, 1);
+    assert.equal(service.getTradeCoverage(start + 60_000), false, 'still down: nothing live has arrived');
+    tick(60_000 - 5_000);
+    assert.equal(tradeClients.length, 2, 'a replay is not delivery: the watchdog recreated the source');
+    tradeClients[1].callbacks.onConnect();
+    cryptoTrade(tradeClients[1]);
+    assert.equal(service.getTradeCoverage(start), false, 'the minute holding the outage');
+    assert.equal(service.getTradeCoverage(start + 60_000), true, 'covered once a live trade ended the outage before it');
   });
 
   it('coverage is true only for a minute the source was connected for throughout', (t) => {
