@@ -44,6 +44,23 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     resolvePlacementIntent = placementIntentStorage.resolvePlacementIntent,
   } = deps;
 
+  /**
+   * Register a handler that needs a running regime engine. Resolves the pair,
+   * replies "not running" when no engine is registered, otherwise runs `run`
+   * and merges its result into a reply carrying exchange, pair and status.
+   * @param {string} channel
+   * @param {(engine: any, payload: any) => any} run
+   */
+  const onRunningEngine = (channel, run) => {
+    ipcServer.onRequest(channel, async (payload, exchange, pair) => {
+      const resolvedPair = resolvePair(exchange, pair);
+      const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+      if (!engine) return { success: false, error: 'Regime engine not running' };
+      const result = await run(engine, payload ?? {});
+      return { ...result, exchange, pair: resolvedPair, status: result?.status ?? engine.getStatus() };
+    });
+  };
+
   // The only write in the regime:status path: the engine process owns
   // regime-state.json (the gateway must not write it), so a stopped draining
   // fund with an empty position is closed here, before status is synthesized.
@@ -101,23 +118,14 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: true, exchange, pair: resolvedPair, running: !startup || startup.state === 'running', status: engine.getStatus(), startup };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_RESUME, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
+  onRunningEngine(IPC_CHANNELS.REGIME_RESUME, (engine) => {
     engine.resume();
-    return { success: true, exchange, pair: resolvedPair, resumed: true, status: engine.getStatus() };
+    return { success: true, resumed: true };
   });
 
   // Mark a fund as draining: blocks new entries, lets the current TP cycle
   // fill, then auto-stops the engine via the onLifecycleClosed callback.
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_CLOSE, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = engine.close(payload?.reason);
-    return { ...result, exchange, pair: resolvedPair, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_CLOSE, (engine, payload) => engine.close(payload.reason));
 
   // Reopen a closed fund: transitions lifecycle CLOSED → ACTIVE on disk.
   // Does NOT restart the engine — operator must call regime:start afterwards.
@@ -146,61 +154,19 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: true, exchange, pair: resolvedPair, lifecycle: LIFECYCLE.ACTIVE };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = engine.forceResumeDrawdown();
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, (engine) => engine.forceResumeDrawdown());
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_PREVIEW_LADDER, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.previewLadder();
-    return { ...result, exchange, pair: resolvedPair, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_PREVIEW_LADDER, (engine) => engine.previewLadder());
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_REBUILD_LADDER, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.rebuildLadder();
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_REBUILD_LADDER, (engine) => engine.rebuildLadder());
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_CANCEL_LADDER, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.cancelLadder();
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_CANCEL_LADDER, (engine) => engine.cancelLadder());
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_ROLLUP_BODY, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.manualMergeBody(payload.bodyId);
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, mergedBody: result.mergedBody || null, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_ROLLUP_BODY, (engine, payload) => engine.manualMergeBody(payload.bodyId));
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_ROLLUP_ALL, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.rollupAllBodies();
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, mergedCount: result.mergedCount || 0, finalBody: result.finalBody || null, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_ROLLUP_ALL, (engine) => engine.rollupAllBodies());
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_RESET_CYCLE, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.resetCycleBuys();
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: result.status || engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_RESET_CYCLE, (engine) => engine.resetCycleBuys());
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, async (payload, exchange, pair) => {
     const intentId = typeof payload?.intentId === 'string' ? payload.intentId.trim() : '';
@@ -239,21 +205,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { ...result, exchange, pair: resolvedPair, status: engine.getStatus() };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_SET_BODY_TP, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.setBodyTpPercent(payload.bodyId, payload.tpPct);
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: result.status || engine.getStatus() };
-  });
-
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_SET_BODY_TP_PRICE, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    const result = await engine.setBodyTpPrice(payload.bodyId, payload.limitPrice);
-    return { success: result.success, exchange, pair: resolvedPair, message: result.message, status: result.status || engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_SET_BODY_TP, (engine, payload) => (payload.limitPrice !== undefined
+    ? engine.setBodyTpPrice(payload.bodyId, payload.limitPrice)
+    : engine.setBodyTpPercent(payload.bodyId, payload.tpPct)));
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
@@ -351,14 +305,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { running: false, orders, exchange, pair: resolvedPair };
   });
 
-  ipcServer.onRequest(IPC_CHANNELS.REGIME_DRY_RUN_RESET, async (payload, exchange, pair) => {
-    const resolvedPair = resolvePair(exchange, pair);
-    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: false, error: 'Regime engine not running' };
-    if (!engine.isDryRun) return { success: false, error: 'Not in dry-run mode' };
-    const reset = engine.resetDryRun();
-    return { success: reset, status: engine.getStatus() };
-  });
+  onRunningEngine(IPC_CHANNELS.REGIME_DRY_RUN_RESET, (engine) => (engine.isDryRun
+    ? { success: engine.resetDryRun() }
+    : { success: false, error: 'Not in dry-run mode' }));
 
   /**
    * Build the manual-trade importer for one fund. All import behavior lives in

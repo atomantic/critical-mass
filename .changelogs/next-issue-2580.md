@@ -1,0 +1,1 @@
+- Setting a take-profit by percent or by price now goes through one `set-body-tp` API route that takes exactly one of `tpPct` or `limitPrice`; the separate `set-body-tp-price` route is removed. Dry-run reset replies now include the fund's exchange and pair.
