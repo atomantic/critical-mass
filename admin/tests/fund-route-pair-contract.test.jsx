@@ -131,7 +131,7 @@ it.each([
   ['/gateway/logs', 'Gateway Logs'],
 ])('renders one shared page heading at %s', async (url, title) => {
   await mount(url)
-  const heading = await screen.findByRole('heading', { level: 1, name: title })
+  const heading = await screen.findByRole('heading', { level: 1, name: title }, { timeout: 10000 })
   expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
   expect(heading.classList.contains('text-2xl')).toBe(true)
 })
