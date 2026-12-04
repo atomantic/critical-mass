@@ -7,10 +7,9 @@
  * documented source of truth for realized P&L — see CLAUDE.md) and, on the
  * sell-first recovery path, place a live exchange order.
  *
- * Extracted from engines/exchange-engine.js so the behavior is testable: the
- * engine module calls startup() and registers process signal handlers at module
- * scope, so it can never be require()d from a test. The engine keeps only the
- * IPC wiring that resolves the fund's adapter/ledger/store and delegates here.
+ * Extracted from the engine (now src/engine-main.js) so the behavior is
+ * testable in isolation from the engine's startup and signal handlers. The
+ * engine keeps only the IPC wiring that resolves the fund's adapter/ledger/store and delegates here.
  *
  * Ordering contract (issue #423) — both rules exist because the ledger is live
  * state that the running engine persists on its own schedule:

@@ -31,7 +31,7 @@ const REGISTRATION_FILES = [
   'src/engine-lifecycle-handlers.js',
   'src/engine-recalculate-handler.js',
   'src/engine-backup-window.js',
-  'engines/exchange-engine.js',
+  'src/engine-main.js',
 ];
 
 describe('IPC channel classification for the maintenance gate', () => {
