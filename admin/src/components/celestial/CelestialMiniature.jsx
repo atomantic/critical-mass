@@ -4,7 +4,7 @@ import { plural } from '../../utils/plural.mjs'
 
 // Static 2D stand-in for the 3D celestial scene. Pages that list many systems
 // (Overview fund cards, Systems tier cards) use it so they open zero WebGL
-// contexts and never download the Three.js chunk; interactive 3D lives on
+// contexts (Overview also never downloads the Three.js chunk); interactive 3D lives on
 // RegimeDashboard and the single Systems showcase canvas.
 
 const VIEW_W = 160
@@ -54,9 +54,9 @@ const CelestialMiniature = ({ celestial }) => {
     const present = TIER_ORDER.filter(tier => counts[tier])
     const rings = present.map((tier, ringIndex) => {
       // The innermost tier sits at the centre; others spread over elliptical orbits.
-      const rx = ringIndex === 0 ? 0 : 14 + ringIndex * ((CX - 20) / Math.max(present.length, 2))
-      const ry = rx * 0.55
       const n = counts[tier]
+      const rx = ringIndex === 0 ? (n > 1 ? 10 : 0) : 14 + ringIndex * ((CX - 20) / Math.max(present.length, 2))
+      const ry = rx * 0.55
       const dots = Array.from({ length: n }, (_, i) => {
         const angle = (i / n) * Math.PI * 2 + ringIndex * 0.9
         return { x: CX + rx * Math.cos(angle), y: CY + ry * Math.sin(angle) }
