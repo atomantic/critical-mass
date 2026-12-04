@@ -134,10 +134,11 @@ const createClosedTrades = (exchange, pair) => {
    * so its quantities and realized values merge in place; a replay leaves the
    * existing record untouched.
    * @param {ClosedTrade} trade
-   * @param {{additive?: boolean}} [options]
+   * @param {{additive?: boolean, persist?: boolean}} [options] - `persist: false`
+   *   defers the disk write to the caller (batch callers persist once)
    * @returns {boolean} Whether the ledger changed (false for a replay)
    */
-  const record = (trade, { additive = false } = {}) => {
+  const record = (trade, { additive = false, persist: shouldPersist = true } = {}) => {
     const key = dedupKeyFor(trade);
     if (dedupKeys.has(key)) {
       if (!additive) return false;
@@ -182,12 +183,12 @@ const createClosedTrades = (exchange, pair) => {
         ...(trade.buyOrderIds || []),
       ])];
 
-      persist();
+      if (shouldPersist) persist();
       return true;
     }
     dedupKeys.add(key);
     trades.push(trade);
-    persist();
+    if (shouldPersist) persist();
     return true;
   };
 
@@ -290,6 +291,7 @@ const createClosedTrades = (exchange, pair) => {
       return fill.side === 'buy' && !fill.sellOrderId && !fill.consumedBy && sellOrderId
         ? { ...fill, sellOrderId } : fill;
     });
+    let addedCount = 0;
     for (const sell of pairCycleFills(linked).sells.values()) {
       const meta = metadata.get(sell.orderId);
       if (meta.foreign || (sell.pnl == null && sell.costBasis == null)) continue;
@@ -297,7 +299,7 @@ const createClosedTrades = (exchange, pair) => {
       // are missing (or arrived after the original sale).
       const pnl = sell.pnl ?? sell.proceeds - sell.costBasis;
       const costBasis = sell.proceeds - pnl;
-      record({
+      if (record({
         sellOrderId: sell.orderId,
         timestamp: sell.timestamp,
         recordedAt: Date.now(),
@@ -316,11 +318,12 @@ const createClosedTrades = (exchange, pair) => {
         cycleId: meta.cycleId || null,
         buyOrderIds: sell.buyKeys.filter(key => !key.startsWith('__noorder__:')),
         source: 'migration',
-      });
+      }, { persist: false })) addedCount += 1;
     }
 
+    // One write, and none at all when the file already holds every trade.
+    if (addedCount > 0) persist();
     if (trades.length > 0) {
-      persist();
       logger.info(`📋 [${exchange}] Migrated ${trades.length} closed trades from fill ledger (P&L: $${getTotalPnL().toFixed(2)})`, {
         tradeCount: trades.length,
         totalPnl: getTotalPnL(),

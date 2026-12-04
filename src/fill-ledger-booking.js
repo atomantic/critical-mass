@@ -8,7 +8,15 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { LEGACY_CONSUMPTION_KEY } = require('./fill-ledger-recalc');
 const { sumConsumedBy, mergeConsumedBy } = require('./fill-ledger-realized');
 
-const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersion, persist }) => {
+const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, bumpLedgerVersion, persist }) => {
+  /** Rows of one order via the ledger's orderId index (O(rows of the order)). */
+  function* rowsOfOrder(orderId) {
+    for (const tradeId of orderIdIndex.get(orderId) || []) {
+      const row = fills.get(tradeId);
+      if (row) yield row;
+    }
+  }
+
   /**
    * The committed body-TP booking of one sell order (issue #777), or null
    * when no booking has committed for it. Order-level: every row of a
@@ -26,8 +34,8 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     if (!orderId) return null;
     let annotated = null;
     let annotatedSize = 0;
-    for (const f of fills.values()) {
-      if (f.orderId !== orderId || f.side !== 'sell' || f.bodyPnl == null) continue;
+    for (const f of rowsOfOrder(orderId)) {
+      if (f.side !== 'sell' || f.bodyPnl == null) continue;
       if (!annotated) annotated = f;
       annotatedSize += Number(f.size) || 0;
     }
@@ -90,8 +98,7 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     }
     merged.bodyBookedSize = roundAsset((prior ? prior.bookedSize : 0) + sold);
     let matched = false;
-    for (const fill of fills.values()) {
-      if (fill.orderId !== orderId) continue;
+    for (const fill of rowsOfOrder(orderId)) {
       // A booking committed before the marker existed covered the rows that
       // carry its annotation (issue #777): keep them booked, or a later
       // pass would book them again as unbooked execution.
@@ -139,8 +146,8 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     let consumedBy = null;
     let consumedCostFraction;
     let found = false;
-    for (const f of fills.values()) {
-      if (f.orderId !== orderId || f.side !== 'buy') continue;
+    for (const f of rowsOfOrder(orderId)) {
+      if (f.side !== 'buy') continue;
       found = true;
       size += f.size || 0;
       cost += (f.quoteAmount || 0) + (f.netFee || 0);
@@ -180,8 +187,8 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     if (!existing.consumedBy && legacySeedQty > 0) consumedBy[LEGACY_CONSUMPTION_KEY] = roundAsset(legacySeedQty);
     const priorForSell = additive ? (Number(consumedBy[sellOrderId]) || 0) : 0;
     consumedBy[sellOrderId] = roundAsset(priorForSell + Math.max(0, qty));
-    for (const f of fills.values()) {
-      if (f.orderId === buyOrderId && f.side === 'buy') f.consumedBy = { ...consumedBy };
+    for (const f of rowsOfOrder(buyOrderId)) {
+      if (f.side === 'buy') f.consumedBy = { ...consumedBy };
     }
     setDirty();
     bumpLedgerVersion();
@@ -261,8 +268,7 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     let matched = false;
     let credited = false;
     let creditedUpTo = -Infinity;
-    for (const fill of fills.values()) {
-      if (fill.orderId !== orderId) continue;
+    for (const fill of rowsOfOrder(orderId)) {
       matched = true;
       if (!fill.capitalCredited) continue;
       credited = true;
@@ -271,8 +277,7 @@ const createBookingStore = ({ fills, getFillsForOrder, setDirty, bumpLedgerVersi
     }
     const alreadyCredited = credited && (!sized || replay || creditedSize <= creditedUpTo + 1e-9);
     const stampSize = alreadyCredited ? creditedUpTo : (sized ? roundAsset(creditedSize) : Infinity);
-    for (const fill of fills.values()) {
-      if (fill.orderId !== orderId) continue;
+    for (const fill of rowsOfOrder(orderId)) {
       fill.capitalCredited = true;
       if (Number.isFinite(stampSize)) fill.capitalCreditedSize = stampSize;
       else delete fill.capitalCreditedSize;

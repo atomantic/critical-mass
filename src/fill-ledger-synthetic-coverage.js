@@ -37,6 +37,7 @@ const { ORDER_LEVEL_FIELDS } = require('./fill-ledger-recalc');
  * @property {Map<string, Set<string>>} cycleIndex - cycleId -> tradeIds
  * @property {Map<string, number>} orderSizeIndex - orderId -> recorded size
  * @property {Map<string, Set<string>>} orderIdIndex - orderId -> tradeIds
+ * @property {Set<string>} pendingCorrectionIds - tradeIds of rows carrying a possibly-pending correction journal
  * @property {Set<string>} syntheticOrders - orderIds with unresolved coverage
  * @property {Set<string>} reconciledTradeIds - real tradeIds recorded only on coverage rows
  */
@@ -294,7 +295,7 @@ const getBookableReconciliationFills = (fill, reconciliation) => {
  * @param {CoverageState} state
  */
 const createSyntheticCoverage = (state) => {
-  const { fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds } = state;
+  const { fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds } = state;
 
   const recordPreservedCoverage = (fill, reconciliation, tradeId) => {
     for (const allocation of reconciliation.allocations) {
@@ -334,6 +335,7 @@ const createSyntheticCoverage = (state) => {
     // belongs to the coverage row that durably records the real identity.
     const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0].row;
     journalRow.buyEconomicCorrections = [...(journalRow.buyEconomicCorrections || []), correction];
+    pendingCorrectionIds.add(journalRow.tradeId);
     for (const sell of correction.sells) {
       for (const row of fills.values()) {
         if (row.side !== 'sell' || row.orderId !== sell.sellOrderId) continue;
@@ -351,6 +353,7 @@ const createSyntheticCoverage = (state) => {
     // belongs to the synthetic row that durably records the real identity.
     const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0].row;
     journalRow.sellEconomicCorrections = [...(journalRow.sellEconomicCorrections || []), correction];
+    pendingCorrectionIds.add(journalRow.tradeId);
     const applyPnlDelta = (field, delta) => {
       if (Math.abs(delta) <= 1e-12) return;
       for (const row of fills.values()) {

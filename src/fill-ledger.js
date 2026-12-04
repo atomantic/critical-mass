@@ -140,6 +140,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const orderSizeIndex = new Map();
   /** @type {Map<string, Set<string>>} orderId -> tradeIds for order-scoped lookups */
   const orderIdIndex = new Map();
+  // tradeIds of rows that may carry a pending buy/sell economic correction, so
+  // resume*Corrections is O(pending) instead of a full ledger scan per fill.
+  const pendingCorrectionIds = new Set();
   // Avoid scanning the whole ledger on ordinary fill ingestion.
   const syntheticOrders = new Set();
   // Identity-only real fills are stored on their synthetic coverage rows.
@@ -212,6 +215,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     cycleIndex.clear();
     orderSizeIndex.clear();
     orderIdIndex.clear();
+    pendingCorrectionIds.clear();
     syntheticOrders.clear();
     reconciledTradeIds.clear();
     currentCycleId = null;
@@ -358,6 +362,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     for (const f of fills.values()) {
       if (!orderIdIndex.has(f.orderId)) orderIdIndex.set(f.orderId, new Set());
       orderIdIndex.get(f.orderId).add(f.tradeId);
+      if (rowHasPendingCorrection(f)) pendingCorrectionIds.add(f.tradeId);
       if (isUnresolvedSyntheticCoverage(f)) syntheticOrders.add(f.orderId);
       if (f.orderId) {
         const next = (orderSizeIndex.get(f.orderId) || 0) + (f.size || 0);
@@ -547,7 +552,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // Synthetic coverage reconciliation (issue #1613): planners and mutators
   // bound to this ledger's maps; dirty flag, persistence and version stay here.
   const coverage = createSyntheticCoverage({
-    fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds,
+    fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds,
   });
 
   /**
@@ -694,32 +699,32 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * successful duplicate/import. The journal remains durable until every
    * target has acknowledged its own idempotency marker.
    */
-  const resumeBuyCorrections = () => {
-    for (const row of fills.values()) {
-      for (const correction of row.buyEconomicCorrections || []) {
+  const rowHasPendingCorrection = (row) =>
+    (row.buyEconomicCorrections || []).some(c => c.status === 'pending')
+    || (row.sellEconomicCorrections || []).some(c => c.status === 'pending');
+
+  const resumeCorrections = (field, apply) => {
+    for (const tradeId of Array.from(pendingCorrectionIds)) {
+      const row = fills.get(tradeId);
+      if (!row) { pendingCorrectionIds.delete(tradeId); continue; }
+      for (const correction of row[field] || []) {
         if (correction.status !== 'pending') continue;
-        if (correction.owned || correction.sells.length) buyCorrectionHandler(correction);
+        apply(correction);
         correction.status = 'applied';
         dirtySinceLastPersist = true;
         bumpLedgerVersion();
         try { persist(); } catch (err) { correction.status = 'pending'; throw err; }
       }
+      if (!rowHasPendingCorrection(row)) pendingCorrectionIds.delete(tradeId);
     }
   };
 
+  const resumeBuyCorrections = () => resumeCorrections('buyEconomicCorrections', correction => {
+    if (correction.owned || correction.sells.length) buyCorrectionHandler(correction);
+  });
+
   /** Resume each published sell correction after its ledger journal is durable. */
-  const resumeSellCorrections = () => {
-    for (const row of fills.values()) {
-      for (const correction of row.sellEconomicCorrections || []) {
-        if (correction.status !== 'pending') continue;
-        sellCorrectionHandler(correction);
-        correction.status = 'applied';
-        dirtySinceLastPersist = true;
-        bumpLedgerVersion();
-        try { persist(); } catch (err) { correction.status = 'pending'; throw err; }
-      }
-    }
-  };
+  const resumeSellCorrections = () => resumeCorrections('sellEconomicCorrections', correction => sellCorrectionHandler(correction));
 
   /**
    * Get all fills for an order
@@ -1175,13 +1180,15 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    *   the annotation to the rows it accepts (default: every row of the orders)
    */
   const annotateFillsByOrderIds = (orderIds, metadata, { include } = {}) => {
-    const ids = new Set(orderIds);
     let matched = false;
-    for (const [, fill] of fills) {
-      if (ids.has(fill.orderId) && (!include || include(fill))) {
-        Object.assign(fill, metadata);
-        matched = true;
-        dirtySinceLastPersist = true;
+    for (const orderId of new Set(orderIds)) {
+      for (const tradeId of orderIdIndex.get(orderId) || []) {
+        const fill = fills.get(tradeId);
+        if (fill && (!include || include(fill))) {
+          Object.assign(fill, metadata);
+          matched = true;
+          dirtySinceLastPersist = true;
+        }
       }
     }
     if (matched) bumpLedgerVersion();
@@ -1204,6 +1211,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     claimCapitalCredit,
   } = createBookingStore({
     fills,
+    orderIdIndex,
     getFillsForOrder,
     setDirty: () => { dirtySinceLastPersist = true; },
     bumpLedgerVersion,
