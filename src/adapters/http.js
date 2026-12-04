@@ -138,10 +138,11 @@ const createRestThrottle = ({ minIntervalMs, now = Date.now, sleep = defaultSlee
  * @param {(req:ExchangeRequest, ctx:RetryContext) => (number|null)} [config.retryPolicy] Delay in ms or null to propagate.
  * @param {(req:ExchangeRequest) => (Promise<void>|null)} [config.throttle]
  * @param {(ms:number) => Promise<void>} [config.sleep]
+ * @param {(req:ExchangeRequest, err:any) => Error} [config.toNetworkError] Overrides the message of a final (non-retried) transport or undecodable-response failure. Defaults to the private-path wording.
  */
 const createExchangeRequester = ({
   label, buildRequest, parseBody, isPlacement, clientOrderIdOf, classifyAck, toApiError,
-  retryPolicy, throttle, sleep = defaultSleep,
+  retryPolicy, throttle, sleep = defaultSleep, toNetworkError,
 }) => {
   /** @param {ExchangeRequest} req */
   return async (req, retryDelay = retryPolicy) => {
@@ -164,7 +165,8 @@ const createExchangeRequester = ({
           if (placement) throw ambiguous(err.message);
           delay = retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
           if (delay !== null) return retry;
-          throw createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
+          throw toNetworkError?.(req, err)
+            ?? createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
         };
         try {
           response = await fetch(url, { ...options, signal });
@@ -208,6 +210,7 @@ const createExchangeRequester = ({
             // Native response.json() also reads the socket. Custom parsers here operate on complete text.
             delay = parseBody ? null : retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
             if (delay !== null) return retry;
+            if (toNetworkError) throw toNetworkError(req, err);
             const detail = parseBody ? `undecodable response on ${req.endpoint}: ${err.message}` : `network error: ${describeTransportError(err)}`;
             throw createNetworkError(`${label} API ${detail}`, req.endpoint, err);
           }
@@ -228,8 +231,36 @@ const createExchangeRequester = ({
   };
 };
 
+/**
+ * Requester for unauthenticated market-data reads: GET only, never a placement,
+ * no throttle, retried under the read policy. A deadline abort is not retried,
+ * so a hung endpoint still fails after one timeout.
+ * @param {object} config
+ * @param {string} config.label e.g. 'Gemini', 'Crypto.com'
+ * @param {(req:ExchangeRequest) => string} config.buildUrl
+ * @param {Record<string,string>} [config.headers]
+ * @param {(raw:string, ok:boolean) => any} [config.parseBody] Omit for native response.json().
+ * @param {(response:Response, body:any, req:ExchangeRequest) => (Error|null)} config.toApiError
+ * @param {(ms:number) => Promise<void>} [config.sleep]
+ * @param {() => number} [config.random]
+ */
+const createPublicRequester = ({ label, buildUrl, headers, parseBody, toApiError, sleep = defaultSleep, random = Math.random }) =>
+  createExchangeRequester({
+    label,
+    buildRequest: req => ({ url: buildUrl(req), options: { method: 'GET', ...(headers && { headers }) } }),
+    parseBody,
+    isPlacement: () => false,
+    clientOrderIdOf: () => '',
+    classifyAck: () => true,
+    toApiError: (response, body, req) => toApiError(response, body, req),
+    retryPolicy: (_req, ctx) => ctx.error?.name === 'AbortError' ? null : readRetryDelay(ctx, random),
+    toNetworkError: (req, err) => createPublicNetworkError(label, req.endpoint, err),
+    sleep,
+  });
+
 module.exports = {
   createExchangeRequester,
+  createPublicRequester,
   createRestThrottle,
   readRetryDelay,
   DEFAULT_REQUEST_TIMEOUT_MS,

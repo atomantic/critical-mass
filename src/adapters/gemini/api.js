@@ -11,7 +11,7 @@ const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
+const { createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -208,28 +208,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   });
   const makeRestRequest = (path, payload = {}) => request({ method: 'POST', path, endpoint: `POST ${path}`, payload });
 
+  // Public market-data reads: retried under the read policy, never throttled with the private slot.
+  const publicRequest = createPublicRequester({
+    label: 'Gemini',
+    buildUrl: ({ path }) => `${REST_BASE_URL}${path}`,
+    toApiError: (response, _body, { endpoint }) => response.ok ? null
+      : Object.assign(new Error(`Gemini API ${response.status}: ${response.statusText}`), { status: response.status, endpoint }),
+    sleep,
+    random,
+  });
   /**
    * Make public REST request (no auth)
    * @param {string} endpoint - API endpoint
    * @returns {Promise<any>} API response
    */
-  const makePublicRequest = async (endpoint) => {
-    try {
-      return await withAbortTimeout(async (signal) => {
-        const response = await fetch(`${REST_BASE_URL}${endpoint}`, { signal });
-        if (!response.ok) {
-          throw Object.assign(new Error(`Gemini API ${response.status}: ${response.statusText}`), {
-            status: response.status,
-            endpoint,
-          });
-        }
-        return response.json();
-      });
-    } catch (err) {
-      if (typeof err.status === 'number') throw err;
-      throw createPublicNetworkError('Gemini', endpoint, err);
-    }
-  };
+  const readPublic = (endpoint) => publicRequest({ method: 'GET', path: endpoint, endpoint });
 
   /**
    * Convert product ID to Gemini symbol format
@@ -278,7 +271,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    */
   adapter.getCurrentPrice = async (productId) => {
     const symbol = toGeminiSymbol(productId);
-    const ticker = await makePublicRequest(`/v1/pubticker/${symbol}`);
+    const ticker = await readPublic(`/v1/pubticker/${symbol}`);
     const price = parseFloat(ticker?.last);
     if (!Number.isFinite(price) || price <= 0) {
       throw createPriceUnavailableError('gemini', productId, ticker?.last);
@@ -293,7 +286,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    */
   adapter.getBidAsk = async (productId) => {
     const symbol = toGeminiSymbol(productId);
-    const ticker = await makePublicRequest(`/v1/pubticker/${symbol}`);
+    const ticker = await readPublic(`/v1/pubticker/${symbol}`);
     return {
       bid: parseFloat(ticker.bid),
       ask: parseFloat(ticker.ask),
@@ -308,7 +301,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
-    const details = await makePublicRequest(`/v1/symbols/details/${toGeminiSymbol(productId)}`);
+    const details = await readPublic(`/v1/symbols/details/${toGeminiSymbol(productId)}`);
     return {
       baseIncrement: details.tick_size?.toString() || '0.00000001',
       quoteIncrement: details.quote_increment?.toString() || '0.01',
@@ -821,7 +814,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const geminiGranularity = granularityMap[granularity] || '1day';
 
     const endpoint = `/v2/candles/${symbol}/${geminiGranularity}`;
-    const candles = await makePublicRequest(endpoint).catch(err => {
+    const candles = await readPublic(endpoint).catch(err => {
       logger.error(`Gemini candles API error for ${symbol}: ${err.message}`, {
         pair: productId,
         symbol,

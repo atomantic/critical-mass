@@ -11,7 +11,7 @@ const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, roundAndFormat, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId,
 } = require('../normalize');
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
+const { createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
@@ -189,56 +189,40 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   const makePrivateRequest = async (path, payload = {}, signal = undefined, retryDelay = undefined) =>
     (await request({ method: 'POST', path, endpoint: path, payload, signal }, retryDelay)).result;
 
+  // Public market-data reads: retried under the read policy, same envelope handling as the private path.
+  const publicRequest = createPublicRequester({
+    label: 'Crypto.com',
+    buildUrl: ({ path, payload }) => {
+      const queryString = Object.entries(payload ?? {})
+        .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+        .join('&');
+      return queryString ? `${REST_BASE_URL}/${path}?${queryString}` : `${REST_BASE_URL}/${path}`;
+    },
+    headers: { 'Content-Type': 'application/json' },
+    parseBody: (raw, ok) => {
+      const data = safeParseBigInt(raw);
+      if (ok && !isResponseObject(data)) throw new Error('Malformed response envelope');
+      return data;
+    },
+    toApiError: (response, data, { endpoint }) => {
+      if (!response.ok) {
+        return Object.assign(new Error(`Crypto.com API ${response.status}: ${response.statusText}`), {
+          status: response.status, endpoint,
+        });
+      }
+      return data.code === 0 ? null : createResponseError(data, endpoint);
+    },
+    sleep,
+    random,
+  });
   /**
    * Make public REST request (no auth)
    * @param {string} method - API method
    * @param {Object} [params] - Query parameters
    * @returns {Promise<any>} API response result
    */
-  const makePublicRequest = async (method, params = {}) => {
-    const queryString = Object.entries(params)
-      .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
-      .join('&');
-
-    const url = queryString
-      ? `${REST_BASE_URL}/${method}?${queryString}`
-      : `${REST_BASE_URL}/${method}`;
-
-    let response;
-    let rawText;
-    try {
-      ({ response, rawText } = await withAbortTimeout(async (signal) => {
-        const res = await fetch(url, {
-          headers: { 'Content-Type': 'application/json' },
-          signal,
-        });
-        return { response: res, rawText: await res.text() };
-      }));
-    } catch (err) {
-      throw createPublicNetworkError('Crypto.com', method, err);
-    }
-
-    if (!response.ok) {
-      throw Object.assign(new Error(`Crypto.com API ${response.status}: ${response.statusText}`), {
-        status: response.status,
-        endpoint: method,
-      });
-    }
-
-    let data;
-    try {
-      data = safeParseBigInt(rawText);
-      if (!isResponseObject(data)) throw new Error('Malformed response envelope');
-    } catch (err) {
-      throw createPublicNetworkError('Crypto.com', method, err);
-    }
-
-    if (data.code !== 0) {
-      throw createResponseError(data, method);
-    }
-
-    return data.result;
-  };
+  const readPublic = async (method, params = {}) =>
+    (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params })).result;
 
   /**
    * Convert product ID to Crypto.com instrument format
@@ -307,7 +291,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    */
   adapter.getCurrentPrice = async (productId) => {
     const instrument = toCryptocomSymbol(productId);
-    const result = await makePublicRequest('public/get-tickers', {
+    const result = await readPublic('public/get-tickers', {
       instrument_name: instrument,
     });
 
@@ -331,7 +315,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    */
   adapter.getBidAsk = async (productId) => {
     const instrument = toCryptocomSymbol(productId);
-    const result = await makePublicRequest('public/get-tickers', {
+    const result = await readPublic('public/get-tickers', {
       instrument_name: instrument,
     });
 
@@ -356,7 +340,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
     const instrument = toCryptocomSymbol(productId);
-    const result = await makePublicRequest('public/get-instruments', {});
+    const result = await readPublic('public/get-instruments', {});
 
     const instrumentData = result.data?.find(i => i.symbol === instrument);
     if (!instrumentData) {
@@ -1058,7 +1042,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const windowSec = Math.max(0, end - start);
     const requestedCount = Math.min(300, Math.max(1, Math.ceil(windowSec / granSec)));
 
-    const result = await makePublicRequest('public/get-candlestick', {
+    const result = await readPublic('public/get-candlestick', {
       instrument_name: instrument,
       timeframe,
       start_ts: start * 1000, // Convert to milliseconds
