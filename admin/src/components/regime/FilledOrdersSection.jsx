@@ -54,6 +54,20 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
   )
 }
 
+// Total cost, average entry and average exit of one cycle's own fills.
+function CycleCostLine({ cost }) {
+  if (!cost || !(cost.totalBought > 0 || cost.totalSold > 0)) return null
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-0.5 px-3 pb-2 -mt-1 text-2xs font-mono text-gray-400">
+      {cost.totalBought > 0 && <>
+        <span>Total cost <span className="text-gray-300">{formatUsd(cost.totalCost)}</span></span>
+        <span>Avg entry <span className="text-gray-300">{formatPrice(cost.totalCost / cost.totalBought)}</span></span>
+      </>}
+      {cost.totalSold > 0 && <span>Avg exit <span className="text-gray-300">{formatPrice(cost.totalProceeds / cost.totalSold)}</span></span>}
+    </div>
+  )
+}
+
 /**
  * RegimeDashboard "Filled Orders" section. Owns its cycle toggle, search and
  * expansion state; cycle accounting comes from regimeFillGroups.mjs (live:
@@ -135,6 +149,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
     [isDryRun, dryRunFilled, fillSearchId],
   )
   const selectedCycle = fillAggregates?.cycles?.find(cycle => cycle.cycleId === fillAggregates.latestCycleId)
+  // The server's per-cycle fill totals (all of the cycle's own buys and sells),
+  // keyed by the cycle group IDs below, where fills with no cycle are 'unknown'.
+  const cycleCosts = useMemo(() => new Map((fillAggregates?.cycles ?? [])
+    .map(cycle => [cycle.cycleId === 'current' ? 'unknown' : cycle.cycleId, cycle])), [fillAggregates?.cycles])
   const visibleFillCount = showAllCycles
     ? (fillAggregates?.fillCount ?? filteredFills.length)
     : (selectedCycle ? selectedCycle.entryCount + selectedCycle.exitCount : filteredFills.length)
@@ -523,6 +541,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
                         </span>
                       </button>
+                      <CycleCostLine cost={cycleCosts.get(cycle.cycleId)} />
                       <div id={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`} hidden={!isCycleExpanded} className="overflow-x-auto" tabIndex={0} onKeyDown={handleTableScrollKeydown} role="region" aria-label={`Cycle ${cycle.cycleId.replace('cycle-', '#')} scrollable table`}>
                       {isCycleExpanded && (
                         <div className="border-t border-gray-700">

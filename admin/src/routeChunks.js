@@ -30,7 +30,6 @@ const lazyRoute = (path, load) => {
 
 export const ConfigEditor = lazyRoute(routePaths.config, () => import('./components/ConfigEditor'))
 export const TransactionsRegime = lazyRoute(routePaths.transactions, () => import('./components/TransactionsRegime'))
-export const CostBasisRegime = lazyRoute(routePaths.costBasis, () => import('./components/CostBasisRegime'))
 export const Overview = lazyRoute(routePaths.overview, () => import('./components/Overview'))
 export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/KeysConfig'))
 export const NotificationsConfig = lazyRoute(routePaths.notifications, () => import('./components/NotificationsConfig'))

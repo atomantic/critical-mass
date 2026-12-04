@@ -561,7 +561,7 @@ describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
     assert.equal(decomposed.unrealizedReturn, 85);  // 50 + 0.5 × 70
     assert.equal(decomposed.totalReturn, 125);      // 40 + 85 (was 95 against the $190 ledger cost)
     assert.equal(result.estimatedApy, 12.5);
-    // Same figure as the Cost Basis page's Total Return: realized + unrealized + reserves × price.
+    // Same figure as the Dashboard Position card's Total Return: realized + unrealized + reserves × price.
     assert.equal(decomposed.totalReturn, 40 + valueHeldPosition(pos, 70).unrealizedPnL + 0.5 * 70);
   });
 

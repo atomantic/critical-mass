@@ -1,14 +1,13 @@
 import React from 'react'
 import { beforeEach, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import CostBasisRegime from '../src/components/CostBasisRegime'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { formatDateTime } from '../src/utils/format.mjs'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-// #2729: one fill reads as the same `YYYY-MM-DD HH:MM:SS` local stamp on the Cost
-// Basis and Transactions tabs, so an operator can match it across tabs by eye.
+// #2729: one fill reads as the same `YYYY-MM-DD HH:MM:SS` local stamp wherever a
+// full fill time is shown, so an operator can match it across views by eye.
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 const FILL_TIME = new Date(2026, 11, 4, 15, 4, 5).getTime()
@@ -16,22 +15,6 @@ const STAMP = '2026-12-04 15:04:05'
 
 it('formats the fill time as a local stamp', () => {
   expect(formatDateTime(FILL_TIME, 'localStamp')).toBe(STAMP)
-})
-
-it('shows the full date and time on a Cost Basis fill-details row', async () => {
-  mockApi([
-    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
-    'GET /api/coinbase/regime/status?pair=BTC-USDC',
-  ], async (url) => Response.json(String(url).includes('/regime/status')
-    ? { status: { isDryRun: false, position: { activeCycleId: 'cycle-1' }, market: { lastPrice: 120 } } }
-    : {
-      cycles: [{ cycleId: 'cycle-1', totalBought: 1, totalCost: 100, totalSold: 0, totalProceeds: 0, totalPnl: 0, entryCount: 1, exitCount: 0 }],
-      detailFills: [{ cycleId: 'cycle-1', side: 'buy', timestamp: FILL_TIME, size: 1, price: 100, quoteAmount: 100 }],
-      revision: 'r1',
-    }))
-  render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
-  const cell = (await screen.findByText('2026-12-04')).closest('td')
-  expect(cell.textContent).toBe(STAMP)
 })
 
 it('shows the same stamp on a Transactions row', async () => {

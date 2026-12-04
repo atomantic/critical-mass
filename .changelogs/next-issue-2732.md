@@ -1,0 +1,1 @@
+- The fund Cost Basis tab is folded into the Dashboard. The Position card now shows Current Value (the held position at the current price) and Combined Value (position plus reserves) beside Total Return, and each cycle in Filled Orders shows its total cost, average entry and average exit. Old Cost Basis links open the Dashboard.

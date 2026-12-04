@@ -147,9 +147,9 @@ it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
   [regimePair, '/config', 'Bot Configuration', '/config'],
   [regimePair, '/transactions', 'Open Orders', '/regime/fills'],
-  // There is no Charts tab: old links open the Dashboard, which backfills candles.
+  // There are no Charts or Cost Basis tabs: old links open the Dashboard.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
-  [regimePair, '/cost-basis', 'Cycle-Based Cost Breakdown', '/regime/fills/cycles'],
+  [regimePair, '/cost-basis', 'Regime Engine is not running', '/regime/fills/cycles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
   [regimePair, '/logs', 'Tail:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
@@ -160,7 +160,7 @@ it.each([
   const headings = screen.getAllByRole('heading', { level: 1 })
   expect(headings).toHaveLength(1)
   expect(headings[0].classList.contains('text-2xl')).toBe(true)
-  if (tab === '/transactions' || tab === '/cost-basis') {
+  if (tab === '/transactions') {
     expect(requests.filter(({ path }) => path === '/config')).toEqual([])
   }
   if (action) fireEvent.click(await screen.findByRole('button', { name: action }))

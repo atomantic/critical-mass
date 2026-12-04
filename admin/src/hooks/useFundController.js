@@ -7,10 +7,9 @@ import { apiDelete, apiGet, apiPost, describeMutationFailure } from '../utils/ap
 import { updateFundStatus, applyStatusPatch } from './useFundStatus'
 import { createFundStatusOwner } from '../utils/regimeStatusSnapshot.mjs'
 
-// Every fund shows the same tabs (charts live on the Dashboard).
+// Every fund shows the same tabs (charts and cost basis live on the Dashboard).
 const FUND_TABS = Object.freeze([
   { name: 'Dashboard', path: '' },
-  { name: 'Cost Basis', path: '/cost-basis' },
   { name: 'Transactions', path: '/transactions' },
   { name: 'Config', path: '/config' },
   { name: 'API Keys', path: '/keys' },

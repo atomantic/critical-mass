@@ -684,6 +684,7 @@ it('shows unpriced reserves and total return while keeping realized quote income
 
   const { container } = render(<PositionCard position={snapshot.position} apy={snapshot.apy} market={snapshot.market}
     config={{}} asset="BTC" exchange="coinbase" />)
-  expect(within(container).getAllByText('Price unavailable')).toHaveLength(2)
+  // Holdback value, Combined Value and Total Return; the empty position still values at $0.
+  expect(within(container).getAllByText('Price unavailable')).toHaveLength(3)
   expect(within(container).getByText('+$42.00')).toBeTruthy()
 })
