@@ -36,18 +36,23 @@ describe('UpDown replay integrity', () => {
     )
   })
 
-  it('never seeds an unfinished bucket on any signal timeframe', () => {
-    const decisionTs = Date.UTC(2026, 0, 1, 12)
-    const tfCandles = {}
-    for (const [tf, tfMs] of Object.entries(TF_MS)) {
-      // Buckets starting before and well after the decision time on every TF
-      tfCandles[tf] = Array.from({ length: 20 }, (_, i) => ({ timestamp: decisionTs - (10 - i) * tfMs, close: i }))
-    }
-    const seeded = {}
-    seedCompletedCandles({ seedCandles: (tf, rows) => { seeded[tf] = rows } }, tfCandles, decisionTs)
-    for (const [tf, rows] of Object.entries(seeded)) {
-      assert.ok(rows.length > 0, tf)
-      for (const c of rows) assert.ok(c.timestamp + TF_MS[tf] <= decisionTs, `${tf} bucket ${c.timestamp} is unfinished`)
+  it('seeds exactly the latest completed bucket on every signal timeframe, even mid-bucket', () => {
+    for (const decisionTs of [Date.UTC(2026, 0, 1, 12), Date.UTC(2026, 0, 1, 12, 17)]) {
+      const tfCandles = {}
+      for (const [tf, tfMs] of Object.entries(TF_MS)) {
+        const base = Math.floor(decisionTs / tfMs) * tfMs
+        // Buckets starting before and well after the decision time on every TF
+        tfCandles[tf] = Array.from({ length: 20 }, (_, i) => ({ timestamp: base + (i - 10) * tfMs, close: i }))
+      }
+      const seeded = {}
+      seedCompletedCandles({ seedCandles: (tf, rows) => { seeded[tf] = rows } }, tfCandles, decisionTs)
+      for (const [tf, tfMs] of Object.entries(TF_MS)) {
+        const rows = seeded[tf]
+        assert.ok(rows?.length > 0, `${tf} seeded nothing at ${decisionTs}`)
+        const latestCompleted = Math.floor(decisionTs / tfMs) * tfMs - tfMs
+        assert.equal(rows[rows.length - 1].timestamp, latestCompleted, `${tf} latest seeded bucket`)
+        for (const c of rows) assert.ok(c.timestamp + tfMs <= decisionTs, `${tf} bucket ${c.timestamp} is unfinished`)
+      }
     }
   })
 })
