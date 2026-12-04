@@ -12,7 +12,7 @@
 const fs = require('fs')
 const path = require('path')
 const { atomicWriteSync } = require('../durable-write')
-const { withScorecardLock, lockPath, parseJsonlRecords } = require('./scorecard-maintenance')
+const { parseJsonlRecords } = require('./scorecard-maintenance')
 const { tallyHistory, dedupeScorecardRecords, recordSource } = require('./scorecard')
 
 const ARCHIVE_PREFIX = 'source-'
@@ -57,10 +57,8 @@ const summarizeJournal = (records, from) => {
 
 /**
  * Archive the paper history built on `from` and empty the scorecard directory.
- * Runs under the scorecard maintenance lock without waiting: a backfill replay
- * holding it fails the archive with SCORECARD_LOCK_BUSY and nothing moved.
- * The lock lives inside the scorecard directory, so the directory itself stays and
- * everything else in it (day files, `.backfill-*` manifests and backups) moves.
+ * The caller stops UpDown and drains its journal appends first, so nothing writes
+ * the directory meanwhile. The directory itself stays and everything in it moves.
  *
  * @param {{
  *   from: string,
@@ -76,49 +74,46 @@ const summarizeJournal = (records, from) => {
  */
 const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, writeFile = writeExclusive, rename = fs.renameSync }) => {
   fs.mkdirSync(scorecardDir, { recursive: true })
-  const lockName = path.basename(lockPath(scorecardDir))
-  return withScorecardLock(scorecardDir, async () => {
-    const entries = fs.readdirSync(scorecardDir).filter(name => !name.startsWith(lockName))
-    const summary = {
-      from,
-      to,
-      archivedAt: now,
-      ...summarizeJournal(readJournal(scorecardDir), from),
-      perpRealizedPnl: Math.round((Number(state.perpBook?.realizedPnl) || 0) * 100) / 100,
-    }
+  const entries = fs.readdirSync(scorecardDir)
+  const summary = {
+    from,
+    to,
+    archivedAt: now,
+    ...summarizeJournal(readJournal(scorecardDir), from),
+    perpRealizedPnl: Math.round((Number(state.perpBook?.realizedPnl) || 0) * 100) / 100,
+  }
 
-    const archiveDir = path.join(archiveRoot(DATA_DIR), `${ARCHIVE_PREFIX}${from}-${new Date(now).toISOString().replace(/[:.]/g, '-')}`)
-    fs.mkdirSync(path.dirname(archiveDir), { recursive: true })
-    fs.mkdirSync(archiveDir) // never into an existing archive
-    const archivedScorecard = path.join(archiveDir, 'scorecard')
-    fs.mkdirSync(archivedScorecard)
-    /** @type {string[]} */
-    const moved = []
-    try {
-      for (const name of entries) {
-        rename(path.join(scorecardDir, name), path.join(archivedScorecard, name))
-        moved.push(name)
-      }
-      const { signalHistory, stability, flushSetup, perpBook } = state
-      writeFile(path.join(archiveDir, 'state-sections.json'), JSON.stringify({ signalHistory, stability, flushSetup, perpBook }, null, 2))
-      // Written last: an archive with a summary is a complete archive.
-      writeFile(path.join(archiveDir, SUMMARY_FILE), JSON.stringify(summary, null, 2))
-    } catch (err) {
-      const stranded = moved.filter((name) => {
-        try {
-          rename(path.join(archivedScorecard, name), path.join(scorecardDir, name))
-          return false
-        } catch {
-          return true
-        }
-      })
-      // An archive still holding entries keeps them; otherwise it held nothing worth keeping.
-      if (stranded.length) throw new Error(`${err.message}; and ${stranded.length} scorecard entries could not be moved back from ${archivedScorecard}: ${stranded.join(', ')}`, { cause: err })
-      fs.rmSync(archiveDir, { recursive: true, force: true })
-      throw err
+  const archiveDir = path.join(archiveRoot(DATA_DIR), `${ARCHIVE_PREFIX}${from}-${new Date(now).toISOString().replace(/[:.]/g, '-')}`)
+  fs.mkdirSync(path.dirname(archiveDir), { recursive: true })
+  fs.mkdirSync(archiveDir) // never into an existing archive
+  const archivedScorecard = path.join(archiveDir, 'scorecard')
+  fs.mkdirSync(archivedScorecard)
+  /** @type {string[]} */
+  const moved = []
+  try {
+    for (const name of entries) {
+      rename(path.join(scorecardDir, name), path.join(archivedScorecard, name))
+      moved.push(name)
     }
-    return { archiveDir, summary }
-  }, { timeoutMs: 0 })
+    const { signalHistory, stability, flushSetup, perpBook } = state
+    writeFile(path.join(archiveDir, 'state-sections.json'), JSON.stringify({ signalHistory, stability, flushSetup, perpBook }, null, 2))
+    // Written last: an archive with a summary is a complete archive.
+    writeFile(path.join(archiveDir, SUMMARY_FILE), JSON.stringify(summary, null, 2))
+  } catch (err) {
+    const stranded = moved.filter((name) => {
+      try {
+        rename(path.join(archivedScorecard, name), path.join(scorecardDir, name))
+        return false
+      } catch {
+        return true
+      }
+    })
+    // An archive still holding entries keeps them; otherwise it held nothing worth keeping.
+    if (stranded.length) throw new Error(`${err.message}; and ${stranded.length} scorecard entries could not be moved back from ${archivedScorecard}: ${stranded.join(', ')}`, { cause: err })
+    fs.rmSync(archiveDir, { recursive: true, force: true })
+    throw err
+  }
+  return { archiveDir, summary }
 }
 
 /**

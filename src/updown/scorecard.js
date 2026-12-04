@@ -13,7 +13,7 @@ const { existsSync } = require('fs')
 const path = require('path')
 const { createContextLogger } = require('../logger')
 const { UPDOWN_DATA_DIR } = require('../paths')
-const { appendScorecardRecord, parseJsonlRecords, withScorecardLock } = require('./scorecard-maintenance')
+const { appendScorecardRecord, parseJsonlRecords } = require('./scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
 const { buyCost, settlementProceeds } = require('./app-order-history')
@@ -48,18 +48,12 @@ const PRIMARY_WINDOWS = ['1m', '5m']
 const BUFFER_SIZE = 2000
 /** Newest contract settlements kept for `contractAware`, apart from the window ring. */
 const CONTRACT_BUFFER_SIZE = 2000
-/** Live retention: newest N daily journals kept. The backfill script clamps to the same window. */
+/** Live retention: newest N daily journals kept. */
 const SCORECARD_RETENTION_DAYS = 30
 const EMIT_THROTTLE_MS = 5_000
 const DEDUP_WINDOW_MS = 55_000
 const WEIGHT_LOG_THROTTLE_MS = 300_000
 const EVAL_RETRY_MS = 5_000
-// Retention is housekeeping: skip a busy lock (the daily timer retries) rather
-// than hold scorecard startup behind a replay or a stale lock.
-const PRUNE_LOCK_WAIT_MS = 5_000
-// Hydration reads every recent day file; let an active replay finish publishing
-// first, but never wait unboundedly on a lock a killed process left behind.
-const HISTORY_LOCK_WAIT_MS = 120_000
 const MAX_EVAL_LAG_MS = 60_000
 /**
  * UTC days of window outcomes behind the per-hour tallies: the daily journals
@@ -633,22 +627,20 @@ const pendingContractEntry = ({ id, ts, price, compositeScore, compositeDirectio
  * @param {Function} opts.lastPriceFn - Returns current BTC price
  * @param {Function} [opts.contractFn] - Returns current contract config
  * @param {() => Array<{price: number, timestamp: number}>} [opts.recentTicksFn] - Ticks received during hydration
- * @param {Function} [opts.journalWriter] - Testable persistence boundary; receives (record, {signal})
+ * @param {Function} [opts.journalWriter] - Testable persistence boundary; receives a record or a batch of records
  * @param {string} [opts.scorecardDir] - Directory for reading, writing, and pruning daily journals
  * @param {(file: string) => Promise<void>} [opts.unlinkFile] - Testable history deletion boundary
  * @param {typeof scorecardLogger} [opts.retentionLogger] - Testable retention logging boundary
- * @param {number} [opts.pruneLockWaitMs] - How long retention waits for the maintenance lock before skipping
- * @param {number} [opts.historyLockWaitMs] - How long hydration waits for a replay before reading unlocked
  * @param {{snapshot: Function, hydrate: Function, isLong: Function, serialize: Function}|null} [opts.perpBook] - Shared 0.01-BTC-per-contract paper book
  * @param {string | (() => string | null)} [opts.priceSource] - Venue the scorecard runs on (or a getter for it). Every
  *   journal record is stamped with it, and hydration skips records from another venue. Defaults to 'coinbase'.
  * @param {() => boolean} [opts.isSubstituteLatest] - True while the newest 1m bar is a stand-in; flags predictions and perp fills
  * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: Function, resetHistory: () => void}}
  */
-const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, pruneLockWaitMs = PRUNE_LOCK_WAIT_MS, historyLockWaitMs = HISTORY_LOCK_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
+const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
   const useDefaultWriter = !journalWriter
-  const writeJournal = journalWriter || ((record, options) =>
-    appendScorecardRecord(scorecardDir, getJournalPath(scorecardDir), record, options))
+  const writeJournal = journalWriter || ((record) =>
+    appendScorecardRecord(scorecardDir, getJournalPath(scorecardDir), record))
   const currentSource = () => (typeof priceSource === 'function' ? priceSource() : priceSource) ?? DEFAULT_PRICE_SOURCE
   const substituteFlag = () => (isSubstituteLatest() ? { substitute: true } : {})
   /** @type {Array<Object>} Ring buffer of evaluated fixed-window outcomes */
@@ -687,8 +679,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   let totalSkipped = 0
   let adaptiveWeights = { ...BASE_WEIGHTS }
   let running = false
-  // Aborted by stop() so lock waits never outlive the writer (backup drain).
-  let lockWaits = new AbortController()
   let lifecycleGeneration = 0
   const journal = {
     healthy: true,
@@ -698,13 +688,11 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   }
 
   const persistRecord = (unstamped) => {
-    // Bind now: a stop()+start() before the deferred write runs swaps lockWaits.
-    const { signal } = lockWaits
     // Every journal record names the venue whose prices produced it.
     const source = currentSource()
     const stamp = (r) => ({ ...r, priceSource: source })
     const record = Array.isArray(unstamped) ? unstamped.map(stamp) : stamp(unstamped)
-    return trackPendingWrite(JOURNAL_WRITE_LABEL, () => writeJournal(record, { signal }))
+    return trackPendingWrite(JOURNAL_WRITE_LABEL, () => writeJournal(record))
       .then(() => {
         journal.healthy = true
         journal.lastError = null
@@ -1405,32 +1393,30 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
    */
   const pruneHistory = async (retentionDays = SCORECARD_RETENTION_DAYS) => {
     if (!existsSync(scorecardDir)) return
-    return withScorecardLock(scorecardDir, async () => {
-      const files = await readdir(scorecardDir)
-      const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
-      if (jsonlFiles.length <= retentionDays) return
+    const files = await readdir(scorecardDir)
+    const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
+    if (jsonlFiles.length <= retentionDays) return
 
-      const toDelete = jsonlFiles.slice(0, jsonlFiles.length - retentionDays)
-      let deleted = 0
-      const failures = []
-      for (const file of toDelete) {
-        try {
-          await unlinkFile(path.join(scorecardDir, file))
-          deleted++
-        } catch (err) {
-          failures.push(`${file}: ${err.message}`)
-        }
+    const toDelete = jsonlFiles.slice(0, jsonlFiles.length - retentionDays)
+    let deleted = 0
+    const failures = []
+    for (const file of toDelete) {
+      try {
+        await unlinkFile(path.join(scorecardDir, file))
+        deleted++
+      } catch (err) {
+        failures.push(`${file}: ${err.message}`)
       }
-      retentionLogger.info(`ℹ️ 📊 Scorecard prune completed deleted=${deleted} failed=${failures.length} retentionDays=${retentionDays}`, {
-        action: 'prune',
-        deleted,
-        failed: failures.length,
-        retentionDays,
-      })
-      if (failures.length > 0) {
-        throw new Error(`failed to delete ${failures.length} scorecard file(s): ${failures.join('; ')}`)
-      }
-    }, { timeoutMs: pruneLockWaitMs, signal: lockWaits.signal })
+    }
+    retentionLogger.info(`ℹ️ 📊 Scorecard prune completed deleted=${deleted} failed=${failures.length} retentionDays=${retentionDays}`, {
+      action: 'prune',
+      deleted,
+      failed: failures.length,
+      retentionDays,
+    })
+    if (failures.length > 0) {
+      throw new Error(`failed to delete ${failures.length} scorecard file(s): ${failures.join('; ')}`)
+    }
   }
 
   const start = async (computeSignals) => {
@@ -1439,7 +1425,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       return
     }
     running = true
-    if (lockWaits.signal.aborted) lockWaits = new AbortController()
     const generation = ++lifecycleGeneration
     computeSignalsFn = computeSignals
 
@@ -1448,16 +1433,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     if (!running || generation !== lifecycleGeneration) return
 
     // Hydrate from disk and emit initial metrics
-    const hydrate = existsSync(scorecardDir)
-      ? withScorecardLock(scorecardDir, () => loadHistory(generation), { timeoutMs: historyLockWaitMs, signal: lockWaits.signal })
-        .catch(err => {
-          if (err?.code === 'SCORECARD_LOCK_CANCELLED') return
-          if (err?.code !== 'SCORECARD_LOCK_BUSY') throw err
-          retentionLogger.warn(`⚠️ 📊 Scorecard history loading without the lock err=${err.message}`, { action: 'load-history', error: err.message })
-          return loadHistory(generation)
-        })
-      : loadHistory(generation)
-    const recoveryRecords = await hydrate.catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
+    const recoveryRecords = await loadHistory(generation).catch(err => scorecardLogger.warn(`⚠️ 📊 Scorecard history load failed err=${err.message}`, {
       action: 'load-history',
       error: err.message,
     })) || []
@@ -1502,7 +1478,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   const stop = () => {
     running = false
     lifecycleGeneration++
-    lockWaits.abort()
     if (sampleInterval) {
       clearInterval(sampleInterval)
       sampleInterval = null
@@ -1567,6 +1542,5 @@ module.exports = {
   WINDOW_MS,
   ALL_TFS,
   scorecardDirection,
-  SCORECARD_RETENTION_DAYS,
   JOURNAL_WRITE_LABEL,
 }

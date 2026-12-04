@@ -65,8 +65,6 @@ const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS } = {}) => 
   child.on('close', (status) => finish({ status, error: undefined }));
 });
 
-const SCORECARD_LOCK_NAME = '.maintenance-lock';
-const SCORECARD_LOCK_PATH = path.join('updown', 'scorecard', SCORECARD_LOCK_NAME);
 const PLACEMENT_INTENT_LOCK = 'placement-intents.json.lock';
 const PLACEMENT_INTENT_LOCK_NAMES = [PLACEMENT_INTENT_LOCK, `${PLACEMENT_INTENT_LOCK}.reclaim`];
 const PLACEMENT_INTENT_CONTENDER_PREFIX = `${PLACEMENT_INTENT_LOCK}.new-`;
@@ -120,10 +118,6 @@ const NON_PORTABLE_ARTIFACTS = [
       `**${RESTORE_TMP_SUFFIX}`, `**/**${RESTORE_TMP_SUFFIX}`,
     ],
     skip: isRestoreBookkeeping,
-  },
-  {
-    zip: [`${SCORECARD_LOCK_PATH}**`],
-    skip: (_name, _isRoot, rel) => rel.startsWith(SCORECARD_LOCK_PATH),
   },
   {
     // With zip -ws, single wildcards pin ownership to <exchange>/<pair>/.

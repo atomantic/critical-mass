@@ -1,8 +1,8 @@
 // @ts-check
 /**
  * Canonical source of truth for indicator identity, weights, and display labels.
- * Shared by the Node server (signal-engine.js, scorecard.js, the backfill replay
- * script, via src/updown/indicator-config.js) and the Vite admin client
+ * Shared by the Node server (signal-engine.js and scorecard.js, via
+ * src/updown/indicator-config.js) and the Vite admin client
  * (ScorecardPanel, ScorecardAnalysis). Adding an indicator here propagates to both.
  */
 

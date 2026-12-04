@@ -57,12 +57,12 @@ it('cancel leaves the source alone', async () => {
 })
 
 it('409 message is shown', async () => {
-  stubApi({ put: { status: 409, body: { success: false, error: 'Scorecard is busy; try again', code: 'SCORECARD_LOCK_BUSY' } } })
+  stubApi({ put: { status: 409, body: { success: false, error: 'A price source switch is already running', code: 'UPDOWN_SWITCH_BUSY' } } })
   const onSwitched = vi.fn()
   render(<PriceSourceControl status={coinbase} onSwitched={onSwitched} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Crypto.com index' }))
   fireEvent.click(screen.getByRole('button', { name: 'Switch to Crypto.com index' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('Scorecard is busy; try again')
+  expect((await screen.findByRole('alert')).textContent).toContain('A price source switch is already running')
   expect(onSwitched).not.toHaveBeenCalled()
 })
 

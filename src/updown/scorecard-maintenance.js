@@ -1,73 +1,34 @@
 // @ts-check
 const fs = require('fs')
-const path = require('path')
-const { atomicWriteSync } = require('../durable-write')
-const { readLockOwner, tryLock, waitForLockAsync } = require('../file-lock')
-const { createContextLogger } = require('../logger')
 
-const scorecardLog = createContextLogger({ component: 'scorecard-maintenance' })
-
-const lockPath = (directory) => path.join(directory, '.maintenance-lock')
-
-// A lock is reclaimed only when its recorded PID is provably gone (ESRCH).
-// Live or unverified owners are treated as held because a paused writer may
-// still own the lock.
-const acquireScorecardLock = (directory) => {
-  const lock = lockPath(directory)
-  return tryLock(lock, {
-    onReclaim: (pid) => scorecardLog.warn(`Reclaimed stale scorecard maintenance lock ${lock} from dead pid ${pid}`),
-  })
-}
-
-// Live appends wait out a replay publication (docs/scorecard-backfill.md), which
-// can run for minutes of fsync'd day rewrites on slow storage.
-const DEFAULT_LOCK_WAIT_MS = 120_000
-const LOCK_POLL_MS = 25
-
-const describeLockOwner = (directory) => {
-  try {
-    const owner = readLockOwner(lockPath(directory))
-    if (!owner) return 'no readable owner metadata'
-    return `owner pid ${owner.pid} since ${owner.startedAt ?? 'unknown'}`
-  } catch {
-    return 'no readable owner metadata'
-  }
-}
-
-// Bounded because a live owner's lock is never stolen: an unbounded wait on a lock left by
-// a killed process wedged scorecard startup (and with it UpDown and the gateway
-// shutdown drain) silently and forever. Fail with the recovery pointer instead.
-// `signal` lets a stopping writer cancel its waits, so a backup or shutdown
-// drain is not held behind them for the full timeout.
 /**
- * @param {string} directory
- * @param {Function} operation
- * @param {{timeoutMs?: number, signal?: AbortSignal}} [options]
+ * Only the gateway writes the scorecard directory, so appends are ordered in
+ * process: one promise chain per directory, so batched rows never interleave.
+ * @type {Map<string, Promise<void>>}
  */
-const withScorecardLock = async (directory, operation, { timeoutMs = DEFAULT_LOCK_WAIT_MS, signal } = {}) => {
-  const release = await waitForLockAsync(() => acquireScorecardLock(directory), {
-    waitMs: timeoutMs,
-    pollMs: LOCK_POLL_MS,
-    beforeWait: () => {
-      if (signal?.aborted) {
-        throw Object.assign(new Error(`Scorecard lock wait for ${lockPath(directory)} cancelled: writer stopped`), { code: 'SCORECARD_LOCK_CANCELLED' })
-      }
-    },
-  })
-  if (!release) {
-    throw Object.assign(new Error(`Scorecard maintenance lock ${lockPath(directory)} still held after ${Math.round(timeoutMs / 1000)}s (${describeLockOwner(directory)}); see docs/scorecard-backfill.md for recovery`), { code: 'SCORECARD_LOCK_BUSY' })
-  }
-  try {
-    return await operation()
-  } finally {
-    release()
-  }
-}
+const appendChains = new Map()
 
-const appendScorecardRecord = async (directory, file, record, options) => {
+/**
+ * Append one record, or a batch of records as consecutive lines, to a journal,
+ * creating the directory when it is missing.
+ * @param {string} directory
+ * @param {string} file
+ * @param {Object | Object[]} record
+ * @returns {Promise<void>}
+ */
+const appendScorecardRecord = (directory, file, record) => {
   const rows = Array.isArray(record) ? record : [record]
   const lines = rows.map(row => JSON.stringify(row) + '\n').join('')
-  await withScorecardLock(directory, () => fs.promises.appendFile(file, lines, { mode: 0o600 }), options)
+  const append = (appendChains.get(directory) ?? Promise.resolve())
+    .then(async () => {
+      await fs.promises.mkdir(directory, { recursive: true })
+      await fs.promises.appendFile(file, lines, { mode: 0o600 })
+    })
+  // A failed append rejects its own caller only; the next one still runs.
+  const tail = append.catch(() => {})
+  appendChains.set(directory, tail)
+  tail.then(() => { if (appendChains.get(directory) === tail) appendChains.delete(directory) })
+  return append
 }
 
 /** Parse journal rows, skipping blanks and lines left incomplete by an interrupted append. */
@@ -80,19 +41,4 @@ const parseJsonlRecords = (/** @type {string} */ content) => {
   return records
 }
 
-const validateJsonl = (content) => {
-  for (const line of content.split('\n')) {
-    if (!line.trim()) continue
-    const row = JSON.parse(line)
-    if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.type !== 'string') {
-      throw new Error('Invalid scorecard JSONL record')
-    }
-  }
-}
-
-const atomicPublish = (file, content, validate = (/** @type {string} */ _content) => {}) => {
-  validate(content)
-  atomicWriteSync(file, content)
-}
-
-module.exports = { acquireScorecardLock, withScorecardLock, appendScorecardRecord, parseJsonlRecords, validateJsonl, atomicPublish, lockPath }
+module.exports = { appendScorecardRecord, parseJsonlRecords }

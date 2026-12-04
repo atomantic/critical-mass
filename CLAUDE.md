@@ -60,5 +60,5 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 ## Reference Docs (`docs/`)
 - **Accounting & execution:** `docs/pnl-architecture.md`, `docs/fill-ledger-sell-linkage.md`, `docs/buy-fill-booking.md`, `docs/regime-fill-read-api.md`
 - **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`, `docs/simulation-limits.md`
-- **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/scorecard-backfill.md`, `docs/arbitrage-monitor.md`
+- **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`
 - **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/offline-restore-safety.md`, `docs/gateway-http-dependency.md`, `docs/admin-react19-migration.md`, `docs/perf-route-audit.md`, `docs/RELEASING.md`, `UPGRADE.md`

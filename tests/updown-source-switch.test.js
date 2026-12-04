@@ -11,9 +11,9 @@ const os = require('os')
 const path = require('path')
 const { createUpDownService } = require('../src/updown/updown-service')
 const { createPriceSources } = require('../src/updown/price-source')
-const { createScorecard } = require('../src/updown/scorecard')
+const { createScorecard, JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard')
+const { trackPendingWrite } = require('../src/pending-writes')
 const { archiveAndReset, readLastArchive } = require('../src/updown/source-switch')
-const { acquireScorecardLock } = require('../src/updown/scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('../src/updown/indicator-config')
 const { readJSON, writeJSON } = require('../src/shared-utils')
 
@@ -61,7 +61,7 @@ describe('archiveAndReset', () => {
     assert.equal(archiveDir, path.join(DATA_DIR, 'updown', 'archive', ARCHIVE_NAME))
     assert.deepEqual(readTree(path.join(archiveDir, 'scorecard')), before, 'every file and dotfile moved')
     assert.deepEqual(fs.readFileSync(path.join(archiveDir, 'scorecard', '2025-12-31.jsonl')), dayBytes)
-    assert.deepEqual(fs.readdirSync(scorecardDir), [], 'an empty scorecard directory, lock released')
+    assert.deepEqual(fs.readdirSync(scorecardDir), [], 'an empty scorecard directory')
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(archiveDir, 'state-sections.json'), 'utf8')), sections)
     const saved = JSON.parse(fs.readFileSync(path.join(archiveDir, 'summary.json'), 'utf8'))
     assert.deepEqual(saved, summary)
@@ -154,6 +154,18 @@ describe('archiveAndReset', () => {
     assert.equal(readLastArchive(DATA_DIR), null)
   })
 
+  it('archives a lock directory an older build left, with everything else', async t => {
+    const DATA_DIR = tempDir(t)
+    const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
+    seedScorecard(scorecardDir)
+    fs.mkdirSync(path.join(scorecardDir, '.maintenance-lock'))
+    fs.writeFileSync(path.join(scorecardDir, '.maintenance-lock', `${process.pid}-old`), '{}')
+    const before = readTree(scorecardDir)
+    const { archiveDir } = await archiveAndReset({ from: 'coinbase', to: 'cryptocom', DATA_DIR, state: sections, scorecardDir, now: T0 })
+    assert.deepEqual(readTree(path.join(archiveDir, 'scorecard')), before)
+    assert.deepEqual(fs.readdirSync(scorecardDir), [])
+  })
+
   it('moves entries rather than copying them', async t => {
     const DATA_DIR = tempDir(t)
     const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
@@ -161,22 +173,6 @@ describe('archiveAndReset', () => {
     const inode = fs.statSync(path.join(scorecardDir, '2025-12-31.jsonl')).ino
     const { archiveDir } = await archiveAndReset({ from: 'coinbase', to: 'cryptocom', DATA_DIR, state: sections, scorecardDir, now: T0 })
     assert.equal(fs.statSync(path.join(archiveDir, 'scorecard', '2025-12-31.jsonl')).ino, inode)
-  })
-
-  it('refuses under the maintenance lock with nothing moved', async t => {
-    const DATA_DIR = tempDir(t)
-    const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
-    seedScorecard(scorecardDir)
-    const release = acquireScorecardLock(scorecardDir)
-    assert.ok(release)
-    t.after(() => release())
-    const before = readTree(scorecardDir)
-    await assert.rejects(
-      archiveAndReset({ from: 'coinbase', to: 'cryptocom', DATA_DIR, state: sections, scorecardDir, now: T0 }),
-      (err) => err.code === 'SCORECARD_LOCK_BUSY',
-    )
-    assert.deepEqual(readTree(scorecardDir), before)
-    assert.equal(fs.existsSync(path.join(DATA_DIR, 'updown', 'archive')), false)
   })
 })
 
@@ -214,7 +210,7 @@ describe('scorecard.resetHistory', () => {
 })
 
 /** A service over real temp files: state, scorecard, trades and quotes. */
-const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, writeState = writeJSON } = {}) => {
+const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, writeState = writeJSON } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
   /** @type {any} */
@@ -263,6 +259,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
     getPriceSource: () => selected,
     setPriceSource: (name) => { selected = name },
     isMaintenanceActive,
+    journalDrainMs,
     createSignalEngine: engine,
     createScorecard: () => ({
       start: () => { calls.scorecardStart++; return Promise.resolve() },
@@ -352,15 +349,16 @@ describe('switchPriceSource', () => {
     assert.deepEqual(h.calls.weights, [{ ...INDICATOR_WEIGHTS }], 'the engine gets the defaults')
   })
 
-  it('switch refuses under the maintenance lock', async t => {
-    const h = harness(t, { state: coinbaseState })
+  it('switch refuses while a journal append is still running', async t => {
+    const h = harness(t, { state: coinbaseState, journalDrainMs: 20 })
     await h.service.start()
-    const release = acquireScorecardLock(h.scorecardDir)
-    assert.ok(release)
-    t.after(() => release())
+    /** @type {() => void} */
+    let finishAppend = () => {}
+    const append = trackPendingWrite(JOURNAL_WRITE_LABEL, () => new Promise((resolve) => { finishAppend = () => resolve(undefined) }))
+    t.after(async () => { finishAppend(); await append })
     const before = readTree(h.scorecardDir)
 
-    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code === 'SCORECARD_LOCK_BUSY')
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code === 'UPDOWN_SWITCH_BUSY' && /journal writes/.test(err.message))
 
     assert.deepEqual(readTree(h.scorecardDir), before, 'nothing archived or cleared')
     assert.equal(fs.existsSync(path.join(h.DATA_DIR, 'updown', 'archive')), false)
@@ -397,7 +395,7 @@ describe('switchPriceSource', () => {
     fs.writeFileSync(path.join(h.DATA_DIR, 'updown', 'archive'), 'a file where the archive directory goes')
     const before = readTree(h.scorecardDir)
 
-    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code !== 'SCORECARD_LOCK_BUSY')
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), /ENOTDIR|EEXIST/)
 
     assert.deepEqual(readTree(h.scorecardDir), before)
     assert.equal(h.setting(), 'coinbase')
@@ -561,7 +559,7 @@ describe('UpDown config routes', () => {
     assert.equal(ok.statusCode, 200)
     assert.deepEqual(ok.body, { success: true, priceSource: 'cryptocom', archiveDir: '/data/updown/archive/x', summary: { from: 'coinbase', to: 'cryptocom' } })
 
-    for (const [code, status] of [['UPDOWN_SAME_SOURCE', 409], ['SCORECARD_LOCK_BUSY', 409], ['UPDOWN_SWITCH_BUSY', 409], ['UPDOWN_MAINTENANCE', 409], ['UPDOWN_UNKNOWN_SOURCE', 400]]) {
+    for (const [code, status] of [['UPDOWN_SAME_SOURCE', 409], ['UPDOWN_SWITCH_BUSY', 409], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409], ['UPDOWN_UNKNOWN_SOURCE', 400]]) {
       failure = tagged(`refused ${code}`, code)
       const res = await put({ priceSource: 'cryptocom' })
       assert.equal(res.statusCode, status, code)

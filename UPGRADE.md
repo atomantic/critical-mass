@@ -175,7 +175,7 @@ Coinbase, so nothing changes until you switch. Engines are untouched.
 4. Switch in the UpDown dashboard. The switch archives the scorecard and paper history to `data/updown/archive/source-<from>-<ts>/`, resets the adaptive weights and starts fresh on the new source. Trades, position, contract and app quotes are kept.
 5. Start recording app quotes, and after about a week of trading run `node scripts/research-app-price-source.js` to see which venue the app's prices match.
 
-`scripts/backfill-scorecard.js --apply` refuses unless the source is Coinbase.
+The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it could no longer read the candle cache. Live journal appends no longer take the scorecard `.maintenance-lock`; a leftover one is removed at the next cold start.
 
 The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
 

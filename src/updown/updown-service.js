@@ -48,7 +48,7 @@ const SIGNAL_DEBOUNCE_MS = 5 * 60 * 1000; // 5 min minimum between same-type his
 const CANDLE_COUNT_TIMEFRAMES = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'];
 /** Each source's overlay partner: the other venue. */
 const OTHER_SOURCE = { coinbase: 'cryptocom', cryptocom: 'coinbase' };
-/** How long a switch lets in-flight journal appends finish before it takes the lock. */
+/** How long a switch lets in-flight journal appends finish before it archives the journal. */
 const JOURNAL_DRAIN_MS = 5_000;
 
 /** @param {string} message @param {string} code */
@@ -99,10 +99,11 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {(name: string) => void} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSource)
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
+ * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {
-  const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false } = deps;
+  const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
   const TICK_BUFFER_SIZE = 60;
@@ -906,11 +907,12 @@ const createUpDownService = (io, deps) => {
     if (!priceSources.get(to)) {
       throw codedError(`Unknown UpDown price source ${JSON.stringify(to)}; expected one of ${Object.keys(OTHER_SOURCE).join(', ')}`, 'UPDOWN_UNKNOWN_SOURCE');
     }
+    // Checked first: mid-switch, the active and state sources are changing.
+    if (switching) throw codedError('A price source switch is already running', 'UPDOWN_SWITCH_BUSY');
     const from = stateSource ?? active?.name ?? null;
     if (to === active?.name && (from === null || from === to)) {
       throw codedError(`UpDown already prices from ${to}`, 'UPDOWN_SAME_SOURCE');
     }
-    if (switching) throw codedError('A price source switch is already running', 'UPDOWN_SWITCH_BUSY');
     if (isMaintenanceActive()) {
       throw codedError('A gateway backup or restore is running; switch the price source when it finishes', 'UPDOWN_MAINTENANCE');
     }
@@ -926,8 +928,10 @@ const createUpDownService = (io, deps) => {
       let archived = { archiveDir: null, summary: null };
       try {
         if (from && from !== to) {
-          // Let appends already in flight land in the journal being archived.
-          await drainPendingWrites(JOURNAL_DRAIN_MS, (entry) => entry.label === JOURNAL_WRITE_LABEL);
+          // Let appends already in flight land in the journal being archived; one still
+          // running would write into the directory while it moves.
+          const { drained } = await drainPendingWrites(journalDrainMs, (entry) => entry.label === JOURNAL_WRITE_LABEL);
+          if (!drained) throw codedError('Scorecard journal writes are still running; try the switch again', 'UPDOWN_SWITCH_BUSY');
           archived = await archiveAndReset({ from, to, DATA_DIR, state: paperSections(), scorecardDir, now: Date.now() });
         }
         setPriceSource(to);
