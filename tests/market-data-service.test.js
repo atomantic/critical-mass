@@ -3320,7 +3320,31 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
 // The benchmark baseline keeps the pre-cursor callback/scan semantics verbatim.
 // Drive the actual factory hooks rather than a source-extracted replacement.
 describe('passive trade flow cursor (issue #1735)', () => {
-  const { createLegacy } = require('../scripts/bench-market-data-flow');
+  const createLegacy = () => {
+    const rows = [];
+    return {
+      add(data) {
+        if (!data?.price || !data?.size || !data?.side) return;
+        const now = Date.now();
+        rows.push({ price: data.price, size: parseFloat(data.size), side: data.side, timestamp: now });
+        while (rows.length > 0 && rows[0].timestamp < now - 300_000) rows.shift();
+      },
+      flow(windowMs) {
+        const cutoff = Date.now() - windowMs;
+        let buyVolume = 0, sellVolume = 0, tradeCount = 0;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const row = rows[i];
+          if (row.timestamp < cutoff) break;
+          if (row.side === 'buy') buyVolume += row.size;
+          else sellVolume += row.size;
+          tradeCount++;
+        }
+        const total = buyVolume + sellVolume;
+        return { buyVolume, sellVolume, tradeCount, imbalance: total > 0 ? (buyVolume - sellVolume) / total : 0 };
+      },
+      rows: () => rows,
+    };
+  };
 
   it('matches boundary, invalid arrival, burst, rollback and idle-gap flows', (t) => {
     let now = 1_000_000;
