@@ -472,7 +472,7 @@ const updateExchangeConfig = (exchange, updates) => {
  *
  * @param {string} exchange
  * @param {string} pair
- * @param {Partial<ExchangeConfig>} initialConfig - Initial fund config (productId, enabled, dryRun, etc.)
+ * @param {Partial<ExchangeConfig>} initialConfig - Initial fund config (productId, dryRun, regime, etc.)
  * @returns {MultiExchangeConfig} Updated full configuration
  * @throws {Error} If the exchange is unknown or the fund already exists
  */
@@ -515,7 +515,6 @@ const addFund = (exchange, pair, initialConfig = {}) => {
 
   // Build the new fund block
   const fundBlock = {
-    enabled: false,         // safer default — operator must explicitly enable
     dryRun: true,           // safer default
     productId: pair,        // pair IS the productId
     ...initialConfig,

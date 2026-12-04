@@ -1519,19 +1519,17 @@ describe('config.example.json regime blocks stay inside validator bounds', () =>
     }
   });
 
-  it('validateConfigUpdate reports no errors for each exchange\'s fund-level fields', () => {
+  it('validates the editable fund-level fields in each example exchange', () => {
     const exchangeNames = Object.keys(exampleConfig.exchanges);
     assert.ok(exchangeNames.length > 0, 'config.example.json must define at least one exchange');
 
     for (const exchangeName of exchangeNames) {
-      // Drop the nested `regime` block: it has its own dedicated validator
-      // above and is not part of EXCHANGE_CONFIG_SCHEMA's fund-level fields.
-      const { regime, ...fundLevelFields } = exampleConfig.exchanges[exchangeName];
-      const { errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, fundLevelFields);
+      const { productId, dryRun } = exampleConfig.exchanges[exchangeName];
+      const { errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, { productId, dryRun }, { unknown: 'error' });
       assert.deepStrictEqual(
         errors,
         [],
-        `exchanges.${exchangeName} fund-level fields must pass EXCHANGE_CONFIG_SCHEMA validation, got errors: ${JSON.stringify(errors)}`
+        `exchanges.${exchangeName} editable fund-level fields must validate, got errors: ${JSON.stringify(errors)}`
       );
     }
   });

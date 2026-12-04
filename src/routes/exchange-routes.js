@@ -166,7 +166,6 @@ module.exports = (app, deps) => {
     try {
       const initialConfig = {
         productId: resolvedProductId,
-        enabled: false, // Operator must explicitly enable
         dryRun: dryRun !== false, // Default to dry-run for safety
       };
       // The regime seed goes through the same sanitize+value-validate step every
@@ -275,7 +274,7 @@ module.exports = (app, deps) => {
     const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
-    const { regime: rawRegime, schedulerInterval: _schedulerInterval, simpleDcaEnabled: _simpleDcaEnabled, daysToSpread: _daysToSpread, ...updates } = value;
+    const { regime: rawRegime, ...updates } = value;
     const prepared = prepareConfigUpdate({
       exchange, pair, updates, rawRegime,
       onProductRejected: ({ productId, errors: productErrors }) => {

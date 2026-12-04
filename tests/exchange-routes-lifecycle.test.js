@@ -6,7 +6,7 @@
  *
  *  - POST   /api/:exchange/funds        — new-fund creation defaults
  *  - DELETE /api/:exchange/funds/:pair  — destructive deletion safety guards
- *  - PUT    /api/:exchange/config       — live enabled/dryRun toggles + IPC
+ *  - PUT    /api/:exchange/config       — live Dry Run changes + IPC
  *
  * Config I/O (config.json / data/config.json) is mocked exactly like
  * tests/exchange-routes-config.test.js, but the mock falls through to the
@@ -195,9 +195,9 @@ describe('fund lifecycle routes', () => {
   });
 
   describe('POST /api/:exchange/funds', () => {
-    it('defaults a new fund to enabled: false, dryRun: true when keys are not configured', async () => {
+    it('defaults a new fund to Dry Run without storing enabled', async () => {
       mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
-      const { app } = setup();
+      const { app, fsMocks } = setup();
 
       const res = await invoke(app, 'POST /api/:exchange/funds', {
         params: { exchange: 'coinbase' },
@@ -206,7 +206,9 @@ describe('fund lifecycle routes', () => {
 
       assert.equal(res.statusCode, 200, JSON.stringify(res.body));
       assert.equal(res.body.success, true);
-      assert.equal(res.body.config.enabled, false, 'new fund must default enabled:false');
+      const stored = fsMocks.user().exchanges.coinbase.pairs['SOL-USDC'];
+      assert.equal(Object.hasOwn(stored, 'enabled'), false);
+      assert.equal(stored.dryRun, true);
       assert.equal(res.body.config.dryRun, true, 'new fund must default dryRun:true');
     });
 
@@ -674,7 +676,7 @@ describe('fund lifecycle routes', () => {
     });
   });
 
-  describe('PUT /api/:exchange/config enabled/dryRun toggles', () => {
+  describe('PUT /api/:exchange/config Dry Run toggle', () => {
     it('persists a dryRun toggle and dispatches regime:update-config over IPC', async () => {
       let seenOp = null;
       let seenPayload = null;
@@ -700,21 +702,6 @@ describe('fund lifecycle routes', () => {
         params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
       });
       assert.equal(after.body.dryRun, true, 'dryRun change must persist to disk');
-    });
-
-    it('toggles enabled without touching the live engine over IPC', async () => {
-      let ipcCalled = false;
-      const { app } = setup(() => { ipcCalled = true; return Promise.resolve({ success: true }); });
-
-      const res = await invoke(app, 'PUT /api/:exchange/config', {
-        params: { exchange: 'coinbase' },
-        query: { pair: 'BTC-USDC' },
-        body: { enabled: true },
-      });
-
-      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-      assert.equal(res.body.config.enabled, true);
-      assert.equal(ipcCalled, false, 'enabled-only toggle must not call the live engine IPC');
     });
 
     it('reports 503 and persisted:true/applied:false when the live engine rejects the dryRun change', async () => {

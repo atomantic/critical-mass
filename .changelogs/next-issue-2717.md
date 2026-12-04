@@ -1,0 +1,1 @@
+- Fund configuration updates now accept only regime settings, Dry Run and Product ID. Requests with legacy Simple DCA fields return a validation error before any settings are saved.

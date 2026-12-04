@@ -97,7 +97,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   // A dashboard adds one fund status consumer; Overview adds one all-fund consumer.
   metrics.phase = 'validation';
   check('gateway enforces the page cap on oversized requests', await browser.evaluate(`fetch('/api/coinbase/regime/fills?pair=BTC-USDC&paged=true&pageSize=99999').then(r => r.json()).then(data => data.fills?.length === 100)`));
-  const edited = await browser.evaluate(`fetch('/api/coinbase/config?pair=BTC-USDC', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ totalAllocation: 12345 }) }).then(r => r.ok)`);
+  const edited = await browser.evaluate(`fetch('/api/coinbase/config?pair=BTC-USDC', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ regime: { baseSizeUsdc: 51 } }) }).then(r => r.ok)`);
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/transactions"]').click()`);
   await waitFor(browser, `${rowCount} === 100`);
   await metrics.flush();

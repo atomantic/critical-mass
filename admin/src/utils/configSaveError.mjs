@@ -5,20 +5,7 @@ import { readActionFailureReason } from './actionFailure.mjs'
 export const CONFIG_FIELD_LABELS = {
   ...Object.fromEntries(REGIME_FIELDS.map(field => [field.key, field.errorLabel ?? field.label])),
   productId: 'Product ID',
-  enabled: 'Enabled',
-  intervalsToSpread: 'Intervals',
-  intervalType: 'Interval',
-  sellMarkupPercent: 'Markup %',
-  holdbackPercent: 'Holdback %',
   dryRun: 'Dry Run',
-  totalAllocation: 'Allocation',
-  minOrderSize: 'Min Order',
-  maxBuyPrice: 'Max Price',
-  fibBaseAmount: 'Fib Base Amount',
-  amount: 'Amount',
-  dcaStrategy: 'DCA Strategy',
-  consolidateAfterOrders: 'Auto-Consolidate Order Count',
-  consolidateInterval: 'Auto-Consolidate Schedule',
 }
 
 export function humanizeConfigError(message) {
