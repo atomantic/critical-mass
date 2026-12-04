@@ -1,7 +1,7 @@
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
-import { apiPut } from '../../utils/apiClient'
+import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { computeCapitalAdjustment } from '../../utils/capitalAdjustment.mjs'
 
@@ -45,28 +45,23 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
     const { delta, updates } = adjustment
     setCapitalAdjusting(true)
     try {
-      const result = await apiPut(`/api/${exchange}/regime/config${pairQuery}`, updates)
-      if (result.status === 0) throw new Error(result.error || 'Network error')
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
-        // Report the values the server actually applied (data.config), not
+      const { kind, message, config } = await saveFundConfig(exchange, pairQuery, { regime: updates })
+      if (kind === 'applied') {
+        // Report the values the server actually applied (config.regime), not
         // just what we sent — the source of truth after persistence (#701).
-        const appliedDeposited = data.config?.depositedCapital ?? updates.depositedCapital
-        const appliedMax = data.config?.maxUsdcDeployed ?? updates.maxUsdcDeployed
+        const appliedDeposited = config?.regime?.depositedCapital ?? updates.depositedCapital
+        const appliedMax = config?.regime?.maxUsdcDeployed ?? updates.maxUsdcDeployed
         addToast?.({
           type: 'success',
           title: 'Capital Adjusted',
           message: `${formatUsd(delta, { signed: true, decimals: 0, maxDecimals: 3, locale: [] })} applied — deposited: ${formatUsd(appliedDeposited, { decimals: 0, maxDecimals: 3, locale: [] })}, max: ${formatUsd(appliedMax, { decimals: 0, maxDecimals: 3, locale: [] })}`,
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
+      } else if (kind === 'notApplied') {
+        addToast?.({ type: 'warning', title: 'Capital saved, not yet live', message: 'Restart the engine to apply it.' })
+        await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else {
-        const { kind, message } = describeConfigSaveError(result.status, data)
-        if (kind === 'notApplied') {
-          addToast?.({ type: 'warning', title: 'Capital saved, not yet live', message: 'Restart the engine to apply it.' })
-          await Promise.all([fetchConfig?.(), fetchStatus?.()])
-        } else {
-          addToast?.({ type: 'error', title: 'Adjust Failed', message })
-        }
+        addToast?.({ type: 'error', title: 'Adjust Failed', message })
       }
     } catch (err) {
       addToast?.({ type: 'error', title: 'Adjust Failed', message: describeConfigSaveError(null, err).message })

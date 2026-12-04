@@ -21,7 +21,7 @@ vi.mock('../../shared/regime-fields.mjs', async importOriginal => {
 const { validateConfigUpdate } = createRequire(import.meta.url)('../../src/schema-validate')
 
 it('renders, validates and saves a new card field from its declaration alone', async () => {
-  const fetchMock = vi.fn(async (url, options) => Response.json(options.method === 'PUT' ? {} : { presets: {} }))
+  const fetchMock = vi.fn(async (url, options) => Response.json(options.method === 'PUT' ? { success: true, applied: true } : { presets: {} }))
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], fetchMock)
   render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} regimeDefaults={REGIME_DEFAULTS} strategy="regime" />)
   const card = screen.getByText('Safety & Tail Events').closest('details')

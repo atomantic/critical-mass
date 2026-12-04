@@ -14,7 +14,7 @@ vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', get
 beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 
 const defaults = { staleDataMs: 30000, staleOrdersMs: 60000, wsConnectGraceMs: 30000, safeRecoveryMs: 60000, maxOpenOrders: 4, reconcileIntervalMs: 60000, fillDriftSweepMs: 1800000, divergenceScalePct: 5, liquidityFactorCap: 2, momentumMult: 1, macroEnabled: false, macroUpdateIntervalMs: 300000 }
-const stub = (putStatus = 200, putBody = {}) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
+const stub = (putStatus = 200, putBody = { success: true, applied: true }) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
   options.method ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
 const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={defaults} strategy="regime" />)
 const card = title => screen.getByText(title, { selector: 'h3' }).closest('details')

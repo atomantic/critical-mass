@@ -15,7 +15,8 @@ import DcaPendingBuyRecovery from './DcaPendingBuyRecovery'
 import { useToast } from './useToast'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
-import { apiPost, apiRequest } from '../utils/apiClient'
+import { apiPost } from '../utils/apiClient'
+import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { runDashboardAction } from '../utils/dashboardAction.mjs'
 import { formatCountdown } from '../utils/countdown.mjs'
@@ -130,7 +131,10 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
   const toggleConfig = async (key, value) => {
     await runDashboardAction({
       setBusy: setUpdating,
-      request: () => apiRequest('PATCH', `/api/${exchange}/config${pairQuery}`, { body: { [key]: value }, allowEmpty: true }),
+      request: async () => {
+        const { kind, status, data, message } = await saveFundConfig(exchange, pairQuery, { [key]: value })
+        return { ok: kind === 'applied', status, data, error: message }
+      },
       addToast,
       failureTitle: 'Configuration Update Failed',
       failureMessage: 'Could not update DCA configuration',

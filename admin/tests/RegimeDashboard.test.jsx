@@ -51,8 +51,9 @@ beforeEach(() => {
     'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
     'POST /api/coinbase/regime/reconcile-placement-intent?pair=BTC-USDC',
-    'PUT /api/coinbase/regime/config?pair=BTC-USDC',
-  ], async (url) => {
+    'PUT /api/coinbase/config?pair=BTC-USDC',
+  ], async (url, options) => {
+    if (options?.method === 'PUT') return { success: true, applied: true, config: { regime: config } }
     if (url.includes('/regime/config')) return { config }
     if (url.includes('/regime/status')) return { status: fixture.status }
     if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
@@ -244,7 +245,7 @@ describe('RegimeDashboard behavior pin', () => {
     fireEvent.click(screen.getByRole('button', { name: /Apply Moderate/ }))
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true))
     const [, options] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
-    expect(JSON.parse(options.body)).toEqual({ aggressiveness: 'moderate', kFactor: 0.8 })
+    expect(JSON.parse(options.body)).toEqual({ regime: { aggressiveness: 'moderate', kFactor: 0.8 } })
   })
 
   it('keeps the reset-cycle action hidden for a draining fund', async () => {
@@ -266,7 +267,7 @@ describe('RegimeDashboard behavior pin', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Moderate)' }))
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true))
     const [, options] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
-    expect(JSON.parse(options.body)).toEqual({ aggressiveness: 'moderate', kFactor: 0.8 })
+    expect(JSON.parse(options.body)).toEqual({ regime: { aggressiveness: 'moderate', kFactor: 0.8 } })
   })
 
   it('renders a dry-run dashboard without live placement intents', async () => {

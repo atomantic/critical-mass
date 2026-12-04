@@ -12,7 +12,7 @@ import { renderWithToasts as render } from './renderWithToasts'
 
 const base = '/api/coinbase/regime'
 const pair = '?pair=BTC-USD'
-const putConfig = `PUT ${base}/config${pair}`
+const putConfig = `PUT /api/coinbase/config${pair}`
 const readPreview = `GET ${base}/preview-ladder${pair}`
 const placeLadder = `POST ${base}/rebuild-ladder${pair}`
 const applied = { success: true, persisted: true, applied: true }
@@ -68,8 +68,8 @@ async function mount({ apy = {}, Component } = {}) {
     [placeLadder]: { success: true, message: 'placed' },
   }
   routes[putConfig] = async request => {
-    Object.assign(config, await request.json())
-    return { ...applied, config }
+    Object.assign(config, (await request.json()).regime)
+    return { ...applied, config: { regime: config } }
   }
   if (!Component) fakeRealtime({ shared: true })
   const api = mockApi(routes)
@@ -91,7 +91,7 @@ describe('RegimeDashboard expanded operational forms', () => {
   it('opens the Available capital form with an associated label and submits the entered value', async () => {
     const { calls } = await mount()
     await adjustCapital('750')
-    expect(await payloads(calls)).toEqual([{ depositedCapital: 1250, maxUsdcDeployed: 1250 }])
+    expect(await payloads(calls)).toEqual([{ regime: { depositedCapital: 1250, maxUsdcDeployed: 1250 } }])
   })
 
   it('blocks a capital adjust that would drop max deployed below $1000 (#701)', async () => {
@@ -116,13 +116,20 @@ describe('RegimeDashboard expanded operational forms', () => {
     expect(toast.textContent).toMatch(/deposited: \$1,250, max: \$1,250/)
   })
 
+  it('reads the applied capital from the nested config.regime of the reply, not from what was sent', async () => {
+    const { routes } = await mount()
+    routes[putConfig] = { ...applied, config: { regime: { depositedCapital: 1300, maxUsdcDeployed: 1100 } } }
+    await adjustCapital('750')
+    expect(screen.getByRole('alert').textContent).toMatch(/deposited: \$1,300, max: \$1,100/)
+  })
+
   it('opens Rebuild Ladder with distinct label targets and saves a spacing selection', async () => {
     const { calls } = await openPanel({ dashboard: true })
     const controls = ['ATH Drop %', 'Spacing Mode', 'Size Mode', 'Min Spacing %'].map(label => screen.getByLabelText(label))
     expect(controls.every(control => control.id)).toBe(true)
     expect(new Set(controls.map(control => control.id)).size).toBe(4)
     await act(async () => { change('Spacing Mode', 'linear') })
-    expect(await payloads(calls)).toEqual([{ ladderSpacingMode: 'linear' }])
+    expect(await payloads(calls)).toEqual([{ regime: { ladderSpacingMode: 'linear' } }])
     expect(screen.getByLabelText('Spacing Mode').value).toBe('linear')
   })
 })
@@ -181,9 +188,9 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     change('Size Mode', 'linear')
     change('Spacing Mode', 'linear')
     await act(async () => {})
-    expect(await payloads(calls)).toEqual([{ ladderSizeMode: 'linear' }])
+    expect(await payloads(calls)).toEqual([{ regime: { ladderSizeMode: 'linear' } }])
     await act(async () => { first.resolve(applied) })
-    expect(await payloads(calls)).toEqual([{ ladderSizeMode: 'linear' }, { ladderSpacingMode: 'linear' }])
+    expect(await payloads(calls)).toEqual([{ regime: { ladderSizeMode: 'linear' } }, { regime: { ladderSpacingMode: 'linear' } }])
     expect(previews(calls)).toHaveLength(before)
     await act(async () => { second.resolve(applied) })
     expect(previews(calls)).toHaveLength(before + 1)
@@ -261,13 +268,13 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
       change('ATH Drop %', '75')
       fireEvent.blur(athDrop)
     })
-    expect((await payloads(calls))[1]).toEqual({
+    expect((await payloads(calls))[1]).toEqual({ regime: {
       ladderMaxAthDropPct: 75, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci', ladderMinSpacingPct: 0.5,
-    })
+    } })
     expect(place()).toBeNull()
     fireEvent.click(oldPlace)
     expect(rebuilds(calls)).toHaveLength(0)
-    await act(async () => { save.resolve({ success: true }) })
+    await act(async () => { save.resolve({ success: true, applied: true }) })
     expect(place().disabled).toBe(false)
     expect(document.getElementById(athDrop.getAttribute('aria-describedby')).textContent).toBe('Range: 10–95')
   })
@@ -344,8 +351,8 @@ describe('Aggressiveness preview and apply (#951)', () => {
     fireEvent.click(submit)
     expect(button('Applying...').disabled).toBe(true)
     expect(button(/Conservative/).disabled).toBe(true)
-    expect(await payloads(calls)).toEqual([{ aggressiveness: 'conservative', ...presets.conservative }])
-    await act(async () => { save.resolve({ success: true }) })
+    expect(await payloads(calls)).toEqual([{ regime: { aggressiveness: 'conservative', ...presets.conservative } }])
+    await act(async () => { save.resolve({ success: true, applied: true }) })
   })
 
   it('keeps the preview and applied indicator after a failed Apply', async () => {

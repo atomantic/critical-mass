@@ -7,8 +7,9 @@ import { SectionCard } from './ui/SectionCard'
 import RegimeField from './config/RegimeField'
 import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
-import { describeConfigSaveError, humanizeConfigError } from '../utils/configSaveError.mjs'
-import { apiGet, apiPost, apiPut, apiPatch } from '../utils/apiClient'
+import { humanizeConfigError } from '../utils/configSaveError.mjs'
+import { apiGet, apiPost, apiPut } from '../utils/apiClient'
+import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
 import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
@@ -174,12 +175,6 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   const regimeConfig = config.regime || {}
   const disclosure = { regimeConfig, baseline: baseline?.regime, defaults: regimeDefaults, errorKeys }
 
-  // Operator-facing reason for a failed config write. A reply that was never
-  // read (status 0) has no body, so the client's own message stands in for it.
-  const describeWriteFailure = (result) => (
-    describeConfigSaveError(result.status || null, result.status ? result.data : { message: result.error }).message
-  )
-
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline)
     if (!Object.keys(savePayload).length) return draft
@@ -187,17 +182,17 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     pendingWrite.current += 1
     setErrorKeys([])
     try {
-      const res = await apiPut(`/api/${exchange}/config${pairQuery}`, savePayload, { allowEmpty: true })
+      const { kind, message, config: savedFund, data } = await saveFundConfig(exchange, pairQuery, savePayload)
       if (owner !== latestScope.current) return draft
-      const result = res.data || {}
-      const confirmed = result.config ?? config
-      if (res.ok && result.restartRequired !== true) {
+      const result = data || {}
+      const confirmed = savedFund ?? config
+      if (kind === 'applied') {
         dismissRestartWarning()
-      } else if (result.persisted === true) {
+      } else if (kind === 'notApplied') {
         warnRestartNeeded('Configuration saved, but the live engine is still using the previous settings. Restart the engine to apply it.')
       } else {
         setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
-        throw new Error(describeWriteFailure(res))
+        throw new Error(message)
       }
       setSavedConfig(confirmed)
       setSavedToggles(instantSettings(confirmed))
@@ -225,20 +220,19 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     setToggleBusy(true)
     setOptimisticToggle(optimistic)
     try {
-      const res = await doFetch()
+      const { kind, message, config: saved } = await doFetch()
       if (owner !== latestScope.current) return
-      const result = res.data || {}
-      if (res.ok && result.restartRequired !== true) {
-        setSavedToggles(previous => adoptToggle(previous, result.config))
+      if (kind === 'applied') {
+        setSavedToggles(previous => adoptToggle(previous, saved))
         dismissRestartWarning()
         notify('success', `${label} saved`)
         onSave?.()
-      } else if (result.persisted === true) {
-        setSavedToggles(previous => adoptToggle(previous, result.config))
+      } else if (kind === 'notApplied') {
+        setSavedToggles(previous => adoptToggle(previous, saved))
         warnRestartNeeded(`${label} saved, but the live engine is still using the previous setting. Restart the engine to apply it.`)
         onSave?.()
       } else {
-        notify('error', describeWriteFailure(res))
+        notify('error', message)
       }
     } finally {
       setOptimisticToggle(null)
@@ -300,7 +294,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
     const next = !config.dryRun
     persistToggle(
       'Dry Run',
-      () => apiPatch(`/api/${exchange}/config${pairQuery}`, { dryRun: next }, { allowEmpty: true }),
+      () => saveFundConfig(exchange, pairQuery, { dryRun: next }),
       { key: 'dryRun', value: next },
       (prev, saved) => ({ ...prev, dryRun: saved?.dryRun ?? next }),
     )
@@ -309,20 +303,19 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
   const handleToggleEnabled = () => {
     if (pendingWrite.current > 0) return // a save or another toggle is already in flight
     if (isRegime) {
-      // Regime funds track activation in regime.enabled — persist via the regime
-      // config endpoint (a fund-level PATCH would write the wrong field).
+      // Regime funds track activation in regime.enabled (a fund-level `enabled` would write the wrong field).
       const next = !regimeConfig.enabled
       persistToggle(
         'Enabled',
-        () => apiPut(`/api/${exchange}/regime/config${pairQuery}`, { enabled: next }, { allowEmpty: true }),
+        () => saveFundConfig(exchange, pairQuery, { regime: { enabled: next } }),
         { key: 'regimeEnabled', value: next },
-        (prev, saved) => ({ ...prev, regimeEnabled: saved?.enabled ?? next }),
+        (prev, saved) => ({ ...prev, regimeEnabled: saved?.regime?.enabled ?? next }),
       )
     } else {
       const next = !config.enabled
       persistToggle(
         'Enabled',
-        () => apiPatch(`/api/${exchange}/config${pairQuery}`, { enabled: next }, { allowEmpty: true }),
+        () => saveFundConfig(exchange, pairQuery, { enabled: next }),
         { key: 'enabled', value: next },
         (prev, saved) => ({ ...prev, enabled: saved?.enabled ?? next }),
       )

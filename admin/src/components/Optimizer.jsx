@@ -11,8 +11,8 @@ import { pairQuery as buildPairQuery } from '../utils/api'
 import { getRealtimeClient } from '../lib/realtime'
 import { plural } from '../utils/plural.mjs'
 import { describeActionFailure } from '../utils/actionFailure.mjs'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
-import { describeConfigSaveError } from '../utils/configSaveError.mjs'
+import { apiGet, apiPost, apiDelete, describeMutationFailure } from '../utils/apiClient'
+import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { formatPercent, formatUsd, formatDateTime } from '../utils/format.mjs'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 
@@ -270,17 +270,18 @@ function Optimizer({ exchange = 'coinbase', pair, onApply }) {
     applyingRef.current = true
     setApplying(true)
     try {
-      const { ok, status, data, error } = await apiPut(`/api/${exchange}/config${pairQuery}`, applyTarget)
-      if (ok && data?.success) {
+      const { kind, message } = await saveFundConfig(exchange, pairQuery, applyTarget)
+      if (kind === 'applied') {
         addToast({ type: 'success', title: 'Settings Applied', message: `Configuration updated for ${exchange}` })
       } else {
+        const notApplied = kind === 'notApplied'
         addToast({
-          type: data?.persisted ? 'warning' : 'error',
-          title: data?.persisted ? 'Settings Saved' : 'Apply Failed',
-          message: status ? describeConfigSaveError(status, data).message : error
+          type: notApplied ? 'warning' : 'error',
+          title: notApplied ? 'Settings Saved' : 'Apply Failed',
+          message
         })
       }
-      if ((ok && data?.success) || data?.persisted) {
+      if (kind === 'applied' || kind === 'notApplied') {
         setApplyTarget(null)
         await onApply?.()
       }

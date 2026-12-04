@@ -12,7 +12,7 @@ const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 const setup = (regime, regimeDefaults) => {
-  mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? {} : { presets: {} }))
+  mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
   return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={regimeDefaults} strategy="regime" />)
 }
 const save = async expected => {
@@ -228,10 +228,9 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   let finish
   mockApi([
     'GET /api/presets/aggressiveness',
-    'PATCH /api/coinbase/config',
     'PUT /api/coinbase/config',
   ], (url, options = {}) => options.method
-    ? new Promise(resolve => { finish = () => resolve(Response.json({})) })
+    ? new Promise(resolve => { finish = () => resolve(Response.json({ success: true, applied: true })) })
     : Promise.resolve(Response.json({ presets: {} })))
   render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } }} strategy="regime" />)
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
