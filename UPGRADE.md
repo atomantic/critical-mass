@@ -320,7 +320,7 @@ Backup archives store data files at the paths they had on the source machine, so
 ### Notes on multi-pair funds
 
 - Single-fund exchanges keep working with the legacy flat config format (`exchanges.coinbase.productId`, `.regime`); adding a second fund converts the exchange block to the nested `pairs` map.
-- API routes accept `?pair=<PAIR>` for non-default funds; omitting `?pair` targets the exchange's default fund.
+- Fund routes require `?pair=<PAIR>`; omitting it returns HTTP 400 (`pair is required`).
 - API keys are shared by every fund on an exchange; changing or deleting keys affects the whole exchange. All funds on an exchange share one engine PM2 process.
 
 ---
