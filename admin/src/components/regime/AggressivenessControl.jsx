@@ -98,6 +98,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
           const isActive = currentLevel === level.id
           const classes = colorClasses[level.color]
           return (
+            // eslint-disable-next-line no-restricted-syntax -- aggressiveness level option
             <button
               key={level.id}
               name="aggressiveness"

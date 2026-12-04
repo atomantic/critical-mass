@@ -261,6 +261,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                   <tr className="border-b border-gray-700 hover:bg-gray-700/40 transition-colors">
                     <td className="py-1.5 pr-1 text-gray-400 text-xs">
                       {(buys.length > 0 || sell.duplicateTpNote || sell.untrackedSell) && (
+                        // eslint-disable-next-line no-restricted-syntax -- row expander
                         <button type="button" aria-label={`Buy details for filled sell ${sell.orderId} (${group.key})`}
                           aria-expanded={isExpanded} aria-controls={detailsId}
                           className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
@@ -403,6 +404,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                 {/* Orphaned buys (not linked to any sell) */}
                 {!isDryRun && orphanedBuys && orphanedBuys.length > 0 && (
                   <div className="border border-yellow-700/40 rounded-lg">
+                    {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
                     <button type="button"
                       aria-label="Orphaned buy details" aria-expanded={expandedCycles.has('orphans')} aria-controls={`${disclosureId}-orphans`}
                       className="w-full min-h-11 flex items-center justify-between text-left px-3 py-2 hover:bg-gray-700/40 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
@@ -479,6 +481,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
 
                   return (
                     <div key={cycle.cycleId} className="border border-gray-700 rounded-lg">
+                      {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
                       <button type="button"
                         aria-label={`Details for cycle ${cycleLabel}`} aria-expanded={isCycleExpanded} aria-controls={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`}
                         className="w-full min-h-11 flex items-center justify-between text-left px-3 py-2 hover:bg-gray-700/40 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"

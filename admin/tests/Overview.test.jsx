@@ -17,7 +17,6 @@ vi.mock('../src/lib/router', () => ({
   Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
 }))
 vi.mock('../src/lib/routerContext', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))

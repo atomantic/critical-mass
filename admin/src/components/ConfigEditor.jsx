@@ -633,6 +633,7 @@ function ConfigEditor({ config: initialConfig, regimeDefaults, onSave, exchange 
                     const params = editingPresets[id] || {}
                     return (
                       <div key={id} className="bg-gray-800/60 rounded-lg overflow-hidden">
+                        {/* eslint-disable-next-line no-restricted-syntax -- preset disclosure toggle */}
                         <button
                           type="button"
                           aria-expanded={isExpanded}

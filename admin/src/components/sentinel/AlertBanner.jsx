@@ -178,6 +178,7 @@ export default function AlertBanner() {
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>
+    {/* eslint-disable-next-line no-restricted-syntax -- banner dismiss link */}
     {activeAlerts.length > 0 && <button
       type="button"
       onClick={dismissAll}

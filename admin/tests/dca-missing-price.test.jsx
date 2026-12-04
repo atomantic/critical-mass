@@ -5,7 +5,6 @@ import CostBasisDCA from '../src/components/CostBasisDCA.jsx'
 import Dashboard from '../src/components/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
 
-vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 vi.mock('../src/components/ActivityFeed', () => ({ default: () => null }))
 vi.mock('../src/components/FailedSellPlacements', () => ({ default: () => null }))
 vi.mock('../src/components/DcaPlacementRecovery', () => ({ default: () => null }))

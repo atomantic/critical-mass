@@ -437,6 +437,7 @@ function TradeHistory() {
                 <tr className="border-b border-gray-700/50 hover:bg-gray-700/20">
                   <td className="py-1 pr-1 text-gray-300">
                     {t.fills?.length ? (
+                      // eslint-disable-next-line no-restricted-syntax -- row expander
                       <button type="button" disabled={busy} onClick={() => setExpandedId(expanded ? null : t.id)} aria-expanded={expanded}
                         aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${date}`}
                         className={`${TOUCH_TARGET} gap-1 text-left hover:text-white`}>

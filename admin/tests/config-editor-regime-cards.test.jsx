@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRequire } from 'node:module'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { mockApi } from './fixtures/vitestApi'
@@ -10,7 +10,6 @@ const require = createRequire(import.meta.url)
 const { REGIME_DEFAULTS } = require('../../src/config-utils')
 const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator')
 
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 const setup = (regime, regimeDefaults) => {
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
   return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} regimeDefaults={regimeDefaults} strategy="regime" />)

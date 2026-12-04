@@ -21,11 +21,18 @@ const CONTRAST_PATTERNS = [
   'bg-(green|yellow|red)-600',
 ];
 // ESLint replaces rule options across config blocks instead of merging them, so the
-// .jsx block repeats INTERVAL_SELECTORS and adds the class-string selectors.
+// .jsx block repeats INTERVAL_SELECTORS and adds the class-string selectors. The
+// block below it repeats both and adds RAW_BUTTON_SELECTORS, so files under
+// src/components/ui/ keep the interval and contrast checks and are exempt only from
+// the button rule.
 const CONTRAST_SELECTORS = CONTRAST_PATTERNS.flatMap((pattern) => [
   { selector: `Literal[value=/${pattern}/]`, message: CONTRAST_MESSAGE },
   { selector: `TemplateElement[value.raw=/${pattern}/]`, message: CONTRAST_MESSAGE },
 ]);
+
+const RAW_BUTTON_SELECTORS = [
+  { selector: "JSXOpeningElement[name.name='button']", message: 'Use components/ui/Button' },
+];
 
 export default [
   { ignores: ['dist/**', 'node_modules/**'] },
@@ -69,6 +76,13 @@ export default [
     files: ['src/**/*.jsx'],
     rules: {
       'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS],
+    },
+  },
+  {
+    files: ['src/**/*.jsx'],
+    ignores: ['src/components/ui/**'],
+    rules: {
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...RAW_BUTTON_SELECTORS],
     },
   },
   {

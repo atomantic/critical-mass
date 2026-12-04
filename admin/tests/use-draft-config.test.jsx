@@ -2,13 +2,7 @@ import { act, renderHook, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useDraftConfig } from '../src/hooks/useDraftConfig'
-
-
-function deferred() {
-  let resolve, reject
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
-}
+import { deferred } from './fixtures/deferred'
 
 const beforeUnload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
 

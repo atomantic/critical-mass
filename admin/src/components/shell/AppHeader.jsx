@@ -55,6 +55,7 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
             </Link>
             <div className="flex items-center gap-1.5 lg:hidden shrink-0">
               {/* Hamburger menu button for mobile */}
+              {/* eslint-disable-next-line no-restricted-syntax -- mobile menu toggle */}
               <button
                 onClick={() => onToggleMobileMenu()}
                 className="min-h-11 min-w-11 p-2 text-gray-400 hover:text-white transition-colors inline-flex items-center justify-center"

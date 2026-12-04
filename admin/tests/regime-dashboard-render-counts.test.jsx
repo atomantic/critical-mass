@@ -19,9 +19,6 @@ async function counted(path, key, { passthrough = false, onProps } = {}) {
   return { ...actual, default: Real.type ? React.memo(Counted, Real.compare) : Counted }
 }
 
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
-const toast = vi.hoisted(() => ({ value: { addToast: () => null } }))
-vi.mock('../src/components/ui/Toast', () => ({ useToast: () => toast.value }))
 const stableHistory = vi.hoisted(() => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: () => {} }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => stableHistory }))
 vi.mock('../src/components/charts/VolatilityChart', () => counted('../src/components/charts/VolatilityChart', 'volatility'))

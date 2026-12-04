@@ -431,6 +431,7 @@ function ContractSetup({ initialContract }) {
 
         {/* The wrapper stays a drop target while the file picker button is disabled. */}
         <div onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+          {/* eslint-disable-next-line no-restricted-syntax -- file picker drop zone */}
           <button
             type="button"
             aria-label={analyzing ? 'Upload screenshot' : undefined}

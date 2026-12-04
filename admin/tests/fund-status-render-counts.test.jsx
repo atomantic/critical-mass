@@ -25,7 +25,6 @@ vi.mock('../src/components/LogViewer', () => ({ default: () => { renders.logs +=
 vi.mock('../src/components/ConfigEditor', () => ({ default: () => { renders.config += 1; return <div>Config page</div> } }))
 vi.mock('../src/components/Dashboard', () => ({ default: () => null }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USDC' }))
 
 let socket
 const fund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime', regimeEnabled: true })

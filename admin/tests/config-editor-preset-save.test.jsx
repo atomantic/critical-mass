@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 
 const initialPresets = {
   conservative: { kFactor: 0.8, minIntervalMs: 120000 },
@@ -15,11 +15,6 @@ const initialPresets = {
 }
 const config = { productId: 'BTC-USD', regime: { enabled: false, minOrderSizeUsdc: 5 } }
 const response = (status, body) => jsonReply(body, status)
-const deferred = () => {
-  let resolve
-  const promise = new Promise(r => { resolve = r })
-  return { promise, resolve }
-}
 const editConservativeFactor = () => {
   fireEvent.click(screen.getByRole('button', { name: /Conservative/ }))
   fireEvent.change(screen.getByLabelText('k Factor'), { target: { value: '1.1' } })

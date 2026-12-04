@@ -155,6 +155,7 @@ function OpenOrdersTable({
                 <tr className="border-b border-gray-700/50 hover:bg-gray-700/30">
                   <td className="py-2 pr-1 text-gray-400 text-xs">
                     {isTp && hasBuys ? (
+                      // eslint-disable-next-line no-restricted-syntax -- row expander
                       <button type="button" aria-label={`Buy details for open order ${order.orderId}`}
                         aria-expanded={isExpanded} aria-controls={detailsId}
                         className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"

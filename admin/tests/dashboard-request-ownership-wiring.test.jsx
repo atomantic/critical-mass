@@ -6,6 +6,7 @@ import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
+import { deferred } from './fixtures/deferred'
 
 // Replaces the source-text 'dashboard request ownership wiring' block of
 // tests/dashboard-request-ownership.test.js (#508): the dashboards must route
@@ -26,7 +27,6 @@ vi.mock('../src/components/updown/TimeWarningBanner', () => ({ default: () => nu
 
 afterEach(() => { vi.restoreAllMocks() })
 const json = (body, ok = true) => jsonReply(body, ok ? 200 : 500)
-const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 
 it('UpDown: a status read in flight when Stop is pressed cannot restore Running after the Stop', async () => {
   let now = 1_800_000_000_000

@@ -4,14 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ContractSetup from '../src/components/updown/ContractSetup'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 
 const render = (component) => renderComponent(component, { wrapper: BrowserRouter })
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise(r => { resolve = r })
-  return { promise, resolve }
-}
 
 describe('ContractSetup screenshot request ownership', () => {
   beforeEach(() => {

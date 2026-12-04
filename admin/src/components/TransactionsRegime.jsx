@@ -343,7 +343,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
                     scope="col"
                     aria-sort={sortField === col.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
                   >
-                    <button type="button" onClick={() => handleSort(col.key)} className="flex min-h-10 w-full items-center gap-1 px-4 py-3 hover:bg-gray-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400">
+                    {/* eslint-disable-next-line no-restricted-syntax -- sort header */}
+                    <button
+                      type="button"
+                      onClick={() => handleSort(col.key)}
+                      className="flex min-h-10 w-full items-center gap-1 px-4 py-3 hover:bg-gray-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400"
+                    >
                       {col.label}
                       {sortField === col.key && (
                         <span aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>

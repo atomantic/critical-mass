@@ -1,18 +1,17 @@
 import React from 'react'
 import { createRequire } from 'node:module'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 
 // Replaces the source-text assertions of tests/config-editor-write-gate.test.js
 // (issues #455, #868, #1983) with behaviour checks on the rendered editor.
-vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config-utils')
 
 const response = (status, body) => jsonReply(body, status)
-const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const presets = { conservative: { kFactor: 0.8 }, moderate: { kFactor: 1 }, aggressive: { kFactor: 1.2 }, maximum: { kFactor: 1.4 } }
 const regimeConfig = { productId: 'BTC-USD', dryRun: false, regime: { enabled: false, minOrderSizeUsdc: 5 } }
 const writes = (method) => fetch.mock.calls.filter(([url, o]) => o?.method === method && !String(url).includes('presets'))
