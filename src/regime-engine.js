@@ -45,6 +45,7 @@ const { validateSizingFields } = require('./regime-sizing-contract');
 const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
+const { resolveDepositedCapital } = require('./deposited-capital');
 const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking } = require('./apy-calculator');
 const { tradeEvents } = require('./trade-events');
 const dryRunState = require('./dry-run-state');
@@ -2685,21 +2686,22 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // Skip auto-adjust when depositedCapital was explicitly provided (already handled above)
     if (updates.maxUsdcDeployed !== undefined && updates.maxUsdcDeployed !== config.maxUsdcDeployed && updates.depositedCapital === undefined) {
       const capitalChange = updates.maxUsdcDeployed - config.maxUsdcDeployed;
-      if (capitalChange > 0) {
-        // User added capital - update depositedCapital
-        const prevDeposited = positionState.depositedCapital || positionState.originalCapital || config.maxUsdcDeployed;
-        positionState.depositedCapital = roundUSDC(prevDeposited + capitalChange);
-        logger.info(`💵 [${exchange}] Capital deposit: +$${capitalChange.toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
-        // Save state to persist the deposit tracking
-        if (!isDryRun) saveLiveState();
-        else saveDryRunState();
-      } else if (capitalChange < 0) {
-        // User withdrew capital - reduce depositedCapital (but floor at 0)
-        const prevDeposited = positionState.depositedCapital || positionState.originalCapital || config.maxUsdcDeployed;
+      if (capitalChange !== 0) {
+        const prevDeposited = resolveDepositedCapital(positionState, config) || config.maxUsdcDeployed;
+        // Withdrawals floor at 0
         positionState.depositedCapital = roundUSDC(Math.max(0, prevDeposited + capitalChange));
-        logger.info(`💸 [${exchange}] Capital withdrawal: $${Math.abs(capitalChange).toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
+        if (capitalChange > 0) {
+          logger.info(`💵 [${exchange}] Capital deposit: +$${capitalChange.toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
+        } else {
+          logger.info(`💸 [${exchange}] Capital withdrawal: $${Math.abs(capitalChange).toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
+        }
+        // Persist the deposit tracking, and mirror it into config so the
+        // persisted principal never lags the engine-tracked one (#2517).
+        // config.json is never written from dry-run (#2516).
         if (!isDryRun) saveLiveState();
         else saveDryRunState();
+        config.depositedCapital = positionState.depositedCapital;
+        if (!isDryRun) updateRegimeConfig(exchange, pair, { depositedCapital: positionState.depositedCapital });
       }
     }
     const reconcileChanged = updates.reconcileIntervalMs !== undefined

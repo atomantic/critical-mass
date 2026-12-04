@@ -14,6 +14,7 @@
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { getBaseCurrency } = require('./config-utils');
 const { createContextLogger } = require('./logger');
+const { resolveDepositedCapital } = require('./deposited-capital');
 
 /**
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -554,10 +555,8 @@ const createRiskManager = (exchange, config, productId) => {
 /**
  * Principal component of drawdown equity, in quote currency.
  *
- * Explicit deposits win — the engine-tracked position-state deposit first
- * (updateConfig keeps it current for direct depositedCapital edits AND for
- * maxUsdcDeployed add/withdraw deltas, which never touch config.depositedCapital),
- * then config, then the legacy originalCapital alias; otherwise the
+ * Explicit deposits win via the shared resolveDepositedCapital precedence
+ * (position-tracked, then config, then legacy originalCapital); otherwise the
  * maxUsdcDeployed budget. This
  * deliberately does NOT use the APY calculator's auto-derived fallback
  * (maxUsdcDeployed − realizedPnL): that fallback moves with every realized
@@ -569,9 +568,8 @@ const createRiskManager = (exchange, config, productId) => {
  * @returns {number}
  */
 const resolveDrawdownCapitalBase = (position, config) => {
-  if (position?.depositedCapital > 0) return position.depositedCapital;
-  if (config?.depositedCapital > 0) return config.depositedCapital;
-  if (position?.originalCapital > 0) return position.originalCapital;
+  const explicit = resolveDepositedCapital(position, config);
+  if (explicit > 0) return explicit;
   return config?.maxUsdcDeployed > 0 ? config.maxUsdcDeployed : 0;
 };
 

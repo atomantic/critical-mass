@@ -9,6 +9,7 @@
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { createContextLogger } = require('./logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
+const { resolveDepositedCapital } = require('./deposited-capital');
 
 /**
  * Calculate APY and return metrics.
@@ -51,13 +52,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const realizedReturn = positionState.realizedPnL || 0;
 
   const autoDerivedCapital = Math.max(0, roundUSDC(maxUsdcDeployed - realizedReturn));
-  const depositedCapital = config.depositedCapital > 0
-    ? config.depositedCapital
-    : (positionState.depositedCapital > 0
-        ? positionState.depositedCapital
-        : (positionState.originalCapital > 0
-            ? positionState.originalCapital
-            : autoDerivedCapital));
+  const depositedCapital = resolveDepositedCapital(positionState, config) || autoDerivedCapital;
 
   const initialCapital = positionState.initialCapital || config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
 
@@ -264,9 +259,8 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
     if (!positionState.depositedCapital || positionState.depositedCapital === 0) {
       const maxUsdc = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
       const profits = positionState.realizedPnL || 0;
-      positionState.depositedCapital = positionState.originalCapital > 0
-        ? positionState.originalCapital
-        : roundUSDC(Math.max(0, maxUsdc - profits));
+      positionState.depositedCapital = resolveDepositedCapital(positionState, config)
+        || roundUSDC(Math.max(0, maxUsdc - profits));
     }
   };
 

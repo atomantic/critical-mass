@@ -68,6 +68,8 @@ describe('dca-converter fund routing (issue #414)', () => {
   let tmpDir;
   /** @type {Array<{exchange: string, pair: string|undefined, enabled: boolean}>} */
   let enabledCalls;
+  /** @type {Array<{exchange: string, pair: string, updates: Object}>} */
+  let regimeConfigWrites;
   /** @type {Object} */
   let originals;
   /** @type {typeof import('../src/dca-converter')} */
@@ -129,6 +131,7 @@ describe('dca-converter fund routing (issue #414)', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'critical-mass-dca-fund-'));
     enabledCalls = [];
+    regimeConfigWrites = [];
 
     originals = {
       getExchangeDataDir: fundPaths.getExchangeDataDir,
@@ -138,6 +141,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       setExchangeEnabled: configUtils.setExchangeEnabled,
       setFundEnabled: configUtils.setFundEnabled,
       loadRawConfig: configUtils.loadRawConfig,
+      updateRegimeConfig: configUtils.updateRegimeConfig,
     };
 
     fundPaths.getExchangeDataDir = (exchange) => {
@@ -161,6 +165,10 @@ describe('dca-converter fund routing (issue #414)', () => {
       return {};
     };
     configUtils.loadRawConfig = () => ({ totalAllocation: 0 });
+    configUtils.updateRegimeConfig = (exchange, pair, updates) => {
+      regimeConfigWrites.push({ exchange, pair, updates });
+      return {};
+    };
 
     // These modules destructure their collaborators at require time, so they
     // must be re-required AFTER the stubs are installed.
@@ -173,6 +181,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     configUtils.getDefaultPair = originals.getDefaultPair;
     configUtils.getFundConfig = originals.getFundConfig;
     configUtils.getRegimeConfig = originals.getRegimeConfig;
+    configUtils.updateRegimeConfig = originals.updateRegimeConfig;
     configUtils.setExchangeEnabled = originals.setExchangeEnabled;
     configUtils.setFundEnabled = originals.setFundEnabled;
     configUtils.loadRawConfig = originals.loadRawConfig;
@@ -1065,6 +1074,13 @@ describe('dca-converter fund routing (issue #414)', () => {
       assert.equal(replay.summary.capitalAttributed, 0);
       assertSingleImport();
       assert.equal(read('fill-ledger.json'), ledgerBefore, 'accounting annotations unchanged');
+    });
+
+    it('merge mirrors the converted depositedCapital into config.json (#2517)', () => {
+      seedIssueFund();
+      converter.mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+      assert.deepEqual(regimeConfigWrites, [{ exchange: EXCHANGE, pair: DEFAULT_PAIR, updates: { depositedCapital: 3000 } }]);
+      assert.equal(JSON.parse(read('regime-state.json')).position.depositedCapital, 3000);
     });
 
     it('a later merge attributes only allocation growth past the recorded watermark', () => {
