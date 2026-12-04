@@ -272,8 +272,8 @@ describe('#367 offline recovery — final body fills offline triggers a full cyc
     assert.equal(pos.cyclesCompleted, 1, 'resetCycle() incremented cyclesCompleted — the #367 defect left this at 0');
     assert.equal(pos.cycleBuys, 0, 'resetCycle() zeroed cycleBuys');
     assert.equal(pos.activeTpOrderId, null, 'resetCycle() cleared the stale legacy TP pointer');
-    assert.equal(eng.getState().tpOptimizer.sampleCount, 1);
-    assert.equal(eng.getState().sizeOptimizer.totalCycleCount, 1);
+    assert.equal(eng.getStatus().tpOptimizer.sampleCount, 1);
+    assert.equal(eng.getStatus().sizeOptimizer.totalCycleCount, 1);
   });
 });
 
@@ -416,7 +416,7 @@ describe('#367 offline recovery — legacy TP', () => {
     const beforeCapital = eng._getConfig().maxUsdcDeployed;
     await eng._test.checkOfflineOrderFills();
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
-    const state = eng.getState();
+    const state = eng.getStatus();
     assert.equal(eng._getConfig().maxUsdcDeployed - beforeCapital, 9);
     assert.equal(state.position.cyclesCompleted, 1);
     assert.equal(state.position.activeTpOrderId, null);
@@ -485,7 +485,7 @@ describe('#367 canonical legacy sell audit', () => {
       adapter: { getOrderFills: async () => sellFill('untracked-with-body', 0.009, 51000) },
     });
     await eng._test.handleOrderFill({ orderId: 'untracked-with-body', side: 'sell', isPartialFill: false });
-    assert.equal(eng.getState().closedTradesSummary.count, 0);
+    assert.equal(eng.getStatus().closedTradesSummary.count, 0);
     assert.equal(eng._getPositionState().cyclesCompleted, 0);
     assert.equal(eng._getPositionState().celestialBodies.length, 1);
   });
@@ -531,7 +531,7 @@ describe('#367 canonical legacy sell audit', () => {
 
     assert.equal(eng._getPositionState().cyclesCompleted, cyclesBefore, 'a retry past the claim point must not re-increment cyclesCompleted');
     assert.equal(eng._getConfig().maxUsdcDeployed, capitalBefore, 'a retry past the claim point must not re-credit capital');
-    assert.equal(eng.getState().closedTradesSummary.count, 1, 'the closed-trade record is NOT gated by the capital claim — it must still be written (dedupes on its own)');
+    assert.equal(eng.getStatus().closedTradesSummary.count, 1, 'the closed-trade record is NOT gated by the capital claim — it must still be written (dedupes on its own)');
     assert.notEqual(ledger.getCurrentCycleId(), cycleIdBefore, 'resetCycle must still run (and actually start a new cycle) even when the capital claim was already made — the close must not be stranded');
   });
 });

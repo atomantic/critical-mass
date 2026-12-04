@@ -154,7 +154,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.lastKnownBalance, 4242.42, 'the only fund sharing this quote currency may use the real adapter balance');
   });
 
@@ -171,7 +171,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle is still recorded for stats even when the balance is skipped');
     assert.notEqual(
       sizeOptimizer.lastKnownBalance,
@@ -194,7 +194,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.lastKnownBalance, 4242.42, 'a sibling on a different exchange does not share this wallet');
   });
 
@@ -211,7 +211,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.lastKnownBalance, 4242.42, 'a sibling quoted in a different currency does not share this wallet');
   });
 
@@ -235,7 +235,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
       await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
       await flushAsync();
 
-      const { sizeOptimizer } = eng.getState();
+      const { sizeOptimizer } = eng.getStatus();
       assert.equal(
         sizeOptimizer.lastKnownBalance,
         0,
@@ -269,7 +269,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
       await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
       await flushAsync();
 
-      const { sizeOptimizer } = eng.getState();
+      const { sizeOptimizer } = eng.getStatus();
       assert.equal(
         sizeOptimizer.lastKnownBalance,
         4242.42,

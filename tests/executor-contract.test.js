@@ -367,7 +367,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
     const failedWarnings = warnings.filter(w => w.message && w.message.includes('Entry evaluation failed'));
     assert.deepStrictEqual(failedWarnings, [], 'Entry evaluation must not fail on dry-run ladder');
 
-    const state = eng.getState();
+    const state = eng.getStatus();
     assert.equal(state.isDryRun, true);
     assert.equal(state.position.ladderActive, true, 'Ladder should be active in position state');
     assert.ok(state.position.pendingLadderOrders.length > 0, 'Should have pending ladder orders');
@@ -381,7 +381,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
     eng._test.handleTicker({ price: 50000, bid: 49990, ask: 50010 });
     await new Promise(r => setTimeout(r, 100));
 
-    const initialState = eng.getState();
+    const initialState = eng.getStatus();
     const initialLadderOrders = initialState.position.pendingLadderOrders;
     assert.ok(initialLadderOrders.length > 0, 'Ladder orders should be placed');
     const initialLadderCount = initialLadderOrders.length;
@@ -398,7 +398,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
     });
     await new Promise(r => setTimeout(r, 100));
 
-    const stateAfterFill = eng.getState();
+    const stateAfterFill = eng.getStatus();
 
     // The filled rung should be removed from pending ladder orders
     assert.equal(

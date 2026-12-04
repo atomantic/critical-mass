@@ -211,7 +211,7 @@ describe('restored TREND engine protection (#1298)', () => {
     });
     await eng._test.updateMetrics(); // the no-ticker classification must be inert
     assert.equal(eng._getMarketState().lastPrice, 0);
-    assert.equal(eng.getState().regime.mode, 'TREND');
+    assert.equal(eng.getStatus().regime.mode, 'TREND');
     for (let reading = 0; reading < 7; reading++) {
       Object.assign(eng._getMarketState(), {
         lastPrice: 100, bid: 99.99, ask: 100.01, vwap: 103, atr1m: 1,
@@ -222,15 +222,15 @@ describe('restored TREND engine protection (#1298)', () => {
       Object.assign(eng._test.getHealth(), { mode: 'ACTIVE', reason: null });
       await eng._test.evaluateEntryTrigger();
       await eng._test.evaluateLadderEntry();
-      assert.equal(eng.getState().regime.mode, 'TREND', `reading ${reading + 1}`);
+      assert.equal(eng.getStatus().regime.mode, 'TREND', `reading ${reading + 1}`);
       assert.equal(placements, 0);
-      assert.equal(eng.getState().orders.total, 0);
+      assert.equal(eng.getStatus().orders.total, 0);
     }
     assert.equal(changes.length, 0);
-    assert.equal(eng.getState().regime.transitionCount, 7);
+    assert.equal(eng.getStatus().regime.transitionCount, 7);
     // Positive control: the same funded, healthy fixture reaches placement
     // when the regime guard is deliberately relaxed. No exchange I/O occurs.
-    eng.forceRegime('CAUTION', 'test positive control');
+    eng._test.forceRegimeMode('CAUTION', 'test positive control');
     await eng._test.evaluateEntryTrigger();
     assert.equal(placements, 1);
     await eng.stop();

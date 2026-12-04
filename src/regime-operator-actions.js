@@ -52,7 +52,6 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
- * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeTakeProfitOrder']} placeTakeProfitOrder
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => number} getAllocatedCapital
  * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
@@ -64,7 +63,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
 
 /**
  * @param {OperatorActionsDeps} deps
- * @returns {{updatePosition: Function, extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, rebuildTP: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
+ * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
   core: {
@@ -80,7 +79,7 @@ const createOperatorActions = ({
   captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
   bookMergeTpCancelExecution, completeMergeSnapshot,
-  placeBodyTpWithRetry, placeTakeProfitOrder,
+  placeBodyTpWithRetry,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   // State persistence (regime-state-persistence)
@@ -89,19 +88,6 @@ const createOperatorActions = ({
 }) => {
   /** Operator refusal for an action on a body a gated orphan may be selling. */
   const gatedMessage = (action, body) => `${action}: body ${body.id.slice(-8)} is held by the orphan gate (${orphanGate.describeFor(body.id)}) — resolve that orphan first; other bodies are unaffected`;
-
-  /**
-   * Update position state externally (e.g., from recalculate)
-   * @param {Object} newPosition - New position values to merge
-   */
-  const updatePosition = (newPosition) => {
-    replacePositionState({
-      ...positionState,
-      ...newPosition,
-    });
-    saveLiveState();
-    logger.info(`🔄 [${exchange}] Position updated externally: buys=${positionState.cycleBuys}, cycles=${positionState.cyclesCompleted}, ${baseCurrency} reserves=${positionState.realizedAssetPnL}`);
-  };
 
   /** Tail of the serialized extendBodiesFromRecoveredBuyRows runs. */
   let recoveredGrowthChain = Promise.resolve();
@@ -605,32 +591,6 @@ const createOperatorActions = ({
   };
 
   /**
-   * Force rebuild of TP sell order with current position
-   * Useful when position state was corrected manually
-   * @returns {Promise<{success: boolean, message: string}>}
-   */
-  const rebuildTP = async () => {
-    if (!getIsRunning()) {
-      return { success: false, message: 'Engine not running' };
-    }
-    if (positionState.totalAsset <= 0) {
-      return { success: false, message: 'No position to protect' };
-    }
-    logger.info(`🔄 [${exchange}] Manual TP rebuild requested for ${positionState.totalAsset.toFixed(8)} ${baseCurrency}`);
-    await placeTakeProfitOrder({ forceUpdate: true });
-    // The rebuild never bypasses the orphan gate; name what it left without a TP.
-    const bodies = positionState.celestialBodies || [];
-    const gatedBodies = bodies.filter(b => !b.tpOrderId && b.assetQty > 0 && orphanGate?.blocks(b.id));
-    if (gatedBodies.length > 0) {
-      return { success: false, message: `TP rebuild left ${gatedBodies.length} body(ies) without a TP: the orphan gate blocks ${gatedBodies.map(b => b.id.slice(-8)).join(', ')} (${orphanGate.describe()}) — every other body was rebuilt` };
-    }
-    if (bodies.length === 0 && orphanGate?.hasBlockingEntries()) {
-      return { success: false, message: `TP rebuild refused: the orphan gate holds an orphan that may be selling the position (${orphanGate.describe()}) — no legacy TP is placed until it is resolved` };
-    }
-    return { success: true, message: `TP rebuilt for ${positionState.totalAsset.toFixed(8)} ${baseCurrency} @ ${fmtPrice(positionState.lastTpPrice)}` };
-  };
-
-  /**
    * Preview what a ladder rebuild would place (dry calculation, no orders)
    * @returns {Promise<{success: boolean, message?: string, preview?: Object}>}
    */
@@ -1091,7 +1051,6 @@ const createOperatorActions = ({
   };
 
   return {
-    updatePosition,
     extendBodiesFromRecoveredBuyRows,
     recalculateAndRefresh,
     _mergeBodyImpl,
@@ -1100,7 +1059,6 @@ const createOperatorActions = ({
     resetCycleBuys,
     setBodyTpPercent,
     setBodyTpPrice,
-    rebuildTP,
     previewLadder,
     rebuildLadder,
     cancelLadder,

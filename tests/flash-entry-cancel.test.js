@@ -158,7 +158,7 @@ describe('flash move cancels resting reactive entries (issue #1028)', () => {
     assert.equal(pending(eng).entries, 0, 'the resting reactive bid was cancelled');
     assert.equal(eng._test.getFlashCancelSweep(), null, 'the fence lifts once the sweep settles');
     assert.ok(events.length >= 1, 'flash_move event still published');
-    assert.equal(eng.getState().regime.mode, 'CAUTION', 'forced CAUTION transition retained');
+    assert.equal(eng.getStatus().regime.mode, 'CAUTION', 'forced CAUTION transition retained');
   });
 
   it('disabled: the same flash leaves the reactive bid resting and never sweeps', async () => {
@@ -173,7 +173,7 @@ describe('flash move cancels resting reactive entries (issue #1028)', () => {
 
     assert.equal(spy.calls, 0);
     assert.equal(pending(eng).entries, 1);
-    assert.equal(eng.getState().regime.mode, 'CAUTION', 'the flash itself is still handled');
+    assert.equal(eng.getStatus().regime.mode, 'CAUTION', 'the flash itself is still handled');
   });
 
   it('coalesces repeated flashes onto one sweep and fences new reactive placements until it settles', async () => {

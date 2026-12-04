@@ -131,7 +131,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle completion reached the size optimizer');
     assert.equal(
       sizeOptimizer.lastKnownBalance,
@@ -161,7 +161,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle is still recorded for stats even without a fresh balance');
     assert.equal(
       sizeOptimizer.lastKnownBalance,
@@ -197,7 +197,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     await eng._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
     await flushAsync();
 
-    assert.equal(eng.getState().sizeOptimizer.lastKnownBalance, 1000);
+    assert.equal(eng.getStatus().sizeOptimizer.lastKnownBalance, 1000);
     assert.equal(eng._getConfig().maxUsdcDeployed, 900);
   });
 
@@ -227,7 +227,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     );
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle is still recorded for stats even with no balance method');
     assert.equal(sizeOptimizer.lastKnownBalance, 0, 'no balance method available — lastKnownBalance stays at its unset (0) value');
     assert.notEqual(sizeOptimizer.lastKnownBalance, configMaxUsdcDeployed, 'must never fall back to feeding the cap as the balance');
@@ -263,7 +263,7 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     );
     await flushAsync();
 
-    const { sizeOptimizer } = eng.getState();
+    const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle must still reach the optimizer even though resetCycle() itself failed');
     assert.equal(sizeOptimizer.lastKnownBalance, 777.77, 'and with the real balance, not lost or zeroed');
   });

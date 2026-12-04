@@ -174,7 +174,7 @@ describe('actionable position ledger coverage', () => {
 
       await eng._test.sweepLedgerDrift();
 
-      const coverage = eng.getState().positionCoverage;
+      const coverage = eng.getStatus().positionCoverage;
       assert.equal(coverage.skipped, skipped);
       assert.equal(coverage.onExchange, balance);
       assert.equal(coverage.ledger.net, net);
@@ -204,7 +204,7 @@ describe('actionable position ledger coverage', () => {
 
       await eng._test.sweepLedgerDrift();
 
-      const coverage = eng.getState().positionCoverage;
+      const coverage = eng.getStatus().positionCoverage;
       assert.ok(Math.abs(coverage.ledger.untrackedSold - 0.3) < EPS, `untrackedSold, got ${coverage.ledger.untrackedSold}`);
       assert.ok(Math.abs(coverage.ledger.unmodelled - (0.2 - inBody)) < EPS, `unmodelled, got ${coverage.ledger.unmodelled}`);
       assert.equal(coverage.hasLedgerGap, hasLedgerGap);
@@ -260,7 +260,7 @@ describe('a TP that sold less than its buy order bought (issue #607)', () => {
     assert.ok(Math.abs(cov.ledger.unmodelled - 1.14) < EPS, `ledger coverage gap, got ${cov.ledger.unmodelled}`);
     assert.ok(Math.abs(cov.ledger.untrackedOpen - 1.14) < EPS, `open inventory no body tracks, got ${cov.ledger.untrackedOpen}`);
     assert.ok(Math.abs(cov.ledger.inBodies - 0.1) < EPS);
-    assert.equal(eng.getState().positionCoverage.ledger.unmodelled, cov.ledger.unmodelled, 'surfaced on engine state');
+    assert.equal(eng.getStatus().positionCoverage.ledger.unmodelled, cov.ledger.unmodelled, 'surfaced on engine state');
   });
 
   it('reports no ledger gap when every bought unit is in a body or reserves', async () => {
@@ -798,7 +798,7 @@ describe('foreign sell with no bodies surfaces through position coverage, not th
     await eng._test.sweepLedgerDrift();
     const cov = eng._test.getPositionCoverage();
     assert.ok(Math.abs(cov.ledger.untrackedSold - 0.3) < EPS, `untrackedSold surfaced, got ${cov.ledger.untrackedSold}`);
-    assert.equal(eng.getState().positionCoverage.ledger.untrackedSold, cov.ledger.untrackedSold, 'surfaced on engine state');
+    assert.equal(eng.getStatus().positionCoverage.ledger.untrackedSold, cov.ledger.untrackedSold, 'surfaced on engine state');
   });
 
   it('counts a foreign order once per order, including a fill row ingested after the annotation', () => {

@@ -78,14 +78,14 @@ describe('engine status projection', () => {
     });
     delete engine._getConfig().feeRate;
     installExecutor(123);
-    assert.equal(engine.getState().config.feeRatePerSide, DEFAULT_FEE_RATE_PER_SIDE);
-    assert.equal(engine.getState().effectiveStaleMs, 123);
+    assert.equal(engine.getStatus().config.feeRatePerSide, DEFAULT_FEE_RATE_PER_SIDE);
+    assert.equal(engine.getStatus().effectiveStaleMs, 123);
 
     installExecutor(456);
     engine._test.setRunning(true);
     Object.assign(engine._getConfig(), { feeRate: 0, ladderAutoSwitch: true, ladderAutoSwitchVolMult: 2 });
     Object.assign(engine._getMarketState(), { volBaseline: 1, realizedVol: 3 });
-    const status = engine.getState();
+    const status = engine.getStatus();
     assert.equal(status.isRunning, true);
     assert.equal(status.effectiveStaleMs, 456);
     assert.equal(status.pendingEntryStaleMs, 456);

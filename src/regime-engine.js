@@ -2538,15 +2538,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   };
 
   /**
-   * Force regime transition (manual override)
-   * @param {string} newMode - New regime mode
-   * @param {string} reason - Reason
-   */
-  const forceRegime = (newMode, reason) => {
-    regimeDetector.forceTransition(newMode, reason);
-  };
-
-  /**
    * Pause engine (manual)
    * @param {string} reason - Reason
    */
@@ -2657,16 +2648,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   });
 
   /**
-   * Get fund lifecycle state
-   */
-  const getLifecycle = () => ({
-    lifecycle: positionState.lifecycle || LIFECYCLE.ACTIVE,
-    lifecycleChangedAt: positionState.lifecycleChangedAt || null,
-    lifecycleReason: positionState.lifecycleReason || null,
-    lifecycleClosedCycle: positionState.lifecycleClosedCycle || null,
-  });
-
-  /**
    * Get current status (alias for getState for API consistency)
    * @returns {Object}
    */
@@ -2736,41 +2717,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     }
 
     logger.info(`🔧 [${exchange}] Regime engine config updated`);
-  };
-
-  /**
-   * Get all fills from ledger
-   * @returns {Array}
-   */
-  const getFills = () => fillLedger.getAllFills();
-
-  /**
-   * Get fill statistics
-   * @returns {Object}
-   */
-  const getFillStats = () => fillLedger.getStats();
-
-  /**
-   * Get dry-run decision log
-   * @param {number} [limit] - Maximum entries to return
-   * @returns {Array|null}
-   */
-  const getDryRunLog = (limit = 100) => {
-    if (isDryRun) {
-      return orderExecutor.getDecisionLog(limit);
-    }
-    return null;
-  };
-
-  /**
-   * Get dry-run P&L summary
-   * @returns {Object|null}
-   */
-  const getDryRunPnL = () => {
-    if (isDryRun) {
-      return orderExecutor.getSimulatedPnL();
-    }
-    return null;
   };
 
   /**
@@ -2898,9 +2844,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   // Each takes the same engineLocks hold and backup fence it took inline.
   // Built here, after every collaborator it captures is declared.
   const {
-    updatePosition, extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
+    extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
     _mergeBodyImpl, manualMergeBody, rollupAllBodies, resetCycleBuys,
-    setBodyTpPercent, setBodyTpPrice, rebuildTP,
+    setBodyTpPercent, setBodyTpPrice,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
@@ -2914,7 +2860,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     getCycleResetGeneration: () => cycleResetGeneration,
     captureEntryAdmission, getState, getStatus,
     bookMergeTpCancelExecution, completeMergeSnapshot,
-    placeBodyTpWithRetry, placeTakeProfitOrder,
+    placeBodyTpWithRetry,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
@@ -3011,29 +2957,22 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     holdForBackup,
     releaseBackupHold,
     isBackupHeld: () => engineLocks.isBackupFenceHeld(),
-    getState,
     getStatus,
-    forceRegime,
     pause,
     resume,
     close,
-    getLifecycle,
     reconcilePlacementIntent,
     updateConfig,
-    updatePosition,
-    getFills,
     getFillPage: input => fillLedger.getFillPage(input, marketState.lastPrice),
     getFillAggregates: input => fillLedger.getFillAggregates(input),
     getFillLedger: () => fillLedger,
     recalculateAndRefresh,
-    getFillStats,
     forceResumeDrawdown,
     manualMergeBody,
     rollupAllBodies,
     resetCycleBuys,
     setBodyTpPercent,
     setBodyTpPrice,
-    rebuildTP,
     previewLadder,
     rebuildLadder,
     cancelLadder,
@@ -3041,8 +2980,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     extendBody,
     // Dry-run specific methods
     isDryRun,
-    getDryRunLog,
-    getDryRunPnL,
     resetDryRun,
     // Expose internals for testing
     _getMarketState: () => marketState,
@@ -3057,6 +2994,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       handleTpAdjustment: (a) => handleTpAdjustment(a),
       handleSizeAdjustment: (a) => handleSizeAdjustment(a),
       setRunning: (v) => { isRunning = v; },
+      forceRegimeMode: (mode, reason) => regimeDetector.forceTransition(mode, reason),
+      placeTakeProfitOrder: (options) => placeTakeProfitOrder(options),
       setProductDetails: (v) => { productDetails = v; },
       setAdapter: (v) => { adapter = v; },
       setOrderExecutor: (v) => { orderExecutor = v; },

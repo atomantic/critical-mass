@@ -24,16 +24,15 @@ const makeEngine = () => {
 };
 
 describe('positionState identity (issue #1594)', () => {
-  it('a captured reference observes updatePosition results', () => {
+  it('a captured reference observes resetCycleBuys results', async () => {
     const eng = makeEngine();
     const captured = eng._getPositionState();
-    const cyclesBefore = captured.cyclesCompleted;
+    captured.cyclesCompleted = 3;
+    eng._test.setRunning(true);
 
-    eng.updatePosition({ cyclesCompleted: cyclesBefore + 7, realizedAssetPnL: 1.5 });
+    await eng.resetCycleBuys();
 
     assert.equal(eng._getPositionState(), captured);
-    assert.equal(captured.cyclesCompleted, cyclesBefore + 7);
-    assert.equal(captured.realizedAssetPnL, 1.5);
   });
 
   it('a captured reference observes resetDryRun and drops stale keys', () => {

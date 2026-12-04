@@ -118,8 +118,8 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     // Baseline: at $100 equity = 1000 − 500 + 5×100 = 1000 → peak 1000.
     setPrice(eng, 100);
     await eng._test.updateMetrics();
-    assert.equal(eng.getState().risk.peakEquity, 1000);
-    assert.equal(eng.getState().risk.isDrawdownPaused, false);
+    assert.equal(eng.getStatus().risk.peakEquity, 1000);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, false);
 
     // Sanity: the entry path actually places while unpaused (non-vacuous test).
     await evaluateEntry(eng);
@@ -134,7 +134,7 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     // Crash: $70 → equity = 500 + 350 = 850 → 15% drawdown ≥ 10%.
     setPrice(eng, 70);
     await eng._test.updateMetrics();
-    const risk = eng.getState().risk;
+    const risk = eng.getStatus().risk;
     assert.equal(risk.isDrawdownPaused, true);
 
     const caps = eng._test.checkAllCaps();
@@ -154,14 +154,14 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     assert.equal(res.success, true);
     const expected = computeFundEquity(pos, config, 70).equity;
     assert.equal(expected, 850);
-    const after = eng.getState().risk;
+    const after = eng.getStatus().risk;
     assert.equal(after.isDrawdownPaused, false);
     assert.equal(after.peakEquity, expected);
     assert.equal(pos.drawdownGuard.isDrawdownPaused, false);
 
     // The next metrics tick at the same price must NOT re-pause (unit agreement).
     await eng._test.updateMetrics();
-    assert.equal(eng.getState().risk.isDrawdownPaused, false);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, false);
 
     // Entries resume.
     await evaluateEntry(eng);
@@ -181,7 +181,7 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     eng2._getPositionState().drawdownGuard = snapshot;
     setPrice(eng2, 70);
     await eng2._test.updateMetrics();
-    const risk = eng2.getState().risk;
+    const risk = eng2.getStatus().risk;
     assert.equal(risk.isDrawdownPaused, true);
     assert.equal(risk.peakEquity, 1000);
   });
@@ -198,7 +198,7 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     eng._test.setFillInProgress(1);
     try {
       assert.equal(eng._test.refreshDrawdownGuard(), null);
-      assert.equal(eng.getState().risk.isDrawdownPaused, false);
+      assert.equal(eng.getStatus().risk.isDrawdownPaused, false);
     } finally {
       eng._test.setFillInProgress(0);
     }
@@ -210,7 +210,7 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     await eng._test.updateMetrics();
     setPrice(eng, 70);
     await eng._test.updateMetrics();
-    assert.equal(eng.getState().risk.isDrawdownPaused, true);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, true);
 
     config.entryMode = 'ladder';
     const rebuild = await eng.rebuildLadder();
@@ -227,7 +227,7 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
 
     setPrice(eng, 0);
     assert.equal(eng.forceResumeDrawdown().success, false);
-    assert.equal(eng.getState().risk.isDrawdownPaused, true, 'pause must stand when resume is refused');
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, true, 'pause must stand when resume is refused');
 
     setPrice(eng, 70);
     assert.equal(eng.forceResumeDrawdown().success, true);
@@ -239,11 +239,11 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     await eng._test.updateMetrics();
     setPrice(eng, 70);
     await eng._test.updateMetrics();
-    assert.equal(eng.getState().risk.isDrawdownPaused, true);
-    assert.ok(eng.getState().risk.maxDrawdownSeen > 0);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, true);
+    assert.ok(eng.getStatus().risk.maxDrawdownSeen > 0);
 
     assert.equal(eng.resetDryRun(), true);
-    const risk = eng.getState().risk;
+    const risk = eng.getStatus().risk;
     assert.equal(risk.isDrawdownPaused, false);
     assert.equal(risk.peakEquity, null);
     assert.equal(risk.maxDrawdownSeen, 0);
@@ -253,6 +253,6 @@ describe('drawdown guard wired into the engine (issue #693)', () => {
     // in-memory risk manager, not just positionState, was reset.
     setPrice(eng, 70);
     await eng._test.updateMetrics();
-    assert.equal(eng.getState().risk.isDrawdownPaused, false);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, false);
   });
 });

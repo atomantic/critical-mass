@@ -328,7 +328,7 @@ describe('ledger drift sweep', () => {
     assert.equal(drift.orders, 1, 'grouped by order');
     assert.ok(Math.abs(drift.netAsset - 0.03) < 1e-8, `net asset drift, got ${drift.netAsset}`);
     assert.deepEqual(drift.orderIds, ['order-x']);
-    assert.equal(eng.getState().fillDrift.fills, 2, 'drift is surfaced on engine state');
+    assert.equal(eng.getStatus().fillDrift.fills, 2, 'drift is surfaced on engine state');
   });
 
   it('publishes no verdict from a failed or cancelled history read (issue #966)', async () => {
@@ -390,7 +390,7 @@ describe('position coverage check', () => {
     assert.equal(cov.inBodies, 0.25);
     assert.equal(cov.reserves, 0.5);
     assert.ok(Math.abs(cov.unmodelled - 1.15) < 1e-8, `untracked asset, got ${cov.unmodelled}`);
-    assert.equal(eng.getState().positionCoverage.unmodelled, cov.unmodelled, 'surfaced on engine state');
+    assert.equal(eng.getStatus().positionCoverage.unmodelled, cov.unmodelled, 'surfaced on engine state');
   });
 
   it('reports no gap when bodies plus reserves cover the balance', async () => {
