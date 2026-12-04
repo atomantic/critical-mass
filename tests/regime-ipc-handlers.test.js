@@ -176,6 +176,7 @@ describe('regime reopen IPC', () => {
     const persisted = mock.fn();
     const call = register({
       LIFECYCLE,
+      isDryRunFund: () => false,
       loadFundRegimeState: () => saved,
       saveFundRegimeState: persisted,
       getFundConfig: () => ({ dryRun: true }),
@@ -195,6 +196,7 @@ describe('regime reopen IPC', () => {
     const emitted = mock.fn();
     const call = register({
       LIFECYCLE,
+      isDryRunFund: () => false,
       loadFundRegimeState: () => makeSaved(),
       saveFundRegimeState: () => {},
       getFundConfig: () => ({ dryRun: false }),
@@ -207,13 +209,13 @@ describe('regime reopen IPC', () => {
   });
 
   it('refuses to reopen while running, without saved position, or when not closed', async () => {
-    const runningCall = register({ LIFECYCLE, loadFundRegimeState: () => assert.fail('must not load') }, {});
+    const runningCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => assert.fail('must not load') }, {});
     assert.equal((await runningCall(channel)).success, false);
 
-    const missingCall = register({ LIFECYCLE, loadFundRegimeState: () => ({}) });
+    const missingCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => ({}) });
     assert.deepEqual(await missingCall(channel), { success: false, error: 'No saved regime state found' });
 
-    const activeCall = register({ LIFECYCLE, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
+    const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
     assert.match((await activeCall(channel)).error, /Fund is not closed/);
   });
 });

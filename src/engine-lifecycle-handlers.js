@@ -21,6 +21,8 @@
  */
 
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
+const configUtils = require('./config-utils');
+const dryRunState = require('./dry-run-state');
 const { createFundStartSupervisor, isTransientStartError } = require('./fund-start-supervisor');
 
 /**
@@ -34,6 +36,7 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string) => {hasValidKeys?: () => boolean}} getAdapter - Exchange adapter factory
  * @property {(exchange: string, pair: string) => {position?: {lifecycle?: string}}} loadFundRegimeState - Loads on-disk regime state for a fund
  * @property {{CLOSED: string}} LIFECYCLE - Fund lifecycle constants
+ * @property {(exchange: string, pair: string) => boolean} [isDryRunFund] - Whether the fund runs on paper (defaults to the config check); a dry-run fund's lifecycle is read from its paper state
  * @property {(exchange: string, pair: string, fundConfig: Object, callbacks: Object) => Object} createRegimeEngine - Regime engine factory
  * @property {(exchange: string, pair: string) => Object} createEngineCallbacks - Builds the callbacks handed to a new regime engine
  * @property {(exchange: string, pair: string) => Promise<{success: boolean, error?: string, message?: string}>} startMarketDataService - Starts the standalone market-data service for a fund
@@ -80,6 +83,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     drainFundWrites = async () => ({ drained: true }),
     recoverPendingImport = () => ({ recovered: false }),
     isConverting = () => false,
+    isDryRunFund = configUtils.isDryRunFund,
   } = deps;
 
   /**
@@ -131,7 +135,10 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     }
 
     // Refuse to start a closed fund — operator must reopen it first.
-    const savedState = loadFundRegimeState(exchange, resolvedPair);
+    // A dry-run fund keeps its lifecycle on the paper position, never in the live file (#2664).
+    const savedState = isDryRunFund(exchange, resolvedPair)
+      ? dryRunState.peekState(exchange, resolvedPair)
+      : loadFundRegimeState(exchange, resolvedPair);
     if (savedState?.position?.lifecycle === LIFECYCLE.CLOSED) {
       saveRegimeRunningFlag(exchange, resolvedPair, false);
       return { success: false, error: 'Fund is closed — click Reopen in the fund header, then Start', needsOperator: true };

@@ -43,6 +43,7 @@ describe('regime:status runtime behavior', () => {
       logger: () => ({ info() {}, error() {} }),
       ioProxy: { emit: (...args) => emitted.push(args) },
       getFundConfig: () => ({ dryRun }),
+      isDryRunFund: () => false,
       getStartStatus: () => startup,
       loadRegimeStateSafe: () => ({ state, error: stateError }),
       getMarketDataService: () => null,

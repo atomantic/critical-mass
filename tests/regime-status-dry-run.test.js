@@ -23,16 +23,13 @@ const originals = {
   loadFundRegimeStateReadOnly: regimeStateStore.loadFundRegimeStateReadOnly,
   getCachedFillLedger: fillLedgerModule.getCachedFillLedger,
   createFillLedger: fillLedgerModule.createFillLedger,
-  getFundConfig: configUtils.getFundConfig,
-  loadConfig: configUtils.loadConfig,
 };
 let fundDryRun = true;
 
 regimeStateStore.loadFundRegimeStateReadOnly = (...args) => { calls.liveState++; return originals.loadFundRegimeStateReadOnly(...args); };
 fillLedgerModule.getCachedFillLedger = (...args) => { calls.cachedLedger++; return originals.getCachedFillLedger(...args); };
 fillLedgerModule.createFillLedger = (...args) => { calls.freshLedger++; return originals.createFillLedger(...args); };
-configUtils.getFundConfig = (...args) => ({ ...originals.getFundConfig(...args), dryRun: fundDryRun });
-configUtils.loadConfig = () => ({ exchanges: { coinbase: { pairs: { 'BTC-USD': { productId: 'BTC-USD', dryRun: fundDryRun } } } } });
+configUtils.isDryRunFund = () => fundDryRun;
 
 const statusPath = require.resolve('../src/regime-status');
 delete require.cache[statusPath];
