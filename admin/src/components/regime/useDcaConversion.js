@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
+import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 // Shared by Dashboard and the regime dashboard: POST the merge preview and toast on
 // failure. Resolves to the preview payload, or null when it failed.
@@ -84,6 +85,8 @@ export default function useDcaConversion({ exchange, pairQuery, isRunning, addTo
       fetchStatus()
       fetchFills()
       setDcaState(null)
+      // The app-wide Simple DCA banner re-reads its inventory.
+      window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
     } catch (err) {
       setShowConvertConfirm(false)
       setConvertPreview(null)

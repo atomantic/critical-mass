@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import useDcaConversion from '../src/components/regime/useDcaConversion'
-import EmptyRegimeState from '../src/components/regime/EmptyRegimeState'
+import LegacyDcaPanel from '../src/components/regime/LegacyDcaPanel'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -24,13 +24,13 @@ it('DCA state read failure keeps dcaState null, reports the error and recovers o
   expect(result.current.dcaStateError).toBeNull()
 })
 
-it('empty regime state shows an inline error with Retry for a failed DCA read', () => {
+it('the Simple DCA panel shows an inline error with Retry for a failed DCA read', () => {
   const retry = vi.fn()
-  render(<EmptyRegimeState isDryRun={false} dcaState={null} dcaStateError="boom" retryDcaState={retry} handlePreviewConvert={vi.fn()} />)
+  render(<LegacyDcaPanel isRunning={false} dcaState={null} dcaStateError="boom" retryDcaState={retry} handlePreviewConvert={vi.fn()} />)
   expect(screen.getByRole('alert').textContent).toContain('boom')
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(retry).toHaveBeenCalled()
-  expect(screen.queryByText(/Upgrade DCA Orders/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Convert DCA' })).toBeNull()
 })
 
 const summary = {

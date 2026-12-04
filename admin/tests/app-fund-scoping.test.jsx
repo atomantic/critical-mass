@@ -42,6 +42,7 @@ vi.mock('../src/components/RegimeDashboard', async () => {
 })
 vi.mock('../src/components/Dashboard', () => ({ default: ({ summary }) => <div>DCA dashboard {summary?.marker}</div> }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 
 const response = (data, ok = true, status = ok ? 200 : 400) => jsonReply(data, status)
 const regimeFund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime' })

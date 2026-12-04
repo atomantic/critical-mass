@@ -1,0 +1,1 @@
+- The gateway now reports, on every start, each fund that still holds unconverted Simple DCA records or Simple DCA placements with an unknown outcome. The admin shows a "Simple DCA records need converting" banner that lists those funds, and each fund's dashboard now offers Convert DCA whenever such records exist, not only on an empty fund.

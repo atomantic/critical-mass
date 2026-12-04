@@ -16,6 +16,7 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
 }))
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 const mocks = vi.hoisted(() => ({ overview: { mode: 'ok' }, mounts: [], loadLogViewer: vi.fn() }))
 vi.mock('../src/components/LogViewer', () => {
   mocks.loadLogViewer()

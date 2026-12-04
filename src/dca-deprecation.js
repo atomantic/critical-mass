@@ -7,72 +7,113 @@ const { DATA_DIR } = require('./paths');
 const { resolveFundPath } = require('./fund-paths');
 const { log: writeLog } = require('./logger');
 const { fundLabel } = require('./shared-utils');
+const { describePlacementIntents } = require('./placement-intent-storage');
+const { LEGACY_DCA_ORDER_STATUSES, countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../shared/legacy-dca.mjs');
 
 const FOLLOW_UP = 'Verify open orders in the exchange and review Convert DCA before upgrading past the deprecation release.';
 /** @typedef {{exchange: string, pair: string}} Fund */
 /** @typedef {{label: string, file?: string}} Source */
 
-const orderStatuses = new Set(['pending', 'awaiting_sell', 'sell_failed', 'filled', 'consolidated', 'migrated_to_regime']);
+const orderStatuses = new Set(LEGACY_DCA_ORDER_STATUSES);
 
 /** @param {string} exchange @param {string} pair */
 const stateFilePath = (exchange, pair) => join(resolveFundPath(resolveFundPath(DATA_DIR, exchange), pair), 'state.json');
+
+/**
+ * Read one Simple DCA state file without changing it. A missing file is not an
+ * error; anything that is not a regular file holding a known `orders` array is.
+ * @param {string} [file]
+ * @returns {{state: any} | {missing: true} | {unreadable: true}}
+ */
+const readDcaState = (file) => {
+  if (!file) return { unreadable: true };
+  try {
+    if (!lstatSync(file).isFile()) return { unreadable: true };
+    const state = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(state?.orders) || state.orders.some((/** @type {any} */ order) =>
+      !order || typeof order !== 'object' || !orderStatuses.has(order.status))) {
+      return { unreadable: true };
+    }
+    return { state };
+  } catch (error) {
+    return error?.code === 'ENOENT' ? { missing: true } : { unreadable: true };
+  }
+};
 
 /** @typedef {{label: string, unreadable: true} | {label: string, unreadable?: false, legacyCount: number, sellCount: number, pendingBuy: number}} Result */
 
 /** @param {Source[]} sources */
 function inspectDcaState(sources) {
   return sources.flatMap(/** @returns {Result[]} */ ({ label, file }) => {
-    if (!file) return [{ label, unreadable: true }];
-    try {
-      if (!lstatSync(file).isFile()) return [{ label, unreadable: true }];
-      const state = JSON.parse(readFileSync(file, 'utf8'));
-      if (!Array.isArray(state?.orders) || state.orders.some((/** @type {any} */ order) =>
-        !order || typeof order !== 'object' || !orderStatuses.has(order.status))) {
-        throw new Error('Invalid DCA orders');
-      }
-      const legacy = state.orders.filter((/** @type {import('./types').TrackedOrder} */ order) =>
-        !order.consolidatedInto && ['pending', 'awaiting_sell', 'sell_failed', 'filled'].includes(order.status));
-      const sells = new Set(state.orders
-        .filter((/** @type {import('./types').TrackedOrder} */ order) => order.status === 'pending' && order.orderId && !order.consolidatedInto)
-        .map((/** @type {import('./types').TrackedOrder} */ order) => order.orderId));
-      if (state.fibActiveSellOrderId) sells.add(state.fibActiveSellOrderId);
-      const pendingBuy = state.pendingDcaBuy == null ? 0 : 1;
-      if (legacy.length || sells.size || pendingBuy) {
-        return [{ label, legacyCount: legacy.length, sellCount: sells.size, pendingBuy }];
-      }
-      return [];
-    } catch (error) {
-      if (error?.code === 'ENOENT') return [];
-      return [{ label, unreadable: true }];
-    }
+    const read = readDcaState(file);
+    if ('unreadable' in read) return [{ label, unreadable: true }];
+    if ('missing' in read) return [];
+    const { orders, sells, pendingBuy } = countLegacyDcaRecords(read.state);
+    return orders || sells || pendingBuy ? [{ label, legacyCount: orders, sellCount: sells, pendingBuy }] : [];
   });
 }
 
-/** @param {{configuredFunds?: Fund[], enabled?: boolean, stateFile?: typeof stateFilePath, log?: typeof writeLog}} [options] */
+/**
+ * @typedef {{exchange: string, pair: string, label: string, unreadable: true}
+ *   | {exchange: string, pair: string, label: string, orders: number, sells: number, pendingBuy: number, placements: number}} LegacyDcaEntry
+ */
+
+/**
+ * One entry per configured fund, in config order, that still holds Simple DCA
+ * records or placements with an unknown outcome, or whose state cannot be read.
+ * Only reads: it never repairs, migrates or reconciles anything.
+ * @param {{configuredFunds?: Fund[], stateFile?: typeof stateFilePath, describeIntents?: (exchange: string, pair: string) => Array<any>}} [options]
+ * @returns {LegacyDcaEntry[]}
+ */
+const inventoryLegacyDca = ({
+  configuredFunds = getConfiguredFunds(),
+  stateFile = stateFilePath,
+  describeIntents = describePlacementIntents,
+} = {}) => configuredFunds.flatMap(/** @returns {LegacyDcaEntry[]} */ ({ exchange, pair }) => {
+  const label = fundLabel(exchange, pair);
+  let file;
+  try {
+    file = stateFile(exchange, pair);
+  } catch {
+    file = undefined;
+  }
+  const read = readDcaState(file);
+  if ('unreadable' in read) return [{ exchange, pair, label, unreadable: /** @type {const} */ (true) }];
+  const counts = 'state' in read ? countLegacyDcaRecords(read.state) : { orders: 0, sells: 0, pendingBuy: 0 };
+  let placements = 0;
+  try {
+    placements = describeIntents(exchange, pair).filter(isDcaPlacementIntent).length;
+  } catch {
+    placements = 0;
+  }
+  const entry = { exchange, pair, label, ...counts, placements };
+  return hasLegacyDcaRecords(entry) ? [entry] : [];
+});
+
+/** @param {Extract<LegacyDcaEntry, {orders: number}>} entry */
+const recordsMessage = ({ label, orders, sells, pendingBuy, placements }) => {
+  let message = `[${label}] Simple DCA records not yet converted: ${orders} order record(s), ${sells} locally tracked open sell(s), ${pendingBuy} buy(s) awaiting fill recovery, ${placements} Simple DCA placement(s) with an unknown outcome. Counts are not exchange-confirmed. Check this fund's open orders on the exchange, stop the fund and use Convert DCA on its dashboard.`;
+  if (pendingBuy > 0) message += ' Convert DCA refuses while a buy awaits fill recovery; see "Simple DCA was removed" in the README.';
+  if (placements > 0) message += ' After checking the exchange, resolve the Simple DCA placements under Unresolved Placements on the fund dashboard.';
+  return message;
+};
+
+/** @param {{configuredFunds?: Fund[], enabled?: boolean, stateFile?: typeof stateFilePath, describeIntents?: (exchange: string, pair: string) => Array<any>, log?: typeof writeLog}} [options] */
 const reportDcaDeprecation = ({
   configuredFunds = getConfiguredFunds(),
   enabled = getGlobalConfig().simpleDcaEnabled,
   stateFile = stateFilePath,
+  describeIntents = describePlacementIntents,
   log = writeLog,
 } = {}) => {
   if (enabled) {
     log('WARN', 'Simple DCA is deprecated for one release. The scheduler, Backtest, Optimizer and legacy CLI still work. ' + FOLLOW_UP);
   }
-  const sources = configuredFunds.map(({ exchange, pair }) => {
-    const label = fundLabel(exchange, pair);
-    try {
-      return { label, file: stateFile(exchange, pair) };
-    } catch {
-      return { label };
-    }
-  });
-  for (const item of inspectDcaState(sources)) {
-    if (!('legacyCount' in item)) {
-      log('WARN', `[${item.label}] Could not inventory the local Simple DCA state. Check it and the exchange before upgrading past the deprecation release.`);
-    } else {
-      log('WARN', `[${item.label}] Simple DCA is deprecated: ${item.legacyCount} unconverted order record(s), ${item.sellCount} locally tracked open sell(s), ${item.pendingBuy} buy(s) awaiting recovery. Counts are not exchange-confirmed. ${FOLLOW_UP}`);
-    }
+  for (const entry of inventoryLegacyDca({ configuredFunds, stateFile, describeIntents })) {
+    log('WARN', 'orders' in entry
+      ? recordsMessage(entry)
+      : `[${entry.label}] Could not read this fund's Simple DCA state (state.json). Repair it or move it aside, then check the exchange for open Simple DCA orders.`);
   }
 };
 
-module.exports = { inspectDcaState, reportDcaDeprecation, stateFilePath };
+module.exports = { inspectDcaState, inventoryLegacyDca, reportDcaDeprecation, stateFilePath };

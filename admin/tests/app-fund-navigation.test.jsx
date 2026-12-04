@@ -14,6 +14,7 @@ let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 vi.mock('../src/components/arbitrage/Dashboard', () => ({ default: () => <h1>Arbitrage dashboard</h1> }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => null }))
 vi.mock('../src/components/RegimeDashboard', () => ({ default: () => <h1>Regime dashboard</h1> }))

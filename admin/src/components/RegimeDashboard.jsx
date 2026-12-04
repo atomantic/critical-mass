@@ -27,6 +27,7 @@ import PositionCard from './regime/PositionCard'
 import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
 import PositionCoverageBanner from './regime/PositionCoverageBanner'
+import LegacyDcaPanel from './regime/LegacyDcaPanel'
 import VolatilityMetrics from './regime/VolatilityMetrics'
 import CumulativePnlCard from './regime/CumulativePnlCard'
 import TpOptimizerPanel from './regime/TpOptimizerPanel'
@@ -119,9 +120,12 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
       <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} />
 
+      {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
+      <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+
       {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
         <>
-          <EmptyRegimeState isDryRun={isDryRun} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+          <EmptyRegimeState isDryRun={isDryRun} />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
             <RegimePriceChart priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />

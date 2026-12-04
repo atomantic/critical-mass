@@ -8,6 +8,9 @@ import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
+// The Simple DCA banner has its own tests (legacy-dca-notice.test.jsx).
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+
 vi.mock('../src/hooks/useTradeEvents', () => ({
   useTradeEvents: () => ({ latestEvent: null }),
   useRealtimeConnection: () => false,
