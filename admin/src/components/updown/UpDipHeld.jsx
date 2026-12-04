@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Button from '../ui/Button'
+import { FormInput, FormSelect } from '../ui/FormControls'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -7,7 +8,7 @@ import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 // The operator's own contract, typed in from the app, with the Up dip exit rule
 // applied to it. Advice only; saving or clearing here places no order.
 
-const FIELD = 'w-full bg-gray-900 border border-gray-700 rounded-sm px-2 py-1 text-xs text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400'
+const RANGE_OPTIONS = [{ value: '2000', label: '$2,000' }, { value: '500', label: '$500' }]
 const ACTION_STYLE = {
   EXIT: 'text-amber-300 border-amber-700 bg-amber-900/30',
   CHECK_APP: 'text-red-300 border-red-700 bg-red-900/30',
@@ -19,7 +20,7 @@ export default function UpDipHeld({ held, onChange }) {
   const [form, setForm] = useState({ floor: '', range: '2000', contracts: '1', cost: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const field = (name) => ({ value: form[name], onChange: (e) => setForm(f => ({ ...f, [name]: e.target.value })), className: FIELD })
+  const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
 
   const mutate = async (request, fallback) => {
     setBusy(true)
@@ -60,10 +61,10 @@ export default function UpDipHeld({ held, onChange }) {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-1.5">
-          <label className="text-2xs text-gray-400">Floor<input type="number" {...field('floor')} /></label>
-          <label className="text-2xs text-gray-400">Range<select {...field('range')}><option value="2000">$2,000</option><option value="500">$500</option></select></label>
-          <label className="text-2xs text-gray-400">Contracts<input type="number" min="1" step="1" {...field('contracts')} /></label>
-          <label className="text-2xs text-gray-400">Total cost (with fees)<input type="number" {...field('cost')} /></label>
+          <FormInput label="Floor" type="number" rawNumber {...field('floor')} />
+          <FormSelect label="Range" options={RANGE_OPTIONS} {...field('range')} />
+          <FormInput label="Contracts" type="number" rawNumber min="1" step="1" {...field('contracts')} />
+          <FormInput label="Total cost (with fees)" type="number" rawNumber {...field('cost')} />
           <Button onClick={save} disabled={busy} variant="primary" size="sm" className="col-span-2">Track</Button>
         </div>
       )}
