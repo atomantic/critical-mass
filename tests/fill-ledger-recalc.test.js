@@ -65,9 +65,8 @@ const BODY_A = { isBodyOwned: true, bodyId: 'body-a', bodyTier: 'small' };
 
 const EXPECTED_DETAILS = [
   { cycleId: 'cycle-2', buys: 1, sells: 1, pnl: 9.7, holdbackAsset: 0 },
-  // The recovered round trip is unlinked until apply's legacy auto-link stamps
-  // its buy, so cycle pairing (and the header) price it as an unpaired sell.
-  { cycleId: 'cycle-1', buys: 0, sells: 1, pnl: 0, holdbackAsset: 0 },
+  // The recovered round trip's buy is auto-linked on apply; the plan prices that link.
+  { cycleId: 'cycle-1', buys: 1, sells: 1, pnl: 3.8, holdbackAsset: 0 },
 ];
 const EXPECTED_ID_MAP = { 'cycle-300-recovered-1': 'cycle-1', 'cycle-1': 'cycle-2', 'cycle-2': 'cycle-3' };
 
@@ -320,6 +319,27 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
   const newState = () => ({
     position: { cyclesCompleted: 0, realizedPnL: 0, realizedAssetPnL: 0, cycleBuys: 0, ...LIVE, celestialState: { bodiesRealizedPnL: 0 } },
     regime: { mode: 'HARVEST' },
+  });
+
+  it('prices the legacy auto-link a core buy will get, so preview and apply rows agree', () => {
+    // lb2 carries no sellOrderId: apply's auto-link stamps it with the cycle's sell.
+    const fills = [
+      fill('lb1', 'buy', 'o-lb1', 1, 100, 1000, 'cycle-1', { sellOrderId: 'o-ls' }),
+      fill('lb2', 'buy', 'o-lb2', 1, 200, 1100, 'cycle-1'),
+      fill('ls', 'sell', 'o-ls', 1.5, 240, 2000, 'cycle-1'),
+      fill('lb3', 'buy', 'o-lb3', 1, 150, 3000, 'cycle-2'),
+    ];
+    const ledger = loadLedger(fills);
+    ledger.setCurrentCycleId('cycle-2', 2900);
+    const preview = ledger.previewRecalculateCycles({ activeCycleId: 'cycle-2', activeCycleStartedAt: 2900 });
+    const applied = ledger.recalculateCycles();
+
+    assert.equal(preview.cycleDetails[0].buys, 2, 'the preview pairs the buy apply will link');
+    assert.deepStrictEqual(applied.cycleDetails, preview.cycleDetails);
+    const group = aggregateRegimeFills(ledger.getAllFills()).fillCycleGroups.find(g => g.cycleId === 'cycle-1');
+    assert.equal(applied.cycleDetails[0].buys, group.buyCount);
+    assert.ok(Math.abs(applied.cycleDetails[0].pnl - group.totalPnl) < 0.005);
+    assert.ok(Math.abs(applied.cycleDetails[0].pnl - ledger.getDerivedRealizedPnL().realizedPnL) < 0.005);
   });
 
   it('a stopped preview shows the body rows and leaves saved state and ledger byte-identical', async () => {
