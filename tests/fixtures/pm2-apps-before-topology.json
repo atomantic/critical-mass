@@ -19,6 +19,9 @@
     "max_restarts": 10,
     "min_uptime": "10s",
     "restart_delay": 5000,
+    "stop_exit_codes": [
+      78
+    ],
     "kill_timeout": 35000,
     "max_memory_restart": "4G",
     "out_file": "./logs/critical-mass-out.log",
@@ -52,6 +55,9 @@
     "max_restarts": 10,
     "min_uptime": "10s",
     "restart_delay": 5000,
+    "stop_exit_codes": [
+      78
+    ],
     "kill_timeout": 25000,
     "max_memory_restart": "4G",
     "out_file": "./logs/critical-mass-coinbase-out.log",
@@ -80,6 +86,9 @@
     "max_restarts": 10,
     "min_uptime": "10s",
     "restart_delay": 5000,
+    "stop_exit_codes": [
+      78
+    ],
     "kill_timeout": 25000,
     "max_memory_restart": "4G",
     "out_file": "./logs/critical-mass-gemini-out.log",
@@ -107,6 +116,9 @@
     "max_restarts": 10,
     "min_uptime": "10s",
     "restart_delay": 5000,
+    "stop_exit_codes": [
+      78
+    ],
     "kill_timeout": 25000,
     "max_memory_restart": "4G",
     "out_file": "./logs/critical-mass-cryptocom-out.log",
