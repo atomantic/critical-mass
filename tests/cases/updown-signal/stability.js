@@ -206,10 +206,11 @@ describe('preventTickCreatedSignal', () => {
     assert.equal(preventTickCreatedSignal('SELL', 'NEUTRAL'), 'SELL');
   });
 
-  it('still allows an EXIT: BUY → SELL is a real engine decision, not tick-created', () => {
-    // This helper only blocks NEUTRAL↔directional created by ticks.
-    // Engine hysteresis handles BUY→SELL.
-    assert.equal(preventTickCreatedSignal('BUY', 'SELL'), 'SELL');
+  it('refuses BUY <-> SELL flips so ticks cannot bypass stabilizer hysteresis', () => {
+    assert.equal(preventTickCreatedSignal('BUY', 'SELL'), 'BUY');
+    assert.equal(preventTickCreatedSignal('SELL', 'BUY'), 'SELL');
+    assert.equal(preventTickCreatedSignal('SELL', 'STRONG_BUY'), 'SELL');
+    assert.equal(preventTickCreatedSignal('STRONG_BUY', 'STRONG_SELL'), 'STRONG_BUY');
   });
 });
 

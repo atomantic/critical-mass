@@ -68,7 +68,8 @@ const clampScoreToExistingType = (publishedType, _rawScore, boostedScore, atrRat
 
 /**
  * Tick-momentum must not *create* a direction from HOLD, or *cancel* one
- * into HOLD. BUY↔SELL is a real engine decision and is allowed through.
+ * into HOLD, and must not flip BUY↔SELL across the stabilizer. Direction
+ * changes belong to hysteresis; ticks may only adjust same-side strength.
  * @param {string} typeBefore
  * @param {string} typeAfter
  * @returns {string}
@@ -92,7 +93,7 @@ const preventTickCreatedSignal = (typeBefore, typeAfter) => {
   const beforeDir = isBuy(typeBefore) ? 'buy' : isSell(typeBefore) ? 'sell' : 'none'
   const afterDir = isBuy(typeAfter) ? 'buy' : isSell(typeAfter) ? 'sell' : 'none'
   if (beforeDir === 'none' && afterDir !== 'none') return typeBefore || 'NEUTRAL'
-  if (beforeDir !== 'none' && afterDir === 'none') return typeBefore
+  if (beforeDir !== afterDir) return typeBefore
   return typeAfter
 }
 
