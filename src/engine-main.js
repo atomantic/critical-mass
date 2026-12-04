@@ -356,7 +356,7 @@ const runEngine = ({ proc = process } = {}) => {
     // state: a crash mid-restore leaves data/ a mixed generation, and resuming a
     // fund on one would trade against another era's accounting (issue #431).
     // A rollback that cannot complete exits the process rather than trading blind.
-    guardIncompleteRestore({ processLabel: `${exchange} engine`, logger: startupLogger });
+    guardIncompleteRestore({ processLabel: `${exchange} engine`, exchange, logger: startupLogger });
 
     guardCurrentLayout({ processLabel: `${exchange} engine`, logger: startupLogger });
     initializeConfig();

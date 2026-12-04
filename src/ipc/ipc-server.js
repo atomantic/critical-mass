@@ -251,7 +251,7 @@ const createIPCServer = (port, name, options = {}) => {
 
       // A restore in flight outranks every mutating request: answering one
       // would write the exact files the gateway is replacing.
-      const refusal = refuseDuringMaintenance(channel);
+      const refusal = refuseDuringMaintenance(channel, msg.exchange);
       if (refusal) {
         logger.warn(`⚠️ 🔗 [${name}] Refused "${msg.channel}" during maintenance (${refusal.heldBy})`, {
           channel: msg.channel, exchange: msg.exchange, pair: msg.pair,

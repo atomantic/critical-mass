@@ -43,7 +43,7 @@ const settingsLogger = (route) => createContextLogger({
  */
 module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;
-  // Both restore paths archive the live data (writers already stopped) before
+  // Both restore paths archive the live data after draining the affected writers, before
   // replacing it, so a wrong restore can be undone from the Backups page.
   // Not pruned here: the next scheduled backup applies the retention count.
   const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup());
@@ -222,7 +222,8 @@ module.exports = (app, deps) => {
       filename,
       force: req.body?.force === true,
       exchangeIPCMap,
-      configuredExchanges: getConfiguredExchanges().filter((name) => exchangeIPCMap[name]),
+      configuredExchanges: exchangeIPCMap[exchange] ? [exchange] : [],
+      restoredFund: { exchange, pair },
       // Refuse a missing or malformed snapshot before any engine is stopped (#1384).
       preflight: () => checkFundStateRestorePreconditions(snapshotId, exchange, pair, { acceptMissingPlacementIntents }),
       restore: () => restoreFundStateBackup(snapshotId, exchange, pair, { logger, acceptMissingPlacementIntents }),

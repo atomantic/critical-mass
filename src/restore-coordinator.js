@@ -180,7 +180,7 @@ const describeFund = (entry) => {
 };
 
 /**
- * Restart the funds a refused restore stopped, through the same `regime:start`
+ * Restart the selected funds a restore stopped, through the same `regime:start`
  * path the dashboard uses. Funds on one engine start one after another (as at
  * engine boot); engines start in parallel. Never throws.
  *
@@ -220,12 +220,12 @@ const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, ti
         );
       if (outcome.error) {
         failed.push({ fund, error: outcome.error });
-        logger.error(`❌ 💾 Could not restart ${fund} after the refused restore of ${filename}: ${outcome.error}`, {
+        logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
           action: 'restore-backup', filename, exchange, pair, error: outcome.error,
         });
       } else {
         restarted.push(fund);
-        logger.info(`ℹ️ 💾 Restarted ${fund} after the refused restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
+        logger.info(`ℹ️ 💾 Restarted ${fund} after the restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
       }
     }
   }));
@@ -233,22 +233,20 @@ const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, ti
 };
 
 /**
- * Engines are stopped (and their running flags cleared) before the restore can
- * refuse. Say in the operator-facing error what happened to them: restarted,
- * or still stopped and needing a manual restart.
- * @param {string} error
+ * Report which funds resumed and which still need an operator restart.
+ * @param {string} message
  * @param {{restarted: string[], failed: Array<{fund: string, error: string}>}} restart
  * @returns {string}
  */
-const noteRestartOutcome = (error, { restarted, failed }) => {
+const noteRestartOutcome = (message, { restarted, failed }) => {
   const notes = [
     restarted.length > 0 ? `Engines stopped for the restore were restarted: ${restarted.join(', ')}.` : null,
     failed.length > 0
       ? `Engines stopped for the restore are still stopped: ${failed.map((f) => `${f.fund} (${f.error})`).join(', ')} — restart them from the dashboard.`
       : null,
   ].filter(Boolean);
-  if (notes.length === 0) return error;
-  return `${error}${/[.!?]$/.test(error) ? '' : '.'} ${notes.join(' ')}`;
+  if (notes.length === 0) return message;
+  return `${message}${/[.!?]$/.test(message) ? '' : '.'} ${notes.join(' ')}`;
 };
 
 /**
@@ -293,6 +291,7 @@ const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
  * @param {boolean} [params.force] - Operator override: apply even with unconfirmed writers
  * @param {Object} params.exchangeIPCMap - Map of exchange name -> IPC client
  * @param {string[]} params.configuredExchanges - Exchanges expected to have a live engine process
+ * @param {{exchange: string, pair: string}} [params.restoredFund] - Single fund to leave stopped after success
  * @param {(filename: string) => {success: boolean, filesRestored?: number, error?: string}} params.restore - Archive applier
  * @param {Array<{name: string, stop?: Function, resume?: Function}>} params.gatewayWriters - Gateway services owning archived files
  * @param {(timeoutMs: number) => Promise<{drained: boolean, pending: Array<{label: string, runningMs: number}>}>} [params.drainPendingWrites] - Join for work already in flight
@@ -302,13 +301,14 @@ const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
  * @param {number} params.stopTimeoutMs - Per-engine acknowledgement timeout
  * @param {number} params.drainTimeoutMs - How long to wait for in-flight gateway work
  * @returns {Promise<{status: number, body: Object, restartFunds?: Array<Object>}>} HTTP status + response body,
- *   plus the stopped funds that are safe to restart when the restore refused
+ *   plus the stopped funds to restart after the engine windows close
  */
 const applyRestoreUnderLock = async ({
   filename,
   force,
   exchangeIPCMap,
   configuredExchanges,
+  restoredFund,
   restore,
   gatewayWriters,
   drainPendingWrites,
@@ -488,7 +488,18 @@ const applyRestoreUnderLock = async ({
 
   const savedRecoveryPoint = recoveryPoint && 'filename' in recoveryPoint ? recoveryPoint.filename : null;
   const restoredText = `Restored ${result.filesRestored} ${result.filesRestored === 1 ? 'file' : 'files'}.`;
-  return { status: 200, body: {
+  let engineMessage;
+  let restartFunds;
+  if (restoredFund) {
+    const { exchange, pair } = restoredFund;
+    engineMessage = unconfirmed.some((writer) => writer.exchange === exchange)
+      ? `Could not confirm that ${exchange}/${pair} stopped. Verify its status before trading.`
+      : `${exchange}/${pair} remains stopped. Review the restored state before starting it from the dashboard.`;
+    restartFunds = stoppedFunds.filter((fund) => fund?.exchange !== exchange || fund?.pair !== pair);
+  } else if (stoppedEngines.length > 0) {
+    engineMessage = `Stopped engines: ${stoppedEngines.join(', ')}. Restart engines manually from dashboard.`;
+  }
+  return { status: 200, restartFunds, body: {
     success: true,
     filesRestored: result.filesRestored,
     configRestored: result.configRestored === true,
@@ -500,13 +511,13 @@ const applyRestoreUnderLock = async ({
     message: [
       restoredText,
       savedRecoveryPoint ? `The data it replaced is saved as ${savedRecoveryPoint}; restore that backup to undo.` : null,
-      stoppedEngines.length > 0 ? `Stopped engines: ${stoppedEngines.join(', ')}. Restart engines manually from dashboard.` : null,
+      engineMessage,
     ].filter(Boolean).join(' '),
   } };
 };
 
 /**
- * Acquire the exclusive maintenance lock, put every engine into its maintenance
+ * Acquire the exclusive maintenance lock, put each affected engine into its maintenance
  * window, and run the restore under both.
  *
  * `preflight` runs first, before any engine window opens or any engine is asked
@@ -515,7 +526,8 @@ const applyRestoreUnderLock = async ({
  * engines stopped (an unconfirmed writer, or an applier failure that rolled
  * back), the stopped funds are restarted once the engine windows close and the
  * response reports `restartedEngines` / `restartFailed`. An incomplete rollback
- * (`rolledBack: false`) restarts nothing (#1384).
+ * (`rolledBack: false`) restarts nothing (#1384). A successful single-fund
+ * restore restarts only the other funds its engine confirmed stopped.
  *
  * The lock and engine windows are released on ordinary exits, including a
  * thrown fs error inside the archive applier — a leaked lock would 503 every
@@ -526,6 +538,7 @@ const applyRestoreUnderLock = async ({
  * @param {Object} params - See `applyRestoreUnderLock`, plus:
  * @param {() => Promise<{ok: boolean, code?: string, error?: string, handle?: Object}> | {ok: boolean, code?: string, error?: string, handle?: Object}} [params.preflight]
  *   - Archive and acknowledgement checks that need no writer stopped
+ * @param {{exchange: string, pair: string}} [params.restoredFund] - Single fund to leave stopped after success
  * @param {number} [params.startTimeoutMs] - Per-fund restart acknowledgement timeout
  * @returns {Promise<{status: number, body: Object}>} HTTP status + response body
  */
@@ -534,6 +547,7 @@ const performRestore = async ({
   force = false,
   exchangeIPCMap = {},
   configuredExchanges = [],
+  restoredFund,
   restore,
   gatewayWriters = [],
   drainPendingWrites,
@@ -590,7 +604,7 @@ const performRestore = async ({
   try {
     await setEngineMaintenanceWindows({ ...windowArgs, active: true });
     outcome = await applyRestoreUnderLock({
-      filename, force, exchangeIPCMap, configuredExchanges, gatewayWriters,
+      filename, force, exchangeIPCMap, configuredExchanges, restoredFund, gatewayWriters,
       drainPendingWrites, invalidateCaches, createRecoveryPoint, logger, stopTimeoutMs, drainTimeoutMs,
       restore: (name) => {
         const handle = staged;
@@ -614,11 +628,12 @@ const performRestore = async ({
   // stop these funds again mid-start. The windows are closed by now — an
   // engine refuses `regime:start` inside one.
   const { restartFunds = [], ...response } = outcome;
-  if (restartFunds.length > 0) {
+  if (restartFunds.length > 0 || (restoredFund && response.body.success)) {
     const restart = await restartStoppedFunds({ funds: restartFunds, exchangeIPCMap, logger, filename, timeoutMs: startTimeoutMs });
+    const field = response.body.success ? 'message' : 'error';
     response.body = {
       ...response.body,
-      error: noteRestartOutcome(response.body.error, restart),
+      [field]: noteRestartOutcome(response.body[field], restart),
       restartedEngines: restart.restarted,
       ...(restart.failed.length > 0 ? { restartFailed: restart.failed } : {}),
     };

@@ -169,7 +169,7 @@ function BackupRestore() {
       const data = result.data || {}
       if (result.ok && data.success) {
         notify(
-          data.forced || data.warnings?.length ? 'error' : 'success',
+          data.forced || data.warnings?.length || data.restartFailed?.length ? 'error' : 'success',
           [
             data.forced
               ? `${data.message || `Restored ${plural(data.filesRestored, "file")} for ${exchange}/${pair}`} — FORCED past ${plural(data.unconfirmed?.length || 0, "unconfirmed writer")}; verify your data before restarting engines.`
@@ -329,7 +329,7 @@ function BackupRestore() {
         <RestoreDialog
           id="fund-state-restore"
           title="Restore Fund State"
-          description={`Stop the running engine and replace state files for ${fundStateRestoreConfirm.exchange}/${fundStateRestoreConfirm.pair} with snapshot ${fundStateRestoreConfirm.snapshotId}?`}
+          description={`Restore ${fundStateRestoreConfirm.exchange}/${fundStateRestoreConfirm.pair} from snapshot ${fundStateRestoreConfirm.snapshotId}? This fund will stop and stay stopped until you start it. Other running funds on ${fundStateRestoreConfirm.exchange} will pause briefly and restart.`}
           confirmLabel="Restore Fund State"
           busy={fundStateRestoring}
           blockedWriters={fundStateBlockedBy}

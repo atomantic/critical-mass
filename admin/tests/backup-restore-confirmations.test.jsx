@@ -85,7 +85,9 @@ it('Restore Fund State only opens the confirm dialog; Cancel sends nothing; Conf
   const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
   fireEvent.click(trigger)
   const dialog = screen.getByRole('dialog')
-  expect(within(dialog).getByText(/replace state files for coinbase\/ETH-USDC/)).toBeTruthy()
+  expect(within(dialog).getByText(/Restore coinbase\/ETH-USDC from snapshot snap-1/)).toBeTruthy()
+  expect(within(dialog).getByText(/stay stopped until you start it/)).toBeTruthy()
+  expect(within(dialog).getByText(/Other running funds on coinbase will pause briefly and restart/)).toBeTruthy()
   expect(writes).toHaveLength(0)
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -98,6 +100,18 @@ it('Restore Fund State only opens the confirm dialog; Cancel sends nothing; Conf
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ url: FUND_PATH, method: 'POST' })
   expect(JSON.parse(writes[0].body)).toEqual({ force: false })
+})
+
+it('shows which sibling needs a manual restart after a successful fund restore', async () => {
+  const message = 'coinbase/ETH-USDC remains stopped. Restart coinbase BTC-USDC from the dashboard.'
+  writeResponse = () => json(200, {
+    success: true, message, restartedEngines: [], restartFailed: [{ fund: 'coinbase BTC-USDC', error: 'start timed out' }],
+  })
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+  expect(await screen.findByText(message)).toBeTruthy()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('fund-state restore blocked by unquiesced writers keeps the dialog open, lists the writers, and offers an explicit force action', async () => {
