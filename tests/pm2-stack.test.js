@@ -91,16 +91,13 @@ async function run(action = 'start', scenario = '', initial = names) {
 async function runReal(t, command = 'start', scenario = '', initial = names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm2-stack-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/data-writer-fence.js', 'src/paths.js']) {
+  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/paths.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
   const dataDir = path.join(root, 'custom-data');
   const lock = path.join(dataDir, placementLock);
   fs.mkdirSync(lock, { recursive: true });
-  if (scenario === 'offline-reservation') {
-    fs.mkdirSync(path.join(dataDir, require('../src/data-writer-fence').OFFLINE_NAME));
-  }
   fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, host: 'old-container' }));
   fs.writeFileSync(path.join(root, '.env'), `CRITICAL_MASS_DATA_DIR=${dataDir}\n`);
   const bin = path.join(root, 'bin');
@@ -173,8 +170,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
   });
   const calls = fs.existsSync(path.join(root, 'calls.jsonl'))
     ? fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  const evidence = fs.existsSync(path.join(dataDir, require('../src/data-writer-fence').EVIDENCE_NAME));
-  return { ...result, calls, lock, lockExists: fs.existsSync(lock), evidence, state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
+  return { ...result, calls, lock, lockExists: fs.existsSync(lock), state: JSON.parse(fs.readFileSync(path.join(root, 'state.json'))) };
 }
 
 test('npm start confirms gateway stop before engines, recreates in dependency order, and saves only this stack', { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -201,13 +197,6 @@ test('fresh and partial native installations start without treating absent proce
   }
 });
 
-test('PM2 start refuses before contacting the supervisor if the data root is reserved', async (t) => {
-  const result = await runReal(t, 'start', 'offline-reservation');
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /Offline maintenance has reserved the data directory/);
-  assert.deepEqual(result.calls, []);
-});
-
 test('each distinct advertised PM2 action uses ordered stop; stop preserves registrations (real processes)', { timeout: TEST_TIMEOUT_MS }, async t => {
   const results = await Promise.all(['pm2:start', 'pm2:stop'].map(async command => [command, await runReal(t, command)]));
   for (const [command, result] of results) {
@@ -218,11 +207,8 @@ test('each distinct advertised PM2 action uses ordered stop; stop preserves regi
       assert.equal(mutations.length, 2);
       assert.equal(result.lockExists, true);
       assert.equal(result.state.filter(app => names.includes(app.name) && app.pm2_env.status === 'stopped').length, 5);
-      assert.equal(result.evidence, false);
     } else {
       assert.equal(result.lockExists, false);
-      // Cold start enables lifetime writer registration for the processes it launches.
-      assert.equal(result.evidence, true);
       assert.ok(result.stdout.includes(`Cleared stale lock at cold start: ${result.lock}`));
     }
   }

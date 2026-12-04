@@ -100,7 +100,6 @@ const fifoRemaining = (fills) => {
 };
 
 async function main() {
-  if (process.argv.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit();
   await prepareApply({ files: [path.join(resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json')] });
   console.log(`\nAdopting untracked ${BASE} on ${EXCHANGE}/${PAIR}\n`);
 

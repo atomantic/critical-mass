@@ -19,7 +19,6 @@
     "test:docker-stop-order": "scripts/docker-stop-order-smoke-test.sh",
     "pm2:start": "node scripts/pm2-stack.js start",
     "pm2:stop": "node scripts/pm2-stack.js stop",
-    "restore:offline": "node scripts/offline-restore.js",
     "pm2:restart": "node scripts/pm2-stack.js start",
     "pm2:logs": "pm2 logs critical-mass",
     "pm2:status": "pm2 status",

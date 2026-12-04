@@ -6,7 +6,7 @@
 - **Human vs. AI docs:** Only `README.md` and the admin UI (`admin/`) are for humans. `CLAUDE.md`, `UPGRADE.md`, and `docs/*.md` are engineering/AI references — never expose internal `docs/*.md` paths in UI copy.
 
 ## Architecture Map
-- `server.js` — Gateway entry shim: loads the runtime env, holds `src/data-writer-fence.js` during native PM2 runs, runs `src/layout-preflight.js` (exits `78` on pre-v3.1.0 layouts so PM2 `stop_exit_codes` leaves it stopped), then calls `createGateway()` and `start()` and wires signals and process guards.
+- `server.js` — Gateway entry shim: loads the runtime env, runs `src/layout-preflight.js` (exits `78` on pre-v3.1.0 layouts so PM2 `stop_exit_codes` leaves it stopped), then calls `createGateway()` and `start()` and wires signals and process guards.
 - `src/gateway-app.js` — The gateway body behind `createGateway()`: Express 5 API gateway (`:5570`), realtime WebSocket hub (`/realtime`), static admin UI (`admin/dist`), backup/restore and notifications. Construction starts nothing; `start()` binds every listener before it starts `src/backup-scheduler.js` and `src/log-rotator.js`.
 - **Gateway features:** Export `createFeature(ctx)` from `src/<feature>/index.js` and add it to the ordered `GATEWAY_FEATURES` list in `src/gateway-app.js`. Return `{ name, room, routes(app), start(), stop(), writers(), health() }`. The gateway registers those routes after operator authentication. Register shared sources before factories that use them. The BTC feed starts before its Up-dip consumers and stops after them. Construct services before bind and start background work only in `start()`. Return fresh writers for each operation, sample running state in `pause()`, and reload restored state in `resume({ reload })`. A feature outside the health roll-up returns `null` from `health()`.
 - `engines/exchange-engine.js` — Shared PM2 entry point for the exchanges in `src/exchanges.js`; a thin shim over `src/engine-main.js`, where the engine body lives (`runEngine`). The gateway reaches each engine over loopback IPC WebSockets (`src/ipc/`).
@@ -66,4 +66,4 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 - **Accounting & execution:** `docs/pnl-architecture.md`, `docs/fill-ledger-sell-linkage.md`, `docs/buy-fill-booking.md`, `docs/regime-fill-read-api.md`
 - **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`
 - **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`
-- **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/offline-restore-safety.md`, `docs/gateway-http-dependency.md`, `docs/admin-react19-migration.md`, `docs/perf-route-audit.md`, `docs/RELEASING.md`, `UPGRADE.md`
+- **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/gateway-http-dependency.md`, `docs/admin-react19-migration.md`, `docs/perf-route-audit.md`, `docs/RELEASING.md`, `UPGRADE.md`

@@ -97,7 +97,6 @@ const netAsset = (rows) =>
 const fmt = (n, dp = 6) => Number(n).toFixed(dp);
 
 async function main() {
-  if (process.argv.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit();
   await prepareApply({ files: [LEDGER_PATH] });
   console.log(`\nRepairing ${EXCHANGE}/${PAIR} fill-ledger`);
   console.log(`  ledger: ${LEDGER_PATH}`);

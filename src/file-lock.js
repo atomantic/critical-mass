@@ -1,8 +1,7 @@
 // @ts-check
 /**
  * The one cross-process lock protocol for the data directory: config writes,
- * placement intents, restore ownership and the offline restore operator lock
- * all use it.
+ * placement intents and restore ownership all use it.
  *
  * A held lock is a directory containing exactly one owner file named
  * `<pid>-<uuid>`. Its JSON body (host, start time, caller metadata) is

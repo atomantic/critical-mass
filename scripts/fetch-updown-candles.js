@@ -64,7 +64,6 @@ function missingRanges(have, fromMs, toMs) {
 }
 
 async function main(argv) {
-  require('../src/data-writer-fence').holdDataWriterUntilExit()
   const arg = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : def }
   console.log('Price source: Coinbase BTC-USD')
   const fromMs = Date.parse(arg('from', '2026-01-15T00:00:00Z'))
