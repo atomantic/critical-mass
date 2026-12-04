@@ -220,24 +220,16 @@ export default function AIProviders() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-white font-medium">{sp.name}</span>
-                    <span className={`text-xs px-2 py-0.5 rounded ${
-                      sp.type === 'cli' ? 'bg-blue-500/20 text-blue-400' : 'bg-purple-500/20 text-purple-400'
-                    }`}>
+                    <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-400">
                       {PROVIDER_TYPES[sp.type] || sp.type}
                     </span>
                   </div>
                   <div className="text-sm text-gray-400 mt-1 space-y-0.5">
-                    {sp.type === 'cli' && (
-                      <p className="wrap-break-word">Command: <code className="text-gray-300 break-all">{sp.command} {sp.args?.join(' ')}</code></p>
-                    )}
                     {sp.type === 'api' && (
                       <p className="wrap-break-word">Endpoint: <code className="text-gray-300 break-all">{sp.endpoint}</code></p>
                     )}
                     {sp.models?.length > 0 && (
                       <p className="text-xs">Models: {sp.models.join(', ')}</p>
-                    )}
-                    {sp.envVars && Object.keys(sp.envVars).length > 0 && (
-                      <p className="text-xs">Env: {Object.keys(sp.envVars).join(', ')}</p>
                     )}
                   </div>
                 </div>
@@ -323,14 +315,6 @@ export default function AIProviders() {
                   )}
                   {provider.defaultModel && (
                     <p className="wrap-break-word">Default: <code className="text-gray-300 break-all">{provider.defaultModel}</code></p>
-                  )}
-                  {(provider.lightModel || provider.mediumModel || provider.heavyModel) && (
-                    <p className="text-xs">
-                      Tiers:
-                      {provider.lightModel && <span className="ml-1 text-green-400">{provider.lightModel}</span>}
-                      {provider.mediumModel && <span className="ml-1 text-yellow-400">{provider.mediumModel}</span>}
-                      {provider.heavyModel && <span className="ml-1 text-red-400">{provider.heavyModel}</span>}
-                    </p>
                   )}
                 </div>
 
@@ -432,39 +416,6 @@ export default function AIProviders() {
   )
   }
 
-// Module scope on purpose: declared inside ProviderForm it would be a new
-// component type on every render, remounting the input after each keystroke.
-function ModelSelect({ label, color, value, field, availableModels, setFormData }) {
-  const fieldId = useId()
-  return (
-    <div>
-      <label htmlFor={fieldId} className="block text-xs text-gray-400 mb-1">
-        <span className={`inline-block w-2 h-2 rounded-full ${color} mr-1`}></span>
-        {label}
-      </label>
-      {availableModels.length > 0 ? (
-        <select
-          id={fieldId}
-          value={value}
-          onChange={(e) => setFormData(prev => ({ ...prev, [field]: e.target.value }))}
-          className="w-full px-2 py-1.5 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:border-indigo-500 focus:outline-hidden"
-        >
-          <option value="">None</option>
-          {availableModels.map(m => <option key={m} value={m}>{m}</option>)}
-        </select>
-      ) : (
-        <input
-          id={fieldId}
-          type="text"
-          value={value}
-          onChange={(e) => setFormData(prev => ({ ...prev, [field]: e.target.value }))}
-          className="w-full px-2 py-1.5 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:border-indigo-500 focus:outline-hidden"
-        />
-      )}
-    </div>
-  )
-}
-
 function ProviderForm({ provider, onClose, onSave }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -476,9 +427,6 @@ function ProviderForm({ provider, onClose, onSave }) {
     apiKey: provider?.apiKey || '',
     models: provider?.models || [],
     defaultModel: provider?.defaultModel || '',
-    lightModel: provider?.lightModel || '',
-    mediumModel: provider?.mediumModel || '',
-    heavyModel: provider?.heavyModel || '',
     timeout: provider?.timeout || 300000,
     enabled: provider?.enabled !== false
   })
@@ -632,16 +580,6 @@ function ProviderForm({ provider, onClose, onSave }) {
                 className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
               />
             )}
-          </div>
-
-          {/* Model Tiers */}
-          <div className="border-t border-gray-700 pt-4 mt-4">
-            <h4 className="text-sm font-medium text-gray-300 mb-3">Model Tiers</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <ModelSelect label="Light (fast)" color="bg-green-500" value={formData.lightModel} field="lightModel" availableModels={availableModels} setFormData={setFormData} />
-              <ModelSelect label="Medium (balanced)" color="bg-yellow-500" value={formData.mediumModel} field="mediumModel" availableModels={availableModels} setFormData={setFormData} />
-              <ModelSelect label="Heavy (powerful)" color="bg-red-500" value={formData.heavyModel} field="heavyModel" availableModels={availableModels} setFormData={setFormData} />
-            </div>
           </div>
 
           <div>

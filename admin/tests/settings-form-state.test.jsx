@@ -260,7 +260,7 @@ describe('settings navigation guard', () => {
 })
 
 describe('AI provider form', () => {
-  it('keeps the same model-tier input while typing', async () => {
+  it('keeps the same default-model input while typing', async () => {
     mockApi(['GET /api/providers'], async url => {
       if (url === '/api/providers') return ok({ providers: [], activeProvider: null })
       return ok({ runs: [] })
@@ -268,9 +268,9 @@ describe('AI provider form', () => {
     render(<AIProviders />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
 
-    const light = screen.getByLabelText('Light (fast)')
-    fireEvent.change(light, { target: { value: 'model-a' } })
-    expect(screen.getByLabelText('Light (fast)')).toBe(light)
-    expect(light.value).toBe('model-a')
+    const defaultModel = screen.getByLabelText('Default Model')
+    fireEvent.change(defaultModel, { target: { value: 'model-a' } })
+    expect(screen.getByLabelText('Default Model')).toBe(defaultModel)
+    expect(defaultModel.value).toBe('model-a')
   })
 })
