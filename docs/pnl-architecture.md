@@ -71,8 +71,10 @@ realizedAssetPnL` holds only with the drawdown subtracted.
 ## Single source of truth
 
 ```
-position.realizedPnL       ← Σ per-sell bodyPnl across the fill ledger
+position.realizedPnL       ← Σ per-sell bodyPnl across the fill ledger, over sells
+                              not flagged untrackedSell
 position.realizedAssetPnL  ← Σ per-sell bodyHoldbackAsset − Σ bodyReservesSoldAsset
+                              (same sells)
 position.heldAssetCostBasis ← per buy order: cost × (size − Σ consumedBy) / size
                               when sells recorded consumption against it;
                               otherwise (legacy) its cost when sellOrderId is
@@ -115,7 +117,16 @@ total header are derived from the same pairing, so they always agree.
 ### Foreign sells (issues #672, #750)
 
 A sell the engine did not place is annotated `untrackedSell`: no bodyPnl, no
-capital credit, no cycle close. Its source — reserves or managed position — is
+capital credit, no cycle close. `priceSells` in `shared/cycle-pairing.mjs`
+applies this once, to the pairing every surface reads: an order whose folded
+`untrackedSell` flag is true is priced `pnl = null`, `holdback = 0`,
+`reservesSold = 0`, and is not counted as unpaired, even if its rows still carry
+`bodyPnl`/`bodyHoldbackAsset` annotations (the flag is per order, so one flagged
+row is enough). Realized P&L, realized asset P&L, Filled Orders, Transactions
+and APY therefore all exclude it, and `untrackedSellQty` is the Σ size of the
+pairing's flagged sells. Transactions (`shared/transactions-regime-pnl.mjs`)
+holds no pricing of its own: each row is the pairing's per-order pnl and net
+holdback prorated by the row's share of the order, with no running average. Its source — reserves or managed position — is
 unknowable, so the position model (`totalAsset`/`totalCostBasis`,
 `realizedAssetPnL`) is **not** adjusted. The ledger carries it instead:
 `ledgerNetAsset` already nets it out, `untrackedSellQty` breaks it out, and the

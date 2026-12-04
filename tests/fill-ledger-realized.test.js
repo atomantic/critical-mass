@@ -69,10 +69,10 @@ const EXPECTED_PAIRS = {
   heldOpenBuyCostBasis: 248.87,
   heldOpenAssetQty: 2.7,
   ledgerNetAsset: -6.65,
-  unpairedSellQty: 10.15,
+  unpairedSellQty: 10,
   untrackedSellQty: 0.15,
 };
-const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0.15 };
+const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0 };
 const toMap = (rows) => new Map(rows.map(r => [r.tradeId, r]));
 
 let ledgerSeq = 0;

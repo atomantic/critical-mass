@@ -321,6 +321,30 @@ test('Filled Orders reserves net a stale-TP reserves drawdown, matching the serv
   assert.ok(Math.abs(result.totalHoldback - pairCycleFills(fills).realizedAssetPnL) < 1e-12, 'UI reserves equal the server realizedAssetPnL');
 });
 
+test('#2602: an annotated untrackedSell duplicate TP adds nothing to Filled Orders, aggregates or the server totals', async () => {
+  const { deriveRegimeFillGroups } = await load();
+  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+  const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
+  const fills = [
+    sell('a', { isBodyOwned: true, bodyPnl: 5, bodyHoldbackAsset: 0.7 }),
+    sell('dup', { isBodyOwned: true, untrackedSell: true, bodyPnl: 9, bodyHoldbackAsset: 0.3, bodyReservesSoldAsset: 0.1, timestamp: 4 }),
+  ];
+  const groups = deriveRegimeFillGroups(fills);
+  const dup = groups.sellGroups.find(g => g.sell.orderId === 'dup').sell;
+  assert.equal(dup.pnl, null);
+  assert.equal(dup.holdback, 0);
+  assert.equal(dup.reservesSold, 0);
+  assert.equal(groups.totalPnl, 5);
+  assert.ok(Math.abs(groups.totalHoldback - 0.7) < 1e-12);
+  const aggregate = aggregateRegimeFills(fills);
+  assert.equal(aggregate.totalPnl, 5);
+  assert.ok(Math.abs(aggregate.totalHoldback - 0.7) < 1e-12);
+  const server = computeRealizedFromCyclePairs(fills);
+  assert.equal(server.realizedPnL, 5);
+  assert.equal(server.realizedAssetPnL, 0.7);
+  assert.equal(server.untrackedSellQty, 1);
+});
+
 test('deriveRegimeCumulativePnl derives chronological points matching totalPnl and cycle-pairing model', async () => {
   const { deriveRegimeCumulativePnl, deriveRegimeFillGroups } = await load();
 

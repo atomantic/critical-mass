@@ -9,6 +9,10 @@
  * guarantees the Position card and the Filled Orders total agree.
  *
  * Rules (see CLAUDE.md "P&L model"):
+ *   - A sell whose folded `untrackedSell` flag is true (a foreign/manual sell)
+ *     is priced once, here: pnl null, holdback 0, reservesSold 0, never counted
+ *     as unpaired, whatever bodyPnl/holdback annotations its rows carry. Every
+ *     total and row that reads the pairing inherits the rule.
  *   - Buys aggregate per orderId; a buy with NO orderId (legacy/manual row) is
  *     keyed by its own tradeId so distinct rows never collapse together (#108).
  *   - Sells aggregate per orderId.
@@ -134,16 +138,16 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @property {string[]} buyKeys - keys of the buys paired with this sell
  * @property {number} linkedSize
  * @property {number} linkedCost
- * @property {number|null} pnl - null when unannotated and unpaired
- * @property {number} holdback - reserves this sale booked (≥ 0)
- * @property {number} reservesSold - reserves this sale drew down (≥ 0, #770)
+ * @property {number|null} pnl - null when unannotated and unpaired, or untrackedSell
+ * @property {number} holdback - reserves this sale booked (≥ 0; 0 when untrackedSell)
+ * @property {number} reservesSold - reserves this sale drew down (≥ 0, #770; 0 when untrackedSell)
  *
  * @typedef {Object} CyclePairing
  * @property {Map<string, PairedBuy>} buys - by buyPairKey, in ledger order
  * @property {Map<string, PairedSell>} sells - by orderId, in ledger order
  * @property {number} realizedPnL - Σ per-sell pnl (unrounded)
  * @property {number} realizedAssetPnL - Σ per-sell (holdback − reservesSold) (unrounded)
- * @property {number} unpairedSellQty - Σ size of sells with no pnl
+ * @property {number} unpairedSellQty - Σ size of sells with no pnl (untrackedSell sells excluded)
  */
 
 /**
@@ -315,6 +319,16 @@ function priceSells(sells) {
   let realizedAssetPnL = 0;
   let unpairedSellQty = 0;
   for (const sell of sells.values()) {
+    // Foreign/manual sell (issues #672/#750/#2518): the order closed no cycle,
+    // so it books no bodyPnl, no holdback and no reserves drawdown, whatever
+    // annotations its rows carry, and is not "unpaired" either: its quantity is
+    // reported through untrackedSellQty. Its linked buys stay closed.
+    if (sell.untrackedSell) {
+      sell.pnl = null;
+      sell.holdback = 0;
+      sell.reservesSold = 0;
+      continue;
+    }
     const paired = sell.buyKeys.length > 0;
     if (sell.hasPnlAnnotation) {
       sell.pnl = sell.annotatedPnl;

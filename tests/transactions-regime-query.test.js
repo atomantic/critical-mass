@@ -153,7 +153,8 @@ describe('regime fills paged query', () => {
             const filtered = enriched.filter(row => (side === 'all' || row.side === side) && (cycle === 'all' || (row.cycleId || 'current') === cycle));
             const expected = sortFills(filtered, sortField, sortDir);
             const actual = view.query({ paged: true, sortField, sortDir, side, cycle });
-            assert.deepEqual(actual.fills.map(row => [row.tradeId, row.pnl, row.holdbackAsset, row.holdbackValue, row.avgCost]), expected.slice(0, 100).map(row => [row.tradeId, row.pnl, row.holdbackAsset, row.holdbackValue, row.avgCost]));
+            assert.deepEqual(actual.fills.map(row => [row.tradeId, row.pnl, row.holdbackAsset, row.holdbackValue]), expected.slice(0, 100).map(row => [row.tradeId, row.pnl, row.holdbackAsset, row.holdbackValue]));
+            assert.ok(actual.fills.every(row => !('avgCost' in row)), 'page rows carry no running-average cost');
             assert.deepEqual(actual.summary, summarizeFills(filtered));
             assert.equal(actual.pageInfo.total, expected.length);
           }

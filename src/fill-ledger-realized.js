@@ -49,7 +49,9 @@ const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
  *   - Buys pair by sellOrderId; an orphaned sellOrderId (re-placed TP) is
  *     redirected via bodyId to that body's latest filled sell.
  *
- *   realizedPnL          = Σ per-sell pnl
+ *   realizedPnL          = Σ per-sell pnl, over sells not flagged `untrackedSell`
+ *                          (the pairing prices a flagged sell as pnl null,
+ *                          holdback 0, reservesSold 0, whatever it carries)
  *   realizedAssetPnL     = Σ holdback per sell (server annotation when present,
  *                          else max(0, Σ paired_buy_size − sell_size))
  *                          − Σ bodyReservesSoldAsset (a stale TP that sold
@@ -98,7 +100,6 @@ const computeRealizedFromCyclePairs = (fills) => {
   // with their consumption records.
   const buyAggByOrderId = new Map();
   let ledgerNetAsset = 0;
-  const untrackedSellOrderIds = new Set();
   for (const f of fills.values()) {
     if (f.side === 'buy') {
       const aggKey = buyPairKey(f);
@@ -124,9 +125,6 @@ const computeRealizedFromCyclePairs = (fills) => {
       }
       ledgerNetAsset += f.size || 0;
     } else if (f.side === 'sell') {
-      // Flag is per orderId: a row ingested after annotateFillsByOrderId ran
-      // carries none, yet belongs to the same foreign order.
-      if (f.untrackedSell && f.orderId) untrackedSellOrderIds.add(f.orderId);
       ledgerNetAsset -= f.size || 0;
     }
   }
@@ -179,9 +177,11 @@ const computeRealizedFromCyclePairs = (fills) => {
     heldOpenAssetQty += buy.size * (1 - consumed);
   }
 
-  // Foreign sells (issues #672/#750): every row of a flagged order counts.
+  // Foreign sells (issues #672/#750): the pairing folds the flag per order (a
+  // row ingested after annotateFillsByOrderId ran carries none, yet belongs to
+  // the same foreign order), so every row of a flagged order counts.
   let untrackedSellQty = 0;
-  for (const orderId of untrackedSellOrderIds) untrackedSellQty += pairing.sells.get(orderId)?.size || 0;
+  for (const sell of pairing.sells.values()) if (sell.untrackedSell) untrackedSellQty += sell.size;
 
   return {
     realizedPnL: roundUSDC(pairing.realizedPnL),
