@@ -14,12 +14,13 @@
  * here.
  */
 
-const { loadFundRegimeStateReadOnly, LIFECYCLE } = require('./regime-state-store');
+const { loadFundRegimeStateReadOnly, createInitialRegimePositionState, LIFECYCLE } = require('./regime-state-store');
+const dryRunState = require('./dry-run-state');
 const { describePlacementIntents } = require('./placement-intent-storage');
 const { getCachedFillLedger, createFillLedger } = require('./fill-ledger');
 const { calculateApyMetrics, valueHeldPosition } = require('./apy-calculator');
 const celestialHierarchy = require('./celestial-hierarchy');
-const { getRegimeConfig } = require('./config-utils');
+const { getRegimeConfig, getFundConfig, loadConfig, normalizeExchangeBlock } = require('./config-utils');
 const { resolveFundDataDir } = require('./fund-paths');
 const { createContextLogger } = require('./logger');
 
@@ -41,6 +42,70 @@ const lastPriceFromLedger = (ledger) => {
     if (!latest || (fill.timestamp || 0) > (latest.timestamp || 0)) latest = fill;
   }
   return Number(latest?.price) || 0;
+};
+
+/**
+ * Whether the fund runs on paper: the same `dryRun === true` the engine reads
+ * from the fund config. A pair with no config block has no engine to run on
+ * paper, so it is not a dry-run fund.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {boolean}
+ */
+const isDryRunFund = (exchange, pair) => {
+  const block = normalizeExchangeBlock(loadConfig().exchanges?.[exchange] || {});
+  return Boolean(block.pairs?.[pair]) && getFundConfig(exchange, pair).dryRun === true;
+};
+
+/**
+ * Stopped status for a dry-run fund: its paper position, realized P&L and
+ * paper-tuned config come from dry-run-state.json. The live fill ledger and
+ * the live regime-state.json are never opened, and the position is valued at
+ * the market price only (no ledger fallback, so no ticker means 0 unrealized).
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Object} options - The `buildStoppedRegimeStatus` options
+ * @returns {Object|null}
+ */
+const buildStoppedDryRunStatus = (exchange, pair, options) => {
+  const { market = null, regime = null, mode = 'STOPPED', requireExistingState = false } = options;
+
+  const loaded = dryRunState.loadState(exchange, pair);
+  const saved = loaded?.isDryRun ? loaded : null;
+  if (!saved && requireExistingState) return null;
+
+  const position = { ...createInitialRegimePositionState(), ...(saved?.position || {}) };
+  const baseConfig = options.config || getRegimeConfig(exchange, pair);
+  const config = { ...baseConfig };
+  for (const [key, value] of Object.entries(saved?.configOverrides || {})) {
+    if (Number.isFinite(value)) config[key] = value;
+  }
+
+  const lastPrice = market?.lastPrice || 0;
+  position.unrealizedPnL = valueHeldPosition(position, lastPrice).unrealizedPnL;
+
+  const status = {
+    isRunning: false,
+    health: { mode },
+    position,
+    market,
+    regime: regime || null,
+    // Rebuilt from the paper position's bodies; no exchange order lookup applies to simulated orders.
+    pendingOrders: celestialHierarchy.buildPersistedPendingOrders(position),
+    apy: calculateApyMetrics(position, config, { lastPrice }),
+    lifecycle: {
+      lifecycle: position.lifecycle || LIFECYCLE.ACTIVE,
+      lifecycleChangedAt: position.lifecycleChangedAt || null,
+      lifecycleReason: position.lifecycleReason || null,
+      lifecycleClosedCycle: position.lifecycleClosedCycle || null,
+    },
+    celestial: celestialHierarchy.buildCelestialPayload(position),
+    config: { maxCycleBuys: config?.maxCycleBuys },
+    placementIntents: describePlacementIntents(exchange, pair),
+    isDryRun: true,
+  };
+  if (mode === 'ENGINE_DOWN') status.engineDown = true;
+  return status;
 };
 
 /**
@@ -67,6 +132,7 @@ const lastPriceFromLedger = (ledger) => {
  * @param {Object} [options.config] - Pre-loaded regime config (skips `getRegimeConfig`) — mainly for tests
  * @param {Object} [options.regimeState] - Pre-loaded `{position, regime, isDryRun}` state (skips the read-only cached state load) — mainly for tests
  * @param {Object} [options.fillLedger] - Pre-loaded fill ledger instance (skips `getCachedFillLedger`/`createFillLedger`) — mainly for tests
+ * @param {boolean} [options.dryRun] - Override the fund's `dryRun` flag (otherwise read from the fund config, as the engine does) — mainly for tests
  * @returns {Object|null} Status payload shape-compatible with a running engine's `getStatus()`, or `null` when `requireExistingState` is set and there's nothing on disk to report
  */
 const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
@@ -80,6 +146,12 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   } = options;
 
   const logger = statusLogger(exchange, pair);
+
+  // A dry-run fund's position and P&L live in dry-run-state.json, never in
+  // the live regime-state.json or fill ledger (#2648).
+  if (options.dryRun ?? isDryRunFund(exchange, pair)) {
+    return buildStoppedDryRunStatus(exchange, pair, options);
+  }
 
   // loadFundRegimeState synthesizes an initial empty state when no file exists,
   // so a caller that must distinguish "no fund data yet" from "cleanly
