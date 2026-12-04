@@ -11,8 +11,7 @@
  *   process, so concurrently running files never share fixtures
  * - preserves the quiet-console preload, the tests/*.test.js selection and any
  *   extra CLI arguments, and the child's exit status. Positional file or
- *   directory arguments replace the default file list; `--changed` selects the
- *   tests relevant to the branch's changes. Isolation and preloads always apply.
+ *   directory arguments replace the default file list. Isolation and preloads always apply.
  * - the skip-fsync preload turns fs.fsyncSync into a descriptor check: every
  *   fixture write lands in this disposable root, so flushing it buys nothing
  * - removes ONLY its own root after the child closes (success, failure or signal)
@@ -119,24 +118,6 @@ function parseSelection(extraArgs, cwd = process.cwd()) {
   return { options, files: [...new Set(files)] };
 }
 
-/** Changes relative to the merge base, including local edits and new files. */
-function gitTestInputs() {
-  const { spawnSync } = require('child_process');
-  const git = (args) => {
-    const r = spawnSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8' });
-    return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null;
-  };
-  const base = ['origin/main', 'main'].find((ref) => git(['rev-parse', '--verify', '--quiet', ref]));
-  if (!base) return null;
-  const branch = git(['diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`]);
-  const local = git(['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z']);
-  const tracked = git(['ls-files', '--cached', '-z']);
-  if (!branch || !local || !untracked || !tracked) return null;
-  const changed = [...new Set([...branch, ...local, ...untracked])];
-  return { changed, inventory: [...tracked, ...changed] };
-}
-
 /** Default child command: the documented node --test invocation. */
 function defaultChildArgs(extraArgs) {
   const { options, files, error } = parseSelection(extraArgs);
@@ -158,26 +139,6 @@ function runTimeoutMs(childArgs) {
     throw new Error('CRITICAL_MASS_TEST_RUN_TIMEOUT_MS must be an integer from 0 to 2147483647');
   }
   return ms;
-}
-
-/** `--changed`: replace the flag with the relevant file selection (full suite when none match). */
-function applyChanged(extraArgs) {
-  if (!extraArgs.includes('--changed')) return extraArgs;
-  const rest = extraArgs.filter((a) => a !== '--changed');
-  const inputs = gitTestInputs();
-  const picked = inputs ? require('./lib/test-dependencies').selectChangedTests(
-    inputs.changed, allTestFiles().map((file) => file.split(path.sep).join('/')), inputs.inventory,
-    (file) => {
-      try { return fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'); }
-      catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EISDIR') throw error; }
-    },
-  ) : [];
-  if (picked.length) {
-    console.error(`test runner: ${picked.length} changed/related test file(s)`);
-    return [...rest, ...picked.map((f) => path.join(REPO_ROOT, f))];
-  }
-  console.error('test runner: no changed tests matched; running the full suite');
-  return rest;
 }
 
 /** Sorted recursive listing (path, size, mtime) of the checkout's data/, or [] if absent. */
@@ -208,7 +169,7 @@ function runOwned(options = {}) {
   let childArgs = options.childArgs;
   let timeoutMs;
   try {
-    childArgs ??= defaultChildArgs(applyChanged(extraArgs));
+    childArgs ??= defaultChildArgs(extraArgs);
     timeoutMs = runTimeoutMs(childArgs);
   } catch (error) {
     console.error(`test runner: ${error.message}`);
