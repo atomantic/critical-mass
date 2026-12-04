@@ -30,6 +30,9 @@ New `src/` files should begin with `// @ts-check` and introduce zero typecheck e
 ## Bug Fixing
 When fixing bugs, always verify you're editing the correct code path (e.g., derivatives/UpDown vs. regime vs. simple DCA funds, server vs. client) before making changes. Ask for clarification if the affected module is ambiguous.
 
+## GitHub Issue Triage
+Do not create, recreate, or apply the `good first issue` label in this repository, including through issue-filing automation. We do not use GitHub's beginner-issue discovery to solicit unsolicited pull requests for this trading application. Use existing triage labels that describe the work and its readiness instead.
+
 ## Changelog
 Each PR adds one fragment, `.changelogs/next-<slug>.md` (`next-issue-<N>.md` for issue work), with its user-facing bullet(s). Never edit `CHANGELOG.md` (it is a pointer only) or add to another contributor's fragment. The release step runs `scripts/fold-changelog.js`, which folds fragments into `.changelogs/vX.Y.Z.md` and deletes them; see `.changelogs/README.md`.
 
