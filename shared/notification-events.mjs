@@ -19,7 +19,6 @@
  * - requiresOptIn: delivered only when its switch is explicitly `true`.
  * - aliasOf: has no switch of its own; governed by another event's switch.
  * - legacy: key still accepted in saved configs but never rendered, and stripped on save.
- * - dcaOnly: Simple DCA progress type with no switch; always delivered.
  */
 
 /**
@@ -33,7 +32,6 @@
  * @property {boolean} [requiresOptIn]
  * @property {string} [aliasOf]
  * @property {boolean} [legacy]
- * @property {boolean} [dcaOnly]
  */
 
 /** UI group headings, in display order. */
@@ -41,7 +39,6 @@ export const NOTIFICATION_EVENT_GROUPS = Object.freeze([
   'Critical',
   'Trading',
   'Informational',
-  'Simple DCA',
   'Arbitrage monitor',
   'News Sentinel',
 ])
@@ -79,10 +76,6 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'fund_draining', label: 'Fund Draining', group: 'Informational', emoji: '🚦', defaultEnabled: true },
   { key: 'fund_closed', label: 'Fund Closed', group: 'Informational', emoji: '🔒', defaultEnabled: true },
 
-  // Simple DCA
-  { key: 'sell_placed', label: 'Sell Placed', group: 'Simple DCA', emoji: '📤', defaultEnabled: false },
-  { key: 'orders_consolidated', label: 'Orders Consolidated', group: 'Simple DCA', emoji: '🔗', defaultEnabled: false },
-
   // Arbitrage monitor
   { key: 'arbitrage_opportunity', label: 'Executable Opportunity Opened', group: 'Arbitrage monitor', emoji: '💱', defaultEnabled: true },
   { key: 'arbitrage_dislocation', label: 'Non-executable Price Dislocation', group: 'Arbitrage monitor', emoji: '📉', defaultEnabled: true },
@@ -99,17 +92,9 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   // Keys older saved configs may still hold: accepted, never rendered, stripped on save.
   { key: 'entry_filled', label: 'Entry Filled', legacy: true, defaultEnabled: true },
   { key: 'depth_pause', label: 'Depth Pause', legacy: true, defaultEnabled: false },
-
-  // Simple DCA progress messages with no switch.
-  { key: 'starting', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'complete', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'skipped', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'disabled', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'checking_orders', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'price_check', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'balance_check', emoji: 'ℹ️', dcaOnly: true },
-  { key: 'buy_placing', emoji: '🛒', dcaOnly: true },
-  { key: 'order_filled', emoji: '💰', dcaOnly: true },
+  // The removed Simple DCA engine's switches.
+  { key: 'sell_placed', label: 'Sell Placed', legacy: true, defaultEnabled: false },
+  { key: 'orders_consolidated', label: 'Orders Consolidated', legacy: true, defaultEnabled: false },
 ])
 
 /** Emoji for an event type nobody catalogued. */
@@ -119,11 +104,11 @@ export const DEFAULT_NOTIFICATION_EMOJI = 'ℹ️'
 const BY_KEY = new Map(NOTIFICATION_EVENTS.map((event) => [event.key, event]))
 
 /**
- * Entries with a `config.events` switch (aliases and Simple DCA progress
- * types have none; legacy keys are accepted but never rendered).
+ * Entries with a `config.events` switch (aliases have none; legacy keys are
+ * accepted but never rendered).
  */
 export const NOTIFICATION_SWITCHES = Object.freeze(
-  NOTIFICATION_EVENTS.filter((event) => !event.aliasOf && !event.dcaOnly),
+  NOTIFICATION_EVENTS.filter((event) => !event.aliasOf),
 )
 
 /** Legacy keys: accepted on load, never rendered, stripped on save. */

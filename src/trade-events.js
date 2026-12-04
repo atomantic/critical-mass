@@ -23,7 +23,7 @@ const EventEmitter = require('events');
 class TradeEventEmitter extends EventEmitter {
   /**
    * Emit a trade event
-   * @param {string} type - Event type (e.g., 'starting', 'buy_filled', 'complete')
+   * @param {string} type - Event type (e.g., 'buy_filled', 'spread_pause', 'error')
    * @param {string} exchange - Exchange name
    * @param {string} message - Human-readable message
    * @param {Object} [data] - Additional event data
@@ -40,59 +40,8 @@ class TradeEventEmitter extends EventEmitter {
     this.emit('trade', event);
   }
 
-  // Convenience methods for common events
-  starting(exchange, intervalType) {
-    this.emitTradeEvent('starting', exchange, `Starting ${intervalType} trade cycle`, { intervalType });
-  }
-
-  checkingOrders(exchange, count) {
-    this.emitTradeEvent('checking_orders', exchange, `Checking ${count} pending orders`, { count });
-  }
-
-  orderFilled(exchange, orderId, value) {
-    this.emitTradeEvent('order_filled', exchange, `Sell order filled: +$${value.toFixed(2)}`, { orderId, value });
-  }
-
-  priceCheck(exchange, productId, price) {
-    this.emitTradeEvent('price_check', exchange, `${productId} price: $${price.toFixed(2)}`, { productId, price });
-  }
-
-  balanceCheck(exchange, currency, available) {
-    this.emitTradeEvent('balance_check', exchange, `${currency} balance: $${available.toFixed(2)}`, { currency, available });
-  }
-
-  buyPlacing(exchange, amount, productId) {
-    this.emitTradeEvent('buy_placing', exchange, `Placing buy order: $${amount.toFixed(2)} ${productId}`, { amount, productId });
-  }
-
-  buyFilled(exchange, assetAmount, price, fees) {
-    this.emitTradeEvent('buy_filled', exchange, `Buy filled: ${assetAmount.toFixed(8)} @ $${price.toFixed(2)} (fees: $${fees.toFixed(4)})`, { assetAmount, price, fees });
-  }
-
-  sellPlaced(exchange, orderId, assetAmount, price) {
-    this.emitTradeEvent('sell_placed', exchange, `Sell order placed: ${assetAmount.toFixed(8)} @ $${price.toFixed(2)}`, { orderId, assetAmount, price });
-  }
-
-  cycleComplete(exchange, status, summary) {
-    this.emitTradeEvent('complete', exchange, `Trade cycle complete: ${status}`, summary);
-  }
-
   error(exchange, message, errorData = {}) {
     this.emitTradeEvent('error', exchange, message, errorData);
-  }
-
-  skipped(exchange, reason) {
-    this.emitTradeEvent('skipped', exchange, reason, {});
-  }
-
-  disabled(exchange) {
-    this.emitTradeEvent('disabled', exchange, 'Trading is disabled', {});
-  }
-
-  ordersConsolidated(exchange, count, newOrderId, newPrice, totalAsset) {
-    this.emitTradeEvent('orders_consolidated', exchange,
-      `Consolidated ${count} orders into 1 @ $${newPrice.toFixed(2)}`,
-      { count, newOrderId, newPrice, totalAsset });
   }
 
   // ============================================================================

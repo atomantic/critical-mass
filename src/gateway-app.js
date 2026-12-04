@@ -19,12 +19,7 @@ const { reportDcaDeprecation } = require('./dca-deprecation');
 const { createNotifier } = require('./notifier');
 const { createBackupScheduler, createBackupKinds } = require('./backup-scheduler');
 const { DATA_DIR } = require('./paths');
-const {
-  readJSON,
-  writeJSON,
-  calculateCostBasis,
-  getNextTradeInfo,
-} = require('./shared-utils');
+const { readJSON, writeJSON } = require('./shared-utils');
 const { createIPCClient } = require('./ipc/ipc-client');
 const { forwardIPCEvent } = require('./ipc/realtime-proxy');
 const { createRealtimeBus } = require('./realtime-bus');
@@ -233,7 +228,7 @@ const createGateway = () => {
   });
   const rescheduleBackupTimer = () => backupScheduler.reschedule();
 
-  const sharedDeps = { io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
+  const sharedDeps = { io, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
   features.register(routes, io);
   require('./routes/ai-routes')(routes, { providers });

@@ -216,6 +216,58 @@ describe('buildRuntimeHealth', () => {
     assert.equal(stopped.funds.coinbase['ETH-USDC'].status, 'stopped');
   });
 
+  it('a stopped fund still marked enabled in config does not degrade health when its engine is down (#2697)', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const pathsModule = require('../src/paths');
+    const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config-schema');
+    const reloaded = ['../src/fund-paths', '../src/shared-utils', '../src/config-utils'].map((m) => require.resolve(m));
+    const originalDataDir = pathsModule.DATA_DIR;
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-health-required-'));
+    try {
+      // Re-require the modules that capture DATA_DIR so config and the running
+      // flag resolve under this test's own data directory.
+      pathsModule.DATA_DIR = dataDir;
+      for (const mod of reloaded) delete require.cache[mod];
+      const configUtils = require('../src/config-utils');
+      const { saveRegimeRunningFlag } = require('../src/shared-utils');
+      fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+        [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION,
+        exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC', enabled: true } } } },
+        global: {},
+      }));
+      configUtils.invalidateConfigCache();
+
+      const down = () => makeIPC(() => { throw new Error('connect ECONNREFUSED'); }, false);
+      const health = () => buildRuntimeHealth({
+        exchangeIPCMap: { coinbase: down() },
+        getConfiguredFunds: configUtils.getConfiguredFunds,
+        getRequiredFunds: configUtils.getRequiredFunds,
+        getFeatureHealth: () => ({
+          updown: summarizeUpDown({ running: true, priceFresh: true, priceAgeMs: 100, lastPrice: 1 }),
+          sentinel: summarizeSentinel({ running: true, feedState: 'healthy' }),
+        }),
+        timeoutMs: 50,
+      });
+
+      const stopped = await health();
+      assert.deepEqual(configUtils.getRequiredFunds(), []);
+      assert.equal(stopped.status, 'ok');
+      assert.equal(stopped.funds.coinbase['BTC-USDC'].required, false);
+
+      // Started (running flag set), the same unreachable engine degrades.
+      saveRegimeRunningFlag('coinbase', 'BTC-USDC', true);
+      const started = await health();
+      assert.equal(started.status, 'degraded');
+      assert.equal(started.funds.coinbase['BTC-USDC'].required, true);
+    } finally {
+      pathsModule.DATA_DIR = originalDataDir;
+      for (const mod of reloaded) delete require.cache[mod];
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('unreachable enabled engine degrades; all down is critical', async () => {
     const h = await run({ coinbase: makeIPC(() => {}, false) }, { updown: { running: false }, sentinel: { running: false } });
     assert.equal(h.engines.coinbase.status, 'unreachable');

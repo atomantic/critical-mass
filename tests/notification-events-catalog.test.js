@@ -64,7 +64,7 @@ const checkAgainstCatalog = (literals) => {
   return {
     uncatalogued: [...emitted].filter((type) => !known.has(type)).sort(),
     unemitted: catalog.NOTIFICATION_EVENTS
-      .filter((event) => !event.legacy && !event.dcaOnly)
+      .filter((event) => !event.legacy)
       .filter((event) => !emitted.has(event.key) && !emittedKeys.has(event.key))
       .map((event) => event.key)
       .sort(),
@@ -83,7 +83,7 @@ describe('notification event catalog matches the emitters (issue #2619)', () => 
     const literals = sources.flatMap(({ source }) => emittedLiterals(source));
     const { uncatalogued, unemitted } = checkAgainstCatalog(literals);
     assert.deepEqual(uncatalogued, [], 'emitted types missing from shared/notification-events.mjs');
-    assert.deepEqual(unemitted, [], 'catalog entries nothing emits (mark them legacy or dcaOnly, or delete them)');
+    assert.deepEqual(unemitted, [], 'catalog entries nothing emits (mark them legacy, or delete them)');
   });
 
   it('no raw emit(\'trade\') remains outside the emitter and the IPC re-emit', () => {
@@ -136,7 +136,8 @@ describe('everything else derives from the catalog (issue #2619)', () => {
   });
 
   it('keeps the legacy keys loadable but never renders them', () => {
-    assert.deepEqual([...catalog.LEGACY_NOTIFICATION_EVENT_KEYS].sort(), ['depth_pause', 'entry_filled']);
+    assert.deepEqual([...catalog.LEGACY_NOTIFICATION_EVENT_KEYS].sort(),
+      ['depth_pause', 'entry_filled', 'orders_consolidated', 'sell_placed']);
     const rendered = catalog.notificationEventGroups().flatMap(({ events }) => events.map((event) => event.key));
     for (const key of catalog.LEGACY_NOTIFICATION_EVENT_KEYS) {
       assert.ok(key in NOTIFICATION_DEFAULTS.events, `${key} is still accepted on load`);
@@ -144,13 +145,13 @@ describe('everything else derives from the catalog (issue #2619)', () => {
     }
   });
 
-  it('renders every non-legacy switch exactly once, with the Simple DCA heading for its two types', () => {
+  it('renders every non-legacy switch exactly once, under no Simple DCA heading', () => {
     const groups = catalog.notificationEventGroups();
     const rendered = groups.flatMap(({ events }) => events.map((event) => event.key));
     const expected = switches.filter((event) => !event.legacy).map((event) => event.key);
     assert.deepEqual([...rendered].sort(), [...expected].sort());
-    assert.deepEqual(groups.find(({ group }) => group === 'Simple DCA')?.events.map((event) => event.key).sort(),
-      ['orders_consolidated', 'sell_placed']);
+    assert.equal(groups.some(({ group }) => group === 'Simple DCA'), false);
+    assert.equal(catalog.NOTIFICATION_EVENT_GROUPS.includes('Simple DCA'), false);
   });
 
   it('body_tp_* events use their TP switch and its emoji', () => {

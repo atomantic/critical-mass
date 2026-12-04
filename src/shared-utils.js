@@ -13,14 +13,6 @@ const { atomicWriteSync } = require('./durable-write');
 const { createContextLogger } = require('./logger');
 const { resolveFundDataDir } = require('./fund-paths');
 const { jsonReadError } = require('./json-diagnostics');
-const { getFibonacciBuyAmount } = require('./fibonacci-utils');
-const {
-  normalizeConfig,
-  getNextExecutionTime,
-  hasRunThisInterval,
-  formatInterval,
-  getTimeUntilNext,
-} = require('./interval-utils');
 
 const sharedUtilsLogger = createContextLogger({ module: 'shared-utils' });
 
@@ -75,181 +67,6 @@ const writeJSON = (filepath, data) => {
   const dir = path.dirname(filepath);
   fs.mkdirSync(dir, { recursive: true });
   atomicWriteSync(filepath, JSON.stringify(data, null, 2));
-};
-
-/**
- * Parse a TSV file into an array of records
- * @param {string} filepath
- * @returns {Object[]}
- */
-const parseTSV = (filepath) => {
-  if (!fs.existsSync(filepath)) return [];
-  const content = fs.readFileSync(filepath, 'utf8');
-  const lines = content.trim().split('\n');
-  if (lines.length <= 1) return [];
-
-  const headers = lines[0].split('\t');
-  return lines.slice(1).map((line) => {
-    const values = line.split('\t');
-    const record = {};
-    headers.forEach((header, i) => {
-      const value = values[i] || '';
-      if (header === 'Date' || header === 'Timestamp') {
-        record[header] = value;
-      } else {
-        const num = parseFloat(value);
-        record[header] = isNaN(num) ? value : num;
-      }
-    });
-    return record;
-  });
-};
-
-// ============ Cost Basis ============
-
-/**
- * Calculate cost basis from orders and transactions
- * @param {Object} state
- * @param {Object[]} transactions
- * @returns {Object}
- */
-const calculateCostBasis = (state, transactions) => {
-  const orders = state.orders || [];
-  const buys = transactions.filter((t) => t.Type === 'BUY');
-
-  let totalCostBasis = 0;
-  let totalAssetFromOrders = 0;
-  let reservesCostBasis = 0;
-  let pendingCostBasis = 0;
-  let pendingAsset = 0;
-  let unsoldAsset = 0;
-  let unsoldCostBasis = 0;
-
-  orders.forEach((order) => {
-    // The consolidated order carries its sources' summed cost, quantity and
-    // holdback; the sources remain only as history in orderBreakdown.
-    if (order.status === 'consolidated') return;
-    const costBasis =
-      order.buyCostBasis || order.buyUSDC || (order.buyQuantity || order.buyQuantityBTC || 0) * order.buyPrice;
-    const assetAmount = order.buyQuantity || order.buyQuantityBTC || 0;
-    const holdback = order.holdbackAsset || order.holdbackBTC || 0;
-    const sellQuantity = order.sellQuantity || order.sellQuantityBTC || 0;
-    const costPerAsset = assetAmount > 0 ? costBasis / assetAmount : 0;
-
-    reservesCostBasis += holdback * costPerAsset;
-
-    if (order.status === 'pending') {
-      pendingCostBasis += sellQuantity * costPerAsset;
-      pendingAsset += sellQuantity;
-    } else if (order.status === 'awaiting_sell' || order.status === 'sell_failed') {
-      // Bought and still held, but no sell is resting on the exchange for it.
-      unsoldCostBasis += sellQuantity * costPerAsset;
-      unsoldAsset += sellQuantity;
-    }
-
-    totalCostBasis += costBasis;
-    totalAssetFromOrders += assetAmount;
-  });
-
-  if (orders.length === 0 && buys.length > 0) {
-    buys.forEach((buy) => {
-      const cost = Math.abs(buy['USDC Amount'] || 0) + (buy['Net Fees'] || 0);
-      const asset = buy['BTC Amount'] || 0;
-      totalCostBasis += cost;
-      totalAssetFromOrders += asset;
-    });
-
-    const avgCost = totalAssetFromOrders > 0 ? totalCostBasis / totalAssetFromOrders : 0;
-    reservesCostBasis = (state.assetReserves || state.btcReserves || 0) * avgCost;
-    pendingCostBasis = (state.outstandingOrdersAsset || state.outstandingOrdersBTC || 0) * avgCost;
-    pendingAsset = state.outstandingOrdersAsset || state.outstandingOrdersBTC || 0;
-  }
-
-  const avgCostPerAsset = totalAssetFromOrders > 0 ? totalCostBasis / totalAssetFromOrders : 0;
-  const assetReserves = state.assetReserves || state.btcReserves || 0;
-  const reservesAvgCost =
-    assetReserves > 0 ? reservesCostBasis / assetReserves : avgCostPerAsset;
-
-  return {
-    totalCostBasis,
-    totalAssetBought: totalAssetFromOrders,
-    avgCostPerAsset,
-    reservesAsset: assetReserves,
-    reservesCostBasis,
-    reservesAvgCost,
-    pendingAsset,
-    pendingCostBasis,
-    pendingAvgCost: pendingAsset > 0 ? pendingCostBasis / pendingAsset : 0,
-    unsoldAsset,
-    unsoldCostBasis,
-    orderBreakdown: orders.map((order) => {
-      const costBasis =
-        order.buyCostBasis || order.buyUSDC || (order.buyQuantity || order.buyQuantityBTC || 0) * order.buyPrice;
-      const assetAmount = order.buyQuantity || order.buyQuantityBTC || 0;
-      const costPerAsset = assetAmount > 0 ? costBasis / assetAmount : 0;
-      return {
-        date: order.createdAt ? order.createdAt.split('T')[0] : 'Unknown',
-        buyPrice: order.buyPrice,
-        assetBought: assetAmount,
-        executedSellQuantity: order.executedSellQuantity || 0,
-        costBasis,
-        costPerAsset,
-        fees: order.buyFees || 0,
-        rebates: order.buyRebates || 0,
-        netFees: order.buyNetFees || 0,
-        holdback: order.holdbackAsset || order.holdbackBTC || 0,
-        holdbackCost: (order.holdbackAsset || order.holdbackBTC || 0) * costPerAsset,
-        sellQuantity: order.sellQuantity || order.sellQuantityBTC || 0,
-        sellPrice: order.sellPrice,
-        status: order.status,
-        realizedPnL:
-          order.status === 'filled'
-            ? (order.netProceeds ?? order.actualFillValue ?? 0) -
-              (order.sellQuantity || order.sellQuantityBTC || 0) * costPerAsset
-            : null,
-      };
-    }),
-  };
-};
-
-// ============ Next Trade Info ============
-
-/**
- * Calculate next trade info for an exchange
- * @param {Object} config
- * @param {Object} state
- * @returns {Object}
- */
-const getNextTradeInfo = (config, state) => {
-  const normalized = normalizeConfig(config);
-  const { intervalType, intervalsToSpread, totalAllocation } = normalized;
-
-  const ranThisInterval = hasRunThisInterval(state.lastRunId, intervalType);
-  const nextExecutionTime = getNextExecutionTime(intervalType);
-  const timeUntilNext = getTimeUntilNext(intervalType);
-
-  const remaining = (totalAllocation || 0) - (state.totalAllocated || 0);
-  const intervalAmount = Math.min(
-    config.dcaStrategy === 'fibonacci'
-      ? getFibonacciBuyAmount(state.fibPosition || 0, config.fibBaseAmount)
-      : (totalAllocation || 0) / (intervalsToSpread || 1),
-    remaining
-  );
-
-  const fullyAllocated = remaining <= 0;
-
-  return {
-    nextTradeTime: new Date(nextExecutionTime).toISOString(),
-    nextTradeAmount: fullyAllocated ? 0 : intervalAmount,
-    timeUntilNext: timeUntilNext.formatted,
-    intervalType,
-    intervalLabel: formatInterval(intervalType),
-    ranThisInterval,
-    fullyAllocated,
-    remaining,
-    enabled: config.enabled !== false,
-    dryRun: config.dryRun === true,
-  };
 };
 
 // ============ Fund Identity Helpers ============
@@ -572,9 +389,6 @@ module.exports = {
   isOrderConfirmedAbsent,
   readJSON,
   writeJSON,
-  parseTSV,
-  calculateCostBasis,
-  getNextTradeInfo,
   fundKey,
   fundLabel,
   getRegimeRunningFlagPath,

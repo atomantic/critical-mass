@@ -96,7 +96,7 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) =
     }) }),
     'trade-events': (actual) => ({ ...actual, tradeEvents: new EventEmitter() }),
     'config-utils': (actual) => ({
-      ...actual, getEnabledExchanges: () => [], getConfiguredExchanges: () => ['fake'], getEnabledFunds: () => [],
+      ...actual, getEnabledExchanges: () => [], getConfiguredExchanges: () => ['fake'],
     }),
     notifier: (actual) => ({ ...actual, createNotifier: () => ({ start: recorder('notifier.start'), stop() {}, flush() {} }) }),
     'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: (/** @type {string} */ _url, /** @type {string} */ name) => ({
