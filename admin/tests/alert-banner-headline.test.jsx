@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
 import { apiGet, apiPost } from '../src/utils/apiClient'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -15,7 +15,7 @@ const status = (criticalAlerts, warningAlerts) => ({ ok: true, data: { criticalA
 // Newest first, matching the order the alerts endpoint returns.
 const newerWarnings = Array.from({ length: 9 }, (_, i) => ({ id: `w${i}`, title: `Warning ${i}`, severity: 'warning' }))
 
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 it('shows a critical alert in red with its title and the full count when warnings are newer', async () => {
   const items = [

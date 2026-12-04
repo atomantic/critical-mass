@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within, cleanup as unmountRendered } from '@testing-library/react'
 import Panel from '../src/components/updown/UpDipPanel.jsx'
 import useUpDip from '../src/hooks/useUpDip.js'
 
@@ -12,7 +12,6 @@ vi.mock('../src/utils/apiClient', async importOriginal => ({
 vi.mock('../src/hooks/useRealtimeRefresh', () => ({ default: () => {} }))
 vi.mock('../src/components/updown/AppQuoteForm', () => ({ default: () => <div data-testid="quote-form" /> }))
 
-afterEach(cleanup)
 
 function UpDipPanel() {
   const upDip = useUpDip(true)
@@ -114,7 +113,7 @@ describe('real costs', () => {
     expect(costs()).toContain('Spread $35 a side (default: no quote in 24h)')
     expect(costs()).toContain('Round trip $38.98 a contract')
     expect(costs()).not.toContain('% of cost')
-    cleanup()
+    unmountRendered()
     await show({ quotes: quotes({ spread: { 2000: { value: 35, source: 'default', capturedAt: null, ageMs: null }, 500: { value: 0 } } }) })
     expect(costs()).toContain('Round trip $38.98 a contract (8.0% of cost)')
   })
@@ -122,7 +121,7 @@ describe('real costs', () => {
   it('asks for a quote when no contract has been seen this week', async () => {
     await show({ quotes: quotes({ listingSeen: false }) })
     expect(costs()).toContain('No contract seen this week: record a quote to paper-trade')
-    cleanup()
+    unmountRendered()
     await show({ quotes: quotes() })
     expect(costs()).not.toContain('No contract seen')
   })
@@ -132,7 +131,7 @@ describe('real costs', () => {
     expect(costs()).toContain('Coinbase not enough yet (3/10)')
     expect(costs()).toContain('Crypto.com index not enough yet (1/10)')
     expect(costs()).toContain('Crypto.com BTC_USD not enough yet (2/10)')
-    cleanup()
+    unmountRendered()
     await show({ quotes: quotes({ comparison: { coinbase: { n: 12, median: -4.31, p90: 10.2 }, index: { n: 12, median: 6, p90: 22 }, btcUsd: { n: 11, median: -9.5, p90: 18 } } }) })
     expect(costs()).toContain('Coinbase -$4.31, 90% within $10.20')
     expect(costs()).toContain('Crypto.com index +$6.00, 90% within $22.00')
@@ -154,13 +153,13 @@ describe('real costs', () => {
     const backtest = { split: '2026-05-01', train: null, test: null }
     await show({ backtest: { ...backtest, spread: 35, listing: 'legacy' } })
     expect(screen.getByText(/spread \$35 a side, any \$100 floor/)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ backtest: { ...backtest, spread: 35, listing: 'grid' } })
     expect(screen.getByText(/spread \$35 a side, listed floors only/)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ backtest: { ...backtest, spread: null, listing: null } })
     expect(screen.getByText(/no spread/)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ backtest: { ...backtest, spread: 0, listing: 'legacy' } })
     expect(screen.getByText(/no spread/)).toBeTruthy()
   })
@@ -168,13 +167,13 @@ describe('real costs', () => {
   it('shows the archived book with its open loss', async () => {
     await show({ archived: { pricing: null, closedCycles: 14, pnl: 714.55, openPosition: { pnl: -527.53 } } })
     expect(screen.getByTestId('up-dip-archived').textContent).toBe('Previous book (no spread): 14 closed, +$714.55, open -$527.53 at archive')
-    cleanup()
+    unmountRendered()
     await show({ archived: { pricing: { spread: true }, closedCycles: 2, pnl: -10, openPosition: null } })
     expect(screen.getByTestId('up-dip-archived').textContent).toBe('Previous book: 2 closed, -$10.00')
-    cleanup()
+    unmountRendered()
     await show({ archived: { pricing: null, closedCycles: 1, pnl: 5, openPosition: { pnl: null } } })
     expect(screen.getByTestId('up-dip-archived').textContent).toContain('open position unpriced')
-    cleanup()
+    unmountRendered()
     await show({ archived: { unreadable: true } })
     expect(screen.getByTestId('up-dip-archived').textContent).toContain('could not be read')
   })
@@ -205,13 +204,13 @@ describe('real costs', () => {
   it('says when it is waiting for index data', async () => {
     await show({ candles: { seeded: false, waitingFor: null } })
     expect(screen.getByText(/waiting for candle history/i)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ candles: { seeded: true, witnessPending: true, waitingFor: null } })
     expect(screen.getByText(/waiting for candle history/i)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ candles: { seeded: true, waitingFor: AT } })
     expect(screen.getByText(/waiting for index data/i)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ candles: { seeded: true, waitingFor: null } })
     expect(screen.queryByText(/waiting for/i)).toBeNull()
   })
@@ -220,7 +219,7 @@ describe('real costs', () => {
     const cycle = (over) => ({ openedAt: AT, closedAt: AT + 1, reason: 'knock_out_floor', entryBtc: 1, exitBtc: 2, pnl: -700, ...over })
     await show({ cycles: [cycle({ coinbaseTouched: false })] })
     expect(screen.getByText(/KO floor · index only/)).toBeTruthy()
-    cleanup()
+    unmountRendered()
     await show({ cycles: [cycle({ coinbaseTouched: true })] })
     expect(screen.queryByText(/index only/)).toBeNull()
   })

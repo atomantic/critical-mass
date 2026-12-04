@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
 import { useLocation, useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
 
@@ -41,7 +41,6 @@ function renderAt(pathname, ui = <AppRoutes />) {
 const currentPath = () => screen.getByTestId('path').textContent
 
 afterEach(() => {
-  cleanup()
   vi.restoreAllMocks()
   window.history.replaceState({}, '', '/')
 })
@@ -64,7 +63,7 @@ describe('admin router', () => {
   it('ignores trailing slashes and matches static segments case-insensitively', () => {
     renderAt('/updown/analysis/')
     expect(screen.getByText('updown analysis')).toBeTruthy()
-    cleanup()
+    unmountRendered()
     renderAt('/Notifications')
     expect(screen.getByText('notifications')).toBeTruthy()
   })
@@ -118,7 +117,6 @@ describe('admin router', () => {
   })
 
   it('keeps the indexed history entry on cancelled Back and traverses it on confirmation', async () => {
-    HTMLDialogElement.prototype.showModal = function () { this.open = true }
     function Draft() {
       useUnsavedChanges(useLocation().pathname === '/fund/config')
       return <Link to="/fund/config">edit fund</Link>
@@ -213,7 +211,7 @@ describe('admin router', () => {
       renderLink({ target: '_blank' })
       expect(fireEvent.click(screen.getByText('go gateway'))).toBe(true)
       expect(currentPath()).toBe('/')
-      cleanup()
+      unmountRendered()
       renderLink({ onClick: (event) => event.preventDefault() })
       fireEvent.click(screen.getByText('go gateway'))
       expect(currentPath()).toBe('/')

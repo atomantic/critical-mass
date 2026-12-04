@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createRequestOwner } from '../src/utils/requestOwner.mjs'
 import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure } from '../src/utils/apiClient'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -8,7 +8,6 @@ const reply = (status, body) => typeof body === 'string'
   ? new Response(body, { status, headers: { 'Content-Type': 'text/html' } })
   : jsonReply(body, status)
 
-afterEach(() => vi.unstubAllGlobals())
 
 describe('apiClient', () => {
   it('reports the default status of a successful Response as HTTP 200', async () => {

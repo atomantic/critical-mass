@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import ActivityFeed from '../src/components/ActivityFeed'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({
@@ -13,7 +13,6 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
   }),
 }))
 
-afterEach(() => cleanup())
 
 const hasNegativeMargin = (el, side) => el.className.split(/\s+/).some(c => c === `-m${side}-2` || c === '-mx-2')
 

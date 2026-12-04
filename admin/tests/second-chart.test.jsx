@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import SecondChart from '../src/components/updown/SecondChart.jsx'
 
 const feed = vi.hoisted(() => ({ current: null, ranges: [] }))
@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800)
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(260)
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('interval and range', () => {
   it('opens on 1s over 5m and disables longer ranges', async () => {
@@ -180,7 +180,6 @@ describe('chart', () => {
     api.held = { contract: { floor: 61210, ceiling: 63210 }, decision: { action: 'HOLD' } }
     const { container } = await show()
     expect(container.querySelectorAll('.reference-line')).toHaveLength(1)
-    cleanup()
     api.held = held()
     const far = await show()
     expect(far.container.querySelectorAll('.reference-line')).toHaveLength(0)

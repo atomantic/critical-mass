@@ -1,16 +1,13 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import ManualTrades from '../src/components/ManualTrades'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { mockApi } from './fixtures/vitestApi'
 
 // jsdom does not implement <dialog> modality.
-HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const summary = {
   config: { productId: 'BTC-USDC' },

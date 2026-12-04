@@ -1,7 +1,7 @@
 import React from 'react'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import ConfigEditor from '../src/components/ConfigEditor'
 import CapitalAdjust from '../src/components/regime/CapitalAdjust'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
@@ -12,7 +12,6 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
 vi.mock('../src/components/regime/RegimeHelp', () => ({ ConfigTooltip: () => null }))
 vi.mock('../src/components/regime/LongTermBiasDetails', () => ({ default: () => null }))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const response = (status, body) => jsonReply(body, status)
 const config = { productId: 'BTC-USD', regime: { enabled: false, ladderMaxAthDropPct: 80 } }
 const stubSave = (status, body) => mockApi([

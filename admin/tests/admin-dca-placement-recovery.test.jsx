@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import DcaPlacementRecovery from '../src/components/DcaPlacementRecovery'
 import DcaPendingBuyRecovery from '../src/components/DcaPendingBuyRecovery'
@@ -8,9 +8,8 @@ import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers() })
 
-HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
 
 const intent = {
   id: 'intent-synthetic', clientOrderId: 'client-synthetic', side: 'buy', productId: 'ETH-USDC',

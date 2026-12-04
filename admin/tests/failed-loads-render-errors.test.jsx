@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import { BrowserRouter } from '../src/lib/router'
 import AIProviders from '../src/components/ai/Providers'
@@ -10,7 +10,6 @@ import SignalPanel from '../src/components/updown/SignalPanel'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 const unavailable = Response.json({}, { status: 503 })
@@ -91,7 +90,6 @@ it('signal history reports a failed read and keeps live signals that arrived fir
   await act(async () => { release(ok({ signals: [{ timestamp: 1000, type: 'NEUTRAL', score: 0 }] })) })
   expect(screen.getByText('History')).toBeTruthy()
   expect(document.querySelectorAll('.max-h-48 > div')).toHaveLength(2)
-  cleanup()
   mockApi(['GET /api/updown/signals'], async () => unavailable)
   render(<SignalPanel signal={null} indicators={null} position={null} />)
   expect((await screen.findByRole('alert')).textContent).toContain('Signal history unavailable.')

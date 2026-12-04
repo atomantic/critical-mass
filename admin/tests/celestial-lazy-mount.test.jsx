@@ -1,5 +1,5 @@
 import React from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // The fund-system card creates its WebGL canvas only once it has been seen, so a
@@ -25,7 +25,7 @@ beforeEach(() => {
   window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   window.localStorage.clear()
 })
-afterEach(() => { cleanup(); delete window.matchMedia })
+afterEach(() => { delete window.matchMedia })
 
 it('mounts no canvas before the card has been seen, but keeps its legend', () => {
   state.canvas = { active: false, everInView: false }

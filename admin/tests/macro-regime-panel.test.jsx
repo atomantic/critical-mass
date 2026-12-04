@@ -1,9 +1,8 @@
 import React from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
 import MacroRegimePanel from '../src/components/regime/MacroRegimePanel'
 
-afterEach(cleanup)
 
 const config = {
   macroEnabled: true,

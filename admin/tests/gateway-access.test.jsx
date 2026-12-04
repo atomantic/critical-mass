@@ -1,17 +1,13 @@
 /** @vitest-environment jsdom */
 import React from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import GatewayAccess from '../src/components/GatewayAccess'
 import { mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 describe('GatewayAccess', () => {
   it('shows loading and a retry control when the session status cannot be read', async () => {
@@ -60,19 +56,6 @@ describe('GatewayAccess', () => {
 })
 
 describe('gateway restart confirmation', () => {
-  beforeEach(() => {
-    HTMLDialogElement.prototype.showModal = function () { this.open = true }
-    HTMLDialogElement.prototype.close = function () {
-      this.open = false
-      this.dispatchEvent(new Event('close'))
-    }
-  })
-
-  afterEach(() => {
-    delete HTMLDialogElement.prototype.showModal
-    delete HTMLDialogElement.prototype.close
-  })
-
   async function openRestartDialog(requestRestart) {
     mockApi([
       'GET /api/auth/session',

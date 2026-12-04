@@ -1,15 +1,10 @@
 import { useState } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 import AddFundModal from '../src/components/AddFundModal'
 import { mockApi } from './fixtures/vitestApi'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 it('offers every supported exchange and selects the first exchange on a fresh install', () => {
   render(<AddFundModal open exchanges={[]} />)

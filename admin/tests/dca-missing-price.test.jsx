@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CostBasisDCA from '../src/components/CostBasisDCA.jsx'
 import Dashboard from '../src/components/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -11,7 +11,6 @@ vi.mock('../src/components/FailedSellPlacements', () => ({ default: () => null }
 vi.mock('../src/components/DcaPlacementRecovery', () => ({ default: () => null }))
 vi.mock('../src/components/DcaPendingBuyRecovery', () => ({ default: () => null }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 const costBasis = {

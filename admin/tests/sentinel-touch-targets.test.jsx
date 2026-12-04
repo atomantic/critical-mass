@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -25,7 +25,6 @@ beforeEach(() => {
     return ok()
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('keeps every operational control at a 44px target and the feed switch operable', async () => {
   render(<SentinelDashboard />)

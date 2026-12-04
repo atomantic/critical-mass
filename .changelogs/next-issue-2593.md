@@ -1,0 +1,1 @@
+- **Simpler admin test setup** — the admin test suite now shares one setup file for render cleanup, global stub restoration and the dialog stand-in, replacing the copies in each test file. No behavior change for users.

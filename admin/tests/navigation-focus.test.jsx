@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import ExchangeSelector from '../src/components/ExchangeSelector'
 import ModalDialog from '../src/components/ui/ModalDialog'
@@ -41,7 +41,7 @@ beforeEach(() => {
     'GET /api/sentinel/status',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete HTMLDialogElement.prototype.showModal; delete HTMLDialogElement.prototype.close })
+afterEach(() => { vi.restoreAllMocks() })
 
 function openSelector() {
   const trigger = document.querySelector('.exchange-selector > button')
@@ -93,8 +93,6 @@ for (const action of ['coinbase BTC-USDC Off', 'Refresh Exchanges', 'Add Fund'])
 it('captures the selector as the dialog return target before the invoker unmounts', async () => {
   // A jsdom stub checks React handoff order only; Chromium verifies native
   // showModal, Escape, Cancel and stable Funds-page launch separately.
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('button').focus() }
-  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
   function Harness() {
     const [open, setOpen] = useState(false)
     return <><ExchangeSelector currentExchange="coinbase" exchanges={exchanges} onChange={() => {}} onAddFund={() => setOpen(true)} />

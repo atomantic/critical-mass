@@ -1,6 +1,6 @@
 import React, { useRef } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { act, render } from '@testing-library/react'
 import useCanvasActive from '../src/hooks/useCanvasActive'
 
 let observers
@@ -25,7 +25,6 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', MockIO)
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const setVisibility = (v) => act(() => { visibility = v; document.dispatchEvent(new Event('visibilitychange')) })
 

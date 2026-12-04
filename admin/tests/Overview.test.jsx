@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { mockApi } from './fixtures/vitestApi'
@@ -50,10 +50,8 @@ beforeEach(() => {
   ], replyToApi)
 })
 afterEach(() => {
-  cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 

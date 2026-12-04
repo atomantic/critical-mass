@@ -1,9 +1,9 @@
 import React from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 vi.mock('../src/components/regime/RegimeHelp', () => ({ ConfigTooltip: () => null }))
-afterEach(() => { cleanup(); sessionStorage.clear() })
+afterEach(() => { sessionStorage.clear() })
 const props = {
   exchange: 'gemini', pairQuery: '?pair=BTC-USD', config: { aggressiveness: 'moderate' },
   presets: { conservative: { size: 1 }, moderate: { size: 2 }, aggressive: { size: 3 }, maximum: { size: 4 } },

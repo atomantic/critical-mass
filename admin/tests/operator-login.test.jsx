@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import OperatorLogin from '../src/components/OperatorLogin'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { mockApi } from './fixtures/vitestApi'
@@ -8,7 +8,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 
 function sessionResponse(session = { required: true, authenticated: false }) {
   return Response.json(session)

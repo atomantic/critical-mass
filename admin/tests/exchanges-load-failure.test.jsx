@@ -1,7 +1,7 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, it as baseIt, vi } from 'vitest'
+import { beforeEach, expect, it as baseIt, vi } from 'vitest'
 const it = (name, fn) => baseIt(name, fn, 30000)
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -11,8 +11,6 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
   useRealtimeConnection: () => false,
 }))
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector('[autofocus]')?.focus() }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
 const response = (data, ok = true, status = ok ? 200 : 502) => jsonReply(data, status)
 const fund = (name) => ({ name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime', regimeEnabled: true })
@@ -35,7 +33,6 @@ beforeEach(() => {
     return Promise.resolve(response({ config: { productId: 'BTC-USDC', regime: { enabled: true } } }))
   })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const mount = () => render(<BrowserRouter><App /></BrowserRouter>)
 

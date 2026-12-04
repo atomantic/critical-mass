@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PriceSourceControl from '../src/components/updown/PriceSourceControl.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const archive = { from: 'coinbase', to: 'cryptocom', archivedAt: 1, predictions: 120, outcomes: 100, hitRate: { '1m': 50, '5m': 54.17, '15m': null, '1h': null }, perpRealizedPnl: -12.5 }
 const reply = (status, body) => jsonReply(body, status)

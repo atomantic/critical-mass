@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -42,9 +42,7 @@ vi.mock('../src/components/updown/ScorecardPanel', () => ({ default: () => null 
 vi.mock('../src/components/updown/TimeframeGrid', () => ({ default: () => null }))
 
 afterEach(() => {
-  cleanup()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
   feed.tick = null
   feed.renderHistory.mockClear()
   feed.renderContract.mockClear()

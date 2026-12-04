@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import Optimizer from '../src/components/Optimizer'
 import Dashboard from '../src/components/Dashboard'
 import useDcaConversion from '../src/components/regime/useDcaConversion'
@@ -12,7 +12,7 @@ const toasts = []
 vi.mock('../src/components/ui/Toast', () => ({ useToast: () => ({ addToast: t => toasts.push(t) }) }))
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); toasts.length = 0 })
+afterEach(() => { toasts.length = 0 })
 
 const ok = body => Response.json(body)
 const fail = (status, body = {}) => jsonReply(body, status)

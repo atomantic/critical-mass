@@ -1,13 +1,12 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Dashboard from '../src/components/Dashboard'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { mockApi } from './fixtures/vitestApi'
 
 // Replaces the 'Dashboard wiring (issue #1035)' source-text block of
 // tests/admin-failed-sell-placements.test.js with a rendered DCA Dashboard.
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const summary = {
   config: { productId: 'BTC-USDC' },

@@ -1,14 +1,11 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import { mockApi } from './fixtures/vitestApi'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const ok = data => Response.json(data)
 const alert = (id, title) => ({ id, title, severity: 'critical' })
 const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmount: 20 })
@@ -117,7 +114,7 @@ it('unmount aborts a held post-delete refresh as well as initial reads', async (
   fireEvent.click(screen.getByRole('button', { name: 'Delete trade' }))
   await waitFor(() => expect(signal).toBeTruthy())
   // Unmount must also revoke post-action refreshes, not just initial reads.
-  cleanup()
+  unmountRendered()
   expect(signal.aborted).toBe(true)
   await release(held, ok(page([trade(2, 'Obsolete trade')])))
   expect(document.body.textContent).not.toContain('Obsolete trade')

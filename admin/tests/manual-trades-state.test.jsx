@@ -1,11 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ManualTrades from '../src/components/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 const order = { orderId: 'sell-order-1234567890', side: 'sell', totalBtc: 1.5, avgPrice: 2.5, totalUsdc: 3.75, time: '2026-09-01T12:00:00Z' }

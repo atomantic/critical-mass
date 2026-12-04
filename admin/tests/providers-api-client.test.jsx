@@ -1,15 +1,13 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import AIProviders from '../src/components/ai/Providers'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 // jsdom does not implement opening native modal dialogs.
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 const reply = (status, body) => jsonReply(body, status)
 const providers = { providers: [{ id: 'p1', name: 'Example API', type: 'api', enabled: true, endpoint: 'https://api.example.com' }], activeProvider: 'p1' }

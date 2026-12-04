@@ -1,12 +1,11 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useToast } from '../src/components/useToast'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const analysis = {
   summary: { predictions: 0, outcomes: 0 },

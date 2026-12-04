@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
@@ -14,7 +14,6 @@ vi.mock('../src/hooks/useUpDownSocket', () => ({
 }))
 vi.mock('../src/components/updown/PriceChart', () => ({ default: () => null }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 const unavailable = error => Response.json({ success: false, error }, { status: 503 })

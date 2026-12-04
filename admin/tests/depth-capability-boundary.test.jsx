@@ -1,13 +1,12 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
 import ConfigEditor from '../src/components/ConfigEditor'
 import NotificationsConfig from '../src/components/NotificationsConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
 const button = name => screen.getByRole('button', { name })
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })

@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const ok = body => Response.json(body)
 

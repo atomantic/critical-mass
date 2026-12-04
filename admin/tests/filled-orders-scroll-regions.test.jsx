@@ -1,11 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
 
 // Issue #968: expanded cycle and orphan tables stay horizontally scrollable
 // inside narrow cards, are keyboard reachable, and are named regions.
-afterEach(cleanup)
 
 const fills = [
   { tradeId: 'b1', orderId: 'buy-1', side: 'buy', cycleId: 'cycle-1', timestamp: 1000, size: 1, price: 100, quoteAmount: 100, sellOrderId: 'sell-1' },

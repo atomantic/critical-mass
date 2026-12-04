@@ -1,19 +1,9 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import FundLifecycleDialogs from '../src/components/shell/FundLifecycleDialogs'
 import FundSubNav from '../src/components/shell/FundSubNav'
 import { BrowserRouter } from '../src/lib/router'
-
-beforeEach(() => {
-  HTMLDialogElement.prototype.showModal = function () {
-    this.open = true
-    // Model the browser's default focus on the first enabled control.
-    this.querySelector('input:not(:disabled), button:not(:disabled)')?.focus()
-  }
-  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-})
-afterEach(() => { cleanup(); delete HTMLDialogElement.prototype.showModal; delete HTMLDialogElement.prototype.close })
 
 const props = (over = {}) => ({
   currentExchange: 'coinbase', currentPair: 'BTC-USDC', exchanges: [], navigate: vi.fn(), addToast: vi.fn(), fetchExchanges: vi.fn(),

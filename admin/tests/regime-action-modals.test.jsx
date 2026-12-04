@@ -1,13 +1,10 @@
 import React from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { CollapseAllConfirmation, RollUpConfirmation } from '../src/components/regime/RegimeActionConfirmations'
 import DcaConvertDialog from '../src/components/regime/DcaConvertDialog'
 import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
 
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
-afterEach(cleanup)
 
 it('does not put a bare Cancel beside text about cancelling take-profit orders', () => {
   const onDismissCollapseAll = vi.fn()

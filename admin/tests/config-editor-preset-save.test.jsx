@@ -1,12 +1,11 @@
 import React from 'react'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import ConfigEditor from '../src/components/ConfigEditor'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 vi.mock('../src/utils/productId.mjs', () => ({ getBaseCurrency: () => 'BTC', getQuoteCurrency: () => 'USD' }))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const initialPresets = {
   conservative: { kFactor: 0.8, minIntervalMs: 120000 },

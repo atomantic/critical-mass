@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
@@ -24,7 +24,7 @@ vi.mock('../src/components/updown/ScorecardPanel', () => ({ default: () => null 
 vi.mock('../src/components/updown/TimeframeGrid', () => ({ default: () => null }))
 vi.mock('../src/components/updown/TimeWarningBanner', () => ({ default: () => null }))
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); })
+afterEach(() => { vi.restoreAllMocks() })
 const json = (body, ok = true) => jsonReply(body, ok ? 200 : 500)
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 

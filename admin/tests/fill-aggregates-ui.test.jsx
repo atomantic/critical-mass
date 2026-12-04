@@ -1,9 +1,8 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
 
-afterEach(cleanup)
 
 it('shows exact cycle and grand totals when a fragmented sell has no display rows', () => {
   render(<FilledOrdersSection

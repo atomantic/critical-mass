@@ -1,6 +1,6 @@
 import React from 'react'
-import { act, cleanup, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ContractSetup from '../src/components/updown/ContractSetup'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
@@ -18,7 +18,6 @@ describe('ContractSetup screenshot request ownership', () => {
     const values = new Map([['updown-screenshot-provider', 'provider-a'], ['updown-screenshot-model', 'model-a']])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
   })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it('links to AI Providers when no providers are enabled', async () => {
     mockApi(['GET /api/updown/providers'], async () => Response.json({ success: true, providers: [] }))
@@ -193,10 +192,6 @@ describe('ContractSetup screenshot request ownership', () => {
   })
 })
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 function mockFetchForSave(saveResponse) {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
@@ -822,7 +817,6 @@ describe('ContractSetup app quote', () => {
     const values = new Map([['updown-screenshot-provider', 'provider-a'], ['updown-screenshot-model', 'model-a']])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
   })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   const upload = async (extracted) => {
     const posts = []

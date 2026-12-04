@@ -1,10 +1,9 @@
 import React from 'react'
-import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, test, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 
-afterEach(cleanup)
 
 const buy = { orderId: 'buy-one', side: 'buy', size: 1, price: 100, timestamp: 1000, cycleId: 'cycle-1', sellOrderId: 'sell-one' }
 const sell = { orderId: 'sell-one', side: 'sell', size: .9, price: 120, timestamp: 2000, cycleId: 'cycle-1', bodyPnl: 18 }

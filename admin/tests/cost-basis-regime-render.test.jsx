@@ -1,6 +1,6 @@
 import React from 'react'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CostBasisDCA from '../src/components/CostBasisDCA'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import { mockApi } from './fixtures/vitestApi'
@@ -10,7 +10,6 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 // realized, total return, completed vs current cycles, dry-run badge) and the
 // local table overflow wrapper, rendered rather than read from source text.
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const serve = ({ position, isDryRun = false, cycles = [], detailFills = [] }) => {
   mockApi([

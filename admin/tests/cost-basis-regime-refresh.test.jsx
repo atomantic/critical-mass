@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
@@ -10,7 +10,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers() })
 
 const body = (url) => {
   if (url.includes('/regime/status')) return { status: { position: {}, market: { lastPrice: 100 } } }

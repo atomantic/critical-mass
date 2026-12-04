@@ -1,12 +1,11 @@
 import React from 'react'
-import { afterEach, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import NotificationsConfig from '../src/components/NotificationsConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
 
-afterEach(cleanup)
 
 const CONFIG = {
   enabled: true,

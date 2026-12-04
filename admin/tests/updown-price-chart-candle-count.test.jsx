@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import PriceChart from '../src/components/updown/PriceChart'
 
 const lastProps = vi.hoisted(() => ({ instances: [] }))
@@ -20,7 +20,6 @@ vi.mock('../src/components/charts/BTCPriceChart', () => ({
 }))
 
 afterEach(() => {
-  cleanup()
   lastProps.instances = []
   vi.restoreAllMocks()
 })
@@ -83,7 +82,7 @@ describe('PriceChart contract levels', () => {
 
   it('keeps them for a live contract or one without an expiry', () => {
     expect(linesOn5m({ expiry: Date.now() + 60_000 })).toHaveLength(2)
-    cleanup()
+    unmountRendered()
     expect(linesOn5m({ expiry: null })).toHaveLength(2)
   })
 })
@@ -101,7 +100,7 @@ describe('PriceChart source', () => {
     }
     expect(new Set(lastProps.instances.map(p => p.historyUrl))).toEqual(new Set(['/api/updown/candles']))
     expect(new Set(lastProps.instances.map(p => p.expectedSource))).toEqual(new Set(['cryptocom']))
-    cleanup()
+    unmountRendered()
     lastProps.instances = []
     render(<PriceChart priceSource="coinbase" />)
     for (const interval of INTERVALS) {

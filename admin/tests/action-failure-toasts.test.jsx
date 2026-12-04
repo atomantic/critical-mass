@@ -1,10 +1,9 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
 import { describeActionFailure } from '../src/utils/actionFailure.mjs'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const reply = (status, body) => body === undefined
   ? new Response('<html>Bad gateway</html>', { status })

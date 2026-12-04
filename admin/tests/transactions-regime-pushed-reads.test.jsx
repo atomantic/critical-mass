@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -10,7 +10,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 // fund config, and re-reads on a pushed regime:changed rather than a timer.
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers() })
 const response = body => Response.json(body)
 
 it('reads a 100-row page and the fund config, and re-reads only on a pushed regime:changed', async () => {

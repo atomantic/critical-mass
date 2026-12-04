@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
@@ -12,7 +12,6 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
 }))
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
 
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 vi.mock('../src/components/arbitrage/Dashboard', () => ({ default: () => <h1>Arbitrage dashboard</h1> }))
@@ -23,10 +22,6 @@ vi.mock('../src/components/ConfigEditor', () => ({
   default: ({ exchange, pair }) => <h1>Config for {exchange}/{pair}</h1>,
 }))
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 const response = data => Response.json(data)
 const geminiFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', strategy: 'regime' }

@@ -2,7 +2,7 @@
 // snapshot, the newest snapshot wins across socket/HTTP, and silence is flagged.
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import ChartsRegime from '../src/components/ChartsRegime'
 import CostBasisRegime from '../src/components/CostBasisRegime'
@@ -62,8 +62,6 @@ const reply = (data, status = 200) => jsonReply(data, status)
 const statusReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/status')).length
 
 // Exercise the real confirmation dialogs in jsdom.
-HTMLDialogElement.prototype.showModal = function () { this.open = true }
-HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')) }
 
 let replyToApi
 beforeEach(() => {
@@ -105,7 +103,7 @@ beforeEach(() => {
     'POST /api/coinbase/regime/set-body-tp?pair=BTC-USDC',
   ], replyToApi)
 })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers() })
 
 // The Entry card's mode label (the help tooltip also mentions LADDER).
 const entryModeLabel = () => screen.getAllByText(/^(LADDER|REACTIVE)$/).find(el => el.className.includes('text-xl'))?.textContent

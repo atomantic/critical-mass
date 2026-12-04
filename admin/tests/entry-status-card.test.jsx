@@ -1,11 +1,8 @@
 import React from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard'
 
-afterEach(() => {
-  cleanup()
-})
 
 describe('EntryStatusCard', () => {
   it('renders Reduced with yellow dot when regimeMode is TREND and trendScale > 0', () => {
@@ -45,7 +42,7 @@ describe('EntryStatusCard', () => {
     )
     expect(screen.getByText('Blocked')).toBeTruthy()
     expect(c1.querySelector('.bg-red-400')).toBeTruthy()
-    cleanup()
+    unmountRendered()
 
     const { container: c2 } = render(
       <EntryStatusCard
@@ -69,7 +66,7 @@ describe('EntryStatusCard', () => {
     expect(screen.getByText('Allowed')).toBeTruthy()
     expect(c1.querySelector('.bg-green-400')).toBeTruthy()
     expect(c1.querySelector('.bg-red-400')).toBeNull()
-    cleanup()
+    unmountRendered()
 
     const { container: c2 } = render(
       <EntryStatusCard

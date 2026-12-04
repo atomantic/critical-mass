@@ -1,10 +1,9 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PositionTracker from '../src/components/updown/PositionTracker.jsx'
 import SignalPanel from '../src/components/updown/SignalPanel.jsx'
 import { mockApi } from './fixtures/vitestApi'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const trackerProps = { initialPosition: { entryPrice: 100, contracts: 2, direction: 'up' }, currentPrice: 101, priceFresh: true }
 
