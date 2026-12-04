@@ -85,12 +85,12 @@ describe('Sentinel seen-state resource bounds', () => {
     const keys = Object.keys(state.seenGuids);
     assert.equal(state.seenGuidsVersion, 2);
     assert.equal(keys.length, 1);
-    assert.ok(keys[0].length <= 256);
+    assert.ok(keys[0].length <= 129);
     assert.equal(service.getAlerts().length, 1);
   });
 
   it('does not re-alert items after upgrading from digest-keyed v1 state', async () => {
-    const item = makeItem('still-in-feed', { matching: true });
+    const item = { ...makeItem('still-in-feed', { matching: true }), pubDate: new Date(Date.now() - 60_000).toISOString() };
     const { service, writes } = makeService({
       items: [item],
       saved: {

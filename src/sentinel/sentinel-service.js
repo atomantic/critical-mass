@@ -28,9 +28,14 @@ const MAX_SEEN_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 // dedup map stays small, and cap its size with FIFO eviction.
 const SEEN_GUID_STATE_VERSION = 2; // v1 stored SHA-256 digests of guid/source
 const MAX_SEEN_GUIDS = 10_000;
-const MAX_SEEN_KEY_LENGTH = 256;
+const MAX_SEEN_KEY_LENGTH = 128;
 
-const seenGuidKey = (guid) => String(guid).slice(0, MAX_SEEN_KEY_LENGTH);
+// Keep head and tail so long ids that differ only in a suffix stay distinct.
+const seenGuidKey = (guid) => {
+  const str = String(guid);
+  const half = MAX_SEEN_KEY_LENGTH / 2;
+  return str.length <= MAX_SEEN_KEY_LENGTH ? str : `${str.slice(0, half)}…${str.slice(-half)}`;
+};
 const seenSourceKey = (source) => source === null || source === undefined
   ? null
   : String(source).slice(0, MAX_SEEN_KEY_LENGTH);
@@ -80,6 +85,7 @@ const createSentinelService = (io, deps) => {
   const markSeen = (seenKey, item) => {
     seenGuids.delete(seenKey);
     seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
+    enforceSeenGuidBudgets();
   };
 
   // v1 state keyed items by digest, which can't be matched against raw guids;
@@ -121,7 +127,6 @@ const createSentinelService = (io, deps) => {
   };
 
   const saveExtraState = () => {
-    enforceSeenGuidBudgets();
     return {
       seenGuidsVersion: SEEN_GUID_STATE_VERSION,
       seenGuids: Object.fromEntries(seenGuids),
@@ -210,7 +215,9 @@ const createSentinelService = (io, deps) => {
     // (Sentinel disabled, or every feed failing) the feed's old items look new. Mark
     // them seen without alerting; likewise any item published before the retention window.
     const gapSinceFetch = lastSuccessfulFetchAt ? Date.now() - Date.parse(lastSuccessfulFetchAt) : 0;
-    const afterLongGap = gapSinceFetch > MAX_SEEN_AGE_MS || legacyDigestState;
+    const afterLongGap = gapSinceFetch > MAX_SEEN_AGE_MS;
+    // v1 digests can't be matched; items published before the last successful fetch were already seen.
+    const legacyCutoff = legacyDigestState && lastSuccessfulFetchAt ? Date.parse(lastSuccessfulFetchAt) : -Infinity;
     legacyDigestState = false;
     const staleBefore = Date.now() - MAX_SEEN_AGE_MS;
 
@@ -229,7 +236,7 @@ const createSentinelService = (io, deps) => {
       }
 
       const publishedAt = Date.parse(item.pubDate);
-      if (afterLongGap || publishedAt < staleBefore) {
+      if (afterLongGap || publishedAt < staleBefore || publishedAt <= legacyCutoff) {
         markSeen(seenKey, item);
         suppressed++;
         continue;
