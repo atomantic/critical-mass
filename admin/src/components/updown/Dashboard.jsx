@@ -133,8 +133,11 @@ function MarketStatus({ connected, status, subscribe, actions }) {
 
 export default function UpDownDashboard() {
   const { connected, subscribeTicks, indicators: rawIndicators, signal, scorecard: socketScorecard } = useUpDownSocket()
-  // After a perp reset the refreshed status is the truth: an earlier indicator packet or tick still holds the old book.
-  const [perpWasReset, setPerpWasReset] = useState(false)
+  // After a perp reset, the indicator packet and tick received before it still hold the old book.
+  // Ignore those two objects only: the next packet of either kind is post-reset and live again.
+  const [staleIndicators, setStaleIndicators] = useState(null)
+  const staleTick = useRef(null)
+  const latestTick = useRef(null)
   // Flatten indicators.timeframes[tf].indicators into indicators[tf] for child components
   const indicators = useMemo(() => {
     if (!rawIndicators?.timeframes) return null
@@ -389,7 +392,11 @@ export default function UpDownDashboard() {
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
           <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
-              {tick => <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={perpWasReset ? status.perp : (rawIndicators?.perp || tick?.perp || status.perp)} onPerpReset={() => { setPerpWasReset(true); fetchStatus() }} />}
+              {tick => {
+                latestTick.current = tick
+                const livePerp = (rawIndicators && rawIndicators === staleIndicators ? null : rawIndicators?.perp) || (tick && tick === staleTick.current ? null : tick?.perp)
+                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(rawIndicators); staleTick.current = latestTick.current; fetchStatus() }} />
+              }}
             </LiveTick>
           </Disclosure>
         </div>
