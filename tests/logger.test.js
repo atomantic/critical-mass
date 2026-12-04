@@ -1,8 +1,6 @@
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { log, createContextLogger } = require('../src/logger');
 
@@ -27,6 +25,14 @@ const captureConsole = () => {
 };
 
 describe('structured logger', () => {
+  it('exports only log and createContextLogger, re-exported from the console logger', () => {
+    const logger = require('../src/logger');
+    const consoleLogger = require('../src/console-logger');
+    assert.deepEqual(Object.keys(logger).sort(), ['createContextLogger', 'log']);
+    assert.equal(logger.log, consoleLogger.log);
+    assert.equal(logger.createContextLogger, consoleLogger.createContextLogger);
+  });
+
   it('routes contextual ERROR to console.error while preserving legacy operator text and merged context', () => {
     const capture = captureConsole();
 
@@ -124,141 +130,6 @@ describe('structured logger', () => {
     assert.equal(capture.calls.length, 1);
     assert.equal(capture.calls[0].channel, 'log');
     assert.equal(capture.calls[0].line, 'ℹ️ startup complete {"exchange":"coinbase"}');
-  });
-});
-
-describe('getLogFile and transaction writes route per fund (issue #543)', () => {
-  const pathsModulePath = require.resolve('../src/paths');
-  const fundPathsModulePath = require.resolve('../src/fund-paths');
-  const loggerModulePath = require.resolve('../src/logger');
-  const configUtilsModulePath = require.resolve('../src/config-utils');
-
-  /** @type {string|null} */
-  let tmpDir = null;
-  /** @type {any} */
-  let loggerModule = null;
-  /** @type {any} */
-  let configUtils = null;
-  /** @type {(() => (string|null))|null} */
-  let originalGetDefaultPair = null;
-
-  // Force paths.js/fund-paths.js/logger.js to re-evaluate their top-level
-  // `require`s against a freshly-mutated DATA_DIR, the same delete-cache/
-  // re-require idiom tests/migration-pair-layout.test.js uses.
-  const freshLogger = (dataDir) => {
-    const pathsModule = require('../src/paths');
-    pathsModule.DATA_DIR = dataDir;
-    delete require.cache[fundPathsModulePath];
-    delete require.cache[loggerModulePath];
-    return require('../src/logger');
-  };
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'logger-per-fund-test-'));
-    configUtils = require('../src/config-utils');
-    originalGetDefaultPair = configUtils.getDefaultPair;
-    configUtils.getDefaultPair = () => 'BTC-USDC';
-    loggerModule = freshLogger(tmpDir);
-  });
-
-  afterEach(() => {
-    configUtils.getDefaultPair = originalGetDefaultPair;
-    delete require.cache[fundPathsModulePath];
-    delete require.cache[loggerModulePath];
-    delete require.cache[configUtilsModulePath];
-    delete require.cache[pathsModulePath];
-    if (tmpDir && fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
-    tmpDir = null;
-    loggerModule = null;
-    configUtils = null;
-  });
-
-  describe('legacy header migration (issue #907)', () => {
-    const legacyHeader = 'Date\tType\tPrice';
-    const legacy = `${legacyHeader}\n2024-01-01\tBUY\t100\n`;
-    const file = () => path.join(tmpDir, 'coinbase', 'BTC-USDC', 'transactions.tsv');
-    const seed = (content) => {
-      fs.mkdirSync(path.dirname(file()), { recursive: true });
-      fs.writeFileSync(file(), content);
-    };
-
-    it('migrates via temp+rename and keeps a one-time backup', () => {
-      seed(legacy);
-      if (process.platform !== 'win32') fs.chmodSync(file(), 0o644);
-      loggerModule.ensureLogFile('coinbase', 'BTC-USDC');
-      assert.equal(fs.readFileSync(file(), 'utf8'), `Timestamp\t${legacyHeader}\n\t2024-01-01\tBUY\t100\n`);
-      const backup = `${file()}.pre-timestamp-migration`;
-      assert.equal(fs.readFileSync(backup, 'utf8'), legacy);
-      if (process.platform !== 'win32') {
-        assert.equal(fs.statSync(file()).mode & 0o777, 0o600);
-        assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
-      }
-      assert.deepEqual(fs.readdirSync(path.dirname(file())).filter(f => f.endsWith('.tmp')), []);
-    });
-
-    it('leaves the original byte-identical when the write fails', () => {
-      seed(legacy);
-      const origRename = fs.renameSync;
-      fs.renameSync = () => { throw new Error('ENOSPC'); };
-      try {
-        assert.throws(() => loggerModule.ensureLogFile('coinbase', 'BTC-USDC'), /ENOSPC/);
-      } finally {
-        fs.renameSync = origRename;
-      }
-      assert.equal(fs.readFileSync(file(), 'utf8'), legacy);
-      assert.deepEqual(fs.readdirSync(path.dirname(file())).filter(f => f.endsWith('.tmp')), []);
-    });
-
-    it('does not touch migrated or header-only files', () => {
-      const migrated = `Timestamp\t${legacyHeader}\nT\t2024-01-01\tBUY\t100\n`;
-      seed(migrated);
-      loggerModule.ensureLogFile('coinbase', 'BTC-USDC');
-      assert.equal(fs.readFileSync(file(), 'utf8'), migrated);
-      seed('Timestamp\tDate\n');
-      loggerModule.ensureLogFile('coinbase', 'BTC-USDC');
-      assert.equal(fs.readFileSync(file(), 'utf8'), 'Timestamp\tDate\n');
-      assert.equal(fs.existsSync(`${file()}.pre-timestamp-migration`), false);
-    });
-  });
-
-  it('resolves a named pair under the pair directory', () => {
-    const logFile = loggerModule.getLogFile('coinbase', 'ETH-USDC');
-    assert.equal(logFile, path.join(tmpDir, 'coinbase', 'ETH-USDC', 'transactions.tsv'));
-  });
-
-  it('omitting pair falls back to the exchange default pair', () => {
-    const logFile = loggerModule.getLogFile('coinbase');
-    assert.equal(logFile, path.join(tmpDir, 'coinbase', 'BTC-USDC', 'transactions.tsv'));
-  });
-
-  it('two funds on one exchange write to distinct files', () => {
-    const state = { usdcFundSize: 100, assetReserves: 0, outstandingOrdersUSDC: 0, outstandingOrdersAsset: 0 };
-    loggerModule.logBuy({ price: 100, assetAmount: 1, usdcAmount: 100, orderId: 'buy-btc' }, state, 'coinbase', 'BTC-USDC');
-    loggerModule.logBuy({ price: 3000, assetAmount: 1, usdcAmount: 3000, orderId: 'buy-eth' }, state, 'coinbase', 'ETH-USDC');
-
-    const btcFile = path.join(tmpDir, 'coinbase', 'BTC-USDC', 'transactions.tsv');
-    const ethFile = path.join(tmpDir, 'coinbase', 'ETH-USDC', 'transactions.tsv');
-    assert.ok(fs.existsSync(btcFile));
-    assert.ok(fs.existsSync(ethFile));
-    if (process.platform !== 'win32') {
-      assert.equal(fs.statSync(btcFile).mode & 0o777, 0o600);
-      assert.equal(fs.statSync(ethFile).mode & 0o777, 0o600);
-    }
-
-    for (const [file, orderId] of [[btcFile, 'buy-btc'], [ethFile, 'buy-eth']]) {
-      const [header, row, ...extra] = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
-      const orderIdColumn = header.split('\t').indexOf('Order ID');
-      assert.equal(row.split('\t')[orderIdColumn], orderId);
-      assert.deepEqual(extra, []);
-    }
-  });
-
-  it('writes to the default-pair fund when logBuy omits the pair', () => {
-    const state = { usdcFundSize: 100, assetReserves: 0, outstandingOrdersUSDC: 0, outstandingOrdersAsset: 0 };
-    loggerModule.logBuy({ price: 100, assetAmount: 1, usdcAmount: 100, orderId: 'buy-default' }, state, 'coinbase');
-
-    const file = path.join(tmpDir, 'coinbase', 'BTC-USDC', 'transactions.tsv');
-    assert.match(fs.readFileSync(file, 'utf8'), /\bbuy-default\b/);
   });
 });
 

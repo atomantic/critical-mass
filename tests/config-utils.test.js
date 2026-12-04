@@ -935,7 +935,7 @@ describe('getEnabledExchanges', () => {
 describe('getRequiredFunds', () => {
   afterEach(() => mock.restoreAll());
 
-  it('returns Simple DCA funds with enabled:true and regime funds whose running flag is set', () => {
+  it('returns only funds whose regime running flag is set, ignoring a stored fund-level enabled', () => {
     const baseConfig = {
       exchanges: {
         coinbase: { pairs: {
@@ -951,8 +951,8 @@ describe('getRequiredFunds', () => {
     const realExistsSync = fs.existsSync;
     mock.method(fs, 'existsSync', (filePath) => filePath === runningFlag || realExistsSync(filePath));
     const result = configUtils.getRequiredFunds();
-    assert.deepStrictEqual(result.map((f) => f.pair).sort(), ['BTC-USDC', 'ETH-USDC']);
-    assert.deepStrictEqual(configUtils.getEnabledFunds().map((f) => f.pair), ['ETH-USDC']);
+    assert.deepStrictEqual(result.map((f) => f.pair), ['BTC-USDC']);
+    assert.equal('getEnabledFunds' in configUtils, false);
   });
 });
 

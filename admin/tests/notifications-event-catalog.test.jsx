@@ -12,7 +12,9 @@ import { renderWithToasts as render } from './renderWithToasts'
 const CONFIG = {
   enabled: true,
   telegram: { botToken: '••••', chatId: '123' },
-  events: { buy_filled: true, entry_filled: true, depth_pause: false },
+  events: {
+    buy_filled: true, entry_filled: true, depth_pause: false, sell_placed: true, orders_consolidated: true,
+  },
   rateLimitMs: 5000,
   dailySummaryHour: 8,
   quietHours: { enabled: false, start: 23, end: 7 },
@@ -50,17 +52,18 @@ it('renders the eight formerly unmutable event types, on by default, each with i
   }
 })
 
-it('renders Sell Placed and Orders Consolidated under a Simple DCA heading', async () => {
+it('renders no Simple DCA heading', async () => {
   await setup()
-  const group = await groupOf('Simple DCA')
-  expect(within(group).getByLabelText('Sell Placed')).toBeTruthy()
-  expect(within(group).getByLabelText('Orders Consolidated')).toBeTruthy()
+  await groupOf('Critical')
+  expect(screen.queryByRole('heading', { name: /^Simple DCA/ })).toBeNull()
 })
 
 it('never renders the legacy keys and strips them on save, while a new switch is sent', async () => {
   const api = await setup()
   expect(screen.queryByLabelText('Entry Filled')).toBeNull()
   expect(screen.queryByLabelText('Depth Pause')).toBeNull()
+  expect(screen.queryByLabelText('Sell Placed')).toBeNull()
+  expect(screen.queryByLabelText('Orders Consolidated')).toBeNull()
 
   const critical = await groupOf('Critical')
   await act(async () => { fireEvent.click(within(critical).getByLabelText('API Key Denied')) })
@@ -71,6 +74,8 @@ it('never renders the legacy keys and strips them on save, while a new switch is
   expect(body.events.api_key_denied).toBe(false)
   expect(body.events).not.toHaveProperty('entry_filled')
   expect(body.events).not.toHaveProperty('depth_pause')
+  expect(body.events).not.toHaveProperty('sell_placed')
+  expect(body.events).not.toHaveProperty('orders_consolidated')
 })
 
 it('renders one control per catalog switch that is not legacy', async () => {

@@ -6,10 +6,8 @@
 const dcaLegacyState = require('../dca-legacy-state');
 const regimeStateStore = require('../regime-state-store');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
-const { buildActiveFundSummary } = require('../fund-summary');
 const {
   getFundConfig,
-  getGlobalConfig,
   getConfiguredFunds,
   getEnabledExchanges,
   resolveConfiguredPair,
@@ -80,7 +78,6 @@ module.exports = (app, deps) => {
 
     const exchanges = funds.map(({ exchange, pair }) => {
       const config = getFundConfig(exchange, pair);
-      const strategy = config.dcaStrategy || 'fixed';
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
       const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render
@@ -95,7 +92,6 @@ module.exports = (app, deps) => {
         enabled: config.enabled,
         dryRun: config.dryRun,
         productId: config.productId,
-        strategy,
         regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
         engineDown,
         hasRegimeConfig,
@@ -106,8 +102,7 @@ module.exports = (app, deps) => {
       };
     });
 
-    const globalConfig = getGlobalConfig();
-    res.json({ exchanges, enabled, simpleDcaEnabled: globalConfig.simpleDcaEnabled ?? false });
+    res.json({ exchanges, enabled });
   });
 
   // ========= Fund Management =========
@@ -331,13 +326,13 @@ module.exports = (app, deps) => {
     res.json(state);
   }));
 
-  // Get summary for an exchange/fund.
-  // Match App.jsx's strategy selection. With Simple DCA disabled, keep using
-  // regime data even when the config still carries a legacy DCA strategy.
+  // Get summary for an exchange/fund: what the Config tab reads. State, fills
+  // and P&L come from the regime routes. `config.regime` is the fund's stored
+  // block only (a field never saved is absent); the admin fills those from
+  // the shared REGIME_DEFAULTS.
   app.get('/api/:exchange/summary', fundRoute((req, res) => {
     const { exchange, pair } = req.fund;
-
-    res.json(buildActiveFundSummary(exchange, pair));
+    res.json({ exchange, config: getFundConfig(exchange, pair) });
   }));
 
   // Get candles for an exchange/fund (for charts)

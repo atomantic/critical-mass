@@ -359,27 +359,10 @@ const getEnabledExchanges = () => {
 };
 
 /**
- * Get list of enabled funds across all exchanges.
- * @returns {Array<{exchange: string, pair: string}>}
- */
-const getEnabledFunds = () => {
-  const config = loadConfig();
-  const funds = [];
-  for (const [exchange, block] of Object.entries(config.exchanges || {})) {
-    const normalized = normalizeExchangeBlock(block);
-    for (const [pair, fundBlock] of Object.entries(normalized.pairs || {})) {
-      if (fundBlock.enabled === true) {
-        funds.push({ exchange, pair });
-      }
-    }
-  }
-  return funds;
-};
-
-/**
- * Funds meant to be trading now: a regime fund whose running flag is set
- * (the flag Start sets and Stop clears) or a Simple DCA fund with fund-level
- * `enabled`. This is the set whose failures degrade the /api/health roll-up.
+ * Funds meant to be trading now: those whose regime running flag is set (the
+ * flag Start sets and Stop clears). A stored fund-level `enabled` does not
+ * count; it only governed the removed Simple DCA engine. This is the set whose
+ * failures degrade the /api/health roll-up.
  * @returns {Array<{exchange: string, pair: string}>}
  */
 const getRequiredFunds = () => {
@@ -387,8 +370,8 @@ const getRequiredFunds = () => {
   const funds = [];
   for (const [exchange, block] of Object.entries(config.exchanges || {})) {
     const normalized = normalizeExchangeBlock(block);
-    for (const [pair, fundBlock] of Object.entries(normalized.pairs || {})) {
-      if (fundBlock.enabled === true || shouldAutoResumeRegime(exchange, pair)) {
+    for (const pair of Object.keys(normalized.pairs || {})) {
+      if (shouldAutoResumeRegime(exchange, pair)) {
         funds.push({ exchange, pair });
       }
     }
@@ -782,7 +765,6 @@ module.exports = {
   getFundsForExchange,
   resolveConfiguredPair,
   requireFundPair,
-  getEnabledFunds,
   getRequiredFunds,
   getFundConfig,
   isDryRunFund,

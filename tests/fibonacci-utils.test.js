@@ -2,17 +2,14 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const {
-  FIBONACCI,
-  getFibonacciMultiplier,
-  getFibonacciBuyAmount,
-  getAverageCostBasis,
-  getFibonacciSellPrice,
-  getFibonacciSellQuantity,
-  createInitialFibState,
-  resetFibState,
-  getUncoveredFibBuys,
-} = require('../src/fibonacci-utils');
+const fibonacciUtils = require('../src/fibonacci-utils');
+const { FIBONACCI, getFibonacciMultiplier, getLegacyFibCycleSoldAsset } = fibonacciUtils;
+
+describe('fibonacci-utils exports', () => {
+  it('keeps only the sequence lookup and the legacy state reader helper', () => {
+    assert.deepEqual(Object.keys(fibonacciUtils).sort(), ['FIBONACCI', 'getFibonacciMultiplier', 'getLegacyFibCycleSoldAsset']);
+  });
+});
 
 // ============================================================================
 // FIBONACCI constant
@@ -79,152 +76,23 @@ describe('getFibonacciMultiplier', () => {
 });
 
 // ============================================================================
-// getFibonacciBuyAmount
+// getLegacyFibCycleSoldAsset
 // ============================================================================
-describe('getFibonacciBuyAmount', () => {
-  it('returns baseAmount at position 0 (multiplier is 1)', () => {
-    assert.equal(getFibonacciBuyAmount(0, 100), 100);
+describe('getLegacyFibCycleSoldAsset', () => {
+  const active = { fibActiveSellOrderId: 'sell-1', fibSellOrderCoveredAsset: 1, fibPendingHoldback: 0.1, outstandingOrdersAsset: 0.6 };
+
+  it('recovers the sold partial as coverage less holdback less the outstanding remainder', () => {
+    assert.ok(Math.abs(getLegacyFibCycleSoldAsset(active) - 0.3) < 1e-12);
   });
 
-  it('scales correctly at position 5 (multiplier is 8)', () => {
-    assert.equal(getFibonacciBuyAmount(5, 50), 400);
+  it('reads nothing sold without an active sell or a coverage snapshot', () => {
+    assert.equal(getLegacyFibCycleSoldAsset({ ...active, fibActiveSellOrderId: null }), 0);
+    const { fibSellOrderCoveredAsset: _omit, ...legacy } = active;
+    assert.equal(getLegacyFibCycleSoldAsset(legacy), 0);
   });
 
-  it('returns 0 when baseAmount is 0', () => {
-    assert.equal(getFibonacciBuyAmount(10, 0), 0);
+  it('reads dust and negative remainders as zero', () => {
+    assert.equal(getLegacyFibCycleSoldAsset({ ...active, outstandingOrdersAsset: 0.9 - 5e-9 }), 0);
+    assert.equal(getLegacyFibCycleSoldAsset({ ...active, outstandingOrdersAsset: 2 }), 0);
   });
-
-  it('handles fractional baseAmount', () => {
-    const result = getFibonacciBuyAmount(2, 0.5);
-    assert.equal(result, 1); // multiplier 2 * 0.5 = 1
-  });
-
-  it('returns baseAmount for negative positions (multiplier defaults to 1)', () => {
-    assert.equal(getFibonacciBuyAmount(-5, 25), 25);
-  });
-});
-
-// ============================================================================
-// getAverageCostBasis
-// ============================================================================
-describe('getAverageCostBasis', () => {
-  it('returns 0 when cumulativeBTC is 0', () => {
-    assert.equal(getAverageCostBasis(1000, 0), 0);
-  });
-
-  it('returns 0 when cumulativeBTC is negative', () => {
-    assert.equal(getAverageCostBasis(1000, -0.5), 0);
-  });
-
-  it('calculates correct average cost basis', () => {
-    // $10,000 spent for 0.1 BTC = $100,000 per BTC
-    assert.equal(getAverageCostBasis(10000, 0.1), 100000);
-  });
-
-  it('handles zero cost with positive BTC', () => {
-    assert.equal(getAverageCostBasis(0, 0.5), 0);
-  });
-});
-
-// ============================================================================
-// getFibonacciSellPrice
-// ============================================================================
-describe('getFibonacciSellPrice', () => {
-  it('applies markup correctly', () => {
-    // $100,000 cost basis with 5% markup = $105,000
-    assert.equal(getFibonacciSellPrice(100000, 5), 105000);
-  });
-
-  it('returns cost basis when markup is 0%', () => {
-    assert.equal(getFibonacciSellPrice(50000, 0), 50000);
-  });
-
-  it('handles 100% markup', () => {
-    assert.equal(getFibonacciSellPrice(50000, 100), 100000);
-  });
-
-  it('handles negative markup (selling below cost)', () => {
-    // $100,000 with -10% markup = $90,000
-    assert.equal(getFibonacciSellPrice(100000, -10), 90000);
-  });
-});
-
-// ============================================================================
-// getFibonacciSellQuantity
-// ============================================================================
-describe('getFibonacciSellQuantity', () => {
-  it('holds back the correct percentage', () => {
-    // 1 BTC with 10% holdback = sell 0.9 BTC
-    assert.equal(getFibonacciSellQuantity(1, 10), 0.9);
-  });
-
-  it('sells everything when holdback is 0%', () => {
-    assert.equal(getFibonacciSellQuantity(0.5, 0), 0.5);
-  });
-
-  it('sells nothing when holdback is 100%', () => {
-    assert.equal(getFibonacciSellQuantity(0.5, 100), 0);
-  });
-
-  it('returns 0 when cumulativeBTC is 0', () => {
-    assert.equal(getFibonacciSellQuantity(0, 25), 0);
-  });
-});
-
-// ============================================================================
-// createInitialFibState
-// ============================================================================
-describe('createInitialFibState', () => {
-  it('returns an object with all expected fields', () => {
-    const state = createInitialFibState();
-    assert.equal(state.fibPosition, 0);
-    assert.equal(state.fibCycleStartTime, null);
-    assert.equal(state.fibCumulativeCost, 0);
-    assert.equal(state.fibCumulativeAsset, 0);
-    assert.equal(state.fibActiveSellOrderId, null);
-    assert.equal(state.fibPendingHoldback, 0);
-  });
-
-  it('returns a new object on each call (no shared references)', () => {
-    const state1 = createInitialFibState();
-    const state2 = createInitialFibState();
-    assert.notEqual(state1, state2);
-    assert.deepStrictEqual(state1, state2);
-  });
-});
-
-// ============================================================================
-// resetFibState
-// ============================================================================
-describe('resetFibState', () => {
-  it('returns the same shape as createInitialFibState', () => {
-    const initial = createInitialFibState();
-    const reset = resetFibState();
-    assert.deepStrictEqual(reset, initial);
-  });
-
-  it('returns a fresh object on each call', () => {
-    const reset1 = resetFibState();
-    const reset2 = resetFibState();
-    assert.notEqual(reset1, reset2);
-  });
-});
-
-describe('getUncoveredFibBuys', () => {
-  const cases = [
-    ['legacy absent coverage', { fibCumulativeAsset: 3, fibCumulativeCost: 60, fibPosition: 4, fibSellOrderCoveredCost: 20 }, { asset: 0, cost: 0, position: 0 }],
-    ['explicit zero coverage', { fibCumulativeAsset: 3, fibCumulativeCost: 60, fibPosition: 4, fibSellOrderCoveredAsset: 0, fibSellOrderCoveredCost: 0, fibSellOrderCoveredPosition: 0 }, { asset: 3, cost: 60, position: 4 }],
-    ['multiple uncovered buys', { fibCumulativeAsset: 3, fibCumulativeCost: 60, fibPosition: 4, fibSellOrderCoveredAsset: 1, fibSellOrderCoveredCost: 20, fibSellOrderCoveredPosition: 2 }, { asset: 2, cost: 40, position: 2 }],
-    ['fully covered', { fibCumulativeAsset: 1, fibCumulativeCost: 20, fibPosition: 2, fibSellOrderCoveredAsset: 1, fibSellOrderCoveredCost: 20, fibSellOrderCoveredPosition: 2 }, { asset: 0, cost: 0, position: 0 }],
-    ['missing cumulative fields retain zero fallback and negative differences', { fibSellOrderCoveredAsset: 1, fibSellOrderCoveredCost: 20, fibSellOrderCoveredPosition: 2 }, { asset: -1, cost: -20, position: -2 }],
-    ['incomplete snapshot retains NaN', { fibCumulativeAsset: 3, fibSellOrderCoveredAsset: 0 }, { asset: 3, cost: NaN, position: NaN }],
-    ['null asset snapshot uses arithmetic coercion', { fibCumulativeAsset: 3, fibSellOrderCoveredAsset: null, fibSellOrderCoveredCost: null, fibSellOrderCoveredPosition: null }, { asset: 3, cost: 0, position: 0 }],
-  ];
-  for (const [name, state, expected] of cases) {
-    it(name, () => {
-      const before = { ...state };
-      assert.deepEqual(getUncoveredFibBuys(Object.freeze(state)), expected);
-      assert.deepEqual(state, before);
-    });
-  }
 });

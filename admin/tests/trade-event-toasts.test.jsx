@@ -28,6 +28,8 @@ describe('trade event toasts', () => {
       expect(TOAST_TRADE_EVENT_TYPES.has(type)).toBe(true)
     }
     expect(TOAST_TRADE_EVENT_TYPES.has('price_check')).toBe(false)
+    expect([...TOAST_TRADE_EVENT_TYPES].sort())
+      .toEqual(['body_tp_filled', 'buy_filled', 'error', 'fund_closed', 'fund_draining', 'tp_filled'])
   })
 
   it('produces one toast for a take-profit event', () => {
