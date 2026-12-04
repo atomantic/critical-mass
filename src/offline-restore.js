@@ -30,7 +30,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { acquireIdentityLock } = require('./file-lock');
+const { acquireLock } = require('./file-lock');
 const {
   PREFIX,
   evidenceEnabled,
@@ -79,8 +79,8 @@ const withOperatorLock = async (dataDir, operation) => {
     return refuse('writer-registration-disabled', `The data directory ${dataDir} does not exist. Run \`npm start\` once to initialize it and enable writer registration. No files were changed.`);
   }
   const lockPath = path.join(dataDir, OPERATOR_LOCK);
-  const release = acquireIdentityLock(lockPath, {
-    // A dead owner is retired on one attempt and acquired on the next poll.
+  const release = acquireLock(lockPath, {
+    // A dead owner is retired and the lock taken in the same attempt.
     waitMs: 250, pollMs: 25, candidatePrefix: `${lockPath}.new-`,
     invalidOwner: () => new Error(`Unrecognized contents in ${lockPath}; check that no offline restore is running, then remove it.`),
   });

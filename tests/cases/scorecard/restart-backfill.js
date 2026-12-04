@@ -179,11 +179,12 @@ describe('stale maintenance lock', () => {
   const { withScorecardLock, lockPath } = require('../../../src/updown/scorecard-maintenance');
   const { createScorecard } = require('../../../src/updown/scorecard');
 
+  const ownerName = `${process.pid}-${require('crypto').randomUUID()}`
   const staleLock = (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-stale-lock-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     fs.mkdirSync(lockPath(directory));
-    fs.writeFileSync(path.join(lockPath(directory), 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: '2026-01-01T00:00:00.000Z' }));
+    fs.writeFileSync(path.join(lockPath(directory), ownerName), JSON.stringify({ startedAt: '2026-01-01T00:00:00.000Z' }));
     return directory;
   };
 
@@ -192,10 +193,10 @@ describe('stale maintenance lock', () => {
     let ran = false;
     await assert.rejects(
       withScorecardLock(directory, async () => { ran = true; }, { timeoutMs: 60 }),
-      (err) => err.code === 'SCORECARD_LOCK_BUSY' && new RegExp(`owner pid ${process.pid}`).test(err.message),
+      (err) => err.code === 'SCORECARD_LOCK_BUSY' && new RegExp(`owner pid ${process.pid} since 2026-01-01`).test(err.message),
     );
     assert.equal(ran, false);
-    assert.equal(fs.existsSync(path.join(lockPath(directory), 'owner.json')), true);
+    assert.equal(fs.existsSync(path.join(lockPath(directory), ownerName)), true);
   });
 
   it('lets scorecard startup finish by skipping retention', async (t) => {
@@ -275,42 +276,37 @@ describe('dead-owner maintenance lock reclaim', () => {
     const { spawnSync } = require('child_process');
     return spawnSync(process.execPath, ['-e', '0']).pid;
   };
-  const lockWith = (t, ownerJson, ageMs = 60_000) => {
+  const lockWith = (t, pid) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-dead-lock-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     fs.mkdirSync(lockPath(directory));
-    fs.writeFileSync(path.join(lockPath(directory), 'owner.json'), ownerJson);
-    const when = new Date(Date.now() - ageMs);
-    fs.utimesSync(lockPath(directory), when, when);
+    fs.writeFileSync(path.join(lockPath(directory), `${pid}-${require('crypto').randomUUID()}`), JSON.stringify({ host: 'old-container' }));
     return directory;
   };
 
   it('reclaims a lock owned by a dead process from another hostname', (t) => {
-    const directory = lockWith(t, JSON.stringify({ pid: deadPid(), host: 'old-container' }));
+    const pid = deadPid();
+    const directory = lockWith(t, pid);
     t.mock.method(console, 'warn', () => {});
     const release = acquireScorecardLock(directory);
     assert.equal(typeof release, 'function');
-    const owner = JSON.parse(fs.readFileSync(path.join(lockPath(directory), 'owner.json'), 'utf8'));
-    assert.equal(owner.pid, process.pid);
+    const [owner] = fs.readdirSync(lockPath(directory));
+    assert.ok(owner.startsWith(`${process.pid}-`));
     release();
     assert.deepEqual(fs.readdirSync(directory), []);
   });
 
   it('never reclaims a lock owned by a live process', (t) => {
-    const directory = lockWith(t, JSON.stringify({ pid: process.pid, host: os.hostname() }));
+    const directory = lockWith(t, process.pid);
     assert.equal(acquireScorecardLock(directory), null);
-    assert.equal(fs.existsSync(path.join(lockPath(directory), 'owner.json')), true);
+    assert.equal(fs.readdirSync(lockPath(directory)).length, 1);
   });
 
-  it('treats an unreadable owner file as live', (t) => {
-    const directory = lockWith(t, '{not json');
+  it('treats unrecognized lock contents as held', (t) => {
+    const directory = lockWith(t, deadPid());
+    fs.writeFileSync(path.join(lockPath(directory), 'owner.json'), '{not json');
     assert.equal(acquireScorecardLock(directory), null);
-    assert.equal(fs.existsSync(lockPath(directory)), true);
-  });
-
-  it('keeps a dead owner\'s lock inside the grace period', (t) => {
-    const fresh = lockWith(t, JSON.stringify({ pid: deadPid(), host: os.hostname() }), 0);
-    assert.equal(acquireScorecardLock(fresh), null);
+    assert.equal(fs.readdirSync(lockPath(directory)).length, 2);
   });
 });
 

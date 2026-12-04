@@ -2,18 +2,18 @@
 /**
  * Backup archive parsing and validation
  *
- * Reads a backup ZIP's central directory and refuses unsafe or ambiguous member
- * paths, reads and validates the configuration manifest, and decides whether an
- * archive is restorable (integrity, manifest, DCA-import journals, accounting
- * payloads). Every reader is async so no request path blocks the event loop.
+ * Lists a backup ZIP with Info-ZIP and refuses unsafe or ambiguous member
+ * paths, extracts it into a private staging directory and re-checks what was
+ * actually written, reads and validates the configuration manifest, and decides
+ * whether an archive is restorable (integrity, manifest, DCA-import journals,
+ * accounting payloads). Every reader is async so no request path blocks the
+ * event loop. Archives are only ever created by this install's backup service
+ * inside the owner-only backups directory; there is no upload path.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { jsonReadError } = require('./json-diagnostics');
-const { PassThrough } = require('node:stream');
-const { spawn } = require('child_process');
-const { crc32 } = require('node:zlib');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
 const { isPlainObject } = require('./value-guards');
 const { legacyRootArtifactTarget } = require('./migration');
@@ -24,8 +24,6 @@ const {
   isProtectedNonPortableSegment,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
-  ROOT_COMPARE_MAX_BYTES,
-  SPAWN_TIMEOUT_MS,
   spawnAsync,
   unzipMember,
 } = require('./backup-common');
@@ -39,292 +37,126 @@ const PROTECTED_ARCHIVE_NAMES = new Set([
   ...PER_FUND_FILES, FUND_STATE_MANIFEST_FILENAME, DCA_IMPORT_JOURNAL_FILENAME, 'updown-state.json',
 ].map((name) => name.normalize('NFC').toLowerCase()));
 
+// Info-ZIP's listing is exact only for printable ASCII: Apple's build renders
+// other bytes as "?" or a stray lead byte, and every build renders control
+// characters as "^X". Other listed names get only the structural checks until
+// staging re-checks the exact names extracted.
+const isExactListedName = (name) => /^[ -~]*$/.test(name) && !/[?^]/.test(name);
+
+/** @returns {{ok: false, code: string, error: string}} */
+const unsafePaths = (detail) => ({
+  ok: false,
+  code: 'archive-unsafe-paths',
+  error: `Archive contains unsafe or ambiguous paths: ${detail}. No files were changed.`,
+});
+
+/** @returns {{ok: false, code: string, error: string}} */
+const archiveCorrupt = (detail) => ({
+  ok: false,
+  code: 'archive-corrupt',
+  error: `Archive failed its integrity check: ${detail}. No files were changed.`,
+});
+
 /**
- * Validate member destinations before extraction. unzip collapses dot and
- * repeated-slash components, so two differently-spelled names can overwrite
- * the same staged file. Retain the original spelling for unzip -p while using
- * the normalized path for every layout, manifest and payload decision.
+ * Validate member paths. unzip collapses dot and repeated-slash components, so
+ * two differently-spelled names can overwrite the same staged file. Retain the
+ * original spelling for unzip -p while using the normalized path for every
+ * layout, manifest and payload decision.
  *
- * Reject links (including parent-directory links), path traversal, ambiguous
- * names, and file/directory collisions before unzip can touch staging. Case
- * and Unicode-equivalent spellings are refused for portable restores on
- * case-insensitive or normalization-insensitive filesystems.
- * @returns {{ok: true, entries: string[], members: Map<string, string>, files: Array<{path: string, size: number, crc: number, mode: number}>} | {ok: false, code: string, error: string}}
+ * Reject path traversal, absolute and drive paths, control characters, ambiguous
+ * names, and file/directory collisions. Case and Unicode-equivalent spellings
+ * are refused for portable restores on case-insensitive or
+ * normalization-insensitive filesystems.
+ * @param {string[]} names - Member names; directories end with "/"
+ * @param {{listed?: boolean}} [options] - Names come from an unzip listing rather than the staged files
+ * @returns {{ok: true, entries: string[], members: Map<string, string>} | {ok: false, code: string, error: string}}
  */
-const parseArchivePaths = (records) => {
-  /** @returns {{ok: false, code: string, error: string}} */
-  const refuse = (detail) => ({
-    ok: false,
-    code: 'archive-unsafe-paths',
-    error: `Archive contains unsafe or ambiguous paths: ${detail}. No files were changed.`,
-  });
-  const files = [];
+const parseArchivePaths = (names, { listed = false } = {}) => {
   const entries = [];
   const members = new Map();
   const destinations = new Map();
-  for (const { name, directory, size, crc, mode } of records) {
-    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\\\x00-\x1f\x7f\ufffd]/.test(name)) {
-      return refuse(`unsafe member ${JSON.stringify(name)}`);
+  for (const name of names) {
+    const directory = name.endsWith('/');
+    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\\\x00-\x1f\x7f]/.test(name) || (!listed && name.includes('\ufffd'))) {
+      return unsafePaths(`unsafe member ${JSON.stringify(name)}`);
     }
     const parts = name.split('/');
-    if (parts.includes('..')) return refuse(`unsafe member ${JSON.stringify(name)}`);
+    if (parts.includes('..')) return unsafePaths(`unsafe member ${JSON.stringify(name)}`);
     const segments = parts.filter((part) => part && part !== '.');
     if (!segments.length) {
       if (directory) continue;
-      return refuse(`unsafe member ${JSON.stringify(name)}`);
+      return unsafePaths(`unsafe member ${JSON.stringify(name)}`);
     }
+    const canonical = segments.join('/');
+    entries.push(directory ? `${canonical}/` : canonical);
+    if (!directory) members.set(canonical, name);
+    if (listed && !isExactListedName(name)) continue;
     for (const segment of segments) {
       const folded = segment.normalize('NFC').toLowerCase();
       const protectedName = PROTECTED_ARCHIVE_NAMES.has(folded) || isProtectedNonPortableSegment(folded);
-      if (protectedName && segment !== folded) return refuse(`ambiguous protected name ${JSON.stringify(name)}`);
+      if (protectedName && segment !== folded) return unsafePaths(`ambiguous protected name ${JSON.stringify(name)}`);
     }
-    const canonical = segments.join('/');
     for (let i = 1; i <= segments.length; i++) {
       const prefix = segments.slice(0, i).join('/');
       const key = prefix.normalize('NFC').toLowerCase();
       const kind = i < segments.length || directory ? 'directory' : 'file';
       const previous = destinations.get(key);
       if (previous && (previous.path !== prefix || previous.kind !== kind || kind === 'file')) {
-        return refuse(`conflicting members ${JSON.stringify(previous.name)} and ${JSON.stringify(name)}`);
+        return unsafePaths(`conflicting members ${JSON.stringify(previous.name)} and ${JSON.stringify(name)}`);
       }
       destinations.set(key, { path: prefix, kind, name });
     }
-    entries.push(directory ? `${canonical}/` : canonical);
-    if (!directory) {
-      members.set(canonical, name);
-      files.push({ path: canonical, size, crc, mode });
-    }
   }
-  return { ok: true, entries, members, files };
-};
-
-// Info-ZIP's text listing can render valid UTF-8 names lossily on macOS.
-// Parse the bounded central directory and verify each local name instead:
-// the same bytes drive both collision checks and unzip's eventual extraction.
-// The generator lets backup creation/preflight use async file reads while the
-// existing synchronous restore/inspection APIs share exactly the same rules.
-/** @returns {Generator<{position: number, length: number}, ReturnType<typeof parseArchivePaths>, Buffer>} */
-function* readArchiveDirectory(size) {
-  const fail = (reason) => { throw new Error(reason); };
-  if (size < 22) fail('missing end-of-directory record');
-  const tailStart = Math.max(0, size - 65557);
-  const tail = yield { position: tailStart, length: size - tailStart };
-  let end = -1;
-  for (let i = tail.length - 22; i >= 0; i--) {
-    if (tail.readUInt32LE(i) === 0x06054b50 && i + 22 + tail.readUInt16LE(i + 20) === tail.length) { end = i; break; }
-  }
-  if (end < 0) fail('missing end-of-directory record');
-  if (tail.readUInt16LE(end + 4) !== 0 || tail.readUInt16LE(end + 6) !== 0) fail('multi-disk ZIP is unsupported');
-  let count = tail.readUInt16LE(end + 10);
-  let centralSize = tail.readUInt32LE(end + 12);
-  let centralOffset = tail.readUInt32LE(end + 16);
-  if (count === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff) {
-    const locatorPos = tailStart + end - 20;
-    if (locatorPos < 0) fail('missing ZIP64 locator');
-    const locator = yield { position: locatorPos, length: 20 };
-    if (locator.readUInt32LE(0) !== 0x07064b50 || locator.readUInt32LE(4) !== 0 || locator.readUInt32LE(16) !== 1) fail('invalid ZIP64 locator');
-    const zip64Offset = Number(locator.readBigUInt64LE(8));
-    if (!Number.isSafeInteger(zip64Offset) || zip64Offset + 56 > locatorPos) fail('invalid ZIP64 directory');
-    const zip64 = yield { position: zip64Offset, length: 56 };
-    if (zip64.readUInt32LE(0) !== 0x06064b50 || zip64.readUInt32LE(16) !== 0 || zip64.readUInt32LE(20) !== 0) fail('invalid ZIP64 directory');
-    count = Number(zip64.readBigUInt64LE(32));
-    centralSize = Number(zip64.readBigUInt64LE(40));
-    centralOffset = Number(zip64.readBigUInt64LE(48));
-  } else if (tail.readUInt16LE(end + 8) !== count) fail('multi-disk ZIP is unsupported');
-  if (![count, centralSize, centralOffset].every(Number.isSafeInteger)
-    || count < 1 || centralSize > ROOT_COMPARE_MAX_BYTES
-    || centralOffset < 0 || centralOffset + centralSize > tailStart + end) fail('invalid central directory bounds');
-  const central = yield { position: centralOffset, length: centralSize };
-  // A leading UTF-8 BOM is part of a ZIP member name, not a text-file marker.
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  const decode = (bytes) => { try { return decoder.decode(bytes); } catch { return fail('member name is not valid UTF-8'); } };
-  const checkExtras = (extra, name) => {
-    for (let pos = 0; pos < extra.length;) {
-      if (pos + 4 > extra.length) fail('malformed member metadata');
-      const kind = extra.readUInt16LE(pos);
-      const length = extra.readUInt16LE(pos + 2);
-      pos += 4;
-      if (pos + length > extra.length) fail('malformed member metadata');
-      // Reject a competing Unicode path: unzip versions differ on which name
-      // they select. Identical names are unambiguous.
-      if (kind === 0x7075 && (length < 5 || extra[pos] !== 1 || decode(extra.subarray(pos + 5, pos + length)) !== name)) {
-        fail('ambiguous Unicode member name');
-      }
-      pos += length;
-    }
-  };
-  const records = [];
-  let cursor = 0;
-  for (let index = 0; index < count; index++) {
-    if (cursor + 46 > central.length || central.readUInt32LE(cursor) !== 0x02014b50) fail('malformed central directory');
-    const nameLength = central.readUInt16LE(cursor + 28);
-    const extraLength = central.readUInt16LE(cursor + 30);
-    const commentLength = central.readUInt16LE(cursor + 32);
-    const endEntry = cursor + 46 + nameLength + extraLength + commentLength;
-    if (endEntry > central.length) fail('malformed central directory');
-    const rawName = central.subarray(cursor + 46, cursor + 46 + nameLength);
-    const name = decode(rawName);
-    const extra = central.subarray(cursor + 46 + nameLength, cursor + 46 + nameLength + extraLength);
-    checkExtras(extra, name);
-    const attributes = central.readUInt32LE(cursor + 38);
-    const modeType = (attributes >>> 16) & 0o170000;
-    const host = central.readUInt16LE(cursor + 4) >>> 8;
-    if (modeType === 0o120000) fail('symbolic links are not supported');
-    if (host === 3 && modeType !== 0 && modeType !== 0o100000 && modeType !== 0o040000) fail('unsupported member type');
-    let localOffset = central.readUInt32LE(cursor + 42);
-    let memberSize = central.readUInt32LE(cursor + 24);
-    if (localOffset === 0xffffffff || memberSize === 0xffffffff) {
-      let found = false;
-      for (let pos = 0; pos < extra.length;) {
-        const kind = extra.readUInt16LE(pos), length = extra.readUInt16LE(pos + 2);
-        pos += 4;
-        if (kind === 1) {
-          let value = pos;
-          if (memberSize === 0xffffffff) {
-            if (value + 8 > pos + length) fail('invalid ZIP64 member size');
-            memberSize = Number(extra.readBigUInt64LE(value));
-            value += 8;
-          }
-          if (central.readUInt32LE(cursor + 20) === 0xffffffff) value += 8;
-          if (localOffset === 0xffffffff) {
-            if (value + 8 > pos + length) fail('invalid ZIP64 member offset');
-            localOffset = Number(extra.readBigUInt64LE(value));
-          }
-          found = true;
-          break;
-        }
-        pos += length;
-      }
-      if (!found) fail('missing ZIP64 member offset');
-    }
-    if (!Number.isSafeInteger(localOffset) || localOffset + 30 > centralOffset) fail('invalid local member offset');
-    const local = yield { position: localOffset, length: 30 };
-    if (local.readUInt32LE(0) !== 0x04034b50) fail('invalid local member header');
-    const localNameLength = local.readUInt16LE(26), localExtraLength = local.readUInt16LE(28);
-    if (localOffset + 30 + localNameLength + localExtraLength > centralOffset) fail('invalid local member bounds');
-    const localFields = yield { position: localOffset + 30, length: localNameLength + localExtraLength };
-    if (!localFields.subarray(0, localNameLength).equals(rawName)
-      || local.readUInt16LE(6) !== central.readUInt16LE(cursor + 8)) fail('local and central member names or flags differ');
-    checkExtras(localFields.subarray(localNameLength), name);
-    const directory = name.endsWith('/');
-    if (!Number.isSafeInteger(memberSize) || (directory && memberSize !== 0)) fail('invalid member size');
-    records.push({ name, directory, size: memberSize, crc: central.readUInt32LE(cursor + 16), mode: host === 3 ? (attributes >>> 16) & 0o777 : 0o644 });
-    cursor = endEntry;
-  }
-  if (cursor !== central.length) fail('unexpected central directory data');
-  return parseArchivePaths(records);
-}
-
-/** @returns {{ok: false, code: string, error: string}} */
-const archiveReadFailure = (error) => ({
-  ok: false, code: 'archive-unsafe-paths',
-  error: `Archive member metadata could not be verified: ${error.message}. No files were changed.`,
-});
-
-const inspectArchivePaths = (zipPath) => {
-  let fd;
-  try {
-    fd = fs.openSync(zipPath, 'r');
-    const reader = readArchiveDirectory(fs.fstatSync(fd).size);
-    let step = reader.next();
-    while (step.done === false) {
-      const data = Buffer.alloc(step.value.length);
-      if (fs.readSync(fd, data, 0, data.length, step.value.position) !== data.length) throw new Error('truncated archive');
-      step = reader.next(data);
-    }
-    return step.value;
-  } catch (error) { return archiveReadFailure(error); }
-  finally { if (fd !== undefined) fs.closeSync(fd); }
-};
-
-const inspectArchivePathsAsync = async (zipPath) => {
-  let fd;
-  try {
-    fd = await fs.promises.open(zipPath, 'r');
-    const reader = readArchiveDirectory((await fd.stat()).size);
-    let step = reader.next();
-    while (step.done === false) {
-      const data = Buffer.alloc(step.value.length);
-      if ((await fd.read(data, 0, data.length, step.value.position)).bytesRead !== data.length) throw new Error('truncated archive');
-      step = reader.next(data);
-    }
-    return step.value;
-  } catch (error) { return archiveReadFailure(error); }
-  finally { if (fd) await fd.close(); }
+  return { ok: true, entries, members };
 };
 
 /**
- * Info-ZIP streams the members in central-directory order. Only this process
- * creates files, using validated canonical names inside the private stage.
- * Even an in-place rewrite of the source during extraction cannot introduce
- * a link or choose an output path. Check each member's size and CRC against
- * the directory we inspected before accepting any of the staged bytes.
+ * List and check member paths without extracting anything.
+ * @param {string} zipPath
+ */
+const inspectArchivePathsAsync = async (zipPath) => {
+  const listing = await spawnAsync('unzip', ['-Z1', zipPath]);
+  const failure = checkTailFailure(listing, 'Archive listing failed');
+  if (failure) return archiveCorrupt(failure.error);
+  const names = listing.stdout.toString('utf8').split('\n').filter(Boolean);
+  if (!names.length) return archiveCorrupt('the archive has no members');
+  return parseArchivePaths(names, { listed: true });
+};
+
+/**
+ * Extract into the caller's private, empty staging directory, then check the
+ * files actually written: their exact names (the listing can be lossy), that
+ * they match the listing, and that each is a plain file or directory.
+ * Info-ZIP itself strips traversal components and defers creating links until
+ * every file is written, so a link can never redirect a member's write; the
+ * walk then refuses the archive if one was created.
+ * @param {string} zipPath
+ * @param {string} stageDir
  * @returns {Promise<{ok: true, entries: string[]} | {ok: false, code: string, error: string}>}
  */
 const extractArchiveToStage = async (zipPath, stageDir) => {
-  const archive = await inspectArchivePathsAsync(zipPath);
-  /** @returns {Promise<{ok: false, code: string, error: string}|null>} */
-  const integrityError = async (fallback) => {
-    // Keep the existing integrity diagnostic, including a missing unzip binary.
-    const result = await spawnAsync('unzip', ['-tq', zipPath]);
-    // Info-ZIP exit 1 is a warning. Linux reports it for mismatched local
-    // and central flags that macOS accepts. Keep the parser's specific
-    // refusal when metadata was already rejected on either platform.
-    if (archive.ok === false && !result.error && result.status === 1) return null;
-    const failure = checkTailFailure(result, 'Archive integrity check failed');
-    return failure || fallback
-      ? { ok: false, code: 'archive-corrupt', error: `Archive failed its integrity check: ${failure?.error ?? fallback}. No files were changed.` }
-      : null;
-  };
-  if (archive.ok === false) return (await integrityError(null)) ?? archive;
+  const listed = await inspectArchivePathsAsync(zipPath);
+  if (listed.ok === false) return listed;
+  const result = await spawnAsync('unzip', ['-q', '-n', zipPath, '-d', stageDir]);
+  const failure = checkTailFailure(result, 'Archive integrity check failed');
+  if (failure) return archiveCorrupt(failure.error);
 
-  const child = spawn('unzip', ['-p', zipPath], { stdio: ['ignore', 'pipe', 'ignore'], timeout: SPAWN_TIMEOUT_MS, killSignal: 'SIGKILL' });
-  const closed = new Promise((resolve) => {
-    child.once('error', (error) => resolve(error.message));
-    child.once('close', (code) => resolve(code === 0 ? null : 'Archive integrity check failed'));
-  });
-  // Take ownership of stdout immediately. Node drains an unconsumed pipe
-  // when a short-lived child exits while the first destination is opening.
-  const chunks = child.stdout.pipe(new PassThrough())[Symbol.asyncIterator]();
-  let remaining = Buffer.alloc(0);
-  let mismatch = false;
-  try {
-    for (const entry of archive.entries) {
-      if (entry.endsWith('/')) await fs.promises.mkdir(path.join(stageDir, entry), { recursive: true });
-    }
-    for (const file of archive.files) {
-      const target = path.join(stageDir, file.path);
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      const dest = await fs.promises.open(target, 'wx', file.mode || 0o600);
-      let written = 0;
-      let crc = 0;
-      try {
-        while (written < file.size) {
-          if (!remaining.length) {
-            const chunk = await chunks.next();
-            if (chunk.done) break;
-            remaining = chunk.value;
-          }
-          const bytes = remaining.subarray(0, file.size - written);
-          await dest.writeFile(bytes);
-          written += bytes.length;
-          crc = crc32(bytes, crc);
-          remaining = remaining.subarray(bytes.length);
-        }
-      } finally { await dest.close(); }
-      if (written !== file.size || crc !== file.crc) { mismatch = true; break; }
-    }
-    if (mismatch || remaining.length || !(await chunks.next()).done) {
-      child.kill('SIGKILL');
-      return await integrityError('Archive member data changed during extraction');
-    }
-    const failure = await closed;
-    return failure ? await integrityError(failure) : { ok: true, entries: [...archive.members.keys()] };
-  } finally {
-    child.stdout.destroy();
-    child.kill('SIGKILL');
-    await closed;
+  const names = [];
+  for (const entry of await fs.promises.readdir(stageDir, { recursive: true, withFileTypes: true })) {
+    const name = path.relative(stageDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
+    if (entry.isSymbolicLink()) return unsafePaths(`symbolic link ${JSON.stringify(name)}`);
+    if (!entry.isFile() && !entry.isDirectory()) return unsafePaths(`unsupported member type ${JSON.stringify(name)}`);
+    names.push(entry.isDirectory() ? `${name}/` : name);
   }
+  const extracted = parseArchivePaths(names);
+  if (extracted.ok === false) return extracted;
+  // Every listed file must arrive under its own name: unzip may merge aliased
+  // names or rewrite ones it cannot represent (it drops control characters).
+  const exactNames = (members) => [...members.keys()].filter(isExactListedName).sort().join('\n');
+  if (extracted.members.size !== listed.members.size || exactNames(extracted.members) !== exactNames(listed.members)) {
+    return unsafePaths('the extracted files differ from the archive listing');
+  }
+  return { ok: true, entries: [...extracted.members.keys()] };
 };
 
 /**

@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { randomUUID } = require('crypto');
 const { reconcileBaseConfig, BASE_SNAPSHOT_FILENAME, CONFIG_LOCK_DIR, withConfigWriteLock } = require('../../../src/config-base-drift');
 const { computeDiff, deepMerge } = require('../../../src/config-utils');
 
@@ -112,14 +113,53 @@ test('invalid object shapes are refused and secret values are redacted from warn
   assert.equal(JSON.stringify(f.warnings).includes('new-secret'), false);
 });
 
-test('a live or abandoned lock is never stolen', (t) => {
+test('a live lock is never stolen, whatever its age', (t) => {
+  const f = fixture(t);
+  const lock = path.join(f.dataDir, CONFIG_LOCK_DIR);
+  const owner = path.join(lock, `${process.pid}-${randomUUID()}`);
+  fs.mkdirSync(lock);
+  fs.writeFileSync(owner, '{}');
+  const old = new Date(0);
+  fs.utimesSync(lock, old, old);
+  assert.throws(() => withConfigWriteLock(f.dataDir, () => assert.fail('must not run'), 0), new RegExp(`lock busy.*owner pid ${process.pid}`));
+  assert.equal(fs.existsSync(owner), true);
+});
+
+// #2532: a save SIGKILLed while holding the lock used to block every later
+// config write until an operator removed the directory or did a cold restart.
+test('a lock left by a killed writer is reclaimed by the next config write', async (t) => {
+  const f = fixture(t);
+  const lock = path.join(f.dataDir, CONFIG_LOCK_DIR);
+  const script = `
+    const { withConfigWriteLock } = require(${JSON.stringify(require.resolve('../../../src/config-base-drift'))});
+    withConfigWriteLock(process.argv[1], () => {
+      require('fs').writeSync(1, 'held');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); // killed while holding the lock
+    });
+  `;
+  const child = spawn(process.execPath, ['-e', script, f.dataDir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  t.after(() => { child.kill('SIGKILL'); });
+  await new Promise((resolve) => child.stdout.once('data', resolve));
+  assert.equal(fs.readdirSync(lock).length, 1, 'the child holds the lock');
+  child.kill('SIGKILL');
+  await closed;
+
+  const warn = t.mock.method(console, 'warn', () => {});
+  assert.equal(withConfigWriteLock(f.dataDir, () => 'saved', 0), 'saved');
+  assert.match(warn.mock.calls[0].arguments[0], new RegExp(`Reclaimed config write lock .* from dead pid ${child.pid}`));
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('a pre-upgrade empty lock directory is honored briefly, then reclaimed', (t) => {
   const f = fixture(t);
   const lock = path.join(f.dataDir, CONFIG_LOCK_DIR);
   fs.mkdirSync(lock);
+  assert.throws(() => withConfigWriteLock(f.dataDir, () => assert.fail('must not run'), 0), /lock busy/);
   const old = new Date(0);
   fs.utimesSync(lock, old, old);
-  assert.throws(() => withConfigWriteLock(f.dataDir, () => assert.fail('must not run'), 0), /lock busy/);
-  assert.equal(fs.existsSync(lock), true);
+  assert.equal(withConfigWriteLock(f.dataDir, () => 'saved', 0), 'saved');
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test('interrupted snapshot publication replays durable override without losing pins', (t) => {

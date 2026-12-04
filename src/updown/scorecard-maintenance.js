@@ -2,25 +2,20 @@
 const fs = require('fs')
 const path = require('path')
 const { atomicWriteSync } = require('../durable-write')
-const { readOwner, tryOwnerDirectoryLock, waitForLockAsync } = require('../file-lock')
+const { readLockOwner, tryLock, waitForLockAsync } = require('../file-lock')
 const { createContextLogger } = require('../logger')
 
 const scorecardLog = createContextLogger({ component: 'scorecard-maintenance' })
 
 const lockPath = (directory) => path.join(directory, '.maintenance-lock')
 
-// A lock is reclaimed only when its owner.json is readable, names a PID
-// that is provably gone (ESRCH) and the lock is past a short grace period.
+// A lock is reclaimed only when its recorded PID is provably gone (ESRCH).
 // Live or unverified owners are treated as held because a paused writer may
 // still own the lock.
-const STALE_LOCK_GRACE_MS = 5_000
-
 const acquireScorecardLock = (directory) => {
   const lock = lockPath(directory)
-  return tryOwnerDirectoryLock(lock, {
-    graceMs: STALE_LOCK_GRACE_MS,
-    metadata: { startedAt: new Date().toISOString() },
-    reclaimed: (pid) => scorecardLog.warn(`Reclaimed stale scorecard maintenance lock ${lock} from dead pid ${pid}`),
+  return tryLock(lock, {
+    onReclaim: (pid) => scorecardLog.warn(`Reclaimed stale scorecard maintenance lock ${lock} from dead pid ${pid}`),
   })
 }
 
@@ -31,9 +26,9 @@ const LOCK_POLL_MS = 25
 
 const describeLockOwner = (directory) => {
   try {
-    const owner = readOwner(path.join(lockPath(directory), 'owner.json'))
+    const owner = readLockOwner(lockPath(directory))
     if (!owner) return 'no readable owner metadata'
-    return `owner pid ${owner?.pid ?? 'unknown'} since ${owner?.startedAt ?? 'unknown'}`
+    return `owner pid ${owner.pid} since ${owner.startedAt ?? 'unknown'}`
   } catch {
     return 'no readable owner metadata'
   }
