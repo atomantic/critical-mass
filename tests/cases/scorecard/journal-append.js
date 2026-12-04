@@ -60,3 +60,29 @@ it('a failed append rejects its own caller and the next append still runs', asyn
   await next;
   assert.deepEqual(fs.readFileSync(file, 'utf8'), JSON.stringify({ type: 'prediction', id: 'kept' }) + '\n');
 });
+
+// Before in-process ordering, hydration waited on the cross-process lock an
+// in-flight append held. A stop() + start() must still see that append.
+it('a restart hydrates an append that was still running when the scorecard stopped', async (t) => {
+  const { createScorecard } = require('../../../src/updown/scorecard');
+  const directory = tempDir(t);
+  const original = fs.promises.appendFile;
+  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return original(...args);
+  });
+  const scorecard = createScorecard({
+    io: { to: () => ({ emit: () => {} }) },
+    lastPriceFn: () => 100,
+    scorecardDir: directory,
+    retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
+  });
+  t.after(() => scorecard.stop());
+
+  await scorecard.start(() => null);
+  scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
+  scorecard.stop();
+  await scorecard.start(() => null);
+
+  assert.equal(scorecard.getMetrics().totalPredictions, 1);
+});

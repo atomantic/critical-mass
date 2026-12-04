@@ -31,6 +31,13 @@ const appendScorecardRecord = (directory, file, record) => {
   return append
 }
 
+/**
+ * Settles once every append queued so far for `directory` has finished.
+ * @param {string} directory
+ * @returns {Promise<void>}
+ */
+const appendsSettled = (directory) => appendChains.get(directory) ?? Promise.resolve()
+
 /** Parse journal rows, skipping blanks and lines left incomplete by an interrupted append. */
 const parseJsonlRecords = (/** @type {string} */ content) => {
   const records = []
@@ -41,4 +48,4 @@ const parseJsonlRecords = (/** @type {string} */ content) => {
   return records
 }
 
-module.exports = { appendScorecardRecord, parseJsonlRecords }
+module.exports = { appendScorecardRecord, appendsSettled, parseJsonlRecords }
