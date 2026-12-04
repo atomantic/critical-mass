@@ -80,7 +80,7 @@ hourly warning (`🚨 … Gated orphan … has N … executed`) names the order,
 quantity and the candidate bodies. To release it:
 
 1. Drain the gateway, then stop the fund's engine, in the order given in
-   [Multi-Pair Funds](#multi-pair-funds-v2193) (`pm2 stop critical-mass`, wait
+   [Routine upgrade](#routine-upgrade) (`pm2 stop critical-mass`, wait
    until it is stopped, then stop the engine). A running engine saves state
    periodically and would overwrite your edit.
 2. On the exchange, confirm the stray order is closed and how much it sold.
@@ -276,135 +276,47 @@ and protect it as carefully as `data/config.json`.
 
 ---
 
-## Dry-Run State Moves Into the Data Directory (v2.25.0)
+## Dry-Run State Storage & Simulation Age Limit
 
-**Affects dry-run funds only. No operator action required.**
-
-Dry-run simulation state used to be written to a single `dry-run-state.json` at the application root — outside `data/`. That location is not on the Docker/Umbrel volume (`docker-compose.yml` mounts only `/app/data` and `/app/logs`), so a container recreate during an update silently discarded every dry-run fund's simulated ladder, filled orders and P&L. It was also never included in a backup archive, and all three engine processes read-modify-wrote the same file with a non-atomic write, so concurrent saves lost each other's updates.
-
-It is now a per-fund artifact like every other piece of state:
-
-```
-data/<exchange>/<pair>/dry-run-state.json
-```
-
-- **Survives upgrades**: it lives on the mounted data volume, so `docker compose down && docker compose up` (or an Umbrel container recreate) keeps it.
-- **Included in backups and restores**: `createBackup` captures the per-fund simulation file, and restore replaces its bytes. Resuming the simulation still follows the age check below.
-- **Atomic and per-fund**: every write is a temp-file + rename through `atomicWriteSync`, and each engine process only ever writes the funds it owns — no cross-process merge, no lost updates, and a torn write can no longer take every fund's state down at once.
-
-### The one-time import
-
-The first time a dry-run fund reads its state after the upgrade:
-
-1. If `data/<exchange>/<pair>/dry-run-state.json` already exists, it is used and nothing is imported.
-2. Otherwise, if a legacy root `dry-run-state.json` exists, that fund's slot is copied out of it into the new location. Both key forms the old writer produced are recognized — the composite `exchange::pair` and the bare `exchange` used by pre-multi-pair installs.
-3. The legacy root dry-run file is **never modified or deleted**. It stays exactly where it is as your fallback copy. Key migration is different: it copies legacy `keys.json` to `data/coinbase-keys.json` and renames the root file to `keys.json.migrated` so a deleted key cannot be re-imported on restart. Protect that renamed file as a credential. Delete the legacy dry-run file yourself once you're satisfied the funds came across.
-
-The import is idempotent: it only runs when a fund has no file of its own, so it can never overwrite state an engine has already written, and resetting a dry-run fund does not resurrect its pre-upgrade state from the legacy file.
-
-If the legacy file is unreadable or carries an unexpected version, it is left untouched and the affected funds simply start fresh — the same behavior as before, minus the data loss.
+Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
 
 ### Simulation age limit
 
 On startup, the dry-run loader rejects a simulation whose `savedAt` is more than
 seven days old, or has no usable timestamp, and starts a fresh simulation. This
-also applies to files recovered from a full archive, an hourly snapshot, or the
-legacy root import. Restore preserves `savedAt`; it does not refresh the simulation's
-age. The loader leaves the rejected bytes on disk, but subsequent simulation saves
-can replace them. Preserve the recovery point before starting the fund if you need
+also applies to files recovered from a full archive or an hourly snapshot.
+Restore preserves `savedAt`; it does not refresh the simulation's age. The
+loader leaves the rejected bytes on disk, but subsequent simulation saves can
+replace them. Preserve the recovery point before starting the fund if you need
 to inspect an older simulation; restoring its file is not a promise that it will
 resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
 
 ---
 
-## Multi-Pair Funds (v2.19.3)
+## Multi-Pair Fund Layout & Legacy Archive Restore
 
-**Affects everyone.** This release reorganizes on-disk state into per-fund subdirectories so a single exchange can host multiple trading funds (e.g. BTC-USDC and ETH-USDC on Coinbase). In the v3.1.0 bridge release, the migration runs automatically on engine start. Use the ordered stop and start in [Routine upgrade](#routine-upgrade).
+Per-fund state lives under `data/<exchange>/<pair>/` (`state.json`, `regime-state.json`, `fill-ledger.json`, `transactions.tsv`, `chart-data-buffer.json`, `optimizer-cache.json`, `pending-corrective-buys.json`, `regime-engine-running.json`, `dry-run-state.json`, `closed-trades.json`, `manual-trades.json`, `placement-intents.json`). Exchange-scoped context (`long-term-candles-*.json`, `*price-cache-*.json`, `<exchange>-keys.json`) stays at `data/<exchange>/` or `data/`.
 
-Starting engines first does not prove fund readiness. PM2's `online` status can
-precede migration, and `Pair migration complete` is logged only when files were
-moved; an already-migrated install need not emit it. Engines finish synchronous
-recovery and migration before admitting IPC commands, but individual funds
-auto-resume asynchronously. After starting the gateway, sign in and inspect each
-expected running fund in the dashboard or authenticated `GET /api/health`:
-`funds.<exchange>.<pair>.startup` exposes `starting`, `retrying`, or `blocked`
-starts, including the error and next retry time. Resolve those states before
-issuing fund mutations. Intentionally stopped or disabled funds need not become
-running. See [Gateway health](docs/pm2-architecture.md#gateway-health-get-apihealth).
+Live startup layout migration (`pair-migration.js`) has been removed; installs still using pre-multi-pair `data/<exchange>/` per-fund files are refused at startup (`src/layout-preflight.js`, exit `78`) and must bridge through [v3.1.0](#minimum-data-layout-v310).
 
-### Why
+After starting the gateway, inspect fund readiness in the dashboard or `GET /api/health`: `funds.<exchange>.<pair>.startup` exposes `starting`, `retrying`, or `blocked` starts (see [Gateway health](docs/pm2-architecture.md#gateway-health-get-apihealth)).
 
-The system now treats a "fund" as a `(exchange, pair)` tuple instead of an `exchange` alone. State files move from `data/<exchange>/state.json` (etc.) into `data/<exchange>/<pair>/state.json` so multiple funds on the same exchange don't collide. The per-fund subdirectories also hold the regime state, fill ledger, chart buffer, transactions log, and the regime-engine-running auto-resume flag. The long-term candle store and the backtest price caches stay at the exchange level — they're shared context (not per-fund state) and their filenames already carry the productId.
+### Restoring an archive taken before multi-pair (v2.19.3)
 
-### What the migration does
+Backup archives store data files at the paths they had on the source machine, so an archive taken before v2.19.3 holds per-fund files at `data/<exchange>/`. Restore **translates the archive into the per-fund layout while staged**, before writing any destination file:
 
-For each configured exchange (`coinbase`, `gemini`, `cryptocom`):
+- Per-fund files at `<exchange>/` are relocated into `<exchange>/<pair>/` so recovery lands where `resolveFundDataDir` reads it.
+- The pair comes from the archive's configuration manifest when present, or this machine's default fund for a manifest-less data-only restore.
+- If neither names a fund for an exchange the archive carries, restore is **refused before touching any destination** (`legacy-layout-unresolvable-pair`). Configure the fund, then retry.
+- Translation is part of the same atomic rollback transaction as every other replacement.
+- An archive containing both exchange-level and per-fund `placement-intents.json` is refused before stopping engines; reconcile unresolved submissions against the exchange and prepare one verified per-fund intent file before restoring.
+- The restore confirmation screen discloses the `exchange → pair` mapping before committing.
 
-1. Detects the legacy layout by looking for per-fund files at `data/<exchange>/`.
-2. Reads the exchange's `productId` from `config.json` to determine the default pair name (e.g. `BTC-USDC` for coinbase, `BTCUSD` for gemini, `CRO_USD` for cryptocom).
-3. Moves these per-fund files into `data/<exchange>/<defaultPair>/`:
-    - `state.json`, `regime-state.json`, `fill-ledger.json`
-    - `transactions.tsv`, `chart-data-buffer.json`
-    - `optimizer-cache.json`, `pending-corrective-buys.json`
-    - `regime-engine-running.json` (the auto-resume flag — moves so resume still works)
-    - `dry-run-state.json`
-    - `closed-trades.json`, `manual-trades.json`, and `placement-intents.json`
-    - All `.backup-*` files associated with the above
-4. Migration is idempotent — running it twice is a no-op.
+### Notes on multi-pair funds
 
-Note: `long-term-candles-*.json` is **not** moved — it's read and written at the exchange level (the productId is already in the filename, so funds on the same exchange don't collide). An earlier release incorrectly relocated it into the pair subdirectory; the migration now also does a one-time move-back for any install stuck in that state, skipping (and logging) the move if a rebuilt exchange-level copy already exists.
-
-The same applies to `*price-cache-*.json` (e.g. `btc-price-cache-5min.json`, `btcusd-price-cache-1hour.json`). These are **not** moved either — `getCacheFile` in `backtest-engine.js` has always resolved them at `data/<exchange>/`, and `GET /api/:exchange/backtest/prices` is exchange-scoped with no pair at all. An earlier release of this migration did relocate them, which stranded the entire accumulated candle history: the backtester logged `No cached data` and re-fetched the full range from the exchange REST API in 300-candle batches on every cold interval, and any depth older than the exchange's retention window was gone for good (backups exclude `*-price-cache*.json`, so no archive held a copy either). The migration now does a one-time un-stranding for any install in that state, and it runs even on installs that are otherwise fully migrated.
-
-Unlike the candle store, a price cache with copies on **both** sides is **merged**, not skipped — the stranded copy is usually the deeper one (months of history) while the exchange-level copy was rebuilt from whatever the exchange still serves, so discarding either would lose candles. The two `prices` arrays are unioned by timestamp (exchange-level rows win a collision, since they're the fresher generation), written through an atomic temp-file-plus-rename, and only then is the stranded copy deleted — a crash in between simply re-merges to the identical union on the next start. A cache file that doesn't parse, or that carries no `prices` array, is left exactly where it is and logged rather than merged. Re-running is a no-op.
-
-Separately, an earlier release of this same multi-pair migration moved `transactions.tsv` into the pair subdirectory above, but its reader/writer (`getLogFile`) had not yet been updated to look there — it kept resolving `data/<exchange>/transactions.tsv` and quietly recreated an empty file there on the next trade, so the Transactions page appeared to lose all history predating the upgrade. `getLogFile` now resolves the per-fund path like every other per-fund file, and the migration does a one-time reconciliation of any install left with both copies: if only the exchange-level file exists, it's moved into the pair directory; if both exist, the exchange-level file's rows (which are all necessarily newer than the move) are appended onto the per-fund file and the exchange-level copy is deleted. This reconciliation runs even on installs that are otherwise already fully migrated, and is idempotent — running it again is a no-op.
-
-### Safety guarantees
-
-- Each engine claims its configured local IPC port before it runs recovery or the migration, so a second engine process for the same exchange on that port fails without touching fund data. This is exclusion by configured port only. The migration does not check for other writers (for example an engine configured on a different port, or a manual script), so follow the stop order above to make sure nothing else is writing the data directory.
-- If the migration fails for any reason, the engine process logs an error and `process.exit(1)` — it will NOT silently continue with mixed-layout state.
-- The migration uses `fs.renameSync` (atomic move) and refuses to overwrite existing files at the target path. Most conflicts are skipped, but if `state.json`, `regime-state.json`, `fill-ledger.json`, `closed-trades.json`, `manual-trades.json`, or `placement-intents.json` exists at both the exchange and fund levels, the engine refuses to start and names both paths. For accounting files, preserve the copies and identify the authoritative generation before restarting. For placement intents, stop the engine, preserve both copies and reconcile every unresolved submission against the exchange. Prepare one verified per-fund document retaining all unresolved blockers before restarting; selecting just one copy could discard a blocker.
-- The migration resumes after an interruption: it runs whenever any per-fund file is still at the exchange level, so a crash after the state files moved but before `fill-ledger.json` did finishes moving the ledger on the next start instead of leaving the fund on an empty ledger.
-- It also cleans up empty pair subdirectories that the API server might have accidentally created before the engine ran (e.g. from gateway requests using `?pair=` before migration completed).
-
-### After upgrading
-
-- The admin UI Overview shows one card per fund. Existing single-pair installs see exactly one card per exchange (matching the old behavior).
-- The **+ Add Fund** button in the Overview header lets you create a new pair on any existing exchange. New funds start `enabled=false` and `dryRun=true` for safety — review the regime config in the new fund's Config tab before enabling.
-- All existing API routes (e.g. `/api/coinbase/regime/status`) continue to return data for the exchange's default fund. Routes accept an optional `?pair=ETH-USDC` query parameter to target a non-default fund.
-
-### Restoring an archive taken before this release
-
-Backup archives store data files at the paths they had on the source machine, so an archive taken before this release holds its per-fund files at `data/<exchange>/` — where nothing reads them any more. Restore now **translates the archive into the per-fund layout while it is still staged**, before a single destination file is written:
-
-- Per-fund files at `<exchange>/` are relocated into `<exchange>/<pair>/`, so a recovery lands where `resolveFundDataDir` reads it even when the destination has already migrated. (Before this, the restore reported success while the engine kept running on the pre-restore state.)
-- The pair comes from the archive's own configuration manifest when it carries one, and from this machine's default fund for a manifest-less data-only restore.
-- If neither names a fund for an exchange the archive carries, the restore is **refused before any destination is touched** (`legacy-layout-unresolvable-pair`) rather than applying a half-translated tree. Configure the fund, then retry.
-- The translation is part of the same all-or-nothing transaction as every other replacement, so a rollback reverts the relocated files too.
-- An archive with both exchange-level and per-fund placement-intent files is refused before stopping engines. Preserve the original archive and both copies, reconcile unresolved submissions against the exchange, and prepare a corrected archive with one verified per-fund intent document retaining all unresolved blockers before restoring.
-- The restore confirmation screen (Settings → Backups) discloses the `exchange → pair` mapping it would apply before you commit to it.
-
-An archive already in the per-fund layout restores exactly as it does today.
-
-### Backwards compatibility
-
-- **Config file**: untouched. The legacy flat format (`exchanges.coinbase.productId`, `.regime`, etc.) keeps working. When you add a second fund via the Add Fund modal, the exchange block is converted to the new nested `pairs` map — single-fund exchanges stay flat.
-- **State files**: migrated automatically as described above.
-- **Backup archives**: pre-release archives are relocated into the per-fund layout on restore (see above).
-- **API**: all existing routes work unchanged for default-pair access.
-- **PM2**: still one process per exchange. Multiple funds share the same engine process and the same API key set.
-
-### Fund tooling and current limits
-
-- API key isolation per fund (all funds on an exchange share the exchange's API key).
-- A UI for moving capital between funds.
-
-Backtest, optimizer, charts, and transactions now follow the selected fund. Their
-per-fund API routes accept `?pair=` for a non-default fund; the optimizer also
-keeps caches and progress events scoped to that fund. API keys remain shared by
-every fund on the exchange: changing or deleting keys from any fund's API Keys
-page affects the whole exchange.
+- Single-fund exchanges keep working with the legacy flat config format (`exchanges.coinbase.productId`, `.regime`); adding a second fund converts the exchange block to the nested `pairs` map.
+- API routes accept `?pair=<PAIR>` for non-default funds; omitting `?pair` targets the exchange's default fund.
+- API keys are shared by every fund on an exchange; changing or deleting keys affects the whole exchange. All funds on an exchange share one engine PM2 process.
 
 ---
 

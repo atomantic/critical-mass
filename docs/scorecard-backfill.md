@@ -18,16 +18,17 @@ candles. The dashboard's prediction and accuracy totals count published Up
 calls. Legacy multi-timeframe outcome rows contribute only their matching
 timeframe to adaptive training.
 
-The live contract scorecard uses the Coinbase BTC marks supplied to UpDown as
-a proxy for the app's contract index. It records the first observed bound touch
-and closes those listing terms through expiry, or settles against a fresh
-expiry mark. It compares proceeds after the app fee with the modeled entry
-cost. Recovery can use retained journal prices and ticks
+The live contract scorecard uses the BTC marks from the active `priceSource`
+(Coinbase by default, or Crypto.com when selected; see `src/updown/updown-service.js`
+and `src/updown/scorecard.js`) as a proxy for the app's contract index. It records
+the first observed bound touch and closes those listing terms through expiry, or
+settles against a fresh expiry mark. It compares proceeds after the app fee with
+the modeled entry cost. Recovery can use retained journal prices and ticks
 received during startup. A feed gap can hide touches between observed marks.
 
-The retired `GET /api/updown/candles` route returned Crypto.com candles and had
-no in-repository consumers. UpDown's BTC charts use Coinbase, available through
-the shared `GET /api/candles/coinbase` route.
+UpDown's BTC charts fetch candles from `GET /api/updown/candles`
+(`src/routes/updown-routes.js`, consumed by `admin/src/components/updown/PriceChart.jsx`),
+which serves the active `priceSource`.
 
 UpDown keeps only the newest 30 daily journals (`SCORECARD_RETENTION_DAYS` in
 `src/updown/scorecard.js`) and prunes the rest at every start and daily. The
@@ -37,9 +38,8 @@ UpDown start. A rerun after such a prune treats completed manifest days older
 than the window as satisfied rather than failing with "Completed backfill day is
 missing records".
 
-Deploy the scorecard maintenance-lock code to every UpDown writer and restart
-those services before applying a replay. Older processes do not honor the lock.
-The script reports its mode, lock path and resume manifest. Apply refuses a busy
+The script coordinates with live UpDown writers via the scorecard maintenance
+lock, and reports its mode, lock path and resume manifest. Apply refuses a busy
 lock; retry after the current writer finishes. Live appends wait up to two minutes
 while publication holds the lock, then append to the newly published daily file;
 an append that times out, or is still waiting when UpDown stops for a full

@@ -28,12 +28,11 @@ fixtures (`admin/tests/fixtures/chart-series.js`); `chart-math-parity` and
 installed, so the snapshot cannot be regenerated — add new fixture cases
 rather than editing the existing ones.
 
-Reference: [Fiber React 19 migration](https://r3f.docs.pmnd.rs/tutorials/v9-migration-guide).
-
 Run the ordinary tests and production build:
 
 ```sh
 npm test
+npm run test:admin
 npm run build
 ```
 

@@ -5,26 +5,18 @@
 Production runs a thin API gateway and three isolated engine processes. The gateway serves the built admin UI.
 
 ```
-┌──────────────────────────────────┐
-│   critical-mass (:5570)          │  API gateway, realtime hub, admin UI,
-│   server.js                      │  DCA scheduler, backup, notifier, settings
-└────────┬─────────┬───────────────┘
-    IPC WS    IPC WS
-         │         │
-┌────────┴──┐  ┌───┴────────────┐
-│ cm-coinbase│  │ cm-gemini      │
-│ IPC :5572  │  │ IPC :5573      │
-│            │  │                │
-│ Regime eng │  │ Thin wrapper   │
-│ Market data│  │ around         │
-│ Chart buf  │  │ exchange-engine│
-│ CB/Gem WS  │  │                │
-└────────────┘  └────────────────┘
-
-┌─────────────┐
-│ cm-cryptocom│
-│ IPC :5574   │
-└─────────────┘
+┌───────────────────────────────────────────────────┐
+│   critical-mass (:5570)                           │  API gateway, realtime hub, admin UI,
+│   server.js                                       │  UpDown, Sentinel, Arbitrage, backup, notifier
+└────────┬──────────────────┬──────────────────┬────┘
+      IPC WS             IPC WS             IPC WS
+         │                  │                  │
+┌────────┴────────┐ ┌───────┴─────────┐ ┌──────┴──────────┐
+│ cm-coinbase     │ │ cm-gemini       │ │ cm-cryptocom    │
+│ IPC :5572       │ │ IPC :5573       │ │ IPC :5574       │
+└─────────────────┘ └─────────────────┘ └─────────────────┘
+  All three run engines/exchange-engine.js (regime engines, market data,
+  chart buffers, exchange WebSockets) scoped by EXCHANGE_NAME.
 ```
 
 ## IPC Layer (`src/ipc/`)
@@ -181,7 +173,7 @@ Fund health and the selected exchange summary retain `startup` (`state`, `error`
 
 ## PM2 Config
 
-Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/exchanges.js`. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
+Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` from `src/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
 
 Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
@@ -316,7 +308,3 @@ previously installed `pm2-logrotate`, retire it before starting the upgraded
 gateway so two rotators do not touch the same files. On a dedicated PM2 daemon,
 run `pm2 uninstall pm2-logrotate` with the same PM2 user and home. For a shared
 daemon, coordinate other apps' log rotation before removing the global module.
-
-Fund `Hour:` diagnostics share the persisted hourly event gate. Repeated
-negative-PnL placement skips log once per body at the same TP price; changing
-the price allows another diagnostic. Neither throttle changes order decisions.

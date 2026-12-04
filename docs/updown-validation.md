@@ -1,4 +1,4 @@
-# UpDown validation and code inventory
+# UpDown validation and scorecard ownership
 
 ## Reproduce without production writes
 
@@ -26,21 +26,9 @@ pre-cost rounds, and the snapshot reports `MIXED_COST_BASIS` for those books.
 
 Do not promote a threshold because aggregate P&L or hit rate looks good. Require independent unseen periods across bullish, bearish and choppy markets, sufficient completed trades, realistic fee/funding and execution sensitivity, stable drawdown/exposure, and prospective paper evaluation of the full live adaptive path. Repeatedly inspecting a holdout makes it development data. Directional observations can remain dependent despite disjoint horizons; these counts are not statistical confidence or calibrated probabilities. No candidate is automatically activated.
 
-## Observed offline evidence (2026-09-05 audit)
+## Offline evidence summary (2026-09-05 baseline check)
 
-Input SHA-256: `a7e501a23b865253361afd9ae16ea65518aabee96633a94420552e43d52d3bc7`.
-20,162 contiguous minute candles, 2026-08-08 04:10 through 2026-08-22 04:11 UTC. These are historical cached data, not current live results. Seven days warmup; three test folds; $0.15 per contract per side and 1 bp slippage.
-
-| Test interval (UTC) | Selected threshold | Selected net USD | Baseline net USD | Buy-and-hold net USD |
-| --- | ---: | ---: | ---: | ---: |
-| Aug 16 22:10 – Aug 18 16:10 | 0 | -1.21 | -1.21 | 18.45 |
-| Aug 18 16:10 – Aug 20 10:10 | 20 | 34.61 | 40.91 | 70.14 |
-| Aug 20 10:10 – Aug 22 04:12 | 0 | -18.22 | -18.22 | 65.26 |
-| Sum of separate flat-start folds | | 15.18 | 21.48 | 153.85 |
-
-A cost stress run at $0.30 per contract per side and 3 bp slippage produced **-$4.83 baseline / -$10.59 selected** across the same test folds, demonstrating that the apparent aggregate edge is cost-sensitive.
-
-Baseline completed 45 trades. Two of three folds lost money. The threshold candidate underperformed baseline; baseline underperformed buy-and-hold on this rising-price sample, with very different exposure. No return-seeking coefficient changes were promoted. Directional samples numbered only 14/28/9 per fold, with 71.4%/71.4%/44.4% hit rates: insufficient evidence of a reliable edge. A second, larger cache was rejected for invalid continuity at row 12,562 rather than generating a misleading result.
+On 20,162 contiguous 1m candles (Aug 2026, 7d warmup, 3 test folds): at $0.15/contract + 1 bp slippage, baseline netted +$21.48 vs buy-and-hold +$153.85 (45 trades, 2 of 3 folds negative, threshold tuning underperformed at +$15.18); at $0.30/contract + 3 bps slippage, baseline flipped to -$4.83 and selected to -$10.59. Apparent aggregate edge is cost-sensitive; do not promote speculative weight or threshold tweaks without multi-regime unseen validation. Use `scripts/validate-updown.js` (not the zero-cost `backtest-updown.js`) for execution-cost comparisons.
 
 ## Flush-reversal setup (operator dip buy)
 
@@ -55,22 +43,6 @@ node scripts/backtest-flush-setup.js /absolute/path/to/1m-candles.json [param=va
 Calibration on Coinbase BTC-USD 1m (2026-02-15..04-05, 07-10..07-19, 08-08..09-26; 107 days): 61 entries, 35 target / 20 stop / 6 timeout. Average +0.27% BTC per entry. Unconditional entries under the same exits averaged -0.05%. Each period was positive on its own (+0.27 / 0.00 / +0.31). This is BTC spot movement, not option P&L. Option premium, spread and time decay are not modeled. The rule does not model breakout-style entries. Record the real buy time with **Bought at** on a trade, so future records can be checked against the chart. Without it, `entryTimeSource: 'logged'` marks the price as log-time.
 
 **Expired contract.** An expiry already in the past no longer holds the engine in NO_TRADE_ZONE. Previously a lapsed expiry muted every signal until the contract was re-entered. The result carries `contractExpired: true`, and the dashboard asks for the contract currently being traded. A future expiry still opens the 8h warning and 6h no-trade zones.
-
-## Inventory and findings
-
-Inventory found 104 source/engine files. This was a focused behavioral audit with a full regression-suite run, not a claim that all code or exchange interactions are defect-free.
-
-| Area | Producer/consumer path inspected | Outcome |
-| --- | --- | --- |
-| Market data | adapters → candle aggregator → completed timeframe replay | New strict offline input checks and complete-bucket aggregation; live market feed untouched |
-| Predictor | indicators/divergence/pivots → signal engine → gates/stability → service | Fixed expired expiry becoming Infinity; added isolated replay clock; no speculative weight tuning |
-| Paper execution | signal actions → perp book → service/scorecard | Invalid close previously erased lots; now preserves all state for a valid retry |
-| Existing backtest | cached candles → baseline simulation → stats/output | Fixed warmup-only evaluation and backdated fill timestamps; replaced invalid percentage drawdown with `maxDrawdownUsd` (JSON field change) |
-| Evaluation | scorecard outcomes → adaptive weights/by-hour metrics → engine | Live adaptive loop remains outside baseline harness; outcome accuracy is not proof of net profitability |
-| Active DCA | adapter cancellation → partial fill ingestion → body resizing/tracking | Unconfirmed partial-sell cancellation result is ignored; tracked separately as [issue #316](https://github.com/atomantic/critical-mass/issues/316), no live order mutation in this audit |
-| Runtime | PM2 gateway and three exchange engines plus UI | All five online at initial inspection; data/configuration files not modified |
-
-The older `backtest-updown.js` remains a zero-cost, same-close diagnostic; use the new validator for execution-cost comparisons. The active DCA finding needs terminal-status reconciliation and polling/WS/restart race fixtures before rollout. No production orders, balances, grants or state files are edited by this work.
 
 ## Scorecard ownership
 
