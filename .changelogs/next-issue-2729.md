@@ -1,0 +1,1 @@
+- The fund pages now write each kind of value one way: fill and order times as `YYYY-MM-DD HH:MM:SS` local time (including Cost Basis fill details, optimizer history and "Since"), USD with thousands separators and two decimals, one price style, and base-asset quantities at 8 decimals. Display only; no values change.

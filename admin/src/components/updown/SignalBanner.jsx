@@ -188,7 +188,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
               : dailySMA.trend === 'bearish' ? 'bg-red-900/30 text-red-300'
               : 'bg-gray-700/40 text-gray-300'
             }`}
-            title={`Daily SMAs — 50: ${formatUsd(dailySMA.sma50, { decimals: 0, grouping: false })} | 100: ${formatUsd(dailySMA.sma100, { decimals: 0, grouping: false })} | 200: ${formatUsd(dailySMA.sma200, { decimals: 0, grouping: false })} | Price vs SMA200: ${dailySMA.priceVsSMA200?.toFixed(1)}% | ${dailySMA.goldenCross ? 'Golden Cross (50>200)' : dailySMA.deathCross ? 'Death Cross (50<200)' : 'No cross'}`}
+            title={`Daily SMAs — 50: ${formatUsd(dailySMA.sma50, { decimals: 0 })} | 100: ${formatUsd(dailySMA.sma100, { decimals: 0 })} | 200: ${formatUsd(dailySMA.sma200, { decimals: 0 })} | Price vs SMA200: ${dailySMA.priceVsSMA200?.toFixed(1)}% | ${dailySMA.goldenCross ? 'Golden Cross (50>200)' : dailySMA.deathCross ? 'Death Cross (50<200)' : 'No cross'}`}
           >
             {dailySMA.goldenCross ? 'GC' : dailySMA.deathCross ? 'DC' : 'SMA'}
             <span className="ml-1 text-2xs">{signedPrefix(dailySMA.priceVsSMA200)}{dailySMA.priceVsSMA200?.toFixed(1)}%</span>

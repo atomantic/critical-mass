@@ -96,7 +96,7 @@ export default function LongTermBiasPanel({ bias, autoAggressiveness, config, pr
         {bias && (
           <div className="text-2xs text-gray-400">
             Need ≥30 daily candles. Currently have {bias.sampleSize || 0}.
-            {bias.cache?.lastRefresh ? ` Last refresh ${formatDateTime(bias.cache.lastRefresh, 'localTime')}.` : ' Refreshing...'}
+            {bias.cache?.lastRefresh ? ` Last refresh ${formatDateTime(bias.cache.lastRefresh, 'localStamp')}.` : ' Refreshing...'}
           </div>
         )}
         <LongTermBiasDetails bias={bias} autoEnabled={autoEnabled} autoAggressiveness={autoAggressiveness} />

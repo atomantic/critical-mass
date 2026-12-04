@@ -385,7 +385,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               ))}
               {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd }]) => (
                 <div key={asset} className="text-xs text-orange-400 font-mono truncate">
-                  {signedPrefix(qty)}{qty.toFixed(6)} {asset} ({formatUsd(usd)})
+                  {signedPrefix(qty)}{formatAsset(qty)} {asset} ({formatUsd(usd)})
                 </div>
               ))}
             </div>
@@ -524,7 +524,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         <div className="min-w-0">
           <div className="text-xs text-gray-400">Position</div>
           <div className="text-gray-200 font-mono truncate">
-            {card.totalAssetQty > 0 ? `${card.totalAssetQty.toFixed(6)} ${card.baseCurrency}` : '-'}
+            {card.totalAssetQty > 0 ? formatAsset(card.totalAssetQty, card.baseCurrency) : '-'}
           </div>
           {card.totalAssetCostBasis > 0 && (
             <div className="text-xs text-gray-400 truncate">{formatUsd(card.totalAssetCostBasis)} cost</div>
@@ -554,7 +554,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           </div>
           <div className="text-xs text-white font-mono truncate">{formatUsd(card.realizedUsdcPnL)} {card.quoteCurrency}</div>
           {card.realizedAssetPnL !== 0 && (
-            <div className="text-xs text-orange-400 truncate">{signedPrefix(card.realizedAssetPnL)}{card.realizedAssetPnL.toFixed(8)} {card.baseCurrency}</div>
+            <div className="text-xs text-orange-400 truncate">{signedPrefix(card.realizedAssetPnL)}{formatAsset(card.realizedAssetPnL)} {card.baseCurrency}</div>
           )}
         </div>
         <div className="min-w-0">
@@ -599,7 +599,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               <div className="text-white text-2xs font-mono truncate">{formatUsd(card.estimatedDailyUsdc * 365)} {card.quoteCurrency}</div>
               {card.estimatedDailyAsset !== 0 && (
                 <div className="text-orange-400 text-2xs font-mono truncate">
-                  {signedPrefix(card.estimatedDailyAsset)}{(card.estimatedDailyAsset * 365).toFixed(6)} {card.baseCurrency} ({formatUsd(card.estimatedDailyAsset * 365 * card.lastPrice)})
+                  {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset * 365, card.baseCurrency)} ({formatUsd(card.estimatedDailyAsset * 365 * card.lastPrice)})
                 </div>
               )}
             </div>

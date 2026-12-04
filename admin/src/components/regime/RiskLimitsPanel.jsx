@@ -1,6 +1,6 @@
 import Card from '../ui/Card'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
@@ -29,7 +29,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
         <div className="grid grid-cols-3 gap-2">
           <div className="text-center">
             <div className="text-2xs text-gray-400 mb-1">{asset}</div>
-            <div className="text-xs text-white font-mono">{position.totalAsset?.toFixed(4) || 0}</div>
+            <div className="text-xs text-white font-mono">{formatAsset(position.totalAsset)}</div>
             <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1">
               <div className="h-full bg-orange-500 transition-all" style={{ width: config?.maxAssetExposure ? `${Math.min(100, ((position.totalAsset || 0) / config.maxAssetExposure) * 100)}%` : '0%' }} />
             </div>
@@ -45,7 +45,7 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
               // A $0 cap is valid (it blocks every buy), so size the bar without dividing by it.
               const pctOfMax = amount => (max > 0 ? (amount / max) * 100 : (amount > 0 ? 100 : 0))
               return <>
-                <div className="text-xs text-white font-mono">{formatUsd(total, { decimals: 0, grouping: false })}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({filled.toFixed(0)} + {committed.toFixed(0)} pending)</span>}</div>
+                <div className="text-xs text-white font-mono">{formatUsd(total, { decimals: 0 })}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({filled.toFixed(0)} + {committed.toFixed(0)} pending)</span>}</div>
                 <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1 flex">
                   <div className="h-full bg-blue-500 transition-all" style={{ width: `${Math.min(100, pctOfMax(filled))}%` }} />
                   {committed > 0 && <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100 - pctOfMax(filled), pctOfMax(committed))}%` }} />}

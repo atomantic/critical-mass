@@ -1,4 +1,4 @@
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatAsset } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { plural } from '../../utils/plural.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
@@ -14,7 +14,7 @@ export default function DcaConvertDialog({ preview, busy, onClose, onConfirm }) 
       id="convert-dca"
       title={preview.merge ? 'Import DCA Orders' : 'Upgrade DCA Orders'}
       description={preview.merge
-        ? `Merge DCA positions into the existing regime engine (${plural(preview.existingBodies, 'body', 'bodies')}, ${preview.existingAsset?.toFixed(8)} ${asset}). Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open. The regime engine will place new take-profit orders when started.`
+        ? `Merge DCA positions into the existing regime engine (${plural(preview.existingBodies, 'body', 'bodies')}, ${formatAsset(preview.existingAsset)} ${asset}). Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open. The regime engine will place new take-profit orders when started.`
         : 'Import DCA positions into the regime engine. Existing DCA sell orders may remain open on the exchange, but the regime engine will not track them. Before starting the regime engine, cancel those DCA sell orders on the exchange and confirm that they are no longer open. The regime engine will place new take-profit orders when started.'}
       variant="default"
       confirmLabel={preview.merge ? 'Confirm Import' : 'Confirm Upgrade'}
@@ -40,19 +40,19 @@ export default function DcaConvertDialog({ preview, busy, onClose, onConfirm }) 
         )}
         <div className="border-t border-gray-700 pt-1.5 flex justify-between">
           <span className="text-gray-400">Pending {asset}</span>
-          <span className="text-yellow-400 font-mono">{preview.pendingBaseQty?.toFixed(8)}</span>
+          <span className="text-yellow-400 font-mono">{formatAsset(preview.pendingBaseQty)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-gray-400">Pending cost basis</span>
-          <span className="text-yellow-400 font-mono">{quote.startsWith('USD') ? formatUsd(preview.pendingCostBasis, { grouping: false }) : `${preview.pendingCostBasis?.toFixed(2) ?? ''} ${quote}`}</span>
+          <span className="text-yellow-400 font-mono">{quote.startsWith('USD') ? formatUsd(preview.pendingCostBasis) : `${preview.pendingCostBasis?.toFixed(2) ?? ''} ${quote}`}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-gray-400">Total filled {asset}</span>
-          <span className="text-green-400 font-mono">{preview.totalBaseQty?.toFixed(8)}</span>
+          <span className="text-green-400 font-mono">{formatAsset(preview.totalBaseQty)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-gray-400">Total cost basis</span>
-          <span className="text-green-400 font-mono">{quote.startsWith('USD') ? formatUsd(preview.totalCostBasis, { grouping: false }) : `${preview.totalCostBasis?.toFixed(2) ?? ''} ${quote}`}</span>
+          <span className="text-green-400 font-mono">{quote.startsWith('USD') ? formatUsd(preview.totalCostBasis) : `${preview.totalCostBasis?.toFixed(2) ?? ''} ${quote}`}</span>
         </div>
       </div>
       <p className="text-gray-400 text-xs mb-4">

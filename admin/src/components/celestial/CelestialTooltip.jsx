@@ -1,4 +1,4 @@
-import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
+import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
 import Html from './Html'
 import { TIER_EMOJIS } from './celestialConstants'
 
@@ -23,11 +23,11 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
           <span className="text-cyan-400 ml-1">{capitalPct}%</span>
         </div>
         <div className="space-y-0.5 text-gray-300">
-          <div>{baseCurrency}: <span className="text-orange-400 font-mono">{body.assetQty?.toFixed(6)}</span></div>
-          <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis, { grouping: false })}</span></div>
-          <div>Avg: <span className="text-white font-mono">{formatPriceByMagnitude(body.avgPrice, { usd: true })}</span></div>
+          <div>{baseCurrency}: <span className="text-orange-400 font-mono">{formatAsset(body.assetQty)}</span></div>
+          <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis)}</span></div>
+          <div>Avg: <span className="text-white font-mono">{formatPrice(body.avgPrice)}</span></div>
           {body.tpPrice > 0 && (
-            <div>TP: <span className="text-purple-400 font-mono">{formatPriceByMagnitude(body.tpPrice, { usd: true })}</span> <span className="text-green-400">+{pnlPercent}%</span></div>
+            <div>TP: <span className="text-purple-400 font-mono">{formatPrice(body.tpPrice)}</span> <span className="text-green-400">+{pnlPercent}%</span></div>
           )}
         </div>
       </div>

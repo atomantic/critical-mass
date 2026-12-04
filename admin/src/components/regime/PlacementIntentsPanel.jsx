@@ -1,4 +1,4 @@
-import { formatPriceByMagnitude } from '../../utils/format.mjs'
+import { formatPrice } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
@@ -68,7 +68,7 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
                     </span>
                     {' · '}{intent.action || 'order'}{' · '}{intent.side || '?'}
                     {intent.size ? ` ${intent.size} ${asset}` : ''}
-                    {intent.price ? ` @ ${formatPriceByMagnitude(intent.price)}` : ''}
+                    {intent.price ? ` @ ${formatPrice(intent.price)}` : ''}
                   </div>
                   {canReconcile(intent) && (
                     <div className="flex items-center gap-2">

@@ -43,7 +43,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
           )
         })() : (
           <div className="text-2xs text-gray-400">
-            Since {regime.since ? formatDateTime(regime.since, 'localTime') : '-'}
+            Since {regime.since ? formatDateTime(regime.since, 'localStamp') : '-'}
           </div>
         )}
       </div>

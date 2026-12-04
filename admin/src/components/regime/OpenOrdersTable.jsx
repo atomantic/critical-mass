@@ -1,7 +1,7 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows } from '../../utils/openOrderRelations.mjs'
@@ -30,7 +30,6 @@ function OpenOrdersTable({
   celestialBodies,
   avgCostBasis,
   config,
-  priceDecimals,
   asset,
   isRunning,
   openSearchId,
@@ -200,28 +199,28 @@ function OpenOrdersTable({
                     </span>
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-white">
-                    {order.size?.toFixed(8)}
+                    {formatAsset(order.size)}
                     {order.filledSize > 0 && (
-                      <span className="ml-1 px-1 py-0.5 rounded-sm text-2xs bg-orange-900/50 text-orange-400" title={`${order.filledSize.toFixed(8)} of ${order.size?.toFixed(8)} filled`}>
-                        {order.filledSize.toFixed(8)} filled
+                      <span className="ml-1 px-1 py-0.5 rounded-sm text-2xs bg-orange-900/50 text-orange-400" title={`${formatAsset(order.filledSize)} of ${formatAsset(order.size)} filled`}>
+                        {formatAsset(order.filledSize)} filled
                       </span>
                     )}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-white">
                     <span className="inline-flex items-center gap-1 justify-end">
-                      {formatUsd(order.price, { decimals: priceDecimals, locale: [] })}
+                      {formatPrice(order.price)}
                       {renderTpEditBtn(order, 'price')}
                     </span>
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
-                    {formatUsd(order.size * order.price, { locale: [] })}
+                    {formatUsd(order.size * order.price)}
                   </td>
-                  <td className={`text-right py-2 pr-2 font-mono text-xs ${order.estPnl !== null ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatUsd(order.estSellFee, { decimals: 4, grouping: false })}` : undefined}>
+                  <td className={`text-right py-2 pr-2 font-mono text-xs ${order.estPnl !== null ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatUsd(order.estSellFee, { decimals: 4 })}` : undefined}>
                     {order.estPnl !== null ? formatUsd(order.estPnl, { signed: true }) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-xs text-cyan-400">
                     {order.estHoldback !== null ? (
-                      <span title={`≈${formatUsd(order.estHoldbackValue)}`}>+{order.estHoldback.toFixed(8)}</span>
+                      <span title={`≈${formatUsd(order.estHoldbackValue)}`}>+{formatAsset(order.estHoldback)}</span>
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
@@ -242,8 +241,8 @@ function OpenOrdersTable({
                       // Check if target order is partially filled
                       const targetOrder = sellOrders.find(o => o.orderId === targetBody.tpOrderId)
                       if (targetOrder?.filledSize > 0) return null
-                      const srcLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0, grouping: false })})`
-                      const tgtLabel = `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0, grouping: false })})`
+                      const srcLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0 })})`
+                      const tgtLabel = `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})`
                       return (
                         <Button
                           title={`Roll up into ${tgtLabel}`}
@@ -272,13 +271,13 @@ function OpenOrdersTable({
                     <td className="py-1 pr-2"></td>
                     <td className="py-1 pr-2"></td>
                     <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                      {buy.assetQty?.toFixed(8)}
+                      {formatAsset(buy.assetQty)}
                     </td>
                     <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                      {formatUsd(buy.price, { decimals: priceDecimals, locale: [] })}
+                      {formatPrice(buy.price)}
                     </td>
                     <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                      {formatUsd(buy.sizeUsdc, { grouping: false })}
+                      {formatUsd(buy.sizeUsdc)}
                     </td>
                     <td className="py-1 pr-2"></td>
                     <td className="py-1 pr-2"></td>
@@ -298,19 +297,19 @@ function OpenOrdersTable({
             <td className="py-2 pr-2 text-gray-400">Totals</td>
             <td className="py-2 pr-2"></td>
             <td className="py-2 pr-2"></td>
-            <td className="text-right py-2 pr-2 font-mono text-white">{totalSellSize.toFixed(8)}</td>
+            <td className="text-right py-2 pr-2 font-mono text-white">{formatAsset(totalSellSize)}</td>
             <td className="text-right py-2 pr-2">
               <div className="text-gray-400">Avg. cost basis</div>
               <div className="font-mono text-white">
-                {avgSellCostBasis === null ? '—' : formatUsd(avgSellCostBasis, { decimals: priceDecimals, locale: [] })}
+                {avgSellCostBasis === null ? '—' : formatPrice(avgSellCostBasis)}
               </div>
             </td>
-            <td className="text-right py-2 pr-2 font-mono text-gray-300">{formatUsd(totalSellValue, { locale: [] })}</td>
-            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: ${formatUsd(totalSellFees, { decimals: 4, grouping: false })}` : undefined}>
+            <td className="text-right py-2 pr-2 font-mono text-gray-300">{formatUsd(totalSellValue)}</td>
+            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: ${formatUsd(totalSellFees, { decimals: 4 })}` : undefined}>
               {hasPnl ? formatUsd(totalSellPnl, { signed: true }) : '—'}
             </td>
             <td className="text-right py-2 pr-2 font-mono text-cyan-400">
-              {hasHoldback ? <span title={`≈${formatUsd(totalHoldbackValue)}`}>+{totalHoldback.toFixed(8)}</span> : '—'}
+              {hasHoldback ? <span title={`≈${formatUsd(totalHoldbackValue)}`}>+{formatAsset(totalHoldback)}</span> : '—'}
             </td>
             <td className="py-2 pr-2"></td>
             <td className="py-2"></td>
@@ -338,12 +337,12 @@ function OpenOrdersTable({
           {entryOrders.map((order) => (
             <tr key={order.orderId} className="border-b border-gray-700/50 hover:bg-gray-700/30">
               <td className="py-2 pr-2 font-mono text-gray-400 text-xs">{order.orderId}</td>
-              <td className="text-right py-2 pr-2 font-mono text-white">{order.size?.toFixed(8)}</td>
+              <td className="text-right py-2 pr-2 font-mono text-white">{formatAsset(order.size)}</td>
               <td className="text-right py-2 pr-2 font-mono text-white">
-                {formatUsd(order.price, { decimals: priceDecimals, locale: [] })}
+                {formatPrice(order.price)}
               </td>
               <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
-                {formatUsd(order.size * order.price, { locale: [] })}
+                {formatUsd(order.size * order.price)}
               </td>
               <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">{formatDuration(order.age)}</td>
             </tr>

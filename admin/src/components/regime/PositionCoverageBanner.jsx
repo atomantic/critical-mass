@@ -21,7 +21,7 @@ export default function PositionCoverageBanner({ coverage, fillDrift, asset }) {
         {ledger.untrackedSold > 0 && <> · Untracked sells {quantity.format(ledger.untrackedSold)} {asset}</>}
       </div>
       <div className="text-gray-400 text-xs mt-0.5">
-        Last sweep <time dateTime={sweepTime.toISOString()}>{formatDateTime(sweepTime, 'local')}</time>
+        Last sweep <time dateTime={sweepTime.toISOString()}>{formatDateTime(sweepTime, 'localStamp')}</time>
         {missingFills > 0 && (
           <> · {plural(missingFills, 'unaccounted exchange fill')}. Check Manual Trades and preview Recalculate from Fills.</>
         )}

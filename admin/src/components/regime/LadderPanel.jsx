@@ -2,7 +2,7 @@ import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
-import { formatPriceByMagnitude, formatUsd } from '../../utils/format.mjs'
+import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -343,7 +343,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
             <div className="space-y-2">
               <div className="flex items-center gap-4 text-xs text-gray-300">
                 <span>{plural(ladderPreview.levelCount, "level")}</span>
-                {hasLadderLevels && <span>{formatPriceByMagnitude(ladderPreview.levels[0]?.price)} — {formatPriceByMagnitude(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
+                {hasLadderLevels && <span>{formatPrice(ladderPreview.levels[0]?.price)} — {formatPrice(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
                 <span title={`Max: ${formatUsd(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatUsd(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatUsd(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatUsd(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
@@ -364,9 +364,9 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                         {ladderPreview.levels.map((level, i) => (
                           <tr key={i} className="border-b border-gray-700/30 text-gray-300">
                             <td className="py-1 pr-2 text-gray-400">{i + 1}</td>
-                            <td className="text-right py-1 pr-2 font-mono">{formatPriceByMagnitude(level.price)}</td>
-                            <td className="text-right py-1 pr-2 font-mono">{formatUsd(level.sizeUsdc, { grouping: false })}</td>
-                            <td className="text-right py-1 pr-2 font-mono">{level.assetQty?.toFixed(8)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatPrice(level.price)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatUsd(level.sizeUsdc)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatAsset(level.assetQty)}</td>
                             <td className="text-right py-1 font-mono text-gray-400">{level.distancePct?.toFixed(2)}%</td>
                           </tr>
                         ))}

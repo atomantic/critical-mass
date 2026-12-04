@@ -1,5 +1,5 @@
 import Card from '../ui/Card'
-import { formatPriceByMagnitude } from '../../utils/format.mjs'
+import { formatPrice } from '../../utils/format.mjs'
 import React from 'react'
 
 export default function VolatilityMetrics({ market }) {
@@ -10,15 +10,15 @@ export default function VolatilityMetrics({ market }) {
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <div className="flex justify-between">
             <span className="text-gray-400">ATR 1m</span>
-            <span className="text-white font-mono">{formatPriceByMagnitude(market.atr1m, { usd: true })}</span>
+            <span className="text-white font-mono">{formatPrice(market.atr1m)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-400">ATR 5m</span>
-            <span className="text-white font-mono">{formatPriceByMagnitude(market.atr5m, { usd: true })}</span>
+            <span className="text-white font-mono">{formatPrice(market.atr5m)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-400">VWAP</span>
-            <span className="text-white font-mono">{formatPriceByMagnitude(market.vwap, { usd: true })}</span>
+            <span className="text-white font-mono">{formatPrice(market.vwap)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-400">VWAP Dist</span>

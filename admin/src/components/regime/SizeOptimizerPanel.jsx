@@ -26,7 +26,7 @@ export default function SizeOptimizerPanel({ sizeOptimizer }) {
                 </div>
                 <div>
                   <span className="text-gray-400">Cap:</span>{' '}
-                  <span className="text-white font-mono">{formatUsd(sizeOptimizer.currentConfig?.maxUsdcDeployed, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+                  <span className="text-white font-mono">{formatUsd(sizeOptimizer.currentConfig?.maxUsdcDeployed)}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Max Buys:</span>{' '}
@@ -50,7 +50,7 @@ export default function SizeOptimizerPanel({ sizeOptimizer }) {
                   </div>
                   <div>
                     <span className="text-gray-400">Fund equity:</span>{' '}
-                    <span className="text-white font-mono">{formatUsd(sizeOptimizer.lastKnownBalance, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+                    <span className="text-white font-mono">{formatUsd(sizeOptimizer.lastKnownBalance)}</span>
                   </div>
                 </div>
               </div>
@@ -69,7 +69,7 @@ export default function SizeOptimizerPanel({ sizeOptimizer }) {
                 <div className="space-y-0.5 max-h-16 overflow-y-auto">
                   {sizeOptimizer.adjustmentHistory.slice(-3).reverse().map((adj, idx) => (
                     <div key={idx} className="text-2xs text-gray-400 flex justify-between">
-                      <span>{formatDateTime(adj.timestamp, 'localTime')}</span>
+                      <span>{formatDateTime(adj.timestamp, 'localStamp')}</span>
                       <span className="text-purple-400">{adj.reason}</span>
                     </div>
                   ))}

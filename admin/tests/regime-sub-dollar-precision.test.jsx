@@ -29,13 +29,13 @@ it('computes the sub-dollar target price at the pair precision, not 2 decimals',
   // 0.085 x 1.02 = 0.0867; a 2-decimal rounding would collapse it to $0.09.
   fireEvent.change(screen.getByLabelText('Take-profit % above avg cost'), { target: { value: '2' } })
   expect(tpState().priceValue).toBe('0.08670')
-  expect(screen.getByText('= $0.08670')).toBeTruthy()
+  expect(screen.getByText('= $0.0867')).toBeTruthy()
 })
 
 it('shows the current and average cost at the pair precision and accepts sub-cent limit prices', () => {
   render(<TpHarness initial={{ ...baseTp, mode: 'price' }} priceDecimals={5} />)
-  expect(screen.getByText('Current: $0.08590')).toBeTruthy()
-  expect(screen.getByText('Avg cost: $0.08500')).toBeTruthy()
+  expect(screen.getByText('Current: $0.0859')).toBeTruthy()
+  expect(screen.getByText('Avg cost: $0.0850')).toBeTruthy()
   const input = screen.getByLabelText('Limit sell price (USD)')
   expect(input.getAttribute('step')).toBe('any')
   expect(input.getAttribute('min')).toBe('0')

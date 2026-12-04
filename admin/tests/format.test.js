@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { formatUsd, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
+import { formatUsd, formatPrice, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
 
 describe('formatUsd', () => {
   it('renders placeholder for null/non-finite', () => {
@@ -32,6 +32,34 @@ describe('formatUsd', () => {
   })
 })
 
+describe('formatUsd on the fund pages', () => {
+  it('always groups thousands in en-US', () => {
+    expect(formatUsd(12345.67)).toBe('$12,345.67')
+    expect(formatUsd(1234567.891, { decimals: 0 })).toBe('$1,234,568')
+  })
+})
+
+describe('formatPrice', () => {
+  it('widens the decimals as the price drops below a dollar', () => {
+    expect(formatPrice(64321.5)).toBe('$64,321.50')
+    expect(formatPrice(12.3456789)).toBe('$12.3457')
+    expect(formatPrice(0.0859)).toBe('$0.0859')
+    expect(formatPrice(0.0000123)).toBe('$0.0000123')
+  })
+  it('renders a missing price as a placeholder, not $0.00', () => {
+    expect(formatPrice(undefined)).toBe('---')
+    expect(formatPrice(null)).toBe('---')
+  })
+})
+
+describe('formatAsset', () => {
+  it('shows a base-asset quantity at 8 decimals', () => {
+    expect(formatAsset(0.5)).toBe('0.50000000')
+    expect(formatAsset(undefined, 'BTC')).toBe('0.00000000 BTC')
+    expect(formatAsset(0.5, '', { stripTrailingZeros: true })).toBe('0.5')
+  })
+})
+
 describe('formatPercent', () => {
   it('formats with 2 decimals and treats nullish as 0', () => {
     expect(formatPercent(12.345)).toBe('12.35%')
@@ -44,14 +72,13 @@ describe('formatDateTime', () => {
   it('keeps a trade calendar date in the viewer’s timezone', () => {
     expect(formatDateTime('2026-01-02', 'calendarDate')).toBe('Jan 2')
   })
-  it('keeps the established local, UTC and input styles', () => {
+  it('keeps the established local and input styles', () => {
     const date = new Date(2026, 0, 2, 3, 4, 5, 67)
     expect(formatDateTime(date)).toBe('Jan 2, 3:04 AM')
     expect(formatDateTime(date, 'shortDateTimeSeconds')).toBe('Jan 2, 3:04:05 AM')
     expect(formatDateTime(date, 'dateInput')).toBe('2026-01-02')
     expect(formatDateTime(date, 'timeInput')).toBe('03:04')
     expect(formatDateTime(date, 'logTime')).toBe('03:04:05.067')
-    expect(formatDateTime('2026-01-02T03:04:05Z', 'utcStamp')).toBe('2026-01-02 03:04:05')
   })
   it('zero-pads local components', () => {
     expect(formatDateTime(new Date(2026, 0, 2, 3, 4, 5), 'localStamp')).toBe('2026-01-02 03:04:05')

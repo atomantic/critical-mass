@@ -2,7 +2,7 @@ import { inputClassName } from '../ui/FormControls'
 import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
-import { formatUsd, formatDateTime } from '../../utils/format.mjs'
+import { formatUsd, formatDateTime, formatPrice, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -35,7 +35,7 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
         </span>
         {showReserves && (
           <>
-            <span className={`ml-1 ${reservesClass}`}>{totalHoldback < 0 ? '−' : '+'}{Math.abs(totalHoldback).toFixed(8)} {asset}</span>
+            <span className={`ml-1 ${reservesClass}`}>{totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(totalHoldback))} {asset}</span>
             {reservesUsd !== 0 && (
               <>
                 <span className={`ml-1 ${totalHoldback < 0 ? 'text-amber-400/70' : 'text-cyan-400/70'}`}>({formatUsd(reservesUsd)})</span>
@@ -57,7 +57,7 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
  * shared/cycle-pairing.mjs via deriveRegimeFillGroups; dry-run:
  * deriveDryRunFillGroups). Parent passes only fetched data.
  */
-function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, priceDecimals, asset }) {
+function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset }) {
   const disclosureId = useId()
   const dryRunFilled = dryRunFilledProp || EMPTY
   const [showAllCycles, setShowAllCycles] = useState(true)
@@ -277,20 +277,20 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       {buys.length === 0 && sell.untrackedSell && !sell.duplicateTpNote && <span className="text-yellow-600/70 ml-1">(orphan)</span>}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">
-                      {sell.size?.toFixed(8)}
+                      {formatAsset(sell.size)}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">
-                      {formatUsd(sellPrice, { decimals: priceDecimals, locale: [] })}
+                      {formatPrice(sellPrice)}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-gray-400 text-xs">
-                      {formatUsd(sellValue, { grouping: false })}
+                      {formatUsd(sellValue)}
                     </td>
                     <td className={`text-right py-1.5 pr-2 font-mono text-xs ${
                       sellPnl !== null ? (pnlColorClass(sellPnl)) : 'text-gray-400'
                     }`}>
                       {sellPnl !== null ? formatUsd(sellPnl, { signed: true }) : '—'}
-                      {sellHoldback > 0 && <span className="ml-1 text-cyan-400" title={`Holdback ${asset}`}>+{sellHoldback.toFixed(8)}</span>}
-                      {!isDryRun && sell.reservesSold > 0 && <span className="ml-1 text-amber-400" title={`Sold beyond the body's holdings — drawn from ${asset} reserves`}>−{sell.reservesSold.toFixed(8)}</span>}
+                      {sellHoldback > 0 && <span className="ml-1 text-cyan-400" title={`Holdback ${asset}`}>+{formatAsset(sellHoldback)}</span>}
+                      {!isDryRun && sell.reservesSold > 0 && <span className="ml-1 text-amber-400" title={`Sold beyond the body's holdings — drawn from ${asset} reserves`}>−{formatAsset(sell.reservesSold)}</span>}
                     </td>
                     <td className="text-right py-1.5 font-mono text-gray-400 text-xs">
                       {formatTimestamp(sellTime)}
@@ -303,7 +303,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       <td className="py-1 pr-1"></td>
                       <td colSpan={6} className="py-1.5 pl-5 text-xs text-yellow-600/70 italic">
                         {sell.duplicateTpNote || 'Untracked sell — buy orders linked to original TP'}
-                        {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: {formatUsd(sell.bodyCostBasis ?? sell.satelliteCostBasis, { grouping: false })}</span>}
+                        {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: {formatUsd(sell.bodyCostBasis ?? sell.satelliteCostBasis)}</span>}
                       </td>
                     </tr>
                   )}
@@ -324,13 +324,13 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           {buy.orderId}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                          {buy.size?.toFixed(8)}
+                          {formatAsset(buy.size)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                          {formatUsd(buyPrice, { decimals: priceDecimals, locale: [] })}
+                          {formatPrice(buyPrice)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                          {formatUsd(buyValue, { grouping: false })}
+                          {formatUsd(buyValue)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
                           {fillTimeMs !== null ? formatDuration(fillTimeMs) : ''}
@@ -374,7 +374,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           <td className="py-1.5 pr-2 text-gray-400 text-xs" colSpan={4}>Totals ({plural(sellGroups.length, "sell")})</td>
                           <td className={`text-right py-1.5 pr-2 font-mono text-xs ${pnlColorClass(totalPnl)}`}>
                             {totalPnl !== 0 ? formatUsd(totalPnl, { signed: true }) : '—'}
-                            {totalHoldback > 0 && <span className="ml-1 text-cyan-400" title="Total holdback">+{totalHoldback.toFixed(8)}</span>}
+                            {totalHoldback > 0 && <span className="ml-1 text-cyan-400" title="Total holdback">+{formatAsset(totalHoldback)}</span>}
                           </td>
                           <td className="text-right py-1.5"></td>
                         </tr>
@@ -422,7 +422,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                         <span className="px-2 py-0.5 rounded-sm text-xs bg-yellow-900/50 text-yellow-400">Orphaned</span>
                         <span className="text-xs text-gray-400">{plural(orphanedBuys.length, "buy")} not linked to any sell</span>
                       </span>
-                      <span className="font-mono text-xs text-yellow-400">{orphanedBuys.reduce((s, b) => s + (b.size || 0), 0).toFixed(8)} {asset}</span>
+                      <span className="font-mono text-xs text-yellow-400">{formatAsset(orphanedBuys.reduce((s, b) => s + (b.size || 0), 0))} {asset}</span>
                     </button>
                     <div id={`${disclosureId}-orphans`} hidden={!expandedCycles.has('orphans')} className="overflow-x-auto" tabIndex={0} onKeyDown={handleTableScrollKeydown} role="region" aria-label="Orphaned buys scrollable table">
                     {expandedCycles.has('orphans') && (
@@ -450,13 +450,13 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                                     {buy.orderId}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                                    {buy.size?.toFixed(8)}
+                                    {formatAsset(buy.size)}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
-                                    {formatUsd(buyPrice, { decimals: priceDecimals, locale: [] })}
+                                    {formatPrice(buyPrice)}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                                    {formatUsd(buyValue, { grouping: false })}
+                                    {formatUsd(buyValue)}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
                                     {buy.cycleId?.replace('cycle-', '#') || '—'}
@@ -517,7 +517,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                         </span>
                         <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
                           {cycle.totalPnl !== 0 ? formatUsd(cycle.totalPnl, { signed: true }) : '—'}
-                          {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{Math.abs(cycle.totalHoldback).toFixed(8)}</span>}
+                          {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
                         </span>
                       </button>
                       <div id={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`} hidden={!isCycleExpanded} className="overflow-x-auto" tabIndex={0} onKeyDown={handleTableScrollKeydown} role="region" aria-label={`Cycle ${cycle.cycleId.replace('cycle-', '#')} scrollable table`}>
@@ -533,12 +533,12 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                                 <tr className="border-t border-gray-600 bg-gray-700/20">
                                   <td className="py-1.5 pr-1"></td>
                                   <td className="py-1.5 pr-2 text-gray-400 text-xs">Subtotal ({plural(cycle.sells.length, "sell")})</td>
-                                  <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">{cycle.totalSize.toFixed(8)}</td>
+                                  <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">{formatAsset(cycle.totalSize)}</td>
                                   <td className="text-right py-1.5 pr-2"></td>
                                   <td className="text-right py-1.5 pr-2"></td>
                                   <td className={`text-right py-1.5 pr-2 font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
                                     {cycle.totalPnl !== 0 ? formatUsd(cycle.totalPnl, { signed: true }) : '—'}
-                                    {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{Math.abs(cycle.totalHoldback).toFixed(8)}</span>}
+                                    {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
                                   </td>
                                   <td className="text-right py-1.5"></td>
                                 </tr>

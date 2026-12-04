@@ -14,7 +14,6 @@ const baseProps = (overrides = {}) => ({
   celestialBodies: [],
   avgCostBasis: 50000,
   config: { holdbackRatio: 0.5, feeRate: 0.001 },
-  priceDecimals: 2,
   asset: 'BTC',
   isRunning: true,
   openSearchId: '',

@@ -55,7 +55,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         addToast?.({
           type: 'success',
           title: 'Capital Adjusted',
-          message: `${formatUsd(delta, { signed: true, decimals: 0, maxDecimals: 3, locale: [] })} applied — deposited: ${formatUsd(appliedDeposited, { decimals: 0, maxDecimals: 3, locale: [] })}, max: ${formatUsd(appliedMax, { decimals: 0, maxDecimals: 3, locale: [] })}`,
+          message: `${formatUsd(delta, { signed: true })} applied — deposited: ${formatUsd(appliedDeposited)}, max: ${formatUsd(appliedMax)}`,
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else if (kind === 'notApplied') {
@@ -121,7 +121,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       }}
       title="Click to adjust available capital (updates deposited & max)"
     >
-      Available: {formatUsd(apy.availableCapital, { decimals: 0, maxDecimals: 3, locale: [] })}
+      Available: {formatUsd(apy.availableCapital)}
     </button>
   )
 }
