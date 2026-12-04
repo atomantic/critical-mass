@@ -9,9 +9,9 @@ const fundPaths = require('../src/fund-paths');
 const storage = require('../src/fund-state-storage');
 const intents = require('../src/placement-intent-storage');
 const quarantine = require('../src/state-file-quarantine');
-const dcaState = require('../src/dca-state');
+const dcaState = require('../src/dca-legacy-state');
 const regimeStateStore = require('../src/regime-state-store');
-const dcaStatePath = require.resolve('../src/dca-state');
+const dcaStatePath = require.resolve('../src/dca-legacy-state');
 const regimeStateStorePath = require.resolve('../src/regime-state-store');
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';
@@ -20,7 +20,7 @@ let activeRoot;
 
 const reloadDcaState = () => {
   delete require.cache[dcaStatePath];
-  return require('../src/dca-state');
+  return require('../src/dca-legacy-state');
 };
 const reloadRegimeStateStore = () => {
   delete require.cache[regimeStateStorePath];
@@ -41,16 +41,8 @@ afterEach(() => {
 
 describe('state storage owners', () => {
   it('splits every former facade export across the DCA, regime and storage owners without overlap', () => {
-    const dcaExpected = [
-      'loadState', 'saveState', 'createInitialState', 'migrateState',
-      'checkAllocationRemaining', 'checkIfRanThisInterval', 'recordBuyFill', 'findAwaitingSellOrder', 'attachSellOrder',
-      'markSellPlacementFailed', 'getFailedSellOrders', 'reopenFailedSell', 'updateAfterBuy', 'updateAfterSellFill',
-      'updateAfterConsolidation', 'applyConsolidationRecovery', 'getPendingOrders', 'getStateFile',
-      'initFibonacciState', 'updateAfterFibBuy', 'recordPendingDcaBuy', 'notePendingDcaBuyCheck',
-      'retirePendingDcaBuy', 'isDcaBuyBooked', 'bookDcaBuy', 'updateAfterFibSellOrder',
-      'settleFibSellAndCarryUncoveredBuys', 'updateAfterFibSellFill', 'creditFibPartialSell', 'settleFibCancelledSell',
-      'getFibCycleSold', 'settleCancelledSell', 'getFibonacciCycleInfo',
-    ];
+    // Only the legacy Simple DCA state reader remains (#2697); its transitions are gone.
+    const dcaExpected = ['createInitialState', 'getStateFile', 'loadState', 'migrateState', 'saveState'];
     const regimeExpected = [
       'LIFECYCLE', 'closeDrainedEmptyPosition',
       'getRegimeStateFile', 'createInitialRegimePositionState', 'createInitialRegimeState', 'loadRegimeState',
@@ -61,18 +53,7 @@ describe('state storage owners', () => {
     for (const name of ['getStateFile', 'saveState']) {
       assert.equal(dcaState[name], storage[name], name);
     }
-    // The legacy state reader moved to dca-legacy-state; dca-state re-exports the same references.
-    const legacyState = require('../src/dca-legacy-state');
-    assert.deepEqual(
-      Object.keys(legacyState).sort(),
-      ['createInitialState', 'getStateFile', 'loadState', 'migrateState', 'saveState']
-    );
-    for (const name of Object.keys(legacyState)) {
-      assert.equal(dcaState[name], legacyState[name], name);
-    }
-    for (const name of ['getStateFile', 'saveState']) {
-      assert.equal(legacyState[name], storage[name], name);
-    }
+    assert.equal(fs.existsSync(path.join(__dirname, '..', 'src', 'dca-state.js')), false, 'the state machine module is gone');
     for (const name of ['getRegimeStateFile', 'saveRegimeState']) {
       assert.equal(regimeStateStore[name], storage[name], name);
     }

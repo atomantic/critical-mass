@@ -16,7 +16,7 @@ vi.mock('../src/hooks/useTradeEvents', () => ({
 
 
 const response = (data, ok = true, status = ok ? 200 : 502) => jsonReply(data, status)
-const fund = (name) => ({ name, pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'regime' })
+const fund = (name) => ({ name, pair: 'BTC-USDC', productId: 'BTC-USDC' })
 let exchangesHandler, created
 
 beforeEach(() => {

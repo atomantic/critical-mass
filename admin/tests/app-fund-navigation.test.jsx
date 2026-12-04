@@ -24,7 +24,7 @@ vi.mock('../src/components/ConfigEditor', () => ({
 
 
 const response = data => Response.json(data)
-const geminiFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', strategy: 'regime' }
+const geminiFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD' }
 const mount = path => {
   window.history.replaceState({}, '', path)
   return render(<BrowserRouter><App /></BrowserRouter>)
@@ -91,10 +91,10 @@ it('waits for a configured pair before redirecting a legacy exchange URL', async
   expect(window.location.pathname).toBe('/gemini/BTCUSD')
 })
 
-it('opens the regime views for a fund the list still reports as Simple DCA, and sends old Charts links to its dashboard', async () => {
-  const dcaFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', strategy: 'fixed', enabled: true }
+it('opens the regime views for a fund whose config still carries a Simple DCA enabled flag, and sends old Charts links to its dashboard', async () => {
+  const dcaFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', enabled: true }
   mockApi(['GET /api/exchanges', 'GET /api/gemini/regime/status?pair=BTCUSD'], async url => response(url === '/api/exchanges'
-    ? { exchanges: [dcaFund], simpleDcaEnabled: true }
+    ? { exchanges: [dcaFund] }
     : { status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
   mount('/gemini/BTCUSD/charts')
   await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTCUSD'))

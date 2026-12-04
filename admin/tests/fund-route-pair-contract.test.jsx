@@ -20,8 +20,8 @@ const regimePair = 'BTC-USDC'
 const otherPair = 'ETH-USDC'
 const root = '/api/coinbase'
 const funds = [
-  { name: 'coinbase', pair: regimePair, productId: regimePair, strategy: 'regime', enabled: true },
-  { name: 'coinbase', pair: otherPair, productId: otherPair, strategy: 'regime', enabled: true },
+  { name: 'coinbase', pair: regimePair, productId: regimePair, enabled: true },
+  { name: 'coinbase', pair: otherPair, productId: otherPair, enabled: true },
 ]
 const fundPaths = /^\/(?:config|state|summary|candles|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }

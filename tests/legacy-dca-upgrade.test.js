@@ -77,10 +77,12 @@ for (const generation of GENERATIONS) {
         dcaStrategy: 'fibonacci', fibBaseAmount: 10,
       });
       assert.equal(result.exchanges.status, 200);
-      assert.deepEqual(result.exchanges.funds, [
-        { ...COINBASE, strategy: 'fixed' }, { ...GEMINI, strategy: 'fibonacci' }, { ...CRYPTOCOM, strategy: 'regime' },
-      ]);
-      assert.equal(result.exchanges.simpleDcaEnabled, true);
+      assert.deepEqual(result.exchanges.funds, [COINBASE, GEMINI, CRYPTOCOM]);
+      // The fund list no longer reports a Simple DCA strategy or the global
+      // flag (#2697); the stored keys stay in each fund config above, and the
+      // flag reaches the banner through GET /api/legacy-dca below.
+      assert.deepEqual(result.exchanges.bodyKeys, ['enabled', 'exchanges']);
+      assert.equal(result.exchanges.fundsWithStrategy, 0);
 
       // Startup report: one WARN per affected fund, none for the regime-only fund.
       const fundWarnings = result.warnings.filter(({ message }) => message.startsWith('['));

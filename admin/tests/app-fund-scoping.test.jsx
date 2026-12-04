@@ -44,7 +44,7 @@ vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 
 const response = (data, ok = true, status = ok ? 200 : 400) => jsonReply(data, status)
-const regimeFund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair, strategy: 'regime' })
+const regimeFund = (name, pair = 'BTC-USDC') => ({ name, pair, productId: pair })
 let exchangesPayload
 let urls
 

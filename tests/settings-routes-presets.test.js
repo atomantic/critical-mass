@@ -85,7 +85,6 @@ describe('aggressiveness preset save/read/apply contract', () => {
         calls.push(args);
         return Promise.resolve({ success: true });
       } } },
-      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
     };
     registerSettingsRoutes(app, deps);
     registerRegimeRoutes(app, deps);

@@ -952,7 +952,6 @@ describe('getRequiredFunds', () => {
     mock.method(fs, 'existsSync', (filePath) => filePath === runningFlag || realExistsSync(filePath));
     const result = configUtils.getRequiredFunds();
     assert.deepStrictEqual(result.map((f) => f.pair), ['BTC-USDC']);
-    assert.equal('getEnabledFunds' in configUtils, false);
   });
 });
 

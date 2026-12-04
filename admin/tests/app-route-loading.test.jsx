@@ -39,7 +39,7 @@ vi.mock('../src/components/RegimeDashboard', async () => {
 })
 
 const response = (data) => Response.json(data)
-const fund = (name, pair) => ({ name, pair, productId: pair, strategy: 'regime' })
+const fund = (name, pair) => ({ name, pair, productId: pair })
 
 beforeEach(() => {
   mocks.overview.mode = 'ok'

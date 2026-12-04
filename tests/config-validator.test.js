@@ -90,8 +90,8 @@ describe('validateConfigUpdate', () => {
   });
 
   it('dcaStrategy enum matches engine-honored values (fixed, fibonacci)', () => {
-    // The Simple DCA state reader branches on dcaStrategy === 'fibonacci'
-    // (dca-state.js); 'regime' is not read anywhere.
+    // An inert Simple DCA key kept so stored configs and backups still
+    // validate; the removed engine only ever honored these two values.
     for (const strategy of ['fixed', 'fibonacci']) {
       const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, { dcaStrategy: strategy });
       assert.deepStrictEqual(errors, [], `expected ${strategy} to be accepted`);
