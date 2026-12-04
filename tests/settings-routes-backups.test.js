@@ -164,6 +164,24 @@ describe('PUT /api/backups/config', () => {
     assert.deepStrictEqual(read.body.config, res.body.config);
   });
 
+  it('a stored 60 Max Backups survives an unrelated edit, and 100 saves', async () => {
+    setupFsMocks({ ...BASE_CONFIG, global: { backup: { ...BASE_CONFIG.global.backup, maxBackups: 60 } } });
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+    const edited = await putConfig(app, { includePriceCache: true });
+    assert.equal(edited.statusCode, 200, JSON.stringify(edited.body));
+    assert.equal(edited.body.config.maxBackups, 60);
+    assert.equal((await getConfig(app)).body.config.maxBackups, 60);
+
+    const saved = await putConfig(app, { maxBackups: 100 });
+    assert.equal(saved.statusCode, 200, JSON.stringify(saved.body));
+    assert.equal((await getConfig(app)).body.config.maxBackups, 100);
+  });
+
   it('boundary values for intervalMs and maxBackups are accepted', async () => {
     const { app } = setup();
     const res = await putConfig(app, { intervalMs: 300000, maxBackups: 1 });

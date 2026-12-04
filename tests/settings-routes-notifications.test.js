@@ -212,6 +212,40 @@ describe('PUT /api/notifications/config', () => {
     assert.equal(getUpdateConfigCalls(), 1);
   });
 
+  it('PUT returns the saved config, deep-equal to the following GET with the token masked', async () => {
+    const { app } = setup();
+    const res = await invoke(app, 'PUT /api/notifications/config', {
+      body: { dailySummaryHour: 6, telegram: { chatId: '42' }, events: { tp_placed: true } },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.config.dailySummaryHour, 6);
+    assert.equal(res.body.config.telegram.chatId, '42');
+    assert.equal(res.body.config.telegram.botToken, '123456...cdef');
+    assert.ok(!JSON.stringify(res.body).includes(SECRET_TOKEN));
+    const read = await invoke(app, 'GET /api/notifications/config');
+    assert.deepStrictEqual(res.body.config, read.body);
+  });
+
+  it('reads a hand-edited out-of-range value as its default and logs the field, not the token', async (t) => {
+    const lines = [];
+    for (const channel of ['log', 'warn', 'error']) {
+      t.mock.method(console, channel, (...args) => { lines.push(args.map(String).join(' ')); });
+    }
+    const badToken = `${SECRET_TOKEN}${'x'.repeat(200)}`;
+    const { app } = setup({
+      ...BASE_CONFIG,
+      global: { notifications: { ...BASE_CONFIG.global.notifications, rateLimitMs: 10, telegram: { botToken: badToken, chatId: '999' } } },
+    });
+    const res = await invoke(app, 'GET /api/notifications/config');
+    assert.equal(res.body.rateLimitMs, 5000);
+    assert.equal(res.body.telegram.botToken, '');
+    const logged = lines.join('\n');
+    assert.match(logged, /notifications\.rateLimitMs/);
+    assert.match(logged, /notifications\.telegram\.botToken/);
+    assert.ok(!logged.includes(SECRET_TOKEN), 'the stored token must never be logged');
+  });
+
   // Issue #2493 — sentinel_critical/sentinel_warning (and the fatal_error
   // split) are event filters since the News Sentinel toggles shipped. They
   // must be accepted (previously the schema rejected them as unknown fields,
