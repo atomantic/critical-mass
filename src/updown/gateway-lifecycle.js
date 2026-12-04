@@ -40,12 +40,11 @@ const bookWriter = (name, book) => {
   };
 };
 
-const upDipLifecycle = ({ upDipPaper, upDipShadow, upDipCandles, cryptocomCandles }, isMaintenanceActive) => {
+const upDipLifecycle = ({ upDipPaper, upDipShadow, cryptocomCandles }, isMaintenanceActive) => {
   const books = /** @type {const} */ ([['UpDown paper book', upDipPaper], ['UpDown shadow book', upDipShadow]]);
   return {
     name: 'Up-dip',
     start() {
-      upDipCandles.start();
       cryptocomCandles.start();
       for (const [, book] of books) book.start();
     },
@@ -54,7 +53,6 @@ const upDipLifecycle = ({ upDipPaper, upDipShadow, upDipCandles, cryptocomCandle
         ...books.map(([name, book]) => /** @type {const} */ ([name, () => {
           if (!isMaintenanceActive() || book.isRunning()) book.stop();
         }])),
-        ['Up dip candles', () => upDipCandles.stop()],
         ['Crypto.com candles', () => cryptocomCandles.stop()],
       ]);
     },

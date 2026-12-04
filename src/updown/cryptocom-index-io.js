@@ -2,7 +2,6 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const path = require('node:path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 
 const MINUTE_MS = 60_000;
@@ -96,21 +95,6 @@ const readRecordedIndexFile = async (file, from, byTime = new Map()) => {
 };
 
 /**
- * Recorded index minutes with at least 30 samples from `from` on, oldest first.
- * @param {string} dir
- * @param {number} from
- * @returns {Promise<RecordedMinute[]>}
- */
-const readRecordedIndexMinutes = async (dir, from) => {
-  /** @type {Map<number, RecordedMinute>} */
-  const byTime = new Map();
-  for (const name of await listRecordedIndexFiles(dir, from)) {
-    await readRecordedIndexFile(path.join(dir, name), from, byTime);
-  }
-  return [...byTime.values()].sort((a, b) => a.t - b.t);
-};
-
-/**
  * Accumulate finite samples into OHLC, ignoring minutes before the caller's cutoff.
  * @param {Map<number, IndexMinute>} liveMap
  * @param {number} value
@@ -135,5 +119,5 @@ const accumulateIndexSample = (liveMap, value, timestamp, minTimestamp) => {
 module.exports = {
   MINUTE_MS, DAY_MS, CRYPTOCOM_SEED_TIMEFRAMES, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
-  listRecordedIndexFiles, readRecordedIndexFile, readRecordedIndexMinutes, accumulateIndexSample,
+  listRecordedIndexFiles, readRecordedIndexFile, accumulateIndexSample,
 };

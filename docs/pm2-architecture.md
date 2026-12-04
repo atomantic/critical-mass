@@ -115,6 +115,8 @@ active source drives the signal, scorecard, perp paper book, trade-log prices,
 status and health. A stale selected source pauses UpDown with no fallback to the
 other. Crypto.com candles come from `src/updown/cryptocom-candles.js` (index OHLC,
 BTC_USD trade volume, `substitute`-flagged BTC_USD minutes where the index is thin).
+It is the only Crypto.com candle engine: the Up dip books and contract panel read the
+same bars, each 1m bar also carrying Coinbase's extremes as a second witness.
 `data/updown-state.json` is format v2 and stamped with the source; a stamp/setting
 mismatch or an unreadable setting holds UpDown paused. `PUT /api/updown/config`
 archives the scorecard directory and paper sections to

@@ -15,7 +15,6 @@ const { createPriceSources } = require('./price-source');
 const { createCryptocomCandles } = require('./cryptocom-candles');
 const { createUpDipPaper } = require('./up-dip-paper');
 const { createUpDipHeld } = require('./up-dip-held');
-const { createUpDipCandles } = require('./up-dip-candles');
 const { createAppQuotes } = require('./app-quotes');
 const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./up-dip-trend-filter');
 
@@ -30,11 +29,15 @@ const createFeature = (ctx, built) => {
   const { io, candleCache, exchangeIPCMap, readJSON, writeJSON, DATA_DIR, providers, track, log } = ctx;
   const btcFeedService = built.get('btc-feed').service;
   // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
-  // BTC_USD trade volume; the other venue is the chart overlay, never a fallback.
+  // BTC_USD trade volume; the other venue is the chart overlay, never a fallback. The
+  // same Crypto.com candles feed the Up dip books, with Coinbase as a second witness
+  // for bound touches: one engine seeds and polls. The books replay the seeded minutes,
+  // so they read them once Coinbase has confirmed them (or two minutes have passed).
   const cryptocomCandles = createCryptocomCandles({
     subscribeIndex: btcFeedService.subscribeIndex,
     subscribeTrades: btcFeedService.subscribeTrades,
     getTradeCoverage: btcFeedService.getTradeCoverage,
+    getCoinbaseMinute: btcFeedService.getCoinbaseMinute,
     DATA_DIR,
     logger: createContextLogger({ module: 'cryptocom-candles' }),
   });
@@ -55,7 +58,6 @@ const createFeature = (ctx, built) => {
   // Paper-only Up dip recommendations (no order paths): Crypto.com index candles, the app's
   // spread and listed contracts, with Coinbase as a second witness for bound touches.
   const upDipLogger = createContextLogger({ module: 'up-dip' });
-  const upDipCandles = createUpDipCandles({ subscribeIndex: btcFeedService.subscribeIndex, getCoinbaseMinute: btcFeedService.getCoinbaseMinute, DATA_DIR, logger: upDipLogger });
   const appQuotes = createAppQuotes({
     statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
     readJSON,
@@ -68,7 +70,7 @@ const createFeature = (ctx, built) => {
   const upDipArchiveDir = path.join(DATA_DIR, 'updown', 'archive');
   // The operator's own contract, entered by hand: exit advice only, no order paths.
   const upDipHeld = createUpDipHeld({
-    getCandles: upDipCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getCoinbaseCandles,
     getHalfSpread: getUpDipHalfSpread,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
@@ -77,7 +79,7 @@ const createFeature = (ctx, built) => {
     onChange: () => io.to('updown').emit('updown:up-dip', {}),
   });
   const upDipPaper = createUpDipPaper({
-    getCandles: upDipCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
@@ -97,7 +99,7 @@ const createFeature = (ctx, built) => {
   const shadowMaxBelowRaw = process.env.UPDOWN_SHADOW_MAX_BELOW_SMA_PCT?.trim();
   const shadowMaxBelowPct = shadowMaxBelowRaw ? Number(shadowMaxBelowRaw) : NaN;
   const upDipShadow = createUpDipPaper({
-    getCandles: upDipCandles.getCandles,
+    getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
@@ -119,10 +121,10 @@ const createFeature = (ctx, built) => {
   return {
     name: 'updown', room: 'updown',
     routes: (app) => registerFeatureRoutes(app, {
-      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, upDipCandles, writeJSON,
+      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, cryptocomCandles, writeJSON,
     }),
     ...updownLifecycle(updownService, { isMaintenanceActive, track, log }),
-    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipCandles, cryptocomCandles }, isMaintenanceActive)],
+    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, cryptocomCandles }, isMaintenanceActive)],
     health: () => summarizeUpDown(updownService.getStatus()),
   };
 };

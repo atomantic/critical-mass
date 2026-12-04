@@ -414,18 +414,20 @@ describe('gateway wiring', () => {
   for (const name of ['upDipPaper', 'upDipShadow']) {
     it(`${name} uses the index candles and the app's spread and listing`, () => {
       const text = block(name);
-      for (const part of ['getCandles: upDipCandles.getCandles', 'getHalfSpread: getUpDipHalfSpread', 'pick: appQuotes.pick']) assert.ok(text.includes(part), `${name}: ${part}`);
+      for (const part of ['getCandles: cryptocomCandles.getWitnessedCandles', 'getHalfSpread: getUpDipHalfSpread', 'pick: appQuotes.pick']) assert.ok(text.includes(part), `${name}: ${part}`);
     });
   }
   it('the operator contract checks both sources and is observed on every new minute', () => {
     const i = source.indexOf('const upDipHeld = createUpDipHeld({');
     const text = source.slice(i, source.indexOf('\n  });', i));
-    for (const part of ['getCandles: upDipCandles.getCandles', 'getCoinbaseCandles', 'getHalfSpread: getUpDipHalfSpread']) assert.ok(text.includes(part), part);
+    for (const part of ['getCandles: cryptocomCandles.getWitnessedCandles', 'getCoinbaseCandles', 'getHalfSpread: getUpDipHalfSpread']) assert.ok(text.includes(part), part);
     assert.ok(i < source.indexOf('const upDipPaper = '), 'created before the book whose changes it observes');
     assert.match(block('upDipPaper'), /upDipHeld\.observe\(\)/);
   });
-  it('the candles carry Coinbase as a second witness', () => {
-    assert.match(source, /createUpDipCandles\(\{[^}]*getCoinbaseMinute: btcFeedService\.getCoinbaseMinute/);
+  it('one Crypto.com candle engine, carrying Coinbase as a second witness', () => {
+    assert.match(source, /createCryptocomCandles\(\{[^}]*getCoinbaseMinute: btcFeedService\.getCoinbaseMinute/);
+    assert.equal(source.match(/createCryptocomCandles\(/g).length, 1);
+    assert.doesNotMatch(source, /up-dip-candles/);
   });
   it('never falls back to a constant spread', () => {
     assert.match(source, /const getUpDipHalfSpread = \(range\) => appQuotes\.halfSpread\(range\)\.value;/);

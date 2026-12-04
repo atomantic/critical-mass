@@ -203,13 +203,16 @@ describe('real costs', () => {
   })
 
   it('says when it is waiting for index data', async () => {
-    await show({ candles: { ready: false, waitingFor: null } })
+    await show({ candles: { seeded: false, waitingFor: null } })
     expect(screen.getByText(/waiting for candle history/i)).toBeTruthy()
     cleanup()
-    await show({ candles: { ready: true, waitingFor: AT } })
+    await show({ candles: { seeded: true, witnessPending: true, waitingFor: null } })
+    expect(screen.getByText(/waiting for candle history/i)).toBeTruthy()
+    cleanup()
+    await show({ candles: { seeded: true, waitingFor: AT } })
     expect(screen.getByText(/waiting for index data/i)).toBeTruthy()
     cleanup()
-    await show({ candles: { ready: true, waitingFor: null } })
+    await show({ candles: { seeded: true, waitingFor: null } })
     expect(screen.queryByText(/waiting for/i)).toBeNull()
   })
 

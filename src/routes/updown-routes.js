@@ -167,7 +167,7 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('express').Express} app
- * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, upDipCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
+ * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
 module.exports = (app, deps) => {
   const {
@@ -176,7 +176,7 @@ module.exports = (app, deps) => {
     upDipShadow = null,
     upDipHeld = null,
     appQuotes = null,
-    upDipCandles = null,
+    cryptocomCandles = null,
     io = null,
     tradeLog, visionClient, readScorecardAnalysis,
     DATA_DIR,
@@ -469,7 +469,7 @@ module.exports = (app, deps) => {
       ...(upDipHeld ? { held: upDipHeld.getStatus(paper.latest) } : {}),
       // quotes: the app's spread in force, listing and source comparison.
       ...(appQuotes ? { quotes: appQuotes.getStatus() } : {}),
-      ...(upDipCandles ? { candles: upDipCandles.getStatus() } : {}) });
+      ...(cryptocomCandles ? { candles: cryptocomCandles.getStatus() } : {}) });
   });
 
   // An app quote the operator confirmed. `preview: true` only checks it.

@@ -9,7 +9,7 @@
  * expiry settle without a spread. It never places, modifies or cancels an order;
  * there is no exchange or app client here.
  *
- * Candles come from up-dip-candles.js. A bar flagged `substitute` is not built from
+ * Candles come from cryptocom-candles.js. A bar flagged `substitute` is not built from
  * the index: it feeds the indicators and can fill a pending EXIT, but opens nothing
  * and knocks out only when Coinbase touched the same bound. If Coinbase stayed
  * unknown, a floor touch is taken as the loss and a ceiling touch is not taken as the

@@ -219,8 +219,8 @@ function UpDipPanel({ data, error, load }) {
       </div>
 
       {data?.needsReset && <NeedsReset book="Up-dip" />}
-      {data?.candles && !data.candles.ready && <div className="text-xs text-amber-300 mb-2">Waiting for candle history</div>}
-      {data?.candles?.ready && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {formatDateTime(data.candles.waitingFor)}</div>}
+      {data?.candles && (!data.candles.seeded || data.candles.witnessPending) && <div className="text-xs text-amber-300 mb-2">Waiting for candle history</div>}
+      {data?.candles?.seeded && !data.candles.witnessPending && data.candles.waitingFor && <div className="text-xs text-amber-300 mb-2">Waiting for index data since {formatDateTime(data.candles.waitingFor)}</div>}
 
       {decision && (
         <div data-testid="up-dip-signal" className={`border rounded-sm px-2 py-1.5 mb-2 ${ACTION_STYLE[decision.action] || ACTION_STYLE.STAND_ASIDE}`}>

@@ -75,7 +75,6 @@ const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {
       Sentinel: { start: recorder('sentinel.start') },
       Arbitrage: { start: recorder('arbitrage.start') },
       btcFeedService: { start: recorder('btcFeed.start') },
-      upDipCandles: { start: recorder('upDipCandles.start') },
       cryptocomCandles: { start: recorder('cryptocomCandles.start') },
       upDipPaper: { start: recorder('upDipPaper.start') },
       upDipShadow: { start: recorder('upDipShadow.start') },
@@ -112,7 +111,7 @@ describe('gateway startup order', () => {
     assert.deepEqual(started, [
       'notifier.start', 'ipc.connect:coinbase', 'ipc.connect:gemini', 'candleCache.seedAll',
       'updown.start', 'sentinel.start', 'arbitrage.start', 'btcFeed.start',
-      'upDipCandles.start', 'cryptocomCandles.start', 'upDipPaper.start', 'upDipShadow.start',
+      'cryptocomCandles.start', 'upDipPaper.start', 'upDipShadow.start',
       'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation', 'interval:30000', 'checkAndRunIntervalTrade',
     ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
