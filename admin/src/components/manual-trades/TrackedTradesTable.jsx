@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import { FormInput } from '../ui/FormControls'
 import { formatUsd, formatPrice } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, truncId } from './tradeRules'
@@ -171,18 +172,15 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
                         {formOpen && (
                           <div className="mt-1 flex flex-wrap items-end gap-2">
-                            <div>
-                              <label htmlFor={`recovery-${trade.id}`} className="block text-gray-400 mb-0.5">
-                                {recoveryForm.mode === 'retry' ? `Recovery Buy Limit Price (${quoteCurrency})` : 'Replacement Buy Order ID'}
-                              </label>
-                              <input
-                                id={`recovery-${trade.id}`}
-                                type={recoveryForm.mode === 'retry' ? 'number' : 'text'}
-                                value={recoveryForm.value}
-                                onChange={(e) => setRecoveryForm(prev => ({ ...prev, value: e.target.value }))}
-                                className="px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-xs text-gray-300 font-mono"
-                              />
-                            </div>
+                            <FormInput
+                              id={`recovery-${trade.id}`}
+                              label={recoveryForm.mode === 'retry' ? `Recovery Buy Limit Price (${quoteCurrency})` : 'Replacement Buy Order ID'}
+                              type={recoveryForm.mode === 'retry' ? 'number' : 'text'}
+                              rawNumber
+                              value={recoveryForm.value}
+                              onChange={(value) => setRecoveryForm(prev => ({ ...prev, value }))}
+                              controlClassName="font-mono"
+                            />
                             <Button
                               type="button"
                               onClick={handleContinueRecovery}

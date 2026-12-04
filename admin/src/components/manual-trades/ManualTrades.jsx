@@ -2,6 +2,7 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import Card from '../ui/Card'
 import { formatUsd, formatPrice, formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import { inputClassName } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
@@ -10,6 +11,7 @@ import { apiGet, apiPost, describeMutationFailure as mutationError } from '../..
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
 import { useNotify } from '../useToast'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import ImportPanel from './ImportPanel'
 import TrackedTradesTable from './TrackedTradesTable'
 import { useImportPanel } from './useImportPanel'
@@ -20,20 +22,15 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   const [expanded, setExpanded] = useState(false)
   const [startDate, setStartDate] = useState('')
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
-  const [manualTrades, setManualTrades] = useState([])
   const [loading, setLoading] = useState(false)
   const [scanProgress, setScanProgress] = useState(null)
-  const [tradesLoading, setTradesLoading] = useState(false)
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
   const notify = useNotify()
 
   const [dismissing, setDismissing] = useState(null)
-  const [tradesError, setTradesError] = useState(null)
-  const [tradesLoaded, setTradesLoaded] = useState(false)
   // Set while a resume import runs; no tracked-trades read starts until it settles.
   const resumeImportRef = useRef(null)
-  const [tradesRequest] = useState(createRequestOwner)
 
   const pairQuery = buildPairQuery(pair)
   // Orders are labelled with this fund's own asset and quote currency, not a fixed BTC/USD.
@@ -75,52 +72,27 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     setLoading(false)
   }, [exchange, pairQuery, startDate, scanRequest])
 
-  const fetchManualTrades = useCallback(async () => {
-    if (resumeImportRef.current) return null
-    const generation = tradesRequest.claim()
-    const current = () => tradesRequest.owns(generation)
-    setTradesLoading(true)
-    try {
-      const result = await apiGet(`/api/${exchange}/regime/manual-trades${pairQuery}`, { signal: tradesRequest.getSignal() })
-        .catch(error => ({ ok: false, error: error.message }))
-      if (!current()) return null
-      if (result.ok && Array.isArray(result.data.trades)) {
-        setManualTrades(result.data.trades)
-        setTradesLoaded(true)
-        setTradesError(null)
-        return result.data.trades
-      }
-      setTradesError(result.error || 'Failed to load manual trades')
-    } finally {
-      if (current()) setTradesLoading(false)
-    }
-    return null
-  }, [exchange, pairQuery, tradesRequest])
-
   // Load tracked trades with the page, not on first expand, so an outstanding
-  // recovery is visible (and expanded) after a cold reload (issue #1034).
-  useEffect(() => {
-    let active = true
-    fetchManualTrades().then((trades) => {
-      if (active && (!trades || trades.some(needsAttention))) setExpanded(true)
-    })
-    return () => { active = false; tradesRequest.invalidate() }
-  }, [fetchManualTrades, tradesRequest])
+  // recovery is visible (and expanded) after a cold reload (issue #1034). A
+  // failed refresh keeps the last good list on screen.
+  const tradesUrl = `/api/${exchange}/regime/manual-trades${pairQuery}`
+  const tracked = useOwnedResource(async (options) => {
+    const result = await apiGet(tradesUrl, options)
+    return result.ok && Array.isArray(result.data.trades)
+      ? { ok: true, data: result.data.trades }
+      : { ok: false, error: result.error }
+  }, { key: tradesUrl, errorMessage: 'Failed to load manual trades' })
+  const manualTrades = tracked.data ?? []
 
-  // Applies a readback and revokes any read that started before it.
-  const updateTrades = (update) => {
-    tradesRequest.invalidate()
-    setTradesLoading(false)
-    setManualTrades(update)
-  }
+  const fetchManualTrades = () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload())
 
   // Runs a resume import with tracked-trades reads held. Revoking the read in
-  // flight keeps it from resurrecting a completed intent. Resolves false when
-  // another resume already holds reads.
+  // flight keeps it from resurrecting a completed intent (setData also settles
+  // the loading flag). Resolves false when another resume already holds reads.
   const holdTradesReads = async (run) => {
     if (resumeImportRef.current) return false
     resumeImportRef.current = true
-    updateTrades(current => current)
+    tracked.setData(current => current)
     try {
       await run()
     } finally {
@@ -128,6 +100,15 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     }
     return true
   }
+
+  // The first read of a fund opens the section when it fails or finds a trade
+  // that needs attention.
+  const autoExpandedFor = useRef(null)
+  useEffect(() => {
+    if (tracked.loading || autoExpandedFor.current === tradesUrl) return
+    autoExpandedFor.current = tradesUrl
+    if (!tracked.data || tracked.data.some(needsAttention)) setExpanded(true)
+  }, [tradesUrl, tracked.loading, tracked.data])
 
   const handleExpand = () => {
     const next = !expanded
@@ -150,7 +131,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     exchange,
     pairQuery,
     onRefresh: fetchManualTrades,
-    onTradesChange: updateTrades,
+    onTradesChange: tracked.setData,
     onHoldReads: holdTradesReads,
   })
 
@@ -198,7 +179,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-xs text-gray-300"
+                className={inputClassName('compact')}
               />
               <Button
                 onClick={fetchUnaccounted}
@@ -249,7 +230,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                         <td className="px-2 py-1 text-gray-400">{order.time ? formatDateTime(order.time) : '-'}</td>
                         <td className="px-2 py-1 flex flex-wrap gap-2">
                           <Button
-                            onClick={() => importPanel.openImportModal(order)}
+                            onClick={() => importPanel.open(order)}
                             variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
                           >
                             Import
@@ -270,7 +251,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             )}
           </div>
 
-          {importPanel.importModal && (
+          {importPanel.draft && (
             <ImportPanel panel={importPanel} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />
           )}
 
@@ -278,9 +259,9 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             baseCurrency={baseCurrency}
             quoteCurrency={quoteCurrency}
             trades={manualTrades}
-            loaded={tradesLoaded}
-            loading={tradesLoading}
-            error={tradesError}
+            loaded={tracked.data !== null}
+            loading={tracked.loading}
+            error={tracked.error}
             onRefresh={fetchManualTrades}
             actions={tradeActions}
           />

@@ -1,51 +1,46 @@
 import Button from '../ui/Button'
 import { formatUsd, formatPrice } from '../../utils/format.mjs'
+import { FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
 import { truncId } from './tradeRules'
 
 /** Import one unaccounted order as an orphan or as a pair; `panel` comes from useImportPanel. */
 function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
-  const {
-    importModal, setImportModal,
-    importTab, setImportTab, selectedMatch, setSelectedMatch,
-    importMode, setImportMode, recoveryBuyPrice, setRecoveryBuyPrice,
-    existingBuyOrderId, setExistingBuyOrderId, createBody, setCreateBody,
-    importNote, setImportNote, importError, setImportError,
-    matchSuggestions, toggleMatchSelection, handleImport, importBtnState,
-  } = panel
+  const { draft, importError, matchSuggestions, buttonState, close, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
+  const { order, importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
 
   return (
     <div className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30">
       <h4 className="text-xs font-medium text-purple-400 mb-3">
-        Import {importModal.side.toUpperCase()}: {truncId(importModal.orderId)}
+        Import {order.side.toUpperCase()}: {truncId(order.orderId)}
       </h4>
 
       {/* Order summary */}
       <div className="grid grid-cols-3 gap-3 mb-3 text-xs">
         <div>
           <span className="text-gray-400">Size:</span>
-          <span className="ml-1 text-gray-300">{importModal.totalBtc.toFixed(8)} {baseCurrency}</span>
+          <span className="ml-1 text-gray-300">{order.totalBtc.toFixed(8)} {baseCurrency}</span>
         </div>
         <div>
           <span className="text-gray-400">Price:</span>
-          <span className="ml-1 text-gray-300">{formatPrice(importModal.avgPrice)}</span>
+          <span className="ml-1 text-gray-300">{formatPrice(order.avgPrice)}</span>
         </div>
         <div>
           <span className="text-gray-400">Total:</span>
-          <span className="ml-1 text-gray-300">{formatUsd(importModal.totalUsdc)}</span>
+          <span className="ml-1 text-gray-300">{formatUsd(order.totalUsdc)}</span>
         </div>
       </div>
 
       {/* Tab selector */}
       <div className="flex gap-2 mb-3">
         <Button
-          onClick={() => { setImportTab('orphan'); setSelectedMatch(null) }}
+          onClick={() => updateDraft({ importTab: 'orphan', selectedMatch: null })}
           variant={importTab === 'orphan' ? 'soft-purple' : 'secondary'} size="xs"
         >
           Import as Orphan
         </Button>
         <Button
-          onClick={() => setImportTab('pair')}
+          onClick={() => updateDraft({ importTab: 'pair' })}
           variant={importTab === 'pair' ? 'soft-purple' : 'secondary'} size="xs"
         >
           Pair with Match
@@ -58,18 +53,18 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       {/* Orphan tab */}
       {importTab === 'orphan' && (
         <div>
-          {importModal.side === 'sell' ? (
+          {order.side === 'sell' ? (
             <>
               {/* Existing sell orphan flow */}
               <div className="flex gap-2 mb-3">
                 <Button
-                  onClick={() => setImportMode('place')}
+                  onClick={() => updateDraft({ importMode: 'place' })}
                   variant={importMode === 'place' ? 'soft-purple' : 'secondary'} size="xs"
                 >
                   Place Recovery Buy
                 </Button>
                 <Button
-                  onClick={() => setImportMode('link')}
+                  onClick={() => updateDraft({ importMode: 'link' })}
                   variant={importMode === 'link' ? 'soft-purple' : 'secondary'} size="xs"
                 >
                   Link Existing Buy
@@ -78,36 +73,31 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
 
               {importMode === 'place' ? (
                 <div className="mb-3">
-                  <label htmlFor="recovery-buy-price" className="block text-2xs text-gray-400 mb-1">Recovery Buy Limit Price ({quoteCurrency})</label>
-                  <input
+                  <FormInput
                     id="recovery-buy-price"
+                    label={`Recovery Buy Limit Price (${quoteCurrency})`}
                     type="number"
+                    rawNumber
                     value={recoveryBuyPrice}
-                    onChange={(e) => {
-                      setRecoveryBuyPrice(e.target.value)
-                      setImportError(null)
-                    }}
+                    onChange={editRecoveryPrice}
                     aria-invalid={Boolean(importError)}
                     aria-describedby={importError ? 'manual-trade-import-error' : undefined}
                     placeholder={`Price per ${baseCurrency}`}
-                    className="w-full px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-xs text-gray-300"
                   />
                   <div className="text-2xs text-gray-400 mt-0.5">
-                    Will place a good-till-cancelled limit buy for {importModal.totalBtc.toFixed(8)} {baseCurrency}
+                    Will place a good-till-cancelled limit buy for {order.totalBtc.toFixed(8)} {baseCurrency}
                   </div>
                 </div>
               ) : (
-                <div className="mb-3">
-                  <label htmlFor="existing-buy-order-id" className="block text-2xs text-gray-400 mb-1">Existing Buy Order ID</label>
-                  <input
-                    id="existing-buy-order-id"
-                    type="text"
-                    value={existingBuyOrderId}
-                    onChange={(e) => setExistingBuyOrderId(e.target.value)}
-                    placeholder="e.g. abc123-def456-..."
-                    className="w-full px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-xs text-gray-300 font-mono"
-                  />
-                </div>
+                <FormInput
+                  id="existing-buy-order-id"
+                  className="mb-3"
+                  label="Existing Buy Order ID"
+                  value={existingBuyOrderId}
+                  onChange={(value) => updateDraft({ existingBuyOrderId: value })}
+                  placeholder="e.g. abc123-def456-..."
+                  controlClassName="font-mono"
+                />
               )}
             </>
           ) : (
@@ -117,7 +107,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
                 <input
                   type="checkbox"
                   checked={createBody}
-                  onChange={(e) => setCreateBody(e.target.checked)}
+                  onChange={(e) => updateDraft({ createBody: e.target.checked })}
                   className="rounded-sm border-gray-600 bg-gray-700"
                 />
                 Create celestial body for TP management
@@ -135,27 +125,24 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       {/* Pair tab */}
       {importTab === 'pair' && (
         <PairMatch
-          order={importModal}
+          order={order}
           suggestions={matchSuggestions}
           selectedMatch={selectedMatch}
-          onToggle={toggleMatchSelection}
+          onToggle={toggleMatch}
           baseCurrency={baseCurrency}
         />
       )}
 
       {/* Note field */}
-      <div className="mb-3">
-        <label htmlFor="import-note" className="block text-2xs text-gray-400 mb-1">Note (optional)</label>
-        <input
-          id="import-note"
-          type="text"
-          maxLength={500}
-          value={importNote}
-          onChange={(e) => setImportNote(e.target.value)}
-          placeholder="e.g. Manual rebalancing"
-          className="w-full px-2 py-1 bg-gray-700 border border-gray-600 rounded-sm text-xs text-gray-300"
-        />
-      </div>
+      <FormInput
+        id="import-note"
+        className="mb-3"
+        label="Note (optional)"
+        maxLength={500}
+        value={importNote}
+        onChange={(value) => updateDraft({ importNote: value })}
+        placeholder="e.g. Manual rebalancing"
+      />
 
       {/* Action buttons */}
       {importError && importTab === 'orphan' && importMode === 'place' && (
@@ -163,14 +150,14 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       )}
       <div className="flex gap-2">
         <Button
-          onClick={handleImport}
-          disabled={importBtnState.disabled}
+          onClick={submit}
+          disabled={buttonState.disabled}
           variant="soft-purple" size="xs" className="font-medium"
         >
-          {importBtnState.label}
+          {buttonState.label}
         </Button>
         <Button
-          onClick={() => setImportModal(null)}
+          onClick={close}
           variant="secondary" size="xs"
         >
           Cancel
