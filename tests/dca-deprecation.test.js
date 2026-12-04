@@ -1,6 +1,6 @@
 const { afterEach, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { inspectDcaState, inventoryLegacyDca, reportDcaDeprecation } = require('../src/dca-deprecation');
@@ -92,6 +92,24 @@ it('reports Simple DCA placements, even for a fund with no state records', () =>
   assert.equal(lines.length, 1);
   assert.match(lines[0].message, /0 order record\(s\), 0 locally tracked open sell\(s\), 0 buy\(s\) awaiting fill recovery, 2 Simple DCA placement\(s\) with an unknown outcome/);
   assert.match(lines[0].message, /After checking the exchange, resolve the Simple DCA placements under Unresolved Placements on the fund dashboard\.$/);
+});
+
+it('reads placement intents from disk without creating any directory', () => {
+  const { DATA_DIR } = require('../src/paths');
+  const exchange = `cm-legacy-dca-${process.pid}`;
+  scratch.push(join(DATA_DIR, exchange));
+  assert.deepEqual(inventoryLegacyDca({ configuredFunds: [{ exchange, pair: 'BTC-USDC' }] }), []);
+  assert.equal(existsSync(join(DATA_DIR, exchange)), false, 'the inventory created a directory');
+
+  mkdirSync(join(DATA_DIR, exchange, 'BTC-USDC'), { recursive: true });
+  writeFileSync(join(DATA_DIR, exchange, 'BTC-USDC', 'placement-intents.json'), JSON.stringify({
+    version: 1, intents: [{ id: 'a', status: 'unresolved', action: 'dca_sell_retry' }, { id: 'b', status: 'unresolved', action: 'regime_entry' }],
+  }));
+  assert.deepEqual(inventoryLegacyDca({ configuredFunds: [{ exchange, pair: 'BTC-USDC' }] }), [
+    { exchange, pair: 'BTC-USDC', label: `${exchange}/BTC-USDC`, orders: 0, sells: 0, pendingBuy: 0, placements: 1 },
+  ]);
+  writeFileSync(join(DATA_DIR, exchange, 'BTC-USDC', 'placement-intents.json'), '{ broken');
+  assert.deepEqual(inventoryLegacyDca({ configuredFunds: [{ exchange, pair: 'BTC-USDC' }] }), []);
 });
 
 it('keeps the inspectDcaState result shape the offline check script reads', () => {
