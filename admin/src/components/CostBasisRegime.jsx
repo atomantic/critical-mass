@@ -1,15 +1,14 @@
-import { createRequestOwner } from '../utils/requestOwner.mjs'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
-import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { memo, useState, useCallback, useMemo, useRef } from 'react'
 import { plural } from '../utils/plural.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet } from '../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
-import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useFundStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 
@@ -57,82 +56,44 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
 
 function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
   const { status, unreachable, reload } = useFundStatus(exchange, pair)
-  const [fillAggregates, setFillAggregates] = useState(null)
-  const [loading, setLoading] = useState(true)
   const currentPrice = status?.market?.lastPrice || 0
-  const [error, setError] = useState(null)
-  const [stale, setStale] = useState(false)
 
   const pairQuery = buildPairQuery(pair)
+  const fundKey = `${exchange}${pairQuery}`
 
-  const readState = useRef(null)
-  const fetchData = useCallback(async () => {
-    const session = readState.current
-    if (!session?.active) return
-    // A change that lands mid-read must not be lost: read again once this one ends.
-    if (session.inFlight) { session.rerun = true; return }
-    session.inFlight = true
-    const token = session.owner.claim()
-    const signal = session.owner.getSignal()
-
-    try {
-      const revision = session.aggregates?.revision
-      const conditionalQuery = revision ? `&revision=${encodeURIComponent(revision)}` : ''
-      const result = await apiGet(`/api/${exchange}/regime/fills/cycles${pairQuery}${conditionalQuery}`, { signal })
-      if (!session.owner.owns(token)) return
-      if (!result.ok) throw new Error(result.status ? `Fill cycles fetch failed: HTTP ${result.status}` : result.error)
-      const fillsData = result.data
-
-      if (fillsData.unchanged && (!session.aggregates || fillsData.revision !== session.aggregates.revision)) {
-        throw new Error('Fill cycles returned an invalid unchanged revision')
+  // Send the last revision so an unchanged response stays cheap. The cache is
+  // keyed by fund, so a read for another fund never reuses this one's revision.
+  const lastRead = useRef({ key: null, aggregates: null })
+  const readCycles = useCallback(async options => {
+    const known = lastRead.current.key === fundKey ? lastRead.current.aggregates : null
+    const conditionalQuery = known?.revision ? `&revision=${encodeURIComponent(known.revision)}` : ''
+    const result = await apiGet(`/api/${exchange}/regime/fills/cycles${pairQuery}${conditionalQuery}`, options)
+    if (!result.ok) return { ok: false, error: result.status ? `Fill cycles fetch failed: HTTP ${result.status}` : result.error }
+    const fillsData = result.data
+    if (fillsData.unchanged) {
+      if (!known || fillsData.revision !== known.revision) {
+        return { ok: false, error: 'Fill cycles returned an invalid unchanged revision' }
       }
-
-      if (!fillsData.unchanged) {
-        session.aggregates = fillsData
-        setFillAggregates(fillsData)
-      }
-      setError(null)
-      setStale(false)
-    } catch (err) {
-      if (!session.owner.owns(token)) return
-      if (!session.aggregates) {
-        setError(err.message || 'Failed to load regime cost basis')
-      } else {
-        setStale(true)
-      }
-    } finally {
-      session.inFlight = false
-      if (session.active) setLoading(false)
-      if (session.active && session.rerun) {
-        session.rerun = false
-        fetchData()
-      }
+      return { ok: true, data: known }
     }
-  }, [exchange, pairQuery])
+    return { ok: true, data: fillsData }
+  }, [exchange, pairQuery, fundKey])
 
-  useEffect(() => {
-    const session = { active: true, inFlight: false, aggregates: null, owner: createRequestOwner() }
-    readState.current = session
-    setFillAggregates(null)
-    setError(null)
-    setStale(false)
-    setLoading(true)
-    return () => {
-      session.active = false
-      session.owner.invalidate()
-    }
-  }, [fetchData])
-  // Declared after the reset effect so each restart reseeds the session first.
   // One read, then re-read when this fund's orders, cycles or state change (#1880).
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
-  useRealtimeRefresh({
+  const { data: fillAggregates, error: readError, loading: reading, reload: fetchData } = useOwnedResource(readCycles, {
+    key: fundKey,
+    errorMessage: 'Failed to load regime cost basis',
+    // Only an owned (not superseded) response may update the revision cache.
+    onData: data => { lastRead.current = { key: fundKey, aggregates: data } },
     events: ['regime:changed', 'regime:state'],
     filter: (event) => event?.exchange === exchange && (!pair || !event.pair || event.pair === pair),
     minIntervalMs: 2000,
-    onRefresh: fetchData,
   })
+  // A failed refresh keeps the last good snapshot and is flagged stale instead.
+  const error = fillAggregates ? null : readError
+  const stale = Boolean(fillAggregates && readError)
+  // Only the first read of a fund shows the full-page loading state; refreshes keep the snapshot.
+  const loading = reading && !fillAggregates && !readError
   const fillsByCycle = useMemo(() => {
     const grouped = new Map()
     for (const fill of fillAggregates?.detailFills ?? []) {
