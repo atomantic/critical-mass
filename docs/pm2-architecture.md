@@ -97,8 +97,8 @@ nor ends a trade outage.
 `GET /api/btc-feed/seconds` and the `btc-feed` room serve the UpDown 1s chart.
 Completed 1m index bars are appended to `data/btc-feed/index-YYYY-MM-DD.jsonl`
 (UTC, not pruned); full backups and restores pause that writer. Only a minute seen
-from within 2s of its open to within 2s of its end is written, so a reconnect never
-records a minute cut short or joined late. The Up dip paper books and contract panel
+from within 2s of its open to within 2s of its end, with no silence over 5s, is
+written, so a reconnect never records a minute cut short, holed or joined late. The Up dip paper books and contract panel
 read the index. The Crypto.com candle seed reads these files back only as far as its
 intraday timeframes reach (about 10 days), not the 1d seed's year.
 

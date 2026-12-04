@@ -2,9 +2,9 @@
 /**
  * Append-only record of completed 1m index bars, one JSONL file per UTC day.
  * Crypto.com serves no usable index history, so this is the only copy. Only a
- * minute seen from its open to its end is written: one joined part-way (at boot or
- * after a reconnect), one cut short by a disconnect, and one still open at shutdown
- * are not. A failed append costs that minute only.
+ * minute seen from its open to its end without a hole is written: one joined
+ * part-way (at boot or after a reconnect), one cut short or holed by a disconnect or
+ * stall, and one still open at shutdown are not. A failed append costs that minute only.
  */
 
 const path = require('path');
@@ -18,6 +18,8 @@ const MAX_QUEUED = 1440;
  * part of the minute.
  */
 const EDGE_MS = 2000;
+/** Values a few seconds apart are normal; a longer silence inside a minute is a disconnect or stall. */
+const MAX_GAP_MS = 5000;
 
 const defaultAppend = createLineAppender('btc-index-history');
 
@@ -28,7 +30,7 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
   /** @type {{t: number, open: number, high: number, low: number, close: number, samples: number} | null} */
   let current = null;
   const queue = [];
-  /** Whether `current` was joined after its open. */
+  /** Whether `current` was joined after its open or has a hole. */
   let partial = false;
   /** Exchange time of the newest sample in `current`. */
   let lastAt = 0;
@@ -60,9 +62,12 @@ const createIndexHistory = ({ dir, logger, append = defaultAppend }) => {
     if (current && t === current.t) {
       current.high = Math.max(current.high, value);
       current.low = Math.min(current.low, value);
-      current.close = value;
       current.samples++;
-      lastAt = timestamp;
+      if (timestamp >= lastAt) {
+        if (timestamp - lastAt > MAX_GAP_MS) partial = true;
+        current.close = value;
+        lastAt = timestamp;
+      }
       return;
     }
     // A disconnect can end the outgoing minute early and a reconnect can join this one late.

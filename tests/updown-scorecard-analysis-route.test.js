@@ -17,7 +17,8 @@ const outcome = (predictionId, overrides = {}) => ({
 
 // Load the real route module with storage redirected and fs instrumented so the
 // test can see which reads the handler performs.
-const loadRoute = (dir, updownService = {}) => {
+const loadRoute = (dir, updownService = {}, { afterStat = () => {} } = {}) => {
+  // asyncReads: whole-file reads; tailReads: reads of only the appended bytes.
   const counts = { asyncReads: 0, syncReads: 0, tailReads: 0, tailBytes: 0 }
   const storage = {
     ...fs.promises,
@@ -25,11 +26,20 @@ const loadRoute = (dir, updownService = {}) => {
     readdirSync: () => { counts.syncReads++; throw new Error('sync readdir on event loop') },
     existsSync: () => { counts.syncReads++; throw new Error('sync exists on event loop') },
     readFile: (...args) => { counts.asyncReads++; return fs.promises.readFile(...args) },
+    stat: async (...args) => {
+      const stat = await fs.promises.stat(...args)
+      afterStat()
+      return stat
+    },
     open: async (...args) => {
-      counts.tailReads++
       const handle = await fs.promises.open(...args)
+      let tail = false
       return {
+        stat: () => handle.stat(),
+        readFile: (...readArgs) => { counts.asyncReads++; return handle.readFile(...readArgs) },
         read: async (...readArgs) => {
+          if (!tail) counts.tailReads++
+          tail = true
           const result = await handle.read(...readArgs)
           counts.tailBytes += result.bytesRead
           return result
@@ -133,6 +143,33 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     const rewritten = await call()
     assert.equal(counts.asyncReads, 2)
     assert.equal(rewritten.summary.outcomes, 3)
+  })
+
+  it('reads a journal replaced between its stat and its read from the replacement alone', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const file = path.join(journalDir, DATE + '.jsonl')
+    const line = (id) => JSON.stringify(outcome(id)) + '\n'
+    fs.writeFileSync(file, line('a'))
+    let replace = false
+    const { call, counts } = loadRoute(dir, {}, {
+      afterStat: () => {
+        if (!replace) return
+        replace = false
+        // Maintenance renames a rewrite into place after the reader saw the old file grow.
+        fs.writeFileSync(file + '.tmp', line('a') + line('x') + line('y') + line('z'))
+        fs.renameSync(file + '.tmp', file)
+      },
+    })
+    await call()
+    fs.appendFileSync(file, line('b'))
+    replace = true
+    const result = await call()
+    assert.equal(counts.tailReads, 0, 'the replacement is not read as an append to the old file')
+    assert.equal(counts.asyncReads, 2)
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(['a', 'x', 'y', 'z'].map((id) => outcome(id))), priceSource: 'coinbase' })))
   })
 
   it('reads the whole day again when an appended legacy outcome needs prediction timeframes', async (t) => {

@@ -84,45 +84,41 @@ const splitRows = (bytes) => {
 const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.promises) => {
   // The admin page re-polls this endpoint every 30 seconds and a day's journal is
   // ~10MB (measured 2026-12), so reads are async and the newest days are cached by
-  // (size, mtime): a cached, unchanged day costs one stat(). Today's journal grows
-  // several times a minute; it is append-only, so a grown file (same inode) reads only
-  // the bytes after the last complete row it parsed. Anything else (a maintenance
+  // (inode, size, mtime): a cached, unchanged day costs one stat(). Today's journal
+  // grows several times a minute; it is append-only, so a grown file (same inode) reads
+  // only the bytes after the last complete row it parsed. Anything else (a maintenance
   // rewrite, a shrink) reads the whole file again. Only the newest MAX_CACHED_DAYS
-  // journals are kept, which covers the full 30-day view and bounds memory. Stat
-  // happens before the read, so a cached entry is never older than its signature; an
-  // append in between is read on the next poll.
+  // journals are kept, which covers the full 30-day view and bounds memory. A changed
+  // day is read through one open handle, whose own stat is the signature, so a rename
+  // in between cannot pair one file's identity with another's bytes; an append after
+  // that stat is read on the next poll.
   const MAX_CACHED_DAYS = 31;
   // file (YYYY-MM-DD.jsonl) -> { sig, ino, size, offset, keepTimeframes, complete, rest, records }
   const dayRecordCache = new Map();
   let lastAnalysis = null; // { key: file signature, result } for the most recent request
 
-  /** Bytes [position, position + length) of a file, fewer if it ends sooner. */
-  const readBytes = async (filePath, position, length) => {
-    const handle = await storage.open(filePath, 'r');
-    try {
-      const bytes = Buffer.alloc(length);
-      let filled = 0;
-      while (filled < length) {
-        const { bytesRead } = await handle.read(bytes, filled, length - filled, position + filled);
-        if (!bytesRead) break;
-        filled += bytesRead;
-      }
-      return bytes.subarray(0, filled);
-    } finally {
-      await handle.close();
+  /** Bytes [position, position + length) of an open file, fewer if it ends sooner. */
+  const readBytes = async (handle, position, length) => {
+    const bytes = Buffer.alloc(length);
+    let filled = 0;
+    while (filled < length) {
+      const { bytesRead } = await handle.read(bytes, filled, length - filled, position + filled);
+      if (!bytesRead) break;
+      filled += bytesRead;
     }
+    return bytes.subarray(0, filled);
   };
 
-  const readWhole = async (filePath) => {
-    const { cut, complete, rest, legacy } = splitRows(await storage.readFile(filePath));
+  const readWhole = async (handle) => {
+    const { cut, complete, rest, legacy } = splitRows(await handle.readFile());
     return { offset: cut, keepTimeframes: legacy, complete: trimRecords(complete, legacy), rest: trimRecords(rest, legacy) };
   };
 
   /** Rows appended since `cached` was read, or null when the file must be read whole. */
-  const readAppended = async (filePath, cached, size) => {
+  const readAppended = async (handle, cached, size) => {
     // Start one byte early: the row before the new bytes must still end there, or the file was rewritten.
     const from = cached.offset - (cached.offset > 0 ? 1 : 0);
-    const bytes = await readBytes(filePath, from, size - from);
+    const bytes = await readBytes(handle, from, size - from);
     if (cached.offset > 0 && bytes[0] !== NEWLINE) return null;
     const { cut, complete, rest, legacy } = splitRows(bytes.subarray(cached.offset - from));
     // A legacy outcome needs the timeframes of predictions already trimmed.
@@ -137,16 +133,24 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     };
   };
 
+  const signature = ({ ino, size, mtimeMs }) => `${ino}:${size}:${mtimeMs}`;
+
+  /** A changed day, read through one handle so its identity, size and bytes are one file's. */
+  const readChanged = async (handle, cached) => {
+    const stat = await handle.stat();
+    const grown = cached && cached.ino === stat.ino && stat.size > cached.size;
+    const day = (grown && await readAppended(handle, cached, stat.size)) || await readWhole(handle);
+    const records = day.rest.length ? day.complete.concat(day.rest) : day.complete;
+    return { ...day, sig: signature(stat), ino: stat.ino, size: stat.size, records };
+  };
+
   const readDayRecords = async (file) => {
     const filePath = path.join(directory, file);
-    const { size, mtimeMs, ino } = await storage.stat(filePath);
-    const sig = `${size}:${mtimeMs}`;
     const cached = dayRecordCache.get(file);
-    if (cached && cached.sig === sig) return { sig, records: cached.records };
-    const grown = cached && cached.ino === ino && size > cached.size;
-    const day = (grown && await readAppended(filePath, cached, size)) || await readWhole(filePath);
-    const records = day.rest.length ? day.complete.concat(day.rest) : day.complete;
-    dayRecordCache.set(file, { ...day, sig, ino, size, records });
+    if (cached && cached.sig === signature(await storage.stat(filePath))) return { sig: cached.sig, records: cached.records };
+    const handle = await storage.open(filePath, 'r');
+    const entry = await readChanged(handle, cached).finally(() => handle.close());
+    dayRecordCache.set(file, entry);
     // Evict the oldest journal date (file names sort chronologically) rather than
     // the least recently used: a 30-day request reads oldest-first, so LRU would
     // push out the recent days before reaching them and re-read all 31 files.
@@ -155,7 +159,7 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
       for (const key of dayRecordCache.keys()) if (oldest === null || key < oldest) oldest = key;
       dayRecordCache.delete(oldest);
     }
-    return { sig, records };
+    return { sig: entry.sig, records: entry.records };
   };
 
   const readJSONLFiles = async (from, to) => {

@@ -154,6 +154,8 @@ const createBtcFeedService = (io, {
   const handleCryptoTrade = (trade) => {
     // The snapshot replayed on every (re)connect repeats trades already seen and old
     // ones: neither is a live price, keeps the watchdog quiet, or proves coverage.
+    // Frames list trades newest first, so of several in one millisecond the first
+    // handled is the newest; a later row at that time is older or a replay.
     const newer = trade.timestamp > newestTradeTimestamp;
     if (newer) newestTradeTimestamp = trade.timestamp;
     if (newer && now() - trade.timestamp <= STALE_TRADE_MS) {

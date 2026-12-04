@@ -138,21 +138,23 @@ describe('index history', () => {
       append: async (file, line) => { lines.push([path.basename(file), JSON.parse(line)]); },
       ...over,
     });
-    /** A value at the open and one at :59, so the minute is seen whole. */
-    const whole = (t, value = 1) => {
-      history.add({ value, timestamp: t });
-      history.add({ value, timestamp: t + 59_000 });
+    /** A value every second from `from` to `to`, as the index ticks. */
+    const span = (from, to, value = 1) => {
+      for (let at = from; at <= to; at += 1000) history.add({ value, timestamp: at });
     };
-    return { history, lines, warnings, whole };
+    const whole = (t, value = 1) => span(t, t + 59_000, value);
+    return { history, lines, warnings, span, whole };
   };
 
   it('writes one OHLC line when a minute completes', async () => {
-    const { history, lines } = setup();
-    [10, 12, 9, 11].forEach((value, i) => history.add({ value, timestamp: BASE + [0, 1000, 2000, 59_000][i] }));
+    const { history, lines, span } = setup();
+    [10, 12, 9].forEach((value, i) => history.add({ value, timestamp: BASE + i * 1000 }));
+    span(BASE + 3000, BASE + 58_000, 10);
+    history.add({ value: 11, timestamp: BASE + 59_000 });
     assert.deepEqual(lines, []);
     history.add({ value: 20, timestamp: BASE + MINUTE });
     await settle();
-    assert.deepEqual(lines, [['index-2026-11-23.jsonl', { t: BASE, open: 10, high: 12, low: 9, close: 11, samples: 4 }]]);
+    assert.deepEqual(lines, [['index-2026-11-23.jsonl', { t: BASE, open: 10, high: 12, low: 9, close: 11, samples: 60 }]]);
   });
 
   it('never writes a first minute that started part-way through', async () => {
@@ -163,17 +165,16 @@ describe('index history', () => {
   });
 
   it('keeps a minute whose first value is at most 2s in and whose last is at most 2s before its end', async () => {
-    const { history, lines } = setup();
-    history.add({ value: 1, timestamp: BASE + 2000 });
-    history.add({ value: 2, timestamp: BASE + 58_000 });
+    const { history, lines, span } = setup();
+    span(BASE + 2000, BASE + 58_000);
     history.add({ value: 3, timestamp: BASE + MINUTE });
     await settle();
     assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE]);
   });
 
   it('never writes a minute whose last value came more than 2s before its end', async () => {
-    const { history, lines } = setup();
-    history.add({ value: 1, timestamp: BASE });
+    const { history, lines, span } = setup();
+    span(BASE, BASE + 57_000);
     history.add({ value: 2, timestamp: BASE + 57_999 });
     history.add({ value: 3, timestamp: BASE + MINUTE });
     await settle();
@@ -190,15 +191,34 @@ describe('index history', () => {
   });
 
   it('a reconnect across a minute boundary within 2s of it keeps both minutes', async () => {
-    const { history, lines, whole } = setup();
-    history.add({ value: 1, timestamp: BASE });
+    const { history, lines, span, whole } = setup();
+    span(BASE, BASE + 59_000);
     history.add({ value: 1, timestamp: BASE + 59_500 });
     // Disconnected from 00:59.5 until 01:01.
-    history.add({ value: 2, timestamp: BASE + MINUTE + 1000 });
-    history.add({ value: 2, timestamp: BASE + MINUTE + 59_000 });
+    span(BASE + MINUTE + 1000, BASE + MINUTE + 59_000, 2);
     whole(BASE + 2 * MINUTE);
     await settle();
     assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE, BASE + MINUTE]);
+  });
+
+  it('never writes a minute with a hole longer than 5s, as a reconnect inside it leaves', async () => {
+    const { history, lines, span } = setup();
+    span(BASE, BASE + 10_000);
+    span(BASE + 16_000, BASE + 59_000); // disconnected from 00:10 until 00:16
+    span(BASE + MINUTE, BASE + MINUTE + 20_000);
+    span(BASE + MINUTE + 25_000, BASE + MINUTE + 59_000); // a 5s gap is still the index ticking
+    history.add({ value: 1, timestamp: BASE + 2 * MINUTE });
+    await settle();
+    assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE + MINUTE]);
+  });
+
+  it('a value arriving late within its minute moves neither its close nor its end back', async () => {
+    const { history, lines, span } = setup();
+    span(BASE, BASE + 59_000, 5);
+    history.add({ value: 9, timestamp: BASE + 57_000 });
+    history.add({ value: 6, timestamp: BASE + MINUTE });
+    await settle();
+    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE, open: 5, high: 9, low: 5, close: 5, samples: 61 }]);
   });
 
   it('splits files at UTC midnight', async () => {
@@ -220,13 +240,13 @@ describe('index history', () => {
   });
 
   it('ignores values older than the current minute', async () => {
-    const { history, lines } = setup();
+    const { history, lines, span } = setup();
     history.add({ value: 5, timestamp: BASE + MINUTE });
     history.add({ value: 1, timestamp: BASE });
-    history.add({ value: 5, timestamp: BASE + MINUTE + 59_000 });
+    span(BASE + MINUTE + 1000, BASE + MINUTE + 59_000, 5);
     history.add({ value: 6, timestamp: BASE + 2 * MINUTE });
     await settle();
-    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE + MINUTE, open: 5, high: 5, low: 5, close: 5, samples: 2 }]);
+    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE + MINUTE, open: 5, high: 5, low: 5, close: 5, samples: 60 }]);
   });
 
   it('logs a failed append once and keeps writing later minutes', async () => {
@@ -292,17 +312,17 @@ describe('index history', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const dir = path.join(root, 'btc-feed');
     const history = createIndexHistory({ dir, logger: { warn: assert.fail } });
-    history.add({ value: 7, timestamp: BASE });
-    history.add({ value: 7, timestamp: BASE + 59_000 });
+    const span = (from, to, value) => { for (let at = from; at <= to; at += 1000) history.add({ value, timestamp: at }); };
+    span(BASE, BASE + 59_000, 7);
     history.add({ value: 8, timestamp: BASE + MINUTE });
     await settle();
     await history.pause();
     const file = path.join(dir, 'index-2026-11-23.jsonl');
-    assert.equal(fs.readFileSync(file, 'utf8'), '{"t":' + BASE + ',"open":7,"high":7,"low":7,"close":7,"samples":2}\n');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"t":' + BASE + ',"open":7,"high":7,"low":7,"close":7,"samples":60}\n');
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     fs.rmSync(dir, { recursive: true });
     history.resume();
-    history.add({ value: 8, timestamp: BASE + MINUTE + 59_000 });
+    span(BASE + MINUTE + 1000, BASE + MINUTE + 59_000, 8);
     history.add({ value: 9, timestamp: BASE + 2 * MINUTE });
     await settle();
     await history.pause();
