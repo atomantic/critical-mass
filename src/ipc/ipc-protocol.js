@@ -46,7 +46,6 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_MANUAL_TRADE_RETRY: 'regime:manual-trade-retry',
   REGIME_MANUAL_TRADES: 'regime:manual-trades',
   REGIME_OPEN_ORDERS: 'regime:open-orders',
-  REGIME_PAUSE: 'regime:pause',
   REGIME_PREVIEW_LADDER: 'regime:preview-ladder',
   REGIME_REBUILD_LADDER: 'regime:rebuild-ladder',
   REGIME_RECONCILE_PLACEMENT_INTENT: 'regime:reconcile-placement-intent',

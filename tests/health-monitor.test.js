@@ -71,13 +71,6 @@ describe('Health state tracking', () => {
     assert.equal(result.allowed, false);
     assert.equal(result.reason, 'system_safe');
   });
-
-  it('canPlaceEntry blocks entries in PAUSED mode', () => {
-    monitor.pause('maintenance');
-    const result = monitor.canPlaceEntry();
-    assert.equal(result.allowed, false);
-    assert.equal(result.reason, 'system_paused');
-  });
 });
 
 // ============================================================================
@@ -127,22 +120,6 @@ describe('SAFE mode transitions', () => {
     monitor.exitSafeMode();
     assert.equal(monitor.getState().mode, 'ACTIVE');
     assert.equal(activeModeCount, 0);
-  });
-
-  it('pause overrides to PAUSED mode regardless of current mode', () => {
-    monitor.enterSafeMode('some_issue');
-    monitor.pause('manual_stop');
-    const state = monitor.getState();
-    assert.equal(state.mode, 'PAUSED');
-    assert.equal(state.reason, 'manual_stop');
-  });
-
-  it('resume transitions from PAUSED back to ACTIVE', () => {
-    monitor.pause('downtime');
-    monitor.resume();
-    const state = monitor.getState();
-    assert.equal(state.mode, 'ACTIVE');
-    assert.equal(state.reason, null);
   });
 
   it('resume is a no-op when already ACTIVE', () => {
@@ -393,16 +370,6 @@ describe('Data staleness detection (checkHealth)', () => {
     assert.ok(state.reason.includes('high_latency'));
   });
 
-  it('checkHealth skips auto-transitions while PAUSED', () => {
-    const monitor = createHealthMonitor('test', createTestConfig({ staleDataMs: 1 }));
-    monitor.recordTickerUpdate();
-    monitor.getState().healthChecks.lastTickerMs = Date.now() - 5000;
-    monitor.pause('admin');
-    const state = monitor.checkHealth();
-    // Should remain PAUSED, not transition to SAFE
-    assert.equal(state.mode, 'PAUSED');
-  });
-
   it('prunes stale error timestamps inside checkHealth without a fresh error (issue #211-B)', () => {
     mock.timers.enable({ apis: ['Date'] });
     try {
@@ -533,12 +500,6 @@ describe('Edge cases', () => {
     monitor.enterSafeMode('no_callbacks');
     monitor.exitSafeMode();
     assert.equal(monitor.getState().mode, 'ACTIVE');
-  });
-
-  it('pause uses default reason when none provided', () => {
-    const monitor = createHealthMonitor('test', createTestConfig());
-    monitor.pause();
-    assert.equal(monitor.getState().reason, 'manual_pause');
   });
 });
 

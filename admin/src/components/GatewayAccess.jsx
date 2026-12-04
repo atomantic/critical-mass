@@ -27,7 +27,7 @@ export default function GatewayAccess() {
     setRestartError('')
     setRestarting(true)
     try {
-      const res = await apiPost('/api/updown/restart')
+      const res = await apiPost('/api/gateway/restart')
       if (!res.ok || res.data?.success !== true) {
         setRestartError(describeMutationFailure(res, 'Restart request failed'))
         return

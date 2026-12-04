@@ -247,6 +247,7 @@ const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCo
 
 features.register(routes, io);
 require('./src/routes/ai-routes')(routes, { providers });
+require('./src/routes/gateway-routes')(routes);
 require('./src/routes/settings-routes')(routes, {
   ...sharedDeps, candleCache, runBackup,
   getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),

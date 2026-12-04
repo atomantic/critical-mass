@@ -1361,7 +1361,6 @@ describe('regime operator and dry-run route forwarding', () => {
   afterEach(() => mock.restoreAll());
 
   for (const [method, endpoint, channel, payload, reply] of [
-    ['POST', 'pause', IPC_CHANNELS.REGIME_PAUSE, { reason: 'Operator review' }, { success: true, paused: true }],
     ['POST', 'resume-drawdown', IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, {}, { success: true, message: 'Drawdown resumed' }],
     ['GET', 'manual-trades', IPC_CHANNELS.REGIME_MANUAL_TRADES, {}, { success: true, trades: [{ id: 'trade-1' }] }],
     ['POST', 'manual-trade/:tradeId/check', IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { tradeId: 'trade-1' },

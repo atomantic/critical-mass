@@ -34,8 +34,6 @@ beforeEach(() => {
     'GET /api/sentinel/status',
     'POST /api/sentinel/dismiss/alert-1',
     'POST /api/sentinel/poll',
-    'POST /api/sentinel/start',
-    'POST /api/sentinel/stop',
     'PUT /api/sentinel/config',
   ], replyToApi)
 })

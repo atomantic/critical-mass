@@ -216,7 +216,6 @@ module.exports = (app, deps) => {
 
   app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
 
-  app.post('/api/:exchange/regime/pause', proxyRegime(IPC_CHANNELS.REGIME_PAUSE, { payload: (req) => ({ reason: req.body?.reason }) }));
 
   app.post('/api/:exchange/regime/resume', proxyRegime(IPC_CHANNELS.REGIME_RESUME));
 

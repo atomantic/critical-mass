@@ -62,16 +62,4 @@ module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfi
     disabledPollError: 'Sentinel is disabled',
     stateSaveError: 'Config saved and Sentinel restarted, but its alert state could not be written',
   });
-
-  app.post('/api/sentinel/start', (req, res) => {
-    sentinelService.start();
-    sentinelRouteLogger('/api/sentinel/start').info('ℹ️ Sentinel started via API', { action: 'start' });
-    res.json({ success: true });
-  });
-
-  app.post('/api/sentinel/stop', (req, res) => {
-    sentinelService.stop();
-    sentinelRouteLogger('/api/sentinel/stop').info('ℹ️ Sentinel stopped via API', { action: 'stop' });
-    res.json({ success: true });
-  });
 };

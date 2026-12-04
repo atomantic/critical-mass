@@ -192,7 +192,7 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     persistenceFailures += 1;
     state.healthChecks.persistenceFailureCount = persistenceFailures;
 
-    // Only an ACTIVE engine escalates. PAUSED and AUTH_DENIED already block new
+    // Only an ACTIVE engine escalates. AUTH_DENIED already blocks new
     // entries and checkHealth() never auto-exits them, but SAFE does — so
     // overwriting them here would turn a disk fault into a silent resume once
     // saves recover. checkHealth() trips SAFE after a manual resume instead.
@@ -296,19 +296,7 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
   };
 
   /**
-   * Pause system (manual)
-   * @param {string} [reason] - Reason for pause
-   */
-  const pause = (reason = 'manual_pause') => {
-    state.mode = 'PAUSED';
-    state.since = Date.now();
-    state.reason = reason;
-
-    logger.warn(`⏸️ [${exchange}] System paused: ${reason}`, { reason, mode: 'PAUSED' });
-  };
-
-  /**
-   * Resume system from pause or SAFE mode (manual override)
+   * Resume system from SAFE or AUTH_DENIED mode (manual override)
    */
   const resume = () => {
     if (state.mode === 'ACTIVE') return;
@@ -335,10 +323,10 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     const now = Date.now();
     const { openOrderCount } = opts;
 
-    // If manually paused or blocked on an auth denial, don't auto-transition.
+    // If blocked on an auth denial, don't auto-transition.
     // AUTH_DENIED won't self-heal — it clears only via clearAuthDenied()
     // (an authenticated REST call succeeded) or a manual resume().
-    if (state.mode === 'PAUSED' || state.mode === 'AUTH_DENIED') {
+    if (state.mode === 'AUTH_DENIED') {
       return state;
     }
 
@@ -483,7 +471,6 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     exitSafeMode,
     recordAuthDenied,
     clearAuthDenied,
-    pause,
     resume,
     checkHealth,
     canPlaceEntry,

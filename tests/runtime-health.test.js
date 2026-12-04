@@ -40,7 +40,6 @@ describe('interpretFundReply', () => {
     assert.equal(interpretFundReply(envelope('SAFE', { reason: 'ws' })).status, 'safe');
     assert.equal(interpretFundReply(envelope('SAFE', { reason: 'ws' })).reason, 'ws');
     assert.equal(interpretFundReply(envelope('AUTH_DENIED')).status, 'auth_denied');
-    assert.equal(interpretFundReply(envelope('PAUSED')).status, 'paused');
     const stopped = interpretFundReply(envelope('STOPPED', {}, false));
     assert.equal(stopped.status, 'stopped');
     assert.equal(stopped.isRunning, false);
@@ -113,11 +112,8 @@ describe('buildRuntimeHealth', () => {
     }
   });
 
-  it('intentional pause/stop is visible but not an outage', async () => {
-    let h = await run({ coinbase: makeIPC(() => envelope('PAUSED')) });
-    assert.equal(h.status, 'ok');
-    assert.equal(h.engines.coinbase.status, 'paused');
-    h = await run({ coinbase: makeIPC(() => envelope('STOPPED', {}, false)) });
+  it('intentional stop is visible but not an outage', async () => {
+    let h = await run({ coinbase: makeIPC(() => envelope('STOPPED', {}, false)) });
     assert.equal(h.status, 'ok');
     assert.equal(h.engines.coinbase.status, 'stopped');
     assert.equal(h.engines.coinbase.isRunning, false);
