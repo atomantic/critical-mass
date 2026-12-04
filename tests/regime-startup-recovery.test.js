@@ -59,7 +59,6 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     logger: noopLogger,
     positionState, replacePositionState, createInitialPositionState: createInitialRegimePositionState,
     fillLedger,
-    closedTrades: { load: log('closedTrades.load'), migrateFromFills: log('closedTrades.migrateFromFills') },
     pendingMergeTpOrders: new Map(), completedMergeTpOrders: new Map(),
     getAdapter: () => adapter,
     getOrderExecutor: () => executor,
@@ -117,8 +116,6 @@ describe('createStartupRecovery (issue #1601)', () => {
       'getOpenOrders', // offline-fill snapshot
       'getCurrentPrice',
       'getOpenOrders', // orphan-sell / entry-restore snapshot
-      'closedTrades.load',
-      'closedTrades.migrateFromFills',
       'syncActiveCycleIdAfterRecalc',
       'resyncLiveCycleCountersAfterRecalc',
       'saveLiveState',
@@ -228,7 +225,7 @@ describe('createStartupRecovery (issue #1601)', () => {
       },
     });
     await api.restoreAll();
-    assert.ok(calls.indexOf('placeBodyTp') > calls.indexOf('closedTrades.migrateFromFills'));
+    assert.ok(calls.indexOf('placeBodyTp') > calls.lastIndexOf('getOpenOrders'));
     assert.ok(calls.indexOf('placeBodyTp') < calls.lastIndexOf('saveLiveState'));
   });
 
@@ -562,7 +559,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
         return true;
       },
       saveLiveState: () => saves.push(structuredClone(positionState.orphanGate)),
-      closedTrades: { load: () => { throw new Error('later startup error'); } },
+      completedMergeTpOrders: { [Symbol.iterator]: () => { throw new Error('later startup error'); } },
     }, {
       adapter: { getOpenOrders: async () => [orphan] },
       executor: { safeCancelOrder: async () => ({ cancelled: false, filled: true, filledSize: 0 }) },
@@ -590,7 +587,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       },
       linkBodyBuysToTp: () => { second.assetQty = 0.03; },
       saveLiveState: () => saves.push(first.tpOrderId),
-      closedTrades: { load: () => { throw new Error('later startup error'); } },
+      completedMergeTpOrders: { [Symbol.iterator]: () => { throw new Error('later startup error'); } },
     }, { adapter: { getOpenOrders: async () => orders } });
     await assert.rejects(api.restoreAll(), /later startup error/);
     assert.equal(second.tpOrderId, null);

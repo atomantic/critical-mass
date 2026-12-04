@@ -101,7 +101,6 @@ const applySellCorrectionCapital = (exchange, pair, correction) => {
 /** Persisted fallback used by manual/sync ingestion when no engine is live. */
 const applyPersistedSellCorrection = (exchange, pair, correction, derived) => {
   const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
-  const { createClosedTrades } = require('./closed-trades');
   const saved = loadFundRegimeState(exchange, pair);
   const next = structuredClone(saved.position || /** @type {Partial<import('./types').RegimePositionState>} */ ({}));
   next.appliedSellCorrections = [...new Set([...(next.appliedSellCorrections || []), correction.id])];
@@ -109,9 +108,6 @@ const applyPersistedSellCorrection = (exchange, pair, correction, derived) => {
   next.realizedAssetPnL = derived.realizedAssetPnL;
   saveFundRegimeState(exchange, pair, { ...saved, position: next });
   applySellCorrectionCapital(exchange, pair, correction);
-  const closed = createClosedTrades(exchange, pair);
-  closed.load();
-  closed.applySellCorrection(correction);
 };
 
 module.exports = {

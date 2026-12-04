@@ -637,10 +637,8 @@ describe('#744 merge-snapshot stale-TP cancel books an execution during the canc
     assert.ok(Math.abs(staleSell.bodyReservesSoldAsset - 0.001) < 1e-12, `reserves drawn down by the oversold 0.001, got ${staleSell.bodyReservesSoldAsset}`);
     // proceeds (0.019 × 50500 − 0.02 fee) − the 0.018 body's whole remaining cost (1000.05 − 100).
     assert.ok(Math.abs(staleSell.bodyPnl - (959.48 - 900.05)) < 1e-6, `bodyPnl charges only the body's cost, got ${staleSell.bodyPnl}`);
-    const closed = JSON.parse(fs.readFileSync(path.join(isolatedData.fundDir('coinbase', pair), 'closed-trades.json'), 'utf8'))
-      .find(t => t.sellOrderId === 'tp-new-1');
-    assert.equal(closed?.holdbackAsset, 0, 'the closed-trade record shows no negative holdback');
-    assert.ok(Math.abs(closed?.reservesSoldAsset - 0.001) < 1e-12, `the closed-trade record carries the drawdown, got ${closed?.reservesSoldAsset}`);
+    assert.equal(fs.existsSync(path.join(isolatedData.fundDir('coinbase', pair), 'closed-trades.json')), false,
+      'the sale no longer writes closed-trades.json (#2736)');
     const derived = eng.getFillLedger().getDerivedRealizedPnL();
     assert.ok(Math.abs(derived.realizedAssetPnL - (-0.001)) < 1e-12, `realizedAssetPnL nets the reserves sold, got ${derived.realizedAssetPnL}`);
     // Position-coverage identity: every buy is consumed, and the ledger is

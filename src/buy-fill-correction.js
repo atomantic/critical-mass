@@ -122,16 +122,12 @@ const applyBuyCorrectionCapital = (exchange, pair, correction) => {
 /** Used by manual/sync ingestion when there is no live engine ledger. */
 const applyPersistedBuyCorrection = (exchange, pair, correction, derived) => {
   const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
-  const { createClosedTrades } = require('./closed-trades');
   const saved = loadFundRegimeState(exchange, pair);
   const next = projectBuyCorrection(saved.position, correction);
   next.realizedPnL = derived.realizedPnL;
   next.realizedAssetPnL = derived.realizedAssetPnL;
   saveFundRegimeState(exchange, pair, { ...saved, position: next });
   applyBuyCorrectionCapital(exchange, pair, correction);
-  const closed = createClosedTrades(exchange, pair);
-  closed.load();
-  closed.applyBuyCorrection(correction);
 };
 
 module.exports = { planBuyCorrection, projectBuyCorrection, applyBuyCorrectionCapital, applyPersistedBuyCorrection };

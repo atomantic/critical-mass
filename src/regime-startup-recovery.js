@@ -52,7 +52,6 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {import('./regime-engine-context').RegimeEngineCore} core
  * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
  * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
- * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
  * @property {() => import('./types').ProductIncrements} getProductDetails
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
@@ -86,7 +85,7 @@ const createStartupRecovery = ({
     saveLiveState,
   },
   replacePositionState, createInitialPositionState,
-  closedTrades, completedMergeTpOrders,
+  completedMergeTpOrders,
   getProductDetails,
   restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
@@ -204,8 +203,8 @@ const createStartupRecovery = ({
           // branch above: one unresolved body must not abort recovery of the
           // rest. Routing through the canonical pipeline (#367) — instead of
           // duplicating its ~90 lines of fill aggregation, prorated cost basis,
-          // holdback, capital growth credit, source-buy linking and
-          // closedTrades.record inline — also picks up the cycle reset when
+          // holdback, capital growth credit and source-buy linking
+          // inline — also picks up the cycle reset when
           // this was the last body, which the old inline path omitted entirely.
           try {
             await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', orderStatus));
@@ -1413,14 +1412,6 @@ const createStartupRecovery = ({
 
     // Position totals are the bodies' alone (zero when there are none).
     celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies || []);
-
-    // Load closed-trades audit log, then always attempt migration. migrateFromFills
-    // is a no-op when trades.length > 0, so this is safe to call unconditionally
-    // and it self-heals the case where closed-trades.json was cleared to "[]" but
-    // the file still exists (load() returns true for empty file → migrate was
-    // skipped, leaving the audit log permanently out-of-sync with the ledger).
-    closedTrades.load();
-    closedTrades.migrateFromFills(fillLedger);
 
     restoreStartupCycleAccounting(sealedLegacy);
 

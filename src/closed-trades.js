@@ -1,11 +1,13 @@
 // @ts-check
 /**
- * Closed Trades Ledger
+ * Closed Trades Ledger (legacy, read-only in production)
  *
  * Aggregated records of completed sell trades with their matched buy costs.
- * A second booking of the same sell order updates its existing record so
- * status totals stay aligned with the fill ledger; a replay remains a no-op.
- * Total realized P&L is simply the sum of all closed trade pnl fields.
+ * The engine stopped writing closed-trades.json in issue #2736: no sale, fill
+ * correction or start-up rebuild calls record(), migrateFromFills() or the
+ * apply*Correction() writers any more. Entry-tranche recovery still loads an
+ * existing file read-only. The module goes in a later release; it is never a
+ * P&L source.
  */
 
 const { pairCycleFills } = require('../shared/cycle-pairing.mjs');

@@ -95,7 +95,7 @@ fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
 `src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
 state save and status emit. It also derives `heldOpenAssetQty` (the open base
 quantity per the consumption records), which only position coverage reads; no
-open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is an audit log only.
+open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is a legacy audit log that the engine no longer writes (issue #2736); see [the table below](#subordinate-display-sources).
 
 ### Why per-sell annotations
 
@@ -174,7 +174,7 @@ to match them.
 
 | Source | What it is | When it diverges |
 |---|---|---|
-| `closed-trades.json` | Audit log with one aggregate entry per sell order | A newly booked tranche updates the existing row; replays remain unchanged. It should match cycle-pair sums within rounding when data is clean |
+| `closed-trades.json` | Legacy audit log with one aggregate entry per sell order. The engine stopped writing it in issue #2736: no sale, fill correction or start-up rebuild touches it, so it holds only sales booked before that release. Entry-tranche recovery (`src/regime-entry-tranche-recovery.js`) still reads it, read-only, as proof for sales booked before consumption records existed (#607) | Always, for any sale booked after #2736. Never read it for totals |
 | `body.avgPrice` | Weighted average of body's recorded buys | Drifts when bodies consolidate; only meaningful for the current snapshot |
 
 ## What is NOT a source of truth
@@ -199,8 +199,7 @@ that ledger is not a self-healing operation and can cause P&L drift.
 
 | Action | Self-heal? | Mechanism |
 |---|---|---|
-| Delete `closed-trades.json` | ✅ | `migrateFromFills()` rebuilds from ledger |
-| Truncate to `[]` | ✅ | `migrateFromFills()` runs unconditionally; `record()` dedups |
+| Delete or truncate `closed-trades.json` | ✅ (nothing to heal) | Nothing reads it for P&L, and the engine no longer writes or rebuilds it (#2736). Entry-tranche recovery loses its pre-#607 proof and reports such an entry for manual review instead of booking it |
 | Rebuild the ledger from raw exchange executions | ❌ | Exchange exports do not contain cycle ownership, buy-to-sell pairing, `consumedBy`, `bodyPnl`, or holdback annotations. Preserve the annotated ledger and relevant state before any rebuild; use the [targeted repair steps](#step-4-prepare-a-targeted-repair) to investigate and verify a recovery |
 | Bodies removed/added | ✅ | Cycle-pair derivation reads ledger annotations, not body state |
 | WS drops fills | ❌ until ingested | Underlying data integrity problem; rectification scripts pull from exchange API |
@@ -233,7 +232,7 @@ These all happened in production. Review the relevant entry before changing P&L 
   Once new sells got logged post-rectify, the partial closed-trades sum became
   preferred.
 - **Fix**: always use the ledger-derived value; closed-trades is audit-only.
-  `migrateFromFills()` runs unconditionally (idempotent dedup).
+  (Since #2736 the engine no longer writes the file at all.)
 - **Don't**: re-introduce closed-trades as the realizedPnL source.
 
 ### R4 (SUPERSEDED, history): UI per-cycle PnL sum shown as totals
@@ -388,25 +387,23 @@ When reviewing changes that touch P&L code, verify:
    execution; a pass with no unbooked rows (a crash replay) still replaces.
 4. **Exchange balance is never used to compute bot metrics.** Only for
    reality-check logging or by rectification scripts.
-5. **`closed-trades.json` has one aggregate row per sell order** (written in
-   the `handleOrderFill` path). A second booking updates that row's quantities,
-   proceeds, cost, P&L and reserve fields; a replay is a no-op. It remains an
-   audit log, not a state mutator.
-6. **`migrateFromFills()` is callable at every startup** (no `length > 0`
-   gate). Dedup happens in `record()`.
-7. **UI summary totals are summed from per-cycle pnl**, not sourced
+5. **Nothing writes `closed-trades.json`** (issue #2736). The sale path, the
+   buy/sell fill corrections and engine start-up no longer record or rebuild
+   it; only entry-tranche recovery reads an existing file, read-only. It is
+   never a P&L source or a state mutator.
+6. **UI summary totals are summed from per-cycle pnl**, not sourced
    independently. Cycle rows and grand total agree by construction.
-8. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy
+7. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy
    were all sources of bugs). Use a separate state field for baselines.
-9. **Return percentages use `depositedCapital` as denominator**, not
+8. **Return percentages use `depositedCapital` as denominator**, not
    `initialCapital`/`maxUsdcDeployed`/`currentCapital`.
-10. **`totalReturn = realizedReturn + unrealizedReturn`**, where
-    `unrealizedReturn = position.unrealizedPnL + reserves × current_price`
-    and `position.unrealizedPnL` comes from `valueHeldPosition`.
-    Never `realizedReturn + asset_market_value`.
-11. **APY uses time-weighted compounding**: `(1 + totalReturn)^(1/years) − 1`,
+9. **`totalReturn = realizedReturn + unrealizedReturn`**, where
+   `unrealizedReturn = position.unrealizedPnL + reserves × current_price`
+   and `position.unrealizedPnL` comes from `valueHeldPosition`.
+   Never `realizedReturn + asset_market_value`.
+10. **APY uses time-weighted compounding**: `(1 + totalReturn)^(1/years) − 1`,
     not `(1 + daily_rate)^365`.
-12. **Don't conflate `body.assetQty` with the planned TP size.** The TP is
+11. **Don't conflate `body.assetQty` with the planned TP size.** The TP is
     placed for `body.assetOnOrder = body.assetQty − planned_holdback`. A
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
     equal to `body.assetQty`.
