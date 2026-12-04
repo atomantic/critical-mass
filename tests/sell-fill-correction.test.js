@@ -63,7 +63,7 @@ const seedBookedSell = () => {
   ledger.persist();
 
   regimeStateStore.saveRegimeState({ activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
-    heldAssetCostBasis: 0, celestialBodies: [], appliedSellCorrections: [] }, {}, EXCHANGE, null, null, PAIR);
+    celestialBodies: [], appliedSellCorrections: [] }, {}, EXCHANGE, null, null, PAIR);
   const closed = createClosedTrades(EXCHANGE, PAIR);
   closed.record({ sellOrderId: 'sell', timestamp: 1, qtySold: 0.02, sellProceeds: 39.96,
     sellFees: 0.04, costBasis: 34.96, pnl: 5, buyAvgPrice: 1748, holdbackAsset: 0,

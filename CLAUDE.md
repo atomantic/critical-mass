@@ -56,6 +56,8 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 
 **Total P&L display** = `realizedPnL` (USD) + `realizedAssetPnL × current_price` (reserves marked-to-market). Reserves are treated as zero-cost: the unattributed cost of the held-back portion is implicitly written off (see `docs/pnl-architecture.md`), and going forward they are pure profit-in-asset. The UI's per-cycle rows and the grand-total header are both derived from this same pairing, so they always agree.
 
+**Unrealized P&L** is computed once, on the server: `valueHeldPosition` in `src/apy-calculator.js` values Σ body `assetQty` against Σ body `costBasis` at the payload's price, for the engine tick, the stopped-fund status and APY (`unrealizedReturn = position.unrealizedPnL + reserves × price`). The admin reads `position.unrealizedPnL` and never recomputes it.
+
 **Don't:** re-introduce FIFO as the source of truth (it ignores cycle boundaries and over-counts), don't sum `bodyPnl` across an `orderId`'s partial fill rows (it multiplies pnl by N), don't conflate `body.assetQty` with the planned TP size, and don't add `+=` accumulators on `positionState.realizedPnL`/`realizedAssetPnL` (R1 inflation bug — see `docs/pnl-architecture.md`).
 
 ## Reference Docs (`docs/`)

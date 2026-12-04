@@ -93,7 +93,7 @@ describe('engine status projection', () => {
     assert.equal(status.entryMode, 'ladder');
     assert.equal(status.autoSwitch.volExpansion, 3);
     assert.equal(status.position.realizedAssetPnL, 0.25);
-    assert.equal(status.position.heldAssetCostBasis, 80);
+    assert.equal('heldAssetCostBasis' in status.position, false);
   });
 
   it('uses dry-run orders for stale timing while preserving the separate simulated payload', () => {

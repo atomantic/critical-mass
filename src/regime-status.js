@@ -17,7 +17,7 @@
 const { loadFundRegimeStateReadOnly, LIFECYCLE } = require('./regime-state-store');
 const { describePlacementIntents } = require('./placement-intent-storage');
 const { getCachedFillLedger, createFillLedger } = require('./fill-ledger');
-const { calculateApyMetrics } = require('./apy-calculator');
+const { calculateApyMetrics, valueHeldPosition } = require('./apy-calculator');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { getRegimeConfig } = require('./config-utils');
 const { resolveFundDataDir } = require('./fund-paths');
@@ -46,8 +46,9 @@ const lastPriceFromLedger = (ledger) => {
 /**
  * Build the canonical "regime engine not running" status payload for a fund.
  *
- * Re-derives `realizedPnL` / `realizedAssetPnL` / `heldAssetCostBasis` from
- * the fill ledger's cycle-pair source of truth — the persisted
+ * Re-derives `realizedPnL` / `realizedAssetPnL` from the fill ledger's
+ * cycle-pair source of truth, and values the held position at the payload's
+ * `market.lastPrice` (`unrealizedPnL`, #2642) — the persisted
  * regime-state.json can be stale (engine stopped before a bugfix landed, or
  * an operator-edited ledger) — and assembles the same payload shape a
  * running engine's `getStatus()` returns, so downstream consumers (IPC
@@ -107,9 +108,9 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   const position = savedState?.position ? { ...savedState.position } : null;
   const config = options.config || getRegimeConfig(exchange, pair);
 
-  // Re-derive over the ledger so realizedPnL / realizedAssetPnL /
-  // heldAssetCostBasis reflect current state — persisted values can be
-  // stale (engine stopped before a bugfix landed, or operator-edited ledger).
+  // Re-derive over the ledger so realizedPnL / realizedAssetPnL reflect
+  // current state — persisted values can be stale (engine stopped before a
+  // bugfix landed, or operator-edited ledger).
   let ledger = null;
   if (position) {
     try {
@@ -120,7 +121,6 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
       const derived = ledger.getDerivedRealizedPnL();
       position.realizedPnL = derived.realizedPnL;
       position.realizedAssetPnL = derived.realizedAssetPnL;
-      position.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
     } catch (e) {
       logger.warn(`⚠️ [${exchange}/${pair}] offline cycle-pair derivation failed: ${e.message}`, {
         action: 'offline-derive',
@@ -130,6 +130,9 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   }
 
   const lastPrice = market?.lastPrice || (ledger ? lastPriceFromLedger(ledger) : 0);
+  // The saved unrealizedPnL is from the engine's last tick; value the held
+  // position at the same price this payload carries and APY uses.
+  if (position) position.unrealizedPnL = valueHeldPosition(position, lastPrice).unrealizedPnL;
   const apy = position ? calculateApyMetrics(position, config, { lastPrice }) : {};
   const pendingOrders = celestialHierarchy.buildPersistedPendingOrders(position, getOrderStatus);
   const celestial = celestialHierarchy.buildCelestialPayload(position);

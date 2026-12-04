@@ -45,7 +45,7 @@ const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calc
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
 const { resolveDepositedCapital } = require('./deposited-capital');
-const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking } = require('./apy-calculator');
+const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking, valueHeldPosition } = require('./apy-calculator');
 const { tradeEvents } = require('./trade-events');
 const dryRunState = require('./dry-run-state');
 const {
@@ -1412,13 +1412,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       orderExecutor.checkEntryFills(data.price);
     }
 
-    // Update unrealized P&L — syncPositionState already aggregates body values
-    // into totalAsset/totalCostBasis, so use them directly (no body loop needed)
-    {
-      const totalHeldBtc = positionState.totalAsset || 0;
-      const totalHeldCost = positionState.totalCostBasis || 0;
-      positionState.unrealizedPnL = totalHeldBtc > 0 ? (totalHeldBtc * data.price) - totalHeldCost : 0;
-    }
+    // Value the held position once, on the server (#2642): the admin reads
+    // position.unrealizedPnL instead of recomputing it.
+    positionState.unrealizedPnL = valueHeldPosition(positionState, data.price).unrealizedPnL;
 
     // Emit throttled status update
     const now = Date.now();
@@ -2864,7 +2860,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     const derived = fillLedger.getDerivedRealizedPnL();
     next.realizedPnL = derived.realizedPnL;
     next.realizedAssetPnL = derived.realizedAssetPnL;
-    next.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
     saveFundRegimeState(exchange, pair, { position: next, regime: regimeDetector.getState(),
       tpOptimizer: tpOptimizer.exportState(), sizeOptimizer: sizeOptimizer.exportState() });
     // Keep existing body references alive for any suspended fill/cancel path.
@@ -2885,7 +2880,6 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     const derived = fillLedger.getDerivedRealizedPnL();
     next.realizedPnL = derived.realizedPnL;
     next.realizedAssetPnL = derived.realizedAssetPnL;
-    next.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
     if (next.celestialState) {
       next.celestialState.bodiesRealizedPnL = derived.realizedPnL;
       next.celestialState.bodiesRealizedAssetPnL = derived.realizedAssetPnL;

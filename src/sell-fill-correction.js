@@ -107,7 +107,6 @@ const applyPersistedSellCorrection = (exchange, pair, correction, derived) => {
   next.appliedSellCorrections = [...new Set([...(next.appliedSellCorrections || []), correction.id])];
   next.realizedPnL = derived.realizedPnL;
   next.realizedAssetPnL = derived.realizedAssetPnL;
-  next.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
   if (next.celestialState) {
     next.celestialState.bodiesRealizedPnL = derived.realizedPnL;
     next.celestialState.bodiesRealizedAssetPnL = derived.realizedAssetPnL;

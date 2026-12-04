@@ -275,9 +275,10 @@ const createMarketDataService = (exchange, pair) => {
     // to REGIME_STATE_CACHE_MS.
     //
     // Delegate to the shared stopped/offline status synthesizer (issue #357)
-    // so this socket stream re-derives realizedPnL / realizedAssetPnL /
-    // heldAssetCostBasis from the fill ledger on every tick, the same as
-    // the engine's own IPC handler and the HTTP gateway fallback — previously
+    // so this socket stream re-derives realizedPnL / realizedAssetPnL from
+    // the fill ledger and values the held position at the live price on
+    // every tick, the same as the engine's own IPC handler and the HTTP
+    // gateway fallback — previously
     // this path broadcast the un-rederived persisted position, drifting from
     // the other two enrichment paths. Drops persisted TPs the WS feed has
     // already confirmed are no longer open (filled/cancelled while the

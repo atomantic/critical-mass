@@ -75,18 +75,21 @@ position.realizedPnL       ← Σ per-sell bodyPnl across the fill ledger, over 
                               not flagged untrackedSell
 position.realizedAssetPnL  ← Σ per-sell bodyHoldbackAsset − Σ bodyReservesSoldAsset
                               (same sells)
-position.heldAssetCostBasis ← per buy order: cost × (size − Σ consumedBy) / size
-                              when sells recorded consumption against it;
-                              otherwise (legacy) its cost when sellOrderId is
-                              absent or has no sell fills yet (sellOrderId is
-                              stamped at TP placement, not fill)
+position.unrealizedPnL     ← held_qty × price − held_cost, where the held
+                              position is Σ body.assetQty and Σ body.costBasis
+                              (totalAsset/totalCostBasis with no bodies);
+                              computed once, on the server, by
+                              valueHeldPosition (src/apy-calculator.js)
 ```
 
-`consumedBy` (issue #607) is written by every body sale: the base quantity
-it consumed from each buy order (sold + booked holdback), so a buy order can
-be partly closed. See `docs/fill-ledger-sell-linkage.md`.
+The held position is valued from its bodies, not from the ledger's open buys:
+an open buy no body owns has no coins in the position, so it is not charged
+against it (it stays visible as `positionCoverage.ledger.untrackedOpen`). The
+engine tick, the stopped-fund status and APY all call `valueHeldPosition` at
+the payload's price, and the admin reads `position.unrealizedPnL` rather than
+recomputing it.
 
-All three are derived by the pure `computeRealizedFromCyclePairs(fills)` in
+The two realized fields are derived by the pure `computeRealizedFromCyclePairs(fills)` in
 `src/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
 fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
 `src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
@@ -269,7 +272,7 @@ These all happened in production. Review the relevant entry before changing P&L 
     `(1 + r)^(1/y) − 1`.
 - **Fix**: switch denominator to `depositedCapital`. Decompose into
   `realizedReturn` (USD profit), `unrealizedReturn`
-  (`held_qty × current_price − heldAssetCostBasis`), and
+  (`position.unrealizedPnL + reserves × current_price`), and
   `totalReturn = realized + unrealized`. Use time-weighted APY formula.
 - **Don't**: re-introduce
   `totalLiquidValue = realizedPnL + assetValueUsd` as a return metric.
@@ -382,7 +385,8 @@ When reviewing changes that touch P&L code, verify:
 9. **Return percentages use `depositedCapital` as denominator**, not
    `initialCapital`/`maxUsdcDeployed`/`currentCapital`.
 10. **`totalReturn = realizedReturn + unrealizedReturn`**, where
-    `unrealizedReturn = held_qty × current_price − heldAssetCostBasis`.
+    `unrealizedReturn = position.unrealizedPnL + reserves × current_price`
+    and `position.unrealizedPnL` comes from `valueHeldPosition`.
     Never `realizedReturn + asset_market_value`.
 11. **APY uses time-weighted compounding**: `(1 + totalReturn)^(1/years) − 1`,
     not `(1 + daily_rate)^365`.

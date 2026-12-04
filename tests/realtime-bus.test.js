@@ -271,6 +271,30 @@ describe('fund data change notifications', () => {
   });
 });
 
+describe('fund data change notifications after a booked sell', () => {
+  it('announces a booked sell that keeps the same open orders and cycle count', async (t) => {
+    const { bus, hosts: [host] } = await startBus(t);
+    const client = await connect(t, host);
+    // A partial TP booking: the TP stays open under the same order id and the
+    // cycle stays open, but realized P&L, reserves and the held position move.
+    const status = ({ pnl, reserves, held, cost }) => ({
+      exchange: 'gemini', pair: 'BTCUSD',
+      status: {
+        isRunning: true, market: { lastPrice: 70 },
+        orders: { total: 1, entries: 0, takeProfits: 1, bodies: 1 },
+        pendingOrders: [{ orderId: 'tp-1' }],
+        position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: pnl, realizedAssetPnL: reserves,
+          totalAsset: held, totalCostBasis: cost, assetOnOrder: held, unrealizedPnL: held * 70 - cost },
+        closedTradesSummary: { count: 1, totalPnl: pnl },
+      },
+    });
+    bus.emit('regime:status', status({ pnl: 30, reserves: 0.4, held: 3, cost: 160 }));
+    bus.emit('regime:status', status({ pnl: 40, reserves: 0.5, held: 2, cost: 110 }));
+    await roundTrip(client);
+    assert.deepEqual(events(client, 'regime:changed'), [{ exchange: 'gemini', pair: 'BTCUSD' }]);
+  });
+});
+
 describe('realtime bus: operator check at upgrade', () => {
   it('upgrades only with an operator session or bearer password from this origin', async (t) => {
     const { hosts: [host], bus } = await startBus(t, { auth: true });

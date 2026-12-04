@@ -166,6 +166,8 @@ const migrateLegacyPositionFields = (data) => {
   renameLegacyFields(p, LEGACY_FIELD_RENAMES.position);
   if (p.celestialState) renameLegacyFields(p.celestialState, LEGACY_FIELD_RENAMES.celestialState);
   for (const body of p.celestialBodies || []) renameLegacyFields(body, LEGACY_FIELD_RENAMES.celestialBody);
+  // Retired (#2642): the held position is valued from its bodies on every read.
+  delete p.heldAssetCostBasis;
 };
 
 /** Apply domain migrations to a loaded regime position, without writing. */

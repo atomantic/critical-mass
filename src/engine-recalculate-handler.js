@@ -184,7 +184,6 @@ const registerEngineRecalculateHandler = (registry, deps) => {
           cyclesCompleted: recalc.cyclesCompleted,
           realizedPnL: derived.realizedPnL,
           realizedAssetPnL: derived.realizedAssetPnL,
-          heldAssetCostBasis: derived.heldOpenBuyCostBasis,
         };
         const nextCycleId = translateActiveCycleId(persistedCycleId, recalc);
         if (nextCycleId) position.activeCycleId = nextCycleId;

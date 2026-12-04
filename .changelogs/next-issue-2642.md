@@ -1,0 +1,3 @@
+- APY now charges the same held cost as the Cost Basis page: the coins a fund's bodies hold, at what those bodies paid. Before, it subtracted the cost of open ledger buys that no body holds without counting their coins, so a fund with such buys showed a lower APY than its Cost Basis Total Return.
+- Stopped funds now show live unrealized P&L on the position card, matching Overview. Before, the card showed the value saved at the engine's last tick.
+- Overview, the Cost Basis page and the position card now show one unrealized P&L figure, calculated by the server. With no price available, the Cost Basis page shows zero unrealized P&L instead of counting the whole cost as a loss.
