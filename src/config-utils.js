@@ -21,6 +21,7 @@ const pathsModule = require('./paths');
 const { acquireLock, readLockOwner } = require('./file-lock');
 const { createContextLogger } = require('./console-logger');
 const { reportReloadFailure } = require('./config-reload-warning');
+const { shouldAutoResumeRegime } = require('./shared-utils');
 const { getRetainedFundStateConflict } = require('./fund-state-conflict');
 const configReader = require('./config-reader');
 const { validateRegimeConfig } = require('./config-validator');
@@ -350,6 +351,26 @@ const getEnabledFunds = () => {
     const normalized = normalizeExchangeBlock(block);
     for (const [pair, fundBlock] of Object.entries(normalized.pairs || {})) {
       if (fundBlock.enabled === true) {
+        funds.push({ exchange, pair });
+      }
+    }
+  }
+  return funds;
+};
+
+/**
+ * Funds meant to be trading now: a regime fund whose running flag is set
+ * (the flag Start sets and Stop clears) or a Simple DCA fund with fund-level
+ * `enabled`. This is the set whose failures degrade the /api/health roll-up.
+ * @returns {Array<{exchange: string, pair: string}>}
+ */
+const getRequiredFunds = () => {
+  const config = loadConfig();
+  const funds = [];
+  for (const [exchange, block] of Object.entries(config.exchanges || {})) {
+    const normalized = normalizeExchangeBlock(block);
+    for (const [pair, fundBlock] of Object.entries(normalized.pairs || {})) {
+      if (fundBlock.enabled === true || shouldAutoResumeRegime(exchange, pair)) {
         funds.push({ exchange, pair });
       }
     }
@@ -738,6 +759,7 @@ module.exports = {
   resolveConfiguredPair,
   requireFundPair,
   getEnabledFunds,
+  getRequiredFunds,
   getFundConfig,
   updateFundConfig,
   addFund,

@@ -358,7 +358,7 @@ describe('realtime bus: delivery', () => {
     await writer.stop();
     await writer.resume();
     const health = await buildRuntimeHealth({
-      exchangeIPCMap: {}, getEnabledFunds: () => [], getConfiguredFunds: () => [],
+      exchangeIPCMap: {}, getRequiredFunds: () => [], getConfiguredFunds: () => [],
       getFeatureHealth: features.health,
     });
     assert.deepEqual(health.engines.probe, { status: 'degraded', reason: 'late sample' });

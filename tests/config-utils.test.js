@@ -7,6 +7,7 @@ const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 const os = require('os');
 const pathsModule = require('../src/paths');
+const { getRegimeRunningFlagPath } = require('../src/shared-utils');
 // Keep native functions before transformation/failure cases install fs mocks.
 const realFs = { ...fs };
 
@@ -911,6 +912,30 @@ describe('getEnabledExchanges', () => {
     };
     setupFsMocks({ base: baseConfig, user: null });
     assert.deepStrictEqual(getEnabledExchanges(), []);
+  });
+});
+
+describe('getRequiredFunds', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('returns Simple DCA funds with enabled:true and regime funds whose running flag is set', () => {
+    const baseConfig = {
+      exchanges: {
+        coinbase: { pairs: {
+          'BTC-USDC': { productId: 'BTC-USDC', enabled: false },
+          'ETH-USDC': { productId: 'ETH-USDC', enabled: true },
+          'SOL-USDC': { productId: 'SOL-USDC', enabled: false },
+        } },
+      },
+      global: {},
+    };
+    setupFsMocks({ base: baseConfig, user: null });
+    const runningFlag = getRegimeRunningFlagPath('coinbase', 'BTC-USDC');
+    const realExistsSync = fs.existsSync;
+    mock.method(fs, 'existsSync', (filePath) => filePath === runningFlag || realExistsSync(filePath));
+    const result = configUtils.getRequiredFunds();
+    assert.deepStrictEqual(result.map((f) => f.pair).sort(), ['BTC-USDC', 'ETH-USDC']);
+    assert.deepStrictEqual(configUtils.getEnabledFunds().map((f) => f.pair), ['ETH-USDC']);
   });
 });
 

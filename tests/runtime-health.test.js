@@ -25,7 +25,7 @@ const run = (ipcs, { funds, enabled, updown, sentinel } = {}) => {
   return buildRuntimeHealth({
     exchangeIPCMap: ipcs,
     getConfiguredFunds: () => all,
-    getEnabledFunds: () => enabled || all,
+    getRequiredFunds: () => enabled || all,
     getFeatureHealth: () => ({
       updown: summarizeUpDown(updown || { running: true, priceFresh: true, priceAgeMs: 100, lastPrice: 1 }),
       sentinel: summarizeSentinel(sentinel || { running: true, feedState: 'healthy' }),
@@ -204,6 +204,18 @@ describe('buildRuntimeHealth', () => {
     assert.equal(h2.engines.gemini.required, false);
   });
 
+  it('a required regime fund with an unreachable engine degrades; a stopped one does not', async () => {
+    const funds = [{ exchange: 'coinbase', pair: 'BTC-USDC' }, { exchange: 'coinbase', pair: 'ETH-USDC' }];
+    const down = makeIPC(() => { throw new Error('connect ECONNREFUSED'); });
+    const h = await run({ coinbase: down }, { funds, enabled: [funds[0]] });
+    assert.equal(h.status, 'degraded');
+    assert.equal(h.funds.coinbase['BTC-USDC'].required, true);
+    assert.equal(h.funds.coinbase['ETH-USDC'].required, false);
+    const stopped = await run({ coinbase: makeIPC(() => envelope('STOPPED', {}, false)) }, { funds, enabled: [] });
+    assert.equal(stopped.status, 'ok');
+    assert.equal(stopped.funds.coinbase['ETH-USDC'].status, 'stopped');
+  });
+
   it('unreachable enabled engine degrades; all down is critical', async () => {
     const h = await run({ coinbase: makeIPC(() => {}, false) }, { updown: { running: false }, sentinel: { running: false } });
     assert.equal(h.engines.coinbase.status, 'unreachable');
@@ -247,7 +259,7 @@ const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const monitorDeps = (exchangeIPCMap, getConfiguredFunds, extra = {}) => ({
   exchangeIPCMap,
   getConfiguredFunds,
-  getEnabledFunds: getConfiguredFunds,
+  getRequiredFunds: getConfiguredFunds,
   getFeatureHealth: () => ({
     updown: summarizeUpDown({ running: true, priceFresh: true }),
     sentinel: summarizeSentinel({ running: true, feedState: 'healthy' }),

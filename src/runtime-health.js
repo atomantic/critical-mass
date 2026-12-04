@@ -11,8 +11,8 @@
  * Fund statuses (per exchange/pair probe):
  *   ok | stopped               -> not a failure
  *   safe | auth_denied | error | timeout | unreachable -> failure (degrades
- *   the roll-up when the fund is enabled; reported but non-degrading when the
- *   fund is disabled, since nothing is expected to be trading there).
+ *   the roll-up when the fund is required; reported but non-degrading when the
+ *   fund is not required, since nothing is expected to be trading there).
  */
 
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
@@ -108,16 +108,16 @@ const summarizeExchange = (fundResults) => {
  * @param {Object} deps
  * @param {Record<string, {isConnected: () => boolean, request: Function}>} deps.exchangeIPCMap
  * @param {() => Array<{exchange: string, pair: string}>} deps.getConfiguredFunds
- * @param {() => Array<{exchange: string, pair: string}>} deps.getEnabledFunds
+ * @param {() => Array<{exchange: string, pair: string}>} deps.getRequiredFunds
  * @param {() => Record<string, import('./gateway-features').FeatureHealth>} deps.getFeatureHealth
  * @param {number} [deps.timeoutMs]
  */
 const buildRuntimeHealth = async ({
-  exchangeIPCMap, getConfiguredFunds, getEnabledFunds, getFeatureHealth,
+  exchangeIPCMap, getConfiguredFunds, getRequiredFunds, getFeatureHealth,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 }) => {
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
-  const enabledKeys = new Set(getEnabledFunds().map((f) => `${f.exchange}/${f.pair}`));
+  const requiredKeys = new Set(getRequiredFunds().map((f) => `${f.exchange}/${f.pair}`));
   const engines = {};
   /** @type {Record<string, Record<string, object>>} */
   const funds = {};
@@ -132,7 +132,7 @@ const buildRuntimeHealth = async ({
       engines[name] = { status: 'unconfigured', connected: ipc.isConnected(), isRunning: false, mode: null, uptime: null, required: false };
       return;
     }
-    const required = exchangeFunds.some((f) => enabledKeys.has(`${name}/${f.pair}`));
+    const required = exchangeFunds.some((f) => requiredKeys.has(`${name}/${f.pair}`));
     const connected = ipc.isConnected();
     let results;
     if (!connected) {
@@ -151,18 +151,18 @@ const buildRuntimeHealth = async ({
     funds[name] = {};
     let requiredFailure = false;
     for (const r of results) {
-      const fundRequired = enabledKeys.has(`${name}/${r.pair}`);
+      const fundRequired = requiredKeys.has(`${name}/${r.pair}`);
       funds[name][r.pair] = {
         exchange: name, pair: r.pair, status: r.status, mode: r.mode, reason: r.reason,
-        isRunning: r.isRunning, uptime: r.uptime, enabled: fundRequired,
+        isRunning: r.isRunning, uptime: r.uptime, required: fundRequired,
         startup: r.startup ?? null,
       };
       if (fundRequired && FAILURE_STATUSES.has(r.status)) requiredFailure = true;
     }
 
-    // Only enabled funds drive the exchange summary when any exist, so a
-    // disabled fund's stop/failure cannot mask or fake the exchange state.
-    const summaryPool = required ? results.filter((r) => enabledKeys.has(`${name}/${r.pair}`)) : results;
+    // Only required funds drive the exchange summary when any exist, so a
+    // fund that is not required cannot mask or fake the exchange state.
+    const summaryPool = required ? results.filter((r) => requiredKeys.has(`${name}/${r.pair}`)) : results;
     const summary = summarizeExchange(summaryPool);
     engines[name] = {
       status: summary.status,
