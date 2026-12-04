@@ -1,0 +1,1 @@
+- UpDown VWAP now looks back at least 20 bars on 1h-1w timeframes (previously collapsed to 1-5 bars), and zero-volume bars no longer inject a synthetic 1.0 BTC weight (unweighted typical-price mean when the window has no volume).

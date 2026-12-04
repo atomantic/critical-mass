@@ -118,9 +118,11 @@ const calculateRealizedVol = (candles, window = 30) => {
  * Calculate VWAP (Volume-Weighted Average Price)
  * @param {Candle[]} candles - Array of candles
  * @param {number} periodHours - Period in hours (default: 4)
+ * @param {number} [minBars] - Minimum trailing bars in the window; extends the time window on
+ *   coarse timeframes (1h-1w) where `periodHours` would cover only 1-5 bars (default: 0)
  * @returns {number} VWAP value
  */
-const calculateVWAP = (candles, periodHours = 4) => {
+const calculateVWAP = (candles, periodHours = 4, minBars = 0) => {
   if (!candles || candles.length === 0) {
     return 0;
   }
@@ -129,25 +131,31 @@ const calculateVWAP = (candles, periodHours = 4) => {
   const cutoff = candles[candles.length - 1].timestamp - periodMs;
 
   // Filter candles within period
-  const periodCandles = candles.filter(c => c.timestamp >= cutoff);
+  let periodCandles = candles.filter(c => c.timestamp >= cutoff);
+  if (minBars > 0 && periodCandles.length < minBars) {
+    periodCandles = candles.slice(-minBars);
+  }
 
   if (periodCandles.length === 0) {
     // Keep a price fallback for input without usable timestamps.
     return candles[candles.length - 1].close;
   }
 
-  // VWAP = sum(typical_price * volume) / sum(volume)
+  // VWAP = sum(typical_price * volume) / sum(volume). Zero-volume bars weigh 0.
   let sumPV = 0;
   let sumV = 0;
+  let sumTP = 0;
 
   for (const candle of periodCandles) {
     const typicalPrice = (candle.high + candle.low + candle.close) / 3;
-    const volume = candle.volume || 1; // Default to 1 if no volume
+    const volume = candle.volume > 0 ? candle.volume : 0;
     sumPV += typicalPrice * volume;
     sumV += volume;
+    sumTP += typicalPrice;
   }
 
-  return sumV > 0 ? sumPV / sumV : periodCandles[periodCandles.length - 1].close;
+  // No volume anywhere in the window: unweighted mean of typical prices.
+  return sumV > 0 ? sumPV / sumV : sumTP / periodCandles.length;
 };
 
 /**

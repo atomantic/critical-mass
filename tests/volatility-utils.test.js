@@ -329,14 +329,49 @@ describe('calculateVWAP', () => {
     assert.ok(Math.abs(vwap - 102) < 0.01, `VWAP should be ~102, got ${vwap}`);
   });
 
-  it('defaults volume to 1 when volume is 0', () => {
+  it('falls back to unweighted typical-price mean when total volume is 0', () => {
     const now = Date.now();
     const candles = [
-      mkCandle(100, 110, 90, 100, 0, now - 1000),
+      mkCandle(100, 100, 100, 100, 0, now - 2000),
+      mkCandle(110, 110, 110, 110, 0, now - 1000),
     ];
-    const vwap = calculateVWAP(candles, 4);
-    // TP = (110+90+100)/3 = 100, volume=1 (default)
-    assert.ok(Math.abs(vwap - 100) < 0.01);
+    assert.equal(calculateVWAP(candles, 4), 105);
+  });
+
+  it('gives zero-volume bars weight 0 when other bars have volume', () => {
+    const now = Date.now();
+    const candles = [
+      mkCandle(200, 200, 200, 200, 0, now - 2000),
+      mkCandle(100, 100, 100, 100, 0.05, now - 1000),
+    ];
+    assert.equal(calculateVWAP(candles, 4), 100);
+  });
+
+  it('extends the window to minBars on coarse timeframes', () => {
+    const day = 24 * 60 * 60 * 1000;
+    const end = Date.UTC(2020, 0, 30);
+    const candles = Array.from({ length: 30 }, (_, i) => {
+      const p = 100 + i;
+      return mkCandle(p, p, p, p, 1, end - (29 - i) * day);
+    });
+    // 4h window only matches the last bar.
+    assert.equal(calculateVWAP(candles, 4), 129);
+    // Last 20 bars: prices 110..129, equal volume => mean 119.5
+    assert.equal(calculateVWAP(candles, 4, 20), 119.5);
+    // Fewer candles than minBars uses all of them.
+    assert.equal(calculateVWAP(candles.slice(-2), 4, 20), 128.5);
+  });
+
+  it('does not shrink a time window that already exceeds minBars', () => {
+    const min = 60 * 1000;
+    const end = Date.UTC(2020, 0, 1);
+    const candles = Array.from({ length: 300 }, (_, i) => {
+      const p = i < 100 ? 50 : 100;
+      return mkCandle(p, p, p, p, 1, end - (299 - i) * min);
+    });
+    // 4h = 241 bars (inclusive): 100 at 50 is partly outside; window = last 241 bars
+    const w = calculateVWAP(candles, 4, 20);
+    assert.equal(w, calculateVWAP(candles, 4));
   });
 });
 
