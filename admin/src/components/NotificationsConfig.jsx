@@ -19,7 +19,7 @@ import { notifications, clampToRule } from '../../../shared/settings-sections.mj
 const EVENT_GROUPS = notificationEventGroups()
 // Field bounds come from the same declaration the server validates with.
 const { dailySummaryHour: SUMMARY_HOUR, rateLimitMs: BATCH_WINDOW, quietHours: { fields: QUIET_HOURS } } = notifications.schema
-const BATCH_WINDOW_HINT = `Batch rapid events over ${BATCH_WINDOW.min / 1000} second${BATCH_WINDOW.min === 1000 ? '' : 's'} to ${BATCH_WINDOW.max / 60000} minutes`
+const BATCH_WINDOW_HINT = `Batch rapid events over ${BATCH_WINDOW.min / 1000} to ${BATCH_WINDOW.max / 1000} seconds`
 
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
