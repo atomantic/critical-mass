@@ -3,9 +3,9 @@ import { plural } from '../../utils/plural.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
-// Shared by Dashboard and the regime dashboard: POST the merge preview and toast on
-// failure. Resolves to the preview payload, or null when it failed.
-export async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
+// POST the merge preview and toast on failure. Resolves to the preview payload,
+// or null when it failed.
+async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
   try {
     const result = await apiPost(`/api/${exchange}/regime/convert-dca${pairQuery}`, { preview: true, merge: true })
     if (!result.ok) {

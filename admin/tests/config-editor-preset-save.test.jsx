@@ -34,7 +34,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       'PUT /api/coinbase/config',
       'PUT /api/presets/aggressiveness',
     ], fetchMock)
-    render(<ConfigEditor config={config} strategy="regime" />)
+    render(<ConfigEditor config={config} />)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()
@@ -83,7 +83,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       }
       return response(200, {})
     })
-    render(<ConfigEditor config={config} strategy="regime" />)
+    render(<ConfigEditor config={config} />)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()

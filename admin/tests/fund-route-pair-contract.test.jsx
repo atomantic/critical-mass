@@ -17,11 +17,11 @@ vi.mock('@react-three/fiber', async (importOriginal) => ({
 }))
 
 const regimePair = 'BTC-USDC'
-const dcaPair = 'ETH-USDC'
+const otherPair = 'ETH-USDC'
 const root = '/api/coinbase'
 const funds = [
   { name: 'coinbase', pair: regimePair, productId: regimePair, strategy: 'regime', enabled: true },
-  { name: 'coinbase', pair: dcaPair, productId: dcaPair, strategy: 'dca', enabled: true },
+  { name: 'coinbase', pair: otherPair, productId: otherPair, strategy: 'regime', enabled: true },
 ]
 const fundPaths = /^\/(?:config|state|status|summary|candles|sync|trade|resume-pending-buy|consolidate|reconcile-placement-intent|retry-failed-sell|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }
@@ -52,9 +52,7 @@ beforeEach(() => {
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/state?pair=BTC-USDC',
-    'GET /api/coinbase/status?pair=ETH-USDC',
     'GET /api/coinbase/summary?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=ETH-USDC',
     'GET /api/exchanges',
     'GET /api/notifications/config',
     'GET /api/notifications/stats',
@@ -76,7 +74,7 @@ beforeEach(() => {
     const { pathname } = url
     const path = pathname.slice(root.length)
     const pair = url.searchParams.get('pair')
-    if (pathname === '/api/exchanges') return reply({ exchanges: funds, simpleDcaEnabled: true })
+    if (pathname === '/api/exchanges') return reply({ exchanges: funds })
     if (pathname === '/api/presets/aggressiveness') return reply({ presets: {} })
     if (pathname === '/api/notifications/config') return reply({ telegram: {}, rateLimitMs: 5000, quietHours: { enabled: false }, events: {} })
     if (pathname === '/api/notifications/stats') return reply(null)
@@ -91,7 +89,7 @@ beforeEach(() => {
       return reply({ success: false, error: 'Invalid fund pair' }, 400)
     }
 
-    const config = { productId: pair, dcaStrategy: 'fixed', totalAllocation: 1000, regime: {} }
+    const config = { productId: pair, regime: {} }
     if (path === '/summary') return reply({ config, state: { orders: [] }, stats: {}, transactions: [] })
     if (path === '/config' || path === '/regime/config') return reply({ config })
     if (path === '/regime/status') return reply({ status })
@@ -144,7 +142,7 @@ it('reads each configured fund explicitly from Overview', async () => {
   await screen.findByRole('heading', { name: 'Funds' })
   await waitFor(() => {
     expect(requests.filter(request => request.path === '/regime/status').map(request => request.pair).sort())
-      .toEqual([regimePair, dcaPair].sort())
+      .toEqual([regimePair, otherPair].sort())
   })
 })
 
@@ -152,16 +150,11 @@ it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
   [regimePair, '/config', 'Bot Configuration', '/summary'],
   [regimePair, '/transactions', 'Open Orders', '/regime/fills'],
-  // A regime fund has no Charts tab: old links open the Dashboard, which backfills candles.
+  // There is no Charts tab: old links open the Dashboard, which backfills candles.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Cycle-Based Cost Breakdown', '/regime/fills/cycles'],
-  [dcaPair, '', 'Fund Assets', '/status'],
-  [dcaPair, '/config', 'Bot Configuration', '/summary'],
-  [dcaPair, '/transactions', 'No transactions found', '/summary'],
-  [dcaPair, '/charts', 'Price History with Buy/Sell Targets & Cost Basis', '/summary'],
-  [dcaPair, '/cost-basis', /no cost basis data available/i, '/status'],
-  [dcaPair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
-  [dcaPair, '/logs', 'Tail:'],
+  [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
+  [regimePair, '/logs', 'Tail:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
   selectedPair = pair
   await mount(`/coinbase/${pair}${tab}`)

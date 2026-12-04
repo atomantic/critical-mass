@@ -40,7 +40,6 @@ vi.mock('../src/components/RegimeDashboard', async () => {
     },
   }
 })
-vi.mock('../src/components/Dashboard', () => ({ default: ({ summary }) => <div>DCA dashboard {summary?.marker}</div> }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 
@@ -152,18 +151,6 @@ it('keeps the regime summary off the dashboard, reads it for Config, and never r
   // Include the first lazy Config import on a busy test worker.
   await screen.findByDisplayValue('111', {}, { timeout: 5000 })
   expect(urls.filter(url => url.includes('/summary'))).toEqual(['/api/coinbase/summary?pair=BTC-USDC'])
-  expect(exchangeReads()).toHaveLength(1)
-})
-
-it('keeps the realtime summary refresh for DCA funds', async () => {
-  exchangesPayload = {
-    simpleDcaEnabled: true,
-    exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', strategy: 'dca', enabled: true }],
-  }
-  mount('/coinbase/BTC-USDC')
-  await screen.findByText('DCA dashboard summary')
-  expect(urls.filter(url => url.includes('/summary'))).toHaveLength(1)
-  expect(urls.some(url => url.includes('/regime/status'))).toBe(false)
   expect(exchangeReads()).toHaveLength(1)
 })
 

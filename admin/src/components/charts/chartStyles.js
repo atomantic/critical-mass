@@ -13,18 +13,6 @@ export const colors = {
   gridLine: '#374151',
 }
 
-// Faint dashed horizontal grid behind the time-series charts
-export const DASHED_GRID = { stroke: colors.gridLine, strokeDasharray: '3,3', strokeOpacity: 0.5 }
-
-// Opacity variants for fills
-export const colorWithOpacity = (color, opacity = 0.3) => {
-  const hex = color.replace('#', '')
-  const r = parseInt(hex.substring(0, 2), 16)
-  const g = parseInt(hex.substring(2, 4), 16)
-  const b = parseInt(hex.substring(4, 6), 16)
-  return `rgba(${r}, ${g}, ${b}, ${opacity})`
-}
-
 // BTC chart shared tooltip style (dark theme)
 export const BTC_TOOLTIP_STYLE = {
   backgroundColor: '#1f2937',

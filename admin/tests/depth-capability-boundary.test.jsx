@@ -14,7 +14,7 @@ const saveRoute = 'PUT /api/coinbase/config?pair=BTC-USDC'
 
 async function renderConfig(config, routes = {}) {
   const api = mockApi({ 'GET /api/presets/aggressiveness': { presets: {} }, ...routes })
-  await act(async () => { render(<ConfigEditor config={config} strategy="regime" pair="BTC-USDC" />) })
+  await act(async () => { render(<ConfigEditor config={config} pair="BTC-USDC" />) })
   return api.calls
 }
 

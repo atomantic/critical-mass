@@ -9,29 +9,15 @@ import { apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
 import { updateFundStatus, applyStatusPatch } from './useFundStatus'
 import { createFundStatusOwner } from '../utils/regimeStatusSnapshot.mjs'
 
-// Strategy-aware tab configuration
-const getTabsForStrategy = (strategy) => {
-  const commonTabs = [
-    { name: 'Dashboard', path: '' },
-    { name: 'Cost Basis', path: '/cost-basis' },
-    { name: 'Transactions', path: '/transactions' },
-    { name: 'Config', path: '/config' },
-    { name: 'API Keys', path: '/keys' },
-    { name: 'Logs', path: '/logs' },
-  ]
-
-  if (strategy === 'regime') {
-    // Regime strategy: no charts (charts live on the Dashboard)
-    return commonTabs
-  }
-
-  // DCA strategies get charts
-  return [
-    ...commonTabs.slice(0, 3), // Dashboard, Cost Basis, Transactions
-    { name: 'Charts', path: '/charts' },
-    ...commonTabs.slice(3), // Config, API Keys, Logs
-  ]
-}
+// Every fund shows the same tabs (charts live on the Dashboard).
+const FUND_TABS = Object.freeze([
+  { name: 'Dashboard', path: '' },
+  { name: 'Cost Basis', path: '/cost-basis' },
+  { name: 'Transactions', path: '/transactions' },
+  { name: 'Config', path: '/config' },
+  { name: 'API Keys', path: '/keys' },
+  { name: 'Logs', path: '/logs' },
+])
 
 // Valid exchange names
 const VALID_EXCHANGES = ['coinbase', 'gemini', 'cryptocom']
@@ -120,24 +106,20 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // <dialog> backdrop, so a failed request must be shown inside the modal.
   const [dialogError, setDialogError] = useState('')
   const [closeFundReason, setCloseFundReason] = useState('')
-  const [simpleDcaEnabled, setSimpleDcaEnabled] = useState(false)
-  // Fund list load state. Until the list has loaded once, strategy/badge
-  // defaults are guesses, so a failed load must not render default-derived
-  // fund controls (see fundsUnavailable below).
+  // Fund list load state. Until the list has loaded once, badge defaults are
+  // guesses, so a failed load must not render default-derived fund controls
+  // (see fundsUnavailable below).
   const [exchangesLoaded, setExchangesLoaded] = useState(false)
   const [exchangesError, setExchangesError] = useState(null)
 
-  // Resolve the URL against the loaded list so each pair gets its own strategy.
+  // Resolve the URL against the loaded list so each pair keeps its own casing.
   const urlFund = findFund(exchanges, urlExchange, urlPair)
   const currentExchange = urlFund?.name ?? urlExchange
   const currentPair = urlFund?.pair ?? urlFund?.productId ?? urlPair
-  const resolveStrategy = (config) =>
-    !simpleDcaEnabled || config?.strategy === 'regime' ? 'regime' : 'dca'
-  const currentStrategy = resolveStrategy(urlFund)
   const isFundRoute = Boolean(urlExchange && urlPair)
   // Fund data is read only once the fund list has loaded and names this fund,
   // so a mistyped or removed fund never costs a request (the gateway answers
-  // an unknown fund with 400) and strategy is known before any status read.
+  // an unknown fund with 400).
   const fundReady = isFundRoute && exchangesLoaded && Boolean(urlFund)
   const fundMissing = isFundRoute && exchangesLoaded && !urlFund
   const awaitingFundList = isFundRoute && !exchangesLoaded && !exchangesError
@@ -154,17 +136,17 @@ export default function useFundController({ location, navigate, addToast, isGlob
     return subPath.startsWith(tabPath)
   }
 
-  // The summary feeds DCA dashboards and, for regime funds, only the Config
-  // tab (regime dashboards read their own endpoints). buildFundSummary walks
-  // the whole fill ledger, so a regime fund skips it everywhere else.
-  const summaryWanted = fundReady && (currentStrategy !== 'regime' || isActiveTab('/config'))
-  const pollRegime = fundReady && currentStrategy === 'regime'
+  // The summary feeds only the Config tab (the dashboards read their own
+  // endpoints). buildFundSummary walks the whole fill ledger, so every other
+  // tab skips it.
+  const summaryWanted = fundReady && isActiveTab('/config')
+  const pollRegime = fundReady
   const { header, reload: fetchRegimeStatus, apply: applyHeaderPatch } = useFundHeader(
     pollRegime ? currentExchange : null, currentPair,
   )
   const unreachable = header.engineDown || Boolean(header.error)
   const knownStatus = !unreachable && typeof header.isRunning === 'boolean'
-  const regimeRunning = currentStrategy !== 'regime' ? false : (knownStatus ? header.isRunning : null)
+  const regimeRunning = knownStatus ? header.isRunning : null
   const regimeDryRun = knownStatus ? header.isDryRun : null
   const regimeLifecycle = knownStatus ? header.lifecycle : null
   const statusError = header.error || (header.hasStatus && !knownStatus && !unreachable)
@@ -216,11 +198,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
     actionFenceRef.current.navigationGeneration === token.navigationGeneration &&
     actionFenceRef.current.actionGeneration === token.actionGeneration
 
-  // WebSocket connection for regime strategy
+  // WebSocket connection for the engine controls
   const wsConnected = useRealtimeConnection()
 
-  // Get tabs based on current strategy
-  const tabs = getTabsForStrategy(currentStrategy)
+  const tabs = FUND_TABS
 
   const exchangeRead = useRef(null)
 
@@ -243,13 +224,12 @@ export default function useFundController({ location, navigate, addToast, isGlob
       setExchangesError(result.status >= 400 ? `Gateway returned ${result.status}` : result.error)
       return null
     }
-    const { exchanges: funds = [], simpleDcaEnabled = false } = result.data
+    const { exchanges: funds = [] } = result.data
     setExchangesError(null)
     setExchangesLoaded(true)
     const updatedFunds = read.patches.reduce((entries, { exchange, pair, patch }) =>
       applyFundState(entries, exchange, pair, patch), funds ?? [])
     setExchanges(updatedFunds)
-    setSimpleDcaEnabled(simpleDcaEnabled)
     return updatedFunds
   }
 
@@ -264,11 +244,9 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   // Handle exchange change from selector - update URL with pair
   const handleExchangeChange = (newExchange, newPair) => {
-    const newStrategy = resolveStrategy(findFund(exchanges, newExchange, newPair))
-    // Preserve the current tab subpath only if it exists in the new strategy's tab list
+    // Preserve the current tab subpath only if it is one of the fund tabs
     const currentTab = pathParts[2] || ''
-    const newTabs = getTabsForStrategy(newStrategy)
-    const tabValid = currentTab === '' || newTabs.some(t => t.path === `/${currentTab}`)
+    const tabValid = currentTab === '' || FUND_TABS.some(t => t.path === `/${currentTab}`)
     navigate(`/${newExchange}/${newPair}${tabValid && currentTab ? `/${currentTab}` : ''}`)
   }
 
@@ -311,7 +289,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     }
   }
 
-  // After an operator-driven change (config save, DCA action) the fund's badges
+  // After an operator-driven change (a config save) the fund's badges
   // (enabled/dry-run) may have moved too, so re-read the fund list. Background
   // refreshes do not: they would cost a second request per summary read.
   const refreshFund = async () => {
@@ -501,8 +479,8 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   return {
     // Route / fund identity
-    urlExchange, urlPair, isFundRoute, currentExchange, currentPair, currentStrategy,
-    exchanges, exchangesLoaded, simpleDcaEnabled, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
+    urlExchange, urlPair, isFundRoute, currentExchange, currentPair,
+    exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     // Summary and status
     summary, loading, error, summaryWanted, pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,

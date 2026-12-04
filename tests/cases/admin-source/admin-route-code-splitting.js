@@ -13,12 +13,8 @@ const appSource = fs.readFileSync(
 )
 
 const routeComponents = [
-  'Dashboard',
   'ConfigEditor',
-  'TransactionsDCA',
   'TransactionsRegime',
-  'ChartsDCA',
-  'CostBasisDCA',
   'CostBasisRegime',
   'Overview',
   'KeysConfig',

@@ -1,11 +1,8 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import Dashboard from '../src/components/Dashboard'
+import { render, screen } from '@testing-library/react'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
-import { ToastProvider } from '../src/components/ui/Toast'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
-import { mockApi } from './fixtures/vitestApi'
 
 const TOUCH_CLASSES = ['min-h-11', 'min-w-11', 'md:pointer-fine:min-h-0', 'md:pointer-fine:min-w-0']
 const expectTouchSized = (el) => TOUCH_CLASSES.forEach(c => expect(el.className).toContain(c))
@@ -17,24 +14,4 @@ it('shared TOUCH_TARGET constant carries the Button.jsx touch idiom', () => {
 it('gives the AuthDeniedBanner Resume button a touch-sized target', () => {
   render(<AuthDeniedBanner health={{ mode: 'AUTH_DENIED' }} handleResumeFromAuthDenied={() => {}} resumingAuth={false} />)
   expectTouchSized(screen.getByRole('button', { name: 'Resume' }))
-})
-
-it('gives the DCA export dialog confirm/cancel buttons a touch-sized target', async () => {
-  mockApi([
-    'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    'GET /api/coinbase/status?pair=BTC-USDC',
-    'POST /api/coinbase/regime/convert-dca?pair=BTC-USDC',
-  ], async (url) => Response.json(url.includes('convert-dca') ? { merge: false, pending: 2, pendingBaseQty: 0.5, pendingCostBasis: 1000, existingBodies: 0 } : url.includes('regime/status') ? { running: false } : {}))
-  const summary = {
-    config: { productId: 'BTC-USDC' },
-    state: { assetReserves: 0, outstandingOrdersAsset: 0, orders: [{ orderId: 'o1', status: 'pending', createdAt: '2026-09-01T00:00:00Z', buyPrice: 1, sellPrice: 2, sellQuantity: 1 }] },
-    stats: { pendingOrders: 1 },
-    costBasis: {},
-    nextTrade: null,
-  }
-  render(<ToastProvider><Dashboard pair="BTC-USDC" summary={summary} exchange="coinbase" /></ToastProvider>)
-  fireEvent.click(await screen.findByRole('button', { name: 'Export to Regime' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Export to Regime Engine' })
-  expectTouchSized(within(dialog).getByRole('button', { name: 'Cancel' }))
-  expectTouchSized(within(dialog).getByRole('button', { name: 'Confirm Export' }))
 })

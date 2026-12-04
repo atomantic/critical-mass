@@ -4,7 +4,7 @@ import snapshot from './fixtures/d3-parity.json'
 import { GAPPED_SERIES, PARITY_TZ, PATH_SERIES } from './fixtures/chart-series'
 import { sameNumbers } from './fixtures/chart-harness'
 import {
-  areaPath, bandScale, extent, formatTime, histogram, linePath, linearScale, max, min, timeScale, trianglePath,
+  areaPath, extent, formatTime, histogram, linePath, linearScale, max, min, timeScale,
 } from '../src/lib/chart-math'
 
 // The snapshot's local-time ticks were taken in this zone (DST change inside the fixtures).
@@ -55,16 +55,6 @@ describe('chart-math reproduces d3 7.9', () => {
     samePath(areaPath(GAPPED_SERIES, { y0: 200, defined }), gapped.area)
   })
 
-  it('band scale positions and bandwidth', () => {
-    for (const c of snapshot.band) {
-      const scale = bandScale(c.domain, c.range, { padding: c.padding })
-      expect(json(c.domain.map(scale))).toEqual(c.positions)
-      expect(scale.bandwidth()).toBeCloseTo(c.bandwidth, 9)
-      expect(scale.step()).toBeCloseTo(c.step, 9)
-      expect(json(scale('zz'))).toEqual(c.unknown)
-    }
-  })
-
   it('histogram bins over a fixed domain', () => {
     for (const c of snapshot.bins) {
       const bins = histogram(c.values, { domain: c.domain, thresholds: c.thresholds })
@@ -72,8 +62,7 @@ describe('chart-math reproduces d3 7.9', () => {
     }
   })
 
-  it('triangle symbol, %H:%M format and extent/max/min', () => {
-    for (const c of snapshot.triangles) expect(trianglePath(c.size)).toBe(c.d)
+  it('%H:%M format and extent/max/min', () => {
     const hm = formatTime('%H:%M')
     for (const c of snapshot.timeFormat) expect(hm(new Date(c.t))).toBe(c.text)
     for (const c of snapshot.arrays) {

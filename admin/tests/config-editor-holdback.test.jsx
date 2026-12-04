@@ -11,7 +11,7 @@ const { createPositionSizer } = require('../../src/position-sizer')
 
 it('explains profit allocation with an example matching the production sizer', async () => {
   mockApi(['GET /api/presets/aggressiveness'], async () => Response.json({}))
-  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { holdbackRatio: 0.5 } }} strategy="regime" />)
+  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { holdbackRatio: 0.5 } }} />)
   const input = await screen.findByLabelText('Holdback Ratio')
   const explanation = screen.getByText(/Base allocation:/)
   expect(document.getElementById(input.getAttribute('aria-describedby')).textContent).toMatch(/gross TP profit/)

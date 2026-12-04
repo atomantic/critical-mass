@@ -212,7 +212,7 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   for (const label of ['Dashboard', 'Cost Basis', 'Transactions', 'Config', 'API Keys', 'Logs']) {
     expect(screen.getByRole('link', { name: label })).toBeTruthy()
   }
-  // Regime funds have no Charts tab: those charts live on the Dashboard.
+  // There is no Charts tab: the charts live on the Dashboard.
   expect(screen.queryByRole('link', { name: 'Charts' })).toBeNull()
   expect(screen.getByText('DRY-RUN')).toBeTruthy()
   expect(screen.getByText('Running')).toBeTruthy()
@@ -291,7 +291,7 @@ it('rejects late A JSON responses after navigating A → B → A, even when fetc
 })
 
 it('discards a dirty editor draft while configuration is unavailable and adopts the retried baseline', async () => {
-  const props = { exchange: 'gemini', pair: 'BTC-USDC', strategy: 'regime' }
+  const props = { exchange: 'gemini', pair: 'BTC-USDC' }
   const page = render(<ConfigEditor {...props} config={config(111)} />)
   fireEvent.change(screen.getByLabelText('Base Size (USDC)'), { target: { value: '999' } })
   page.rerender(<ConfigEditor {...props} config={undefined} loadError="offline" />)

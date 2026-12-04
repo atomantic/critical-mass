@@ -303,8 +303,8 @@ function Plot({
 }
 
 /**
- * Responsive line/area chart over indexed categories — the subset of a Recharts
- * ComposedChart the admin uses. `series` entries are { type: 'line' | 'area', dataKey,
+ * Responsive line/area chart over indexed categories — the subset of Recharts'
+ * composed line/area chart the admin uses. `series` entries are { type: 'line' | 'area', dataKey,
  * name, stroke, fill, fillOpacity, strokeWidth, strokeDasharray, connectNulls, stackId,
  * yAxisId }; `yAxes` entries are { id, orientation, domain, allowDataOverflow, ticks,
  * tickFormatter, width, stroke, tick }. `underlay`/`overlay` are extra SVG layers drawn

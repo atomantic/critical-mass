@@ -16,75 +16,17 @@ export const SHAPES = {
   empty: [],
 }
 
-// Sample spacing per shape so the time axes cover minute, hour, day and week tick intervals.
 const MINUTE = 60e3
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-export const STEPS = {
-  flat: 15 * MINUTE,
-  monotonic: DAY,
-  spiky: 6 * HOUR,
-  twoPoints: 7 * DAY,
-  onePoint: HOUR,
-  empty: MINUTE,
-}
 
-export const SIZES = { wide: { width: 640, height: 240 }, narrow: { width: 280, height: 160 } }
-
-const timed = (values, step) => values.map((v, i) => ({ t: NOW - (values.length - 1 - i) * step, v }))
-const iso = (t) => new Date(t).toISOString()
+export const SIZES = { wide: { width: 640, height: 240 } }
 
 const REGIMES = [
   { offset: 50 * MINUTE, mode: 'HARVEST' },
   { offset: 20 * MINUTE, mode: 'CAUTION' },
   { offset: 5 * MINUTE, mode: 'TREND' },
 ]
-
-function dcaCases(shape, values, step) {
-  const points = timed(values, step)
-  const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0
-  return [
-    ['AreaChart', { data: points.map(({ t, v }) => ({ date: iso(t), fundSize: v })), title: 'Fund Balance', valueKey: 'fundSize' }],
-    ['BarChart', {
-      data: points.map(({ t, v }, i) => ({ date: iso(t), bought: v, sold: i % 2 ? v / 2 : 0 })),
-      title: 'Volume',
-      series: [
-        { key: 'bought', color: '#3b82f6', label: 'Bought (USDC)' },
-        { key: 'sold', color: '#10b981', label: 'Sold (USDC)' },
-      ],
-    }],
-    ['ComposedChart', {
-      data: points.map(({ t, v }, i) => ({ date: iso(t), cumFees: v * 0.01 * (i + 1), cumRebates: v * 0.004 * (i + 1), netFees: v * 0.006 * (i + 1) })),
-      title: 'Fees',
-      areas: [
-        { key: 'cumFees', color: '#ef4444', label: 'Fees' },
-        { key: 'cumRebates', color: '#10b981', label: 'Rebates' },
-      ],
-      lines: [{ key: 'netFees', color: '#8b5cf6', label: 'Net', strokeWidth: 2 }],
-    }],
-    ['PriceChart', {
-      priceData: points.map(({ t, v }) => ({ date: iso(t), price: 1000 + v })),
-      buyData: points.map(({ t, v }) => ({ date: iso(t), price: 1000 + v })),
-      sellData: points.filter((_, i) => i % 2 === 0).map(({ t, v }) => ({ date: iso(t), price: 1000 + v, sellPrice: (1000 + v) * 1.04 })),
-      avgCostBasis: values.length ? 1000 + mean : 0,
-    }],
-    // Same timestamp for every sample switches PriceChart to its index-based x scale.
-    ['PriceChart', {
-      priceData: values.map((v) => ({ date: iso(NOW), price: 1000 + v })),
-      buyData: [],
-      sellData: values.map((v) => ({ date: iso(NOW), price: 1000 + v, sellPrice: (1000 + v) * 1.04 })),
-      avgCostBasis: 0,
-    }, 'index'],
-    ['PendingOrdersChart', {
-      orders: values.map((v, i) => ({ sellPrice: 1000 + v * 3, buyPrice: 960 + v * 3, sellQuantity: 0.001 * (i + 1) })),
-      currentPrice: 1000 + mean * 3,
-    }],
-    ['CostBasisDistributionChart', {
-      orders: values.map((v) => ({ buyPrice: 1000 + v })),
-      currentPrice: 1090,
-    }],
-  ].map(([chart, props, variant]) => ({ name: `${chart}:${shape}${variant ? `:${variant}` : ''}`, chart, props }))
-}
 
 function regimeCases(shape, values) {
   const regimeData = REGIMES.map(({ offset, mode }) => ({ timestamp: NOW - offset, mode }))
@@ -116,11 +58,8 @@ function regimeCases(shape, values) {
 export function chartCases() {
   const cases = []
   for (const [shape, values] of Object.entries(SHAPES)) {
-    cases.push(...dcaCases(shape, values, STEPS[shape]).map((c) => ({ ...c, size: 'wide' })))
     cases.push(...regimeCases(shape, values).map((c) => ({ ...c, size: 'wide' })))
   }
-  // Narrow container: responsive margins, font sizes and tick counts.
-  cases.push(...dcaCases('monotonic', SHAPES.monotonic, STEPS.monotonic).map((c) => ({ ...c, name: `${c.name}:narrow`, size: 'narrow' })))
   return cases
 }
 

@@ -38,7 +38,7 @@ it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels
     if (url.includes('/fills')) return { fills: [] }
     return {}
   })
-  const config = render(<ConfigEditor config={{ productId: pair, regime: { enabled: true, entryMode: 'ladder' } }} strategy="regime" />)
+  const config = render(<ConfigEditor config={{ productId: pair, regime: { enabled: true, entryMode: 'ladder' } }} />)
   expect(screen.getByText(`Base Size (${quote})`)).toBeTruthy()
   expect(screen.getByText(`Max Deployed (${quote})`)).toBeTruthy()
   expect(config.container.textContent).toContain(`capped by Max Deployed and available ${quote}`)

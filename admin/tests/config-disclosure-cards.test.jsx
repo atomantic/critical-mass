@@ -15,7 +15,7 @@ beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 
 const stub = (putStatus = 200, putBody = { success: true, applied: true }) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
   options.method === 'PUT' ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
-const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} strategy="regime" />)
+const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} />)
 const card = title => screen.getByText(title, { selector: 'h3' }).closest('details')
 
 describe('disclosure cards', () => {

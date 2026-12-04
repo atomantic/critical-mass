@@ -370,38 +370,7 @@ export function timeScale(domain = [new Date(2000, 0, 1), new Date(2000, 0, 2)],
   return scale
 }
 
-// ---------------------------------------------------------------- band scale
-
-// Evenly spaced bands over the unique domain values (d3.scaleBand().padding(p)).
-export function bandScale(domain = [], range = [0, 1], { padding = 0 } = {}) {
-  const keyOf = (value) => (value !== null && typeof value === 'object' ? value.valueOf() : value)
-  const keys = []
-  const index = new Map()
-  for (const value of domain) {
-    const key = keyOf(value)
-    if (!index.has(key)) index.set(key, keys.push(value) - 1)
-  }
-  const [r0, r1] = range.map(Number)
-  const paddingInner = Math.min(1, padding)
-  const n = keys.length
-  const reverse = r1 < r0
-  const stop = reverse ? r0 : r1
-  let start = reverse ? r1 : r0
-  const step = (stop - start) / Math.max(1, n - paddingInner + padding * 2)
-  start += (stop - start - step * (n - paddingInner)) * 0.5
-  const bandwidth = step * (1 - paddingInner)
-  const starts = keys.map((_, i) => start + step * i)
-  if (reverse) starts.reverse()
-  const scale = (value) => {
-    const i = index.get(keyOf(value))
-    return i === undefined ? undefined : starts[i]
-  }
-  scale.bandwidth = () => bandwidth
-  scale.step = () => step
-  scale.domain = () => keys.slice()
-  scale.range = () => [r0, r1]
-  return scale
-}
+// ---------------------------------------------------------------- point scale
 
 // Evenly spaced positions for `count` categories (indices) across the range, ends included.
 export function pointScale(count, range = [0, 1]) {
@@ -562,19 +531,6 @@ export function areaPath(data, { x = (d) => d[0], y0 = 0, y1 = (d) => d[1], defi
       curve.point(xs[i], +upper(d, i, data))
     }
   }
-  return String(path) || null
-}
-
-const SQRT3 = Math.sqrt(3)
-
-// Upward equilateral triangle centred on the origin with the given area (d3.symbolTriangle).
-export function trianglePath(size) {
-  const path = createPath()
-  const y = -Math.sqrt(size / (SQRT3 * 3))
-  path.moveTo(0, y * 2)
-  path.lineTo(-SQRT3 * y, -y)
-  path.lineTo(SQRT3 * y, -y)
-  path.closePath()
   return String(path) || null
 }
 
