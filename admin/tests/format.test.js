@@ -53,9 +53,9 @@ describe('formatPrice', () => {
 })
 
 describe('formatAsset', () => {
-  it('shows a base-asset quantity at 8 decimals', () => {
+  it('shows a base-asset quantity at 8 decimals and a missing one as a placeholder', () => {
     expect(formatAsset(0.5)).toBe('0.50000000')
-    expect(formatAsset(undefined, 'BTC')).toBe('0.00000000 BTC')
+    expect(formatAsset(undefined, 'BTC')).toBe('---')
     expect(formatAsset(0.5, '', { stripTrailingZeros: true })).toBe('0.5')
   })
 })

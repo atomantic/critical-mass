@@ -99,7 +99,8 @@ export function getPriceDecimals(price) {
 // Base-asset quantity, 8 decimals. Pass `currency` to append a unit suffix (omit/empty for a bare number).
 // `stripTrailingZeros` drops trailing zeros from the 8-decimal value (e.g. "0.5" instead of "0.50000000").
 export function formatAsset(value, currency = '', { stripTrailingZeros = false } = {}) {
-  const fixed = (value || 0).toFixed(8)
+  if (!Number.isFinite(value)) return '---'
+  const fixed = value.toFixed(8)
   const formatted = stripTrailingZeros ? String(parseFloat(fixed)) : fixed
   return currency ? `${formatted} ${currency}` : formatted
 }

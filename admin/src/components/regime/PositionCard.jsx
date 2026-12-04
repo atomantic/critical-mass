@@ -262,10 +262,10 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
         <div className="mt-3 pt-3 border-t border-gray-700 text-xs">
           <div className="text-purple-400 mb-1">Dry-Run Stats</div>
           <div className="grid grid-cols-2 gap-2 text-gray-400">
-            <div className="min-w-0 truncate">Simulated Buys: {formatAsset(dryRunState.pnl.totalBought)} {asset}</div>
-            <div className="min-w-0 truncate">Simulated Sells: {formatAsset(dryRunState.pnl.totalSold)} {asset}</div>
-            <div className="min-w-0 truncate">{asset} on Order: <span className="text-yellow-400">{formatAsset(dryRunState.pnl.assetOnOrder)}</span></div>
-            <div className="min-w-0 truncate">{asset} Reserves: <span className="text-cyan-400">{formatAsset(position.realizedAssetPnL)}</span></div>
+            <div className="min-w-0 truncate">Simulated Buys: {formatAsset(dryRunState.pnl.totalBought || 0)} {asset}</div>
+            <div className="min-w-0 truncate">Simulated Sells: {formatAsset(dryRunState.pnl.totalSold || 0)} {asset}</div>
+            <div className="min-w-0 truncate">{asset} on Order: <span className="text-yellow-400">{formatAsset(dryRunState.pnl.assetOnOrder || 0)}</span></div>
+            <div className="min-w-0 truncate">{asset} Reserves: <span className="text-cyan-400">{formatAsset(position.realizedAssetPnL || 0)}</span></div>
             <div>Filled Orders: {dryRunState.pnl.filledOrderCount || 0}</div>
             <div>Avg Entry: {formatPrice(dryRunState.pnl.avgEntryPrice)}</div>
           </div>
