@@ -20,6 +20,7 @@ const path = require('path');
 
 const configUtils = require('../src/config-utils');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
+const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/regime-preset-contract');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
@@ -222,7 +223,7 @@ describe('PUT /api/:exchange/config keeps engine-credited capital (#1395)', () =
 
 // Parity regression for #452: this route used to only sanitize regime key NAMES
 // (sanitizeRegimeConfig), never their values, so a payload rejected by the
-// dedicated PUT /api/:exchange/regime/config route — e.g. maxDrawdownPercent: 999,
+// since-deleted flat regime config route — e.g. maxDrawdownPercent: 999,
 // outside the documented 10-30 range — was persisted here and forwarded to the
 // live engine anyway. It now runs through the same validateRegimeConfig check.
 describe('PUT /api/:exchange/config rejects out-of-range nested regime values', () => {
@@ -471,162 +472,27 @@ describe('PUT /api/:exchange/config persists consolidation settings (#548)', () 
   });
 });
 
-// Regression for #569: PATCH /api/:exchange/config used to apply enabled/dryRun
-// only when they were literal booleans but reported applied:true regardless, so
-// a caller sending "true"/"false" strings (or a mistyped key) got an affirmative
-// 200 while nothing changed. Now both fields go through readBooleanFlag (same
-// convention as regime-routes.js), rejecting non-booleans before any write or
-// IPC call, and the response's `applied` reflects whether either flag was set.
-describe('PATCH /api/:exchange/config validates enabled/dryRun (issue #569)', () => {
+// Every fund-config write goes through PUT /api/:exchange/config (#2634). These
+// cases were ported from the deleted PATCH /api/:exchange/config and
+// PUT /api/:exchange/regime/config routes and pin the same stored config and
+// the same regime:update-config payload those routes produced.
+describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = (coinbaseRequest = () => Promise.resolve({ success: true })) => {
-    const fsMocks = setupFsMocks(BASE_CONFIG);
-    const app = createFakeApp();
-    registerExchangeRoutes(app, {
-      exchangeIPCMap: { coinbase: { request: coinbaseRequest } },
-      parseTSV: () => [],
-      calculateCostBasis: () => ({}),
-      getNextTradeInfo: () => ({}),
-    });
-    return { app, fsMocks };
-  };
-
-  const reqFor = (body) => ({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body });
-
-  const NON_BOOLEAN_FLAG_VALUES = ['false', 'true', 0, 1, [], {}, null];
-
-  for (const field of ['enabled', 'dryRun']) {
-    for (const bad of NON_BOOLEAN_FLAG_VALUES) {
-      it(`rejects a non-boolean ${field} (${JSON.stringify(bad)}) with 400 and never persists or calls IPC`, async () => {
-        let ipcCalls = 0;
-        const { app, fsMocks } = setup(() => { ipcCalls += 1; return Promise.resolve({ success: true }); });
-        const before = JSON.stringify(fsMocks.user());
-
-        const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ [field]: bad }));
-
-        assert.equal(res.statusCode, 400, `non-boolean ${field} must 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
-        assert.equal(res.body.success, false);
-        assert.match(res.body.error, new RegExp(`${field} must be a boolean`));
-        assert.equal(JSON.stringify(fsMocks.user()), before, 'a rejected flag must never be persisted');
-        assert.equal(ipcCalls, 0, 'a rejected flag must never reach the live engine');
-      });
-    }
-  }
-
-  it('rejects before any write when enabled is invalid, even if dryRun is a valid boolean', async () => {
-    let ipcCalls = 0;
-    const { app, fsMocks } = setup(() => { ipcCalls += 1; return Promise.resolve({ success: true }); });
-    const before = JSON.stringify(fsMocks.user());
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ enabled: 'true', dryRun: false }));
-
-    assert.equal(res.statusCode, 400);
-    assert.equal(JSON.stringify(fsMocks.user()), before, 'nothing must be persisted when either flag is rejected');
-    assert.equal(ipcCalls, 0, 'IPC must not be reached when either flag is rejected');
-  });
-
-  it('a body with neither field is a no-op: 200, applied:false, config untouched', async () => {
-    const { app, fsMocks } = setup();
-    const before = JSON.stringify(fsMocks.user());
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({}));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
-    assert.equal(res.body.applied, false);
-    assert.equal(JSON.stringify(fsMocks.user()), before, 'no field supplied must not persist anything');
-  });
-
-  it('a body with a mistyped key (dry_run) is a no-op: 200, applied:false', async () => {
-    const { app, fsMocks } = setup();
-    const before = JSON.stringify(fsMocks.user());
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ dry_run: false }));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.applied, false);
-    assert.equal(JSON.stringify(fsMocks.user()), before, 'a mistyped key must not be treated as a match');
-  });
-
-  it('applies a literal enabled=false and reports applied:true', async () => {
-    const { app } = setup();
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ enabled: false }));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
-    assert.equal(res.body.applied, true);
-    assert.equal(res.body.persisted, true);
-    assert.equal(res.body.config.enabled, false);
-  });
-
-  it('applies a literal dryRun=false, forwards it to the engine, and reports applied:true', async () => {
-    let seenPayload = null;
-    const { app } = setup((_op, payload) => { seenPayload = payload; return Promise.resolve({ success: true }); });
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ dryRun: false }));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.applied, true);
-    assert.equal(res.body.config.dryRun, false);
-    assert.deepStrictEqual(seenPayload, { dryRun: false });
-  });
-
-  it('persists dryRun but reports restart-required when the running executor mode differs', async () => {
-    const { app } = setup(() => Promise.resolve({ success: true, applied: false, restartRequired: true }));
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ dryRun: false }));
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
-    assert.equal(res.body.persisted, true);
-    assert.equal(res.body.applied, false);
-    assert.equal(res.body.restartRequired, true);
-    assert.equal(res.body.config.dryRun, false);
-  });
-
-  it('preserves the 503 persisted:true/applied:false engine-rejection path for dryRun', async () => {
-    const { app } = setup(() => Promise.reject(new Error('engine unavailable')));
-
-    const res = await invoke(app, 'PATCH /api/:exchange/config', reqFor({ dryRun: false }));
-
-    assert.equal(res.statusCode, 503);
-    assert.equal(res.body.success, false);
-    assert.equal(res.body.persisted, true);
-    assert.equal(res.body.applied, false);
-
-    const after = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-    assert.equal(after.body.dryRun, false, 'disk state must match the persisted:true response');
-  });
-});
-
-// Exercise both transport wrappers against the real shared writer, rather than
-// only asserting the helpers' output. Endpoint envelopes intentionally differ.
-describe('PUT config-save boundary parity (#806)', () => {
-  afterEach(() => mock.restoreAll());
-
-  const registerRegimeRoutes = require('../src/routes/regime-routes');
-  const runSave = async (regimeOnly, flatUpdates, ipcResult = { success: true }) => {
+  const runSave = async (body, ipcResult = { success: true }) => {
     const fsMocks = setupFsMocks(BASE_CONFIG);
     const calls = [];
     const request = async (operation, payload, exchange, pair) => {
       calls.push({ operation, payload, exchange, pair, disk: fsMocks.user() });
+      if (ipcResult instanceof Error) throw ipcResult;
       return ipcResult;
     };
     const app = createFakeApp();
-    const deps = {
+    registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request } },
       parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
-    };
-    (regimeOnly ? registerRegimeRoutes : registerExchangeRoutes)(app, deps);
-    const { dryRun, productId, ...regime } = flatUpdates;
-    const body = regimeOnly ? flatUpdates : {
-      ...(Object.hasOwn(flatUpdates, 'dryRun') ? { dryRun } : {}),
-      ...(Object.hasOwn(flatUpdates, 'productId') ? { productId } : {}),
-      regime,
-    };
-    const res = await invoke(app, regimeOnly ? 'PUT /api/:exchange/regime/config' : 'PUT /api/:exchange/config', {
+    });
+    const res = await invoke(app, 'PUT /api/:exchange/config', {
       params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body,
     });
     const saved = configUtils.getFundConfig('coinbase', 'BTC-USDC');
@@ -635,88 +501,135 @@ describe('PUT config-save boundary parity (#806)', () => {
     return { res, saved, written, calls };
   };
 
-  for (const updates of [
-    { dryRun: false },
-    { productId: 'BTC-USD' },
-    { enabled: true, baseSizeUsdc: 25 },
-    { dryRun: false, productId: 'BTC-USD', enabled: true, baseSizeUsdc: 25, obsoleteThreshold: 999 },
+  for (const [label, body, expectedPayload, check] of [
+    ['{dryRun}', { dryRun: false }, { dryRun: false }, (saved) => assert.equal(saved.dryRun, false)],
+    ['{productId} quote-only change', { productId: 'BTC-USD' }, { productId: 'BTC-USD' },
+      (saved) => assert.equal(saved.productId, 'BTC-USD')],
+    ['{regime: {enabled, baseSizeUsdc}}', { regime: { enabled: false, baseSizeUsdc: 25 } }, { enabled: false, baseSizeUsdc: 25 },
+      (saved) => { assert.equal(saved.regime.enabled, false); assert.equal(saved.regime.baseSizeUsdc, 25); }],
+    ['{regime: {depositedCapital, maxUsdcDeployed}}', { regime: { depositedCapital: 900, maxUsdcDeployed: 22500 } },
+      { depositedCapital: 900, maxUsdcDeployed: 22500 },
+      (saved) => { assert.equal(saved.regime.depositedCapital, 900); assert.equal(saved.regime.maxUsdcDeployed, 22500); }],
+    ['{regime: {aggressiveness, ...presetParams}}',
+      { regime: { aggressiveness: 'conservative', ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative } },
+      { aggressiveness: 'conservative', ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
+      (saved) => {
+        assert.equal(saved.regime.aggressiveness, 'conservative');
+        for (const [key, value] of Object.entries(DEFAULT_AGGRESSIVENESS_PRESETS.conservative)) assert.equal(saved.regime[key], value, key);
+      }],
+    ['every field with an unknown regime key', { dryRun: false, productId: 'BTC-USD', regime: { enabled: true, baseSizeUsdc: 25, obsoleteThreshold: 999 } },
+      { dryRun: false, productId: 'BTC-USD', enabled: true, baseSizeUsdc: 25 },
+      (saved) => { assert.equal(saved.regime.obsoleteThreshold, undefined); assert.equal(saved.regime.baseSizeUsdc, 25); }],
   ]) {
-    it(`normalizes equivalent updates and writes before IPC: ${JSON.stringify(updates)}`, async () => {
-      const full = await runSave(false, updates);
-      const regime = await runSave(true, updates);
-      assert.equal(full.res.statusCode, 200);
-      assert.equal(regime.res.statusCode, 200);
-      assert.deepEqual(full.saved, regime.saved);
-      assert.deepEqual(full.written, regime.written);
-      assert.deepEqual(full.calls, regime.calls);
-      assert.equal(full.calls.length, 1);
-      assert.deepEqual(full.calls[0].disk, full.written, 'all disk writes precede IPC');
-      assert.equal(full.calls[0].payload.obsoleteThreshold, undefined);
+    it(`persists ${label} before sending the same engine payload`, async () => {
+      const result = await runSave(body);
+      assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
+      assert.deepEqual(result.res.body, { success: true, persisted: true, applied: true, config: result.saved });
+      check(result.saved);
+      assert.equal(result.calls.length, 1);
+      assert.equal(result.calls[0].operation, 'regime:update-config');
+      assert.deepEqual(result.calls[0].payload, expectedPayload);
+      assert.deepEqual([result.calls[0].exchange, result.calls[0].pair], ['coinbase', 'BTC-USDC']);
+      assert.deepEqual(result.calls[0].disk, result.written, 'all disk writes precede IPC');
     });
   }
 
-  for (const updates of [
-    { dryRun: 'false' },
+  it('persists the fund-level {enabled} toggle without an engine request', async () => {
+    const result = await runSave({ enabled: false });
+    assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
+    assert.equal(result.res.body.applied, true);
+    assert.equal(result.saved.enabled, false);
+    assert.equal(result.saved.regime.enabled, true, 'the regime toggle is a separate field');
+    assert.deepEqual(result.calls, [], 'enabled is not part of the engine view');
+  });
+
+  it('sends no engine request for an empty update', async () => {
+    const result = await runSave({});
+    assert.equal(result.res.statusCode, 200);
+    assert.equal(result.res.body.applied, true);
+    assert.deepEqual(result.calls, []);
+  });
+
+  for (const body of [
+    null, [], 'bad', 123,
+    ...['false', 'true', 0, 1, [], {}, null].flatMap(bad => [{ dryRun: bad }, { enabled: bad }]),
+    { enabled: 'true', dryRun: false },
+    { dry_run: false },
     { productId: 'ETH-USD' },
     { productId: '' },
     { productId: '   ' },
-    { dryRun: false, maxDrawdownPercent: 999, obsoleteThreshold: 999 },
+    { regime: { maxDrawdownPercent: 999 } },
+    { dryRun: false, regime: { maxDrawdownPercent: 999, obsoleteThreshold: 999 } },
+    { regime: { macroAccumulationThreshold: 40 } },
   ]) {
-    it(`rejects equivalent unsafe updates without writes or IPC: ${JSON.stringify(updates)}`, async () => {
-      const full = await runSave(false, updates);
-      const regime = await runSave(true, updates);
-      for (const result of [full, regime]) {
-        assert.equal(result.res.statusCode, 400);
-        assert.equal(result.written, null);
-        assert.deepEqual(result.calls, []);
-        assert.equal(result.saved.dryRun, true);
-        assert.equal(result.saved.productId, 'BTC-USDC');
-      }
-      assert.deepEqual(full.saved, regime.saved);
+    it(`rejects ${JSON.stringify(body)} with 400 errors[] before any write or engine request`, async () => {
+      const result = await runSave(body);
+      assert.equal(result.res.statusCode, 400, JSON.stringify(result.res.body));
+      assert.equal(result.res.body.success, false);
+      assert.ok(result.res.body.errors.length > 0);
+      assert.equal(result.res.body.error, result.res.body.errors.join('; '));
+      assert.equal(result.written, null, 'a rejected save must not write');
+      assert.deepEqual(result.calls, []);
+      assert.equal(result.saved.dryRun, true);
+      assert.equal(result.saved.enabled, true);
+      assert.equal(result.saved.productId, 'BTC-USDC');
     });
   }
 
-  it('returns the saved config with persisted/applied status when IPC rejects', async () => {
-    const updates = { dryRun: false, productId: 'BTC-USD', baseSizeUsdc: 25 };
-    const full = await runSave(false, updates, { success: false, message: 'Engine unavailable' });
-    const regime = await runSave(true, updates, { success: false, message: 'Engine unavailable' });
-    assert.deepEqual(full.calls, regime.calls);
-    for (const result of [full, regime]) {
+  it('names the fund and both assets when productId changes the traded asset (#685)', async () => {
+    const result = await runSave({ productId: 'ETH-USD' });
+    assert.deepEqual(result.res.body.errors, [
+      'productId "ETH-USD" (ETH) does not match fund coinbase/BTC-USDC (BTC); a fund\'s traded asset must match its pair',
+    ]);
+  });
+
+  it('checks a partial regime update against the stored cross-field partner', async () => {
+    const result = await runSave({ regime: { macroAccumulationThreshold: 40 } });
+    assert.match(result.res.body.error, /macroAccumulationThreshold must be less than macroMarkupThreshold/);
+  });
+
+  for (const [label, ipcResult, pattern] of [
+    ['rejects', { success: false, message: 'Engine unavailable' }, /Engine unavailable/],
+    ['is offline', new Error('engine offline'), /engine offline/],
+    ['does not apply', { success: true, applied: false, error: 'not applied' }, /not applied/],
+  ]) {
+    it(`answers 503 persisted-but-not-applied when the engine ${label}`, async () => {
+      const result = await runSave({ dryRun: false, productId: 'BTC-USD', regime: { baseSizeUsdc: 25 } }, ipcResult);
       assert.equal(result.res.statusCode, 503);
+      assert.equal(result.res.body.success, false);
       assert.equal(result.res.body.persisted, true);
       assert.equal(result.res.body.applied, false);
-      assert.match(result.res.body.error, /Engine unavailable/);
-      assert.equal(result.saved.dryRun, false);
-      assert.equal(result.res.body.config.productId, 'BTC-USD');
-    }
-    assert.equal(full.res.body.config.regime.baseSizeUsdc, 25);
-    assert.equal(regime.res.body.config.baseSizeUsdc, 25);
+      assert.match(result.res.body.error, pattern);
+      assert.deepEqual(result.res.body.config, result.saved);
+      assert.equal(result.saved.dryRun, false, 'disk state must match the persisted:true response');
+      assert.equal(result.saved.productId, 'BTC-USD');
+      assert.equal(result.saved.regime.baseSizeUsdc, 25);
+    });
+  }
+
+  it('answers restart-required when the running executor mode differs', async () => {
+    const result = await runSave({ dryRun: false, regime: { baseSizeUsdc: 25 } }, { success: true, applied: false, restartRequired: true });
+    assert.equal(result.res.statusCode, 200);
+    assert.deepEqual(result.res.body, {
+      success: true, persisted: true, applied: false, restartRequired: true, config: result.saved,
+    });
+    assert.equal(result.saved.dryRun, false);
+    assert.equal(result.saved.regime.baseSizeUsdc, 25);
   });
 
-  it('returns restart-required without failing either PUT transport', async () => {
-    const updates = { dryRun: false, baseSizeUsdc: 25 };
-    const ipcResult = { success: true, applied: false, restartRequired: true };
-    const full = await runSave(false, updates, ipcResult);
-    const regime = await runSave(true, updates, ipcResult);
-
-    for (const result of [full, regime]) {
-      assert.equal(result.res.statusCode, 200);
-      assert.equal(result.res.body.success, true);
-      assert.equal(result.res.body.persisted, true);
-      assert.equal(result.res.body.applied, false);
-      assert.equal(result.res.body.restartRequired, true);
-      assert.equal(result.saved.dryRun, false);
-    }
-    assert.equal(full.res.body.config.regime.baseSizeUsdc, 25);
-    assert.equal(regime.res.body.config.baseSizeUsdc, 25);
-  });
-
-  it('preserves the endpoint-specific empty-update IPC behavior', async () => {
-    const full = await runSave(false, {});
-    const regime = await runSave(true, {});
-    assert.equal(full.calls.length, 0);
-    assert.deepEqual(regime.calls.map(({ payload }) => payload), [{}]);
-    assert.equal(full.res.statusCode, 200);
-    assert.equal(regime.res.statusCode, 200);
+  it('never falls back to another exchange\'s engine when the requested one is missing', async () => {
+    setupFsMocks(BASE_CONFIG);
+    let otherCalls = 0;
+    const app = createFakeApp();
+    registerExchangeRoutes(app, {
+      exchangeIPCMap: { gemini: { request: async () => { otherCalls += 1; return { success: true }; } } },
+      parseTSV: () => [], calculateCostBasis: () => ({}), getNextTradeInfo: () => ({}),
+    });
+    const res = await invoke(app, 'PUT /api/:exchange/config', {
+      params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body: { dryRun: false },
+    });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.applied, false);
+    assert.equal(otherCalls, 0);
   });
 });
