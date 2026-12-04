@@ -858,7 +858,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // as "no fresh reading" and correctly keeps the last verified balance,
     // since a transient failure is expected to recover on its own.
     const balanceAmbiguous = sharingQuote.length > 1;
-    const quoteBalance = (!balanceAmbiguous)
+    const quoteBalance = !balanceAmbiguous
       ? await lookupOrNull('getAccountBalance', quoteCurrency, adapter.getAccountBalance(quoteCurrency))
       : null;
     const availableQuote = quoteBalance ? Number(quoteBalance.available ?? NaN) : NaN;
