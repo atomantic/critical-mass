@@ -36,6 +36,15 @@ const cloneLot = (lot) => ({
   action: lot.action,
 })
 
+const MAX_CLOSED_TRADES = 200
+
+const emptyTotals = () => ({ rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0 })
+
+const addToTotals = (t, pnl) => {
+  t.rounds++
+  if (pnl > 0) { t.wins++; t.winPnlSum = round8(t.winPnlSum + pnl) } else { t.losses++; t.lossPnlSum = round8(t.lossPnlSum + pnl) }
+}
+
 const normalizeClosedTrade = (trade, pnlScale) => ({
   ...trade,
   pnl: Number.isFinite(trade?.pnl) ? round8(trade.pnl * pnlScale) : trade?.pnl,
@@ -58,6 +67,8 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
   let lots = []
   let realizedPnl = 0
   let closedTrades = []
+  // Lifetime running aggregates: closedTrades is capped, so stats cannot be derived from it.
+  let totals = emptyTotals()
   let maxContracts = 0
   let lastSide = 'HOLD'
   let open = false
@@ -78,19 +89,14 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
   }
 
   const closedStats = () => {
-    const wins = closedTrades.filter(t => t.pnl > 0)
-    const losses = closedTrades.filter(t => t.pnl <= 0)
-    const avgWin = wins.length > 0 ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : 0
-    const avgLoss = losses.length > 0 ? losses.reduce((s, t) => s + t.pnl, 0) / losses.length : 0
+    const { rounds, wins, losses, winPnlSum, lossPnlSum } = totals
     return {
-      rounds: closedTrades.length,
-      wins: wins.length,
-      losses: losses.length,
-      winRate: closedTrades.length > 0
-        ? Math.round(wins.length / closedTrades.length * 10000) / 100
-        : null,
-      avgWin: round2(avgWin),
-      avgLoss: round2(avgLoss),
+      rounds,
+      wins,
+      losses,
+      winRate: rounds > 0 ? Math.round(wins / rounds * 10000) / 100 : null,
+      avgWin: round2(wins > 0 ? winPnlSum / wins : 0),
+      avgLoss: round2(losses > 0 ? lossPnlSum / losses : 0),
     }
   }
 
@@ -191,6 +197,8 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
       }
       realizedPnl = round8(realizedPnl + pnl)
       closedTrades.push(trade)
+      if (closedTrades.length > MAX_CLOSED_TRADES) closedTrades.splice(0, closedTrades.length - MAX_CLOSED_TRADES)
+      addToTotals(totals, pnl)
       lots = []
       return {
         action,
@@ -235,6 +243,17 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
     closedTrades = Array.isArray(next.closedTrades)
       ? next.closedTrades.map(trade => normalizeClosedTrade(trade, pnlScale))
       : []
+    const saved = next.totals
+    const count = (k) => Number.isInteger(saved?.[k]) && saved[k] >= 0
+    if (count('rounds') && count('wins') && count('losses') && Number.isFinite(saved.winPnlSum) && Number.isFinite(saved.lossPnlSum)) {
+      totals = { rounds: saved.rounds, wins: saved.wins, losses: saved.losses,
+        winPnlSum: round8(saved.winPnlSum * pnlScale), lossPnlSum: round8(saved.lossPnlSum * pnlScale) }
+    } else {
+      // State saved before lifetime totals existed: the retained trades are all the history there is.
+      totals = emptyTotals()
+      for (const t of closedTrades) addToTotals(totals, t.pnl)
+    }
+    if (closedTrades.length > MAX_CLOSED_TRADES) closedTrades = closedTrades.slice(-MAX_CLOSED_TRADES)
     hasLegacyRealizedPnl = next.hasLegacyRealizedPnl === true ||
       (next.hasLegacyRealizedPnl == null && (realizedPnl !== 0 || closedTrades.some(t => !Number.isFinite(t.feesUsd))))
     maxContracts = Number.isFinite(next.maxContracts) ? next.maxContracts : lots.length
@@ -249,7 +268,8 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
     lots: lots.map(cloneLot),
     realizedPnl,
     hasLegacyRealizedPnl,
-    closedTrades: closedTrades.slice(-200),
+    closedTrades: closedTrades.slice(),
+    totals: { ...totals },
     maxContracts,
     lastSide,
     open: isLong(),

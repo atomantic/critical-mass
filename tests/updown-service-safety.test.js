@@ -341,7 +341,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
       priceSource: 'coinbase',
       contract: { expiry: null, target: null, stop: null, range: null, direction: null },
       position: null, signalHistory: [row], stability: { publishedType: 'NEUTRAL' },
-      perpBook: { contractSizeBtc: 0.01, lots: book.lots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], maxContracts: 1, lastSide: 'BUY', open: true },
+      perpBook: { contractSizeBtc: 0.01, lots: book.lots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0 }, maxContracts: 1, lastSide: 'BUY', open: true },
     }
     assert.deepEqual(writes, [state])
     assert.deepEqual(service.getStatus().signalHistory, [row])

@@ -219,6 +219,39 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(retry.fill.contracts, 1)
   })
 
+  it('bounds closedTrades at 200 and keeps lifetime stats across restarts', () => {
+    const book = createPerpBook()
+    for (let i = 0; i < 250; i++) {
+      book.applySignal('BUY', 100_000, i * 2)
+      book.applySignal('SELL', i % 5 === 0 ? 99_000 : 101_000, i * 2 + 1)
+    }
+    const check = (b) => {
+      const snap = b.snapshot()
+      assert.equal(snap.rounds, 250)
+      assert.equal(snap.losses, 50)
+      assert.equal(snap.wins, 200)
+      assert.equal(snap.winRate, 80)
+      assert.equal(snap.avgWin, 10)
+      assert.equal(snap.avgLoss, -10)
+    }
+    check(book)
+    assert.equal(book.serialize().closedTrades.length, 200)
+    const restored = createPerpBook(JSON.parse(JSON.stringify(book.serialize())))
+    check(restored)
+    assert.equal(restored.serialize().closedTrades.length, 200)
+  })
+
+  it('derives totals from retained trades when state predates lifetime totals', () => {
+    const restored = createPerpBook({
+      contractSizeBtc: PERP_CONTRACT_SIZE_BTC,
+      closedTrades: [{ pnl: 5 }, { pnl: -3 }, { pnl: 1 }],
+    })
+    const snap = restored.snapshot()
+    assert.equal(snap.rounds, 3)
+    assert.equal(snap.wins, 2)
+    assert.equal(snap.avgLoss, -3)
+  })
+
   it('normalizes 1-BTC legacy saved P&L when hydrating', () => {
     const restored = createPerpBook({
       realizedPnl: 30_000,

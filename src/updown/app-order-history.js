@@ -42,11 +42,11 @@ const contractValue = (btc, { floor, ceiling, maxPayout = maxPayoutForRange(ceil
 
 /** Cost of buying `qty` contracts at `btc`, fee included. */
 const buyCost = (btc, c, qty = 1) => qty * (contractValue(btc, c) + FEE_PER_CONTRACT);
-/** Proceeds of selling `qty` contracts at `btc`, fee deducted (settlement included). */
-const sellProceeds = (btc, c, qty = 1) => qty * (contractValue(btc, c) - FEE_PER_CONTRACT);
+/** Proceeds of selling `qty` contracts at `btc`, fee deducted (settlement included). A contract at or below its floor pays nothing, never a negative. */
+const sellProceeds = (btc, c, qty = 1) => Math.max(0, qty * (contractValue(btc, c) - FEE_PER_CONTRACT));
 
 /** Knock-out or expiry proceeds cannot be negative. */
-const settlementProceeds = (btc, c, qty = 1) => Math.max(0, sellProceeds(btc, c, qty));
+const settlementProceeds = sellProceeds;
 
 const newYorkHour = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23',

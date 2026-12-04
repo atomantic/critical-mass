@@ -88,16 +88,29 @@ describe('operator-held Up contract', () => {
     assert.match(reason(), /^Crypto\.com index touched the floor/);
   });
 
-  it('includes candles that overlap the opening fill on each source and timeframe', () => {
+  it('includes the 1m candle overlapping the opening fill but not older ones', () => {
     clock = NOW + 15_000;
     const held = make();
     held.set(BUY);
     const low = { low: 59_790, high: 61_300 };
-    for (const [tf, interval] of [['1m', MIN], ['15m', 15 * MIN], ['1h', 60 * MIN]]) {
-      const timestamp = Math.floor(clock / interval) * interval;
-      candles = { [tf]: [{ ...low, timestamp: timestamp - interval }] };
+    const timestamp = Math.floor(clock / MIN) * MIN;
+    candles = { '1m': [{ ...low, timestamp: timestamp - MIN }] };
+    assert.equal(held.getStatus(latest(61300)).decision.action, 'HOLD');
+    candles = { '1m': [{ ...low, timestamp }] };
+    assert.match(held.getStatus(latest(61300)).decision.reasons[0], /^Coinbase touched the floor/);
+  });
+
+  it('ignores a pre-entry wick in a 15m/1h candle that opened before the fill, but counts later bars', () => {
+    clock = NOW + 15_000;
+    const held = make();
+    held.set(BUY);
+    const low = { low: 59_790, high: 61_300 };
+    for (const [tf, interval] of [['15m', 15 * MIN], ['1h', 60 * MIN]]) {
+      const opening = Math.floor(clock / interval) * interval;
+      assert.ok(opening < NOW);
+      candles = { [tf]: [{ ...low, timestamp: opening }] };
       assert.equal(held.getStatus(latest(61300)).decision.action, 'HOLD');
-      candles = { [tf]: [{ ...low, timestamp }] };
+      candles = { [tf]: [{ ...low, timestamp: opening + interval }] };
       assert.match(held.getStatus(latest(61300)).decision.reasons[0], /^Coinbase touched the floor/);
     }
     candles = {};
