@@ -697,11 +697,13 @@ const updateExchangeRegimeConfig = (exchange, updates) => (
 );
 
 // Settings share fund writes' lock and fresh read through mutateConfig.
-const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({ loadConfig, mutateConfig });
+const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({
+  loadConfig, mutateConfig, logger: configLogger,
+});
 const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressivenessSettings({
   loadConfig, mutateConfig, configLogger, validateRegimeConfig,
 });
-const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig });
+const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig, logger: configLogger });
 const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({ loadConfig, mutateConfig });
 const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({ loadConfig, mutateConfig });
 const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ loadConfig, mutateConfig });

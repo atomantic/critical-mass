@@ -79,9 +79,14 @@ module.exports = (app, deps) => {
 
   // ============ Notifications ============
 
-  app.get('/api/notifications/config', (req, res) => {
+  /**
+   * The notification config a client sees: the bot token masked, plus the
+   * server timezone (read-only metadata the hour fields are relative to).
+   * GET answers with it and PUT returns it as `config`.
+   */
+  const notificationConfigResponse = () => {
     const config = getNotificationConfig();
-    const masked = {
+    return {
       ...config,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       telegram: {
@@ -89,7 +94,10 @@ module.exports = (app, deps) => {
         botToken: maskSecret(config.telegram.botToken),
       },
     };
-    res.json(masked);
+  };
+
+  app.get('/api/notifications/config', (req, res) => {
+    res.json(notificationConfigResponse());
   });
 
   app.put('/api/notifications/config', (req, res) => {
@@ -105,7 +113,7 @@ module.exports = (app, deps) => {
 
     updateNotificationConfig(updates);
     notifier.updateConfig();
-    res.json({ success: true });
+    res.json({ success: true, config: notificationConfigResponse() });
   });
 
   app.post('/api/notifications/test', (req, res, next) => {
