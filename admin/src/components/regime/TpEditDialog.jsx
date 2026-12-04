@@ -9,7 +9,7 @@ import { formatUsd } from '../../utils/format.mjs'
 // (null while closed); `setTp` is its setter, so the dialog needs no per-field
 // callbacks. The initial-focus marker is used when the dialog opens. React's
 // autoFocus handles inputs mounted by a mode switch while it is open.
-export default function TpEditDialog({ tp, setTp, busy, onSubmit }) {
+export default function TpEditDialog({ tp, setTp, busy, onSubmit, priceDecimals = 2 }) {
   if (!tp) return null
   const close = () => setTp(null)
   return (
@@ -53,7 +53,7 @@ export default function TpEditDialog({ tp, setTp, busy, onSubmit }) {
                 const value = e.target.value
                 const pct = parseFloat(value)
                 const newPrice = tp.avgPrice && !isNaN(pct) && pct > 0
-                  ? (tp.avgPrice * (1 + pct / 100)).toFixed(2)
+                  ? (tp.avgPrice * (1 + pct / 100)).toFixed(priceDecimals)
                   : tp.priceValue
                 setTp(prev => ({ ...prev, inputValue: value, priceValue: newPrice }))
               }}
@@ -67,7 +67,7 @@ export default function TpEditDialog({ tp, setTp, busy, onSubmit }) {
             <p className="text-gray-400 text-xs mt-1">Current: {tp.currentTpPct}%</p>
           )}
           {tp.avgPrice && tp.inputValue && !isNaN(parseFloat(tp.inputValue)) && (
-            <p className="text-gray-400 text-xs mt-0.5">= {formatUsd(tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100), { locale: [] })}</p>
+            <p className="text-gray-400 text-xs mt-0.5">= {formatUsd(tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100), { decimals: priceDecimals, locale: [] })}</p>
           )}
         </div>
       ) : (
@@ -78,8 +78,8 @@ export default function TpEditDialog({ tp, setTp, busy, onSubmit }) {
             <input
               id="tp-edit-price-input"
               type="number"
-              step="0.01"
-              min="0.01"
+              step="any"
+              min="0"
               className="flex-1 bg-gray-900 border border-gray-600 rounded-sm px-3 py-2 text-white font-mono text-sm focus:outline-hidden focus:border-cyan-500"
               value={tp.priceValue}
               onChange={(e) => {
@@ -96,13 +96,13 @@ export default function TpEditDialog({ tp, setTp, busy, onSubmit }) {
             />
           </div>
           {tp.currentPrice && (
-            <p className="text-gray-400 text-xs mt-1">Current: {formatUsd(tp.currentPrice, { locale: [] })}</p>
+            <p className="text-gray-400 text-xs mt-1">Current: {formatUsd(tp.currentPrice, { decimals: priceDecimals, locale: [] })}</p>
           )}
           {tp.avgPrice && tp.priceValue && !isNaN(parseFloat(tp.priceValue)) && parseFloat(tp.priceValue) > tp.avgPrice && (
             <p className="text-gray-400 text-xs mt-0.5">= {(((parseFloat(tp.priceValue) - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)}% above avg cost</p>
           )}
           {tp.avgPrice && (
-            <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatUsd(tp.avgPrice, { locale: [] })}</p>
+            <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatUsd(tp.avgPrice, { decimals: priceDecimals, locale: [] })}</p>
           )}
         </div>
       )}

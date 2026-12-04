@@ -186,7 +186,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
 
   const position = status?.position || {}
   const isDryRun = status?.isDryRun
-  const baseCurrency = getBaseCurrency(productId)
+  const baseCurrency = getBaseCurrency(productId || pair)
   const quoteCurrency = getQuoteCurrency(productId || pair)
 
   // Calculate totals
@@ -396,7 +396,7 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
           <li><strong>Position</strong>: Current {baseCurrency} held from active entries</li>
           <li><strong>{baseCurrency} Reserves</strong>: Accumulated holdback from profitable take-profit fills</li>
           <li><strong>Realized USD</strong>: {quoteCurrency} profit from completed cycles</li>
-          <li><strong>Total Value</strong>: Combines position + reserves + realized profit</li>
+          <li><strong>Total Value</strong>: Position and reserves valued at the current price</li>
         </ul>
       </div>
     </div>

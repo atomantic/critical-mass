@@ -5,7 +5,7 @@ import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 import CapitalAdjust from './CapitalAdjust'
-import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
 /**
  * RegimeDashboard "Position" card — current position, unrealized/realized
@@ -97,7 +97,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
           <div className="text-gray-400">Unrealized P&L</div>
           <div className={`font-mono text-base ${pnlColorClass(position.unrealizedPnL)}`}>
-            {formatUsd(position.unrealizedPnL || 0)}
+            {formatUsd(position.unrealizedPnL || 0, { signed: true })}
           </div>
         </div>
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
@@ -112,12 +112,13 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             return <>
               <div className="text-gray-400 truncate">Realized USD {pct ? `(${pct.toFixed(2)}%)` : ''}</div>
               <div className={`font-mono text-base ${pnlColorClass(usdPnL)}`}>
-                {formatUsd(usdPnL)}
+                {formatUsd(usdPnL, { signed: true })}
               </div>
-              {assetPnL > 0 && (
-                <div className="text-orange-400 text-xs font-mono">
-                  <div className="truncate">Holdback: +{assetPnL.toFixed(8)} {asset}</div>
-                  {assetUsd > 0 && <div className="truncate">{formatUsd(assetUsd)}</div>}
+              {/* Signed: a stale-TP oversell can draw reserves below zero (same as FilledOrdersSection). */}
+              {assetPnL !== 0 && (
+                <div className={`${assetPnL < 0 ? 'text-amber-400' : 'text-orange-400'} text-xs font-mono`}>
+                  <div className="truncate">Holdback: {signedPrefix(assetPnL)}{assetPnL.toFixed(8)} {asset}</div>
+                  {assetUsd !== 0 && <div className="truncate">{formatUsd(assetUsd, { signed: true })}</div>}
                 </div>
               )}
             </>
