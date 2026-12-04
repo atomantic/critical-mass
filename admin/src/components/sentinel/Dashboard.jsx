@@ -26,7 +26,9 @@ const SEVERITY_COLORS = {
 }
 
 const SEVERITY_BADGES = {
+  // eslint-disable-next-line no-restricted-syntax -- explicit text-white on red-600 passes 4.5:1
   critical: 'bg-red-600 text-white',
+  // eslint-disable-next-line no-restricted-syntax -- dark text on yellow-600 passes 4.5:1
   warning: 'bg-yellow-600 text-black',
   info: 'bg-blue-600 text-white',
 }
@@ -437,6 +439,7 @@ export default function SentinelDashboard() {
                 disabled={configWriteBlocked}
                 className={`${TOUCH_BTN}`}
               >
+                {/* eslint-disable-next-line no-restricted-syntax -- toggle knob with no text */}
                 <span className={`block w-8 h-5 rounded-full relative transition-colors ${feed.enabled ? 'bg-green-600' : 'bg-gray-600'}`}>
                   <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${feed.enabled ? 'left-3.5' : 'left-0.5'}`} />
                 </span>

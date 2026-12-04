@@ -711,6 +711,7 @@ export default function useCandleData(exchange, options = {}) {
       window.clearInterval(timer)
       if (document.visibilityState === 'hidden') return
       syncChart()
+      // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: renders already-received candles
       timer = window.setInterval(syncChart, SYNC_INTERVAL_MS)
     }
     onVisibility()

@@ -15,10 +15,12 @@ import { useNotify } from './useToast'
 
 const STATUS_COLORS = {
   sell_recorded: 'bg-blue-600/30 text-blue-400 border-blue-500/30',
+  // eslint-disable-next-line no-restricted-syntax -- translucent status pill with its own -400 text token
   buy_pending: 'bg-yellow-600/30 text-yellow-400 border-yellow-500/30',
   buy_cancelled: 'bg-red-900/40 text-red-300 border-red-500/40',
   buy_recorded: 'bg-cyan-600/30 text-cyan-400 border-cyan-500/30',
   tp_pending: 'bg-orange-600/30 text-orange-400 border-orange-500/30',
+  // eslint-disable-next-line no-restricted-syntax -- translucent status pill with its own -400 text token
   completed: 'bg-green-600/30 text-green-400 border-green-500/30',
   dismissed: 'bg-gray-600/30 text-gray-400 border-gray-500/30',
 }
@@ -746,8 +748,10 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                           return (
                             <>
                               <span>Buy @ {formatPrice(buyPrice)}</span>
+                              {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
                               <span className="text-gray-600">&rarr;</span>
                               <span>Sell @ {formatPrice(sellPrice)}</span>
+                              {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
                               <span className="text-gray-600">=</span>
                               <span className={`font-medium ${pnlColorClass(pnl)}`}>
                                 {formatUsd(pnl, { signed: true })} P&L

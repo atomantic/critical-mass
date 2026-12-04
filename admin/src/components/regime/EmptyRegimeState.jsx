@@ -7,6 +7,7 @@ export default function EmptyRegimeState({ isDryRun, dcaState, dcaStateError, re
     <>
       <div className="bg-gray-800 rounded-lg p-8 text-center">
         <div className="text-gray-400">
+          {/* eslint-disable-next-line no-restricted-syntax -- icon-only SVG, not a text node */}
           <svg className="w-16 h-16 mx-auto mb-4 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
           </svg>

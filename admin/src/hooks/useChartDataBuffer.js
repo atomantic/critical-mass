@@ -212,6 +212,7 @@ export function useChartDataBuffer(status) {
 
     // Flush immediately on mount (in case cache was loaded)
     flush()
+    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: batches already-received ticks
     const interval = setInterval(flush, FLUSH_INTERVAL_MS)
     return () => clearInterval(interval)
   }, [trimOldData])

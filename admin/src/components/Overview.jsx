@@ -38,6 +38,7 @@ const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
   if (isRunning) {
     return isDryRun
       ? { label: 'Dry-Run', color: 'bg-purple-600', textColor: 'text-purple-100', pulse: true }
+      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
       : { label: 'Running', color: 'bg-green-600', textColor: 'text-green-100', pulse: true }
   }
   return { label: 'Stopped', color: 'bg-gray-600', textColor: 'text-gray-300' }
@@ -472,6 +473,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             <span className="text-gray-400 mx-1">/</span>
             <span className="text-sm text-gray-300">{card.pair}</span>
           </div>
+          {/* eslint-disable-next-line no-restricted-syntax -- icon-only element */}
           <ExternalLink className="w-3.5 h-3.5 text-gray-500" />
         </div>
         <div className="flex items-center gap-2">

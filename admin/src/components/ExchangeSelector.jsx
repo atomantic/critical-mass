@@ -18,6 +18,7 @@ const getEngineStatus = (exchange) => {
   if (exchange?.lifecycle === 'draining') {
     return {
       label: 'Draining',
+      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
       color: 'bg-yellow-600',
       textColor: 'text-yellow-100',
       dropdownColor: 'bg-yellow-700/50',
@@ -41,6 +42,7 @@ const getEngineStatus = (exchange) => {
   if (isRunning) {
     return {
       label: isDry ? 'Dry-Run' : 'Running',
+      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
       color: isDry ? 'bg-purple-600' : 'bg-green-600',
       textColor: isDry ? 'text-purple-100' : 'text-green-100',
       dropdownColor: isDry ? 'bg-purple-600/50' : 'bg-green-700/50',

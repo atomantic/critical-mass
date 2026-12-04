@@ -34,6 +34,7 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
+    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: elapsed-time clock
     const interval = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(interval)
   }, [])

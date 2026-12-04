@@ -27,6 +27,7 @@ export default function useBtcSeconds(rangeSeconds) {
       clearInterval(timer)
       if (document.visibilityState === 'hidden') return
       updateClock()
+      // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: feed-age clock
       timer = setInterval(updateClock, CLOCK_INTERVAL_MS)
     }
     onVisibility()

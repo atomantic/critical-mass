@@ -43,6 +43,7 @@ let clockValue = 0
 const subscribeClock = (listener) => {
   clockListeners.add(listener)
   if (!clockTimer) {
+    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: shared stale-price clock
     clockTimer = setInterval(() => {
       clockValue++
       for (const l of clockListeners) l()
