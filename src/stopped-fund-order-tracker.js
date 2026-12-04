@@ -278,7 +278,8 @@ const retryBudgetsFor = (adapter) => (adapter.capabilities?.durableOrderFills
  *        - service stop (deps.scheduleTimeout is wrapped by the factory
  *          so stop() can clearTimeout the retry).
  *      The factory passes Infinity for retryTimeBudgetMs for an adapter with
- *      capabilities.durableOrderFills (Coinbase), whose getOrderFills is the source of truth and never ages
+ *      capabilities.durableOrderFills (Coinbase), whose getOrderFills is the
+ *      source of truth and never ages
  *      fills out, so the budget only applies to synthesized adapters.
  *
  * @param {Object} deps
