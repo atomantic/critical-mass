@@ -14,11 +14,13 @@ on:
       - admin/postcss.config.js
       - admin/index.html
       - ecosystem.config.cjs
-      - engines/exchange-engine.js
+      - engines/**
       - server.js
       - config.example.json
+      - src/**
       - shared/**
       - scripts/docker-*.sh
+      - scripts/pm2-stack.js
       - scripts/prepare-docker-storage.sh
       - .github/workflows/docker-build.yml
       - .github/workflows/docker-check.yml
@@ -70,6 +72,9 @@ jobs:
 
       - name: Seed config smoke test
         run: npm run test:docker-seed
+
+      - name: Boot smoke test
+        run: npm run test:docker-boot
 
       - name: Storage smoke test
         env:

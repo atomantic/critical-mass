@@ -15,6 +15,7 @@
     "build": "node scripts/check-install.js admin && npm run build --prefix admin",
     "test:docker-storage": "scripts/docker-storage-smoke-test.sh",
     "test:docker-seed": "scripts/docker-seed-config-smoke-test.sh",
+    "test:docker-boot": "scripts/docker-boot-smoke-test.sh",
     "test:docker-stop-order": "scripts/docker-stop-order-smoke-test.sh",
     "pm2:start": "node scripts/pm2-stack.js start",
     "pm2:stop": "node scripts/pm2-stack.js stop",

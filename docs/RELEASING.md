@@ -2,16 +2,19 @@
 
 Critical Mass uses a single release branch: `main`. The Release workflow runs through `workflow_run` after the CI workflow succeeds on a push to `main`, reads the root `package.json` version, and publishes a matching `vX.Y.Z` tag and GitHub Release only when that tag does not already exist. After a new release is created, it invokes the reusable Docker workflow with that exact tag. Ordinary merges with an unchanged version intentionally do not publish another release or republish its image.
 
-Pull requests that touch the Docker packaging (`Dockerfile`, `docker/`, `docker-entrypoint.sh`, dependency manifests and similar) run the path-filtered **Docker check** workflow, which builds the linux/amd64 image without pushing, scans it for fixable HIGH and CRITICAL vulnerabilities, and runs the seed-config, storage, and stop-order smoke tests, so a broken image is caught before a tag exists. It is deliberately not a required check, because a path-filtered required check would leave unrelated PRs pending; reviewers should look for it on Docker-related PRs.
+Pull requests that touch Docker packaging or the backend code copied into the image run the path-filtered **Docker check** workflow. It builds the linux/amd64 image without pushing, scans it for fixable HIGH and CRITICAL vulnerabilities, and runs the seed-config, boot, storage, and stop-order smoke tests. The boot test starts the production entrypoint offline with fresh storage and checks the dashboard, gateway authentication, PM2 process stability, and clean shutdown. Docker check stays optional because a path-filtered required check would leave unrelated PRs pending.
 
 The required `build (26.x)` check reports the combined results of the
 parallel backend (typecheck followed by tests) and admin jobs. The
 Docker PR check uses the default branch's amd64 release build cache in
-read-only mode and disables Trivy's Actions cache. The admin paths that
-trigger Docker check are
-`admin/package*.json`, `admin/vite.config.js`, `admin/postcss.config.js`, and
-`admin/index.html`. The storage smoke test uses the candidate image for both
-its shell fixtures and entrypoint checks.
+read-only mode and disables Trivy's Actions cache. Trigger paths include
+`Dockerfile`, `.dockerignore`, `docker/**`, `docker-entrypoint.sh`, `docker-compose.yml`,
+`ecosystem.config.cjs`, `server.js`, `config.example.json`, `src/**`, `engines/**`,
+`shared/**`, `scripts/pm2-stack.js`, the Docker smoke and storage scripts, the
+Docker workflows, and `package*.json`. The admin paths are `admin/package*.json`,
+`admin/vite.config.js`, `admin/postcss.config.js`, and `admin/index.html`.
+The storage smoke test uses the candidate image for both its shell fixtures and
+entrypoint checks.
 Release images are built on native amd64 and arm64 runners and published as a
 single multi-platform manifest assembled from the two image digests.
 
@@ -46,6 +49,6 @@ The Umbrel manifests (`umbrel/docker-compose.yml`, `umbrel/umbrel-app.yml`) have
 1. Resolve the multi-platform manifest digest for the verified tag and pin it: `docker buildx imagetools inspect ghcr.io/atomantic/critical-mass:vX.Y.Z` prints the index digest; set `image:` to `ghcr.io/atomantic/critical-mass:vX.Y.Z@sha256:<digest>`.
 2. Set `version:` in `umbrel/umbrel-app.yml` to the same `X.Y.Z` and write user-facing `releaseNotes` for the Umbrel update.
 3. Run `npm test`. `tests/umbrel-packaging-contract.test.js` checks, offline and without credentials, that the image is digest-pinned, that both manifests record the same version, that the selected release is not older than the gateway port migration, and that `APP_PORT`, `umbrel-app.yml` `port`, the Dockerfile `EXPOSE` and `ecosystem.config.cjs` `PORTS.API` all agree.
-4. Smoke-test the pinned image the way Umbrel runs it: start it with a fresh disposable data directory bound to `/app/data`, confirm `GET /` on the gateway port returns the dashboard and a protected API route returns HTTP 401, then read `data/operator-bootstrap-secret` from the mounted directory and complete operator enrollment. Restart the container against the same data directory and confirm the enrolled operator and configuration survive the upgrade path.
+4. Start the pinned image with a fresh disposable data directory bound to `/app/data`. Read `data/operator-bootstrap-secret` from the mounted directory and complete operator enrollment. Restart the container against the same data directory and confirm the enrolled operator and configuration survive the upgrade path.
 
 The Umbrel store copies these manifests verbatim, so a mismatch between the pinned version and the proxy port ships an installation that cannot reach its own dashboard.
