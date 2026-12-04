@@ -5,6 +5,7 @@ import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import { FormInput } from './ui/FormControls'
 import { useState, useEffect, useRef } from 'react'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { plural } from '../utils/plural.mjs'
@@ -341,43 +342,37 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               ? 'stored — enter a new value to replace'
               : field.placeholder
             return (
-            <div key={field.key}>
-              <label htmlFor={field.key} className="block text-sm font-medium text-gray-300 mb-1 flex items-center gap-2">
-                {field.label}
-                {isStored && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-green-900/50 border border-green-700 text-green-200">
-                    configured
-                  </span>
-                )}
-              </label>
-              {field.type === 'textarea' ? (
-                <textarea
-                  id={field.key}
-                  value={keys[field.key] || ''}
-                  disabled={writePending}
-                  onChange={(e) => handleChange(field.key, e.target.value)}
-                  placeholder={placeholder}
-                  // The field starts blank (the server never echoes stored secrets), so it is always
-                  // editable; Show Secrets only controls the masking, where the browser supports it.
-                  style={showSecrets ? undefined : { WebkitTextSecurity: 'disc' }}
-                  spellCheck={false}
-                  autoComplete="off"
-                  rows={5}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white font-mono text-sm focus:outline-hidden focus:border-blue-500 resize-none"
-                />
-              ) : (
-                <input
-                  id={field.key}
-                  type={field.type === 'password' && !showSecrets ? 'password' : 'text'}
-                  value={keys[field.key] || ''}
-                  disabled={writePending}
-                  onChange={(e) => handleChange(field.key, e.target.value)}
-                  placeholder={placeholder}
-                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500"
-                />
+            <FormInput
+              key={field.key}
+              id={field.key}
+              density="standard"
+              multiline={field.type === 'textarea'}
+              label={(
+                <span className="inline-flex items-center gap-2">
+                  {field.label}
+                  {isStored && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-green-900/50 border border-green-700 text-green-200">
+                      configured
+                    </span>
+                  )}
+                </span>
               )}
-              {field.help && <p className="mt-1 text-xs text-gray-400">{field.help}</p>}
-            </div>
+              hint={field.help}
+              type={field.type === 'password' && !showSecrets ? 'password' : 'text'}
+              value={keys[field.key] || ''}
+              disabled={writePending}
+              onChange={(value) => handleChange(field.key, value)}
+              placeholder={placeholder}
+              {...(field.type === 'textarea' ? {
+                controlClassName: 'font-mono text-sm resize-none',
+                // The field starts blank (the server never echoes stored secrets), so it is always
+                // editable; Show Secrets only controls the masking, where the browser supports it.
+                style: showSecrets ? undefined : { WebkitTextSecurity: 'disc' },
+                spellCheck: false,
+                autoComplete: 'off',
+                rows: 5,
+              } : {})}
+            />
             )
           })}
         </div>

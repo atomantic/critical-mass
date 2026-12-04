@@ -1,0 +1,2 @@
+- The AI provider timeout is now entered in seconds or minutes (a new provider defaults to 5 min), and the provider form no longer shows a static "Type: API" row. The timeout is still saved in milliseconds.
+- The sign-in, gateway, keys, logs, Sentinel and AI provider fields now share the admin's field style, including a keyboard focus ring.

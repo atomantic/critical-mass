@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
+import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -439,7 +440,7 @@ function ProviderForm({ provider, onClose, onSave }) {
     const data = {
       ...formData,
       models,
-      timeout: parseInt(formData.timeout)
+      timeout: formData.timeout
     }
 
     try {
@@ -461,7 +462,6 @@ function ProviderForm({ provider, onClose, onSave }) {
   const apiKeyInputId = useId()
   const availableModelsId = useId()
   const defaultModelId = useId()
-  const timeoutInputId = useId()
   const enabledCheckboxId = useId()
 
   return (
@@ -477,99 +477,78 @@ function ProviderForm({ provider, onClose, onSave }) {
         )}
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-          <div>
-            <label htmlFor={nameInputId} className="block text-sm text-gray-400 mb-1">Name *</label>
-            <input
-              id={nameInputId}
-              autoFocus
-              type="text"
-              value={formData.name}
-              onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
-              required
-              className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
-            />
-          </div>
-
-          <div>
-            <span className="block text-sm text-gray-400 mb-1">Type</span>
-            <span className="text-sm text-white">API</span>
-          </div>
-
-          <>
-              <div>
-                <label htmlFor={endpointInputId} className="block text-sm text-gray-400 mb-1">Endpoint *</label>
-                <input
-                  id={endpointInputId}
-                  type="url"
-                  value={formData.endpoint}
-                  onChange={(e) => setFormData(prev => ({ ...prev, endpoint: e.target.value }))}
-                  placeholder="http://localhost:1234/v1"
-                  required={formData.type === 'api'}
-                  className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label htmlFor={apiKeyInputId} className="block text-sm text-gray-400 mb-1">API Key</label>
-                <input
-                  id={apiKeyInputId}
-                  type="password"
-                  value={formData.apiKey}
-                  onChange={(e) => setFormData(prev => ({ ...prev, apiKey: e.target.value }))}
-                  className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
-                />
-              </div>
-          </>
-
-          <div>
-            <label htmlFor={availableModelsId} className="block text-sm text-gray-400 mb-1">
-              Available Models
-              {formData.type === 'api' && <span className="text-xs text-gray-400 ml-2">(Use Refresh after saving)</span>}
-            </label>
-            <textarea
-              id={availableModelsId}
-              value={modelsText}
-              onChange={(e) => setModelsText(e.target.value)}
-              onBlur={handleModelsBlur}
-              placeholder="model-1, model-2, model-3"
-              rows={2}
-              className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white resize-none focus:border-indigo-500 focus:outline-hidden"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={defaultModelId} className="block text-sm text-gray-400 mb-1">Default Model</label>
-            {availableModels.length > 0 ? (
-              <select
-                id={defaultModelId}
-                value={formData.defaultModel}
-                onChange={(e) => setFormData(prev => ({ ...prev, defaultModel: e.target.value }))}
-                className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
-              >
-                <option value="">None</option>
-                {availableModels.map(m => <option key={m} value={m}>{m}</option>)}
-              </select>
-            ) : (
-              <input
-                id={defaultModelId}
-                type="text"
-                value={formData.defaultModel}
-                onChange={(e) => setFormData(prev => ({ ...prev, defaultModel: e.target.value }))}
-                placeholder="claude-sonnet-4-6"
-                className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
-              />
+          <FormInput
+            id={nameInputId}
+            density="standard"
+            label="Name *"
+            autoFocus
+            type="text"
+            value={formData.name}
+            onChange={(name) => setFormData(prev => ({ ...prev, name }))}
+            required
+          />
+          <FormInput
+            id={endpointInputId}
+            density="standard"
+            label="Endpoint *"
+            type="url"
+            value={formData.endpoint}
+            onChange={(endpoint) => setFormData(prev => ({ ...prev, endpoint }))}
+            placeholder="http://localhost:1234/v1"
+            required={formData.type === 'api'}
+          />
+          <FormInput
+            id={apiKeyInputId}
+            density="standard"
+            label="API Key"
+            type="password"
+            value={formData.apiKey}
+            onChange={(apiKey) => setFormData(prev => ({ ...prev, apiKey }))}
+          />
+          <FormInput
+            id={availableModelsId}
+            density="standard"
+            multiline
+            label={(
+              <>
+                Available Models
+                {formData.type === 'api' && <span className="text-xs text-gray-400 ml-2">(Use Refresh after saving)</span>}
+              </>
             )}
-          </div>
-
-          <div>
-            <label htmlFor={timeoutInputId} className="block text-sm text-gray-400 mb-1">Timeout (ms)</label>
-            <input
-              id={timeoutInputId}
-              type="number"
-              value={formData.timeout}
-              onChange={(e) => setFormData(prev => ({ ...prev, timeout: e.target.value }))}
-              className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white focus:border-indigo-500 focus:outline-hidden"
+            value={modelsText}
+            onChange={setModelsText}
+            onBlur={handleModelsBlur}
+            placeholder="model-1, model-2, model-3"
+            rows={2}
+            controlClassName="resize-none"
+          />
+          {availableModels.length > 0 ? (
+            <FormSelect
+              id={defaultModelId}
+              density="standard"
+              label="Default Model"
+              value={formData.defaultModel}
+              onChange={(defaultModel) => setFormData(prev => ({ ...prev, defaultModel }))}
+              options={[{ value: '', label: 'None' }, ...availableModels.map(m => ({ value: m, label: m }))]}
             />
-          </div>
+          ) : (
+            <FormInput
+              id={defaultModelId}
+              density="standard"
+              label="Default Model"
+              type="text"
+              value={formData.defaultModel}
+              onChange={(defaultModel) => setFormData(prev => ({ ...prev, defaultModel }))}
+              placeholder="claude-sonnet-4-6"
+            />
+          )}
+          <DurationInput
+            density="standard"
+            label="Timeout"
+            hint="Used for UpDown screenshot analysis."
+            value={formData.timeout}
+            onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
+          />
 
           <label htmlFor={enabledCheckboxId} className="flex items-center gap-2">
             <input

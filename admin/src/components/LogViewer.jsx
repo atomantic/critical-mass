@@ -1,6 +1,7 @@
 import RetryBanner from './ui/RetryBanner'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import { inputClassName } from './ui/FormControls'
 import { memo, useState, useEffect, useRef, useId } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
@@ -77,7 +78,7 @@ export default function LogViewer({ processName }) {
             id={tailSelectId}
             value={tailLines}
             onChange={(e) => setTailLines(Number(e.target.value))}
-            className="bg-gray-700 text-gray-200 text-xs rounded-sm px-2 py-1 border border-gray-600 focus:border-blue-500 focus:outline-hidden"
+            className={inputClassName('compact')}
           >
             {TAIL_OPTIONS.map(n => (
               <option key={n} value={n}>{n}</option>
