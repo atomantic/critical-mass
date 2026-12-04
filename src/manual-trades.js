@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { SIZE_EPSILON } = require('../shared/cycle-pairing.mjs');
 const { resolveFundDataDir } = require('./fund-paths');
 const { atomicWriteSync } = require('./durable-write');
 const { quarantineFile } = require('./state-file-quarantine');
@@ -111,9 +112,6 @@ const INTENT_PHASE = Object.freeze({
  * @property {string[]} fillTradeIds
  * @property {number|null} endedAt
  */
-
-/** Quantities closer than this are treated as equal (1 satoshi). */
-const SIZE_EPSILON = 0.00000001;
 
 const STATUS = Object.freeze({
   SELL_RECORDED: 'sell_recorded',

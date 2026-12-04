@@ -45,15 +45,17 @@ const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
  *   - Annotated sells: bodyPnl/satellitePnl, taken once per orderId. The
  *     engine prorates body cost basis when a TP sells less than full body
  *     content, so the annotation reflects the prorated calc.
- *   - Other sells: proceeds − linked buy cost × min(1, sold / linked size).
+ *   - Other paired sells: match net proceeds and linked buy cost on the
+ *     covered quantity. A shortfall beyond size tolerance remains unpaired.
  *   - Buys pair by sellOrderId; an orphaned sellOrderId (re-placed TP) is
  *     redirected via bodyId to that body's latest filled sell.
  *
  *   realizedPnL          = Σ per-sell pnl, over sells not flagged `untrackedSell`
  *                          (the pairing prices a flagged sell as pnl null,
  *                          holdback 0, reservesSold 0, whatever it carries)
- *   realizedAssetPnL     = Σ holdback per sell (server annotation when present,
- *                          else max(0, Σ paired_buy_size − sell_size))
+ *   realizedAssetPnL     = Σ holdback per sell (zero for a partly covered
+ *                          unannotated sale, otherwise its holdback annotation
+ *                          or max(0, Σ paired_buy_size − sell_size))
  *                          − Σ bodyReservesSoldAsset (a stale TP that sold
  *                          more than its body held drew the excess out of
  *                          reserves — issue #770)
