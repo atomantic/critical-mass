@@ -241,8 +241,8 @@ function OpenOrdersTable({
                       // Check if target order is partially filled
                       const targetOrder = sellOrders.find(o => o.orderId === targetBody.tpOrderId)
                       if (targetOrder?.filledSize > 0) return null
-                      const srcLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0 })})`
-                      const tgtLabel = `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})`
+                      const srcLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis)})`
+                      const tgtLabel = `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis)})`
                       return (
                         <Button
                           title={`Roll up into ${tgtLabel}`}

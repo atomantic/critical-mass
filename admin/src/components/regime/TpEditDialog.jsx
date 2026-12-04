@@ -68,7 +68,7 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, pr
             <p className="text-gray-400 text-xs mt-1">Current: {tp.currentTpPct}%</p>
           )}
           {tp.avgPrice && tp.inputValue && !isNaN(parseFloat(tp.inputValue)) && (
-            <p className="text-gray-400 text-xs mt-0.5">= {formatPrice(tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100))}</p>
+            <p className="text-gray-400 text-xs mt-0.5">= {formatPrice(Number((tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100)).toFixed(priceDecimals)))}</p>
           )}
         </div>
       ) : (

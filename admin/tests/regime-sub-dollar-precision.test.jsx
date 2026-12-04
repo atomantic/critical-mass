@@ -32,6 +32,14 @@ it('computes the sub-dollar target price at the pair precision, not 2 decimals',
   expect(screen.getByText('= $0.0867')).toBeTruthy()
 })
 
+it('previews the rounded target price that the order field will submit', () => {
+  render(<TpHarness initial={{ ...baseTp, avgPrice: 0.00123456, priceValue: '0.00123' }} priceDecimals={5} />)
+  // 0.00123456 x 1.02 = 0.0012592512; the field holds 0.00126, so the preview must read $0.00126.
+  fireEvent.change(screen.getByLabelText('Take-profit % above avg cost'), { target: { value: '2' } })
+  expect(tpState().priceValue).toBe('0.00126')
+  expect(screen.getByText('= $0.00126')).toBeTruthy()
+})
+
 it('shows the current and average cost at the pair precision and accepts sub-cent limit prices', () => {
   render(<TpHarness initial={{ ...baseTp, mode: 'price' }} priceDecimals={5} />)
   expect(screen.getByText('Current: $0.0859')).toBeTruthy()
