@@ -186,7 +186,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const estimatedDailyAsset = apy?.estimatedDailyAsset ?? 0
     const totalLiquidValuePercent = depositedCapital > 0 ? 100 * realizedPnL / depositedCapital : null
     const engineStartTime = apy?.engineStartTime
-    const cycleBuys = position?.cycleBuys ?? position?.ladderStep ?? 0
+    const cycleBuys = position?.cycleBuys ?? 0
     const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
     const cyclesCompleted = position?.cyclesCompleted ?? 0
     const bodiesActive = celestial?.bodiesActive ?? 0

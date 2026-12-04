@@ -10,7 +10,7 @@ function Listener({ addToast }) {
   const onEvent = useCallback((event) => {
     if (TOAST_TRADE_EVENT_TYPES.has(event.type)) addToast(tradeEventToToast(event))
   }, [addToast])
-  useTradeEvents(null, { onEvent })
+  useTradeEvents(onEvent)
   return null
 }
 
@@ -38,6 +38,28 @@ describe('trade event toasts', () => {
     act(() => { socket.emit('trade:event', { type: 'body_tp_filled', exchange: 'coinbase', pair: 'BTC-USDC', message: 'TP message' }) })
     expect(addToast).toHaveBeenCalledTimes(1)
     expect(addToast).toHaveBeenCalledWith({ type: 'success', title: 'Take-Profit Filled', message: 'TP message' })
+  })
+
+  it('delivers trade events without rendering the listener again', () => {
+    const onEvent = vi.fn()
+    const onRender = vi.fn()
+    function Subscriber() {
+      useTradeEvents(onEvent)
+      onRender()
+      return null
+    }
+
+    const { unmount } = render(<Subscriber />)
+    const events = [{ type: 'price_check' }, { type: 'buy_filled' }]
+    act(() => {
+      for (const event of events) socket.emit('trade:event', event)
+    })
+    expect(onEvent.mock.calls).toEqual(events.map(event => [event]))
+    expect(onRender).toHaveBeenCalledTimes(1)
+
+    unmount()
+    socket.emit('trade:event', events[0])
+    expect(onEvent).toHaveBeenCalledTimes(2)
   })
 
   it('keeps every event that arrives in the same tick', () => {

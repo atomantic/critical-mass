@@ -1,4 +1,3 @@
-import { apiGet } from './apiClient.js'
 import { createRequestOwner } from './requestOwner.mjs'
 import { shareStructure } from './structuralShare.mjs'
 
@@ -63,18 +62,12 @@ export function toUnreachableStatus(status, { silent = true } = {}) {
 export function createFundStatusOwner({
   exchange,
   pair,
-  pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : '',
-  initialStatus = null,
-  initialSeq = 0,
   staleMs,
-  fetchImpl,
-  fetchStatus,
-  requestOwner = createRequestOwner(fetchImpl ? { fetchImpl } : { readImpl: apiGet }),
   onUpdate,
 } = {}) {
-  let latestSnapshot = initialStatus
-    ? { status: initialStatus, seq: initialSeq || nextRegimeStatusSeq() }
-    : EMPTY_SNAPSHOT
+  const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
+  const requestOwner = createRequestOwner()
+  let latestSnapshot = EMPTY_SNAPSHOT
   let silentSeq = null
   let timer = null
   let pendingProbe = null
@@ -131,30 +124,12 @@ export function createFundStatusOwner({
   }
 
   const readStatus = async (seq) => {
-    let status
-    let error
-    if (fetchStatus) {
-      const token = requestOwner.claim()
-      try {
-        const result = await fetchStatus({ signal: requestOwner.getSignal(), exchange, pair, pairQuery })
-        status = result?.status ?? result
-      } catch (err) {
-        error = err.message
-      }
-      if (disposed || !requestOwner.owns(token)) return false
-    }
+    const res = await requestOwner.read(`/api/${exchange}/regime/status${pairQuery}`)
+    if (disposed || !res.owned) return false
 
-    if (!fetchStatus || (status === undefined && !error)) {
-      const res = await requestOwner.read(`/api/${exchange}/regime/status${pairQuery}`)
-      if (disposed || !res.owned) return false
-      if (res.ok) {
-        status = res.data?.engineDown === true
-          ? { ...res.data.status, isRunning: false, engineDown: true }
-          : res.data?.status
-      } else {
-        error = res.data?.error || (res.status ? `Status fetch failed: HTTP ${res.status}` : 'Status request failed')
-      }
-    }
+    const status = res.ok && (res.data?.engineDown === true
+      ? { ...res.data.status, isRunning: false, engineDown: true }
+      : res.data?.status)
 
     if (status && typeof status === 'object' && !Array.isArray(status)) {
       acceptSnapshot(status, seq)
@@ -163,7 +138,7 @@ export function createFundStatusOwner({
 
     pendingProbe = null
     probeFailed = true
-    probeError = error || 'Invalid status response'
+    probeError = res.ok ? 'Invalid status response' : res.error || 'Status request failed'
     notify()
     return false
   }
@@ -219,10 +194,6 @@ export function createFundStatusOwner({
     disposed = true
     clearWatchdog()
     requestOwner.invalidate()
-  }
-
-  if (latestSnapshot.status?.isRunning === true) {
-    armWatchdog(latestSnapshot.seq)
   }
 
   return {

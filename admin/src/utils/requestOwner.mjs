@@ -17,7 +17,6 @@ import { apiGet } from './apiClient.js'
 export const createRequestOwner = ({
   fetchImpl,
   readImpl,
-  createAbortController = () => new AbortController(),
 } = {}) => {
   const state = { generation: 0, controller: null }
   const readResponse = readImpl ?? (fetchImpl ? null : apiGet)
@@ -36,7 +35,7 @@ export const createRequestOwner = ({
   // await so no continuation can slip in ahead of the claim.
   const claim = () => {
     invalidate()
-    state.controller = createAbortController()
+    state.controller = new AbortController()
     return state.generation
   }
 

@@ -1,0 +1,2 @@
+- Fund dashboards load the 3D celestial scene only when the card has been in view and has bodies or incoming buys to show. Trade alerts avoid unnecessary renders.
+- Expanded buy rows in Open Orders and Filled Orders have a background tint.

@@ -31,7 +31,7 @@ export const isTpOrderType = (type) =>
 
 /**
  * @param {object} order - open order row: { type, size, price, orderId, tpPercent,
- *   bodyAvgCost|satelliteAvgCost, bodyCostBasis|satelliteCostBasis, bodyBtcQty|satelliteBtcQty }
+ *   bodyAvgCost, bodyCostBasis, bodyBtcQty }
  * @param {object|null|undefined} bodyData - matching celestial body (bodyLookup.get(order.orderId)),
  *   or null/undefined when this order has no tracked body (legacy/core TP)
  * @param {object} [ctx]
@@ -50,14 +50,14 @@ export const computeOpenOrderEstimate = (order, bodyData, ctx = {}) => {
   } = ctx
 
   const isTpOrder = isTpOrderType(order.type)
-  const orderAvgCost = (order.bodyAvgCost ?? order.satelliteAvgCost) || bodyData?.avgPrice || (isTpOrder ? avgCost : 0)
+  const orderAvgCost = order.bodyAvgCost || bodyData?.avgPrice || (isTpOrder ? avgCost : 0)
   const sellValue = order.size * order.price
   const estSellFee = sellValue * feeRatePerSide
 
-  const satCostBasis = (order.bodyCostBasis ?? order.satelliteCostBasis) || bodyData?.costBasis
-  const satBtcQty = (order.bodyBtcQty ?? order.satelliteBtcQty) || bodyData?.assetQty
-  const proratedCost = satCostBasis && satBtcQty
-    ? (satCostBasis / satBtcQty) * order.size
+  const bodyCostBasis = order.bodyCostBasis || bodyData?.costBasis
+  const bodyBtcQty = order.bodyBtcQty || bodyData?.assetQty
+  const proratedCost = bodyCostBasis && bodyBtcQty
+    ? (bodyCostBasis / bodyBtcQty) * order.size
     : null
   const estCostBasis = isTpOrder ? (proratedCost || (orderAvgCost > 0 ? orderAvgCost * order.size : null)) : null
   const estPnl = isTpOrder && orderAvgCost > 0

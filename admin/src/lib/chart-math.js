@@ -43,17 +43,6 @@ export function min(values, valueof) {
   return result
 }
 
-// First index whose value is not below x (d3.bisector(valueof).left).
-export function bisectLeft(array, x, valueof = (d) => d, lo = 0, hi = array.length) {
-  if (lo < hi && !(x >= x)) return hi
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (valueof(array[mid]) < x) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
-
 function bisectRight(array, x, lo, hi) {
   while (lo < hi) {
     const mid = (lo + hi) >>> 1

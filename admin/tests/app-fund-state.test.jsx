@@ -14,11 +14,8 @@ vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 
 // Keep App, router, fund selector and ConfigEditor real. Socket traffic is the
 // only mocked UI boundary: all HTTP below is synthetic and never leaves jsdom.
-vi.mock('../src/hooks/useTradeEvents', async (importOriginal) => ({
-  ...await importOriginal(),
-  useTradeEvents: () => ({ latestEvent: null }),
-  useRealtimeConnection: () => true,
-}))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 
 // The shell's status updates arrive as `regime:state` socket events; tests
 // drive them through this fake client.

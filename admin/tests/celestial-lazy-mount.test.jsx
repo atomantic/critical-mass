@@ -4,14 +4,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // The fund-system card creates its WebGL canvas only once it has been seen, so a
 // page of fund cards doesn't open a GPU context per card up front.
-const state = vi.hoisted(() => ({ canvas: { active: false, everInView: false } }))
+const state = vi.hoisted(() => ({ canvas: { active: false, everInView: false }, loadScene: vi.fn() }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
   useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate() {} }),
   Canvas: ({ children, frameloop }) => <div data-testid="canvas-host" data-frameloop={frameloop}>{children}</div>,
 }))
-vi.mock('../src/components/celestial/CelestialScene', () => ({ default: () => null }))
+vi.mock('../src/components/celestial/CelestialScene', () => {
+  state.loadScene()
+  return { default: () => null }
+})
 vi.mock('../src/hooks/useCanvasActive', () => ({
   default: () => state.canvas,
   useCanvasActive: () => state.canvas,
@@ -27,15 +30,25 @@ beforeEach(() => {
 })
 afterEach(() => { delete window.matchMedia })
 
-it('mounts no canvas before the card has been seen, but keeps its legend', () => {
-  state.canvas = { active: false, everInView: false }
-  render(<CelestialVisualization celestial={celestial} />)
+it('loads the scene only after a card with content has been in view', async () => {
+  state.canvas = { active: true, everInView: true }
+  const { rerender } = render(<CelestialVisualization celestial={{ bodies: [] }} />)
+  expect(screen.getByText('No celestial bodies yet')).toBeTruthy()
   expect(screen.queryByTestId('canvas-host')).toBeNull()
-  expect(screen.getByText(/sun/)).toBeTruthy()
-})
+  expect(state.loadScene).not.toHaveBeenCalled()
 
-it('mounts the canvas once seen and renders on demand while off-screen', () => {
+  state.canvas = { active: false, everInView: false }
+  rerender(<CelestialVisualization celestial={celestial} />)
+  expect(screen.getByText(/sun/)).toBeTruthy()
+  expect(screen.queryByTestId('canvas-host')).toBeNull()
+  expect(state.loadScene).not.toHaveBeenCalled()
+
+  state.canvas = { active: true, everInView: true }
+  rerender(<CelestialVisualization celestial={{ bodies: [] }} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
+  expect(state.loadScene).toHaveBeenCalledTimes(1)
+
   state.canvas = { active: false, everInView: true }
-  render(<CelestialVisualization celestial={celestial} />)
+  rerender(<CelestialVisualization celestial={celestial} />)
   expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
 })

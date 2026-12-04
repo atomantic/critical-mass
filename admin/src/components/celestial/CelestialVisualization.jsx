@@ -1,14 +1,14 @@
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
-import { memo, useMemo, useState, useRef, useEffect, Suspense } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { lazy, memo, useMemo, useState, useRef, Suspense } from 'react'
 import { Pause, Play } from '../icons'
-import CelestialScene from './CelestialScene'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from './celestialConstants'
 import useReducedMotion from '../../hooks/useReducedMotion'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
+
+const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
 
 const EMPTY_BODIES = []
 const EMPTY_ORDERS = []
@@ -74,17 +74,6 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
     return parts.length > 0 ? `Celestial system: ${parts.join(', ')}` : 'Celestial system: no bodies yet'
   }, [tierSummary, buyOrders.length])
 
-  // Give the actual <canvas> DOM node (not just a wrapping div) a text
-  // alternative — R3F's <Canvas> forwards unknown props to its own wrapper
-  // div rather than the <canvas> it renders, so the name/role are set
-  // imperatively on the real element via onCreated, then kept in sync.
-  const canvasElRef = useRef(null)
-  useEffect(() => {
-    if (!canvasElRef.current) return
-    canvasElRef.current.setAttribute('role', 'img')
-    canvasElRef.current.setAttribute('aria-label', canvasLabel)
-  }, [canvasLabel])
-
   return (
     <Card>
       <div className="flex items-center justify-between mb-2">
@@ -121,20 +110,15 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           <Suspense fallback={
             <LoadingState message="Loading 3D scene..." className="absolute inset-0 flex items-center justify-center text-xs" />
           }>
-            <Canvas
-              dpr={[1, 1.5]}
-              camera={{ position: [0, 8, 12], fov: 45, near: 0.1, far: 100 }}
-              gl={{ antialias: true, alpha: false }}
+            <CelestialCanvas
+              label={canvasLabel}
               frameloop={frameloop}
-              onCreated={({ gl }) => {
-                gl.setClearColor('#0f0f14')
-                canvasElRef.current = gl.domElement
-                gl.domElement.setAttribute('role', 'img')
-                gl.domElement.setAttribute('aria-label', canvasLabel)
-              }}
-            >
-              <CelestialScene bodies={bodies} buyOrders={buyOrders} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} reducedMotion={motionPaused} fitCamera />
-            </Canvas>
+              bodies={bodies}
+              buyOrders={buyOrders}
+              maxUsdcDeployed={maxUsdcDeployed}
+              baseCurrency={baseCurrency}
+              motionPaused={motionPaused}
+            />
           </Suspense>
         )}
       </div>
