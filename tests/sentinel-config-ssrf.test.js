@@ -70,7 +70,7 @@ describe('PUT /api/sentinel/config feed URL checks', () => {
     const res = await invoke(app, { feeds });
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.success, true);
-    assert.deepEqual(res.body.persistence, { configSaved: true, alertStateSaved: true });
+    assert.equal(Object.hasOwn(res.body, 'warning'), false);
     assert.deepEqual(getUpdatedWith().feeds, feeds);
     assert.equal(wasApplied(), true, 'the service applies the saved configuration');
   });
@@ -170,11 +170,12 @@ describe('PUT /api/sentinel/config lifecycle', () => {
     t.after(() => { failing = false; service.stop(); });
     const res = await invoke(app, { pollIntervalMs: 120_000 });
     assert.equal(service.getStatus().running, true, 'Sentinel must be running after the restart');
-    assert.equal(res.statusCode, 500);
-    assert.equal(res.body.success, false);
-    assert.match(res.body.error, /saved and Sentinel restarted/);
-    assert.match(res.body.error, /alert state could not be written/);
-    assert.deepEqual(res.body.persistence, { configSaved: true, alertStateSaved: false });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.match(res.body.warning, /saved and Sentinel restarted/);
+    assert.match(res.body.warning, /alert state could not be written/);
+    assert.equal(Object.hasOwn(res.body, 'error'), false);
+    assert.equal(Object.hasOwn(res.body, 'persistence'), false);
     assert.deepEqual(res.body.config, { enabled: true, pollIntervalMs: 120_000, feeds: [] });
   });
 });

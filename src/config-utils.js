@@ -704,9 +704,13 @@ const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressi
   loadConfig, mutateConfig, configLogger, validateRegimeConfig,
 });
 const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig, logger: configLogger });
-const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({ loadConfig, mutateConfig });
+const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({
+  loadConfig, mutateConfig, logger: configLogger,
+});
 const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({ loadConfig, mutateConfig });
-const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ loadConfig, mutateConfig });
+const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({
+  loadConfig, mutateConfig, logger: configLogger,
+});
 
 /**
  * Make data/config.json the complete configuration before anything loads

@@ -554,7 +554,9 @@ describe('backup config portability — global settings (#2181)', () => {
       const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
       const global = effectiveConfig(dest).global;
-      const { getArbitrageConfig } = createArbitrageSettings({ loadConfig: () => ({ global }), mutateConfig: assert.fail });
+      const { getArbitrageConfig } = createArbitrageSettings({
+        loadConfig: () => ({ global }), mutateConfig: assert.fail, logger: { warn: () => {} },
+      });
       assert.equal(global.simpleDcaEnabled ?? GLOBAL_DEFAULTS.simpleDcaEnabled, false);
       assert.equal(getArbitrageConfig().enabled, false);
     }

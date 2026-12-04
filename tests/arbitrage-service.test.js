@@ -464,6 +464,7 @@ describe('arbitrage config', () => {
     let stored = { global: { arbitrage: { pollIntervalMs: 5, venues: { kraken: { takerFeeBps: -1 } } } } };
     const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({
       loadConfig: () => stored,
+      logger: { warn: () => {} },
       mutateConfig: (fn) => { const next = JSON.parse(JSON.stringify(stored)); fn(next); stored = next; return next; },
     });
     let config = getArbitrageConfig();

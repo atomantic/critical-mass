@@ -332,19 +332,15 @@ const registerMonitorRoutes = (app, prefix, monitor, {
     try {
       monitor.applyConfig();
     } catch (err) {
+      // The config is saved; only the alert state could not be written, so this is a success with a warning.
       logger.error(`❌ ${name} alert state could not be saved during restart: ${err.message}`, {
         action: 'update-config', error: err.message,
       });
-      return res.status(500).json({
-        success: false,
-        config: getConfig(),
-        persistence: { configSaved: true, alertStateSaved: false },
-        error: `${stateSaveError}: ${err.message}`,
-      });
+      return res.json({ success: true, config: getConfig(), warning: `${stateSaveError}: ${err.message}` });
     }
 
     logger.info(`ℹ️ ${name} config updated via API`, { action: 'update-config', keys: Object.keys(value) });
-    res.json({ success: true, config: getConfig(), persistence: { configSaved: true, alertStateSaved: true } });
+    res.json({ success: true, config: getConfig() });
   }));
 };
 
