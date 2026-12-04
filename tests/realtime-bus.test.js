@@ -281,7 +281,7 @@ describe('fund data change notifications after a booked sell', () => {
       exchange: 'gemini', pair: 'BTCUSD',
       status: {
         isRunning: true, market: { lastPrice: 70 },
-        orders: { total: 1, entries: 0, takeProfits: 1, bodies: 1 },
+        orders: { total: 1, entries: 0, bodies: 1 },
         pendingOrders: [{ orderId: 'tp-1' }],
         position: { cyclesCompleted: 1, cycleBuys: 2, realizedPnL: pnl, realizedAssetPnL: reserves,
           totalAsset: held, totalCostBasis: cost, assetOnOrder: held, unrealizedPnL: held * 70 - cost },
