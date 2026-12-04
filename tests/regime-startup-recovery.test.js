@@ -100,7 +100,7 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     cancelBodyTpForReplace, placeBodyTp, orphanGate, saveLiveState,
   };
-  return { api: createStartupRecovery({ core, ...specific }), calls, positionState, executor, setAdapter: (v) => { adapter = v; } };
+  return { api: createStartupRecovery({ core, ...specific }), calls, positionState, fillLedger: coreFillLedger, executor, setAdapter: (v) => { adapter = v; } };
 };
 
 describe('createStartupRecovery (issue #1601)', () => {
@@ -570,5 +570,44 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
     await ticks(api, RECTIFY_RETRY_BASE_TICKS);
     assert.equal(positionState.orphanGate, undefined, 'the re-run removed the sentinel');
     assert.equal(saves(), before + 1, 'and persisted it');
+  });
+
+  describe('cycle-buys auto-reset baseline (#2487)', () => {
+    const seedLedger = (fillLedger, count) => {
+      fillLedger.startNewCycle();
+      for (let i = 0; i < count; i++) {
+        fillLedger.ingestFill({ tradeId: `t2487-${i}`, orderId: `o2487-${i}`, side: 'buy', price: '50000', size: '0.001' }, null, { skipPersist: true });
+      }
+      return fillLedger.getCurrentCycleId();
+    };
+
+    it('restoreAll keeps the post-reset count instead of re-deriving every ledger buy', async () => {
+      const { api, positionState, fillLedger } = make();
+      const cycleId = seedLedger(fillLedger, 982);
+      positionState.activeCycleId = cycleId;
+      positionState.cycleBuysBaseline = { cycleId, count: 980 };
+      await api.restoreAll();
+      assert.equal(positionState.cycleBuys, 2);
+      assert.deepEqual(positionState.cycleBuysBaseline, { cycleId, count: 980 });
+    });
+
+    it('restoreAll ignores a baseline recorded for a different cycle', async () => {
+      const { api, positionState, fillLedger } = make();
+      const cycleId = seedLedger(fillLedger, 4);
+      positionState.activeCycleId = cycleId;
+      positionState.cycleBuysBaseline = { cycleId: 'cycle-9999', count: 3 };
+      await api.restoreAll();
+      assert.equal(positionState.cycleBuys, 4);
+    });
+
+    it('restoreAll on a state saved without the field restores to the ledger count as before', async () => {
+      const { api, positionState, fillLedger } = make();
+      const cycleId = seedLedger(fillLedger, 4);
+      positionState.activeCycleId = cycleId;
+      delete positionState.cycleBuysBaseline;
+      await api.restoreAll();
+      assert.equal(positionState.cycleBuys, fillLedger.getCurrentCycleAllBuysCount());
+      assert.equal(positionState.cycleBuys, 4);
+    });
   });
 });

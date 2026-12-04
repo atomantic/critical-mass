@@ -416,6 +416,26 @@ describe('engine-recalculate-handler', () => {
       assert.equal(saved.activeCycleId, 'cycle-2');
     });
 
+    it('keeps the post-reset cycle-buys count when apply re-derives it, following a renumbering (#2487)', async () => {
+      const h = createHarness();
+      h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), {
+        position: makeStaleFixture({ activeCycleId: 'cycle-2', cycleBuys: 1, cycleBuysBaseline: { cycleId: 'cycle-2', count: 980 } }),
+        regime: {},
+      });
+      const ledger = createFakeLedger(h.calls, PAIR_A, {
+        recalc: { cyclesCompleted: 1, cycleDetails: [], orphansFixed: 1, liveCycleOrphansAttributed: 1, activeCycleId: 'cycle-3', idMap: { 'cycle-2': 'cycle-3' } },
+      });
+      ledger.getCurrentCycleAllBuysCount = () => 982;
+      ledger.getCurrentCycleId = () => 'cycle-3';
+      h.standaloneLedgersByFund.set(fundKey(EXCHANGE, PAIR_A), ledger);
+
+      await h.recalculate({ apply: true }, EXCHANGE, PAIR_A);
+
+      const saved = h.calls.find((c) => c.op === 'saveFundRegimeState').position;
+      assert.equal(saved.cycleBuys, 2);
+      assert.deepEqual(saved.cycleBuysBaseline, { cycleId: 'cycle-3', count: 980 });
+    });
+
     it('uses the read-only preview accessor on a stopped preview', async () => {
       const h = createHarness();
       h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), { position: makeStaleFixture({ activeCycleId: 'cycle-2' }), regime: {} });

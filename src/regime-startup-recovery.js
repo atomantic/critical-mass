@@ -21,6 +21,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
+const { deriveCycleBuys } = require('./cycle-buys-baseline');
 const { tradeEvents } = require('./trade-events');
 const { resolveFundDataDir } = require('./fund-paths');
 const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = require('./persisted-payload-validation');
@@ -974,9 +975,9 @@ const createStartupRecovery = ({
 
     // Include body-owned buys so a mid-cycle restart preserves the per-cycle
     // entry limit (#210-A).
-    const actualCycleBuys = fillLedger.getCurrentCycleAllBuysCount();
+    const actualCycleBuys = deriveCycleBuys(positionState, fillLedger);
     if (positionState.cycleBuys !== actualCycleBuys) {
-      logger.info(`🔧 [${exchange}] Auto-correcting cycleBuys: ${positionState.cycleBuys} -> ${actualCycleBuys} (from fill ledger)`);
+      logger.info(`🔧 [${exchange}] Auto-correcting cycleBuys: ${positionState.cycleBuys} -> ${actualCycleBuys} (from fill ledger, net of auto-reset baseline)`);
       positionState.cycleBuys = actualCycleBuys;
     }
   };

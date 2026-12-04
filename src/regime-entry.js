@@ -35,6 +35,7 @@
 const { getQuoteCurrency } = require('./config-utils');
 const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
 const { LIFECYCLE } = require('./regime-state-store');
+const { applyCycleBuysAutoReset } = require('./cycle-buys-baseline');
 const { tradeEvents } = require('./trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
@@ -87,7 +88,7 @@ const CAP_ALERT_LABELS = {
 const createEntryEvaluator = ({
   core: {
     exchange, productId, isDryRun, config, logger, positionState, engineLocks, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
   },
   exchangeConfig, fundEventData,
   healthMonitor, tailEvents, regimeDetector, getMacroRegime, riskManager, ladderCalculator,
@@ -422,7 +423,8 @@ const createEntryEvaluator = ({
     // Handle cycle buys auto-reset (time-based reset after being at max limit)
     if (riskCheck.shouldResetCycleBuys) {
       logger.info(`🔄 [${exchange}] Cycle buys auto-reset triggered, resetting buys ${positionState.cycleBuys} -> 0`);
-      positionState.cycleBuys = 0;
+      // Record the ledger's buy count so a restart's re-derive keeps the reset (#2487)
+      applyCycleBuysAutoReset(positionState, fillLedger);
     }
 
     announceCapTransitions(riskCheck.allowed ? '' : riskCheck.reason);

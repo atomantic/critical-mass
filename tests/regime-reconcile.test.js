@@ -327,3 +327,19 @@ describe('reconcileBodyTps repricing', () => {
     });
   }
 });
+
+describe('reconcileRecoveredPosition cycle-buys baseline (#2487)', () => {
+  it('keeps the post-reset count after a reconcile rebuild', async () => {
+    const { api, positionState, live } = make({
+      fillLedger: {
+        resumeBuyCorrections() {}, resumeSellCorrections() {},
+        getCurrentCycleAllBuysCount: () => 982,
+        getCurrentCycleId: () => 'cycle-3',
+      },
+    });
+    positionState.cycleBuysBaseline = { cycleId: 'cycle-3', count: 980 };
+    live.recoveryModule = { reconcile: async () => ({ updated: true, position: { cycleBuys: 982, totalAsset: 0 } }) };
+    await api.reconcileRecoveredPosition();
+    assert.equal(positionState.cycleBuys, 2);
+  });
+});
