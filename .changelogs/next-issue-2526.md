@@ -1,0 +1,3 @@
+- Fixed the BTC index history recording a minute cut short by a mid-minute reconnect, or a minute joined late, as a complete bar. Only minutes seen from open to close are written now.
+- Fixed replayed Crypto.com BTC_USD trades after a reconnect refreshing the last trade price and ending a trade outage early. Only new, current trades count.
+- Faster gateway startup and less disk work: the Crypto.com candle seed reads about 10 days of recorded index files instead of a year, the per-second recorder no longer creates its directory on every write, and the scorecard analysis reads only the rows appended to today's journal instead of the whole file on every refresh.

@@ -29,7 +29,7 @@ const SNAPSHOT_GRACE_MS = 5_000;
 /** How long a trade-source outage stays queryable through getTradeCoverage. */
 const TRADE_OUTAGE_KEEP_MS = 3_600_000;
 const SECOND_MS = 1000;
-/** A Crypto.com trade older than this on arrival (a replayed snapshot row) is not a price for this second. */
+/** A Crypto.com trade older than this on arrival (a replayed snapshot row) is not a live price. */
 const STALE_TRADE_MS = 2_000;
 const PRUNE_INTERVAL_MS = 86_400_000;
 
@@ -152,13 +152,16 @@ const createBtcFeedService = (io, {
   };
 
   const handleCryptoTrade = (trade) => {
-    if (trade.timestamp >= newestTradeTimestamp) {
-      newestTradeTimestamp = trade.timestamp;
+    // The snapshot replayed on every (re)connect repeats trades already seen and old
+    // ones: neither is a live price, keeps the watchdog quiet, or proves coverage.
+    const newer = trade.timestamp > newestTradeTimestamp;
+    if (newer) newestTradeTimestamp = trade.timestamp;
+    if (newer && now() - trade.timestamp <= STALE_TRADE_MS) {
       lastTradePrice = trade.price;
       lastTradeAt = now();
-      if (now() - trade.timestamp <= STALE_TRADE_MS) noteAccepted('btcUsd', trade.price);
+      noteAccepted('btcUsd', trade.price);
+      closeTradeOutage();
     }
-    closeTradeOutage();
     for (const notify of tradeSubscribers) {
       try {
         notify(trade);
@@ -200,7 +203,7 @@ const createBtcFeedService = (io, {
   const tradeSource = createSource({
     name: 'Crypto.com trades',
     build: (guard, callbacks) => createTradeClient({ onTrade: guard(handleCryptoTrade), ...callbacks }),
-    onConnect: () => {}, // an open socket is not a subscribed one: the first trade ends the outage
+    onConnect: () => {}, // an open socket is not a subscribed one: the first live trade ends the outage
     onDisconnect: openTradeOutage,
     getLastEventAt: () => lastTradeAt,
   });

@@ -138,12 +138,17 @@ describe('index history', () => {
       append: async (file, line) => { lines.push([path.basename(file), JSON.parse(line)]); },
       ...over,
     });
-    return { history, lines, warnings };
+    /** A value at the open and one at :59, so the minute is seen whole. */
+    const whole = (t, value = 1) => {
+      history.add({ value, timestamp: t });
+      history.add({ value, timestamp: t + 59_000 });
+    };
+    return { history, lines, warnings, whole };
   };
 
   it('writes one OHLC line when a minute completes', async () => {
     const { history, lines } = setup();
-    [10, 12, 9, 11].forEach((value, i) => history.add({ value, timestamp: BASE + i * 1000 }));
+    [10, 12, 9, 11].forEach((value, i) => history.add({ value, timestamp: BASE + [0, 1000, 2000, 59_000][i] }));
     assert.deepEqual(lines, []);
     history.add({ value: 20, timestamp: BASE + MINUTE });
     await settle();
@@ -157,27 +162,58 @@ describe('index history', () => {
     assert.deepEqual(lines.map(([, bar]) => [bar.t, bar.samples]), [[BASE + MINUTE, 60]]);
   });
 
-  it('keeps a first minute whose first value is at most 2s in', async () => {
+  it('keeps a minute whose first value is at most 2s in and whose last is at most 2s before its end', async () => {
     const { history, lines } = setup();
     history.add({ value: 1, timestamp: BASE + 2000 });
-    history.add({ value: 2, timestamp: BASE + MINUTE });
+    history.add({ value: 2, timestamp: BASE + 58_000 });
+    history.add({ value: 3, timestamp: BASE + MINUTE });
     await settle();
     assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE]);
   });
 
-  it('splits files at UTC midnight', async () => {
+  it('never writes a minute whose last value came more than 2s before its end', async () => {
     const { history, lines } = setup();
+    history.add({ value: 1, timestamp: BASE });
+    history.add({ value: 2, timestamp: BASE + 57_999 });
+    history.add({ value: 3, timestamp: BASE + MINUTE });
+    await settle();
+    assert.deepEqual(lines, []);
+  });
+
+  it('a reconnect mid-minute writes neither the cut-short minute nor the one joined late', async () => {
+    const { history, lines } = setup();
+    for (let s = 0; s <= 30; s++) history.add({ value: 1, timestamp: BASE + s * 1000 });
+    // Disconnected from 00:30 until 03:20.
+    for (let s = 3 * 60 + 20; s <= 5 * 60; s++) history.add({ value: 2, timestamp: BASE + s * 1000 });
+    await settle();
+    assert.deepEqual(lines.map(([, bar]) => [bar.t, bar.samples]), [[BASE + 4 * MINUTE, 60]]);
+  });
+
+  it('a reconnect across a minute boundary within 2s of it keeps both minutes', async () => {
+    const { history, lines, whole } = setup();
+    history.add({ value: 1, timestamp: BASE });
+    history.add({ value: 1, timestamp: BASE + 59_500 });
+    // Disconnected from 00:59.5 until 01:01.
+    history.add({ value: 2, timestamp: BASE + MINUTE + 1000 });
+    history.add({ value: 2, timestamp: BASE + MINUTE + 59_000 });
+    whole(BASE + 2 * MINUTE);
+    await settle();
+    assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE, BASE + MINUTE]);
+  });
+
+  it('splits files at UTC midnight', async () => {
+    const { history, lines, whole } = setup();
     const midnight = Date.UTC(2026, 10, 24);
-    history.add({ value: 1, timestamp: midnight - MINUTE });
-    history.add({ value: 2, timestamp: midnight });
+    whole(midnight - MINUTE);
+    whole(midnight);
     history.add({ value: 3, timestamp: midnight + MINUTE });
     await settle();
     assert.deepEqual(lines.map(([file]) => file), ['index-2026-11-23.jsonl', 'index-2026-11-24.jsonl']);
   });
 
   it('writes nothing for a minute with no samples', async () => {
-    const { history, lines } = setup();
-    history.add({ value: 1, timestamp: BASE });
+    const { history, lines, whole } = setup();
+    whole(BASE);
     history.add({ value: 2, timestamp: BASE + 3 * MINUTE });
     await settle();
     assert.deepEqual(lines.map(([, bar]) => bar.t), [BASE]);
@@ -187,21 +223,22 @@ describe('index history', () => {
     const { history, lines } = setup();
     history.add({ value: 5, timestamp: BASE + MINUTE });
     history.add({ value: 1, timestamp: BASE });
+    history.add({ value: 5, timestamp: BASE + MINUTE + 59_000 });
     history.add({ value: 6, timestamp: BASE + 2 * MINUTE });
     await settle();
-    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE + MINUTE, open: 5, high: 5, low: 5, close: 5, samples: 1 }]);
+    assert.deepEqual(lines.map(([, bar]) => bar), [{ t: BASE + MINUTE, open: 5, high: 5, low: 5, close: 5, samples: 2 }]);
   });
 
   it('logs a failed append once and keeps writing later minutes', async () => {
     const lines = [];
     let calls = 0;
-    const { history, warnings } = setup({
+    const { warnings, whole } = setup({
       append: async (_file, line) => {
         if (++calls === 1) throw new Error('disk full');
         lines.push(JSON.parse(line).t);
       },
     });
-    for (let m = 0; m < 3; m++) history.add({ value: 1, timestamp: BASE + m * MINUTE });
+    for (let m = 0; m < 3; m++) whole(BASE + m * MINUTE);
     await settle();
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /disk full/);
@@ -212,15 +249,15 @@ describe('index history', () => {
     const written = [];
     /** @type {Array<() => void>} */
     const release = [];
-    const { history } = setup({
+    const { history, whole } = setup({
       append: (_file, line) => new Promise((resolve) => { release.push(() => { written.push(JSON.parse(line).t); resolve(undefined); }); }),
     });
-    history.add({ value: 1, timestamp: BASE });
-    history.add({ value: 1, timestamp: BASE + MINUTE });
+    whole(BASE);
+    whole(BASE + MINUTE);
     await settle();
     let paused = false;
     const pausing = history.pause().then(() => { paused = true; });
-    history.add({ value: 1, timestamp: BASE + 2 * MINUTE });
+    whole(BASE + 2 * MINUTE);
     await settle();
     assert.equal(paused, false, 'pause must wait for the append in flight');
     release[0]();
@@ -237,8 +274,8 @@ describe('index history', () => {
   it('a minute queued behind an append in flight is not written after pause resolves', async () => {
     /** @type {Array<() => void>} */
     const release = [];
-    const { history } = setup({ append: () => new Promise((resolve) => { release.push(() => resolve(undefined)); }) });
-    for (let m = 0; m < 3; m++) history.add({ value: 1, timestamp: BASE + m * MINUTE });
+    const { history, whole } = setup({ append: () => new Promise((resolve) => { release.push(() => resolve(undefined)); }) });
+    for (let m = 0; m < 3; m++) whole(BASE + m * MINUTE);
     await settle();
     const pausing = history.pause();
     release[0]();
@@ -250,17 +287,25 @@ describe('index history', () => {
     assert.equal(release.length, 2);
   });
 
-  it('appends real files with private permissions, creating the directory', async (t) => {
+  it('appends real files with private permissions, creating the directory and recreating it if removed', async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'btc-index-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const dir = path.join(root, 'btc-feed');
     const history = createIndexHistory({ dir, logger: { warn: assert.fail } });
     history.add({ value: 7, timestamp: BASE });
+    history.add({ value: 7, timestamp: BASE + 59_000 });
     history.add({ value: 8, timestamp: BASE + MINUTE });
     await settle();
     await history.pause();
     const file = path.join(dir, 'index-2026-11-23.jsonl');
-    assert.equal(fs.readFileSync(file, 'utf8'), '{"t":' + BASE + ',"open":7,"high":7,"low":7,"close":7,"samples":1}\n');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"t":' + BASE + ',"open":7,"high":7,"low":7,"close":7,"samples":2}\n');
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    fs.rmSync(dir, { recursive: true });
+    history.resume();
+    history.add({ value: 8, timestamp: BASE + MINUTE + 59_000 });
+    history.add({ value: 9, timestamp: BASE + 2 * MINUTE });
+    await settle();
+    await history.pause();
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).t, BASE + MINUTE);
   });
 });

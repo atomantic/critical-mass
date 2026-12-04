@@ -133,7 +133,7 @@ const accumulateIndexSample = (liveMap, value, timestamp, minTimestamp) => {
 };
 
 module.exports = {
-  MINUTE_MS, CRYPTOCOM_SEED_TIMEFRAMES, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
+  MINUTE_MS, DAY_MS, CRYPTOCOM_SEED_TIMEFRAMES, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
   listRecordedIndexFiles, readRecordedIndexFile, readRecordedIndexMinutes, accumulateIndexSample,
 };

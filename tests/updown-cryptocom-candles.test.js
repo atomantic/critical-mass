@@ -369,6 +369,35 @@ describe('seeding', () => {
     assert.deepEqual(logs, [{ action: 'cryptocom-candles-seed', next: M10, recordedMinutes: 1506 }]);
   });
 
+  it('reads recorded days only as far back as the intraday seeds reach, not the 1d seed year', async () => {
+    const daySpan = TF_MS['1d'];
+    const reach = DAY - 9 * daySpan; // the UTC day the 1h seed's 220 hours begin in
+    const full = (day) => Array.from({ length: 1440 }, (_, i) => ({ t: day + i * MIN, open: 300, high: 330, low: 270, close: 310, samples: 60 }));
+    record(full(reach), reach);
+    record(full(reach - daySpan), reach - daySpan);
+    record(full(DAY - 300 * daySpan), DAY - 300 * daySpan);
+    const read = [];
+    const realReadFile = fs.promises.readFile;
+    fs.promises.readFile = /** @type {any} */ (async (file, ...rest) => {
+      read.push(path.basename(String(file)));
+      return realReadFile(file, ...rest);
+    });
+    const logs = [];
+    try {
+      make({ logger: { info: (_msg, meta) => logs.push(meta), warn() {} } });
+      candles.start({ timer: false });
+      await candles.poll();
+    } finally {
+      fs.promises.readFile = realReadFile;
+    }
+    const bar = (timestamp) => candles.getCandles('1d').find((c) => c.timestamp === timestamp);
+    assert.deepEqual(read, [`index-${new Date(reach).toISOString().slice(0, 10)}.jsonl`]);
+    assert.deepEqual(bar(reach), { timestamp: reach, open: 300, high: 330, low: 270, close: 310, volume: 7 }, 'a fully recorded day within reach');
+    assert.deepEqual(bar(reach - daySpan), restBar('1d', reach - daySpan), 'the day before keeps BTC_USD');
+    assert.deepEqual(bar(DAY - 300 * daySpan), restBar('1d', DAY - 300 * daySpan));
+    assert.equal(logs[0].recordedMinutes, 1440);
+  });
+
   it('live minutes continue from the newest seeded minute', async () => {
     make();
     candles.start({ timer: false });

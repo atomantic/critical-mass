@@ -9,16 +9,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const { trackPendingWrite } = require('../pending-writes');
+const { createLineAppender } = require('./append-line');
 
 const DAY_MS = 86_400_000;
 const MAX_QUEUED = 3600;
 const FILE_RE = /^seconds-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
-const defaultAppend = (file, line) => trackPendingWrite('btc-second-recorder', async () => {
-  await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.appendFile(file, line, { mode: 0o600 });
-});
+const defaultAppend = createLineAppender('btc-second-recorder');
 
 /**
  * @param {{dir: string, logger: {warn: Function}, append?: (file: string, line: string) => Promise<any>, unlink?: (file: string) => Promise<any>, now?: () => number, retentionDays?: number}} deps

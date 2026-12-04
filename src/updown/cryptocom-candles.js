@@ -26,7 +26,7 @@ const path = require('path');
 const { createCandleAggregator, TIMEFRAME_KEYS } = require('../candle-aggregator');
 const { seedDerivedTimeframes } = require('../candle-cache');
 const {
-  MINUTE_MS, CRYPTOCOM_SEED_TIMEFRAMES: SEEDED, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
+  MINUTE_MS, DAY_MS, CRYPTOCOM_SEED_TIMEFRAMES: SEEDED, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
   listRecordedIndexFiles, readRecordedIndexFile, accumulateIndexSample,
 } = require('./cryptocom-index-io');
@@ -54,7 +54,11 @@ const UNSEEDED_KEEP_MS = 5 * MINUTE_MS;
 
 /**
  * The index recorder puts each minute in its UTC day file. Fold each deduplicated day
- * into the fetched seed windows, counting all valid minutes from the oldest seed onward.
+ * into the fetched seed windows, counting all valid minutes read.
+ *
+ * Only the UTC days the intraday seeds reach are read (about 10 for the 1h seed's 220
+ * hours), never the 1d seed's year: index files are never pruned, and a year of them is
+ * ~525,600 rows to parse on every boot. A daily bucket before that keeps its BTC_USD OHLC.
  * @param {string} dir
  * @param {Candle[][]} fetched
  */
@@ -69,7 +73,8 @@ const readRecordedBuckets = async (dir, fetched) => {
       buckets: /** @type {Map<number, RecordedBucket>} */ (new Map()),
     };
   });
-  const from = Math.min(...windows.map((window) => window.from));
+  const intradayFrom = Math.min(...windows.filter((window) => window.span < DAY_MS).map((window) => window.from));
+  const from = Math.floor(intradayFrom / DAY_MS) * DAY_MS;
   let recordedMinutes = 0;
   for (const name of (await listRecordedIndexFiles(dir, from)).sort()) {
     const day = await readRecordedIndexFile(path.join(dir, name), from);

@@ -90,11 +90,17 @@ funds are open: Coinbase `BTC-USD` trades, the Crypto.com `BTCUSD-INDEX` and the
 Crypto.com `BTC_USD` trade stream (`trade-client.js`).
 Trades become 1s bars held in memory for an hour, with volume by aggressor (the
 Coinbase feed converts the maker side it receives). Only an accepted trade or value counts as
-liveness: a source silent for 30 seconds is replaced, at most once a minute.
+liveness: a source silent for 30 seconds is replaced, at most once a minute. The
+`BTC_USD` snapshot replayed on every (re)connect is not: a trade counts only if it is
+newer than any seen and at most 2s old, so a replay neither refreshes the last price
+nor ends a trade outage.
 `GET /api/btc-feed/seconds` and the `btc-feed` room serve the UpDown 1s chart.
 Completed 1m index bars are appended to `data/btc-feed/index-YYYY-MM-DD.jsonl`
-(UTC, not pruned); full backups and restores pause that writer. The Up dip paper
-books and contract panel read the index.
+(UTC, not pruned); full backups and restores pause that writer. Only a minute seen
+from within 2s of its open to within 2s of its end is written, so a reconnect never
+records a minute cut short or joined late. The Up dip paper books and contract panel
+read the index. The Crypto.com candle seed reads these files back only as far as its
+intraday timeframes reach (about 10 days), not the 1d seed's year.
 
 `second-recorder.js` appends one line per second, `{t, coinbase, index, btcUsd}`,
 to `data/btc-feed/seconds-YYYY-MM-DD.jsonl` (30-day retention; also paused by

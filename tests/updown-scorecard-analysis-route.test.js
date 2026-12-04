@@ -18,13 +18,25 @@ const outcome = (predictionId, overrides = {}) => ({
 // Load the real route module with storage redirected and fs instrumented so the
 // test can see which reads the handler performs.
 const loadRoute = (dir, updownService = {}) => {
-  const counts = { asyncReads: 0, syncReads: 0 }
+  const counts = { asyncReads: 0, syncReads: 0, tailReads: 0, tailBytes: 0 }
   const storage = {
     ...fs.promises,
     readFileSync: () => { counts.syncReads++; throw new Error('sync read on event loop') },
     readdirSync: () => { counts.syncReads++; throw new Error('sync readdir on event loop') },
     existsSync: () => { counts.syncReads++; throw new Error('sync exists on event loop') },
     readFile: (...args) => { counts.asyncReads++; return fs.promises.readFile(...args) },
+    open: async (...args) => {
+      counts.tailReads++
+      const handle = await fs.promises.open(...args)
+      return {
+        read: async (...readArgs) => {
+          const result = await handle.read(...readArgs)
+          counts.tailBytes += result.bytesRead
+          return result
+        },
+        close: () => handle.close(),
+      }
+    },
   }
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
@@ -70,10 +82,80 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     assert.deepEqual(second, first)
     assert.equal(first.summary.outcomes, 1)
 
-    fs.appendFileSync(file, JSON.stringify(outcome('b')) + '\n')
+    const appended = JSON.stringify(outcome('b')) + '\n'
+    fs.appendFileSync(file, appended)
     const third = await call()
-    assert.equal(counts.asyncReads, 2, 'a grown journal must be re-read')
+    assert.equal(counts.asyncReads, 1, 'a grown journal is not re-read from the start')
+    assert.equal(counts.tailReads, 1)
+    assert.equal(counts.tailBytes, Buffer.byteLength(appended) + 1, 'only the appended bytes, and the newline before them')
     assert.equal(third.summary.outcomes, 2)
+    assert.deepEqual(JSON.parse(JSON.stringify(third)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis([outcome('a'), outcome('b')]), priceSource: 'coinbase' })))
+  })
+
+  it('reads an append in flight once it is complete, exactly as a whole read would', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const file = path.join(journalDir, DATE + '.jsonl')
+    const rows = ['a', 'b', 'c', 'd'].map((id, i) => outcome(id, { compositeCorrect: i % 2 === 0 }))
+    const line = (row) => JSON.stringify(row) + '\n'
+    fs.writeFileSync(file, line(rows[0]) + line(rows[1]).slice(0, 20))
+
+    const { call, counts } = loadRoute(dir)
+    assert.equal((await call()).summary.outcomes, 1, 'the half-written row is not counted yet')
+    fs.appendFileSync(file, line(rows[1]).slice(20) + line(rows[2]) + line(rows[3]).slice(0, -1))
+    const grown = await call()
+    assert.equal(counts.asyncReads, 1)
+    assert.deepEqual(JSON.parse(JSON.stringify(grown)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(rows), priceSource: 'coinbase' })),
+      'a last row missing only its newline still counts, as in a whole read')
+    fs.appendFileSync(file, '\n' + line(outcome('e')))
+    const done = await call()
+    assert.equal(counts.asyncReads, 1)
+    assert.equal(counts.tailReads, 2)
+    assert.equal(done.summary.outcomes, 5, 'the row completed by a newline is counted once')
+  })
+
+  it('reads a rewritten journal whole again', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const file = path.join(journalDir, DATE + '.jsonl')
+    fs.writeFileSync(file, JSON.stringify(outcome('a')) + '\n')
+
+    const { call, counts } = loadRoute(dir)
+    await call()
+    // Maintenance publishes a rewrite by renaming a new file into place.
+    const next = file + '.tmp'
+    fs.writeFileSync(next, [outcome('x'), outcome('y'), outcome('z')].map(r => JSON.stringify(r) + '\n').join(''))
+    fs.renameSync(next, file)
+    const rewritten = await call()
+    assert.equal(counts.asyncReads, 2)
+    assert.equal(rewritten.summary.outcomes, 3)
+  })
+
+  it('reads the whole day again when an appended legacy outcome needs prediction timeframes', async (t) => {
+    const { ALL_SIGNAL_TFS } = require('../src/updown/signal-engine')
+    const { INDICATORS } = require('../shared/indicator-config.mjs')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const file = path.join(journalDir, DATE + '.jsonl')
+    const prediction = {
+      type: 'prediction', id: 'a', priceSource: 'coinbase', compositeDirection: 'up',
+      timeframes: Object.fromEntries(ALL_SIGNAL_TFS.map((tf) => [tf, { scores: Object.fromEntries(INDICATORS.map((ind) => [ind, 1])) }])),
+    }
+    fs.writeFileSync(file, JSON.stringify(prediction) + '\n')
+
+    const { call, counts } = loadRoute(dir)
+    await call()
+    const legacy = outcome('a', { predictionId: 'a' })
+    fs.appendFileSync(file, JSON.stringify(legacy) + '\n')
+    const result = await call()
+    assert.equal(counts.asyncReads, 2)
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis([prediction, legacy]), priceSource: 'coinbase' })))
   })
 
   it('caches all 31 days and keeps the newest days cached when a long-range request reads older journals', async (t) => {
@@ -95,7 +177,8 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     const newestFile = path.join(journalDir, '2026-08-31.jsonl')
     fs.appendFileSync(newestFile, JSON.stringify(outcome('newest')) + '\n')
     const updated = await call({ from: '2026-08-01', to: '2026-08-31' })
-    assert.equal(counts.asyncReads, 7 + 24 + 1, 'an appended newest day must cause exactly one additional read')
+    assert.equal(counts.asyncReads, 7 + 24, 'an appended newest day is not re-read whole')
+    assert.equal(counts.tailReads, 1, 'it reads only its appended rows')
     assert.equal(updated.summary.outcomes, 32)
   })
 
