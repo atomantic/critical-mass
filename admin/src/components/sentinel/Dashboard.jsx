@@ -16,6 +16,11 @@ import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { completePagedItems } from '../../utils/pagedList.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
+import {
+  sentinel as sentinelSection,
+  SENTINEL_POLL_INTERVAL_BOUNDS,
+  SENTINEL_MAX_ALERTS_BOUNDS,
+} from '../../../../shared/settings-sections.mjs'
 
 const TOUCH_BTN = 'min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center'
 
@@ -34,6 +39,9 @@ const SEVERITY_BADGES = {
 }
 
 const KEYWORD_LEVELS = { critical: 'Critical', warning: 'Warning', info: 'Info' }
+const pollBounds = SENTINEL_POLL_INTERVAL_BOUNDS
+const alertBounds = SENTINEL_MAX_ALERTS_BOUNDS
+const aiRule = sentinelSection.schema.aiClassification.fields.maxPerHour
 function settingsDraft(config) {
   return {
     pollIntervalMs: config.pollIntervalMs,
@@ -82,7 +90,7 @@ function SentinelSettings({ config, blocked, saveConfig }) {
     if (blocked || !dirty) return
     const interval = draft.pollIntervalMs
     if (interval !== saved.pollIntervalMs && (
-      !Number.isInteger(interval) || interval < 60_000 || interval > 86_400_000
+      !Number.isInteger(interval) || interval < pollBounds.min || interval > pollBounds.max
     )) {
       setError('Poll Interval must be between 1 minute and 24 hours.')
       return
@@ -105,7 +113,7 @@ function SentinelSettings({ config, blocked, saveConfig }) {
             />
             <FormInput
               label="Max Alerts Retained"
-              type="number" min={1} max={5000} step={1} required rawNumber
+              type="number" min={alertBounds.min} max={alertBounds.max} step={1} required rawNumber
               value={draft.maxAlerts}
               onChange={value => edit('maxAlerts', value)}
             />
@@ -119,7 +127,7 @@ function SentinelSettings({ config, blocked, saveConfig }) {
             </label>
             <FormInput
               label="Max AI Classifications / Hour"
-              type="number" min={0} max={1000} step={1} required rawNumber
+              type="number" min={aiRule.min} max={aiRule.max} step={1} required rawNumber
               value={draft.maxPerHour}
               onChange={value => edit('maxPerHour', value)}
             />
@@ -245,36 +253,27 @@ export default function SentinelDashboard() {
     fetchStatus()
   }
 
-  // Config writes can save successfully even when the subsequent alert-state
-  // save fails. Keep that warning separate from whether the config was saved.
+  // A successful save answers with the saved config, plus a warning when only
+  // the alert-state write failed.
   const saveConfig = async (updates, options) => {
     if (configWriteActive.current || configReadbackRequired.current) return null
     configWriteActive.current = true
     setConfigWritePending(true)
     try {
       const result = await apiPut('/api/sentinel/config', updates).catch(error => ({ ok: false, status: 0, error: error.message }))
-      const saved = result.ok || (result.data?.persistence?.configSaved === true && Array.isArray(result.data?.config?.feeds))
       // Revoke reads started before the outcome, including polls during the PUT.
       invalidateStatus()
-      if (result.data?.persistence?.alertStateSaved === false || (!result.ok && result.data?.persistence?.configSaved === true)) {
-        setConfigWarning(result.data?.error || 'Configuration saved, but Sentinel alert state could not be written.')
-      }
-      if (saved) {
-        const previous = confirmedConfig.current
-        const confirmed = result.data?.config || {
-          ...previous,
-          ...updates,
-          ...(updates.keywords && { keywords: { ...previous?.keywords, ...updates.keywords } }),
-          ...(updates.aiClassification && { aiClassification: { ...previous?.aiClassification, ...updates.aiClassification } }),
-        }
-        confirmedConfig.current = confirmed
-        setStatus(prev => ({ ...prev, config: confirmed }))
+      if (result.ok && Array.isArray(result.data?.config?.feeds)) {
+        if (result.data.warning) setConfigWarning(result.data.warning)
+        confirmedConfig.current = result.data.config
+        setStatus(prev => ({ ...prev, config: result.data.config }))
         await fetchStatus()
         return confirmedConfig.current
       }
-      // A validation/auth rejection did not save. Transport/server failures may
-      // have persisted the replacement list: a readback must own the next write.
-      const rejected = result.data?.persistence?.configSaved === false || (result.data?.persistence?.configSaved !== true && result.status >= 400 && result.status < 500)
+      // A validation/auth rejection did not save. A transport failure or a
+      // server error may have persisted the replacement list: a readback must
+      // own the next write.
+      const rejected = result.status >= 400 && result.status < 500
       if (!rejected) {
         configReadbackRequired.current = true
         setConfigUncertain(true)
