@@ -30,6 +30,13 @@ describe('config save response handling', () => {
     expect(humanizeConfigError(`${lower} must not exceed ${upper}`)).toBe(`${lowerLabel} must not exceed ${upperLabel}`)
   })
 
+  it('labels the editable fund fields and leaves legacy field names as returned by the API', () => {
+    expect(humanizeConfigError('productId: must be a non-empty string; dryRun: expected boolean, got string'))
+      .toBe('Product ID: must be a non-empty string; Dry Run: expected boolean, got string')
+    const legacyErrors = 'enabled: unknown field; totalAllocation: unknown field; consolidateInterval: unknown field'
+    expect(humanizeConfigError(legacyErrors)).toBe(legacyErrors)
+  })
+
   it('uses distinct Size Auto-Management labels that match the form', () => {
     expect(CONFIG_FIELD_LABELS).toMatchObject({
       maxCycleBuys: 'Max Cycle Buys',

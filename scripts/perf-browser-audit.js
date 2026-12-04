@@ -49,7 +49,7 @@ function instrument(browser, baseUrl) {
         metrics.pages.push({ rows: parsed.fills?.length, total: parsed.pageInfo?.total, compact: parsed.fills?.every(fill => !('rawExchangeResponse' in fill)), bytes: row.decodedBytes });
       } else if (new URL(row.url).pathname.endsWith('/config') && row.method === 'GET' && row.phase === 'validation') {
         const body = await browser.call('Network.getResponseBody', { requestId: msg.requestId });
-        metrics.changedConfigRead = JSON.parse(body.body).totalAllocation === 12345;
+        metrics.changedConfigRead = JSON.parse(body.body).regime?.baseSizeUsdc === 51;
       }
     })().catch(() => metrics.incomplete++);
     tasks.add(task);

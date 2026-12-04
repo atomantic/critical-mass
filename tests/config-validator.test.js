@@ -20,20 +20,12 @@ describe('validateConfigUpdate', () => {
     }
   });
 
-  it('passes through allowed fields with correct types', () => {
-    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      enabled: true,
-      dryRun: false,
-      productId: 'BTC-USD',
-      amount: 50,
-    });
+  it('passes through all three editable fund fields', () => {
+    const update = { regime: { baseSizeUsdc: 50 }, dryRun: false, productId: 'BTC-USD' };
+    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, update);
     assert.deepStrictEqual(errors, []);
-    assert.deepStrictEqual(value, {
-      enabled: true,
-      dryRun: false,
-      productId: 'BTC-USD',
-      amount: 50,
-    });
+    assert.deepStrictEqual(value, update);
+    assert.deepStrictEqual(Object.keys(EXCHANGE_CONFIG_SCHEMA).sort(), Object.keys(update).sort());
   });
 
   it('rejects empty and whitespace-only product IDs', () => {
@@ -44,104 +36,23 @@ describe('validateConfigUpdate', () => {
     }
   });
 
-  it('silently drops unknown fields', () => {
+  it('silently drops unknown fields in the default mode', () => {
     const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      enabled: true,
+      dryRun: true,
       __proto__injected: true,
       hackField: 'evil',
     });
     assert.deepStrictEqual(errors, []);
-    assert.deepStrictEqual(value, { enabled: true });
+    assert.deepStrictEqual(value, { dryRun: true });
   });
 
   it('rejects wrong types with error messages', () => {
     const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      enabled: 'yes',
-      amount: 'fifty',
+      dryRun: 'yes',
+      productId: 123,
     });
-    assert.equal(errors.length, 2);
-    assert.match(errors[0], /enabled.*expected boolean/);
-    assert.match(errors[1], /amount.*expected number/);
+    assert.deepStrictEqual(errors, ['dryRun: expected boolean, got string', 'productId: expected string, got number']);
     assert.deepStrictEqual(value, {});
-  });
-
-  it('enforces numeric min/max bounds', () => {
-    const { errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      intervalsToSpread: 0,
-    });
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /intervalsToSpread.*>= 1/);
-  });
-
-  it('rejects non-finite numbers', () => {
-    const { errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      amount: Infinity,
-    });
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /amount.*finite/);
-  });
-
-  it('enforces enum constraints', () => {
-    const { errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      dcaStrategy: 'invalid',
-    });
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /dcaStrategy.*one of/);
-  });
-
-  it('dcaStrategy enum matches engine-honored values (fixed, fibonacci)', () => {
-    // An inert Simple DCA key kept so stored configs and backups still
-    // validate; the removed engine only ever honored these two values.
-    for (const strategy of ['fixed', 'fibonacci']) {
-      const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, { dcaStrategy: strategy });
-      assert.deepStrictEqual(errors, [], `expected ${strategy} to be accepted`);
-      assert.deepStrictEqual(value, { dcaStrategy: strategy });
-    }
-    // 'regime' is inert in the engine and must be rejected.
-    const { errors: regimeErrors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, { dcaStrategy: 'regime' });
-    assert.equal(regimeErrors.length, 1);
-    assert.match(regimeErrors[0], /dcaStrategy.*one of/);
-  });
-
-  it('persists consolidateAfterOrders and consolidateInterval (#548)', () => {
-    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      consolidateAfterOrders: 25,
-      consolidateInterval: 'daily',
-    });
-    assert.deepStrictEqual(errors, []);
-    assert.deepStrictEqual(value, {
-      consolidateAfterOrders: 25,
-      consolidateInterval: 'daily',
-    });
-  });
-
-  it('rejects a negative consolidateAfterOrders', () => {
-    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      consolidateAfterOrders: -1,
-    });
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /consolidateAfterOrders.*>= 0/);
-    assert.deepStrictEqual(value, {});
-  });
-
-  it('rejects an out-of-enum consolidateInterval instead of silently dropping it', () => {
-    const { value, errors } = validateConfigUpdate(EXCHANGE_CONFIG_SCHEMA, {
-      consolidateInterval: 'hourly',
-    });
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /consolidateInterval.*one of/);
-    assert.deepStrictEqual(value, {});
-  });
-
-  it('EXCHANGE_CONFIG_SCHEMA includes all DEFAULTS fields', () => {
-    const expected = [
-      'enabled', 'dryRun', 'productId', 'dcaStrategy', 'intervalType',
-      'amount', 'totalAllocation', 'intervalsToSpread',
-      'sellMarkupPercent', 'holdbackPercent', 'minOrderSize', 'maxBuyPrice', 'fibBaseAmount',
-    ];
-    for (const field of expected) {
-      assert.ok(EXCHANGE_CONFIG_SCHEMA[field], `missing field: ${field}`);
-    }
   });
 
   it('covers exactly the declared preset keys and preserves every complete preset', () => {

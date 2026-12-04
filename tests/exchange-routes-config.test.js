@@ -1,17 +1,5 @@
 // @ts-check
-/**
- * Round-trip tests for PUT /api/:exchange/config (the endpoint the config
- * editor's "Save Configuration" button calls).
- *
- * Regression for the "can't save config" bug: the config editor GETs the full
- * stored fund config and PUTs it back verbatim. A fund whose persisted regime
- * block carried a key that was later removed from the engine (e.g.
- * satelliteTpEnabled) used to make the handler 400 with "Unknown regime keys",
- * so the fund became permanently unsaveable — toggling dryRun and saving
- * silently failed. The handler now DROPS unknown regime keys (keeping the
- * security intent — they're never persisted) so the save succeeds and the
- * stale key is stripped on the way through.
- */
+// Tests for the Config editor's partial PUT /api/:exchange/config writes.
 const { describe, it, afterEach, before, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -19,6 +7,8 @@ const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
 const configUtils = require('../src/config-utils');
+const { previewConversion } = require('../src/dca-converter');
+const { getStateFile } = require('../src/dca-legacy-state');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/regime-preset-contract');
 
@@ -52,16 +42,19 @@ const BASE_CONFIG = {
 
 // The seed config.json holds the fund; the first save writes the complete
 // configuration to data/config.json.
-const setupFsMocks = (base) => {
+const setupFsMocks = (base, legacyState = null) => {
+  const stateFile = getStateFile('coinbase', 'BTC-USDC');
   let userData = null; // the complete configuration written by saveConfig
   configUtils._resetConfigCacheForTests();
 
   mock.method(fs, 'existsSync', (filePath) => {
+    if (filePath === stateFile) return legacyState !== null;
     if (filePath === BASE_CONFIG_FILE) return base !== null;
     if (filePath === USER_CONFIG_FILE) return userData !== null;
     return false;
   });
   mock.method(fs, 'readFileSync', (filePath) => {
+    if (filePath === stateFile && legacyState !== null) return JSON.stringify(legacyState);
     if (filePath === USER_CONFIG_FILE && userData !== null) return JSON.stringify(userData);
     if (filePath === BASE_CONFIG_FILE && base !== null) return JSON.stringify(base);
     throw new Error(`ENOENT: ${filePath}`);
@@ -103,15 +96,15 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
 
   const reqFor = (body) => ({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body });
 
-  it('saves a full round-trip config that carries dead regime keys (no 400)', async () => {
+  it('saves a regime block that carries dead keys returned by GET', async () => {
     const { app } = setup();
 
-    // Simulate the editor: GET the full config, flip dryRun, PUT it back verbatim.
+    // A caller may reuse the regime block returned by GET.
     const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-    const fullConfig = { ...got.body, dryRun: false };
-    assert.ok('satelliteTpEnabled' in fullConfig.regime, 'precondition: GET returns the dead key');
+    const { regime } = got.body;
+    assert.ok('satelliteTpEnabled' in regime, 'precondition: GET returns the dead key');
 
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor(fullConfig));
+    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ regime, dryRun: false }));
     assert.equal(res.statusCode, 200, `save must not 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
     assert.equal(res.body.success, true);
   });
@@ -122,7 +115,7 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
     const { app, fsMocks } = setup(clean);
     const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
     const deadKeys = BASE_CONFIG.exchanges.coinbase.pairs['BTC-USDC'].regime;
-    await invoke(app, 'PUT /api/:exchange/config', reqFor({ ...got.body, dryRun: false, regime: { ...got.body.regime, ...deadKeys } }));
+    await invoke(app, 'PUT /api/:exchange/config', reqFor({ dryRun: false, regime: { ...got.body.regime, ...deadKeys } }));
 
     const after = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
     assert.equal(after.body.dryRun, false, 'dryRun change must persist');
@@ -149,7 +142,7 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
     configUtils.updateRegimeConfig('coinbase', 'BTC-USDC', corrections);
 
     const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ ...got.body, dryRun: false }));
+    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ dryRun: false, regime: got.body.regime }));
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
 
     const saved = fsMocks.user().exchanges.coinbase.pairs['BTC-USDC'];
@@ -283,7 +276,7 @@ describe('PUT /api/:exchange/config rejects out-of-range nested regime values', 
     it('saves a full config carrying optimizer output (' + label + ')', async () => {
       const { app } = setup();
       const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-      const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ ...got.body, regime: { ...got.body.regime, ...regime } }));
+      const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ regime: { ...got.body.regime, ...regime } }));
       assert.equal(res.statusCode, 200, JSON.stringify(res.body));
       const after = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
       assert.equal(after.body.regime.baseSizeUsdc, regime.baseSizeUsdc);
@@ -376,10 +369,11 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
     const { app } = setup();
 
     // Editor holds Coinbase's stale config but the query targets the Gemini ETH fund.
-    const stale = { productId: 'BTC-USDC', enabled: true, dryRun: false };
+    const stale = { productId: 'BTC-USDC', dryRun: false };
     const res = await invoke(app, 'PUT /api/:exchange/config', geminiReq(stale));
 
     assert.equal(res.statusCode, 400, `cross-market save must 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
+    assert.match(res.body.error, /traded asset must match its pair/);
   });
 
   it('does not clobber the stored ETHUSD productId when a bad save is rejected', async () => {
@@ -392,11 +386,11 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
 
   it('still allows a legitimate same-asset save (quote-only change USD→USDC)', async () => {
     const { app } = setup();
-    const res = await invoke(app, 'PUT /api/:exchange/config', geminiReq({ productId: 'ETH-USDC', totalAllocation: 12000 }));
+    const res = await invoke(app, 'PUT /api/:exchange/config', geminiReq({ productId: 'ETH-USDC' }));
 
     assert.equal(res.statusCode, 200, `same-asset save must succeed (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
     const after = await invoke(app, 'GET /api/:exchange/config', geminiReq({}));
-    assert.equal(after.body.totalAllocation, 12000, 'legitimate field change must persist');
+    assert.equal(after.body.productId, 'ETH-USDC', 'same-asset productId change must persist');
   });
 
   it('propagates fund-level live settings and surfaces an engine rejection', async () => {
@@ -417,69 +411,74 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
   });
 });
 
-// Regression for #548: the config editor sends consolidateAfterOrders and
-// consolidateInterval, but EXCHANGE_CONFIG_SCHEMA didn't list either field, so
-// validateConfigUpdate silently dropped both and the route echoed back
-// success:true with the stored (unchanged) values.
-describe('PUT /api/:exchange/config persists consolidation settings (#548)', () => {
+describe('PUT /api/:exchange/config protects legacy Simple DCA settings (#2717)', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = (base = BASE_CONFIG) => {
-    const fsMocks = setupFsMocks(base);
+  const legacyFields = {
+    enabled: false,
+    dcaStrategy: 'fibonacci',
+    intervalType: 'daily',
+    amount: 25,
+    totalAllocation: 12000,
+    intervalsToSpread: 20,
+    sellMarkupPercent: 10,
+    holdbackPercent: 8,
+    minOrderSize: 5,
+    maxBuyPrice: 500000,
+    fibBaseAmount: 10,
+    consolidateAfterOrders: 25,
+    consolidateInterval: 'daily',
+    schedulerInterval: 45000,
+    simpleDcaEnabled: true,
+    daysToSpread: 120,
+  };
+
+  const setup = (base = BASE_CONFIG, legacyState = null) => {
+    const fsMocks = setupFsMocks(base, legacyState);
+    const request = mock.fn(async () => ({ success: true }));
     const app = createFakeApp();
-    registerExchangeRoutes(app, {
-      exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
-    });
-    return { app, fsMocks };
+    registerExchangeRoutes(app, { exchangeIPCMap: { coinbase: { request } } });
+    return { app, fsMocks, request };
   };
 
   const reqFor = (body) => ({ params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' }, body });
 
-  it('rejects a mixed update with an unknown fund field without saving', async () => {
-    const { app, fsMocks } = setup();
-    const before = fsMocks.user();
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ enabled: false, unknownKey: true }));
-    assert.equal(res.statusCode, 400);
-    assert.deepEqual(res.body.errors, ['unknownKey: unknown field']);
-    assert.deepEqual(fsMocks.user(), before);
-  });
+  for (const [field, value] of Object.entries({ ...legacyFields, unknownKey: true })) {
+    it(`rejects ${field} before saving any part of a mixed update`, async () => {
+      const { app, fsMocks, request } = setup();
+      const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ dryRun: false, [field]: value }));
+      assert.equal(res.statusCode, 400);
+      assert.deepEqual(res.body.errors, [`${field}: unknown field`]);
+      assert.equal(fsMocks.user(), null);
+      assert.equal(request.mock.callCount(), 0);
+    });
+  }
 
-  it('saves and a follow-up GET reports both consolidation fields', async () => {
-    const { app } = setup();
+  it('preserves stored legacy fields and the Convert DCA preview through a regime save', async () => {
+    const base = structuredClone(BASE_CONFIG);
+    const fund = base.exchanges.coinbase.pairs['BTC-USDC'];
+    Object.assign(fund, legacyFields);
+    const legacyState = {
+      initialAllocation: legacyFields.totalAllocation,
+      usdcFundSize: 11800,
+      totalAllocated: 200,
+      assetReserves: 0.0002,
+      orders: [{ status: 'pending', orderId: 'open-sell', buyQuantity: 0.004, buyUSDC: 200 }],
+    };
+    const { app, fsMocks } = setup(base, legacyState);
+    const before = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
+    assert.equal(before.statusCode, 200);
+    assert.equal(before.body.totalAllocation, legacyFields.totalAllocation);
+    const preview = previewConversion('coinbase', 'BTC-USDC');
+    assert.deepEqual(preview.sellOrderIds, ['open-sell']);
+    assert.equal(preview.pendingCostBasis, 200);
 
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({
-      consolidateAfterOrders: 25,
-      consolidateInterval: 'daily',
-    }));
-    assert.equal(res.statusCode, 200, `save must not 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
-    assert.equal(res.body.config.consolidateAfterOrders, 25);
-    assert.equal(res.body.config.consolidateInterval, 'daily');
-
-    const after = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-    assert.equal(after.body.consolidateAfterOrders, 25, 'consolidateAfterOrders must persist');
-    assert.equal(after.body.consolidateInterval, 'daily', 'consolidateInterval must persist');
-  });
-
-  it('rejects a negative consolidateAfterOrders with a field-named 400 (not a silent drop)', async () => {
-    const { app, fsMocks } = setup();
-    const before = JSON.stringify(fsMocks.user());
-
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ consolidateAfterOrders: -1 }));
-
-    assert.equal(res.statusCode, 400, `invalid value must 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
-    assert.match(res.body.error, /consolidateAfterOrders/);
-    assert.equal(JSON.stringify(fsMocks.user()), before, 'a rejected value must never be persisted');
-  });
-
-  it('rejects an out-of-enum consolidateInterval with a field-named 400 (not a silent drop)', async () => {
-    const { app, fsMocks } = setup();
-    const before = JSON.stringify(fsMocks.user());
-
-    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ consolidateInterval: 'hourly' }));
-
-    assert.equal(res.statusCode, 400, `invalid value must 400 (got ${res.statusCode}: ${JSON.stringify(res.body)})`);
-    assert.match(res.body.error, /consolidateInterval/);
-    assert.equal(JSON.stringify(fsMocks.user()), before, 'a rejected value must never be persisted');
+    const res = await invoke(app, 'PUT /api/:exchange/config', reqFor({ regime: { baseSizeUsdc: 75 } }));
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const { regime, ...storedFields } = fsMocks.user().exchanges.coinbase.pairs['BTC-USDC'];
+    assert.equal(regime.baseSizeUsdc, 75);
+    assert.deepEqual(storedFields, { productId: fund.productId, dryRun: fund.dryRun, ...legacyFields });
+    assert.deepEqual(previewConversion('coinbase', 'BTC-USDC'), preview);
   });
 });
 
@@ -544,15 +543,6 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     });
   }
 
-  it('persists the fund-level {enabled} toggle without an engine request', async () => {
-    const result = await runSave({ enabled: false });
-    assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
-    assert.equal(result.res.body.applied, true);
-    assert.equal(result.saved.enabled, false);
-    assert.equal(result.saved.regime.enabled, true, 'a stored retired regime.enabled is left untouched');
-    assert.deepEqual(result.calls, [], 'enabled is not part of the engine view');
-  });
-
   it('sends no engine request for an empty update', async () => {
     const result = await runSave({});
     assert.equal(result.res.statusCode, 200);
@@ -562,8 +552,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
 
   for (const body of [
     null, [], 'bad', 123,
-    ...['false', 'true', 0, 1, [], {}, null].flatMap(bad => [{ dryRun: bad }, { enabled: bad }]),
-    { enabled: 'true', dryRun: false },
+    ...['false', 'true', 0, 1, [], {}, null].map(bad => ({ dryRun: bad })),
     { dry_run: false },
     { productId: 'ETH-USD' },
     { productId: '' },

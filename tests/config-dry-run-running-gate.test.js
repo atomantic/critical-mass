@@ -87,7 +87,7 @@ describe('Dry Run changes only while the fund is stopped (#2638)', () => {
 
   for (const [label, body] of [
     ['a Dry Run change', { dryRun: false }],
-    ['a Dry Run change with other settings', { dryRun: false, enabled: false, regime: { baseSizeUsdc: 25 } }],
+    ['a Dry Run change with other settings', { dryRun: false, regime: { baseSizeUsdc: 25 } }],
   ]) {
     it(`answers 409 to ${label} on a running fund and leaves the config file byte-identical`, async () => {
       markRunning(REGIME_PAIR);
