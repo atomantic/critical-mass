@@ -20,7 +20,19 @@ describe('upsertCandles', () => {
     assert.deepEqual(upsertCandles([], []), []);
   });
 
-  it('preserves the backtest compatibility export', () => {
-    assert.equal(require('../src/backtest-engine').upsertCandles, upsertCandles);
+  it('upsertCandles REPLACES a stale partial with the completed same-timestamp candle', () => {
+    const HOUR = 60 * 60 * 1000;
+    const partial = [
+      { timestamp: 0, open: 1, high: 1, low: 1, close: 1, volume: 1 },
+      { timestamp: HOUR, open: 2, high: 2, low: 2, close: 2, volume: 1 }, // partial boundary bucket
+    ];
+    const completed = [
+      { timestamp: HOUR, open: 2, high: 9, low: 1, close: 8, volume: 50 }, // same ts, full range
+    ];
+    const merged = upsertCandles(partial, completed);
+    assert.equal(merged.length, 2, 'no duplicate timestamps');
+    const boundary = merged.find(c => c.timestamp === HOUR);
+    assert.equal(boundary.high, 9, 'completed candle must overwrite the partial');
+    assert.equal(boundary.volume, 50);
   });
 });

@@ -21,16 +21,14 @@ const getTabsForStrategy = (strategy) => {
   ]
 
   if (strategy === 'regime') {
-    // Regime strategy: no charts/backtest/optimizer (charts live on the Dashboard)
+    // Regime strategy: no charts (charts live on the Dashboard)
     return commonTabs
   }
 
-  // DCA strategies get charts, backtest and optimizer
+  // DCA strategies get charts
   return [
     ...commonTabs.slice(0, 3), // Dashboard, Cost Basis, Transactions
     { name: 'Charts', path: '/charts' },
-    { name: 'Backtest', path: '/backtest' },
-    { name: 'Optimizer', path: '/optimizer' },
     ...commonTabs.slice(3), // Config, API Keys, Logs
   ]
 }
