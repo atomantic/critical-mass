@@ -627,8 +627,7 @@ const getRegimeConfig = (exchange, pair) => {
  * the wrong argument and wrote to the wrong fund. Every current caller
  * already resolves `pair` first (`fundRoute` or `resolveConfiguredPair`),
  * so this only turns a latent trap for a future caller into an immediate
- * `TypeError`. Use `updateExchangeRegimeConfig` for the legacy default-fund
- * form.
+ * `TypeError`.
  *
  * @param {string} exchange - Exchange name
  * @param {string} pair - Pair name
@@ -643,19 +642,6 @@ const updateRegimeConfig = (exchange, pair, updates) => {
     regime: { ...(block.regime || {}), ...(updates || {}) },
   }));
 };
-
-/**
- * Update regime configuration for the default fund of an exchange (legacy
- * single-fund alias). New code should resolve a pair and call
- * `updateRegimeConfig` directly.
- *
- * @param {string} exchange - Exchange name
- * @param {Partial<RegimeStrategyConfig>} updates - Regime config updates
- * @returns {MultiExchangeConfig} Updated full configuration
- */
-const updateExchangeRegimeConfig = (exchange, updates) => (
-  updateRegimeConfig(exchange, getDefaultPair(exchange) || DEFAULTS.productId, updates)
-);
 
 // Settings share fund writes' lock and fresh read through mutateConfig.
 const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({
@@ -751,7 +737,6 @@ module.exports = {
   // Regime strategy
   getRegimeConfig,
   updateRegimeConfig,
-  updateExchangeRegimeConfig,
   // Notifications
   getNotificationConfig,
   updateNotificationConfig,

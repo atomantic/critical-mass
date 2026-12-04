@@ -35,7 +35,8 @@ const {
   OWNER_DIR,
   STATUS,
 } = require('../src/restore-apply');
-const { createBackup, restoreBackup } = require('../src/backup-service');
+const { createBackup } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };

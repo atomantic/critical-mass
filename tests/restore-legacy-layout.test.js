@@ -23,7 +23,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createBackup, restoreBackup, inspectBackup, stageRestore } = require('../src/backup-service');
+const { createBackup, inspectBackup, stageRestore } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { inspectLegacyLayout } = require('../src/layout-preflight');
 const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/migration');
 const { JOURNAL_FILENAME } = require('../src/restore-apply');

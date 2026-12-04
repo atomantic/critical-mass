@@ -21,16 +21,6 @@ const ARBITRAGE_DEFAULTS = arbitrage.defaults;
 const ARBITRAGE_CONFIG_SCHEMA = arbitrage.schema;
 
 /**
- * Numeric fields: [min, max, integer], derived from the schema.
- * @type {Record<string, [number, number, boolean]>}
- */
-const ARBITRAGE_NUMERIC_BOUNDS = Object.fromEntries(
-  Object.entries(/** @type {Record<string, import('../schema-validate').Rule>} */ (ARBITRAGE_CONFIG_SCHEMA))
-    .filter(([, rule]) => rule.type === 'number')
-    .map(([key, rule]) => [key, [Number(rule.min), Number(rule.max), Boolean(rule.integer)]]),
-);
-
-/**
  * Create the settings service using the facade-owned config operations.
  * @param {Parameters<typeof createSection>[1]} deps
  */
@@ -53,6 +43,5 @@ module.exports = {
   ARBITRAGE_CONFIG_SCHEMA,
   ARBITRAGE_DEFAULTS,
   ARBITRAGE_VENUE_IDS,
-  ARBITRAGE_NUMERIC_BOUNDS,
   ARBITRAGE_POLL_INTERVAL_BOUNDS,
 };
