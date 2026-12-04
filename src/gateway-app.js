@@ -243,7 +243,7 @@ const createGateway = () => {
   });
   const rescheduleBackupTimer = () => backupScheduler.reschedule();
 
-  const sharedDeps = { trackBackgroundWork: gatewayShutdown.track, io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
+  const sharedDeps = { io, calculateCostBasis, getNextTradeInfo, readJSON, writeJSON, DATA_DIR, notifier, exchangeIPCMap, rescheduleBackupTimer };
 
   features.register(routes, io);
   require('./routes/ai-routes')(routes, { providers });
@@ -257,7 +257,6 @@ const createGateway = () => {
   require('./routes/exchange-routes')(routes, sharedDeps);
   require('./routes/regime-routes')(routes, sharedDeps);
   require('./routes/keys-routes')(routes, sharedDeps);
-  require('./routes/backtest-routes')(routes, sharedDeps);
 
   // ============ Health Aggregation ============
 

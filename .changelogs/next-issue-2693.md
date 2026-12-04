@@ -1,0 +1,1 @@
+- The Backtest and Optimizer tabs and their `/api/:exchange/backtest/*` and `/api/:exchange/optimizer/*` routes are removed, because they simulated Simple DCA only and never touched a live fund. Price-cache and optimizer-cache files already on disk are left in place, and the backup "Include price cache" setting still applies to them.

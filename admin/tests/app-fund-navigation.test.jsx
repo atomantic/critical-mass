@@ -17,7 +17,6 @@ vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }
 vi.mock('../src/components/arbitrage/Dashboard', () => ({ default: () => <h1>Arbitrage dashboard</h1> }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => null }))
 vi.mock('../src/components/RegimeDashboard', () => ({ default: () => <h1>Regime dashboard</h1> }))
-vi.mock('../src/components/Backtest', () => ({ default: () => <h1>DCA backtest</h1> }))
 vi.mock('../src/components/ConfigEditor', () => ({
   default: ({ exchange, pair }) => <h1>Config for {exchange}/{pair}</h1>,
 }))
@@ -96,29 +95,6 @@ it('sends unmatched routes to Overview without selecting a fallback fund', async
   mount('/unknown/path/to/panel')
   await waitFor(() => expect(window.location.pathname).toBe('/'))
   expect(screen.queryByRole('navigation', { name: 'Fund views' })).toBeNull()
-})
-
-it('uses the selected pair strategy when switching on the same exchange', async () => {
-  const dcaFunds = ['ETHUSD', 'SOLUSD'].map(productId => ({ name: 'gemini', productId, strategy: 'dca', enabled: true }))
-  mockApi([
-    'GET /api/exchanges',
-    'GET /api/gemini/regime/status?pair=BTCUSD',
-    'GET /api/gemini/summary?pair=ETHUSD',
-    'GET /api/gemini/summary?pair=SOLUSD',
-  ], async url => response(url === '/api/exchanges'
-    ? { exchanges: [geminiFund, ...dcaFunds], simpleDcaEnabled: true }
-    : { config: {}, status: { isRunning: false } }))
-  mount('/Gemini/ethusd/backtest')
-  await screen.findByRole('link', { name: 'Backtest' })
-  fireEvent.click(screen.getByRole('button', { name: /gemini\s*\/\s*ETHUSD/i }))
-  fireEvent.click(screen.getByText('SOLUSD'))
-  await waitFor(() => expect(window.location.pathname).toBe('/gemini/SOLUSD/backtest'))
-  expect(screen.getByRole('link', { name: 'Backtest' }).getAttribute('href')).toBe('/gemini/SOLUSD/backtest')
-
-  fireEvent.click(screen.getByRole('button', { name: /gemini\s*\/\s*SOLUSD/i }))
-  fireEvent.click(screen.getByText('BTCUSD'))
-  await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTCUSD'))
-  expect(screen.queryByRole('link', { name: 'Backtest' })).toBeNull()
 })
 
 it('creates a fund from Overview and waits for the shell list before opening Config', async () => {

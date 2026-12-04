@@ -20,8 +20,6 @@ const routeComponents = [
   'ChartsDCA',
   'CostBasisDCA',
   'CostBasisRegime',
-  'Backtest',
-  'Optimizer',
   'Overview',
   'KeysConfig',
   'NotificationsConfig',

@@ -263,7 +263,6 @@ describe('API error response contract', () => {
   for (const [moduleName, method, route, expectedStatus, requestBody] of [
     ['ai-routes', 'POST', '/api/providers', 400, {}],
     ['arbitrage-routes', 'PUT', '/api/arbitrage/config', 400, { enabled: 'yes', quoteCurrencies: [] }],
-    ['backtest-routes', 'GET', '/api/coinbase/backtest/prices?intervals=bad', 400],
     ['btc-feed-routes', 'GET', '/api/btc-feed/seconds?seconds=0', 400],
     ['candle-routes', 'GET', '/api/candles/unsupported', 400],
     ['exchange-routes', 'PUT', `/api/coinbase/config${pair}`, 400, { regime: invalidRegime }],

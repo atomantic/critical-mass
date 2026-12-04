@@ -12,7 +12,7 @@ import RetryBanner from './components/ui/RetryBanner'
 
 import {
   routePaths, Dashboard, ConfigEditor, TransactionsDCA, TransactionsRegime, ChartsDCA,
-  CostBasisDCA, CostBasisRegime, Backtest, Optimizer, Overview, KeysConfig, NotificationsConfig,
+  CostBasisDCA, CostBasisRegime, Overview, KeysConfig, NotificationsConfig,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
@@ -30,7 +30,6 @@ const fundPageTitles = [
   [routePaths.transactions, 'Transactions'],
   [routePaths.charts, 'Charts'],
   [routePaths.config, 'Configuration'],
-  [routePaths.backtest, 'Backtest'],
   [routePaths.logs, 'Engine Logs'],
 ]
 
@@ -128,7 +127,7 @@ function AppContent() {
   const { addToast } = useToast()
   const {
     urlExchange, urlPair, isFundRoute, currentExchange, currentPair, currentStrategy,
-    exchanges, exchangesLoaded, simpleDcaEnabled, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
+    exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     summary, loading, error, summaryWanted, pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     tabs, isActiveTab, buildPath,
@@ -140,7 +139,6 @@ function AppContent() {
   })
 
   const fundTitle = isFundRoute && fundPageTitles.find(([path]) =>
-    (path !== routePaths.backtest || (simpleDcaEnabled && currentStrategy !== 'regime')) &&
     matchPath(path, location.pathname),
   )?.[1]
 
@@ -289,12 +287,6 @@ function AppContent() {
                         : <ChartsDCA summary={summary} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} />
                     } />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} config={summary?.config} loadError={error || (!loading && !summary?.config ? 'Configuration is unavailable' : null)} onRetry={fetchData} onSave={refreshFund} exchange={currentExchange} pair={currentPair} strategy={currentStrategy} engineRunning={regimeRunning} />} />
-
-                    {/* DCA-only routes (backtest, optimizer) */}
-                    {simpleDcaEnabled && currentStrategy !== 'regime' && <>
-                      <Route path={routePaths.backtest} element={<Backtest summary={summary} exchange={currentExchange} pair={currentPair} quoteCurrency={getQuoteCurrency(summary?.config?.productId)} />} />
-                      <Route path={routePaths.optimizer} element={<Optimizer key={`${currentExchange}:${currentPair}`} exchange={currentExchange} pair={currentPair} onApply={refreshFund} />} />
-                    </>}
 
                     {/* API Keys - in sub-nav tabs */}
                     <Route path={routePaths.keys} element={<KeysConfig key={currentExchange} exchange={currentExchange} funds={exchanges.filter(e => e.name === currentExchange)} onSave={fetchExchanges} />} />

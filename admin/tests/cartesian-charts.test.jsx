@@ -5,7 +5,6 @@ import { BrowserRouter } from '../src/lib/router'
 import { TooltipContent } from '../src/components/charts/primitives/Tooltip'
 import { CartesianChart } from '../src/components/charts/primitives/CartesianChart'
 import BTCPriceChart from '../src/components/charts/BTCPriceChart'
-import Backtest from '../src/components/Backtest'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import PriceChart from '../src/components/updown/PriceChart'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
@@ -177,54 +176,6 @@ describe('BTCPriceChart', () => {
     expect(tooltipRows(container)).toEqual(['Price : $50,300'])
     fireEvent.mouseLeave(container.querySelector('rect.overlay'))
     expect(container.querySelector('.chart-tooltip')).toBeNull()
-  })
-})
-
-const snapshots = [
-  { date: '2026-01-01', usdcBalance: 4000, assetValue: 2000, totalValue: 6000, assetPrice: 50000 },
-  { date: '2026-01-02', usdcBalance: 5000, assetValue: 4000, totalValue: 9000, assetPrice: 52000 },
-  { date: '2026-01-03', usdcBalance: 6000, assetValue: 6000, totalValue: 12000, assetPrice: 61000 },
-]
-
-const backtestResult = {
-  success: true,
-  params: { productId: 'BTC-USDC', intervals: 3, intervalType: 'daily' },
-  intervalSnapshots: snapshots,
-  pendingOrders: [],
-  metrics: {
-    fundSize: 10000, roiBasis: 10000, totalInvested: 9000, totalValue: 12000, roi: 20, finalUSDC: 6000,
-    assetReserves: 0.01, btcOnOrders: 0.09, totalAsset: 0.1, endPrice: 61000, assetValue: 6000,
-    sellsFilled: 1, totalSells: 3, fillRate: 33, avgIntervalsToFill: 1, totalFees: 1, totalRebates: 0.5,
-    netFees: 0.5, startPrice: 50000, startDate: '2026-01-01T00:00:00Z', endDate: '2026-01-03T00:00:00Z',
-    finalAvailableFunds: 6000, intervalsSkipped: 0, intervalsBought: 3,
-  },
-}
-
-describe('Backtest portfolio chart', () => {
-  it('stacks balances, labels both axes and shows the hovered snapshot', async () => {
-    stubBox(600, 320)
-    mockApi(['POST /api/coinbase/backtest/run?pair=BTC-USDC'], async () => Response.json(backtestResult))
-    const { container } = render(<Backtest pair="BTC-USDC" summary={{ config: { productId: 'BTC-USDC', totalAllocation: 10000 } }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Run Backtest' }))
-    await screen.findByText('Portfolio Composition Over Time')
-
-    const [xAxis, usdAxis, priceAxis] = axes(container)
-    expect(tickLabels(xAxis)).toEqual(['01-01', '01-02', '01-03'])
-    expect(tickLabels(usdAxis)).toEqual(['$0k', '$2k', '$4k', '$6k', '$8k', '$10k', '$12k'])
-    expect(tickLabels(priceAxis)).toEqual(['$0k', '$10k', '$20k', '$30k', '$40k', '$50k', '$60k', '$70k'])
-    // Recharts ordering: legend entries by value, tooltip rows by series name.
-    expect([...container.querySelectorAll('.chart-legend li')].map((li) => li.textContent))
-      .toEqual(['BTC Value', 'Total Value', 'USDC', 'basePrice'])
-
-    // The asset area sits on the USDC balance: its first top point is 4000 + 2000 = 6000,
-    // halfway up the 256px plot (320 - 24 legend - 2×5 margin - 30 axis) that starts at y 5.
-    const assetArea = container.querySelectorAll('.series-area path[stroke="none"]')[1]
-    expect(assetArea.getAttribute('d')).toMatch(/^M65,133C/)
-
-    // 470px plot (600 - 2×5 margin - 2×60 axes), so index 2 is the right edge.
-    fireEvent.mouseMove(container.querySelector('rect.overlay'), { clientX: 470, clientY: 10 })
-    expect(container.querySelector('.chart-tooltip p').textContent).toBe('Date: 2026-01-03')
-    expect(tooltipRows(container)).toEqual(['BTC Value : $6,000.00', 'Total Value : $12,000.00', 'USDC : $6,000.00', 'BTC Price : $61,000.00'])
   })
 })
 

@@ -1,7 +1,6 @@
 import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import Optimizer from '../src/components/Optimizer'
 import Dashboard from '../src/components/Dashboard'
 import useDcaConversion from '../src/components/regime/useDcaConversion'
 import EmptyRegimeState from '../src/components/regime/EmptyRegimeState'
@@ -12,30 +11,6 @@ beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 const ok = body => Response.json(body)
 const fail = (status, body = {}) => jsonReply(body, status)
-
-const cached = {
-  cached: true, fundSize: 5000, cachedAt: 1, totalCombinations: 1, duration: 1000, topResults: [],
-  config: { intervals: ['daily'], markups: [2], periods: ['30D'], feePercent: 0, rebatePercent: 0 },
-  bestResult: { metrics: { totalValue: 1, roi: 1, fillRate: 1 }, params: { intervalType: 'daily', intervalBuyAmount: 1, sellMarkupPercent: 2, holdbackPercent: 0, period: '30D' } },
-}
-
-it('optimizer keeps results and shows the error when clearing the cache fails', async () => {
-  mockApi(['DELETE /api/coinbase/optimizer/cache?pair=BTC-USDC', 'GET /api/coinbase/optimizer/cache?pair=BTC-USDC'], async (url, opts = {}) => {
-    if (opts.method === 'DELETE') return fail(500, { success: false, error: 'unlink failed' })
-    return ok(cached)
-  })
-  render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
-  const clear = await screen.findByRole('button', { name: /clear cache/i })
-  fireEvent.click(clear)
-  expect(await screen.findByText(/Could not clear cached results\. unlink failed/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /clear cache/i })).toBeTruthy()
-})
-
-it('optimizer shows an error instead of "no cached results" when the cache read returns 500', async () => {
-  mockApi(['GET /api/coinbase/optimizer/cache?pair=BTC-USDC'], async () => fail(500, { error: 'disk error' }))
-  render(<Optimizer pair="BTC-USDC" exchange="coinbase" />)
-  expect(await screen.findByText(/Could not load cached optimizer results\. disk error/)).toBeTruthy()
-})
 
 it('DCA state read failure keeps dcaState null, reports the error and recovers on retry', async () => {
   let down = true

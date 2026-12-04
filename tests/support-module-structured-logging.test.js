@@ -17,7 +17,6 @@ const { fetchFeed } = require('../src/sentinel/feed-poller');
 /** Every source file that must be free of console.* and the bare log() helper. */
 const GUARDED_SOURCES = [
   '../src/routes/ai-routes.js',
-  '../src/routes/backtest-routes.js',
   '../src/routes/exchange-routes.js',
   '../src/routes/keys-routes.js',
   '../src/routes/regime-routes.js',

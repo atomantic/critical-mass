@@ -15,6 +15,9 @@
 const { describe, it } = require('node:test');
 const { EventEmitter } = require('node:events');
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DATA_DIR } = require('../src/paths');
 const exchanges = require('../src/exchanges');
 const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
@@ -117,7 +120,7 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true } = {}) =
   // Only what start() does is under test; construction logs its sign-in mode.
   logs.length = 0;
   gateway.start();
-  return { bind, started, logs, exits, bindArgs, watchArgs, scans, enroll: () => { hasPassword = true; passwordChanged(); } };
+  return { gateway, bind, started, logs, exits, bindArgs, watchArgs, scans, enroll: () => { hasPassword = true; passwordChanged(); } };
 };
 
 describe('gateway startup order', () => {
@@ -140,6 +143,26 @@ describe('gateway startup order', () => {
       'logRotator.start', 'rescheduleBackupTimer', 'reportDcaDeprecation', 'interval:30000', 'checkAndRunIntervalTrade',
     ]);
     assert.ok(!started.includes('interval:60000'), 'exchange validation needs no refresh timer');
+  });
+
+  it('leaves price-cache and optimizer-cache files already on disk untouched across start and shutdown', async (t) => {
+    const dir = path.join(DATA_DIR, 'coinbase');
+    const files = {
+      'btc-usdc-price-cache-1hour.json': '{"candles":[{"timestamp":0,"close":1}]}\n',
+      'optimizer-cache-btc-usdc.json': '{"cached":true,"topResults":[]}\n',
+    };
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+    t.after(() => { for (const name of Object.keys(files)) fs.rmSync(path.join(dir, name), { force: true }); });
+
+    const { gateway, bind, exits } = runStartBlock(t);
+    bind.resolve([]);
+    await settle();
+    await gateway.shutdown('SIGTERM');
+    assert.equal(exits.length, 1, 'shutdown ran to its exit');
+    for (const [name, body] of Object.entries(files)) {
+      assert.equal(fs.readFileSync(path.join(dir, name), 'utf8'), body, `${name} is unchanged`);
+    }
   });
 
   it('exits non-zero on a bind failure without starting anything', async (t) => {
@@ -242,6 +265,13 @@ it('validates exchange params against additions and removals on the next request
     assert.equal(await check('coinbase'), 400);
     assert.equal(await check('gemini'), 200);
     assert.equal(await check('Gemini'), 400);
+
+    // The Simple DCA Backtest and Optimizer routes are gone and answer the gateway's JSON 404.
+    for (const route of ['/api/coinbase/backtest/run', '/api/coinbase/optimizer/run']) {
+      const res = await fetch(`http://127.0.0.1:${port}${route}`, { method: 'POST' });
+      assert.equal(res.status, 404, route);
+      assert.deepEqual(await res.json(), { success: false, error: 'Not found' });
+    }
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(() => resolve(undefined)));

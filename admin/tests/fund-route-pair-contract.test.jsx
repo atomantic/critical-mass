@@ -20,7 +20,7 @@ const funds = [
   { name: 'coinbase', pair: regimePair, productId: regimePair, strategy: 'regime', enabled: true },
   { name: 'coinbase', pair: dcaPair, productId: dcaPair, strategy: 'dca', enabled: true },
 ]
-const fundPaths = /^\/(?:config|state|status|summary|candles|sync|trade|resume-pending-buy|consolidate|reconcile-placement-intent|retry-failed-sell|backtest\/run|optimizer\/[^/]+|regime\/.+)$/
+const fundPaths = /^\/(?:config|state|status|summary|candles|sync|trade|resume-pending-buy|consolidate|reconcile-placement-intent|retry-failed-sell|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }
 const reply = (data, status = 200) => jsonReply(data, status)
 const requests = []
@@ -40,7 +40,6 @@ beforeEach(() => {
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/keys',
-    'GET /api/coinbase/optimizer/cache?pair=ETH-USDC',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
@@ -69,8 +68,6 @@ beforeEach(() => {
     'GET /api/updown/candles',
     'GET /api/updown/providers',
     'GET /api/updown/up-dip',
-    'POST /api/coinbase/backtest/run?pair=ETH-USDC',
-    'POST /api/coinbase/optimizer/run?pair=ETH-USDC',
   ], async (input, options) => {
     const url = new URL(input, window.location.origin)
     const { pathname } = url
@@ -101,7 +98,6 @@ beforeEach(() => {
     if (path === '/regime/chart-data') return reply({ data: {} })
     if (path === '/state' || path === '/regime/open-orders') return reply({ orders: [] })
     if (path === '/status') return reply({ currentPrice: 100 })
-    if (path === '/backtest/run' || path === '/optimizer/run') return reply({ success: false, error: 'Fixture does not run simulations' }, 400)
     return reply({ success: true })
   })
 })
@@ -161,8 +157,6 @@ it.each([
   [dcaPair, '/transactions', 'No transactions found', '/summary'],
   [dcaPair, '/charts', 'Price History with Buy/Sell Targets & Cost Basis', '/summary'],
   [dcaPair, '/cost-basis', /no cost basis data available/i, '/status'],
-  [dcaPair, '/backtest', 'Backtest Configuration', '/backtest/run', /run backtest/i],
-  [dcaPair, '/optimizer', 'DCA Parameter Optimizer', '/optimizer/run', /run \d+ tests/i],
   [dcaPair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
   [dcaPair, '/logs', 'Tail:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
