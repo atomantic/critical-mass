@@ -1,0 +1,1 @@
+- Overview fund cards and the Systems body-type cards now use lightweight 2D previews, so those pages no longer open extra WebGL contexts or download Three.js up front.
