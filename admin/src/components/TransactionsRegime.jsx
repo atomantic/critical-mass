@@ -1,5 +1,4 @@
 import { inputClassName } from './ui/FormControls'
-import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
@@ -18,7 +17,7 @@ import StoppedBanner from './regime/StoppedBanner'
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
 
-function TransactionsRegime({ exchange = 'coinbase', pair }) {
+function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [openOrders, setOpenOrders] = useState([])
@@ -52,10 +51,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair }) {
     return () => clearTimeout(timer)
   }, [cycleSearch, settledCycleSearch, selection])
 
-  // Config is stable between edits. A fund change explicitly invalidates it;
-  // polling never fetches it.
-  const { data: config } = useOwnedResource(`/api/${exchange}/config${pairQuery}`)
-  const productId = config?.config?.productId || config?.productId
   useEffect(() => {
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
     setOpenOrders([])

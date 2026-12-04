@@ -11,9 +11,10 @@ import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
-import { useState, useLayoutEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
+import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify } from './useToast'
@@ -33,31 +34,26 @@ function editableFund(config) {
   return { ...fund, regime: regime && editableRegime }
 }
 
-const instantSettings = config => ({
-  dryRun: config?.dryRun,
-})
-
-function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, engineRunning = null, loadError, onRetry }) {
-  const [savedConfig, setSavedConfig] = useState(initialConfig)
-  const [savedToggles, setSavedToggles] = useState(() => instantSettings(initialConfig))
-  const [optimisticToggle, setOptimisticToggle] = useState(null)
-  const [toggleBusy, setToggleBusy] = useState(false)
+function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
+  const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
   const [errorKeys, setErrorKeys] = useState([])
   const [expandedPresets, setExpandedPresets] = useState(new Set())
-  // Fund saves and immediate toggles share a synchronous transport gate. An
-  // older background poll cannot replace a write's acknowledged values.
-  const pendingWrite = useRef(0)
+  // Both write paths share a synchronous lock.
+  const writing = useRef(false)
   const notAppliedSave = useRef(false)
-  // Losing the authoritative config closes this draft until a retry succeeds.
-  const scope = JSON.stringify([exchange, pair, Boolean(initialConfig)])
-  const latestScope = useRef({ scope })
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
+  const configUrl = `/api/${exchange}/config${pairQuery}`
+  const {
+    data: savedConfig, error: configError, loading: configLoading,
+    reload: loadConfig, setData: setSavedConfig,
+  } = useOwnedResource(configUrl, { errorMessage: 'Configuration is unavailable' })
+  const loadError = configError || (!configLoading && !savedConfig ? 'Configuration is unavailable' : null)
 
   const { draft, baseline, dirty: isDirty, saving, setField, reset, submit, getDraftState } = useDraftConfig({
-    saved: editableFund(latestScope.current.scope === scope ? savedConfig : initialConfig),
+    saved: editableFund(savedConfig),
     save: saveFund,
-    scope,
+    scope: configUrl,
     feedback(type, message) {
       // A saved-but-not-applied result already raised its own warning.
       if (type === 'success' && notAppliedSave.current) notAppliedSave.current = false
@@ -74,44 +70,43 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     setField: setPreset, reset: resetPresets, submit: submitPresets,
   } = useDraftConfig({ saved: presets, save: savePresets })
 
-  useLayoutEffect(() => {
-    const changed = latestScope.current.scope !== scope
-    if (changed) latestScope.current = { scope }
-    if (!changed && pendingWrite.current > 0) return
-    setSavedConfig(initialConfig)
-    if (changed || !getDraftState().dirty) setSavedToggles(instantSettings(initialConfig))
-  }, [getDraftState, initialConfig, scope])
-
-  const config = draft && {
-    ...draft,
-    dryRun: optimisticToggle?.key === 'dryRun' ? optimisticToggle.value : savedToggles.dryRun,
+  const canRefreshConfig = () => !getDraftState().dirty && !writing.current
+  const refreshConfig = () => {
+    if (canRefreshConfig()) return loadConfig()
   }
+  useRealtimeRefresh({
+    events: ['regime:changed', 'regime:state', 'trade:event'],
+    filter: event => canRefreshConfig() && event?.exchange === exchange && (!event.pair || !pair || event.pair === pair),
+    minIntervalMs: 5000,
+    onRefresh: refreshConfig,
+  })
 
+  const config = draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
   const dryRunLocked = engineRunning === true
+  // Both fund writes lock the fund controls while presets remain editable.
+  const locked = saving || optimisticDryRun !== null
+  const configRetry = loadError && (
+    <RetryBanner
+      variant="inline"
+      className="mt-4"
+      message={`Failed to load configuration. ${loadError}`}
+      onRetry={loadConfig}
+      retryLabel="Retry configuration"
+      retrying={configLoading}
+      disabled={locked}
+      size="inline"
+      buttonVariant="link"
+    />
+  )
 
-  // Do not render editable defaults or retain a previous draft when this fund's
-  // summary has not arrived. All hooks stay above this gate so Retry can mount
-  // the real form only once its own authoritative config is available.
-  if (!initialConfig || !config) {
+  if (!savedConfig || !config) {
     return (
       <Card>
         <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
         <Button disabled>Save Configuration</Button>
-        {loadError ? (
-          <RetryBanner
-            variant="inline"
-            className="mt-4"
-            message={<>Failed to load configuration: {loadError}</>}
-            onRetry={onRetry}
-            retryLabel="Retry configuration"
-            size="inline"
-            buttonVariant="link"
-          />
-        ) : (
-          <LoadingState as="p" message="Loading configuration..." className="mt-4" />
-        )}
+        {configLoading ? <LoadingState as="p" message="Loading configuration..." className="mt-4" /> : configRetry}
       </Card>
     )
   }
@@ -149,12 +144,10 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline)
     if (!Object.keys(savePayload).length) return draft
-    const owner = latestScope.current
-    pendingWrite.current += 1
+    writing.current = true
     setErrorKeys([])
     try {
       const { kind, message, config: savedFund, data } = await saveFundConfig(exchange, pairQuery, savePayload)
-      if (owner !== latestScope.current) return draft
       const result = data || {}
       const confirmed = savedFund ?? config
       if (kind === 'notApplied') {
@@ -165,16 +158,15 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
         throw new Error(message)
       }
       setSavedConfig(confirmed)
-      setSavedToggles(instantSettings(confirmed))
       onSave?.()
       return editableFund(confirmed)
     } finally {
-      pendingWrite.current -= 1
+      writing.current = false
     }
   }
 
   const handleSave = () => {
-    if (isDirty && pendingWrite.current === 0) return submit()
+    if (isDirty && !writing.current) return submit()
   }
 
   const handleReset = () => {
@@ -184,55 +176,33 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
 
   // Instant toggles save immediately and acknowledge only the setting they own.
   // Keeping them outside the draft preserves any unrelated pending edits.
-  const persistToggle = async (label, doFetch, optimistic, adoptToggle) => {
-    const owner = latestScope.current
-    pendingWrite.current += 1
-    setToggleBusy(true)
-    setOptimisticToggle(optimistic)
+  const handleToggleDryRun = async () => {
+    if (writing.current || dryRunLocked) return
+    const next = !config.dryRun
+    writing.current = true
+    setOptimisticDryRun(next)
     try {
-      const { kind, message, config: saved } = await doFetch()
-      if (owner !== latestScope.current) return
-      if (kind === 'applied') {
-        setSavedToggles(previous => adoptToggle(previous, saved))
-        notify('success', `${label} saved`)
+      const { kind, message, config: saved } = await saveFundConfig(exchange, pairQuery, { dryRun: next })
+      if (kind === 'applied' || kind === 'notApplied') {
+        setSavedConfig(previous => ({ ...previous, dryRun: saved?.dryRun ?? next }))
         onSave?.()
-      } else if (kind === 'notApplied') {
-        setSavedToggles(previous => adoptToggle(previous, saved))
-        notify('warning', `${label} saved, but the live engine is still using the previous setting. Restart the engine to apply it.`)
-        onSave?.()
+        if (kind === 'applied') notify('success', 'Dry Run saved')
+        else notify('warning', 'Dry Run saved, but the live engine is still using the previous setting. Restart the engine to apply it.')
       } else {
         notify('error', message)
       }
     } finally {
-      setOptimisticToggle(null)
-      pendingWrite.current -= 1
-      setToggleBusy(false)
+      setOptimisticDryRun(null)
+      writing.current = false
     }
   }
-
-  const handleToggleDryRun = () => {
-    if (pendingWrite.current > 0 || dryRunLocked) return // a write is in flight, or the fund is running
-    const next = !config.dryRun
-    persistToggle(
-      'Dry Run',
-      () => saveFundConfig(exchange, pairQuery, { dryRun: next }),
-      { key: 'dryRun', value: next },
-      (prev, saved) => ({ ...prev, dryRun: saved?.dryRun ?? next }),
-    )
-  }
-
-  // Render-state mirror of pendingWrite: true while a save or toggle is in
-  // flight. Drives the disabled state of every fund-config control (inputs,
-  // selects, the Dry Run toggle, Save, Reset) so the two write paths can't be
-  // interleaved from the UI, while global preset editing
-  // (savingPresets/presetsDirty) stays on its own, independent gate.
-  const locked = saving || toggleBusy
 
   const quoteCurrency = getQuoteCurrency(config.productId)
   const baseCurrency = getBaseCurrency(config.productId)
 
   return (
     <div>
+      {configRetry}
       {/* Sticky action bar for fund configuration save/reset */}
       <div className="sticky top-0 z-10 bg-gray-800 border-b border-gray-700 p-4 mb-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -290,7 +260,7 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
 
         {/* Regime Engine Settings - 2-column card grid */}
         <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(initialConfig?.productId)} />
+          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(savedConfig?.productId)} />
           <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
           <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
           <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />

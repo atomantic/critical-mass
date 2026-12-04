@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -22,11 +22,9 @@ const fillsBody = {
   pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
 }
 
-function stubTransactions({ statusDown, configDown }) {
-  const state = { statusDown, configDown }
+function stubTransactions({ statusDown } = {}) {
+  const state = { statusDown }
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USD',
-    'GET /api/coinbase/config?pair=SOL-USD',
     'GET /api/coinbase/regime/fills?pair=BTC-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=SOL-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USD',
@@ -41,7 +39,6 @@ function stubTransactions({ statusDown, configDown }) {
     if (url.includes('/regime/status')) return state.statusDown ? fail(503) : ok({ status: { isDryRun: true } })
     if (url.includes('/regime/open-orders')) return ok({ orders: [] })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
-    return state.configDown ? fail(500) : ok({ config: { productId: 'ETH-USD' } })
   })
   return state
 }
@@ -59,7 +56,6 @@ it('transactions shows the unreachable banner for a failed status read and recov
 
 it('transactions treats a 2xx status with an unreadable body as unavailable without failing fills', async () => {
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USD',
     'GET /api/coinbase/regime/fills?pair=BTC-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USD',
     'GET /api/coinbase/regime/open-orders?pair=BTC-USD',
@@ -70,7 +66,6 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
     if (url.includes('/regime/status')) return new Response('Invalid JSON')
     if (url.includes('/regime/open-orders')) return ok({ orders: [] })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
-    return ok({ config: { productId: 'BTC-USD' } })
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
   expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
@@ -78,8 +73,8 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
   expect(screen.queryByText(/Open orders unavailable/)).toBeNull()
 })
 
-it('transactions uses the fund base currency from pair when the config read fails', async () => {
-  stubTransactions({ configDown: true })
+it('transactions uses the fund pair when a separate product ID is unavailable', async () => {
+  stubTransactions()
   render(<TransactionsRegime exchange="coinbase" pair="SOL-USD" />)
   await screen.findByText('Open Orders')
   expect(document.body.textContent).toContain('SOL')
@@ -121,7 +116,7 @@ it('config editor shows Presets unavailable for a failed read and shows the edit
   let down = true
   mockApi(['GET /api/presets/aggressiveness'], async url => String(url).includes('/presets/aggressiveness')
     ? (down ? fail(500) : ok({ presets: PRESETS })) : ok({}))
-  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { enabled: false } }} />)
+  await renderFundConfig(render, { productId: 'BTC-USD', regime: { enabled: false } })
   expect((await screen.findByText(/Presets unavailable/))).toBeTruthy()
   expect(screen.queryByText('Global Aggressiveness Presets')).toBeNull()
   down = false

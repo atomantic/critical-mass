@@ -1305,7 +1305,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
  * whole file (multi-MB / tens of thousands of rows) on every request — which
  * otherwise blocks the gateway event loop on each poll (issue #183).
  *
- * ONLY for read-only consumers (status/summary/cost-basis HTTP routes). The
+ * ONLY for read-only consumers (status and cost-basis HTTP routes). The
  * returned instance is shared across requests; callers must NOT mutate it
  * (no ingestFill/persist/annotate). Engines/scripts that own a mutable live
  * ledger must keep using createFillLedger directly. The cache is per-process,
@@ -1337,7 +1337,7 @@ const getCachedFillLedger = (exchange, productId, pair) => {
 
   // Only cache funds whose ledger file actually exists. `pair` reaches this from
   // the HTTP layer format-validated but NOT existence-checked, so a client
-  // polling /summary?pair=<bogus> (many valid-format values) would otherwise
+  // polling with a nonexistent pair (many valid-format values) would otherwise
   // insert a permanent cache entry + empty ledger per distinct value and grow
   // the gateway heap without bound. A nonexistent fund just builds a throwaway
   // (cheap: load() early-returns on the missing file) and is never cached.

@@ -322,15 +322,6 @@ module.exports = (app, deps) => {
     res.json(state);
   }));
 
-  // Get summary for an exchange/fund: what the Config tab reads. State, fills
-  // and P&L come from the regime routes. `config.regime` is the fund's stored
-  // block only (a field never saved is absent); the admin fills those from
-  // the shared REGIME_DEFAULTS.
-  app.get('/api/:exchange/summary', fundRoute((req, res) => {
-    const { exchange, pair } = req.fund;
-    res.json({ exchange, config: getFundConfig(exchange, pair) });
-  }));
-
   // Get candles for an exchange/fund (for charts)
   app.get('/api/:exchange/candles', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;

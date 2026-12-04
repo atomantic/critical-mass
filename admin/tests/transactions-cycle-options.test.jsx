@@ -30,7 +30,6 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
   const view = createTransactionsReadView(() => [], () => 'r1')
   const searches = []
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
@@ -46,7 +45,6 @@ it('coalesces a burst of cycle-search edits into one ledger read', async () => {
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
-    return response({ config: { productId: 'BTC-USDC' } })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
   const input = screen.getByLabelText('Cycle ID')
@@ -63,8 +61,6 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
   const view = createTransactionsReadView(() => [], () => 'r1')
   const searches = []
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
-    'GET /api/coinbase/config?pair=ETH-USDC',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=ETH-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=ETH-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=eth-search&cycleLimit=100&revision=r1',
@@ -84,7 +80,6 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
-    return response({ config: { productId: 'BTC-USDC' } })
   })
   let page
   await act(async () => { page = render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
@@ -115,7 +110,6 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   const view = createTransactionsReadView(() => history, () => revision)
   const reads = []
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r2',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
@@ -137,7 +131,6 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
     if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
     if (url.includes('/regime/open-orders')) return response({ orders: [] })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
-    return response({ config: { productId: 'BTC-USDC' } })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
   const input = screen.getByLabelText('Cycle ID')

@@ -43,12 +43,12 @@ beforeEach(() => {
   mockApi([
     'GET /api/exchanges',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/coinbase/config?pair=BTC-USDC',
     'POST /api/coinbase/regime/stop?pair=BTC-USDC',
   ], url => {
     if (url === '/api/exchanges') return jsonReply({ exchanges: [fund('coinbase')] })
     if (url.includes('/regime/status')) return jsonReply({ status: runningStatus() })
-    if (url.includes('/summary')) return jsonReply({ config: { productId: 'BTC-USDC' } })
+    if (url.includes('/config?')) return jsonReply({ productId: 'BTC-USDC' })
     return jsonReply({ success: true })
   })
 })

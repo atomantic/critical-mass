@@ -2,7 +2,7 @@ import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import Overview from '../src/components/Overview'
 import RiskLimitsPanel from '../src/components/regime/RiskLimitsPanel'
@@ -18,9 +18,6 @@ vi.mock('../src/lib/router', () => ({ Link: ({ children }) => <div>{children}</d
 
 it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels %s using its quote currency', async (pair, quote) => {
   mockApi([
-    'GET /api/gemini/config?pair=BTC-USDC',
-    'GET /api/gemini/config?pair=BTCUSD',
-    'GET /api/gemini/config?pair=BTC_USDT',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTCUSD',
     'GET /api/gemini/regime/fills/cycles?pair=BTC_USDT',
@@ -33,17 +30,16 @@ it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels
     'GET /api/presets/aggressiveness',
   ], async url => {
     if (url.includes('preview-ladder')) return { success: true, preview: { levels: [{ price: 100, sizeUsdc: 10, assetQty: 0.1, distancePct: 1 }], levelCount: 1 } }
-    if (url.includes('/config')) return { config: { productId: pair } }
     if (url.includes('/status')) return { status: { position: {} } }
     if (url.includes('/fills')) return { fills: [] }
     return {}
   })
-  const config = render(<ConfigEditor config={{ productId: pair, regime: { enabled: true, entryMode: 'ladder' } }} />)
+  const config = await renderFundConfig(render, { productId: pair, regime: { enabled: true, entryMode: 'ladder' } })
   expect(screen.getByText(`Base Size (${quote})`)).toBeTruthy()
   expect(screen.getByText(`Max Deployed (${quote})`)).toBeTruthy()
   expect(config.container.textContent).toContain(`capped by Max Deployed and available ${quote}`)
   config.unmount()
-  const cost = render(<CostBasisRegime exchange="gemini" pair={pair} />)
+  const cost = render(<CostBasisRegime exchange="gemini" pair={pair} productId={pair} />)
   expect(await screen.findByText(`${quote} Profit:`)).toBeTruthy()
   expect(cost.container.textContent).toContain(`${quote} profit from completed cycles`)
   cost.unmount()

@@ -303,10 +303,16 @@ describe('configured fund selection', () => {
   });
 });
 
-describe('GET /api/:exchange/summary (#2697)', () => {
+describe('stored fund config', () => {
   afterEach(() => mock.restoreAll());
 
-  it('returns only exchange and config, even for a fund whose config still names a Simple DCA strategy', async () => {
+  it('does not register a redundant fund summary route', () => {
+    const app = createFakeApp();
+    registerExchangeRoutes(app, { exchangeIPCMap: {} });
+    assert.equal(Object.hasOwn(app.handlers, 'GET /api/:exchange/summary'), false);
+  });
+
+  it('returns the stored fund config without a wrapper for a fund whose config still names a Simple DCA strategy', async () => {
     const base = {
       global: { simpleDcaEnabled: true },
       exchanges: { coinbase: { pairs: { 'BTC-USDC': {
@@ -317,14 +323,12 @@ describe('GET /api/:exchange/summary (#2697)', () => {
     const app = createFakeApp();
     registerExchangeRoutes(app, { exchangeIPCMap: {} });
 
-    const res = await invoke(app, 'GET /api/:exchange/summary', {
+    const res = await invoke(app, 'GET /api/:exchange/config', {
       params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC' },
     });
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(Object.keys(res.body).sort(), ['config', 'exchange']);
-    assert.equal(res.body.exchange, 'coinbase');
-    assert.deepEqual(res.body.config, configUtils.getFundConfig('coinbase', 'BTC-USDC'));
-    assert.equal(res.body.config.dcaStrategy, 'fixed', 'the stored key is served as-is');
+    assert.deepEqual(res.body, configUtils.getFundConfig('coinbase', 'BTC-USDC'));
+    assert.equal(res.body.dcaStrategy, 'fixed', 'the stored key is served as-is');
   });
 });
 

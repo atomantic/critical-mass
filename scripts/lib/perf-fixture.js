@@ -48,7 +48,7 @@ async function startFixture({ fills = 30000, statusIntervalMs = 1000 } = {}) {
     if (req.query.pair !== PAIR) return res.status(400).json({ success: false, error: 'Expected fixture pair' });
     return next();
   });
-  app.get('/api/:exchange/config', (req, res) => res.json({ success: true, config: { productId: PAIR } }));
+  app.get('/api/:exchange/config', (req, res) => res.json({ productId: PAIR }));
   app.get('/api/:exchange/regime/fills', (req, res) => {
     const result = view.query(req.query);
     if (result.success === false) return res.status(result.statusCode || 400).json(result);

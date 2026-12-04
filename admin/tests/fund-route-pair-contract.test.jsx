@@ -23,7 +23,7 @@ const funds = [
   { name: 'coinbase', pair: regimePair, productId: regimePair, enabled: true },
   { name: 'coinbase', pair: otherPair, productId: otherPair, enabled: true },
 ]
-const fundPaths = /^\/(?:config|state|summary|candles|regime\/.+)$/
+const fundPaths = /^\/(?:config|state|candles|regime\/.+)$/
 const status = { isRunning: false, lifecycle: { lifecycle: 'active' } }
 const reply = (data, status = 200) => jsonReply(data, status)
 const requests = []
@@ -52,7 +52,6 @@ beforeEach(() => {
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/state?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/notifications/config',
     'GET /api/notifications/stats',
@@ -90,8 +89,8 @@ beforeEach(() => {
     }
 
     const config = { productId: pair, regime: {} }
-    if (path === '/summary') return reply({ config, state: { orders: [] }, stats: {}, transactions: [] })
-    if (path === '/config' || path === '/regime/config') return reply({ config })
+    if (path === '/config') return reply(config)
+    if (path === '/regime/config') return reply({ config })
     if (path === '/regime/status') return reply({ status })
     if (path === '/regime/fills/cycles') return reply({ detailFills: [], buyCount: 0, sellCount: 0, pnlPoints: [] })
     if (path === '/regime/fills') return reply({ fills: [], pageInfo: { page: 0, totalPages: 1 }, summary: {}, cycleIds: [] })
@@ -147,7 +146,7 @@ it('reads each configured fund explicitly from Overview', async () => {
 
 it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
-  [regimePair, '/config', 'Bot Configuration', '/summary'],
+  [regimePair, '/config', 'Bot Configuration', '/config'],
   [regimePair, '/transactions', 'Open Orders', '/regime/fills'],
   // There is no Charts tab: old links open the Dashboard, which backfills candles.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
@@ -162,6 +161,9 @@ it.each([
   const headings = screen.getAllByRole('heading', { level: 1 })
   expect(headings).toHaveLength(1)
   expect(headings[0].classList.contains('text-2xl')).toBe(true)
+  if (tab === '/transactions' || tab === '/cost-basis') {
+    expect(requests.filter(({ path }) => path === '/config')).toEqual([])
+  }
   if (action) fireEvent.click(await screen.findByRole('button', { name: action }))
   if (endpoint) {
     await waitFor(() => expect(requests).toContainEqual({

@@ -40,7 +40,9 @@ describe('route audit against the synthetic fixture', () => {
       const result = await runAudit({ baseUrl: fixture.baseUrl, pollMs: 100, idleMs: 120, roomsOf: fixture.roomsOf })
       for (const c of result.checks) assert.ok(c.ok, c.name)
       assert.equal(Object.keys(result.config.http).length, 1)
-      assert.ok(result.transactions.http['GET /api/:exchange/config?pair'].count === 1)
+      const configEndpoint = 'GET /api/:exchange/config?pair'
+      assert.equal(result.config.http[configEndpoint].count, 1)
+      assert.equal(result.transactions.http[configEndpoint], undefined)
     } finally {
       await fixture.stop()
     }

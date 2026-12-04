@@ -55,12 +55,11 @@ const CycleFillDetails = memo(function CycleFillDetails({ rows, isActive, fillCo
   )
 })
 
-function CostBasisRegime({ exchange = 'coinbase', pair }) {
+function CostBasisRegime({ exchange = 'coinbase', pair, productId }) {
   const { status, unreachable, reload } = useFundStatus(exchange, pair)
   const [fillAggregates, setFillAggregates] = useState(null)
   const [loading, setLoading] = useState(true)
   const currentPrice = status?.market?.lastPrice || 0
-  const [productId, setProductId] = useState(null)
   const [error, setError] = useState(null)
   const [stale, setStale] = useState(false)
 
@@ -76,42 +75,27 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
     const token = session.owner.claim()
     const signal = session.owner.getSignal()
 
-    const read = async (endpoint, name, revision) => {
-      const conditionalQuery = revision ? `${pairQuery ? '&' : '?'}revision=${encodeURIComponent(revision)}` : ''
-      const result = await apiGet(`/api/${exchange}/${endpoint}${pairQuery}${conditionalQuery}`, { signal })
-      if (!result.ok) throw new Error(result.status ? `${name} fetch failed: HTTP ${result.status}` : result.error)
-      return result
-    }
-
     try {
-      // Settle the whole batch even when one endpoint fails, so interval ticks
-      // cannot overlap a still-pending request from the failed batch.
-      const results = await Promise.allSettled([
-        read('regime/fills/cycles', 'Fill cycles', session.aggregates?.revision),
-        session.config ? Promise.resolve({ data: session.config }) : read('config', 'Config'),
-      ])
+      const revision = session.aggregates?.revision
+      const conditionalQuery = revision ? `&revision=${encodeURIComponent(revision)}` : ''
+      const result = await apiGet(`/api/${exchange}/regime/fills/cycles${pairQuery}${conditionalQuery}`, { signal })
       if (!session.owner.owns(token)) return
-      const failure = results.find(result => result.status === 'rejected')
-      if (failure) throw failure.reason
-      const [fillsData, configData] = results.map(result => result.value.data)
+      if (!result.ok) throw new Error(result.status ? `Fill cycles fetch failed: HTTP ${result.status}` : result.error)
+      const fillsData = result.data
 
       if (fillsData.unchanged && (!session.aggregates || fillsData.revision !== session.aggregates.revision)) {
         throw new Error('Fill cycles returned an invalid unchanged revision')
       }
 
-      // Commit a complete snapshot only while this fund still owns the read.
-      session.config = configData
-      session.hasSnapshot = true
       if (!fillsData.unchanged) {
         session.aggregates = fillsData
         setFillAggregates(fillsData)
       }
-      setProductId(configData.config?.productId || configData.productId || null)
       setError(null)
       setStale(false)
     } catch (err) {
       if (!session.owner.owns(token)) return
-      if (!session.hasSnapshot) {
+      if (!session.aggregates) {
         setError(err.message || 'Failed to load regime cost basis')
       } else {
         setStale(true)
@@ -127,10 +111,9 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
   }, [exchange, pairQuery])
 
   useEffect(() => {
-    const session = { active: true, inFlight: false, hasSnapshot: false, config: null, aggregates: null, owner: createRequestOwner() }
+    const session = { active: true, inFlight: false, aggregates: null, owner: createRequestOwner() }
     readState.current = session
     setFillAggregates(null)
-    setProductId(null)
     setError(null)
     setStale(false)
     setLoading(true)
