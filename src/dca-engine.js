@@ -8,12 +8,16 @@ const logger = require('./logger');
 const { createContextLogger } = logger;
 const { consolidatePendingOrders } = require('./order-manager');
 const { isAdoptableOrder } = require('./placement-reconcile');
-const { getFundConfig, getDefaultPair, getBaseCurrency, getQuoteCurrency } = require('./config-utils');
+const { getFundConfig, getBaseCurrency, getQuoteCurrency } = require('./config-utils');
 const { formatInterval, shouldRunConsolidation, getConsolidationRunId, getRunIdentifier } = require('./interval-utils');
 const { tradeEvents } = require('./trade-events');
 const { getFibonacciBuyAmount } = require('./fibonacci-utils');
-const { trackPendingWrite } = require('./pending-writes');
-const { fundKey } = require('./shared-utils');
+// The fund write lock lives in fund-write-queue (Convert DCA uses it too); the
+// engine re-exports the same references so there is exactly one lock.
+const {
+  runFundWrite, DcaBusyError, isDcaBusy, MAX_FUND_OPERATIONS, MAX_GATEWAY_OPERATIONS,
+  resolveFundPairOrUndefined, _test,
+} = require('./fund-write-queue');
 const { hasPendingDcaImport } = require('./dca-conversion-transaction');
 
 /**
@@ -42,22 +46,6 @@ const REBATE_RATE = 0.00031; // ~0.031% maker rebate
  * @returns {ExchangeConfig} Fund configuration
  */
 const loadConfig = (exchange = 'coinbase', pair) => getFundConfig(exchange, pair);
-
-/**
- * Resolve which fund a call targets, once, at the module boundary.
- *
- * Every config read, state read/write and placement-intent lookup below is
- * keyed off the resolved pair, so a caller that names a fund can no longer
- * have its order land on the exchange's default fund. An omitted pair still
- * resolves to the default fund; `undefined` is preserved when an exchange has
- * no configured fund so downstream path resolution behaves as it always did.
- * Deliberately lenient (unlike config-utils `requireFundPair`, which throws):
- * checkStatus and friends are legitimately called for exchanges with no fund.
- * @param {string} exchange - Exchange name
- * @param {string} [pair] - Requested fund pair
- * @returns {string|undefined} Resolved pair
- */
-const resolveFundPairOrUndefined = (exchange, pair) => pair ?? getDefaultPair(exchange) ?? undefined;
 
 /**
  * Build a context logger for one DCA cycle operation.
@@ -187,34 +175,6 @@ const sellOwnerHandoff = (state, buyOrderId, exchange, pair) => ({
     persistOrRollBack(state, exchange, pair, () => dcaState.attachSellOrder(state, buyOrderId, sellOrder));
   },
 });
-
-/** @type {Map<string, Promise<void>>} */
-const fundLocks = new Map();
-
-/**
- * Serialize state-writing DCA operations on one fund.
- *
- * Each operation loads state.json, awaits the exchange, then saves; two of
- * them interleaved on one fund lose one side's update, and an operator sell
- * retry interleaved with a cycle could hand the same buy to the cycle's
- * awaiting-sell recovery and place two sells for it (issue #1035). A rejected
- * operation still releases the next one.
- * @template T
- * @param {string} key - Fund key
- * @param {() => Promise<T>} run - Operation
- * @returns {Promise<T>} The operation's own result
- */
-const withFundLock = (key, run) => {
-  const previous = fundLocks.get(key) ?? Promise.resolve();
-  const current = previous.then(run);
-  const tail = current.then(() => {}, () => {});
-  fundLocks.set(key, tail);
-  tail.then(() => {
-    if (fundLocks.get(key) === tail) fundLocks.delete(key);
-  });
-  return current;
-};
-
 
 /**
  * Sync order statuses and update state for sells that left the book.
@@ -1659,103 +1619,6 @@ const retryFailedSell = async (exchange, pair, buyOrderId) => {
   };
 };
 
-/**
- * Stamp the fund a mutating entry point actually acted on onto its result.
- *
- * Done once here rather than at each of the cycle's many return points, so
- * every outcome — success, skip, refusal, failure — names its fund and a
- * future drift between the caller's selector and the fund the engine used is
- * visible to the client instead of silent (#546).
- * @template {Object} T
- * @param {Promise<T>} result - The entry point's result
- * @param {string|undefined} pair - Fund the call resolved to
- * @returns {Promise<T & {pair: string|null}>} Result carrying its fund
- */
-const withFund = (result, pair) => result.then((value) => ({ ...value, pair: pair ?? null }));
-
-const MAX_FUND_OPERATIONS = 8;
-const MAX_GATEWAY_OPERATIONS = 32;
-
-/** @type {Map<string, number>} */
-const fundOperationCounts = new Map();
-let gatewayOperationCount = 0;
-
-class DcaBusyError extends Error {
-  constructor(message = 'DCA queue capacity reached; retry after outstanding operations complete', details = {}) {
-    super(message);
-    this.name = 'DcaBusyError';
-    this.code = 'dca-busy';
-    this.status = 503;
-    this.statusCode = 503;
-    this.retryAfter = 1;
-    this.headers = { 'Retry-After': '1' };
-    this.success = false;
-    this.error = message;
-    if (details.exchange) this.exchange = details.exchange;
-    if (details.pair) this.pair = details.pair;
-    if (details.fund) this.fund = details.fund;
-  }
-}
-
-const isDcaBusy = (value) => Boolean(
-  value && (value.code === 'dca-busy' || value.name === 'DcaBusyError')
-);
-
-/**
- * Wrap a mutating entry point: resolve its fund once, register it with the
- * restore drain (issue #429) and serialize it with the fund's other
- * state-writing operations (issue #1035).
- *
- * Admitted work is bounded to at most MAX_FUND_OPERATIONS per fund and
- * MAX_GATEWAY_OPERATIONS across the gateway (issue #1814). Excess operations
- * are rejected immediately with a typed dca-busy failure before registering
- * as pending writes or chaining onto fund locks.
- * @template T
- * @param {string} label - Pending-write label prefix
- * @param {string} exchange - Exchange name
- * @param {string} [pair] - Requested fund pair
- * @param {(fund: string|undefined) => Promise<T>} run - The operation
- * @returns {Promise<T & {pair: string|null}>} Result carrying its fund
- */
-const runFundWrite = (label, exchange, pair, run) => {
-  const fund = resolveFundPairOrUndefined(exchange, pair);
-  const key = fundKey(exchange, fund);
-
-  const currentFundOps = fundOperationCounts.get(key) || 0;
-  if (currentFundOps >= MAX_FUND_OPERATIONS || gatewayOperationCount >= MAX_GATEWAY_OPERATIONS) {
-    return Promise.reject(new DcaBusyError(
-      `DCA operation capacity reached for fund ${key} (${currentFundOps}/${MAX_FUND_OPERATIONS}) or gateway (${gatewayOperationCount}/${MAX_GATEWAY_OPERATIONS}); retry later`,
-      { exchange, pair, fund }
-    ));
-  }
-
-  gatewayOperationCount++;
-  fundOperationCounts.set(key, currentFundOps + 1);
-
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    gatewayOperationCount = Math.max(0, gatewayOperationCount - 1);
-    const count = (fundOperationCounts.get(key) || 1) - 1;
-    if (count <= 0) {
-      fundOperationCounts.delete(key);
-    } else {
-      fundOperationCounts.set(key, count);
-    }
-  };
-
-  try {
-    return withFund(
-      trackPendingWrite(`${label}:${key}`, () => withFundLock(key, () => run(fund))),
-      fund
-    ).finally(release);
-  } catch (syncErr) {
-    release();
-    throw syncErr;
-  }
-};
-
 // The mutating entry points are exported wrapped so a backup restore can join
 // one that was already in flight when it took the maintenance lock (issue
 // #429), and so they never interleave on one fund (issue #1035). The wrapper
@@ -1793,14 +1656,5 @@ module.exports = {
   isDcaBusy,
   MAX_FUND_OPERATIONS,
   MAX_GATEWAY_OPERATIONS,
-  _test: {
-    getOperationCounts: () => ({
-      gateway: gatewayOperationCount,
-      funds: new Map(fundOperationCounts),
-    }),
-    resetOperationCounts: () => {
-      gatewayOperationCount = 0;
-      fundOperationCounts.clear();
-    },
-  },
+  _test,
 };

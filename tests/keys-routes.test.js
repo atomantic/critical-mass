@@ -49,6 +49,16 @@ describe('API key routes', () => {
     return require(keysRoutesPath);
   };
 
+  // test-connection reads the fund config through getFundConfig, which the route
+  // module destructures at load: mock it first, then reload the route module and
+  // re-register it on the app (the later registration replaces the handler). The
+  // productId must differ from the default test config so the assertions prove the
+  // mock was used.
+  const withFundConfig = (app, productId) => {
+    mock.method(require('../src/config-utils'), 'getFundConfig', () => ({ productId }));
+    getRegisterKeysRoutes()(app, { writeJSON: () => {} });
+  };
+
   beforeEach(() => {
     // Create a real temp directory for this test
     tempKeysDir = realFs.mkdtempSync(path.join(os.tmpdir(), 'keys-routes-test-'));
@@ -465,10 +475,7 @@ describe('API key routes', () => {
         }),
       }));
 
-      const dca = require('../src/dca-engine');
-      mock.method(dca, 'loadConfig', () => ({
-        productId: 'BTC-USDC',
-      }));
+      withFundConfig(app, 'DOGE-USDC');
 
       const res = await invoke(app, 'POST /api/:exchange/test-connection', {
         params: { exchange: 'coinbase' },
@@ -478,7 +485,7 @@ describe('API key routes', () => {
       assert.equal(res.body.success, true);
       assert.equal(res.body.balance.amount, 12345.67);
       assert.equal(res.body.quoteCurrency, 'USDC');
-      assert.equal(res.body.productId, 'BTC-USDC');
+      assert.equal(res.body.productId, 'DOGE-USDC');
     });
 
     it('catches adapter rejection and returns formatted error', async () => {
@@ -493,10 +500,7 @@ describe('API key routes', () => {
         },
       }));
 
-      const dca = require('../src/dca-engine');
-      mock.method(dca, 'loadConfig', () => ({
-        productId: 'ETH-USDC',
-      }));
+      withFundConfig(app, 'ETH-USDC');
 
       const res = await invoke(app, 'POST /api/:exchange/test-connection', {
         params: { exchange: 'gemini' },
@@ -519,10 +523,7 @@ describe('API key routes', () => {
         },
       }));
 
-      const dca = require('../src/dca-engine');
-      mock.method(dca, 'loadConfig', () => ({
-        productId: 'BTC-USDC',
-      }));
+      withFundConfig(app, 'DOGE-USDC');
 
       const res = await invoke(app, 'POST /api/:exchange/test-connection', {
         params: { exchange: 'coinbase' },
@@ -543,10 +544,7 @@ describe('API key routes', () => {
         getAccountBalance: async () => ({ amount: 100 }),
       }));
 
-      const dca = require('../src/dca-engine');
-      mock.method(dca, 'loadConfig', () => ({
-        productId: 'SOL-USDC',
-      }));
+      withFundConfig(app, 'SOL-USDC');
 
       const res = await invoke(app, 'POST /api/:exchange/test-connection', {
         params: { exchange: 'crypto.com' },

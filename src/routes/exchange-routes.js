@@ -4,6 +4,7 @@
  */
 
 const dcaState = require('../dca-state');
+const dcaLegacyState = require('../dca-legacy-state');
 const regimeStateStore = require('../regime-state-store');
 const placementIntents = require('../placement-intent-storage');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
@@ -338,7 +339,7 @@ module.exports = (app, deps) => {
   app.get('/api/:exchange/state', fundRoute((req, res) => {
     const { exchange, pair } = req.fund;
     const config = getFundConfig(exchange, pair);
-    const state = dcaState.loadState(config, exchange, pair);
+    const state = dcaLegacyState.loadState(config, exchange, pair);
     res.json(state);
   }));
 

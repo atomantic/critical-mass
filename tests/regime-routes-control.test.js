@@ -504,7 +504,7 @@ describe('POST /api/:exchange/regime/convert-dca', () => {
 // Issue #2100: an import rewrites state.json in the engine process, so the
 // gateway runs it under the fund's DCA write lock; a preview takes no lock.
 describe('POST /api/:exchange/regime/convert-dca gateway DCA serialization', () => {
-  const dcaEngine = require('../src/dca-engine');
+  const dcaEngine = require('../src/fund-write-queue');
   const { deferred } = require('./helpers/deferred');
   const holdFundWrite = (label = 'test-dca-cycle') => {
     const gate = deferred();

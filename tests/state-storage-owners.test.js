@@ -61,6 +61,18 @@ describe('state storage owners', () => {
     for (const name of ['getStateFile', 'saveState']) {
       assert.equal(dcaState[name], storage[name], name);
     }
+    // The legacy state reader moved to dca-legacy-state; dca-state re-exports the same references.
+    const legacyState = require('../src/dca-legacy-state');
+    assert.deepEqual(
+      Object.keys(legacyState).sort(),
+      ['createInitialState', 'getStateFile', 'loadState', 'migrateState', 'saveState']
+    );
+    for (const name of Object.keys(legacyState)) {
+      assert.equal(dcaState[name], legacyState[name], name);
+    }
+    for (const name of ['getStateFile', 'saveState']) {
+      assert.equal(legacyState[name], storage[name], name);
+    }
     for (const name of ['getRegimeStateFile', 'saveRegimeState']) {
       assert.equal(regimeStateStore[name], storage[name], name);
     }
