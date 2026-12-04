@@ -53,7 +53,7 @@ describe('categorizeOrders (issue #106 follow-up)', () => {
 //      so converting a non-default fund rewrote the DEFAULT fund's ledger.
 describe('dca-converter fund routing (issue #414)', () => {
   const DCA_CONVERTER = require.resolve('../src/dca-converter');
-  const DCA_STATE = require.resolve('../src/dca-state');
+  const DCA_STATE = require.resolve('../src/dca-legacy-state');
   const REGIME_STATE_STORE = require.resolve('../src/regime-state-store');
   const FILL_LEDGER = require.resolve('../src/fill-ledger');
 
@@ -341,65 +341,36 @@ describe('dca-converter fund routing (issue #414)', () => {
       Math.abs(actual - expected) < 1e-8, `${label}: expected ${expected}, got ${actual}`,
     );
 
-    /** Build DCA state through the production transitions. */
-    const dcaState = () => require('../src/dca-state');
-
-    const emptyState = () => ({
-      orders: [], totalAllocated: 0, totalIntervalsRun: 0, usdcFundSize: 5000, assetReserves: 0,
-      outstandingOrdersUSDC: 0, outstandingOrdersAsset: 0,
-    });
-
-    /** 10 units, 1 held back, 9 on the sell order `sellId`. */
-    const addBuy = (state, id, usdc, sellId) => {
-      dcaState().recordBuyFill(state, {
-        orderId: `buy-${id}`, price: usdc / 10, assetAmount: 10, usdcAmount: usdc,
-        fees: usdc / 1000, rebates: 0, netFees: usdc / 1000,
-      }, { holdbackPercent: 10, intervalType: 'daily' }, `run-${id}`);
-      dcaState().attachSellOrder(state, `buy-${id}`, { orderId: sellId, limitPrice: 105 });
-      return state.orders.at(-1);
-    };
-
-    /** Cancel `sell-1` after it executed 4 units for $420 (fee $0.42). */
-    const cancelAfterPartial = (state) => dcaState().settleCancelledSell(state, {
-      orderId: 'sell-1', filledSize: 4, fillValue: 420, fees: 0.42, rebates: 0,
-      netFees: 0.42, netProceeds: 419.58, status: 'CANCELLED',
-    });
-
-    const retrySell = (state) => {
-      dcaState().reopenFailedSell(state, 'buy-a');
-      dcaState().attachSellOrder(state, 'buy-a', { orderId: 'sell-2', limitPrice: 110 });
-    };
+    // DCA states frozen from the removed Simple DCA transitions (see the
+    // fixture's header): 10 units bought for $1000 all-in $1001, 1 held back,
+    // 9 on sell-1, which was cancelled after executing 4 units for $420.
+    const { partialSellState } = require('./fixtures/dca-converter-partial-sells');
 
     // Unsold: 6 of 10 at $1001 all-in; realized: 419.58 - 400.40.
     const single = { qty: 6, cost: 600.6, pnl: 19.18, sellOrderId: 'sell-1', buyOrderId: 'buy-a' };
     const scenarios = {
       'sell_failed': {
         ...single,
-        build: (state) => { addBuy(state, 'a', 1000, 'sell-1'); cancelAfterPartial(state); },
+        build: () => partialSellState('sellFailed'),
         linkedSell: { convert: 'sell-1', merge: 'sell-1' },
       },
+      // The unsold remainder re-listed as sell-2.
       'retried pending': {
         ...single,
-        build: (state) => { addBuy(state, 'a', 1000, 'sell-1'); cancelAfterPartial(state); retrySell(state); },
+        build: () => partialSellState('retriedPending'),
         linkedSell: { convert: 'sell-2', merge: 'sell-1' },
       },
       // 20 units at $1901.90 all-in, 4 sold: the consolidated row keeps the
       // executed totals but no partialSellOrderIds.
       'consolidated': {
         qty: 16, cost: 1521.52, pnl: 39.2,
-        build: (state) => {
-          const a = addBuy(state, 'a', 1000, 'sell-1');
-          cancelAfterPartial(state);
-          retrySell(state);
-          const b = addBuy(state, 'b', 900, 'sell-b');
-          dcaState().updateAfterConsolidation(state, [a, b], 'sell-c', 108, a.sellQuantity + b.sellQuantity);
-        },
+        build: () => partialSellState('consolidated'),
       },
     };
 
+    /** @param {() => any} build returns the state.json contents to seed */
     const seedState = (build) => {
-      const state = emptyState();
-      build(state);
+      const state = build();
       seedFund(DEFAULT_PAIR);
       fs.writeFileSync(path.join(fundDir(DEFAULT_PAIR), 'state.json'), JSON.stringify(state));
       return state;
@@ -482,12 +453,13 @@ describe('dca-converter fund routing (issue #414)', () => {
     }
 
     it('creates no body when the executed sells cover the whole buy', () => {
-      seedState((state) => {
-        scenarios.sell_failed.build(state);
+      seedState(() => {
+        const state = scenarios.sell_failed.build();
         Object.assign(state.orders[0], {
           executedSellQuantity: 10, executedSellValue: 1050, executedSellFees: 1.05,
           executedSellNetFees: 1.05, sellQuantity: 0,
         });
+        return state;
       });
 
       const result = converter.mergeToRegime(EXCHANGE, DEFAULT_PAIR);
@@ -500,12 +472,8 @@ describe('dca-converter fund routing (issue #414)', () => {
     });
 
     it('books a completed retry at what every sell actually received, not its last limit price', () => {
-      seedState((state) => {
-        scenarios['retried pending'].build(state);
-        dcaState().updateAfterSellFill(state, {
-          orderId: 'sell-2', filledSize: 5, fillValue: 550, fees: 0.55, rebates: 0, netFees: 0.55,
-        });
-      });
+      // retried pending, then sell-2 filled its 5 units for $550 (fee $0.55).
+      seedState(() => partialSellState('retriedThenFilled'));
 
       converter.executeConversion(EXCHANGE, DEFAULT_PAIR);
 
