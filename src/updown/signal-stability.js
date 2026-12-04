@@ -74,21 +74,6 @@ const clampScoreToExistingType = (publishedType, _rawScore, boostedScore, atrRat
  * @param {string} typeAfter
  * @returns {string}
  */
-/**
- * The 60s scorecard sampler has its own stabilize clock. Two interval
- * ticks can confirm BUY while the live 5s engine never published it.
- * Journal the banner type so UP precision only scores clips the operator saw.
- * @template {{type?: string}} T
- * @param {T|null} scorecardResult
- * @param {string|null|undefined} liveType
- * @returns {T|null}
- */
-const alignJournalType = (scorecardResult, liveType) => {
-  if (!scorecardResult) return scorecardResult
-  if (liveType) scorecardResult.type = liveType
-  return scorecardResult
-}
-
 const preventTickCreatedSignal = (typeBefore, typeAfter) => {
   const beforeDir = isBuy(typeBefore) ? 'buy' : isSell(typeBefore) ? 'sell' : 'none'
   const afterDir = isBuy(typeAfter) ? 'buy' : isSell(typeAfter) ? 'sell' : 'none'
@@ -216,7 +201,6 @@ module.exports = {
   createStabilityState,
   stabilizeSignal,
   preventTickCreatedSignal,
-  alignJournalType,
   clampScoreToExistingType,
   neutralThresholdFor,
   dynamicThresholdsFor,

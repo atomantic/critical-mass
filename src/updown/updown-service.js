@@ -9,7 +9,7 @@
 
 const path = require('path');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
-const { clampScoreToExistingType, preventTickCreatedSignal, alignJournalType } = require('./signal-stability');
+const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');
 const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
 const { archiveAndReset } = require('./source-switch');
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
@@ -40,6 +40,8 @@ const STATE_FORMAT_VERSION = UPDOWN_STATE_FORMAT_VERSION;
 const SIGNAL_INTERVAL_MS = 5_000;
 const TICK_THROTTLE_MS = 1_000;
 const PRICE_STALE_MS = 30_000;
+/** The scorecard samples the live result only while the 5s cycle keeps it current. */
+const SAMPLE_FRESH_MS = 3 * SIGNAL_INTERVAL_MS;
 const MAX_SIGNAL_HISTORY = 100;
 const SIGNAL_DEBOUNCE_MS = 5 * 60 * 1000; // 5 min minimum between same-type history entries
 /** getStatus().candleCounts keys, in their published order. */
@@ -140,7 +142,7 @@ const createUpDownService = (io, deps) => {
 
   let lifecycleGeneration = 0;
 
-  // Both signal engines read candles through the active source.
+  // The signal engine reads candles through the active source.
   const candleAdapter = {
     getCandles: (tf) => active?.getCandles(tf) ?? [],
     // Switches and restarts may replace history while keeping the same last bar.
@@ -148,8 +150,6 @@ const createUpDownService = (io, deps) => {
   };
   const signalEngineFactory = deps.createSignalEngine ?? createSignalEngine;
   const signalEngine = signalEngineFactory(candleAdapter);
-  // The live and scorecard samplers maintain independent signal stability and flush setup state.
-  const scorecardSignalEngine = signalEngineFactory(candleAdapter);
   const perpBook = createPerpBook({}, livePerpCosts());
   const scorecardFactory = deps.createScorecard ?? createScorecard;
   const scorecard = scorecardFactory({
@@ -173,6 +173,8 @@ const createUpDownService = (io, deps) => {
   let lastSourceHoldLogAt = 0;
   let lastSignal = null;
   let lastSignalResult = null;
+  /** Wall-clock ms the live cycle produced lastSignalResult. */
+  let lastSignalAt = 0;
   let running = false;
   let startPromise = null;
   let switching = false;
@@ -206,7 +208,6 @@ const createUpDownService = (io, deps) => {
     signalHistory.length = 0;
     signalEngine.setStabilityState({});
     signalEngine.setFlushSetupState?.(saved?.flushSetup ?? {});
-    scorecardSignalEngine.setFlushSetupState?.(saved?.flushSetup ?? {});
     perpBook.hydrate({});
     if (!saved) return;
     if (saved.contract) contract = { ...contract, ...saved.contract };
@@ -489,11 +490,9 @@ const createUpDownService = (io, deps) => {
     // Get scorecard metrics for adaptive weights + horizon prediction
     const metrics = scorecard.getMetrics();
 
-    // Feature 7: Feed adaptive weights back to signal engine (both instances stay
-    // in sync on weights).
+    // Feature 7: Feed adaptive weights back to signal engine.
     if (metrics.adaptiveWeights) {
       signalEngine.setIndicatorWeights(metrics.adaptiveWeights);
-      scorecardSignalEngine.setIndicatorWeights(metrics.adaptiveWeights);
     }
 
     // Feature 8: Pass scorecard metrics for horizon prediction.
@@ -507,6 +506,7 @@ const createUpDownService = (io, deps) => {
     applyTickMomentumAdjustment(result, tickMomentum, position);
 
     lastSignalResult = result;
+    lastSignalAt = now;
 
     // Paper-trade the published type against the 0.01-BTC-per-contract perp book. Same-side
     // repeats (BUY staying BUY) do not pyramid; a new BUY after HOLD adds.
@@ -625,6 +625,7 @@ const createUpDownService = (io, deps) => {
     running = true;
     io.to('updown').emit('updown:state', { running });
     lastTickAt = 0;
+    lastSignalAt = 0;
     lastBySource = {};
     tickBuffer.length = 0;
     readActiveSource();
@@ -650,17 +651,12 @@ const createUpDownService = (io, deps) => {
     }
 
     // Start scorecard auto-sampling (every 60s) — awaits JSONL history hydration.
-    // Uses scorecardSignalEngine (issue #212C), a dedicated instance, so the sampler's
-    // reads don't advance the live cycle's crossover-detection memory.
+    // It journals the live cycle's own result, so every field of a sample comes
+    // from one computation; a paused or stalled cycle has nothing to sample.
     startPromise = Promise.resolve(scorecard.start(() => {
-      if (!active?.isSeeded()) return null;
-      const sampled = scorecardSignalEngine.computeSignals(contract.expiry, scorecard.getMetrics());
-      const aligned = alignJournalType(sampled, lastSignalResult?.type);
-      if (aligned && lastSignalResult) {
-        aligned.source = lastSignalResult.source;
-        aligned.trendGate = lastSignalResult.trendGate;
-      }
-      return aligned;
+      const now = Date.now();
+      if (getPauseReason(now) || now - lastSignalAt > SAMPLE_FRESH_MS) return null;
+      return lastSignalResult;
     })).then(() => {
       if (running && generation === lifecycleGeneration) {
         // Start live cycles only after scorecard hydration completes. Otherwise
@@ -883,16 +879,14 @@ const createUpDownService = (io, deps) => {
   /** Start the paper history over; the contract and position are the operator's and stay. */
   const clearPaperHistory = () => {
     signalHistory.length = 0;
-    for (const engine of [signalEngine, scorecardSignalEngine]) {
-      engine.setStabilityState?.({});
-      engine.setFlushSetupState?.({});
-    }
+    signalEngine.setStabilityState?.({});
+    signalEngine.setFlushSetupState?.({});
     perpBook.hydrate({});
     lastSignal = null;
     lastSignalResult = null;
+    lastSignalAt = 0;
     scorecard.resetHistory?.();
     signalEngine.setIndicatorWeights({ ...INDICATOR_WEIGHTS });
-    scorecardSignalEngine.setIndicatorWeights({ ...INDICATOR_WEIGHTS });
   };
 
   /**

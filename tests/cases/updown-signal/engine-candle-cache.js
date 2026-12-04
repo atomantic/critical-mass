@@ -101,3 +101,22 @@ it('keeps the latest scalar RSI through warmup and on flat and mixed closes', ()
     assert.equal(engine.computeSignals().timeframes['5m'].indicators.rsi, calculateRSI(closes));
   }
 });
+
+it('recomputes daily pivots when the candle source changes behind the same day timestamp (#2525)', () => {
+  const venue = (close) => ({
+    '5m': toCandles(Array(55).fill(close)),
+    '1d': toCandles(Array(55).fill(close)),
+  });
+  const sources = { coinbase: venue(100), cryptocom: venue(200) };
+  let source = 'coinbase';
+  const engine = createSignalEngine({
+    getCandles: tf => [...(sources[source][tf] ?? [])],
+    getSourceKey: () => source,
+  });
+  const before = engine.computeSignals();
+  assert.equal(before.pivotPoints.pivots.P, 100);
+  source = 'cryptocom';
+  const after = engine.computeSignals();
+  assert.equal(sources.cryptocom['1d'].at(-1).timestamp, sources.coinbase['1d'].at(-1).timestamp);
+  assert.equal(after.pivotPoints.pivots.P, 200);
+});
