@@ -229,6 +229,7 @@ export default function ArbitrageDashboard() {
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearingHistory, setClearingHistory] = useState(false)
+  const [clearHistoryError, setClearHistoryError] = useState('')
   const clearingHistoryRef = useRef(false)
   const [configWriting, setConfigWriting] = useState(false)
   const configWriteActive = useRef(false)
@@ -304,10 +305,13 @@ export default function ArbitrageDashboard() {
     if (clearingHistoryRef.current) return
     clearingHistoryRef.current = true
     setClearingHistory(true)
+    setClearHistoryError('')
     try {
       const result = await apiDelete('/api/arbitrage/alerts')
       if (!result.ok) {
-        notify('error', describeMutationFailure(result, 'Could not clear history'))
+        const message = describeMutationFailure(result, 'Could not clear history')
+        setClearHistoryError(message)
+        notify('error', message)
         return
       }
       setClearHistoryOpen(false)
@@ -459,6 +463,7 @@ export default function ArbitrageDashboard() {
           busyLabel="Clearing…"
           touchTarget="always"
           busy={clearingHistory}
+          error={clearHistoryError}
           onConfirm={handleClearHistory}
           onClose={() => setClearHistoryOpen(false)}
         />
@@ -466,7 +471,7 @@ export default function ArbitrageDashboard() {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white">History</h2>
-          {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => setClearHistoryOpen(true)} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+          {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
         </div>
         {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
         {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}

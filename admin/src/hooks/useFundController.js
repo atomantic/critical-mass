@@ -122,6 +122,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const [closeFundDialogOpen, setCloseFundDialogOpen] = useState(false)
   const [closeFundReason, setCloseFundReason] = useState('')
   const [reopenFundDialogOpen, setReopenFundDialogOpen] = useState(false)
+  // Inline failure text for the open lifecycle dialogs: toasts render behind the
+  // native <dialog> backdrop, so a failed request must be shown inside the modal.
+  const [closeFundError, setCloseFundError] = useState('')
+  const [reopenFundError, setReopenFundError] = useState('')
   const [simpleDcaEnabled, setSimpleDcaEnabled] = useState(false)
   // Fund list load state. Until the list has loaded once, strategy/badge
   // defaults are guesses, so a failed load must not render default-derived
@@ -409,6 +413,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // Open the Close Fund confirmation dialog
   const openCloseFundDialog = () => {
     setCloseFundReason('')
+    setCloseFundError('')
     setCloseFundDialogOpen(true)
   }
 
@@ -416,6 +421,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const submitCloseFund = async () => {
     const token = beginFundAction('close', setClosing)
     if (!token) return
+    setCloseFundError('')
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/close${pairQuery()}`, { reason: closeFundReason || undefined }, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
@@ -430,6 +436,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
           message: 'New entries blocked. Fund will close after the current cycle\'s TP fills.',
         })
       } else {
+        setCloseFundError(describeMutationFailure(result))
         addToast({ type: 'error', title: 'Failed to close fund', message: describeMutationFailure(result) })
       }
     } finally {
@@ -442,6 +449,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   // Open the Reopen confirmation dialog
   const openReopenFundDialog = () => {
+    setReopenFundError('')
     setReopenFundDialogOpen(true)
   }
 
@@ -449,6 +457,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const submitReopenFund = async () => {
     const token = beginFundAction('reopen', setReopening)
     if (!token) return
+    setReopenFundError('')
     try {
       const result = await apiPost(`/api/${currentExchange}/regime/reopen${pairQuery()}`, undefined, { allowEmpty: true })
       if (!isCurrentFundAction(token)) return
@@ -463,6 +472,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
           message: 'Fund lifecycle restored to active. Click Start to resume trading.',
         })
       } else {
+        setReopenFundError(describeMutationFailure(result))
         addToast({ type: 'error', title: 'Failed to reopen fund', message: describeMutationFailure(result) })
       }
     } finally {
@@ -556,7 +566,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
     // Lifecycle actions and their dialog state
     starting, stopping, resetting, closing, reopening,
-    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason,
+    closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, reopenFundError,
     reopenFundDialogOpen, setReopenFundDialogOpen, resetDryRunConfirm, setResetDryRunConfirm,
     handleStartRegime, handleStopRegime, openCloseFundDialog, submitCloseFund,
     openReopenFundDialog, submitReopenFund, handleResetDryRun, handleExecuteResetDryRun,

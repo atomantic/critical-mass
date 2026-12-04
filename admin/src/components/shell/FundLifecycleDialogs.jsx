@@ -6,9 +6,9 @@ import findFund from '../../utils/findFund'
 // Add Fund modal, in the DOM order the shell has always used.
 export default function FundLifecycleDialogs({
   currentExchange, currentPair, exchanges, navigate, addToast, fetchExchanges,
-  closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closing, submitCloseFund,
+  closeFundDialogOpen, setCloseFundDialogOpen, closeFundReason, setCloseFundReason, closeFundError, closing, submitCloseFund,
   addFundDialogOpen, setAddFundDialogOpen,
-  reopenFundDialogOpen, setReopenFundDialogOpen, reopening, submitReopenFund,
+  reopenFundDialogOpen, setReopenFundDialogOpen, reopening, reopenFundError, submitReopenFund,
   resetDryRunConfirm, setResetDryRunConfirm, resetting, handleExecuteResetDryRun,
 }) {
   return (
@@ -28,6 +28,7 @@ export default function FundLifecycleDialogs({
           busyLabel="Closing..."
           confirmVariant="warning"
           busy={closing}
+          error={closeFundError}
           onConfirm={submitCloseFund}
           onClose={() => setCloseFundDialogOpen(false)}
         >
@@ -90,6 +91,7 @@ export default function FundLifecycleDialogs({
           busyLabel="Reopening..."
           variant="default"
           busy={reopening}
+          error={reopenFundError}
           onConfirm={submitReopenFund}
           onClose={() => setReopenFundDialogOpen(false)}
         >

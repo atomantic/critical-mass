@@ -257,6 +257,31 @@ it('confirms clearing history and serializes the delete while it is pending', as
   expect(screen.getByText('Opportunity')).toBeTruthy()
 })
 
+it('shows a failed history clear inline in the open dialog and clears it on retry', async () => {
+  let failDelete = true
+  replyToApi.mockImplementation(async (url, options) => {
+    if (options?.method === 'DELETE') return failDelete ? Response.json({ errors: ['Disk full'] }, { status: 500 }) : ok({ success: true })
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    return ok({ success: true, items: [opportunity, { ...opportunity, id: 'closed-1', status: 'closed' }] })
+  })
+  render(<ArbitrageDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Clear history' }))
+  const dialog = screen.getByRole('dialog', { name: 'Clear Alert History' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Clear History' }))
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toContain('Disk full')
+  failDelete = false
+  const retry = Promise.withResolvers()
+  replyToApi.mockImplementationOnce(() => retry.promise)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Clear History' }))
+  // Retry clears the stale error while the dialog is still open and pending.
+  await waitFor(() => expect(within(dialog).queryByRole('alert')).toBeNull())
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  await act(async () => retry.resolve(ok({ success: true })))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
 it('discards a slow monitor snapshot when a newer realtime refresh finishes first', async () => {
   const realtime = fakeRealtime({ shared: true, startConnected: true })
   const start = Date.now()
