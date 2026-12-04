@@ -34,7 +34,6 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   mockApi([
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTCUSD',
-    'GET /api/gemini/summary?pair=BTCUSD',
   ], async url => response(url === '/api/exchanges'
     ? { exchanges: [geminiFund] }
     : { config: { productId: 'BTCUSD' }, status: { isRunning: false } }))
@@ -103,7 +102,7 @@ it('opens the regime views for a fund whose config still carries a Simple DCA en
   const tabNames = ['Dashboard', 'Cost Basis', 'Transactions', 'Config', 'API Keys', 'Logs']
   expect(within(tabs).getAllByRole('link').map(link => link.textContent).filter(name => tabNames.includes(name) || name === 'Charts'))
     .toEqual(tabNames)
-  expect(fetch.mock.calls.some(([url]) => String(url).includes('/summary'))).toBe(false)
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/config?'))).toBe(false)
 })
 
 it('sends unmatched routes to Overview without selecting a fallback fund', async () => {
@@ -121,7 +120,6 @@ it('creates a fund from Overview and waits for the shell list before opening Con
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTCUSD',
     'GET /api/gemini/regime/status?pair=ETHUSD',
-    'GET /api/gemini/summary?pair=ETHUSD',
     'POST /api/gemini/funds',
   ], async (url, options) => {
     if (url === '/api/exchanges') return created ? pending : response({ exchanges: [geminiFund] })

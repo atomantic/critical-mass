@@ -125,12 +125,12 @@ function AppContent() {
   const navigate = useNavigate()
   const { addToast } = useToast()
   const {
-    urlExchange, urlPair, isFundRoute, currentExchange, currentPair,
+    urlExchange, urlPair, isFundRoute, currentExchange, currentPair, productId,
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
-    summary, loading, error, summaryWanted, pollRegime,
+    pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     tabs, isActiveTab, buildPath,
-    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
+    fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     fundActions,
   } = useFundController({
     location, navigate, addToast,
@@ -223,11 +223,6 @@ function AppContent() {
           {pollRegime && statusError && (
             <RetryBanner message={statusError} onRetry={fetchRegimeStatus} retryLabel="Retry engine status" />
           )}
-          {/* The Config tab renders its own load error until it has a config. */}
-          {summaryWanted && error && summary?.config && (
-            <RetryBanner message={error} onRetry={fetchData} />
-          )}
-
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
@@ -272,14 +267,14 @@ function AppContent() {
                       <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                     } />
                     <Route path={routePaths.costBasis} element={
-                      <CostBasisRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
+                      <CostBasisRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                     } />
                     <Route path={routePaths.transactions} element={
-                      <TransactionsRegime key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
+                      <TransactionsRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
                     } />
                     {/* The Simple DCA Charts tab is gone; old bookmarks land on the dashboard. */}
                     <Route path={routePaths.charts} element={<Navigate to={buildPath('')} replace />} />
-                    <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} config={summary?.config} loadError={error || (!loading && !summary?.config ? 'Configuration is unavailable' : null)} onRetry={fetchData} onSave={refreshFund} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
+                    <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={fetchExchanges} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
 
                     {/* API Keys - in sub-nav tabs */}
                     <Route path={routePaths.keys} element={<KeysConfig key={currentExchange} exchange={currentExchange} funds={exchanges.filter(e => e.name === currentExchange)} onSave={fetchExchanges} />} />

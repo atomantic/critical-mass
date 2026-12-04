@@ -1,7 +1,7 @@
 import React from 'react'
 import { expect, it } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import NotificationsConfig from '../src/components/NotificationsConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { mockApi } from './fixtures/vitestApi'
@@ -14,7 +14,7 @@ const saveRoute = 'PUT /api/coinbase/config?pair=BTC-USDC'
 
 async function renderConfig(config, routes = {}) {
   const api = mockApi({ 'GET /api/presets/aggressiveness': { presets: {} }, ...routes })
-  await act(async () => { render(<ConfigEditor config={config} pair="BTC-USDC" />) })
+  await renderFundConfig(render, config, { pair: 'BTC-USDC' })
   return api.calls
 }
 

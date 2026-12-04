@@ -12,16 +12,13 @@ beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 
 const serve = ({ position, isDryRun = false, cycles = [], detailFills = [] }) => {
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async (url) => {
     url = String(url)
     const data = url.includes('/regime/status')
       ? { status: { isDryRun, position, market: { lastPrice: 120 } } }
-      : url.includes('/regime/fills/cycles')
-        ? { cycles, detailFills, revision: 'r1' }
-        : { config: { productId: 'BTC-USDC' } }
+      : { cycles, detailFills, revision: 'r1' }
     return Response.json(data)
   })
 }

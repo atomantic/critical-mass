@@ -2,7 +2,6 @@ import React from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import App from '../src/App'
-import ConfigEditor from '../src/components/ConfigEditor'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
@@ -41,10 +40,10 @@ beforeAll(async () => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   const warmupApi = mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
-    'GET /api/gemini/summary?pair=BTC-USDC',
+    'GET /api/gemini/config?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
     'GET /api/sentinel/status',
   ], (url, options) => {
@@ -54,7 +53,7 @@ beforeAll(async () => {
     })) }))
     if (url.includes('/gemini/')) return Promise.resolve(response({}, false))
     if (url.includes('/regime/status')) return Promise.resolve(response(status(true, true)))
-    return Promise.resolve(response({ config: config(111, true) }))
+    return Promise.resolve(response(config(111, true)))
   }, { manualCleanup: true })
   try {
     render(<BrowserRouter><App /></BrowserRouter>)
@@ -75,7 +74,7 @@ let replyToApi
 beforeEach(() => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   read = vi.fn(url => {
-    if (url.includes('/summary')) return response({ config: config(111, true) })
+    if (url.includes('/config?')) return response(config(111, true))
     if (url.includes('/regime/status')) return response(status(true, true))
     return response({})
   })
@@ -96,15 +95,15 @@ beforeEach(() => {
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
-    'GET /api/coinbase/summary?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=ETH-USDC',
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/coinbase/config?pair=ETH-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
     'GET /api/gemini/regime/config?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/chart-data?pair=BTC-USDC',
     'GET /api/gemini/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
-    'GET /api/gemini/summary?pair=BTC-USDC',
+    'GET /api/gemini/config?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
     'GET /api/sentinel/status',
     'POST /api/coinbase/regime/close?pair=BTC-USDC',
@@ -134,12 +133,12 @@ function expectUnknownStatus() {
 }
 
 it('never renders or writes A config while B loads, then saves only B values without comparing A engine mode', async () => {
-  const summaryB = deferred(), statusB = deferred()
+  const configB = deferred(), statusB = deferred()
   mount()
   await screen.findByDisplayValue('111')
   expect(await screen.findByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
   read.mockImplementation(url => {
-    if (url.includes('/gemini/summary')) return summaryB.promise
+    if (url.includes('/gemini/config?')) return configB.promise
     if (url.includes('/gemini/regime/status')) return statusB.promise
     return response({})
   })
@@ -153,7 +152,7 @@ it('never renders or writes A config while B loads, then saves only B values wit
   fireEvent.click(saveButton())
   expect(fetch.mock.calls.some(([, options]) => options?.method && options.method !== 'GET')).toBe(false)
 
-  await act(async () => summaryB.resolve(response({ config: config(222) })))
+  await act(async () => configB.resolve(response(config(222))))
   const input = await screen.findByLabelText('Base Size (USDC)')
   expect(input.value).toBe('222')
   expect(saveButton().disabled).toBe(true)
@@ -201,7 +200,7 @@ it('returns focus to the mobile link when the operator keeps an unsaved draft', 
 
 it('keeps fund-view navigation reachable beside the populated running dry-run controls', async () => {
   read.mockImplementation(url => {
-    if (url.includes('/summary')) return response({ config: config(111, true) })
+    if (url.includes('/config?')) return response(config(111, true))
     if (url.includes('/regime/status')) return response(status(true, true, 'active'))
     return response({})
   })
@@ -245,13 +244,13 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   expect(saveButton().disabled).toBe(true)
   expectUnknownStatus()
 
-  const summaryB = deferred(), statusB = deferred()
-  read.mockImplementation(url => url.includes('/summary') ? summaryB.promise : statusB.promise)
+  const configB = deferred(), statusB = deferred()
+  read.mockImplementation(url => url.includes('/config?') ? configB.promise : statusB.promise)
   fireEvent.click(screen.getByRole('button', { name: 'Retry configuration' }))
   fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' }))
   expect(screen.getByText('Loading configuration...')).toBeTruthy()
   expect(saveButton().disabled).toBe(true)
-  await act(async () => summaryB.resolve(response({ config: config(222) })))
+  await act(async () => configB.resolve(response(config(222))))
   expect((await screen.findByLabelText('Base Size (USDC)')).value).toBe('222')
   expectUnknownStatus()
   await act(async () => statusB.resolve(response(status(false))))
@@ -261,14 +260,14 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
 })
 
 it('rejects late A JSON responses after navigating A → B → A, even when fetch ignores abort', async () => {
-  const oldSummary = deferred(), oldStatus = deferred()
-  let summaryReads = 0, statusReads = 0
+  const oldConfig = deferred(), oldStatus = deferred()
+  let configReads = 0, statusReads = 0
   read.mockImplementation(url => {
-    if (url.includes('/coinbase/summary')) return ++summaryReads === 1
-      ? Response.json(oldSummary.promise) : response({ config: config(333) })
+    if (url.includes('/coinbase/config?')) return ++configReads === 1
+      ? Response.json(oldConfig.promise) : response(config(333))
     if (url.includes('/coinbase/regime/status')) return ++statusReads === 1
       ? Response.json(oldStatus.promise) : response(status(false))
-    if (url.includes('/gemini/summary')) return response({ config: config(222) })
+    if (url.includes('/gemini/config?')) return response(config(222))
     if (url.includes('/gemini/regime/status')) return response(status(false))
     return response({})
   })
@@ -280,7 +279,7 @@ it('rejects late A JSON responses after navigating A → B → A, even when fetc
   await screen.findByDisplayValue('333')
   expect(await screen.findByRole('button', { name: 'Start', exact: true })).toBeTruthy()
   await act(async () => {
-    oldSummary.resolve({ config: config(111, true) })
+    oldConfig.resolve(config(111, true))
     oldStatus.resolve(status(true, true, 'draining'))
   })
   expect(screen.queryByDisplayValue('111')).toBeNull()
@@ -290,27 +289,66 @@ it('rejects late A JSON responses after navigating A → B → A, even when fetc
   expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
 })
 
-it('discards a dirty editor draft while configuration is unavailable and adopts the retried baseline', async () => {
-  const props = { exchange: 'gemini', pair: 'BTC-USDC' }
-  const page = render(<ConfigEditor {...props} config={config(111)} />)
-  fireEvent.change(screen.getByLabelText('Base Size (USDC)'), { target: { value: '999' } })
-  page.rerender(<ConfigEditor {...props} config={undefined} loadError="offline" />)
-  expect(saveButton().disabled).toBe(true)
-  expect(screen.queryByDisplayValue('999')).toBeNull()
-  page.rerender(<ConfigEditor {...props} config={config(222)} />)
-  await screen.findByDisplayValue('222')
-  expect(screen.queryByDisplayValue('999')).toBeNull()
+it('refreshes clean configuration on a matching push and preserves a dirty baseline', async () => {
+  mount()
+  await screen.findByDisplayValue('111')
+  vi.useFakeTimers()
+  try {
+    const endpoint = '/api/coinbase/config?pair=BTC-USDC'
+    const configReads = () => fetch.mock.calls.filter(([url]) => url === endpoint).length
+    const originalRead = read.getMockImplementation()
+    let deployed = 500
+    let pendingConfig
+    const configWithCap = cap => ({ ...config(111, true), regime: { baseSizeUsdc: 111, maxUsdcDeployed: cap } })
+    read.mockImplementation(url => url === endpoint
+      ? pendingConfig?.promise ?? response(configWithCap(deployed))
+      : originalRead(url))
+    const push = pair => act(async () => {
+      socket.emit('regime:changed', { exchange: 'coinbase', pair })
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+
+    await push('ETH-USDC')
+    expect(configReads()).toBe(1)
+    await push('BTC-USDC')
+    expect(configReads()).toBe(2)
+    const cap = screen.getByLabelText('Max Deployed (USDC)')
+    expect(cap.value).toBe('500')
+
+    pendingConfig = deferred()
+    await push('BTC-USDC')
+    expect(configReads()).toBe(3)
+
+    const baseSize = screen.getByLabelText('Base Size (USDC)')
+    fireEvent.change(baseSize, { target: { value: '222' } })
+    fireEvent.blur(baseSize)
+    await act(async () => pendingConfig.resolve(response(configWithCap(600))))
+    pendingConfig = null
+    deployed = 700
+    await push('BTC-USDC')
+    expect(configReads()).toBe(3)
+    expect(cap.value).toBe('500')
+    expect(baseSize.value).toBe('222')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(cap.value).toBe('600')
+    await push('BTC-USDC')
+    expect(configReads()).toBe(4)
+    expect(cap.value).toBe('700')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 for (const lifecycle of ['draining', 'closed']) it(`clears the previous fund's ${lifecycle} badge and lifecycle actions while B status is pending`, async () => {
-  read.mockImplementation(url => url.includes('/summary')
-    ? response({ config: config(111, true) })
+  read.mockImplementation(url => url.includes('/config?')
+    ? response(config(111, true))
     : response(status(lifecycle === 'draining', true, lifecycle)))
   mount()
   await screen.findByDisplayValue('111')
   await screen.findByText(lifecycle.toUpperCase(), { exact: true })
   const pending = deferred()
-  read.mockImplementation(url => url.includes('/summary') ? response({ config: config(222) }) : pending.promise)
+  read.mockImplementation(url => url.includes('/config?') ? response(config(222)) : pending.promise)
   await switchFund('gemini')
   await screen.findByDisplayValue('222')
   expectUnknownStatus()
@@ -336,7 +374,7 @@ it('updates the selector and header immediately after Stop and Start responses',
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(true))
-    : response({ config: config(111) }))
+    : response(config(111)))
   mount()
   const stop = await screen.findByRole('button', { name: 'Stop', exact: true })
   expect(within(selectorTrigger()).getByText('Running')).toBeTruthy()
@@ -378,7 +416,7 @@ it.each([
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(running, true, lifecycle))
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
 
   mount()
   const button = await screen.findByRole('button', { name: control, exact: true })
@@ -402,7 +440,7 @@ it.each([
 
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(nextRunning, true, nextLifecycle))
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
   await act(async () => mutation.resolve(response({ success: true, ...status(nextRunning, true, nextLifecycle) })))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getAllByText(badge, { exact: true }).some(node => !node.closest('.exchange-selector'))).toBe(true)
@@ -447,7 +485,7 @@ it.each([
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(running, true, lifecycle))
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
 
   mount()
   fireEvent.click(await screen.findByRole('button', { name: control, exact: true }))
@@ -480,7 +518,7 @@ it.each([
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(running, true))
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
 
   mount()
   fireEvent.click(await screen.findByRole('button', { name: control, exact: true }))
@@ -518,7 +556,7 @@ it('shows Closed in the selector and header when starting an already-drained fun
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
     ? response(status(false, false, 'draining'))
-    : response({ config: config(111) }))
+    : response(config(111)))
   mount()
   const start = await screen.findByRole('button', { name: 'Start', exact: true })
   read.mockReturnValue(response({}, false))
@@ -694,7 +732,7 @@ it('hides fund controls while the engine is unreachable and restores them on rec
   expectUnknownStatus()
   read.mockImplementation(url => url.includes('/regime/status')
     ? response({ ...status(false), engineDown: true })
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' })) })
   await waitFor(() => expect(screen.getByText('Engine unreachable')).toBeTruthy())
   expectUnknownStatus()
@@ -709,7 +747,7 @@ it('hides fund controls while the engine is unreachable and restores them on rec
 it('treats an offline status payload as unreachable on the initial read', async () => {
   read.mockImplementation(url => url.includes('/regime/status')
     ? response({ status: { isRunning: false, engineDown: true } })
-    : response({ config: config(111, true) }))
+    : response(config(111, true)))
   mount()
   await screen.findByText('Engine unreachable')
   expect(within(selectorTrigger()).getByText('Unreachable')).toBeTruthy()
@@ -720,9 +758,9 @@ it('reconciles status when the tab becomes visible and detaches its listeners on
   const page = mount()
   await screen.findByDisplayValue('111')
   await screen.findByRole('button', { name: 'Stop', exact: true })
-  // The header state hook and the summary refresh each listen.
+  // The header state hook and the config refresh each listen.
   expect(listenerCount('regime:state')).toBe(2)
-  read.mockImplementation(url => url.includes('/regime/status') ? response(status(false)) : response({ config: config(111, true) }))
+  read.mockImplementation(url => url.includes('/regime/status') ? response(status(false)) : response(config(111, true)))
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   await screen.findByRole('button', { name: 'Start', exact: true })
   page.unmount()

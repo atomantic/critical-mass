@@ -19,7 +19,6 @@ const empty = { fillCount: 0, cycles: [], detailFills: [] }
 const status = price => ({ isRunning: true, position: {}, market: { lastPrice: price } })
 const click = label => fireEvent.click(screen.getByRole('button', { name: label }))
 const revisionOf = request => new URL(request.url).searchParams.get('revision')
-const isFill = request => new URL(request.url).pathname.endsWith('/regime/fills/cycles')
 
 function fixture() {
   vi.useFakeTimers()
@@ -33,7 +32,6 @@ function fixture() {
   const routes = {}
   for (const pair of ['BTC-USD', 'ETH-USD']) {
     routes[`GET /api/coinbase/regime/status?pair=${pair}`] = { status: status(100) }
-    routes[`GET /api/coinbase/config?pair=${pair}`] = route
     routes[`GET /api/coinbase/regime/fills/cycles?pair=${pair}`] = route
     for (const revision of revisions) {
       routes[`GET /api/coinbase/regime/fills/cycles?pair=${pair}&revision=${encodeURIComponent(revision)}`] = route
@@ -43,7 +41,7 @@ function fixture() {
   let pair = 'BTC-USD'
   const view = render(<CostBasisRegime pair={pair} />)
   const reads = () => api.calls.filter(request => !new URL(request.url).pathname.endsWith('/regime/status'))
-  const pendingFill = () => pending.find(({ request }) => isFill(request)).request
+  const pendingFill = () => pending[0].request
   function updatePrice(price) {
     socket.emit('regime:status', { exchange: 'coinbase', pair, status: status(price) })
   }
@@ -57,19 +55,18 @@ function fixture() {
     await act(async () => {
       if (price !== undefined) updatePrice(price)
       for (const gate of pending.splice(0)) {
-        const endpoint = isFill(gate.request) ? 'fills' : 'config'
-        if (failure?.endpoint === endpoint) {
+        if (failure) {
           if (failure.kind === 'transport') gate.reject(new Error('Offline'))
           else if (failure.kind === 'http') gate.resolve(new Response(null, { status: 503 }))
           else gate.resolve(new Response('Invalid JSON'))
         } else {
-          gate.resolve(endpoint === 'fills' ? aggregate : { config: { productId: pair } })
+          gate.resolve(aggregate)
         }
       }
     })
   }
   // Let the handshake and initial status probe settle without releasing the
-  // held fills and config responses.
+  // held fill response.
   return {
     reads, pending, pendingFill, respond, tick, socket, text: () => view.container.textContent,
     async ready() { await act(async () => {}) },
@@ -88,15 +85,15 @@ for (const count of [0, 30000]) {
       }] : [], detailFills: [],
     }
     await view.ready()
-    expect(view.reads()).toHaveLength(2)
+    expect(view.reads()).toHaveLength(1)
     await view.respond({ aggregate })
-    expect(view.reads()).toHaveLength(2)
+    expect(view.reads()).toHaveLength(1)
     expect(view.socket.rooms).toEqual(new Set(['regime:status:coinbase:BTC-USD']))
     for (let push = 1; push <= 3; push++) {
       await view.tick()
-      expect(view.reads()).toHaveLength(2 + push)
+      expect(view.reads()).toHaveLength(1 + push)
       await view.respond({ aggregate, price: 100 + push })
-      expect(view.reads()).toHaveLength(2 + push)
+      expect(view.reads()).toHaveLength(1 + push)
       expect(view.text()).toContain(`$${100 + push}`)
     }
   })
@@ -129,7 +126,7 @@ it('conditionally re-reads 30,000 fills on pushed changes, refreshes prices, and
   fills = [...fills, { tradeId: 'added', orderId: 'added', side: 'buy', cycleId: 'cycle-15000', timestamp: 40000, size: 1, price: 100, quoteAmount: 100 }]
   revision = revisions[1]
   await view.tick()
-  await view.respond({ failure: { endpoint: 'fills', kind: 'transport' } })
+  await view.respond({ failure: { kind: 'transport' } })
   expect(view.text()).toContain('Data is stale')
   expect(view.text()).toContain('latest 250 of 15000 cycles')
   click('Refresh Now')
@@ -161,39 +158,33 @@ it('rejects an unchanged response without an owned snapshot and retries a full r
   expect(view.text()).toContain('BTC Position')
 })
 
-it('queues one more read for changes during a batch or failed batch remainder, without releasing its reads', async () => {
+it('queues one more read for changes during a failed fill read', async () => {
   const view = fixture()
   await view.ready()
   await view.tick()
   await view.tick()
-  expect(view.reads()).toHaveLength(2)
-  const failed = view.pending.splice(view.pending.findIndex(({ request }) => isFill(request)), 1)[0]
-  await act(async () => { failed.reject(new Error('Offline')) })
-  await view.tick()
-  expect(view.reads()).toHaveLength(2)
-  await view.respond()
+  expect(view.reads()).toHaveLength(1)
+  await view.respond({ failure: { kind: 'transport' } })
   expect(view.text()).toContain('Error: Offline')
-  expect(view.reads()).toHaveLength(4)
+  expect(view.reads()).toHaveLength(2)
   await view.respond()
   expect(view.text()).not.toMatch(/Error:|Data is stale/)
-  expect(view.reads()).toHaveLength(4)
+  expect(view.reads()).toHaveLength(2)
 })
 
 for (const kind of ['transport', 'http', 'parse']) {
-  for (const endpoint of ['fills', 'config']) {
-    it(`shows retry for initial ${endpoint} ${kind} failure and recovers`, async () => {
-      const view = fixture()
-      await view.ready()
-      await view.respond({ failure: { endpoint, kind } })
-      expect(view.text()).toMatch(/Error:/)
-      expect(view.text()).not.toMatch(/Position|Data is stale/)
-      click('Retry')
-      expect(view.reads()).toHaveLength(4)
-      await view.respond()
-      expect(view.text()).toContain('BTC Position')
-      expect(view.text()).not.toMatch(/Error:|Data is stale/)
-    })
-  }
+  it(`shows retry for initial fill ${kind} failure and recovers`, async () => {
+    const view = fixture()
+    await view.ready()
+    await view.respond({ failure: { kind } })
+    expect(view.text()).toMatch(/Error:/)
+    expect(view.text()).not.toMatch(/Position|Data is stale/)
+    click('Retry')
+    expect(view.reads()).toHaveLength(2)
+    await view.respond()
+    expect(view.text()).toContain('BTC Position')
+    expect(view.text()).not.toMatch(/Error:|Data is stale/)
+  })
 }
 
 it('retains a valid empty snapshot on stale refresh failure and explicitly recovers', async () => {
@@ -201,13 +192,13 @@ it('retains a valid empty snapshot on stale refresh failure and explicitly recov
   await view.ready()
   await view.respond({ price: 123 })
   await view.tick()
-  await view.respond({ failure: { endpoint: 'fills', kind: 'parse' }, price: 999 })
+  await view.respond({ failure: { kind: 'parse' }, price: 999 })
   expect(view.text()).toContain('Data is stale')
   expect(view.text()).toContain('$999')
   expect(view.text()).not.toContain('Error:')
   click('Refresh Now')
   click('Refresh Now')
-  expect(view.reads()).toHaveLength(4)
+  expect(view.reads()).toHaveLength(3)
   await view.respond({ price: 456 })
   expect(view.text()).toContain('$456')
   expect(view.text()).not.toContain('Data is stale')

@@ -14,8 +14,7 @@ afterEach(() => { vi.useRealTimers() })
 
 const body = (url) => {
   if (url.includes('/regime/status')) return { status: { position: {}, market: { lastPrice: 100 } } }
-  if (url.includes('/regime/fills/cycles')) return { cycles: [], revision: 'r1' }
-  return { config: { productId: 'BTC-USDC' } }
+  return { cycles: [], revision: 'r1' }
 }
 
 it('re-reads for its own fund only, once per throttle window, and rereads a change that lands mid-read', async () => {
@@ -30,7 +29,6 @@ it('re-reads for its own fund only, once per throttle window, and rereads a chan
     return Response.json(body(url))
   })
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC&revision=r1',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -54,10 +52,9 @@ it('re-reads for its own fund only, once per throttle window, and rereads a chan
   expect(fetchMock.mock.calls.filter(([url]) => url.includes('/regime/status'))).toHaveLength(1)
 })
 
-it('keeps a newer socket price when an older HTTP batch settles later', async () => {
+it('keeps a newer socket price when an older fill read settles later', async () => {
   let releaseFills
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
@@ -83,8 +80,6 @@ it('keeps a newer socket price when an older HTTP batch settles later', async ()
 it('ignores a delayed prior-fund socket callback during a new fund read', async () => {
   let releaseNewFills
   mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
-    'GET /api/coinbase/config?pair=ETH-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=ETH-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
@@ -97,7 +92,7 @@ it('ignores a delayed prior-fund socket callback during a new fund read', async 
     }
     const data = url.includes('/regime/status')
       ? { status: { isRunning: true, position: {}, market: { lastPrice: isNewFund ? 200 : 100 } } }
-      : url.includes('/regime/fills/cycles') ? { cycles: [], revision: 'r1' } : { config: { productId: isNewFund ? 'ETH-USDC' : 'BTC-USDC' } }
+      : { cycles: [], revision: 'r1' }
     return Response.json(data)
   })
   const { rerender } = render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)

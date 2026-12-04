@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import { renderWithToasts as render } from './renderWithToasts'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import { DurationInput } from '../src/components/ui/FormControls'
 import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from '../src/utils/regimeCardState.mjs'
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
@@ -15,12 +15,12 @@ beforeEach(() => { try { localStorage.clear() } catch { /* ignore */ } })
 
 const stub = (putStatus = 200, putBody = { success: true, applied: true }) => mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
   options.method === 'PUT' ? jsonReply(putBody, putStatus) : Response.json({ presets: {} })))
-const mount = (regime = {}) => render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} />)
+const mount = (regime = {}) => renderFundConfig(render, { productId: 'BTC-USD', regime })
 const card = title => screen.getByText(title, { selector: 'h3' }).closest('details')
 
 describe('disclosure cards', () => {
-  it('collapses the five advanced cards and leaves the rest open', () => {
-    mount()
+  it('collapses the five advanced cards and leaves the rest open', async () => {
+    await mount()
     for (const t of ['Order Execution', 'System Health', 'Safety & Tail Events', 'Regime Detection', 'Macro Regime (Multi-Timeframe)']) {
       expect(card(t).open).toBe(false)
     }
@@ -29,14 +29,14 @@ describe('disclosure cards', () => {
     }
   })
 
-  it('shows a changed-from-default badge only for non-default saved values', () => {
-    mount({ staleDataMs: REGIME_DEFAULTS.staleDataMs + 15000, safeRecoveryMs: REGIME_DEFAULTS.safeRecoveryMs, maxOpenOrders: REGIME_DEFAULTS.maxOpenOrders })
+  it('shows a changed-from-default badge only for non-default saved values', async () => {
+    await mount({ staleDataMs: REGIME_DEFAULTS.staleDataMs + 15000, safeRecoveryMs: REGIME_DEFAULTS.safeRecoveryMs, maxOpenOrders: REGIME_DEFAULTS.maxOpenOrders })
     expect(within(card('System Health')).getByText('1 changed from default')).toBeTruthy()
     expect(within(card('Order Execution')).queryByText(/changed from default/)).toBeNull()
   })
 
-  it('opens on an unsaved edit and stays open', () => {
-    mount()
+  it('opens on an unsaved edit and stays open', async () => {
+    await mount()
     const details = card('Order Execution')
     fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
     expect(details.open).toBe(true)
@@ -46,7 +46,7 @@ describe('disclosure cards', () => {
 
   it('opens the card named by a rejected save and keeps unrelated cards collapsed', async () => {
     stub(400, { error: 'regime.momentumMult must be between 0.1 and 5' })
-    mount({ momentumMult: 99 })
+    await mount({ momentumMult: 99 })
     fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(/must be between 0.1 and 5/)
@@ -54,28 +54,28 @@ describe('disclosure cards', () => {
     expect(card('System Health').open).toBe(false)
   })
 
-  it('toggles by the summary and remembers the choice per card', () => {
-    const view = mount()
+  it('toggles by the summary and remembers the choice per card', async () => {
+    const view = await mount()
     fireEvent.click(card('System Health').querySelector('summary'))
     expect(card('System Health').open).toBe(true)
     expect(localStorage.getItem('critical-mass:config-card-open:systemHealth')).toBe('1')
     view.unmount()
-    mount()
+    await mount()
     expect(card('System Health').open).toBe(true)
     expect(card('Order Execution').open).toBe(false)
   })
 
-  it('still works when storage throws', () => {
+  it('still works when storage throws', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-    mount()
+    await mount()
     fireEvent.click(card('System Health').querySelector('summary'))
     expect(card('System Health').open).toBe(true)
     vi.restoreAllMocks()
   })
 
-  it('removes no field: collapsed cards keep every input in the DOM', () => {
-    mount()
+  it('removes no field: collapsed cards keep every input in the DOM', async () => {
+    await mount()
     for (const label of ['Stale Data', 'Safe Recovery', 'Reconcile Interval', 'Fill Drift Sweep', 'WebSocket Connect Grace', 'Divergence Scale %', 'Spread Pause', 'Max Spread (bps)', 'Momentum Mult', 'Entry Offset (bps)']) {
       expect(screen.getByLabelText(label)).toBeTruthy()
     }
@@ -83,7 +83,7 @@ describe('disclosure cards', () => {
 
   it('saves divergence sizing and timer controls using their runtime keys', async () => {
     stub()
-    mount()
+    await mount()
     fireEvent.change(screen.getByLabelText('Divergence Scale %'), { target: { value: '8' } })
     fireEvent.change(screen.getByLabelText('Fill Drift Sweep'), { target: { value: '10' } })
     fireEvent.change(screen.getByLabelText('WebSocket Connect Grace'), { target: { value: '45' } })
@@ -98,7 +98,7 @@ describe('disclosure cards', () => {
 
   it('opening a card leaves the untouched form clean', async () => {
     stub()
-    mount({ staleDataMs: 45000 })
+    await mount({ staleDataMs: 45000 })
     fireEvent.click(card('System Health').querySelector('summary'))
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     expect(save.disabled).toBe(true)
@@ -106,8 +106,8 @@ describe('disclosure cards', () => {
     expect(fetch.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false)
   })
 
-  it('makes Product ID read-only for an existing fund', () => {
-    mount()
+  it('makes Product ID read-only for an existing fund', async () => {
+    await mount()
     const input = screen.getByLabelText('Product ID')
     expect(input.readOnly).toBe(true)
     fireEvent.change(input, { target: { value: 'ETH-USD' } })
@@ -115,12 +115,12 @@ describe('disclosure cards', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('renders every editable field and assigns each disclosure its rendered fields', () => {
+  it('renders every editable field and assigns each disclosure its rendered fields', async () => {
     stub()
     // Auto-switch exposes the ladder settings while reactive mode still shows tail events.
     const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true,
       autoAggressivenessEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true }
-    mount(regime)
+    await mount(regime)
     render(<AggressivenessControl config={regime} presets={{}} />)
     const controlNames = root => [...root.querySelectorAll('input[name], select[name], button[name]')].map(el => el.name)
     expect([...new Set(controlNames(document))].sort()).toEqual(REGIME_FIELDS.filter(f => f.editable).map(f => f.key).sort())

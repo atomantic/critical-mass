@@ -113,8 +113,7 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   sync([exchange]);
   const t0 = collector.now();
   const pagedQuery = `/regime/fills${pairQuery}&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc`;
-  [, first] = await Promise.all([
-    client.get(configUrl),
+  [first] = await Promise.all([
     client.get(`/api/${exchange}${pagedQuery}`),
     client.get(`/api/${exchange}/regime/status${pairQuery}`),
     client.get(`/api/${exchange}/regime/open-orders${pairQuery}`),
@@ -161,6 +160,7 @@ async function runAudit({ baseUrl, token, pollMs = 10000, idleMs = 60000, exchan
   }
 
   const rows = first.body?.fills?.length ?? -1;
+  check('Transactions does not load fund config', !tx.http[configEndpoint]);
   check('cold Transactions returns a bounded page', first.status === 200 && rows >= 0 && rows <= PAGE_CAP, `rows=${rows}`);
   check('page response bytes bounded', Object.entries(tx.http).filter(([k]) => /regime\/fills/.test(k)).every(([, v]) => v.maxDecodedBytes <= MAX_PAGE_BYTES));
   check('no overlapping requests per endpoint', [...Object.values(tx.http), ...Object.values(cfg.http)].every(v => v.maxOverlap <= 1));

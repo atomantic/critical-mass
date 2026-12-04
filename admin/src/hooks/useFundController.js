@@ -1,8 +1,6 @@
-import { createRequestOwner } from '../utils/requestOwner.mjs'
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react'
 import { useRealtimeConnection } from './useTradeEvents'
 import useRegimeStateEvents from './useRegimeStateEvents'
-import useRealtimeRefresh from './useRealtimeRefresh'
 import findFund from '../utils/findFund'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
@@ -84,7 +82,7 @@ function useFundHeader(exchange, pair) {
   return { header, reload, apply }
 }
 
-// Fund list, summary, regime status, action fencing and lifecycle actions for the
+// Fund list, regime status, action fencing and lifecycle actions for the
 // fund shown by the current route. Everything is derived from `location`.
 export default function useFundController({ location, navigate, addToast, isGlobalRoute }) {
   // Extract exchange and pair from URL path (e.g., /coinbase/BTC-USDC/config -> coinbase, BTC-USDC)
@@ -94,9 +92,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const urlPair = urlExchange ? pathParts[1] : undefined
 
   const [exchanges, setExchanges] = useState([])
-  const [summarySnapshot, setSummarySnapshot] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
   // The lifecycle action awaiting its response: null | 'start' | 'stop' |
   // 'close' | 'reopen' | 'reset'. Mirrors pendingActionRef for rendering.
   const [pendingAction, setPendingAction] = useState(null)
@@ -136,10 +131,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     return subPath.startsWith(tabPath)
   }
 
-  // The summary feeds only the Config tab (the dashboards read their own
-  // endpoints). buildFundSummary walks the whole fill ledger, so every other
-  // tab skips it.
-  const summaryWanted = fundReady && isActiveTab('/config')
   const pollRegime = fundReady
   const { header, reload: fetchRegimeStatus, apply: applyHeaderPatch } = useFundHeader(
     pollRegime ? currentExchange : null, currentPair,
@@ -157,13 +148,9 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // in event handlers or layout effects: an abandoned concurrent render must
   // never invalidate requests belonging to the still-committed screen.
   const selectedFund = `${currentExchange}::${currentPair}`
-  // A new route must never render (or seed an editor with) another fund's data,
-  // even on the first render before the navigation layout effect runs.
-  const summary = summarySnapshot?.fund === selectedFund ? summarySnapshot.data : null
   const committedFundRef = useRef(selectedFund)
   const actionFenceRef = useRef({ navigationGeneration: 0, actionGeneration: 0 })
   const pendingActionRef = useRef(null)
-  const [summaryRequest] = useState(createRequestOwner)
   useLayoutEffect(() => {
     if (committedFundRef.current !== selectedFund) {
       committedFundRef.current = selectedFund
@@ -171,16 +158,11 @@ export default function useFundController({ location, navigate, addToast, isGlob
       actionFenceRef.current.actionGeneration += 1
       pendingActionRef.current = null
 
-      setSummarySnapshot(null)
-      setLoading(true)
-      setError(null)
       setPendingAction(null)
       setOpenDialog(null)
       setDialogError('')
     }
-
-    return () => summaryRequest.invalidate()
-  }, [selectedFund, summaryRequest])
+  }, [selectedFund])
 
   // A newer action owns the controls, so it replaces any superseded one.
   const beginFundAction = (action) => {
@@ -251,50 +233,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
   }
 
   const pairQuery = () => buildPairQuery(currentPair)
-
-  const fetchData = async () => {
-    // Capture the fund identity at request time. If the user switches funds
-    // while this request is in flight, a slow response must not overwrite the
-    // newer fund's summary (stale data shown for up to 30s, and ConfigEditor
-    // would adopt the wrong baseline) (#111).
-    const reqFund = `${currentExchange}::${currentPair}`
-    const navigationGeneration = actionFenceRef.current.navigationGeneration
-    const requestGeneration = summaryRequest.claim()
-    const signal = summaryRequest.getSignal()
-    setLoading(true)
-    setError(null)
-    const isCurrent = () =>
-      committedFundRef.current === reqFund &&
-      actionFenceRef.current.navigationGeneration === navigationGeneration &&
-      summaryRequest.owns(requestGeneration)
-    try {
-      const result = await apiGet(`/api/${currentExchange}/summary${pairQuery()}`, { signal })
-      if (!isCurrent()) return false
-      if (!result.ok) {
-        // No reply read (network failure or a non-JSON 2xx page): the gateway is unreachable.
-        const unreadable = result.status === 0 || (result.status < 400 && result.data === null)
-        setError(unreadable
-          ? `Could not reach the gateway to load ${currentExchange}/${currentPair}.`
-          : `Could not load ${currentExchange}/${currentPair}: ${result.data?.error || `HTTP ${result.status}`}`)
-        setLoading(false)
-        return false
-      }
-      const data = result.data
-      setSummarySnapshot({ fund: reqFund, data })
-      setLoading(false)
-      return true
-    } catch (err) {
-      if (err?.name !== 'AbortError') throw err
-      return false
-    }
-  }
-
-  // After an operator-driven change (a config save) the fund's badges
-  // (enabled/dry-run) may have moved too, so re-read the fund list. Background
-  // refreshes do not: they would cost a second request per summary read.
-  const refreshFund = async () => {
-    if (await fetchData()) fetchExchanges()
-  }
 
   // Also feeds any open dashboard's store entry for the same fund.
   const updateRegimeControls = (patch) => {
@@ -438,20 +376,6 @@ export default function useFundController({ location, navigate, addToast, isGlob
     loadInitialExchanges()
   }, [])
 
-  // Summary: one read per fund, then re-read when the gateway reports order,
-  // cycle, engine-state or trade activity for it (#1880).
-  useEffect(() => {
-    if (summaryWanted) fetchData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summaryWanted, currentExchange, currentPair])
-  useRealtimeRefresh({
-    events: ['regime:changed', 'regime:state', 'trade:event'],
-    filter: (event) => event?.exchange === currentExchange && (!event.pair || !currentPair || event.pair === currentPair),
-    enabled: summaryWanted,
-    minIntervalMs: 5000,
-    onRefresh: fetchData,
-  })
-
   useRegimeStateEvents({
     onState: (state) => {
       if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return
@@ -479,15 +403,15 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   return {
     // Route / fund identity
-    urlExchange, urlPair, isFundRoute, currentExchange, currentPair,
+    urlExchange, urlPair, isFundRoute, currentExchange, currentPair, productId: urlFund?.productId,
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
-    // Summary and status
-    summary, loading, error, summaryWanted, pollRegime,
+    // Engine status
+    pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     // Tabs
     tabs, isActiveTab, buildPath,
     // Reads
-    fetchExchanges, retryExchanges, fetchData, refreshFund, fetchRegimeStatus, handleExchangeChange,
+    fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     // Lifecycle actions and their dialog state
     fundActions,
   }

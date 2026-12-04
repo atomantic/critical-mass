@@ -2,7 +2,7 @@ import React from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
 
@@ -34,7 +34,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       'PUT /api/coinbase/config',
       'PUT /api/presets/aggressiveness',
     ], fetchMock)
-    render(<ConfigEditor config={config} />)
+    await renderFundConfig(render, config)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()
@@ -83,7 +83,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       }
       return response(200, {})
     })
-    render(<ConfigEditor config={config} />)
+    await renderFundConfig(render, config)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()

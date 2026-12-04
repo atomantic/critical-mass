@@ -56,12 +56,12 @@ beforeEach(() => {
       urls.push(url)
       if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
       if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
-      if (url.includes('/summary')) return Promise.resolve(response({ marker: 'summary', config: { productId: 'BTC-USDC', regime: { enabled: true, baseSizeUsdc: 111 } } }))
+      if (url.includes('/config?')) return Promise.resolve(response({ productId: 'BTC-USDC', regime: { enabled: true, baseSizeUsdc: 111 } }))
       return Promise.resolve(response({}))
     })
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    'GET /api/coinbase/summary?pair=BTC-USDC',
+    'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/presets/aggressiveness',
   ], replyToApi)
@@ -71,7 +71,7 @@ const mount = (path) => {
   window.history.replaceState({}, '', path)
   return render(<BrowserRouter><App /></BrowserRouter>)
 }
-const fundReads = () => urls.filter(url => url.includes('/summary') || url.includes('/regime/status'))
+const fundReads = () => urls.filter(url => url.includes('/config?') || url.includes('/regime/status'))
 const exchangeReads = () => urls.filter(url => url === '/api/exchanges')
 const settle = async () => {
   await waitFor(() => expect(exchangeReads().length).toBeGreaterThan(0))
@@ -138,19 +138,19 @@ it('reads nothing on a fund route until the fund list has loaded', async () => {
   await waitFor(() => expect(urls.some(url => url.includes('/regime/status'))).toBe(true))
 })
 
-it('keeps the regime summary off the dashboard, reads it for Config, and never re-reads the fund list per summary', async () => {
+it('reads fund config only on its own tab without reloading the fund list', async () => {
   mount('/coinbase/BTC-USDC')
   await screen.findByText('Regime dashboard')
   await screen.findByRole('button', { name: 'Start', exact: true })
-  expect(urls.some(url => url.includes('/summary'))).toBe(false)
-  // A pushed event for the fund must not trigger summary reads off the Config tab.
+  expect(urls.some(url => url.includes('/config?'))).toBe(false)
+  // A pushed event for the fund must not trigger config reads off the Config tab.
   await act(async () => socket.emit('trade:event', { exchange: 'coinbase', pair: 'BTC-USDC' }))
-  expect(urls.some(url => url.includes('/summary'))).toBe(false)
+  expect(urls.some(url => url.includes('/config?'))).toBe(false)
 
   fireEvent.click(screen.getByRole('link', { name: 'Config' }))
   // Include the first lazy Config import on a busy test worker.
   await screen.findByDisplayValue('111', {}, { timeout: 5000 })
-  expect(urls.filter(url => url.includes('/summary'))).toEqual(['/api/coinbase/summary?pair=BTC-USDC'])
+  expect(urls.filter(url => url.includes('/config?'))).toEqual(['/api/coinbase/config?pair=BTC-USDC'])
   expect(exchangeReads()).toHaveLength(1)
 })
 

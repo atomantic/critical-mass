@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
-import ConfigEditor from '../src/components/ConfigEditor'
+import { renderFundConfig } from './fixtures/renderFundConfig'
 import { mockApi } from './fixtures/vitestApi'
 
 const require = createRequire(import.meta.url)
@@ -12,7 +12,7 @@ const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator'
 
 const setup = regime => {
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
-  return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} />)
+  return renderFundConfig(render, { productId: 'BTC-USD', regime })
 }
 const save = async expected => {
   fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
@@ -22,7 +22,7 @@ const save = async expected => {
 }
 
 it('describes the ladder spacing, budget and rebuild behavior', async () => {
-  await act(async () => { setup({ entryMode: 'ladder' }) })
+  await setup({ entryMode: 'ladder' })
   const spacing = within(screen.getByLabelText('Spacing Mode'))
   expect(spacing.getByRole('option', { name: 'Sqrt (denser near bottom)' }).value).toBe('sqrt')
   expect(spacing.getByRole('option', { name: 'Exponential (denser near top)' }).value).toBe('exponential')
@@ -34,7 +34,7 @@ it('describes the ladder spacing, budget and rebuild behavior', async () => {
 })
 
 it('describes how regime risk, execution, health and take-profit settings are applied', async () => {
-  await act(async () => { setup({ tpAutoManaged: true }) })
+  await setup({ tpAutoManaged: true })
   const hints = [
     ['Max Deployed (USD)', /open positions and pending buys/],
     ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis.*orderbook depth is unavailable/],
@@ -52,7 +52,7 @@ it('describes how regime risk, execution, health and take-profit settings are ap
 })
 
 it('describes candle-based sizing, flash cooldowns and both TP evaluation paths', async () => {
-  await act(async () => { setup({ tpAutoManaged: true }) })
+  await setup({ tpAutoManaged: true })
   for (const title of ['Regime Detection', 'Safety & Tail Events', 'Order Execution']) {
     const heading = screen.getByText(title)
     if (!heading.closest('details').open) fireEvent.click(heading)
@@ -72,7 +72,7 @@ it('describes candle-based sizing, flash cooldowns and both TP evaluation paths'
 })
 
 it('preserves zero values, input identity and partial numeric drafts through unrelated edits', async () => {
-  setup({ cautionScale: 0, trendScale: 0, holdbackRatio: 0, maxAssetExposure: 0,
+  await setup({ cautionScale: 0, trendScale: 0, holdbackRatio: 0, maxAssetExposure: 0,
     drawdownResetHours: 0, cycleResetHours: 0, entryOffsetBps: 0, entryOffsetUpBps: 0, entryOffsetDownBps: 0 })
   const zeroLabels = ['Caution Scale', 'Trend Scale', 'Holdback Ratio', 'Max BTC Exposure',
     'Drawdown Reset (hrs)', 'Cycle Reset (hrs)', 'Entry Offset (bps)', 'Entry Offset Up (bps)', 'Entry Offset Down (bps)']
@@ -94,7 +94,7 @@ it('preserves zero values, input identity and partial numeric drafts through unr
 })
 
 it('keeps reactive, ladder and auto-switch visibility with an edited-only payload', async () => {
-  setup({ entryMode: 'reactive', ladderAutoSwitch: false })
+  await setup({ entryMode: 'reactive', ladderAutoSwitch: false })
   expect(screen.queryByLabelText('Max ATH Drop %')).toBeNull()
   expect(screen.getByLabelText('Max Spread (bps)')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Entry Mode'), { target: { value: 'ladder' } })
@@ -109,7 +109,7 @@ it('keeps reactive, ladder and auto-switch visibility with an edited-only payloa
 })
 
 it('always shows celestial settings and keeps macro and TP auto-management conditional', async () => {
-  setup({ macroEnabled: false, celestialEnabled: false, tpAutoManaged: false })
+  await setup({ macroEnabled: false, celestialEnabled: false, tpAutoManaged: false })
   expect(screen.queryByLabelText('Update Interval')).toBeNull()
   expect(screen.queryByLabelText('Evaluation Cycles')).toBeNull()
   expect(screen.queryByRole('switch', { name: 'Enable Celestial Bodies' })).toBeNull()
@@ -123,7 +123,7 @@ it('always shows celestial settings and keeps macro and TP auto-management condi
 })
 
 it('saves size auto-management changes as validated regime diffs', async () => {
-  setup({ baseSizeUsdc: 75 })
+  await setup({ baseSizeUsdc: 75 })
   const heading = screen.getByRole('heading', { name: 'Size Auto-Management' })
   expect(heading.parentElement.previousElementSibling).toBe(screen.getByRole('heading', { name: 'TP Auto-Management' }).parentElement)
   const card = within(heading.parentElement)
@@ -182,7 +182,7 @@ it('saves size auto-management changes as validated regime diffs', async () => {
 })
 
 it('saves Long-Term Bias and Auto Aggressiveness edits from the shared defaults', async () => {
-  setup({ macroEnabled: true })
+  await setup({ macroEnabled: true })
   const heading = screen.getByText('Macro Regime (Multi-Timeframe)')
   const card = heading.closest('details')
   if (!card.open) fireEvent.click(heading)
@@ -217,7 +217,7 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   ], (url, options = {}) => options.method
     ? new Promise(resolve => { finish = () => resolve(Response.json({ success: true, applied: true })) })
     : Promise.resolve(Response.json({ presets: {} })))
-  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } }} />)
+  await renderFundConfig(render, { productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } })
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
   fireEvent.click(action === 'save' ? screen.getByRole('button', { name: /Save Configuration/ }) : screen.getByRole('switch', { name: 'Dry Run' }))
   const fieldset = screen.getByLabelText('Product ID').closest('fieldset')
