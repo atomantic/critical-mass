@@ -22,7 +22,6 @@ export const STOPPED_STATUS_FIELDS = [
 // in flight (e.g. the stopped status right after Stop) beats its response.
 let generation = 0
 export const nextRegimeStatusSeq = () => ++generation
-export const stampRegimeStatus = (status) => ({ status, seq: nextRegimeStatusSeq() })
 export const EMPTY_SNAPSHOT = Object.freeze({ status: null, seq: 0 })
 
 // A stopped payload is complete, so it replaces the snapshot, and so does any

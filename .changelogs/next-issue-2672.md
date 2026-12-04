@@ -1,0 +1,1 @@
+- The Gateway page now shows the password form at once instead of "Checking…" while it re-reads your session.

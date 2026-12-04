@@ -1,4 +1,4 @@
-import { createRequestOwner } from '../../utils/requestOwner.mjs'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
@@ -25,6 +25,20 @@ async function readJson(url, label, signal) {
   return { error: `Could not load ${label}${reason}` }
 }
 
+// Owned-resource sources: a failed read keeps the last good list and reports the
+// failure instead of replacing it with an empty one.
+async function readProviders({ signal }) {
+  const { data, error } = await readJson('/api/providers', 'providers', signal)
+  return data ? { ok: true, data } : { ok: false, error }
+}
+
+async function readSamples({ signal }) {
+  const { data, error } = await readJson('/api/providers/samples', 'sample providers', signal)
+  return data
+    ? { ok: true, data: (Array.isArray(data.providers) ? data.providers : []).filter(provider => provider.type === 'api') }
+    : { ok: false, error }
+}
+
 // Throws the operator-facing reason when a provider write was not accepted.
 function requireAccepted(result) {
   if (result.ok) return
@@ -32,57 +46,28 @@ function requireAccepted(result) {
 }
 
 export default function AIProviders() {
-  const [providers, setProviders] = useState([])
   const [activeProviderId, setActiveProviderId] = useState(null)
-  const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [editingProvider, setEditingProvider] = useState(null)
   const [deleteProvider, setDeleteProvider] = useState(null)
   const [testResults, setTestResults] = useState({})
   const notify = useNotify()
-  const [providersLoaded, setProvidersLoaded] = useState(false)
-  const [providersError, setProvidersError] = useState('')
-  const [sampleProviders, setSampleProviders] = useState([])
-  const [samplesError, setSamplesError] = useState('')
   const [showSamples, setShowSamples] = useState(false)
-  const [loadingSamples, setLoadingSamples] = useState(false)
   const [mutationPending, setMutationPending] = useState({})
   const mutationLocks = useRef(new Set())
-  const loadDataRef = useRef(null)
-  const [loadRequest] = useState(createRequestOwner)
-  const [samplesRequest] = useState(createRequestOwner)
-  const mountedRef = useRef(false)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      loadRequest.invalidate()
-      samplesRequest.invalidate()
-    }
-  }, [loadRequest, samplesRequest])
 
-  // Reloads can overlap; only the newest may commit. A failed read keeps the last good list and reports the
-  // failure instead of replacing it with an empty one.
-  const loadData = async () => {
-    const generation = loadRequest.claim()
-    const providersRes = await readJson('/api/providers', 'providers', loadRequest.getSignal())
-    if (!loadRequest.owns(generation) || !mountedRef.current) return
-    if (providersRes.data) {
-      const loadedProviders = Array.isArray(providersRes.data.providers) ? providersRes.data.providers : []
-      setProviders(loadedProviders)
-      setActiveProviderId(loadedProviders.some(provider => provider.id === providersRes.data.activeProvider && provider.type === 'api')
-        ? providersRes.data.activeProvider
-        : null)
-      setProvidersLoaded(true)
-      setProvidersError('')
-    } else {
-      setProvidersError(providersRes.error)
-    }
-    setLoading(false)
-  }
-
-  useEffect(() => { loadDataRef.current = loadData })
-  useEffect(() => { loadDataRef.current() }, [])
+  const { data: providerData, error: providersError, reload: loadData } = useOwnedResource(readProviders, {
+    onData: data => {
+      const loaded = Array.isArray(data.providers) ? data.providers : []
+      setActiveProviderId(loaded.some(provider => provider.id === data.activeProvider && provider.type === 'api') ? data.activeProvider : null)
+    },
+  })
+  const providersLoaded = providerData != null
+  const providers = Array.isArray(providerData?.providers) ? providerData.providers : []
+  const {
+    data: samplesData, error: samplesError, loading: loadingSamples, reload: reloadSamples, setData: setSamples,
+  } = useOwnedResource(readSamples, { enabled: showSamples })
+  const sampleProviders = samplesData ?? []
 
   const handleSetActive = async (id) => {
     await runMutation('active', () => apiPut('/api/providers/active', { id }, { allowEmpty: true }), () => setActiveProviderId(id))
@@ -132,23 +117,16 @@ export default function AIProviders() {
     await runMutation(`refresh:${id}`, () => apiPost(`/api/providers/${id}/refresh-models`, undefined, { allowEmpty: true }), loadData)
   }
 
-  const handleLoadSamples = async () => {
-    setLoadingSamples(true)
-    setShowSamples(true)
-    setSamplesError('')
-    // Repeated clicks overlap; only the newest read may commit.
-    const generation = samplesRequest.claim()
-    const { data, error } = await readJson('/api/providers/samples', 'sample providers', samplesRequest.getSignal())
-    if (!samplesRequest.owns(generation) || !mountedRef.current) return
-    if (data) setSampleProviders((Array.isArray(data.providers) ? data.providers : []).filter(provider => provider.type === 'api'))
-    else setSamplesError(error)
-    setLoadingSamples(false)
+  // Opening the list reads it; clicking again while it is open reads it again.
+  const handleLoadSamples = () => {
+    if (showSamples) reloadSamples()
+    else setShowSamples(true)
   }
 
   const handleAddSample = async (provider) => {
     if (provider.type !== 'api') return
     if (mutationLocks.current.has('sample-all')) return
-    await runMutation(`sample:${provider.id}`, () => apiPost('/api/providers', provider, { allowEmpty: true }), () => { setSampleProviders(prev => prev.filter(p => p.id !== provider.id)); loadData() })
+    await runMutation(`sample:${provider.id}`, () => apiPost('/api/providers', provider, { allowEmpty: true }), () => { setSamples(prev => (prev ?? []).filter(p => p.id !== provider.id)); loadData() })
   }
 
   const handleAddAllSamples = async () => {
@@ -158,13 +136,13 @@ export default function AIProviders() {
       for (const provider of sampleProviders.filter(sample => sample.type === 'api')) {
         requireAccepted(await apiPost('/api/providers', provider, { allowEmpty: true }))
         addedAny = true
-        setSampleProviders(prev => prev.filter(sample => sample.id !== provider.id))
+        setSamples(prev => (prev ?? []).filter(sample => sample.id !== provider.id))
       }
       return { ok: true }
-    }, () => { setSampleProviders([]); loadData() }, () => { if (addedAny) loadData() })
+    }, () => { setSamples([]); loadData() }, () => { if (addedAny) loadData() })
   }
 
-  if (loading) {
+  if (!providersLoaded && !providersError) {
     return (
       <>
         <PageHeader title="AI Providers" />

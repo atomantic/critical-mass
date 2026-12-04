@@ -1,6 +1,6 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import { BrowserRouter } from '../src/lib/router'
 import AIProviders from '../src/components/ai/Providers'
@@ -8,6 +8,7 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import SignalPanel from '../src/components/updown/SignalPanel'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 
 
 
@@ -27,6 +28,30 @@ it('AI Providers reports a failed providers read with Retry instead of "No provi
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('Example API')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('AI Providers ignores a late providers response once a newer Retry read has answered', async () => {
+  const reads = []
+  mockApi(['GET /api/providers'], () => {
+    const read = deferred()
+    reads.push(read)
+    return read.promise
+  })
+  const list = name => ok({ providers: [{ id: name, name, type: 'api', enabled: true, endpoint: 'https://api.example.com' }], activeProvider: null })
+  render(<AIProviders />)
+  await waitFor(() => expect(reads).toHaveLength(1))
+  await act(async () => reads[0].resolve(unavailable))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+
+  fireEvent.click(retry)
+  fireEvent.click(retry)
+  await waitFor(() => expect(reads).toHaveLength(3))
+  await act(async () => reads[2].resolve(list('Newer Provider')))
+  expect(await screen.findByText('Newer Provider')).toBeTruthy()
+
+  await act(async () => reads[1].resolve(list('Older Provider')))
+  expect(screen.getByText('Newer Provider')).toBeTruthy()
+  expect(screen.queryByText('Older Provider')).toBeNull()
 })
 
 it('AI Providers reports a failed sample read instead of "no samples available"', async () => {

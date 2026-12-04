@@ -7,6 +7,7 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useNotify } from '../useToast'
 import { ScreenshotQuote } from './AppQuoteForm'
 import { memo, useState, useEffect, useRef, useCallback, useId } from 'react'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { FileText, Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
@@ -18,6 +19,13 @@ const quoteUsdOptions = { decimals: 0, maxDecimals: 3, locale: [] }
 const LS_PROVIDER_KEY = 'updown-screenshot-provider'
 const LS_MODEL_KEY = 'updown-screenshot-model'
 const MAX_SCREENSHOT_BYTES = 20 * 1024 * 1024
+
+async function readProviders(options) {
+  const result = await apiGet('/api/updown/providers', options)
+  return result.ok
+    ? { ok: true, data: result.data.providers || [] }
+    : { ok: false, error: `Could not load AI providers (${result.error}).` }
+}
 
 async function prepareScreenshot(file) {
   let bitmap
@@ -150,8 +158,7 @@ function ContractSetup({ initialContract }) {
   }
 
   // Screenshot AI state
-  const [providers, setProviders] = useState(null) // null = not loaded
-  const [providersError, setProvidersError] = useState('')
+  const { data: providers, error: providersError, reload: loadProviders } = useOwnedResource(readProviders) // null = not loaded
   const [selectedProvider, setSelectedProvider] = useState(() => localStorage.getItem(LS_PROVIDER_KEY) || '')
   const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem(LS_MODEL_KEY) || '')
   const [analyzing, setAnalyzing] = useState(false)
@@ -212,15 +219,6 @@ function ContractSetup({ initialContract }) {
       setSavedContract(normalizeContract(initialContract))
     }
   }, [initialContract, getDraftState])
-
-  // Fetch available AI providers
-  const loadProviders = useCallback(async () => {
-    setProvidersError('')
-    const result = await apiGet('/api/updown/providers')
-    if (result.ok) setProviders(result.data.providers || [])
-    else setProvidersError(`Could not load AI providers (${result.error}).`)
-  }, [])
-  useEffect(() => { loadProviders() }, [loadProviders])
 
   // Persist provider/model selection
   useEffect(() => {
