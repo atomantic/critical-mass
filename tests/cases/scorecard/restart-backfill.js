@@ -3,6 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { findUnsettledPredictions, buildOutcomeRecord } = require('../../../src/updown/scorecard');
+const { tempDir, stopOnExit } = require('./temp-dir');
 
 // issue #212E — predictions in flight at shutdown were never settled: their outcome
 // evaluation lived only in a setTimeout that stop() clears, so a restart permanently
@@ -165,8 +166,7 @@ describe('leftover maintenance lock from an older build', () => {
   const { sweepLocksAtColdStart } = require('../../../src/file-lock');
 
   it('hydrates history with no wait and no warning, and the next cold start removes it', async (t) => {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-leftover-lock-'));
-    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const dataDir = tempDir(t, 'scorecard-leftover-lock-');
     const directory = path.join(dataDir, 'updown', 'scorecard');
     const lock = path.join(directory, '.maintenance-lock');
     fs.mkdirSync(lock, { recursive: true });
@@ -209,8 +209,7 @@ describe('restart recovery of a window due during the downtime', () => {
   const { createScorecard } = require('../../../src/updown/scorecard');
 
   it('settles it against a fresh live price once the evaluation retry fires', async (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-late-window-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const directory = tempDir(t, 'scorecard-late-window-');
     const predictedAt = Date.now() - 70_000; // 1m window fell due 10s ago
     const ts = new Date(predictedAt).toISOString();
     fs.writeFileSync(path.join(directory, `${ts.slice(0, 10)}.jsonl`),
@@ -248,8 +247,7 @@ describe('batched restart recovery writes', () => {
   const { createScorecard } = require('../../../src/updown/scorecard');
 
   it('appends multiple backfilled and expired windows in one real writer cycle', async (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-recovery-batch-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const directory = tempDir(t, 'scorecard-recovery-batch-');
     const now = Date.now();
     const prediction = (id, offsetMs) => ({
       type: 'prediction', id, ts: new Date(now + offsetMs).toISOString(), price: 100,

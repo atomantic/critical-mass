@@ -31,7 +31,7 @@ const REPO_ROOT = path.join(__dirname, '..');
 const ROOT_PREFIX = 'cm-test-';
 const KILL_GRACE_MS = 10000;
 const DEFAULT_TEST_TIMEOUT_MS = 120000;
-const DEFAULT_RUN_TIMEOUT_MS = 15 * 60 * 1000;
+const DEFAULT_RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const FORWARDED_SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 
 const PRELOADS = [

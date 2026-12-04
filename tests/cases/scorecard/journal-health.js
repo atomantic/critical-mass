@@ -6,11 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { createScorecard } = require('../../../src/updown/scorecard');
 const { drainPendingWrites } = require('../../../src/pending-writes');
+const { tempDir, stopOnExit } = require('./temp-dir');
 
 describe('scorecard journal health', () => {
   it('writes the daily journal to the instance directory with the default writer', async (t) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-journal-'));
-    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const dir = tempDir(t, 'scorecard-journal-');
     const scorecardDir = path.join(dir, 'custom-scorecard');
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
@@ -30,13 +30,14 @@ describe('scorecard journal health', () => {
     assert.deepEqual(record, { type: 'perp_fill', action: 'OPEN', price: 100, priceSource: 'coinbase' });
   });
 
-  it('keeps getMetrics as a pure read with no journal writes', async () => {
+  it('keeps getMetrics as a pure read with no journal writes', async (t) => {
     const writes = [];
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => 100,
       journalWriter: record => { writes.push(record); },
     });
+    stopOnExit(t, scorecard);
 
     const first = scorecard.getMetrics();
     const second = scorecard.getMetrics();
@@ -47,12 +48,13 @@ describe('scorecard journal health', () => {
     scorecard.stop();
   });
 
-  it('makes a journal write failure observable in metrics', async () => {
+  it('makes a journal write failure observable in metrics', async (t) => {
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => 100,
       journalWriter: () => Promise.reject(new Error('disk full')),
     });
+    stopOnExit(t, scorecard);
 
     scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
     await new Promise(resolve => setImmediate(resolve));
@@ -65,7 +67,7 @@ describe('scorecard journal health', () => {
     scorecard.stop();
   });
 
-  it('recovers journal health after a later successful write', async () => {
+  it('recovers journal health after a later successful write', async (t) => {
     let attempts = 0;
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
@@ -76,6 +78,7 @@ describe('scorecard journal health', () => {
         return Promise.resolve();
       },
     });
+    stopOnExit(t, scorecard);
 
     scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
     await new Promise(resolve => setImmediate(resolve));
@@ -91,8 +94,7 @@ describe('scorecard journal health', () => {
   });
 
   it('reports failed retention deletions without counting or blocking later files', async (t) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-prune-'));
-    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const dir = tempDir(t, 'scorecard-prune-');
 
     const files = Array.from({ length: 32 }, (_, day) => `2026-01-${String(day + 1).padStart(2, '0')}.jsonl`);
     await Promise.all(files.map(file => fs.writeFile(path.join(dir, file), '')));
@@ -116,6 +118,7 @@ describe('scorecard journal health', () => {
         error: (message, data) => lines.push(`ERROR ${message} ${JSON.stringify(data)}`),
       },
     });
+    stopOnExit(t, scorecard);
 
     await scorecard.start(() => ({ score: 0, type: 'NEUTRAL', confidence: 0, timeframes: {} }));
     scorecard.stop();

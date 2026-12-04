@@ -5,11 +5,11 @@ const fs = require('fs/promises')
 const os = require('os')
 const path = require('path')
 const { createScorecard, buildOutcomeRecord } = require('../../../src/updown/scorecard')
+const { tempDir, stopOnExit } = require('./temp-dir')
 
 describe('scorecard restart hydration', () => {
   it('invalidates cached outcome aggregates on history load and reset', async (t) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-metrics-cache-'))
-    t.after(() => fs.rm(dir, { recursive: true, force: true }))
+    const dir = tempDir(t, 'scorecard-metrics-cache-')
     const prediction = {
       type: 'prediction', id: 'cached', ts: '2026-08-30T10:00:00.000Z', price: 100,
       compositeScore: 30, compositeDirection: 'up', timeframes: {}, contract: null,
@@ -21,6 +21,7 @@ describe('scorecard restart hydration', () => {
       io: { to: () => ({ emit: () => {} }) }, lastPriceFn: () => 101,
       journalWriter: () => Promise.resolve(), scorecardDir: dir,
     })
+    stopOnExit(t, scorecard)
     const compute = () => ({ score: 0, type: 'NEUTRAL', timeframes: {} })
 
     assert.equal(scorecard.getMetrics().totalEvaluated, 0)
@@ -32,8 +33,7 @@ describe('scorecard restart hydration', () => {
   })
 
   it('does not double retained outcomes across stop/start and ignores duplicate keys', async (t) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-hydration-'))
-    t.after(() => fs.rm(dir, { recursive: true, force: true }))
+    const dir = tempDir(t, 'scorecard-hydration-')
     const prediction = {
       type: 'prediction',
       id: 'p1',
@@ -57,6 +57,7 @@ describe('scorecard restart hydration', () => {
       journalWriter: () => Promise.resolve(),
       scorecardDir: dir,
     })
+    stopOnExit(t, scorecard)
     const compute = () => ({ score: 0, type: 'NEUTRAL', timeframes: {} })
 
     await scorecard.start(compute)

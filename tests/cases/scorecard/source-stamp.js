@@ -5,6 +5,7 @@ const fs = require('fs/promises')
 const os = require('os')
 const path = require('path')
 const { createScorecard, buildOutcomeRecord } = require('../../../src/updown/scorecard')
+const { tempDir, stopOnExit } = require('./temp-dir')
 
 const io = { to: () => ({ emit: () => {} }) }
 const buy = { score: 30, type: 'BUY', confidence: 0.8, timeframes: { '1m': { score: 30, scores: {} } } }
@@ -46,10 +47,12 @@ describe('scorecard price-source stamps', () => {
     assert.equal(writes.at(-1).priceSource, 'coinbase')
   })
 
-  it('a plain string source and the coinbase default stamp too', async () => {
+  it('a plain string source and the coinbase default stamp too', async (t) => {
     const writes = []
     const stamped = createScorecard({ io, lastPriceFn: () => 100, journalWriter: (r) => { writes.push(r) }, priceSource: 'cryptocom' })
+    stopOnExit(t, stamped)
     const legacy = createScorecard({ io, lastPriceFn: () => 100, journalWriter: (r) => { writes.push(r) } })
+    stopOnExit(t, legacy)
     stamped.recordPerpFill(fill)
     legacy.recordPerpFill(fill)
     await flush()
@@ -58,7 +61,7 @@ describe('scorecard price-source stamps', () => {
     legacy.stop()
   })
 
-  it('substitute flag on prediction and perp_fill', async () => {
+  it('substitute flag on prediction and perp_fill', async (t) => {
     const writes = []
     let substitute = true
     const scorecard = createScorecard({
@@ -68,6 +71,7 @@ describe('scorecard price-source stamps', () => {
       priceSource: 'cryptocom',
       isSubstituteLatest: () => substitute,
     })
+    stopOnExit(t, scorecard)
     scorecard.recordPrediction(buy, 'signal_change')
     scorecard.recordPerpFill(fill)
     substitute = false
@@ -82,8 +86,7 @@ describe('scorecard price-source stamps', () => {
   })
 
   it('hydration skips foreign-source records', async (t) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scorecard-source-stamp-'))
-    t.after(() => fs.rm(dir, { recursive: true, force: true }))
+    const dir = tempDir(t, 'scorecard-source-stamp-')
     const prediction = (id, ts, priceSource) => ({
       type: 'prediction', id, ts, price: 100, compositeScore: 30, compositeDirection: 'up',
       timeframes: {}, contract: null, ...(priceSource ? { priceSource } : {}),
@@ -103,6 +106,7 @@ describe('scorecard price-source stamps', () => {
     const hydrate = async (priceSource) => {
       const writes = []
       const scorecard = createScorecard({ io, lastPriceFn: () => 101, journalWriter: (r) => { writes.push(r) }, scorecardDir: dir, priceSource })
+      stopOnExit(t, scorecard)
       await scorecard.start(() => null)
       const metrics = scorecard.getMetrics()
       scorecard.stop()
