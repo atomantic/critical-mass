@@ -292,33 +292,74 @@ const directorySizeBytes = (root) => {
 };
 
 /**
+ * Listing entries keyed by snapshot directory identity. Published snapshots are
+ * immutable, so an unchanged directory (path, mtime, ctime) and manifest
+ * (mtime, size) keep their validated entry instead of re-reading every file on
+ * each GET /api/backups.
+ * @type {Map<string, {key: string, entry: Object|null}>}
+ */
+const snapshotListingCache = new Map();
+
+const snapshotListingKey = (snapshotDir) => {
+  const dir = fs.lstatSync(snapshotDir);
+  const manifest = fs.lstatSync(path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME));
+  return `${dir.mtimeMs}:${dir.ctimeMs}:${manifest.mtimeMs}:${manifest.ctimeMs}:${manifest.size}`;
+};
+
+const buildSnapshotListing = (snapshotDir, name) => {
+  const parsed = validateFundStateSnapshot(snapshotDir, name);
+  if (!parsed.ok) return null;
+  const { manifest } = parsed;
+  try {
+    return {
+      snapshotId: manifest.snapshotId,
+      createdAt: manifest.createdAt,
+      funds: manifest.funds,
+      // Snapshots from before intents were captured cannot recover them.
+      placementIntentsCaptured: manifest.placementIntentsCaptured === true,
+      sizeBytes: directorySizeBytes(snapshotDir),
+    };
+  } catch (_error) {
+    return null; // A snapshot may disappear while it is being listed.
+  }
+};
+
+/**
  * List the hourly fund-state snapshots, newest first.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
+ * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean}} [options]
+ *   `cached` reuses validation of unchanged snapshot directories (read-only listing
+ *   endpoints); retention and recovery callers always re-validate from disk.
  * @returns {Array<{snapshotId: string, createdAt: string, funds: Array<Object>, placementIntentsCaptured: boolean, sizeBytes: number}>}
  */
-const listFundStateBackups = ({ paths: pathOverrides } = {}) => {
+const listFundStateBackups = ({ paths: pathOverrides, cached = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
   if (!fs.existsSync(paths.fundStateBackupsDir)) return [];
 
-  return fs.readdirSync(paths.fundStateBackupsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && isSafeFundStateSegment(entry.name) && !entry.name.startsWith('.'))
+  const snapshotDirs = fs.readdirSync(paths.fundStateBackupsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && isSafeFundStateSegment(entry.name) && !entry.name.startsWith('.'));
+  if (cached) {
+    // Forget pruned snapshots so the cache cannot grow without bound.
+    const live = new Set(snapshotDirs.map((entry) => path.join(paths.fundStateBackupsDir, entry.name)));
+    for (const dir of snapshotListingCache.keys()) {
+      if (dir.startsWith(paths.fundStateBackupsDir + path.sep) && !live.has(dir)) snapshotListingCache.delete(dir);
+    }
+  }
+  return snapshotDirs
     .map((entry) => {
       const snapshotDir = path.join(paths.fundStateBackupsDir, entry.name);
-      const parsed = validateFundStateSnapshot(snapshotDir, entry.name);
-      if (!parsed.ok) return null;
-      const { manifest } = parsed;
+      if (!cached) return buildSnapshotListing(snapshotDir, entry.name);
+      let key;
       try {
-        return {
-          snapshotId: manifest.snapshotId,
-          createdAt: manifest.createdAt,
-          funds: manifest.funds,
-          // Snapshots from before intents were captured cannot recover them.
-          placementIntentsCaptured: manifest.placementIntentsCaptured === true,
-          sizeBytes: directorySizeBytes(snapshotDir),
-        };
+        key = snapshotListingKey(snapshotDir);
       } catch (_error) {
-        return null; // A snapshot may disappear while it is being listed.
+        snapshotListingCache.delete(snapshotDir);
+        return null; // Missing/unreadable manifest: not a usable snapshot.
       }
+      const hit = snapshotListingCache.get(snapshotDir);
+      if (hit?.key === key) return hit.entry;
+      const built = buildSnapshotListing(snapshotDir, entry.name);
+      snapshotListingCache.set(snapshotDir, { key, entry: built });
+      return built;
     })
     .filter(Boolean)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());

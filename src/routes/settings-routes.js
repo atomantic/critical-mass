@@ -122,7 +122,7 @@ module.exports = (app, deps) => {
 
   app.get('/api/backups', asyncRoute(async (req, res) => {
     const backups = await listBackups();
-    const fundStateBackups = listFundStateBackups();
+    const fundStateBackups = listFundStateBackups({ cached: true });
     const config = getBackupConfig();
     res.json({ success: true, backups, fundStateBackups, config, schedulerStatus: getBackupSchedulerStatus?.() ?? null });
   }));
@@ -183,10 +183,10 @@ module.exports = (app, deps) => {
   // carries a configuration manifest, which funds it would restore, and whether
   // reconstruction against THIS machine's base config succeeds — all without
   // touching a single destination file (issue #430).
-  app.get('/api/backups/:filename/compatibility', (req, res) => {
-    const result = inspectBackup(req.params.filename);
+  app.get('/api/backups/:filename/compatibility', asyncRoute(async (req, res) => {
+    const result = await inspectBackup(req.params.filename);
     res.status(result.success ? 200 : 400).json(result);
-  });
+  }));
 
   app.delete('/api/backups/:filename', (req, res) => {
     const { filename } = req.params;

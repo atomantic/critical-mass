@@ -488,7 +488,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.legacyLayout, true);
     assert.deepEqual(report.rootTranslation, {
       exchange: 'coinbase',
@@ -513,7 +513,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const unresolvable = await legacyRootArchive({ 'state.json': '{}' });
     const destOther = makeInstall('dest-other', configWith({ kraken: 'BTC-USD' }));
     transferArchive(unresolvable.source, destOther, unresolvable.filename);
-    const report = inspectBackup(unresolvable.filename, { paths: destOther.paths });
+    const report = await inspectBackup(unresolvable.filename, { paths: destOther.paths });
     assert.equal(report.legacyLayout, true);
     assert.equal(report.rootTranslation, null);
     assert.deepEqual(report.unresolvableLayoutExchanges, ['coinbase']);
@@ -521,7 +521,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const conflicting = await legacyRootArchive({ 'state.json': '{"a":1}', 'coinbase/BTC-USDC/state.json': '{"b":1}' });
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(conflicting.source, dest, conflicting.filename);
-    const conflictReport = inspectBackup(conflicting.filename, { paths: dest.paths });
+    const conflictReport = await inspectBackup(conflicting.filename, { paths: dest.paths });
     assert.deepEqual(conflictReport.layoutConflicts, [{ artifact: 'state.json', existing: 'coinbase/BTC-USDC/state.json' }]);
   });
 
@@ -531,7 +531,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     });
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.rootTranslation, null);
     assert.deepEqual(report.layoutConflicts, []);
   });
@@ -546,7 +546,7 @@ describe('inspectBackup discloses the layout translation (issue #541)', () => {
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.success, true);
     assert.equal(report.legacyLayout, true);
     assert.deepEqual(report.layoutTranslations, [{ exchange: 'coinbase', pair: 'ETH-USDC' }]);
@@ -561,7 +561,7 @@ describe('inspectBackup discloses the layout translation (issue #541)', () => {
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.legacyLayout, true);
     assert.deepEqual(report.layoutTranslations, []);
     assert.deepEqual(report.unresolvableLayoutExchanges, ['kraken']);
@@ -575,7 +575,7 @@ describe('inspectBackup discloses the layout translation (issue #541)', () => {
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     transferArchive(source, dest, filename);
 
-    const report = inspectBackup(filename, { paths: dest.paths });
+    const report = await inspectBackup(filename, { paths: dest.paths });
     assert.equal(report.legacyLayout, false);
     assert.deepEqual(report.layoutTranslations, []);
   });
@@ -605,7 +605,7 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
         transferArchive(source, dest, filename);
         const before = snapshotTree(dest.dataDir);
 
-        const report = inspectBackup(filename, { paths: dest.paths });
+        const report = await inspectBackup(filename, { paths: dest.paths });
         assert.deepEqual(report.layoutConflicts, [{ artifact: `coinbase/${file}`, existing: `coinbase/BTC-USDC/${file}` }]);
         const check = await stageRestore(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
         assert.equal(check.ok, false);

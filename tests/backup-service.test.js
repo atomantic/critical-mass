@@ -77,7 +77,7 @@ describe('backup configuration JSON diagnostics', () => {
         const archive = await createBackup({ paths });
         assert.equal(archive.success, true);
         fs.writeFileSync(corruptFile === 'base' ? baseConfigFile : path.join(dataDir, 'config.json'), malformed);
-        for (const result of [await createBackup({ paths }), inspectBackup(archive.filename, { paths })]) {
+        for (const result of [await createBackup({ paths }), await inspectBackup(archive.filename, { paths })]) {
           assert.equal(result.success, false);
           assert.ok(result.error.includes('ERR_INVALID_JSON'));
           assert.ok(!JSON.stringify(result).includes('SECRET820'));
@@ -172,7 +172,7 @@ describe('backup-service — createBackup/restoreBackup', () => {
     assert.equal(spawnSync('unzip', ['-tq', archive]).status, 0);
     assert.ok((await listBackups()).some(backup => backup.filename === filename));
 
-    const inspected = inspectBackup(filename);
+    const inspected = await inspectBackup(filename);
     assert.equal(inspected.legacy, true);
     assert.equal(inspected.code, 'legacy-archive-missing-base');
     assert.equal((await restoreBackup(filename)).success, false);
@@ -880,6 +880,8 @@ describe('backup-service — pruneBackups retention', () => {
     let logFile;
     const integrityTests = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(line => line === '-tq').length : 0);
 
+    const memberReads = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(line => line === '-p').length : 0);
+
     beforeEach(() => {
       fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-unzip-counter-'));
       logFile = path.join(fakeBin, 'calls.log');
@@ -899,8 +901,15 @@ describe('backup-service — pruneBackups retention', () => {
 
       await listBackups();
       await listBackups();
-      await pruneBackups(5);
       assert.equal(integrityTests(), 5, 'no archive is re-tested while unchanged');
+      // The GET listing reads only each manifest (one `-p` per archive), never every accounting file (#2530).
+      assert.equal(memberReads(), 5, 'shallow listing extracts the manifest only');
+
+      // Retention is deep (an unrestorable archive must not displace a usable one) and
+      // therefore tests once more, then is cached too.
+      await pruneBackups(5);
+      await pruneBackups(5);
+      assert.equal(integrityTests(), 10);
     });
 
     it('keeps the event loop running through a cold listing, and concurrent listings share one test per archive', async () => {
@@ -1118,11 +1127,23 @@ describe('backup-service — unrestorable archives never displace usable recover
     const journaled = await makeUnrestorable({ 'coinbase/BTC-USDC/.dca-import-journal.json': '{"version":1}' });
     const badLedger = await makeUnrestorable({ 'coinbase/BTC-USDC/fill-ledger.json': '{"fills":[]}' });
 
-    assert.deepEqual((await listBackups()).map((b) => b.filename), [usable]);
+    assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename), [usable]);
     assert.equal(await getNewestBackupTimeAsync(), Date.UTC(2020, 0, 1));
     const pruned = await pruneBackups(1);
     assert.equal(pruned.pruned, 0);
     assert.deepEqual(archives(), [usable, journaled, badLedger].sort(), 'invalid archives kept for inspection');
+  });
+
+  it('lists without reading accounting payloads, yet restore still refuses an unreadable payload (#2530)', async () => {
+    const usable = await makeUsable();
+    const badLedger = await makeUnrestorable({ 'coinbase/BTC-USDC/fill-ledger.json': '{"fills":[]}' });
+
+    // The GET listing is shallow: it cannot afford one unzip per accounting file.
+    assert.deepEqual((await listBackups()).map((b) => b.filename).sort(), [usable, badLedger].sort());
+    assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename), [usable]);
+
+    const staged = await restoreBackup(badLedger, { paths });
+    assert.equal(staged.success, false, 'restore staging validates every payload');
   });
 
   it('keeps valid current and legacy root-layout archives eligible, and rejects an incompatible legacy state file', async () => {
@@ -1137,7 +1158,7 @@ describe('backup-service — unrestorable archives never displace usable recover
     const current = await makeUsable();
     legacy('backup-2021-01-01T00-00-00-legacy-ok.zip', '{"orders":[]}');
     legacy('backup-2022-01-01T00-00-00-legacy-bad.zip', '[1]');
-    assert.deepEqual((await listBackups()).map((b) => b.filename),
+    assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename),
       ['backup-2021-01-01T00-00-00-legacy-ok.zip', current]);
   });
 });

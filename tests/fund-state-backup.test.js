@@ -60,6 +60,19 @@ describe('hourly fund-state snapshots', () => {
     assert.equal(fs.existsSync(path.join(dataDir, 'backups', 'fund-state', first.snapshotId)), false);
   });
 
+  it('cached listing reuses validation of unchanged snapshots (#2530)', () => {
+    const snapshot = listFundStateBackups({ paths })[0];
+    assert.ok(snapshot);
+    const first = listFundStateBackups({ paths, cached: true });
+    const reads = [];
+    const original = fs.readFileSync;
+    fs.readFileSync = (...args) => { reads.push(String(args[0])); return original(...args); };
+    let second;
+    try { second = listFundStateBackups({ paths, cached: true }); } finally { fs.readFileSync = original; }
+    assert.deepEqual(second, first);
+    assert.equal(reads.length, 0, 'unchanged snapshots are not re-read');
+  });
+
   it('restores a fund after its live directory is destroyed', () => {
     const snapshots = listFundStateBackups({ paths });
     const snapshot = snapshots[0];

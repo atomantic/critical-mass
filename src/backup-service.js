@@ -102,7 +102,7 @@ const appendManifest = async (zipPath, manifest) => {
  */
 const archiveValidityCache = new Map();
 
-const archiveValidityKey = (filePath, stats) => `${filePath}:${stats.mtimeMs}:${stats.size}`;
+const archiveValidityKey = (filePath, stats, deep = true) => `${filePath}:${stats.mtimeMs}:${stats.size}${deep ? '' : ':shallow'}`;
 
 /** In-flight async validations keyed like archiveValidityCache, so concurrent listings share one test. */
 const pendingArchiveValidity = new Map();
@@ -114,13 +114,18 @@ const pendingArchiveValidity = new Map();
  * gateway for seconds per archive (IPC requests time out meanwhile).
  * @param {string} filePath
  * @param {import('fs').Stats} stats
+ * @param {{deep?: boolean}} [options] `deep: false` (the GET listing) skips reading every
+ *   accounting payload out of the archive; a deep verdict also satisfies a shallow one.
+ *   Retention and the schedule anchor stay deep so an unrestorable archive can never
+ *   displace a usable recovery point.
  * @returns {Promise<boolean>}
  */
-const isArchiveListableAsync = async (filePath, stats) => {
-  const key = archiveValidityKey(filePath, stats);
+const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => {
+  const key = archiveValidityKey(filePath, stats, deep);
   if (archiveValidityCache.has(key)) return archiveValidityCache.get(key);
+  if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats)) === true) return true;
   if (!pendingArchiveValidity.has(key)) {
-    const pending = validateBackupArchiveAsync(filePath, { allowLegacy: true })
+    const pending = validateBackupArchiveAsync(filePath, { allowLegacy: true, deep })
       .then(({ ok }) => {
         archiveValidityCache.set(key, ok);
         return ok;
@@ -267,19 +272,22 @@ const listArchiveCandidates = (backupsDir = BACKUPS_DIR) => {
 };
 
 /**
- * List all backups sorted newest-first
+ * List all backups sorted newest-first. The default listing skips per-payload
+ * validation (restore staging and creation always run it); `deep` re-enables it.
  * @returns {Promise<Array<{ filename: string, createdAt: string, sizeBytes: number }>>}
  */
-const listBackups = async () => {
+const listBackups = async ({ deep = false } = {}) => {
   const candidates = listArchiveCandidates();
-  const liveKeys = new Set(candidates.map(({ filePath, stats }) => archiveValidityKey(filePath, stats)));
+  const liveKeys = new Set(candidates.flatMap(({ filePath, stats }) => [
+    archiveValidityKey(filePath, stats), archiveValidityKey(filePath, stats, false),
+  ]));
   pruneArchiveValidityCache(liveKeys);
 
   const backups = [];
   // One archive at a time: a cold listing after a restart must not fan out an
   // unzip -tq per retained archive at once.
   for (const { filename, filePath, stats, createdAtMs } of candidates) {
-    if (!(await isArchiveListableAsync(filePath, stats))) continue;
+    if (!(await isArchiveListableAsync(filePath, stats, { deep }))) continue;
     backups.push({ filename, createdAt: new Date(createdAtMs).toISOString(), sizeBytes: stats.size });
   }
   return backups;
@@ -314,7 +322,7 @@ const pruneBackups = async (maxBackups) => {
   // hand this a 0/null/-1/non-number. Falling back to the default retain
   // count keeps that from deleting every archive (#547).
   const keep = Number.isInteger(maxBackups) && maxBackups >= 1 ? maxBackups : GLOBAL_DEFAULTS.backup.maxBackups;
-  const backups = await listBackups(); // sorted newest-first
+  const backups = await listBackups({ deep: true }); // sorted newest-first
   let pruned = 0;
 
   if (backups.length > keep) {
