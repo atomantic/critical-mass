@@ -209,6 +209,12 @@ const cycleHasOpenBuy = (cycleFills, allFills) => {
 };
 
 /**
+ * Whether this ledger row stands in for an order already booked by Convert DCA.
+ * @param {{tradeId: string}} fill
+ */
+const isDcaConversionFill = (fill) => fill.tradeId.startsWith('dca-convert-');
+
+/**
  * The synthetic ledger buy for a DCA order. A consolidated row's `buyPrice` is
  * its all-in cost per unit (see updateAfterConsolidation) and the ledger adds
  * the fees to the quote, so price it from the fee-free `buyUSDC` instead.
@@ -1015,6 +1021,7 @@ const stageMerge = (exchange, pair, importId) => {
 };
 
 module.exports = {
+  isDcaConversionFill,
   backupConversionFiles,
   categorizeOrders,
   previewConversion,

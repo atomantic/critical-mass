@@ -8,6 +8,7 @@
  */
 
 const { getAdapter } = require('./adapters');
+const { isDcaConversionFill } = require('./dca-converter');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 
 /** Group an array of fill objects by orderId into a Map */
@@ -56,10 +57,16 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
 
   const exchangeFills = indexFillsByTradeId(normalizedFills);
 
+  // Convert DCA books whole orders under stand-in trade IDs.
+  const convertedOrderIds = new Set();
+  for (const fill of fillLedger.getAllFills()) {
+    if (isDcaConversionFill(fill)) convertedOrderIds.add(fill.orderId);
+  }
+
   // Filter out fills already in ledger and dismissed fills
   const unaccounted = [];
   for (const [tid, exFill] of exchangeFills) {
-    if (fillLedger.hasProcessedTrade(tid)) continue;
+    if (convertedOrderIds.has(exFill.orderId) || fillLedger.hasProcessedTrade(tid)) continue;
     if (manualTradeStore && manualTradeStore.isFillDismissed(exFill.orderId)) continue;
     unaccounted.push(exFill);
   }
