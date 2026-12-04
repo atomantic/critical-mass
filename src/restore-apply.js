@@ -44,6 +44,7 @@ const { DATA_DIR } = require('./paths');
 const { PREFIX: DATA_WRITER_FENCE_PREFIX } = require('./data-writer-fence');
 const { fsyncDir } = require('./fsync-dir');
 const { atomicWriteSync, fsyncFile } = require('./durable-write');
+const { EXIT_STARTUP_REFUSED } = require('./layout-preflight');
 
 /** Durable marker + rollback plan. Lives in the data dir so any process finds it. */
 const JOURNAL_FILENAME = '.restore-journal.json';
@@ -753,14 +754,16 @@ const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, owne
     logger.error(`❌ 💾 Refusing to start ${processLabel}: restore recovery could not prove the data directory coherent — ${result.error}`, {
       action: 'restore-recovery', processLabel, error: result.error,
     });
-    if (result.code === 'restore-ownership-unavailable') {
+    const transient = result.code === 'restore-ownership-unavailable';
+    if (transient) {
       logger.error('Restore ownership is unavailable; let the supervisor retry. Do not remove a live process ownership marker or its recovery artifacts.', { action: 'restore-recovery', processLabel });
     } else {
       logger.error(`❌ 💾 Resolve it by hand: restore the files listed in ${JOURNAL_FILENAME} from ${result.recovery?.originalsDir ?? 'the retained originals directory'}, then delete both. Trading data may be a mixed generation until then.`, {
         action: 'restore-recovery', processLabel,
       });
     }
-    exit(1);
+    // Ownership may clear on its own, so PM2 keeps retrying exit 1; a failed rollback needs a manual repair.
+    exit(transient ? 1 : EXIT_STARTUP_REFUSED);
   }
   return result;
 };

@@ -270,9 +270,10 @@ const evictFundRegimeStateReadOnly = (exchange, pair) =>
  * so nothing boots on top of a zeroed position. That is right for trading and
  * wrong for reporting and for process supervision: an IPC handler would surface
  * the throw as an unstructured exception, and the engine's startup path would
- * exit(1) into a PM2 restart loop against the very same file — burning the
- * restart budget in under a minute while resting orders sit on the exchange
- * with no process watching them.
+ * exit(1) into a PM2 restart loop against the very same file. PM2 only counts
+ * restarts as unstable in the first min_uptime x max_restarts after the process
+ * was created, so a long-lived process is restarted every restart_delay forever
+ * while resting orders sit on the exchange with no process watching them.
  * @param {string} exchange - Exchange name
  * @param {string} [pair] - Pair name; defaults to the exchange's default pair
  * @returns {{state: Object|null, error: string|null}} State, or the operator-facing repair message

@@ -835,7 +835,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const exits = [];
     const result = guardIncompleteRestore({ processLabel: 'gateway', logger: silentLogger, dataDir, exit: (code) => exits.push(code) });
 
-    assert.deepEqual(exits, [1], 'the process must not go on to load persisted state');
+    assert.deepEqual(exits, [78], 'the process must not go on to load persisted state');
     assert.equal(result.blocked, true);
     assert.match(result.error, /could not revert/i);
     assert.ok(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), 'the marker survives so the next start retries');
@@ -845,8 +845,18 @@ describe('restore-apply — transactional application (#431)', () => {
     write(path.join(dataDir, JOURNAL_FILENAME), 'not json at all');
     const exits = [];
     const result = guardIncompleteRestore({ processLabel: 'coinbase engine', logger: silentLogger, dataDir, exit: (code) => exits.push(code) });
-    assert.deepEqual(exits, [1]);
+    assert.deepEqual(exits, [78]);
     assert.equal(result.blocked, true);
+  });
+
+  it('keeps exit 1 for transient restore-ownership-unavailable so PM2 retries it', async () => {
+    seedInterruptedJournal();
+    const marker = path.join(dataDir, OWNER_DIR, `${process.pid}-00000000-0000-0000-0000-000000000000`);
+    write(marker, '');
+    const exits = [];
+    const result = guardIncompleteRestore({ processLabel: 'gateway', logger: silentLogger, dataDir, ownershipWaitMs: 0, exit: (code) => exits.push(code) });
+    assert.equal(result.code, 'restore-ownership-unavailable');
+    assert.deepEqual(exits, [1]);
   });
 
   it('lets a clean start through untouched', async () => {

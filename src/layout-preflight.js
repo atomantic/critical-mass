@@ -9,6 +9,13 @@ const exchanges = require('./exchanges');
 
 const BRIDGE_RELEASE = 'v3.1.0';
 
+/**
+ * Exit status for a startup refusal that cannot clear on its own (BSD EX_CONFIG).
+ * ecosystem.config.cjs lists it in `stop_exit_codes`, so PM2 leaves the process
+ * stopped instead of restarting it into the same refusal every restart_delay.
+ */
+const EXIT_STARTUP_REFUSED = 78;
+
 /** @param {string} dir @returns {string[]} */
 const listIfPresent = (dir) => {
   try {
@@ -42,13 +49,13 @@ const guardCurrentLayout = ({ processLabel, logger, exit = process.exit, appRoot
     found = inspectLegacyLayout({ appRoot, dataDir });
   } catch (err) {
     logger.error(`Refusing to start ${processLabel}: could not inspect the data layout: ${err.message}`);
-    exit(1);
+    exit(EXIT_STARTUP_REFUSED);
     return false;
   }
   if (!found.length) return true;
   logger.error(`Refusing to start ${processLabel}: legacy data layout detected. Stop all processes and follow the ${BRIDGE_RELEASE} bridge steps in UPGRADE.md. No legacy layout files were changed.`, { legacyPaths: found });
-  exit(1);
+  exit(EXIT_STARTUP_REFUSED);
   return false;
 };
 
-module.exports = { inspectLegacyLayout, guardCurrentLayout };
+module.exports = { inspectLegacyLayout, guardCurrentLayout, EXIT_STARTUP_REFUSED };
