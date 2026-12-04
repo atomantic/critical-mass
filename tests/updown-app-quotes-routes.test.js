@@ -2,14 +2,14 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('os');
 
-const setup = ({ appQuotes, io, upDipCandles } = {}) => {
+const setup = ({ appQuotes, io, cryptocomCandles } = {}) => {
   const handlers = {};
   const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h; };
   const emitted = [];
   require('../src/routes/updown-routes')({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
     updownService: { getTradeContext: () => ({}) }, candleCache: { getAllCandles: () => [] },
     readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR: os.tmpdir(),
-    upDipPaper: { getStatus: () => ({ latest: null }) }, appQuotes, upDipCandles,
+    upDipPaper: { getStatus: () => ({ latest: null }) }, appQuotes, cryptocomCandles,
     io: io === undefined ? { to: (room) => ({ emit: (event) => emitted.push(`${room}:${event}`) }) } : io,
   });
   const call = (key, body) => {
@@ -99,8 +99,8 @@ describe('GET /api/updown/up-dip', () => {
   });
 
   it('reports candle status when running and omits it otherwise', () => {
-    const status = { ready: true, waitingFor: null };
-    assert.deepEqual(setup({ upDipCandles: { getStatus: () => status } }).call('GET /api/updown/up-dip').body.candles, status);
+    const status = { seeded: true, waitingFor: null, substitutesLastHour: 0, gapsLastHour: 0 };
+    assert.deepEqual(setup({ cryptocomCandles: { getStatus: () => status } }).call('GET /api/updown/up-dip').body.candles, status);
     assert.equal('candles' in setup().call('GET /api/updown/up-dip').body, false);
   });
 });

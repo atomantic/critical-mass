@@ -22,7 +22,6 @@ const gatewayFeatures = (services, maintenanceActive = () => false) => {
     './updown-service': { createUpDownService: () => services.updownService },
     './price-source': { createPriceSources: () => ({}) },
     './cryptocom-candles': { createCryptocomCandles: () => services.cryptocomCandles ?? {} },
-    './up-dip-candles': { createUpDipCandles: () => services.upDipCandles ?? {} },
     './up-dip-paper': { createUpDipPaper: ({ label }) => label ? services.upDipShadow : services.upDipPaper },
     './up-dip-held': { createUpDipHeld: () => ({}) },
     './app-quotes': { createAppQuotes: () => ({}) },

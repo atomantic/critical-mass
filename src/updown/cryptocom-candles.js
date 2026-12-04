@@ -2,27 +2,41 @@
 'use strict';
 
 /**
- * UpDown candles on the Crypto.com BTC index, with Crypto.com BTC_USD trade volume.
- * Same contract as the shared candle cache: completed candles only, the timeframes
- * and buffer caps of candle-aggregator.js.
+ * Candles on the Crypto.com BTC index, with Crypto.com BTC_USD trade volume: the one
+ * Crypto.com candle engine. UpDown reads it when its price source is Crypto.com, and the
+ * Up dip paper books and operator contract always do. Same contract as the shared candle
+ * cache: completed candles only, the timeframes and buffer caps of candle-aggregator.js.
  *
  * Minutes finalize in order, 2s after they end, bucketed by exchange time:
  * - OHLC from the index values when there are at least 30, else from the BTC_USD
  *   REST candle, flagged `substitute`.
  * - Volume from the trades when the trade socket covered the whole minute (and we
  *   were subscribed for all of it), else from the REST candle.
- * - A minute that needs its REST candle and still has none 2 minutes after it ends
- *   is a gap: it is left out, and later minutes wait at most that long.
+ * - A minute that needs its REST candle and still has none after two minutes of
+ *   asking (and at least two minutes after it ended) is a gap: it is left out. Giving
+ *   up is not progress, so later minutes do not wait afresh; a wake from sleep still
+ *   asks for two minutes, and one request can catch up 300 minutes.
+ * - With a Coinbase witness (`getCoinbaseMinute`), every 1m bar carries `coinbase`:
+ *   the extremes Coinbase saw that minute, `{low, high, complete}`, or null when
+ *   unknown. An index bar takes it from the gateway's 1s bars. A substitute, which
+ *   the Up dip books trust on a bound touch only with Coinbase's word, waits for a
+ *   complete one (the 1s bars, else a Coinbase REST candle) until it would be given up on.
  *
  * Seeded like candle-cache.js: BTC_USD REST candles at the Coinbase seed depths,
  * promoted in-progress buckets with the boundary minute netted out, then the
  * derived timeframes. A seeded bucket whose every minute was recorded from the
  * index (data/btc-feed/index-*.jsonl, at least 30 samples) takes its OHLC from
  * those minutes and keeps the REST volume. Seeded minutes without one are BTC_USD
- * prices and are flagged `substitute`.
+ * prices and are flagged `substitute`. With a witness, the first seed waits up to two
+ * minutes for Coinbase's REST candles of the seeded minutes.
+ *
+ * After a gap, once no minute is waiting, the buffers are seeded again so the
+ * indicators do not read old prices as recent: the live 1m bars are kept and only
+ * the holes are filled; a book that already stepped past them ignores them.
  */
 
 const path = require('path');
+const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 const { createCandleAggregator, TIMEFRAME_KEYS } = require('../candle-aggregator');
 const { seedDerivedTimeframes } = require('../candle-cache');
 const {
@@ -47,10 +61,25 @@ const MIN_SEED_SHARE = 0.9;
 const STATUS_MINUTES = 60;
 /** Index and trades kept before seeding; the seed covers anything older. */
 const UNSEEDED_KEEP_MS = 5 * MINUTE_MS;
+const COINBASE_LIMIT = 300;
+const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_MINUTE';
 
 /** @typedef {import('./cryptocom-index-io').Candle} Candle */
 /** @typedef {import('./cryptocom-index-io').IndexMinute} IndexMinute */
 /** @typedef {{open: number, high: number, low: number, close: number, openTs: number, closeTs: number, count: number}} RecordedBucket */
+/** @typedef {{low: number, high: number, complete: boolean}} Witness what Coinbase saw in a minute; a "no" counts only if complete */
+/** @typedef {Candle & {coinbase?: Witness | null}} WitnessedCandle a 1m bar as served, with Coinbase's word when the witness is on */
+
+/** Coinbase BTC-USD 1m extremes for minutes from..to inclusive, at most the newest 300; empty on a bad answer. */
+const fetchCoinbaseMinutes = async (from, to) => {
+  const start = Math.max(from, to - (COINBASE_LIMIT - 1) * MINUTE_MS);
+  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${COINBASE_LIMIT}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+  const data = res.ok ? (await res.json())?.candles : null;
+  if (!Array.isArray(data)) return [];
+  return data
+    .map((c) => ({ timestamp: Number(c.start) * 1000, low: parseFloat(c.low), high: parseFloat(c.high) }))
+    .filter((c) => [c.timestamp, c.low, c.high].every(Number.isFinite));
+};
 
 /**
  * The index recorder puts each minute in its UTC day file. Fold each deduplicated day
@@ -123,13 +152,18 @@ const withRecorded = (candles, span, buckets) => {
  *   subscribeIndex: (fn: (s: {value: number, timestamp: number}) => void) => () => void,
  *   subscribeTrades: (fn: (t: {price: number, qty: number, side: 'buy'|'sell', timestamp: number, id: string}) => void) => () => void,
  *   getTradeCoverage: (minuteStart: number) => boolean,
+ *   getCoinbaseMinute?: ((timestamp: number) => Witness | null) | null,
+ *   fetchCoinbase?: (from: number, to: number) => Promise<Array<{timestamp: number, low: number, high: number}>>,
  *   DATA_DIR?: string,
  *   fetchCandles?: (tf: keyof typeof SEEDED, opts: {count: number, endTs: number}) => Promise<Candle[]>,
  *   now?: () => number,
  *   logger: {info: Function, warn: Function},
- * }} deps
+ * }} deps `getCoinbaseMinute` turns the Coinbase witness on.
  */
-const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCoverage, DATA_DIR = '', fetchCandles = fetchBtcUsd, now = Date.now, logger }) => {
+const createCryptocomCandles = ({
+  subscribeIndex, subscribeTrades, getTradeCoverage, getCoinbaseMinute = null, fetchCoinbase = fetchCoinbaseMinutes,
+  DATA_DIR = '', fetchCandles = fetchBtcUsd, now = Date.now, logger,
+}) => {
   /** @type {ReturnType<typeof createCandleAggregator> | null} set once every timeframe is seeded */
   let agg = null;
   /** @type {Map<number, IndexMinute>} */
@@ -138,16 +172,26 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
   const trades = new Map();
   /** @type {Map<number, Candle>} REST 1m candles fetched for minutes still waiting */
   const rest = new Map();
+  /** @type {Map<number, Witness>} Coinbase REST minutes fetched for minutes still waiting */
+  const restWitnesses = new Map();
   /** 1m timestamps in the buffer whose OHLC is BTC_USD, not the index. */
   const substitutes = new Set();
+  /** @type {Map<number, Witness | null>} Coinbase's word on each 1m bar in the buffer, with a witness */
+  const witnesses = new Map();
   /** @type {Array<'index' | 'substitute' | 'gap'>} the last 60 finalized minutes */
   let outcomes = [];
   /** @type {{value: number, at: number} | null} */
   let lastPrice = null;
   /** Next minute to finalize. */
   let next = 0;
+  /** When the current run of waiting began; only progress ends it, not giving up. @type {number | null} */
+  let waitingSince = null;
+  /** Whether a gap left the 1m buffer with a hole to fill. */
+  let holes = false;
   let subscribedAt = 0;
   let lastSeedAt = -Infinity;
+  /** When the first seed with every timeframe began waiting for Coinbase. @type {number | null} */
+  let firstSeedAt = null;
   let seedFailures = 0;
   let lastFetchAt = -Infinity;
   /** Exchange time of the last trade in minutes already settled or dropped. */
@@ -189,35 +233,58 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
     trades.delete(t);
   };
 
-  /** Forget index, trades and REST candles for minutes before `t`. */
+  /** Forget index, trades and REST answers for minutes before `t`. */
   const dropBefore = (t) => {
     for (const key of trades.keys()) if (key < t) forgetTrades(key);
-    for (const map of [live, rest]) for (const key of map.keys()) if (key < t) map.delete(key);
+    for (const map of [live, rest, restWitnesses]) for (const key of map.keys()) if (key < t) map.delete(key);
   };
 
-  /** @param {() => Promise<Candle[]>} request */
-  const quietly = async (request) => {
+  /**
+   * @template T
+   * @param {string} what
+   * @param {() => Promise<T[]>} request
+   * @returns {Promise<T[]>}
+   */
+  const quietly = async (what, request) => {
     try {
       return await request();
     } catch (err) {
-      logger.warn(`⚠️ 🕯️ BTC_USD candle request failed: ${err.message}`, { action: 'cryptocom-candles-fetch', error: err.message });
+      logger.warn(`⚠️ 🕯️ ${what} candle request failed: ${err.message}`, { action: 'cryptocom-candles-fetch', error: err.message });
       return [];
     }
   };
 
+  /** Coinbase's extremes by minute, for minutes that had ended when asked. */
+  const fetchWitnesses = async (from, to) => {
+    const asked = now();
+    const bars = await quietly('Coinbase witness', () => fetchCoinbase(from, to));
+    return new Map(bars.filter((c) => c.timestamp + MINUTE_MS <= asked)
+      .map((c) => /** @type {[number, Witness]} */ ([c.timestamp, { low: c.low, high: c.high, complete: true }])));
+  };
+
   const seedRetryMs = () => Math.min(SEED_RETRY_MS * 2 ** Math.max(0, seedFailures - 1), SEED_RETRY_MAX_MS);
 
-  /** Fetch all five timeframes and seed them against one instant, as candle-cache.js does. */
+  /**
+   * Fetch all five timeframes and seed them against one instant, as candle-cache.js does.
+   * With a buffer already live this refills a gap's holes: its 1m bars are kept, and it
+   * runs only while no minute is waiting, so the seed ends where the live bars do.
+   */
   const seed = async (mine) => {
     const startedAt = now();
     if (startedAt - lastSeedAt < seedRetryMs()) return;
     lastSeedAt = startedAt;
+    const refill = agg !== null;
     /** Request failures, collected for one warning per attempt. @type {Set<string>} */
     const errors = new Set();
-    const fetched = await Promise.all(SEED_TFS.map((tf) => fetchCandles(tf, { count: SEEDED[tf][1], endTs: startedAt }).catch((err) => {
-      errors.add(err.message);
-      return /** @type {Candle[]} */ ([]);
-    })));
+    const [fetched, witnessed] = await Promise.all([
+      Promise.all(SEED_TFS.map((tf) => fetchCandles(tf, { count: SEEDED[tf][1], endTs: startedAt }).catch((err) => {
+        errors.add(err.message);
+        return /** @type {Candle[]} */ ([]);
+      }))),
+      getCoinbaseMinute
+        ? fetchWitnesses(floorMinute(startedAt) - SEEDED['1m'][1] * MINUTE_MS, floorMinute(startedAt) - MINUTE_MS)
+        : Promise.resolve(/** @type {Map<number, Witness>} */ (new Map())),
+    ]);
     if (mine !== generation) return;
     const short = SEED_TFS.map((tf, i) => ({ tf, got: fetched[i].length, wanted: SEEDED[tf][1] }))
       .filter(({ got, wanted }) => got < wanted * MIN_SEED_SHARE);
@@ -227,9 +294,11 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       logger.warn(`⚠️ 🕯️ Crypto.com candles short: ${short.map(({ tf, got, wanted }) => `${tf} ${got}/${wanted}`).join(', ')}${failed}; retrying in ${seedRetryMs() / 1000}s`, { action: 'cryptocom-candles-seed', short, errors: [...errors] });
       return;
     }
+    // A replayed bound touch needs Coinbase's word, so the first seed waits for it a while.
+    if (getCoinbaseMinute && !refill && !witnessed.size && now() - (firstSeedAt ??= startedAt) < GIVE_UP_MS) return;
     const at = now();
     // A minute that ended mid-fetch is complete in some seeds and in progress in others.
-    if (floorMinute(at) !== floorMinute(startedAt)) {
+    if (floorMinute(at) !== floorMinute(startedAt) || (refill && floorMinute(at) !== next)) {
       lastSeedAt = -Infinity;
       return;
     }
@@ -240,33 +309,60 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       logger.warn(`⚠️ 🕯️ Recorded index minutes could not be read: ${err.message}`, { action: 'cryptocom-candles-seed', error: err.message });
     }
     if (mine !== generation) return;
+    const recorded1m = recorded?.buckets[0];
+    const fetched1m = withRecorded(fetched[0], MINUTE_MS, recorded1m);
+    /** @type {Map<number, Candle>} live bars, which a refill keeps */
+    const kept = new Map((agg?.getCandles('1m') ?? []).map((c) => [c.timestamp, c]));
+    const minutes = [...new Map([...fetched1m.map((c) => /** @type {[number, Candle]} */ ([c.timestamp, c])), ...kept]).values()]
+      .sort((x, y) => x.timestamp - y.timestamp);
     const seeded = createCandleAggregator();
-    SEED_TFS.forEach((tf, i) => seeded.seedCandles(tf, withRecorded(fetched[i], SEEDED[tf][0], recorded?.buckets[i]), at, { boundaryInclusive: true }));
+    seeded.seedCandles('1m', minutes, at, { boundaryInclusive: true });
+    SEED_TFS.slice(1).forEach((tf, i) => seeded.seedCandles(tf, withRecorded(fetched[i + 1], SEEDED[tf][0], recorded?.buckets[i + 1]), at, { boundaryInclusive: true }));
     seedDerivedTimeframes(seeded, at);
     const seededMinutes = seeded.getCandles('1m');
     if (!seededMinutes.length) return;
-    const recorded1m = recorded?.buckets[0];
-    for (const c of seededMinutes) if (recorded1m?.get(c.timestamp)?.openTs !== c.timestamp) substitutes.add(c.timestamp);
+    const wasSubstitute = new Set(substitutes);
+    const wasWitnessed = new Map(witnesses);
+    substitutes.clear();
+    witnesses.clear();
+    for (const { timestamp: t } of seededMinutes) {
+      const own = kept.has(t);
+      if (own ? wasSubstitute.has(t) : recorded1m?.get(t)?.openTs !== t) substitutes.add(t);
+      if (getCoinbaseMinute) witnesses.set(t, (own ? wasWitnessed.get(t) : witnessed.get(t)) ?? null);
+    }
     agg = seeded;
     seedFailures = 0;
+    holes = false;
+    if (refill) {
+      const filled = seededMinutes.filter((c) => !kept.has(c.timestamp)).length;
+      logger.info(`ℹ️ 🕯️ Crypto.com candles refilled ${filled} minute(s) after a gap`, { action: 'cryptocom-candles-refill', filled });
+      return;
+    }
     next = seededMinutes[seededMinutes.length - 1].timestamp + MINUTE_MS;
     dropBefore(next);
     logger.info(`ℹ️ 🕯️ Crypto.com candles seeded; live from ${new Date(next).toISOString()}`, { action: 'cryptocom-candles-seed', next, recordedMinutes: recorded?.recordedMinutes ?? 0 });
   };
 
-  /** @param {number} t @param {'index' | 'substitute' | 'gap'} outcome */
-  const settle = (t, outcome) => {
+  /**
+   * @param {number} t
+   * @param {'index' | 'substitute' | 'gap'} outcome
+   * @param {boolean} progress whether the minute was settled on its data, not given up on
+   */
+  const settle = (t, outcome, progress) => {
     outcomes.push(outcome);
     if (outcomes.length > STATUS_MINUTES) outcomes.shift();
     live.delete(t);
     forgetTrades(t);
     rest.delete(t);
+    restWitnesses.delete(t);
     next = t + MINUTE_MS;
+    if (progress) waitingSince = null;
     const oldest = /** @type {ReturnType<typeof createCandleAggregator>} */ (agg).getCandles('1m')[0]?.timestamp ?? next;
     for (const s of substitutes) if (s < oldest) substitutes.delete(s);
+    for (const w of witnesses.keys()) if (w < oldest) witnesses.delete(w);
   };
 
-  /** Finalize due minutes in order. Returns whether one waits for its REST candle. */
+  /** Finalize due minutes in order. Returns whether one waits for an exchange answer. */
   const finalizeDue = () => {
     const minuteAgg = /** @type {ReturnType<typeof createCandleAggregator>} */ (agg);
     const at = now();
@@ -278,20 +374,28 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       // A quiet minute may be a stall the watchdog has not called yet: ask again once it has.
       const lastTrade = trades.get(t)?.last ?? lastTradeTs;
       if (covered && lastTrade < t + MINUTE_MS - QUIET_MS && at < lastTrade + STALL_MS + FINALIZE_DELAY_MS) return false;
+      waitingSince ??= at;
+      const overdue = at >= t + MINUTE_MS + GIVE_UP_MS && at - waitingSince >= GIVE_UP_MS;
       const candle = rest.get(t);
       if (!(fromIndex && covered) && !candle) {
-        if (at < t + MINUTE_MS + GIVE_UP_MS) return true;
+        if (!overdue) return true;
         logger.warn(`⚠️ 🕯️ Crypto.com minute ${new Date(t).toISOString()} has no ${fromIndex ? 'volume' : 'price'}: left out`, { action: 'cryptocom-candles-gap', minute: t });
-        settle(t, 'gap');
+        settle(t, 'gap', false);
+        holes = true;
         continue;
       }
+      const seen = getCoinbaseMinute?.(t) ?? null;
+      const coinbase = fromIndex || seen?.complete ? seen : restWitnesses.get(t) ?? seen;
+      if (getCoinbaseMinute && !fromIndex && !coinbase?.complete && !overdue) return true;
       const ohlc = /** @type {IndexMinute | Candle} */ (fromIndex ? index : candle);
       minuteAgg.pushMinute({
         timestamp: t, open: ohlc.open, high: ohlc.high, low: ohlc.low, close: ohlc.close,
         volume: covered ? trades.get(t)?.qty ?? 0 : /** @type {Candle} */ (candle).volume,
       });
       if (!fromIndex) substitutes.add(t);
-      settle(t, fromIndex ? 'index' : 'substitute');
+      if (getCoinbaseMinute) witnesses.set(t, coinbase);
+      // Settling a substitute without Coinbase's word is giving up on it, not progress.
+      settle(t, fromIndex ? 'index' : 'substitute', fromIndex || !getCoinbaseMinute || Boolean(coinbase?.complete));
     }
     return false;
   };
@@ -302,9 +406,15 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
     if (asked - lastFetchAt < FETCH_INTERVAL_MS) return;
     lastFetchAt = asked;
     const count = Math.min(MAX_PAGE, Math.round((floorMinute(asked) - next) / MINUTE_MS) + 2);
-    const fetched = await quietly(() => fetchCandles('1m', { count, endTs: asked }));
+    // Coinbase is asked only for a minute that will be a substitute.
+    const thin = !((live.get(next)?.n ?? 0) >= MIN_INDEX_VALUES);
+    const [fetched, witnessed] = await Promise.all([
+      quietly('BTC_USD', () => fetchCandles('1m', { count, endTs: asked })),
+      getCoinbaseMinute && thin ? fetchWitnesses(next, floorMinute(asked) - MINUTE_MS) : Promise.resolve(new Map()),
+    ]);
     if (mine !== generation) return;
     for (const c of fetched) if (c.timestamp >= next && c.timestamp + MINUTE_MS + FINALIZE_DELAY_MS <= asked) rest.set(c.timestamp, c);
+    for (const [t, w] of witnessed) if (t >= next) restWitnesses.set(t, w);
   };
 
   const run = async () => {
@@ -314,9 +424,13 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       await seed(mine);
     }
     if (mine !== generation || !agg) return;
-    if (!finalizeDue()) return;
-    await fetchRest(mine);
-    if (mine === generation) finalizeDue();
+    if (finalizeDue()) {
+      await fetchRest(mine);
+      if (mine !== generation) return;
+      finalizeDue();
+    }
+    // Fill a gap's holes once every completed minute is in, so the seed ends where the live bars do.
+    if (holes && floorMinute(now()) === next) await seed(mine);
   };
 
   /** Advance once; calls made while one is running share it. */
@@ -355,19 +469,30 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
     live.clear();
     trades.clear();
     rest.clear();
+    restWitnesses.clear();
     substitutes.clear();
+    witnesses.clear();
     outcomes = [];
     lastPrice = null;
+    waitingSince = null;
+    holes = false;
     lastSeedAt = -Infinity;
+    firstSeedAt = null;
     lastFetchAt = -Infinity;
     lastTradeTs = -Infinity;
   };
 
-  /** @param {string} tf @returns {Candle[]} completed candles, oldest first */
+  /** @param {Candle} c @returns {WitnessedCandle} the 1m bar with its substitute flag and, with a witness, Coinbase's word */
+  const describe1m = (c) => {
+    const flagged = substitutes.has(c.timestamp) ? { ...c, substitute: /** @type {true} */ (true) } : c;
+    return getCoinbaseMinute ? { ...flagged, coinbase: witnesses.get(c.timestamp) ?? null } : flagged;
+  };
+
+  /** @param {string} tf @returns {WitnessedCandle[]} completed candles, oldest first */
   const getCandles = (tf) => {
     if (!agg) return [];
     const candles = agg.getCandles(tf);
-    return tf === '1m' ? candles.map((c) => (substitutes.has(c.timestamp) ? { ...c, substitute: /** @type {true} */ (true) } : c)) : candles;
+    return tf === '1m' ? candles.map(describe1m) : candles;
   };
 
   const count = (outcome) => outcomes.filter((o) => o === outcome).length;
@@ -381,7 +506,13 @@ const createCryptocomCandles = ({ subscribeIndex, subscribeTrades, getTradeCover
       const latest = agg?.getCandles('1m').at(-1);
       return Boolean(latest && substitutes.has(latest.timestamp));
     },
-    getStatus: () => ({ seeded: agg !== null, substitutesLastHour: count('substitute'), gapsLastHour: count('gap') }),
+    getStatus: () => ({
+      seeded: agg !== null,
+      /** The minute held back waiting for an exchange answer, if any. */
+      waitingFor: agg && now() >= next + MINUTE_MS + FINALIZE_DELAY_MS ? next : null,
+      substitutesLastHour: count('substitute'),
+      gapsLastHour: count('gap'),
+    }),
   };
 };
 
