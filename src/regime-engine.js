@@ -2530,6 +2530,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    */
   const getState = () => {
     refreshRealizedFromCyclePairs();
+    // A fill can change the bodies between ticks; value them at the same
+    // price this snapshot's APY uses so every emitted status agrees (#2642).
+    positionState.unrealizedPnL = valueHeldPosition(positionState, marketState.lastPrice).unrealizedPnL;
     return buildRegimeEngineStatus({
       exchange, pair, isRunning, isDryRun, config, marketState, positionState,
       regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,

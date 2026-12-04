@@ -85,8 +85,8 @@ position.unrealizedPnL     ← held_qty × price − held_cost, where the held
 The held position is valued from its bodies, not from the ledger's open buys:
 an open buy no body owns has no coins in the position, so it is not charged
 against it (it stays visible as `positionCoverage.ledger.untrackedOpen`). The
-engine tick, the stopped-fund status and APY all call `valueHeldPosition` at
-the payload's price, and the admin reads `position.unrealizedPnL` rather than
+engine tick, the running engine's status snapshot, the stopped-fund status
+and APY all call `valueHeldPosition` at the payload's price, and the admin reads `position.unrealizedPnL` rather than
 recomputing it.
 
 The two realized fields are derived by the pure `computeRealizedFromCyclePairs(fills)` in
