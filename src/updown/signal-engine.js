@@ -649,6 +649,9 @@ const computeHorizonPrediction = (byWindow, compositeScore) => {
   return { bestHorizon, horizonConfidence, bestAccuracy };
 };
 
+// Minimum VWAP lookback in bars so 1h-1w timeframes don't collapse to 1-5 bars.
+const VWAP_MIN_BARS = 20;
+
 /**
  * Compute all indicator scores for a given candle set
  * @param {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>} candles
@@ -669,7 +672,7 @@ const computeTimeframeSignals = (candles, weights, trendBias = 'neutral') => {
   const { histogramSeries: macdHistSeries, ...macd } = calculateMACDWithHistogramSeries(closes);
   const bb = calculateBollingerBands(closes);
   const atr = calculateATR(candles);
-  const vwap = calculateVWAP(candles);
+  const vwap = calculateVWAP(candles, 4, VWAP_MIN_BARS);
 
   // Feature 4: Use momentum acceleration instead of simple momentum
   const momentum = calculateMomentumAcceleration(candles);
