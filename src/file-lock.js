@@ -1,8 +1,8 @@
 // @ts-check
 /**
  * The one cross-process lock protocol for the data directory: config writes,
- * placement intents, scorecard maintenance, restore ownership and the offline
- * restore operator lock all use it.
+ * placement intents, restore ownership and the offline restore operator lock
+ * all use it.
  *
  * A held lock is a directory containing exactly one owner file named
  * `<pid>-<uuid>`. Its JSON body (host, start time, caller metadata) is
@@ -22,7 +22,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { randomUUID } = require('crypto');
-const { setTimeout: delay } = require('timers/promises');
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms) => Atomics.wait(sleeper, 0, 0, ms);
@@ -165,19 +164,6 @@ const waitForLock = (acquire, { waitMs, pollMs, now = Date.now, sleep = sleepSyn
   }
 };
 
-/** @template T @param {() => T|null} acquire @param {WaitOptions & {beforeWait: () => void}} options */
-const waitForLockAsync = async (acquire, { waitMs, pollMs, beforeWait, now = Date.now }) => {
-  const deadline = now() + Math.max(0, waitMs);
-  for (;;) {
-    const lock = acquire();
-    if (lock !== null) return lock;
-    beforeWait();
-    const remaining = deadline - now();
-    if (remaining <= 0) return null;
-    await delay(Math.min(remaining, pollMs));
-  }
-};
-
 /**
  * Take a lock, polling synchronously until `waitMs` elapses.
  * @param {string} lockPath
@@ -189,6 +175,7 @@ const acquireLock = (lockPath, options) => waitForLock(() => tryLock(lockPath, o
  * @param {string} dataDir
  */
 const sweepLocksAtColdStart = (dataDir) => {
+  // Older builds took a scorecard `.maintenance-lock`; clear any they left behind.
   const scorecardDir = path.join(dataDir, 'updown', 'scorecard');
   // `.reclaim` is a pre-unification reclaimer mutex; clear any left behind.
   const isLockArtifact = (name, lock) => name === lock || name === `${lock}.reclaim` || name.startsWith(`${lock}.new-`);
@@ -212,5 +199,5 @@ const sweepLocksAtColdStart = (dataDir) => {
 };
 
 module.exports = {
-  EMPTY_LOCK_GRACE_MS, isDeadPid, tryLock, acquireLock, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
+  EMPTY_LOCK_GRACE_MS, isDeadPid, tryLock, acquireLock, readLockOwner, waitForLock, sweepLocksAtColdStart,
 };

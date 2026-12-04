@@ -4,7 +4,6 @@
   "scripts/adopt-untracked-asset.js": 4,
   "scripts/audit-gemini-fills.js": 1,
   "scripts/backfill-missing-fills.js": 1,
-  "scripts/backfill-scorecard.js": 1,
   "scripts/backtest-flush-setup.js": 1,
   "scripts/backtest-up-dip.js": 1,
   "scripts/lib/perf-browser-fixture.js": 2,

@@ -154,159 +154,48 @@ describe('buildOutcomeRecord backfill parity', () => {
   });
 });
 
-// Restart never guesses that a lock with unreadable or invalid owner metadata is
-// safe to steal. Operators must stop all writers before clearing it.
-it('preserves a maintenance lock with an invalid owner', (t) => {
+// Older builds kept a cross-process `.maintenance-lock` directory in the scorecard
+// directory. One left behind is inert: startup hydrates at once, without waiting
+// on it or warning about it, and the next cold start sweeps it.
+describe('leftover maintenance lock from an older build', () => {
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
-  const { acquireScorecardLock, lockPath } = require('../../../src/updown/scorecard-maintenance');
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-restart-lock-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  fs.mkdirSync(lockPath(directory));
-  fs.writeFileSync(path.join(lockPath(directory), 'owner.json'), JSON.stringify({ pid: -1 }));
-  assert.equal(acquireScorecardLock(directory), null);
-  assert.equal(fs.existsSync(lockPath(directory)), true);
-});
-
-// A stale lock must degrade loudly instead of wedging writers forever: before
-// the bound, scorecard.start() never resolved, so UpDown never began its cycles
-// and the gateway shutdown drain always ran to its deadline.
-describe('stale maintenance lock', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
-  const { withScorecardLock, lockPath } = require('../../../src/updown/scorecard-maintenance');
   const { createScorecard } = require('../../../src/updown/scorecard');
+  const { sweepLocksAtColdStart } = require('../../../src/file-lock');
 
-  const ownerName = `${process.pid}-${require('crypto').randomUUID()}`
-  const staleLock = (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-stale-lock-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    fs.mkdirSync(lockPath(directory));
-    fs.writeFileSync(path.join(lockPath(directory), ownerName), JSON.stringify({ startedAt: '2026-01-01T00:00:00.000Z' }));
-    return directory;
-  };
-
-  it('gives up waiting with the owner named, without running the write or stealing the lock', async (t) => {
-    const directory = staleLock(t);
-    let ran = false;
-    await assert.rejects(
-      withScorecardLock(directory, async () => { ran = true; }, { timeoutMs: 60 }),
-      (err) => err.code === 'SCORECARD_LOCK_BUSY' && new RegExp(`owner pid ${process.pid} since 2026-01-01`).test(err.message),
-    );
-    assert.equal(ran, false);
-    assert.equal(fs.existsSync(path.join(lockPath(directory), ownerName)), true);
-  });
-
-  it('lets scorecard startup finish by skipping retention', async (t) => {
-    const directory = staleLock(t);
-    const lines = [];
-    const logger = { info: () => {}, warn: (message) => lines.push(message), error: (message) => lines.push(message) };
+  it('hydrates history with no wait and no warning, and the next cold start removes it', async (t) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-leftover-lock-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const directory = path.join(dataDir, 'updown', 'scorecard');
+    const lock = path.join(directory, '.maintenance-lock');
+    fs.mkdirSync(lock, { recursive: true });
+    // Owned by this (live) process, so the old protocol would have waited on it.
+    fs.writeFileSync(path.join(lock, `${process.pid}-${require('crypto').randomUUID()}`), JSON.stringify({ startedAt: '2026-01-01T00:00:00.000Z' }));
+    const ts = new Date().toISOString();
+    fs.writeFileSync(path.join(directory, `${ts.slice(0, 10)}.jsonl`), JSON.stringify({ type: 'prediction', id: 'kept', ts, price: 100, compositeDirection: 'up' }) + '\n');
+    const warnings = [];
+    const logger = { info: () => {}, warn: (message) => warnings.push(message), error: (message) => warnings.push(message) };
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => 100,
       scorecardDir: directory,
       retentionLogger: logger,
-      pruneLockWaitMs: 60,
-      historyLockWaitMs: 60,
     });
     t.after(() => scorecard.stop());
 
-    await scorecard.start(() => ({ score: 0, type: 'NEUTRAL', confidence: 0, timeframes: {} }));
+    const startedAt = Date.now();
+    await scorecard.start(() => null);
 
-    assert.ok(lines.some((line) => line.includes('Scorecard prune failed') && line.includes('still held')));
-    assert.ok(lines.some((line) => line.includes('history loading without the lock')));
-    assert.equal(fs.existsSync(lockPath(directory)), true);
-  });
-
-  // A live replay holds the same lock while it swaps day files one by one;
-  // hydrating mid-publication would keep a partial history until next restart.
-  it('hydrates history only after an active replay releases the lock', async (t) => {
-    const directory = staleLock(t);
-    const scorecard = createScorecard({
-      io: { to: () => ({ emit: () => {} }) },
-      lastPriceFn: () => 100,
-      scorecardDir: directory,
-      retentionLogger: { info: () => {}, warn: () => {}, error: () => {} },
-      pruneLockWaitMs: 20,
-      historyLockWaitMs: 5000,
-    });
-    t.after(() => scorecard.stop());
-    setTimeout(() => {
-      const ts = new Date().toISOString();
-      fs.writeFileSync(path.join(directory, `${ts.slice(0, 10)}.jsonl`), JSON.stringify({ type: 'prediction', id: 'replayed', ts, price: 100, compositeDirection: 'up' }) + '\n');
-      fs.rmSync(lockPath(directory), { recursive: true });
-    }, 100);
-
-    await scorecard.start(() => ({ score: 0, type: 'NEUTRAL', confidence: 0, timeframes: {} }));
-
+    assert.ok(Date.now() - startedAt < 1000, 'startup did not wait on the leftover lock');
     assert.equal(scorecard.getMetrics().totalPredictions, 1);
-  });
-
-  // Backups stop UpDown and then require every tracked write to drain within
-  // 30s; a journal append parked on the lock for its full wait would fail them.
-  it('cancels parked journal writes on stop so the pending-write drain completes', async (t) => {
-    const directory = staleLock(t);
-    const { drainPendingWrites } = require('../../../src/pending-writes');
-    const scorecard = createScorecard({
-      io: { to: () => ({ emit: () => {} }) },
-      lastPriceFn: () => 100,
-      journalWriter: (record, options) => withScorecardLock(directory, async () => {}, options),
-    });
-
-    scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
+    assert.deepEqual(warnings, []);
     scorecard.stop();
 
-    assert.equal((await drainPendingWrites(1000)).drained, true);
-    const { journal } = scorecard.getMetrics();
-    assert.equal(journal.healthy, false);
-    assert.match(journal.lastError, /cancelled: writer stopped/);
-    assert.equal(fs.existsSync(lockPath(directory)), true);
-  });
-});
-
-describe('dead-owner maintenance lock reclaim', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
-  const { acquireScorecardLock, lockPath } = require('../../../src/updown/scorecard-maintenance');
-
-  const deadPid = () => {
-    const { spawnSync } = require('child_process');
-    return spawnSync(process.execPath, ['-e', '0']).pid;
-  };
-  const lockWith = (t, pid) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-dead-lock-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    fs.mkdirSync(lockPath(directory));
-    fs.writeFileSync(path.join(lockPath(directory), `${pid}-${require('crypto').randomUUID()}`), JSON.stringify({ host: 'old-container' }));
-    return directory;
-  };
-
-  it('reclaims a lock owned by a dead process from another hostname', (t) => {
-    const pid = deadPid();
-    const directory = lockWith(t, pid);
-    t.mock.method(console, 'warn', () => {});
-    const release = acquireScorecardLock(directory);
-    assert.equal(typeof release, 'function');
-    const [owner] = fs.readdirSync(lockPath(directory));
-    assert.ok(owner.startsWith(`${process.pid}-`));
-    release();
-    assert.deepEqual(fs.readdirSync(directory), []);
-  });
-
-  it('never reclaims a lock owned by a live process', (t) => {
-    const directory = lockWith(t, process.pid);
-    assert.equal(acquireScorecardLock(directory), null);
-    assert.equal(fs.readdirSync(lockPath(directory)).length, 1);
-  });
-
-  it('treats unrecognized lock contents as held', (t) => {
-    const directory = lockWith(t, deadPid());
-    fs.writeFileSync(path.join(lockPath(directory), 'owner.json'), '{not json');
-    assert.equal(acquireScorecardLock(directory), null);
-    assert.equal(fs.readdirSync(lockPath(directory)).length, 2);
+    t.mock.method(console, 'log', () => {});
+    sweepLocksAtColdStart(dataDir);
+    assert.equal(fs.existsSync(lock), false);
+    assert.equal(fs.existsSync(path.join(directory, `${ts.slice(0, 10)}.jsonl`)), true);
   });
 });
 
@@ -349,9 +238,9 @@ describe('restart recovery of a window due during the downtime', () => {
   });
 });
 
-// Restart recovery is returned from hydration and persisted only after its
-// maintenance lock is released. The default writer accepts the whole batch so
-// this path needs exactly one lock-protected append regardless of record count.
+// Restart recovery is returned from hydration and persisted after it. The
+// default writer accepts the whole batch, so this path needs exactly one append
+// regardless of record count.
 describe('batched restart recovery writes', () => {
   const fs = require('fs');
   const os = require('os');
@@ -399,7 +288,7 @@ describe('batched restart recovery writes', () => {
     assert.ok(written.some(record => record.type === 'outcome' && record.predictionId === 'backfilled' && record.window === '1m'));
     assert.ok(written.some(record => record.type === 'expired' && record.predictionId === 'expired'));
     assert.ok(written.length > 1, 'several recovery records are batched');
-    assert.equal(appendCalls, 1, 'the default writer performs one append under one lock');
-    assert.equal(scorecard.getMetrics().journal.healthy, true, 'the write completes without lock contention');
+    assert.equal(appendCalls, 1, 'the default writer performs one append');
+    assert.equal(scorecard.getMetrics().journal.healthy, true);
   });
 });

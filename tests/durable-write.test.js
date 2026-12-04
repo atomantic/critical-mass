@@ -115,19 +115,6 @@ for (const code of ['EINVAL', 'EPERM']) {
     assert.equal(fs.existsSync(path.join(fundDir, txn.JOURNAL_FILENAME)), false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'state.json'))), { orders: [] });
   });
-
-  test(`scorecard validates before publication and tolerates directory fsync ${code}`, (t) => {
-    const dir = fixture(t);
-    const file = path.join(dir, 'scorecard.jsonl');
-    const { atomicPublish, validateJsonl } = require('../src/updown/scorecard-maintenance');
-    fs.writeFileSync(file, 'old');
-    assert.throws(() => atomicPublish(file, 'invalid', validateJsonl));
-    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
-    unsupportedDirectorySync(t, code);
-    atomicPublish(file, '{"type":"test"}\n', validateJsonl);
-    assert.equal(fs.readFileSync(file, 'utf8'), '{"type":"test"}\n');
-    assert.deepEqual(fs.readdirSync(dir), ['scorecard.jsonl']);
-  });
 }
 
 test('restore preserves staged permissions for a new destination under a stricter umask', (t) => {
