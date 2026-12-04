@@ -23,8 +23,6 @@
 const celestialHierarchy = require('./celestial-hierarchy');
 const { deriveCycleBuys } = require('./cycle-buys-baseline');
 const { tradeEvents } = require('./trade-events');
-const { resolveFundDataDir } = require('./fund-paths');
-const { findInvalidManualTradesReason, findInvalidCorrectiveBuysReason } = require('./persisted-payload-validation');
 const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('./order-status');
@@ -316,52 +314,6 @@ const createStartupRecovery = ({
     }
   };
 
-  /** Collect independently persisted corrective/manual buys before classifying orphans. */
-  const collectStartupBuyExclusions = () => {
-    // Load corrective buy order IDs to avoid cancelling them as orphans
-    const correctiveBuyIds = new Set();
-    try {
-      const cbPath = require('path').join(resolveFundDataDir(exchange, pair), 'pending-corrective-buys.json');
-      const cbData = JSON.parse(require('fs').readFileSync(cbPath, 'utf8'));
-      const invalid = findInvalidCorrectiveBuysReason(cbData);
-      if (invalid) {
-        logger.error(`[regime-engine] pending-corrective-buys.json ${invalid}`, { path: 'pending-corrective-buys.json' });
-      }
-      // Keep ownership from every readable row even when a sibling row is bad.
-      for (const cb of Array.isArray(cbData) ? cbData : []) {
-        if (cb && !cb.filled && !cb.cancelled) correctiveBuyIds.add(cb.buyOrderId);
-      }
-    } catch (err) {
-      if (err.code !== 'ENOENT') {
-        logger.error(
-          `[regime-engine] Error reading pending-corrective-buys.json: ${err.message}`,
-          { error: err.message, errorCode: err.code, path: 'pending-corrective-buys.json' }
-        );
-      }
-    }
-
-    // Load manual trade recovery buy order IDs to avoid cancelling them as orphans
-    try {
-      const mtPath = require('path').join(resolveFundDataDir(exchange, pair), 'manual-trades.json');
-      const mtData = JSON.parse(require('fs').readFileSync(mtPath, 'utf8'));
-      const invalid = findInvalidManualTradesReason(mtData);
-      if (invalid) {
-        logger.error(`[regime-engine] manual-trades.json ${invalid}`, { path: 'manual-trades.json' });
-      }
-      for (const mt of (Array.isArray(mtData?.trades) ? mtData.trades : [])) {
-        if (mt && mt.buyOrderId && mt.status === 'buy_pending') correctiveBuyIds.add(mt.buyOrderId);
-      }
-    } catch (err) {
-      if (err.code !== 'ENOENT') {
-        logger.error(
-          `[regime-engine] Error reading manual-trades.json: ${err.message}`,
-          { error: err.message, errorCode: err.code, path: 'manual-trades.json' }
-        );
-      }
-    }
-    return correctiveBuyIds;
-  };
-
   /**
    * Book the already-filled tranche of an entry that is still open on the
    * exchange through the standard fill pipeline (issue #671), so it joins
@@ -449,7 +401,7 @@ const createStartupRecovery = ({
   };
 
   /** Restore open entries sequentially, booking offline partials before moving on. */
-  const restoreStartupOpenEntries = async (savedPendingEntries, savedOrderIds, savedLadderIds, openEntries, correctiveBuyIds) => {
+  const restoreStartupOpenEntries = async (savedPendingEntries, savedOrderIds, savedLadderIds, openEntries) => {
     let restoredEntries = 0;
     let orphanedEntries = 0;
 
@@ -479,9 +431,17 @@ const createStartupRecovery = ({
           logger.info(`✅ [${exchange}] Entry ${order.orderId} has partial fills (${order.filledSize})`);
           await bookStartupOpenEntryPartial(order, restoredPlacedAt, 'entry');
         }
-      } else if (correctiveBuyIds.has(order.orderId)) {
-        logger.info(`📋 [${exchange}] Skipping corrective buy order ${order.orderId.slice(0, 8)} (tracked in pending-corrective-buys)`);
-      } else if (!savedLadderIds.has(order.orderId)) {
+      } else if (savedLadderIds.has(order.orderId)) {
+        // Saved ladder rung: restored elsewhere, nothing to do here.
+      } else if (!isEngineClientOrderId(order.clientOrderId, exchange, pair)) {
+        // Not provably this fund's order (operator UI buy, Simple DCA, manual
+        // trade recovery, another fund's entry, or an engine order placed
+        // before tagging): never cancel it and never book its fills.
+        logger.info(
+          `🙈 [${exchange}] Open buy ${order.orderId} is not this fund's order — leaving it alone`,
+          { orderId: order.orderId, clientOrderId: order.clientOrderId || null, size: order.size, filledSize: order.filledSize || 0 }
+        );
+      } else {
         // Check if this "orphan" has partial fills — if so, restore it instead of cancelling
         if (order.filledSize && order.filledSize > 0) {
           logger.info(`📦 [${exchange}] Orphan entry ${order.orderId.slice(0, 8)} has partial fills (${order.filledSize} ${baseCurrency}) — restoring instead of cancelling`);
@@ -1459,8 +1419,7 @@ const createStartupRecovery = ({
     // Pre-build ladder order ID set so we don't flag them as orphans
     const savedLadderIds = new Set((positionState.pendingLadderOrders || []).map(o => o.orderId));
 
-    const correctiveBuyIds = collectStartupBuyExclusions();
-    await restoreStartupOpenEntries(savedPendingEntries, savedOrderIds, savedLadderIds, openEntries, correctiveBuyIds);
+    await restoreStartupOpenEntries(savedPendingEntries, savedOrderIds, savedLadderIds, openEntries);
     const allOpenIds = await catchUpStartupSavedEntries(savedPendingEntries, exchangeOpenOrders);
     await restoreStartupLadderOrders(savedLadderIds, openEntries, allOpenIds);
   };
