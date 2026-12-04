@@ -94,7 +94,6 @@ const makeEngine = (adapter, executorOverrides = {}) => {
   eng._test.setProductDetails(PRODUCT_DETAILS);
   eng._test.setAdapter(adapter);
   eng._test.setOrderExecutor(makeExecutor(executorOverrides));
-  eng._test.setRecoveryModule({ reconcile: async () => ({ updated: false }) });
   // Zero retries: the very first callback failure gives up immediately,
   // exercising the "engine-level retry exhausted" state the sweep targets,
   // without waiting through extra 2s getOrderFills retries per attempt.

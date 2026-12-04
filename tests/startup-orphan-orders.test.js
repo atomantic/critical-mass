@@ -153,14 +153,6 @@ const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrd
     cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
-  eng._test.setRecoveryModule({
-    recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(),
-      discrepancies: [],
-    }),
-    reconcile: async () => ({ updated: false }),
-  });
   engines.push(eng);
   return { eng, events, restores, sequence };
 };

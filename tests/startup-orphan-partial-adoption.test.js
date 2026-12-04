@@ -120,12 +120,6 @@ const runScenario = async (t, { preIngested }) => {
 
     const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
     engines.push(eng);
-    eng._test.setRecoveryModule({
-      recoverState: async () => ({
-        position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-        openOrders: new Map(), discrepancies: [],
-      }),
-    });
     const body = {
       id: 'body-partial-orphan', tier: 'satellite', assetQty: 0.01, avgPrice: 90000, costBasis: 900,
       tpOrderId: null, tpPrice: 0, assetOnOrder: 0,

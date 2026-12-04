@@ -1101,7 +1101,6 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
         },
       },
     });
-    eng._test.setRecoveryModule({ reconcile: async () => ({ updated: false }) });
     const ledger = eng.getFillLedger();
     const closingCycle = ledger.startNewCycle();
     ledger.ingestFill(rawFill('buy', 'buy-a', 't-buy-a', 0.01, 50000));
@@ -1144,7 +1143,6 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
         },
       },
     });
-    eng._test.setRecoveryModule({ reconcile: async () => ({ updated: false }) });
     const ledger = eng.getFillLedger();
     const closingCycle = ledger.startNewCycle();
     ledger.ingestFill(rawFill('buy', 'buy-a', 't-buy-a', 0.01, 50000));

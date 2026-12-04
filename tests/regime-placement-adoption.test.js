@@ -315,7 +315,6 @@ it('periodic reconciliation holds its lock through recovery and adopts before fi
     trackedAtPoll = executor.getPendingCounts().total === 1;
     return { polled: 0, filled: 0, cancelled: 0 };
   };
-  engine._test.setRecoveryModule({ reconcile: async () => ({ updated: false }) });
   engine._test.setRunning(true);
   const pass = engine._test.reconcileTick();
   engine._test.reconcileTick();

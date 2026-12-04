@@ -99,13 +99,6 @@ const makeEngine = (pair, fillSource, openOrder = OPEN_PARTIAL) => {
     cancelTpOrder: async () => ({ cancelled: true }),
     handleOrderCancel: () => {},
   });
-  eng._test.setRecoveryModule({
-    recoverState: async () => ({
-      position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-      openOrders: new Map(),
-      discrepancies: [],
-    }),
-  });
   engines.push(eng);
   return { eng, restored, restoreSpecs };
 };

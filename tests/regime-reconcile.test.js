@@ -32,7 +32,6 @@ const make = (overrides = {}) => {
       markSettled: (orderId) => { calls.push(['markSettled', orderId]); },
       restorePendingOrder: (orderId, spec) => { calls.push(['restorePendingOrder', orderId, spec]); },
     },
-    recoveryModule: { reconcile: async () => { calls.push('recovery.reconcile'); return { updated: false }; } },
   };
   const deps = {
     exchange: 'coinbase', productId: 'BTC-USD', isDryRun: false, logger: noopLogger,
@@ -47,7 +46,6 @@ const make = (overrides = {}) => {
     getIsRunning: () => live.isRunning,
     getAdapter: () => live.adapter,
     getOrderExecutor: () => live.orderExecutor,
-    getRecoveryModule: () => live.recoveryModule,
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     restoredEntryStaleMs: () => 30000,
     stampKnownFilledSize: (orderId, size) => { calls.push(['stampKnownFilledSize', orderId, size]); },
@@ -60,7 +58,7 @@ const make = (overrides = {}) => {
     ...overrides,
   };
   const {
-    healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning, getRecoveryModule,
+    healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
     restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill, knownTpCancelExecution,
     bookTpCancelExecution, reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
     retryOrphanRectification,
@@ -68,7 +66,7 @@ const make = (overrides = {}) => {
   } = deps;
   const api = createReconcileLoop({
     core, healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
-    getRecoveryModule, restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill,
+    restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill,
     knownTpCancelExecution, bookTpCancelExecution, reconcilePendingPlacements,
     completeOwedCycleReset, recheckOrphanGate, retryOrphanRectification,
   });
@@ -80,7 +78,7 @@ describe('createReconcileLoop (issue #1979)', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
       'catchUpTerminalEntry', 'reconcileBodyTps', 'reconcileEntryFills', 'reconcileLegacyTp',
-      'reconcileRecoveredPosition', 'reconcileTick', 'sweepOrphanedSavedOrders',
+      'reconcileTick', 'sweepOrphanedSavedOrders',
     ]);
   });
 
@@ -95,20 +93,20 @@ describe('createReconcileLoop (issue #1979)', () => {
   });
 
   it('a pass runs its steps in order under the reconcile lock and holds it until every chain settles', async () => {
-    let releaseRecovery;
-    const recoveryGate = new Promise((resolve) => { releaseRecovery = resolve; });
+    let releasePoll;
+    const pollGate = new Promise((resolve) => { releasePoll = resolve; });
     const { api, calls, live, locks } = make();
-    live.recoveryModule = { reconcile: () => { calls.push('recovery.reconcile'); return recoveryGate; } };
+    live.orderExecutor.checkPendingOrderFills = () => { calls.push('checkPendingOrderFills'); return pollGate; };
     const pass = api.reconcileTick();
     assert.equal(locks.getFlags().reconcileInProgress, true);
     // A second pass under the held lock is skipped rather than queued.
     assert.equal(api.reconcileTick(), undefined);
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
     assert.equal(locks.getFlags().reconcileInProgress, true);
-    releaseRecovery({ updated: false });
+    releasePoll({ polled: 0, filled: 0, cancelled: 0 });
     const settled = await pass;
-    // Entry-fill poll, orphan sweep and recovered-position merge; no legacy or body TP is resting.
-    assert.deepEqual(settled.map((r) => r.status), ['fulfilled', 'fulfilled', 'fulfilled']);
+    // Entry-fill poll and orphan sweep; no legacy or body TP is resting.
+    assert.deepEqual(settled.map((r) => r.status), ['fulfilled', 'fulfilled']);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(locks.getFlags().reconcileInProgress, false);
     // The skipped second pass asked for the lock while the first was parked on its first await.
@@ -116,19 +114,18 @@ describe('createReconcileLoop (issue #1979)', () => {
       'withReconcileLock',
       'resumeBuyCorrections', 'resumeSellCorrections', 'reconcilePendingPlacements',
       'withReconcileLock',
-      'completeOwedCycleReset', 'checkPendingOrderFills', 'recovery.reconcile',
+      'completeOwedCycleReset', 'checkPendingOrderFills',
     ]);
   });
 
   it('a failed owed cycle reset does not stop the pass', async () => {
     const { api, calls } = make({ completeOwedCycleReset: async () => { throw new Error('reset boom'); } });
     const settled = await api.reconcileTick();
-    assert.equal(settled.length, 3);
+    assert.equal(settled.length, 2);
     assert.ok(calls.includes('checkPendingOrderFills'));
-    assert.ok(calls.includes('recovery.reconcile'));
   });
 
-  it('the steps read the swapped adapter, executor and recovery module at call time', async () => {
+  it('the steps read the swapped adapter and executor at call time', async () => {
     const { api, positionState, live } = make();
     const seen = [];
     live.orderExecutor = { capabilities: {} };
@@ -142,9 +139,7 @@ describe('createReconcileLoop (issue #1979)', () => {
     live.adapter = { getOrder: async (orderId) => { seen.push(['swapped-adapter', orderId]); return { status: 'OPEN', filledSize: 0 }; } };
     positionState.activeTpOrderId = 'tp-legacy';
     await api.reconcileLegacyTp();
-    live.recoveryModule = { reconcile: async () => { seen.push('swapped-recovery'); return { updated: false }; } };
-    await api.reconcileRecoveredPosition();
-    assert.deepEqual(seen, ['swapped-executor', ['swapped-adapter', 'tp-legacy'], 'swapped-recovery']);
+    assert.deepEqual(seen, ['swapped-executor', ['swapped-adapter', 'tp-legacy']]);
   });
 
   it('the orphan sweep skips an order the engine dedup stores already own, then re-arms it once they clear', async () => {
@@ -328,18 +323,25 @@ describe('reconcileBodyTps repricing', () => {
   }
 });
 
-describe('reconcileRecoveredPosition cycle-buys baseline (#2487)', () => {
-  it('keeps the post-reset count after a reconcile rebuild', async () => {
-    const { api, positionState, live } = make({
+describe('reconcile pass leaves the position anchor alone (issue #2572)', () => {
+  it('a pass never rewrites the entry anchor, totals or cycleBuys from a ledger rebuild', async () => {
+    const rebuilds = [];
+    const { api, positionState } = make({
       fillLedger: {
         resumeBuyCorrections() {}, resumeSellCorrections() {},
-        getCurrentCycleAllBuysCount: () => 982,
-        getCurrentCycleId: () => 'cycle-3',
+        // A rebuild while bodies exist reports no entry anchor at all.
+        rebuildPositionFromFills: () => { rebuilds.push('rebuild'); return { totalAsset: 0, cycleBuys: 0, lastEntryTime: 0, lastEntryPrice: 0, anchorPrice: 0 }; },
       },
     });
-    positionState.cycleBuysBaseline = { cycleId: 'cycle-3', count: 980 };
-    live.recoveryModule = { reconcile: async () => ({ updated: true, position: { cycleBuys: 982, totalAsset: 0 } }) };
-    await api.reconcileRecoveredPosition();
-    assert.equal(positionState.cycleBuys, 2);
+    Object.assign(positionState, {
+      totalAsset: 0.02, totalCostBasis: 1000, avgCostBasis: 50000, cycleBuys: 2,
+      lastEntryTime: 1234, lastEntryPrice: 50000, anchorPrice: 49500,
+    });
+    const before = { ...positionState };
+    await api.reconcileTick();
+    assert.deepEqual(rebuilds, []);
+    for (const field of ['totalAsset', 'totalCostBasis', 'avgCostBasis', 'cycleBuys', 'lastEntryTime', 'lastEntryPrice', 'anchorPrice']) {
+      assert.equal(positionState[field], before[field], field);
+    }
   });
 });

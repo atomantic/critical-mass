@@ -304,7 +304,6 @@ describe('terminal buy economic reconciliation (#836)', () => {
       cancelBodyTpOrder: async () => ({ cancelled: confirmed }),
       placeBodyTpOrder: async () => { placements++; return { success: true, orderId: 'new-tp' }; },
     });
-    engine._test.setRecoveryModule({ reconcile: async () => ({ updated: false }) });
     try {
       const originalBody = engine._getPositionState().celestialBodies[0];
       await engine._test.handleOrderFill({ orderId: 'buy', side: 'buy', status: 'FILLED', filledSize: 1, filledValue: 110 });

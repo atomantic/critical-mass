@@ -298,13 +298,6 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
       },
     });
     eng._test.setRunning(false);
-    eng._test.setRecoveryModule({
-      recoverState: async () => ({
-        position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-        openOrders: new Map(),
-        discrepancies: [],
-      }),
-    });
     // Far above any tier's TP cap → the startup reprice fires.
     eng._getPositionState().celestialBodies[0].tpPrice = 75000;
     seedBuy(eng);
@@ -478,13 +471,6 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
         },
       });
       eng._test.setRunning(false);
-      eng._test.setRecoveryModule({
-        recoverState: async () => ({
-          position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0, lastEntryPrice: 0, lastEntryTime: 0 },
-          openOrders: new Map(),
-          discrepancies: [],
-        }),
-      });
       const body = eng._getPositionState().celestialBodies[0];
       body.pendingTpCancelExecution = { orderId: 'tp-old', filledSize: 0.004, filledValue: 202, averageFilledPrice: 50500, totalFees: 0.02 };
       if (remainsMissingAtStartup) body.needsTpReprice = true;

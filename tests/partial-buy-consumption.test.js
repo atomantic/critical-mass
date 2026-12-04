@@ -716,9 +716,6 @@ describe('legacy seal ordering at boot (issue #607)', () => {
       placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-b' }),
     });
     eng._test.setRunning(false);
-    eng._test.setRecoveryModule({
-      recoverState: async () => ({ position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0 } }),
-    });
     const pos = eng._getPositionState();
     const ledger = eng.getFillLedger();
     ledger.startNewCycle();

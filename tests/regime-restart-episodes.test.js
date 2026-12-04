@@ -40,10 +40,6 @@ const makeEngine = (pair, dryRun = true, adapterOverrides = {}) => {
     getOrderFills: async () => [],
     ...adapterOverrides,
   });
-  eng._test.setRecoveryModule({ recoverState: async () => ({
-    position: { totalAsset: 0, totalCostBasis: 0, avgCostBasis: 0, cycleBuys: 0 },
-    openOrders: new Map(), discrepancies: [],
-  }) });
   return eng;
 };
 const evaluate = async (eng) => {

@@ -1,8 +1,9 @@
 // @ts-check
 //
 // Issue #1398: a body take-profit that partially filled while the engine was
-// down is still resting at boot. recoverState ingests its rows without a
-// booking; the startup annotation repair must leave them alone (no guessed
+// down is still resting at boot. Its rows can reach the ledger without a
+// booking (the stopped-fund order tracker ingests them while the engine is
+// down); the startup annotation repair must leave them alone (no guessed
 // pairing against a ladder rung), and the fill path must later book every row
 // of the order once — not only the rows that pass ingested.
 const { describe, it, beforeEach, afterEach } = require('node:test');
@@ -56,7 +57,7 @@ const setup = () => {
   for (const id of ['buy-a', 'buy-b']) {
     ledger.annotateFillsByOrderId(id, { bodyId: body.id, isBodyOwned: true, sellOrderId: 'sell' });
   }
-  // What recoverState ingested at boot: the offline partial, unannotated.
+  // What the stopped-fund order tracker ingested: the offline partial, unannotated.
   const offlinePartial = { tradeId: 'sell-p1', orderId: 'sell', side: 'sell', size: 0.3, price: 110, tradeTime: at(3) };
   ledger.ingestFill(offlinePartial);
   ledger.persist();

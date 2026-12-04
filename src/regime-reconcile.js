@@ -22,13 +22,12 @@
  * (refreshRealizedFromCyclePairs).
  *
  * `positionState` is passed directly: the engine keeps one object identity
- * (replacePositionState, #1594). `getIsRunning`, `getAdapter`,
- * `getOrderExecutor` and `getRecoveryModule` are accessors because the engine
+ * (replacePositionState, #1594). `getIsRunning`, `getAdapter` and
+ * `getOrderExecutor` are accessors because the engine
  * reassigns those bindings (start/stop, tests swapping the exchange deps).
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
-const { deriveCycleBuys } = require('./cycle-buys-baseline');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { buildPartialFillData } = require('./regime-pure-helpers');
 
@@ -39,7 +38,6 @@ const { buildPartialFillData } = require('./regime-pure-helpers');
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedFills
  * @property {Map<string, number>} incompleteFillRetries
  * @property {() => boolean} getIsRunning
- * @property {() => ReturnType<typeof import('./recovery').createRecoveryModule>} getRecoveryModule
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {(orderId: string, filledSize: number) => void} stampKnownFilledSize
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
@@ -64,7 +62,7 @@ const createReconcileLoop = ({
   healthMonitor,
   // Dedup stores owned by the engine's polled-fill path
   recentlyProcessedFills, incompleteFillRetries,
-  getIsRunning, getRecoveryModule,
+  getIsRunning,
   restoredEntryStaleMs, stampKnownFilledSize,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution,
@@ -502,50 +500,6 @@ const createReconcileLoop = ({
   };
 
   /**
-   * Reconcile step: recompute balance/qty fields from the fill ledger and merge
-   * them into the live position. Returns the dispatched chain.
-   */
-  const reconcileRecoveredPosition = () => {
-    return getRecoveryModule().reconcile(positionState, fillLedger)
-      .then(result => {
-        if (result.updated) {
-          // MERGE the recomputed balance/qty fields into the EXISTING state —
-          // do NOT wholesale-replace. rebuildPositionFromFills returns a
-          // minimal object (activeTpOrderId:null, cyclesCompleted:0, no
-          // lifecycle / ladder / pending-order / macroRegime fields), so a
-          // wholesale swap would: flip a DRAINING fund back to ACTIVE, null
-          // activeTpOrderId while the core TP still rests (→ duplicate sell),
-          // drop ladderActive/pendingLadderOrders/pendingEntryOrders (→ double
-          // ladders + orphaned orders), and reset cyclesCompleted. Only the
-          // fields rebuildPositionFromFills authoritatively recomputes from
-          // the ledger are copied over (issue #97).
-          const rebuilt = result.position;
-          const RECONCILED_FIELDS = [
-            'totalAsset', 'totalCostBasis', 'avgCostBasis', 'cycleBuys',
-            'lastEntryPrice', 'lastEntryTime', 'anchorPrice',
-          ];
-          for (const field of RECONCILED_FIELDS) {
-            if (rebuilt[field] !== undefined) positionState[field] = rebuilt[field];
-          }
-          // Re-sync totals from bodies (celestial mode): rebuildPositionFromFills
-          // skips body-owned fills, so when bodies exist the body-derived
-          // aggregate is authoritative and overrides the core-only totals above.
-          const bodies = positionState.celestialBodies || [];
-          if (bodies.length > 0) {
-            celestialHierarchy.syncPositionState(positionState, bodies);
-          }
-          // Restore the all-buys count after rebuilding so body-owned buys
-          // still contribute to the per-cycle entry limit (issue #210-A).
-          positionState.cycleBuys = deriveCycleBuys(positionState, fillLedger);
-          logger.info(`🔄 [${exchange}] Position reconciled from exchange (${bodies.length} bodies, lifecycle=${positionState.lifecycle || 'n/a'} preserved)`);
-        }
-      })
-      .catch(err => {
-        logger.error(`❌ [${exchange}] Reconciliation failed: ${err.message}`, { error: err.message });
-      });
-  };
-
-  /**
    * One reconciliation pass. Extracted from the setInterval callback so the
    * #196 lock-release integration test can drive a single tick directly (via the
    * _test hooks) without a lingering interval. Behaviour is identical to the
@@ -576,7 +530,6 @@ const createReconcileLoop = ({
         if (chain) pending.push(chain);
       }
       pending.push(...reconcileBodyTps());
-      pending.push(reconcileRecoveredPosition());
 
       // Release the lock only after every dispatched chain settles (#189 review).
       return Promise.allSettled(pending);
@@ -589,7 +542,6 @@ const createReconcileLoop = ({
     sweepOrphanedSavedOrders,
     reconcileLegacyTp,
     reconcileBodyTps,
-    reconcileRecoveredPosition,
     reconcileTick,
   };
 };
