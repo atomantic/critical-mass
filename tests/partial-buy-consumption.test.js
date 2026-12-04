@@ -180,7 +180,34 @@ describe('actionable position ledger coverage', () => {
       assert.equal(coverage.ledger.net, net);
       assert.equal(coverage.tolerance, Number(PRODUCT_DETAILS.baseMinSize));
       assert.equal(coverage.hasLedgerGap, hasLedgerGap);
-      assert.equal(coverage.hasLedgerGap, Math.abs(coverage.ledger.unmodelled) > coverage.tolerance);
+      assert.equal(coverage.ledger.untrackedSold, 0);
+    });
+  }
+
+  // The ledger nets 0.5 bought − 0.3 sold by a flagged foreign sell = 0.2;
+  // `inBody` is what the model still tracks of it.
+  for (const { label, inBody, hasLedgerGap } of [
+    { label: 'a negative gap no larger than the flagged foreign sells is explained', inBody: 0.5, hasLedgerGap: false },
+    { label: 'a gap the operator already absorbed into the bodies stays quiet', inBody: 0.2, hasLedgerGap: false },
+    { label: 'a part of the gap only foreign sells cannot explain still warns', inBody: 0.6, hasLedgerGap: true },
+    { label: 'a positive gap still warns beside foreign sells', inBody: 0.1, hasLedgerGap: true },
+  ]) {
+    it(`treats ${label}`, async () => {
+      const eng = makeEngine({ getAccountBalance: undefined });
+      const pos = eng._getPositionState();
+      pos.engineStartTime = Date.now() - 86_400_000;
+      pos.celestialBodies = [makeBody('body-g', 'buy-g', inBody, 2500, 'tp-g')];
+      const ledger = eng.getFillLedger();
+      ledger.ingestFill(rawFill('buy', 'buy-g', 'buy-g-t1', 0.5, 2500));
+      ledger.ingestFill(rawFill('sell', 'manual-g', 'manual-g-t1', 0.3, 2600));
+      ledger.annotateFillsByOrderId('manual-g', { untrackedSell: true });
+
+      await eng._test.sweepLedgerDrift();
+
+      const coverage = eng.getState().positionCoverage;
+      assert.ok(Math.abs(coverage.ledger.untrackedSold - 0.3) < EPS, `untrackedSold, got ${coverage.ledger.untrackedSold}`);
+      assert.ok(Math.abs(coverage.ledger.unmodelled - (0.2 - inBody)) < EPS, `unmodelled, got ${coverage.ledger.unmodelled}`);
+      assert.equal(coverage.hasLedgerGap, hasLedgerGap);
     });
   }
 });
