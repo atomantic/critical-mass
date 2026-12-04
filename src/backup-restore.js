@@ -40,7 +40,6 @@ const {
   FUND_STATE_FILENAMES,
   intentCollisionError,
   planLayoutTranslation,
-  projectedArchivePaths,
 } = require('./backup-layout-translation');
 const {
   checkPersistedPayloads,
@@ -53,7 +52,6 @@ const {
 } = require('./fund-state-snapshots');
 const {
   checkArchivedDcaImports,
-  checkDestinationAliases,
   inspectArchivePathsAsync,
   extractArchiveToStage,
   readArchiveManifestAsync,
@@ -95,19 +93,6 @@ const buildRemovedFundsReport = (dataDir, removed) => removed.map(({ exchange, p
 }));
 
 /**
- * Check the translated archive destinations and the files restore generates.
- * @param {string} dataDir
- * @param {string[]} entries
- * @param {Parameters<typeof projectedArchivePaths>[1]} layout
- * @param {Object|null} snapshot
- */
-const checkProjectedDestinationAliases = (dataDir, entries, layout, snapshot) => {
-  const pathsToWrite = projectedArchivePaths(entries, layout);
-  if (snapshot) pathsToWrite.push('config.json');
-  return checkDestinationAliases(dataDir, pathsToWrite);
-};
-
-/**
  * Describe what a restore of `filename` would do to the destination's
  * configuration, without touching a single destination file.
  *
@@ -125,14 +110,6 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
 
   const archive = await inspectArchivePathsAsync(resolved.zipPath);
   if (archive.ok === false) return { success: false, code: archive.code, error: archive.error };
-  const inspectLayout = async (snapshot, destinationConfig) => {
-    const layout = await describeLayoutTranslation({ zipPath: resolved.zipPath, archive, snapshot, destinationConfig });
-    const aliases = checkProjectedDestinationAliases(paths.dataDir, archive.entries, {
-      translations: layout.layoutTranslations,
-      rootTranslation: layout.rootTranslation,
-    }, snapshot);
-    return { layout, aliases };
-  };
   const manifestName = archive.members.get(MANIFEST_FILENAME);
   const read = manifestName ? await readArchiveManifestAsync(resolved.zipPath, manifestName) : { present: false };
   if (read.error) {
@@ -140,8 +117,9 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
   }
   if (!read.present) {
     const destination = readEffectiveConfig(paths);
-    const { layout, aliases } = await inspectLayout(null, destination.ok ? destination.config : {});
-    if (aliases.ok === false) return { success: false, code: aliases.code, error: aliases.error };
+    const layout = await describeLayoutTranslation({
+      zipPath: resolved.zipPath, archive, snapshot: null, destinationConfig: destination.ok ? destination.config : {},
+    });
     return {
       success: true,
       filename,
@@ -185,8 +163,9 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
     paths.dataDir,
     diffSnapshotAgainstConfig({ snapshot: envelope.snapshot, effectiveConfig: effective.config }),
   );
-  const { layout, aliases } = await inspectLayout(envelope.snapshot, effective.config);
-  if (aliases.ok === false) return { success: false, code: aliases.code, error: aliases.error };
+  const layout = await describeLayoutTranslation({
+    zipPath: resolved.zipPath, archive, snapshot: envelope.snapshot, destinationConfig: effective.config,
+  });
 
   return {
     success: true,
@@ -391,12 +370,10 @@ const translateStagedLegacyLayout = ({ tempDir, layout, entries, filename, logge
 };
 
 /**
- * Both checks depend on live files and must hold again once writers stop.
+ * Depends on live files and must hold again once writers stop.
  * @returns {{ ok: true} | { ok: false, code: string, error: string}}
  */
-const checkLiveDestination = ({ dataDir, destinations, restoredFunds }) => {
-  const aliases = checkDestinationAliases(dataDir, destinations);
-  if (aliases.ok === false) return aliases;
+const checkLiveDestination = ({ dataDir, restoredFunds }) => {
   const pending = fundsWithPendingDcaImport(dataDir, restoredFunds);
   if (pending.length) return { ok: false, ...pendingDcaImportRefusal(pending, 'No files were changed.') };
   return { ok: true };
@@ -505,15 +482,13 @@ const stageRestore = async (filename, options = {}) => {
     if (refusal) return { ok: false, ...refusal };
 
     const restoredFunds = restoredArchiveFunds(tempDir, snapshot);
-    const destinations = projectedArchivePaths(entries, layout);
-    if (restoredConfig) destinations.push('config.json');
     // A translated legacy fund can have only a cache file. Check its import
     // journal too, without treating it as an authoritative accounting snapshot.
     const touchedFunds = new Map(restoredFunds.map(fund => [`${fund.exchange}/${fund.pair}`, fund]));
     for (const fund of [...layout.translations, layout.rootTranslation].filter(fund => fund?.pair)) {
       touchedFunds.set(`${fund.exchange}/${fund.pair}`, fund);
     }
-    const live = { dataDir, destinations, restoredFunds: [...touchedFunds.values()] };
+    const live = { dataDir, restoredFunds: [...touchedFunds.values()] };
     const checked = checkLiveDestination(live);
     if (checked.ok === false) return checked;
 
@@ -521,10 +496,6 @@ const stageRestore = async (filename, options = {}) => {
       error: `Archive accounting is not readable by this build: ${compatible.error}. No files were changed.` };
     const absent = planAbsentFundState(tempDir, restoredFunds);
     if (options.stopRestoredFunds) absent.push(...planStoppedFunds(tempDir, live.restoredFunds));
-    const absentPaths = absent.map(file => file.dest);
-    const aliases = checkDestinationAliases(dataDir, absentPaths);
-    if (aliases.ok === false) return aliases;
-    destinations.push(...absentPaths);
     const checkConfig = () => {
       const current = readEffectiveConfig(paths);
       if (current.ok === false) return { code: 'destination-config-unreadable', error: current.error };

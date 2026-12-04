@@ -708,42 +708,6 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(fs.existsSync(path.join(dest.dataDir, fund)), false);
   });
 
-  it('rejects both orders of aliased placement-intent members before extraction or stopping engines', async () => {
-    for (const reverse of [false, true]) {
-      const dest = makeInstall(`dest-intent-alias-${reverse}`, BASE);
-      const filename = `backup-alias-${reverse}.zip`;
-      const backups = path.join(dest.dataDir, 'backups');
-      fs.mkdirSync(backups);
-      const retained = { version: 1, intents: [{ id: 'live-blocker', status: 'unresolved' }] };
-      const destinationFile = path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'placement-intents.json');
-      writeJson(destinationFile, retained);
-      const members = [
-        { name: 'coinbase/ETH-USDC/placement-intents.json', content: JSON.stringify({ intents: [{ id: 'source-blocker', status: 'unresolved' }] }) },
-        { name: './coinbase/ETH-USDC/placement-intents.json', content: JSON.stringify({ intents: [] }) },
-      ];
-      archiveWithMembers(path.join(backups, filename), reverse ? members.reverse() : members);
-      const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-      const check = await checkStaging(filename, options);
-      assert.equal(check.code, 'archive-unsafe-paths');
-      assert.match(check.error, /conflicting members/);
-      assert.equal((await inspectBackup(filename, { paths: dest.paths })).code, check.code);
-      const calls = [];
-      const result = await performRestore({
-        filename,
-        exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
-        configuredExchanges: ['coinbase'],
-        preflight: () => stageRestore(filename, options),
-        restore: () => assert.fail('applier must not run'),
-        logger: silentLogger,
-      });
-      assert.equal(result.body.code, check.code);
-      assert.deepEqual(calls, []);
-      assert.equal((await restoreBackup(filename, options)).code, check.code);
-      assert.deepEqual(JSON.parse(fs.readFileSync(destinationFile, 'utf8')), retained);
-      assert.ok(!fs.readdirSync(dest.dataDir).some(name => name.startsWith('.restore-temp-')));
-    }
-  });
-
   it('checks prefixed legacy conflicts and invalid prefixed fund accounting before stopping engines', async () => {
     const dest = makeInstall('dest-prefixed-refusals', BASE);
     const backups = path.join(dest.dataDir, 'backups');
@@ -831,10 +795,8 @@ describe('full restore stages and validates before quiescence', () => {
       const options = { paths: dest.paths };
       const check = await checkStaging(filename, options);
       if (parentLink) {
-        // The listing alone refuses a member that is both a file and a directory.
-        assert.equal(check.code, 'archive-unsafe-paths');
-        assert.match(check.error, /conflicting members/);
-        assert.equal((await inspectBackup(filename, options)).code, check.code);
+        // Extraction refuses a link whose path is also a directory parent.
+        assert.ok(check.code, 'a symlinked directory member must be refused');
       } else {
         // The staged walk refuses the link (or unzip refuses to create it).
         assert.ok(check.code === 'archive-corrupt' || /symbolic link "config.json"/.test(check.error), check.error);
@@ -992,92 +954,6 @@ describe('full restore stages and validates before quiescence', () => {
     assert.match(check.error, /coinbase\/\[1\]\/state.json/);
   });
 
-  it('checks the generated configuration destination before stopping engines', async () => {
-    const source = makeInstall('source-generated-case', BASE);
-    const created = await createBackup({ paths: source.paths });
-    assert.equal(created.success, true, created.error);
-    const dest = makeInstall('dest-generated-case', BASE);
-    transfer(source, dest, created.filename);
-    const filename = created.filename;
-    // Restore writes data/config.json; an existing differently-cased alias
-    // must refuse the restore rather than be written through.
-    fs.rmSync(path.join(dest.dataDir, 'config.json'));
-    const aliasFile = path.join(dest.dataDir, 'CONFIG.JSON');
-    fs.writeFileSync(aliasFile, '{"keep":true}');
-    const options = { paths: dest.paths };
-    const check = await checkStaging(filename, options);
-    assert.equal(check.code, 'destination-path-unsafe');
-    assert.equal((await inspectBackup(filename, options)).code, check.code);
-    const calls = [];
-    const result = await performRestore({
-      filename, exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
-      configuredExchanges: ['coinbase'], preflight: () => stageRestore(filename, options),
-      restore: () => assert.fail('applier must not run'), logger: silentLogger,
-    });
-    assert.equal(result.body.code, check.code);
-    assert.deepEqual(calls, []);
-    assert.equal((await restoreBackup(filename, options)).code, check.code);
-    assert.equal(fs.readFileSync(aliasFile, 'utf8'), '{"keep":true}');
-  });
-
-  it('refuses case aliases of protected accounting, credentials, and journals', async () => {
-    const dest = makeInstall('dest-protected-case', BASE);
-    const backups = path.join(dest.dataDir, 'backups');
-    fs.mkdirSync(backups);
-    const secrets = { token: 'keep' };
-    writeJson(path.join(dest.dataDir, 'operator-auth.json'), secrets);
-    const intents = { version: 1, intents: [{ id: 'keep-blocker', status: 'unresolved' }] };
-    writeJson(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'placement-intents.json'), intents);
-    const cases = [
-      'OPERATOR-AUTH.JSON', 'COINBASE-KEYS.JSON',
-      'coinbase/ETH-USDC/gemini-keys.json.123.fixture.TMP',
-      'CONFIG.JSON.123.fixture.tmp',
-      'gemini-keys.json.123.cafe\u0301.tmp',
-      'config.json.123.cafe\u0301.tmp',
-      'coinbase/ETH-USDC/PLACEMENT-INTENTS.JSON',
-      'coinbase/ETH-USDC/REGIME-STATE.JSON',
-      'coinbase/ETH-USDC/.DCA-IMPORT-JOURNAL.JSON',
-      '.RESTORE-JOURNAL.JSON',
-    ];
-    const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    for (const [index, name] of cases.entries()) {
-      const filename = `backup-protected-case-${index}.zip`;
-      archiveWithMembers(path.join(backups, filename), [{ name, content: '{}' }]);
-      const check = await checkStaging(filename, options);
-      assert.equal(check.code, 'archive-unsafe-paths', name);
-      assert.equal((await restoreBackup(filename, options)).code, check.code, name);
-    }
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'operator-auth.json'), 'utf8')), secrets);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'placement-intents.json'), 'utf8')), intents);
-  });
-
-  it('refuses aliases of existing destination components, including Unicode-equivalent spellings', async () => {
-    const dest = makeInstall('dest-existing-case', BASE);
-    const backups = path.join(dest.dataDir, 'backups');
-    fs.mkdirSync(backups);
-    const existing = path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'operator-note.txt');
-    writeJson(existing, { value: 'keep' });
-    const accented = path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'café.txt');
-    fs.writeFileSync(accented, 'keep');
-    const actual = fs.readdirSync(path.dirname(accented)).find(name => name.normalize('NFC') === 'café.txt');
-    const variant = actual === actual.normalize('NFC') ? actual.normalize('NFD') : actual.normalize('NFC');
-    const cases = ['COINBASE/ETH-USDC/other.txt', 'coinbase/eth-usdc/other.txt',
-      'coinbase/ETH-USDC/OPERATOR-NOTE.TXT', `coinbase/ETH-USDC/${variant}`];
-    const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
-    for (const [index, name] of cases.entries()) {
-      const filename = `backup-destination-case-${index}.zip`;
-      archiveWithMembers(path.join(backups, filename), [{ name, content: 'overwrite' }]);
-      const check = await checkStaging(filename, options);
-      assert.equal(check.code, 'destination-path-unsafe', name);
-      // Some unzip builds list this UTF-8 spelling lossily, so only staging,
-      // which checks the exact extracted names, is guaranteed to see the alias.
-      if (index < cases.length - 1) assert.equal((await inspectBackup(filename, options)).code, check.code, name);
-      assert.equal((await restoreBackup(filename, options)).code, check.code, name);
-    }
-    assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), { value: 'keep' });
-    assert.equal(fs.readFileSync(accented, 'utf8'), 'keep');
-  });
-
   it('applies the staged bytes when the source archive is replaced before quiescence', async () => {
     const dest = makeInstall('dest-archive-swap', BASE);
     const backups = path.join(dest.dataDir, 'backups');
@@ -1135,7 +1011,6 @@ describe('full restore stages and validates before quiescence', () => {
 
   for (const [code, change] of [
     ['dca-import-pending', (install) => writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', require('../src/dca-conversion-transaction').JOURNAL_FILENAME), {})],
-    ['destination-path-unsafe', (install) => writeJson(path.join(install.dataDir, 'NOTE.JSON'), {keep: true})],
     ['fund-removal-unacknowledged', (install) => writeJson(path.join(install.dataDir, 'config.json'), DEST_BASE)],
     ['destination-config-changed', (install) => writeJson(path.join(install.dataDir, 'config.json'), {global: {logLevel: 'debug'}})],
   ]) {

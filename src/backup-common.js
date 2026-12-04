@@ -81,18 +81,15 @@ const isKeyCredentialArtifact = (name) => name.endsWith(KEY_FILE_SUFFIX)
  * Archive exclusions describe Info-ZIP paths. Restore filters describe staged
  * destinations, where config.json can be locally rebuilt. The pre-#2534 base
  * snapshot can hold secrets and is never archived or restored.
- * Protected-segment tests also cover aliases at any depth on folded disks.
  * @type {Array<{
  *   zip: string[],
- *   skip: (name: string, isRoot: boolean, rel: string, options: {legacy: boolean, restoresConfig: boolean}) => boolean,
- *   protect: (folded: string) => boolean
+ *   skip: (name: string, isRoot: boolean, rel: string, options: {legacy: boolean, restoresConfig: boolean}) => boolean
  * }>}
  */
 const NON_PORTABLE_ARTIFACTS = [
   ...['backups', 'runs'].map((name) => ({
     zip: [`${name}/**`],
     skip: (segment, isRoot) => isRoot && segment === name,
-    protect: (folded) => folded === name,
   })),
   ...[
     'operator-auth.json', 'providers.json', 'operator-bootstrap-secret', 'ipc-secret',
@@ -106,19 +103,16 @@ const NON_PORTABLE_ARTIFACTS = [
         if (segment.startsWith(prefix) && segment.endsWith('.tmp')) return true;
         return segment === name && (name !== CONFIG_FILENAME || (legacy && !restoresConfig));
       },
-      protect: (folded) => folded === name || folded.startsWith(prefix),
     };
   }),
   ...[CONFIG_LOCK_DIR, MANIFEST_FILENAME].map((name) => ({
     zip: name === CONFIG_LOCK_DIR ? [name, `${name}/**`] : [name],
     skip: (segment, isRoot) => isRoot && segment === name,
-    protect: (folded) => folded === name,
   })),
   {
     zip: [`**${KEY_FILE_SUFFIX}`, `**/**${KEY_FILE_SUFFIX}`,
       `**${KEY_FILE_SUFFIX}.**.tmp`, `**/**${KEY_FILE_SUFFIX}.**.tmp`],
     skip: isKeyCredentialArtifact,
-    protect: isKeyCredentialArtifact,
   },
   {
     zip: [
@@ -127,17 +121,14 @@ const NON_PORTABLE_ARTIFACTS = [
       `**${RESTORE_TMP_SUFFIX}`, `**/**${RESTORE_TMP_SUFFIX}`,
     ],
     skip: isRestoreBookkeeping,
-    protect: (folded) => isRestoreBookkeeping(folded, true),
   },
   {
     zip: [`${LEGACY_MIGRATION_LOCK}**`],
     skip: (name, isRoot) => isRoot && name.startsWith(LEGACY_MIGRATION_LOCK),
-    protect: (folded) => folded.startsWith(LEGACY_MIGRATION_LOCK),
   },
   {
     zip: [`${SCORECARD_LOCK_PATH}**`],
     skip: (_name, _isRoot, rel) => rel.startsWith(SCORECARD_LOCK_PATH),
-    protect: (folded) => folded === SCORECARD_LOCK_NAME || folded.startsWith(`${SCORECARD_LOCK_NAME}.`),
   },
   {
     // With zip -ws, single wildcards pin ownership to <exchange>/<pair>/.
@@ -148,7 +139,6 @@ const NON_PORTABLE_ARTIFACTS = [
       return PLACEMENT_INTENT_LOCK_NAMES.includes(segment)
         || (segment.startsWith(PLACEMENT_INTENT_CONTENDER_PREFIX) && segment.length > PLACEMENT_INTENT_CONTENDER_PREFIX.length);
     },
-    protect: (folded) => folded.startsWith(PLACEMENT_INTENT_LOCK),
   },
 ];
 
@@ -160,9 +150,6 @@ const buildZipExcludeArgs = ({ includePriceCache }) => {
 
 const isRestoreSkippedPath = (name, isRoot, rel, options) =>
   NON_PORTABLE_ARTIFACTS.some(({ skip }) => skip(name, isRoot, rel, options));
-
-const isProtectedNonPortableSegment = (folded) =>
-  NON_PORTABLE_ARTIFACTS.some(({ protect }) => protect(folded));
 
 /** Callers that have no context logger (CLI, tests) get silence, not console noise. */
 const SILENT_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
@@ -269,7 +256,6 @@ const unzipMember = (name) => name.replace(/[\\*?\[\]]/g, '\\$&');
 module.exports = {
   buildZipExcludeArgs,
   isRestoreSkippedPath,
-  isProtectedNonPortableSegment,
   BACKUPS_DIR,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
