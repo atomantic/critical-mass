@@ -5,6 +5,7 @@ import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
+import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
 
@@ -34,6 +35,8 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
         })
         fetchStatus()
         fetchFills()
+        // A resolved Simple DCA placement leaves the app-wide Simple DCA banner's inventory.
+        window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
       } else {
         addToast({ type: 'error', title: 'Reconcile failed', message: result.error || describeActionFailure(result.status, data) })
         if (data.status) fetchStatus()

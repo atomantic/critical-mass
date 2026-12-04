@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import LegacyDcaBanner from '../src/components/LegacyDcaBanner'
 import LegacyDcaPanel from '../src/components/regime/LegacyDcaPanel'
+import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -108,6 +109,21 @@ describe('fund dashboard Convert DCA panel (engine stopped)', () => {
     fireEvent.click(within(await panel()).getByRole('button', { name: 'Convert DCA' }))
     await waitFor(() => expect(posted).toEqual([{ preview: true, merge: true }]))
   })
+})
+
+it('a resolved placement tells the app banner to re-read its inventory', async () => {
+  mockApi({ 'POST /api/coinbase/regime/reconcile-placement-intent?pair=BTC-USDC': { success: true, message: 'Discarded' } })
+  const changed = vi.fn()
+  window.addEventListener('legacy-dca:changed', changed)
+  try {
+    const intent = { id: 'intent-1', needsAttention: true, status: 'unresolved', action: 'dca_buy', side: 'buy', sizeUsdc: 100, createdAt: Date.now(), recoveryHint: 'Check the exchange' }
+    render(<PlacementIntentsPanel placementIntents={[intent]} asset="BTC" exchange="coinbase" pairQuery="?pair=BTC-USDC" addToast={vi.fn()} fetchStatus={vi.fn()} fetchFills={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Discard/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard intent' }))
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+  } finally {
+    window.removeEventListener('legacy-dca:changed', changed)
+  }
 })
 
 describe('app Simple DCA banner', () => {

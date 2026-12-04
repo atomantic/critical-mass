@@ -6,6 +6,7 @@ import Button from './ui/Button'
 import { getIntervalMs } from '../utils/intervals.mjs'
 import { plural } from '../utils/plural.mjs'
 import { fetchConvertPreview } from './regime/useDcaConversion'
+import { LEGACY_DCA_CHANGED_EVENT } from '../utils/legacyDca.mjs'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import ActivityFeed from './ActivityFeed'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -206,6 +207,8 @@ function Dashboard({ summary, onRefresh, exchange = 'coinbase', pair }) {
           message: `${plural(data.summary?.pendingOrders || 0, "position")} exported. Before starting the regime engine, cancel any remaining DCA sell orders on the exchange and confirm that they are no longer open.`,
         })
         onRefresh?.()
+        // The app-wide Simple DCA banner re-reads its inventory.
+        window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
       },
       onSettled: () => {
         setShowConvertConfirm(false)
