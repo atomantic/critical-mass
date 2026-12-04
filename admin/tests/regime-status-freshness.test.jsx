@@ -110,7 +110,7 @@ const expectNoRunningPanels = () => {
   expect(screen.queryByRole('heading', { name: 'Size Auto-Management' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Fill Time Stats (7d)' })).toBeNull()
   expect(entryModeLabel()).toBe('REACTIVE')
-  expect(screen.queryByText('1 order ($250)')).toBeNull()
+  expect(screen.queryByText('1 order ($250.00)')).toBeNull()
 }
 
 describe('regime status snapshot rules', () => {
