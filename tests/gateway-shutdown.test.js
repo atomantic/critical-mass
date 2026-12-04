@@ -1,10 +1,8 @@
 const { describe, it } = require('node:test');
 const { createDcaScheduler } = require('../src/dca-scheduler');
-const { gatewayFeatures } = require('./helpers/gateway-features');
+const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const http = require('node:http');
 const express = require('express');
 const { createGatewayShutdown, closeGatewayListeners, SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
@@ -64,9 +62,6 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('production producer stop leaves restore-owned writers alone so it cannot persist over restored files', () => {
-    const source = fs.readFileSync(require.resolve('../server'), 'utf8');
-    const start = source.indexOf('  stopProducers: () => {');
-    const block = source.slice(start, source.indexOf('\n  },', start) + '\n  },'.length);
     // A running service under maintenance belongs to a fund-state snapshot,
     // which never stops it, so shutdown must still persist it.
     for (const [maintenance, running, expected] of [
@@ -75,9 +70,8 @@ describe('gateway shutdown owns admitted work', () => {
       [false, false, ['updown', 'sentinel', 'arbitrage', 'paper', 'shadow', 'cryptocomCandles', 'btcFeed', 'logs']],
     ]) {
       const calls = [];
-      const context = vm.createContext({
-        stopProducers: require('../src/gateway-features').stopProducers,
-        features: gatewayFeatures({
+      const gateway = createTestGateway({
+        ...featureFakes({
           updownService: { getStatus: () => ({ running }), stop: () => calls.push('updown') },
           Sentinel: { getStatus: () => ({ running }), stop: () => calls.push('sentinel') },
           Arbitrage: { getStatus: () => ({ running }), stop: () => calls.push('arbitrage') },
@@ -86,9 +80,11 @@ describe('gateway shutdown owns admitted work', () => {
           cryptocomCandles: { stop: () => calls.push('cryptocomCandles') },
           btcFeedService: { stop: () => calls.push('btcFeed') },
         }, () => maintenance),
-        activeLogStreams: { stopAll: () => calls.push('logs') },
+        'log-stream-manager': (actual) => ({ ...actual, createLogStreamRegistry: () => ({
+          ...actual.createLogStreamRegistry(), stopAll: () => calls.push('logs'),
+        }) }),
       });
-      vm.runInContext(`({${block}}).stopProducers()`, context);
+      gateway.stopProducers();
       assert.deepEqual(calls, expected, `maintenance=${maintenance} running=${running}`);
     }
   });

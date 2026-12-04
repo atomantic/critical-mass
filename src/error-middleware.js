@@ -2,7 +2,7 @@
 /**
  * Centralized JSON error boundary (issue #530).
  *
- * Registered in server.js after every route registration, the static file
+ * Registered in src/gateway-app.js after every route registration, the static file
  * server, and the SPA catch-all, so it is Express's last-resort handler for
  * every rejection in the app — replacing Express's built-in final handler,
  * which responds with an HTML page containing the full stack trace (and the
@@ -14,7 +14,7 @@
  * a plain async handler/middleware, which is how the pre-auth `requireAuth`
  * 429 path (src/operator-auth.js) reaches here.
  *
- * Extracted into its own module (rather than inlined in server.js) so it can
+ * Extracted into its own module (rather than inlined in the gateway body) so it can
  * be unit-tested directly — see tests/route-error-handling.test.js.
  */
 

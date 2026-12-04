@@ -1,5 +1,5 @@
 const { describe, it } = require('node:test');
-const { gatewayFeatures } = require('./helpers/gateway-features');
+const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -17,7 +17,7 @@ const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { deferred } = require('./helpers/deferred');
 
 const logger = { info() {}, warn() {}, error() {} };
-// Exercise the actual server registration wrapper and shared backup runner
+// Exercise the gateway's route registration wrapper and shared backup runner
 // without starting listeners, PM2, real exchange clients, or live services.
 const setup = (t, { disconnected = false, resumeFails = false, createFails = false, pausePrune = false, pruneFails = false } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-manual-backup-'));
@@ -51,23 +51,32 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     },
   } };
   const handlers = {};
-  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
+  const app = Object.fromEntries(['get', 'post', 'put', 'patch', 'delete'].map((method) => [method,
     (url, handler) => { handlers[`${method} ${url}`] = handler; },
   ]));
-  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
-  const wrapper = serverSource.slice(serverSource.indexOf('const shutdownRoutes ='), serverSource.indexOf('// ============ Middleware'));
-  const routes = vm.runInNewContext(`${wrapper}\nroutes`, { app, gatewayShutdown: { routes: () => app }, trackPendingWrite });
+  let routes;
+  const services = {
+    updownService: service('updown', true),
+    Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true),
+    upDipPaper: { ...service('paper', true), isRunning: () => true },
+    upDipShadow: { ...service('shadow', true), isRunning: () => true },
+    btcFeedService: { pauseHistory: async () => {}, resumeHistory() {}, pauseSeconds: async () => {}, resumeSeconds() {} },
+  };
+  const gateway = createTestGateway({
+    ...featureFakes(services),
+    // Route registrations land in `handlers`, and the settings routes receive
+    // the gateway's drain-tracking wrapper for the vm harness below.
+    'gateway-shutdown': (actual) => ({ ...actual, createGatewayShutdown: (options) => ({
+      ...actual.createGatewayShutdown(options), routes: () => app,
+    }) }),
+    'routes/settings-routes': () => (wrapped) => { routes = wrapped; },
+  });
+  assert.equal(gateway.shutdownRoutes, app);
   const runBackup = createGatewayBackupRunner({
     exchangeIPCMap, configuredExchanges: () => ['coinbase'], logger,
     // A short deadline makes accidental self-draining fail deterministically.
     drainWrites: (_timeoutMs, matches) => drainPendingWrites(100, matches),
-    featureWriters: gatewayFeatures({
-      updownService: service('updown', true),
-      Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', true),
-      upDipPaper: { ...service('paper', true), isRunning: () => true },
-      upDipShadow: { ...service('shadow', true), isRunning: () => true },
-      btcFeedService: { pauseHistory: async () => {}, resumeHistory() {}, pauseSeconds: async () => {}, resumeSeconds() {} },
-    }).writers,
+    featureWriters: gateway.features.writers,
   });
   const backupKinds = createBackupKinds({
     runBackup, log() {},

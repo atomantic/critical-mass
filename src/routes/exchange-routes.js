@@ -35,7 +35,7 @@ const { fundRoute, createIPCResolver, tradeResultStatusCode, sendValidationError
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
- * the error-handling middleware (server.js) responds with that status
+ * the error-handling middleware (src/gateway-app.js) responds with that status
  * instead of the adapter's own `err.status` convention (an upstream HTTP
  * code, or the strings 'network'/'unknown' — never meant to be echoed back
  * as our gateway's response status).

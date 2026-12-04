@@ -163,7 +163,7 @@ const checkGatewayStopped = async ({ defaultPort = PORTS.API } = {}) => {
 /**
  * Hold the gateway's listen addresses for the whole CLI write. A probe alone
  * is a point-in-time answer; the gateway binds before it starts any writer and
- * exits when a bind fails (server.js), so while these listeners are held no
+ * exits when a bind fails (src/gateway-app.js), so while these listeners are held no
  * gateway can start a DCA cycle, and a second CLI write is refused too. Binds
  * every host the gateway could pick (remote listening allowed: a superset) on
  * $PORT and the PM2 port. Call after checkGatewayStopped — a held loopback
