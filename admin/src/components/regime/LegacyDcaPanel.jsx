@@ -8,7 +8,8 @@ import { describeLegacyDcaCounts } from '../../utils/legacyDca.mjs'
 // its regime position. Convert DCA itself is unchanged: preview, confirm, and
 // the engine-side refusals while running.
 export default function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, retryDcaState, handlePreviewConvert }) {
-  if (isRunning) return null
+  // Only for an engine known to be stopped: an unread status is not "stopped".
+  if (isRunning !== false) return null
   const counts = dcaState ? countLegacyDcaRecords(dcaState) : null
   const hasRecords = hasLegacyDcaRecords(counts)
   if (!dcaStateError && !hasRecords) return null

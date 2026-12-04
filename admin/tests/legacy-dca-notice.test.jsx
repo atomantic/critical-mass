@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import LegacyDcaBanner from '../src/components/LegacyDcaBanner'
+import LegacyDcaPanel from '../src/components/regime/LegacyDcaPanel'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -92,6 +93,14 @@ describe('fund dashboard Convert DCA panel (engine stopped)', () => {
     await act(async () => {})
     expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Convert DCA' })).toBeNull()
+  })
+
+  it('stays hidden while the engine state is unknown or running', () => {
+    const dcaState = { orders: [{ status: 'awaiting_sell' }] }
+    const { rerender } = render(<LegacyDcaPanel isRunning={undefined} dcaState={dcaState} dcaStateError={null} retryDcaState={vi.fn()} handlePreviewConvert={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Convert DCA' })).toBeNull()
+    rerender(<LegacyDcaPanel isRunning dcaState={dcaState} dcaStateError="boom" retryDcaState={vi.fn()} handlePreviewConvert={vi.fn()} />)
+    expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()
   })
 
   it('posts the merge preview to convert-dca, as before', async () => {
