@@ -1,0 +1,1 @@
+- Fixed an intermittent failure in the dev-launcher signal-mode test by giving its shutdown grace period headroom under CPU load.
