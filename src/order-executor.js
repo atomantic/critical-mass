@@ -34,6 +34,7 @@ const { createEngineClientOrderId } = require('./engine-client-order-id');
  * @param {string} productId - Product to trade
  * @param {Object} [callbacks] - Event callbacks
  * @param {Function} [callbacks.onFillDetected] - Called when fill is detected via polling: (orderId, orderStatus). Returning/resolving false leaves an unchanged partial retryable.
+ * @param {(orderId: string) => boolean} [callbacks.isAttachedBodyTp] - Reconciliation owns status transitions for a body's current TP
  * @param {(orderId: string) => number} [callbacks.getRecordedSizeForOrder] - Durable fill-ledger size, used to distinguish detected partials from booked partials during a cancel sweep
  * @param {Function} [callbacks.onEntryCancelled] - Called when an entry order is cancelled (stale timeout, refresh, etc.): (orderId, {filledSize})
  * @param {(run: () => Promise<void>) => Promise<void>} [callbacks.withStaleCheckFence] - Runs each fired stale-order check, so the consumer can hold it behind a backup fence (#1959); defaults to running it directly
@@ -119,6 +120,16 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
   /** @type {Map<string, number>} orderId -> last known partial filled size (high-water mark) */
   const partialFillTracker = new Map();
+  // A body TP can be retired by reconciliation while a cancel is reading its
+  // final status. Both readers retain the same pending-order object, so its
+  // watermark outlives that cancel without retaining settled TP ids forever.
+  const bodyTpPartialSizes = new WeakMap();
+  const partialSizeFor = (orderId, order = pendingOrders.get(orderId)) =>
+    order?.type === 'body_tp' ? bodyTpPartialSizes.get(order) || 0 : partialFillTracker.get(orderId) || 0;
+  const recordPartialSize = (orderId, order, size) => {
+    if (order.type === 'body_tp') bodyTpPartialSizes.set(order, size);
+    else partialFillTracker.set(orderId, size);
+  };
   // Retry ownership follows the pending-order object; cancellation still needs
   // the high-water mark above, even when booking failed or history lagged.
   const retryablePartials = new WeakSet();
@@ -154,9 +165,10 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * persistent auth/rate-limit/transport failure is not silent.
    * @param {string} orderId
    * @param {string} context - Short label for the call site (also the rate-limit key)
+   * @param {(error: Error) => void} [onError] - Retain the failed read when another consumer shares it
    * @returns {Promise<any|null>}
    */
-  const lookupOrderOrNull = (orderId, context) => adapter.getOrder(orderId).catch(err => {
+  const lookupOrderOrNull = (orderId, context, onError) => adapter.getOrder(orderId).catch(err => {
     const now = Date.now();
     if (now - (lookupFailureLoggedAt.get(context) || 0) >= LOOKUP_FAILURE_LOG_INTERVAL_MS) {
       lookupFailureLoggedAt.set(context, now);
@@ -166,6 +178,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         error: err?.message || String(err),
       });
     }
+    onError?.(err);
     return null;
   });
 
@@ -192,6 +205,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @returns {Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>}
    */
   const safeCancelOrder = async (orderId) => {
+    const orderAtCancel = pendingOrders.get(orderId);
     const maxAckRetries = 2;
     const verifyDelayMs = 500;
     const pollDelayMs = 1000;
@@ -202,7 +216,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const resolveFilledSize = (status) => {
       const fromStatus = parseFloat(status?.filledSize);
       if (Number.isFinite(fromStatus) && fromStatus > 0) return fromStatus;
-      return partialFillTracker.get(orderId) || 0;
+      return partialSizeFor(orderId, orderAtCancel);
     };
 
     // Fill details from the status this function already fetched to discover
@@ -485,7 +499,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {string} context Log prefix label ('Stale check', 'Refresh', 'Fill check')
    */
   const handleCancelledOrder = async (orderId, order, status, context) => {
-    const trackedPartial = partialFillTracker.get(orderId) || 0;
+    const trackedPartial = partialSizeFor(orderId, order);
     const filledSize = Math.max(Number(status.filledSize) || 0, trackedPartial);
     logger.info(`⏰ [${exchange}] ${context} found cancelled ${order.type} order ${orderId}${filledSize > 0 ? ` (with ${filledSize} partial fill)` : ''}`, {
       orderId,
@@ -650,18 +664,41 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * Check all pending orders for fills (backup fill detection)
    * Call this periodically to catch fills that WebSocket missed
    * Checks entry, ladder and body_tp orders
-   * @returns {Promise<{filled: number, cancelled: number, polled: number}>}
+   * @returns {Promise<{filled: number, cancelled: number, polled: number, statuses: import('./types').PolledOrderStatuses}>}
    */
   const checkPendingOrderFills = async () => {
     let filled = 0;
     let cancelled = 0;
     let polled = 0; // count of order-status round-trips that actually succeeded
 
+    /** @type {import('./types').PolledOrderStatuses} */
+    const statuses = new Map();
+
     for (const [orderId, order] of [...pendingOrders]) {
-      const status = await lookupOrderOrNull(orderId, 'pending-order fill poll');
+      const status = await lookupOrderOrNull(orderId, 'pending-order fill poll', lookupError => {
+        statuses.set(orderId, { lookupError });
+      });
+      if (!statuses.has(orderId)) statuses.set(orderId, status);
       if (!status) continue;
       polled++; // a non-null status proves the order-status REST path is alive
       if (pendingOrders.get(orderId) !== order) continue;
+
+      if (order.type === 'body_tp' && callbacks.isAttachedBodyTp?.(orderId)) {
+        // Detection precedes booking: a cancel racing reconciliation must see
+        // the cumulative size even when its terminal status omits it. If the
+        // TP detaches while still pending, its unchanged partial is retryable.
+        if (isOpenStatus(status) || isCancelledStatus(status)) {
+          const known = partialSizeFor(orderId, order);
+          const observed = Number(status.filledSize) || 0;
+          if (observed > known) {
+            recordPartialSize(orderId, order, observed);
+            retryablePartials.add(order);
+          } else if (known > observed) {
+            statuses.set(orderId, { ...status, filledSize: known });
+          }
+        }
+        continue;
+      }
 
       const normalizedStatus = normalizeOrderStatus(status.status);
 
@@ -677,7 +714,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       } else if (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED && status.filledSize > 0) {
         // Partial fill detected — notify handler with partial flag so body state can be updated
         // Keep order in pendingOrders since it's still open on the exchange
-        const lastPartialSize = partialFillTracker.get(orderId) || 0;
+        const lastPartialSize = partialSizeFor(orderId, order);
         if (status.filledSize > lastPartialSize
           || status.filledSize === lastPartialSize && retryablePartials.has(order)) {
           const placedAt = order.placedAt;
@@ -689,7 +726,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
             previousFilledSize: lastPartialSize,
             reconciliationContext: 'Fill check',
           });
-          partialFillTracker.set(orderId, status.filledSize);
+          recordPartialSize(orderId, order, status.filledSize);
           retryablePartials.delete(order);
           if (callbacks.onFillDetected) {
             // This watermark means detection, not completed booking. Keep the
@@ -698,7 +735,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
             // again even if the exchange's cumulative size never advances.
             const retryPartial = (err) => {
               // A slower, older callback must not erase a newer detection.
-              if (pendingOrders.get(orderId) === order && partialFillTracker.get(orderId) === status.filledSize) retryablePartials.add(order);
+              if (pendingOrders.get(orderId) === order && partialSizeFor(orderId, order) === status.filledSize) retryablePartials.add(order);
               if (err) logger.error(`❌ [${exchange}] Partial fill processing failed for ${orderId}: ${err.message}`, { orderId, error: err.message });
             };
             try {
@@ -723,7 +760,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       }
     }
 
-    return { filled, cancelled, polled };
+    return { filled, cancelled, polled, statuses };
   };
 
   /**
@@ -822,7 +859,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       placedAt: order.placedAt,
       staleMs: order.staleMs ?? null,
       status: 'open',
-      filledSize: partialFillTracker.get(orderId) || 0,
+      filledSize: partialSizeFor(orderId, order),
     }));
   };
 

@@ -308,6 +308,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   const tradeWindow = createTradeWindow(3 * 60 * 1000);
   Object.defineProperty(marketState, 'trades', { enumerable: false, get: tradeWindow.getTrades });
   const positionState = createInitialPositionState();
+  const isAttachedBodyTp = (orderId) => (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId);
 
   // positionState keeps one object identity for the engine's lifetime so
   // extracted sub-modules can capture it. Every "reassignment" goes through
@@ -448,6 +449,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       }, productId)
     : createOrderExecutor(exchange, config, adapter, productId, {
         onFillDetected: (orderId, status) => liveCallbacks.onFillDetected && liveCallbacks.onFillDetected(orderId, status),
+        isAttachedBodyTp,
         getRecordedSizeForOrder: (orderId) => fillLedger.getRecordedSizeForOrder(orderId),
         onEntryCancelled: (orderId, info) => handleEntryCancelled(orderId, info),
         // A stale-order timer is a top-level writer (#1959): during a backup
@@ -670,7 +672,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     cancel: async (orderId) => (typeof orderExecutor.safeCancelOrder === 'function'
       ? orderExecutor.safeCancelOrder(orderId)
       : { cancelled: false, filled: false, filledSize: 0 }),
-    isTracked: (orderId) => (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId),
+    isTracked: isAttachedBodyTp,
   });
 
   // Transition-only logging guards (#187). These states persist across many
@@ -691,7 +693,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   /** A sell order the body-TP booking path (live body or merge snapshot) owns. */
   const isBodyTpSellOrder = (orderId) => pendingMergeTpOrders.has(orderId)
     || completedMergeTpOrders.has(orderId)
-    || (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId);
+    || isAttachedBodyTp(orderId);
   const completeMergeSnapshot = (snapshot) => {
     const orderId = snapshot.tpOrderId;
     if (!orderId) return;

@@ -96,6 +96,7 @@ const makeEngine = ({ cancelResult, adapter = {}, executor = {}, productDetails 
     getOrderFills: async (orderId) => sellFill(orderId),
     ...adapter,
   });
+  const liveExecutor = eng._test.getOrderExecutor();
   eng._test.setOrderExecutor({
     cancelBodyTpOrder: async (bodyId, orderId) => { cancels.push(orderId); return cancelResult; },
     placeBodyTpOrder: async (size, price) => { placed.push([size, price]); return { success: true, orderId: `tp-new-${++n}` }; },
@@ -113,7 +114,7 @@ const makeEngine = ({ cancelResult, adapter = {}, executor = {}, productDetails 
   pos.totalAsset = 0.01;
   pos.totalCostBasis = 500;
   engines.push(eng);
-  return { eng, placed, cancels };
+  return { eng, placed, cancels, liveExecutor };
 };
 
 /** Seed the source buy's ledger row so the sale's consumption can be recorded. */
@@ -887,6 +888,55 @@ describe('#770 buy-merge #227 cancel-with-execution after an in-flight snapshot 
     for (const b of bodies) assert.ok(b.tpOrderId, `every body has a live TP, ${b.id} has none`);
     assert.equal(placed.length, bodies.length, 'one TP per body, no orphan');
     assert.ok(placed.find(([size]) => size <= 0.008 + 1e-12), 'the seed body TP never lists more than it holds');
+  });
+
+  it('books an attached polled partial once and only the additional tranche when the merge cancel returns', async (t) => {
+    const pair = '__test2713pollcancel__';
+    let cancels = 0;
+    let cancelReturning = false;
+    let detectedSize;
+    let bookedBeforeCancel;
+    const first = sellFill('tp-old', '0.002');
+    const second = { ...sellFill('tp-old', '0.001')[0], tradeId: 'tp-old-t2' };
+    const adapter = {
+      getOrder: async () => {
+        if (!cancels) return { status: 'OPEN', filledSize: 0 }; // Buy-merge pre-check.
+        if (cancels === 1) return { status: 'PARTIALLY_FILLED', filledSize: 0.002, side: 'sell' };
+        return cancelReturning ? { status: 'CANCELLED', filledSize: 0.003 } : { status: 'CANCELLED' };
+      },
+      getOrderFills: async id => id === 'buy-new' ? buyFill(id) : cancelReturning ? [...first, second] : first,
+      cancelOrder: async () => {
+        if (++cancels === 1) {
+          // The buy-merge's cancel is in flight when this tick detects the first tranche.
+          await eng._test.reconcileTick();
+          bookedBeforeCancel = eng.getFillLedger().getSellBooking('tp-old')?.bookedSize;
+          cancelReturning = true;
+        } else if (cancels === 2) {
+          // Reconciliation is freezing the partial, before booking or retiring the TP.
+          detectedSize = liveExecutor.getPendingOrdersList().find(o => o.orderId === 'tp-old')?.filledSize;
+        }
+        return { success: false }; // Already cancelled: read the final exchange status.
+      },
+    };
+    const cachedAdapter = require('../src/adapters').getAdapter('coinbase');
+    t.mock.method(cachedAdapter, 'getOrder', adapter.getOrder);
+    t.mock.method(cachedAdapter, 'cancelOrder', adapter.cancelOrder);
+    const { eng, liveExecutor } = makeEngine({ pair, adapter, cancelResult: null });
+    const { placeBodyTpOrder } = eng._test.getOrderExecutor();
+    eng._test.setOrderExecutor({ ...liveExecutor, placeBodyTpOrder, getPendingCounts: () => ({ total: 1_000_000 }) });
+    liveExecutor.restoreBodyTpOrder('b1', 'tp-old', 0.005, 50500);
+    seedBuy(eng);
+
+    await eng._test.handleOrderFill({ orderId: 'buy-new', side: 'buy', filledSize: 0.01, averageFilledPrice: 50000 });
+
+    assert.equal(detectedSize, 0.002, 'cancel and pending-order readers see the detected high-water mark');
+    assert.equal(bookedBeforeCancel, 0.002);
+    const ledger = eng.getFillLedger();
+    assert.equal(ledger.getFillsForOrder('tp-old').length, 2);
+    assert.equal(ledger.getSellBooking('tp-old').bookedSize, 0.003);
+    assert.equal(ledger.getBuyOrderConsumption('seed-b1').consumedBy['tp-old'], 0.003);
+    const body = eng._getPositionState().celestialBodies.find(body => body.id === 'b1');
+    assert.ok(Math.abs(body.assetQty - 0.007) < 1e-9);
   });
 
   it('still books execution beyond what the in-flight fill booked', async () => {

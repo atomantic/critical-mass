@@ -3,7 +3,7 @@
 // Review round 2: can startup ADOPT a partially filled, exactly-size-matched,
 // fund-tagged orphan onto its TP-less body, and leave the rest to the normal
 // fill path? This drives the REAL order executor the engine builds (its
-// checkPendingOrderFills poll → onFillDetected → handleOrderFill → partial-sell
+// reconcile tick → checkPendingOrderFills → reconcileBodyTps → handleOrderFill → partial-sell
 // freeze, booking and re-place) against an in-memory exchange, and checks the
 // tranche that executed before adoption is booked exactly once with the
 // prorated cost, the body keeps the remainder, and the body completes when its
@@ -156,8 +156,7 @@ const runScenario = async (t, { preIngested }) => {
 
     // Normal polling: the executor sees the partial, the engine freezes it
     // (cancels the remainder), books the 0.004 tranche and re-places a TP.
-    const exec = eng._test.getOrderExecutor();
-    await exec.checkPendingOrderFills();
+    await eng._test.reconcileTick();
     await flush(() => live()?.tpOrderId?.startsWith('placed-'), 'the re-placed remainder TP');
 
     const orphanRows = ledger.getFillsForOrder('orphan-partial');
@@ -175,7 +174,7 @@ const runScenario = async (t, { preIngested }) => {
     near(heldOpenQty(), 0.006, 'heldOpenAssetQty after the partial', 1e-9);
 
     // A second poll books nothing more.
-    await exec.checkPendingOrderFills();
+    await eng._test.reconcileTick();
     await flush(() => true, 'settle');
     assert.equal(ledger.getFillsForOrder('orphan-partial').length, 2);
     near(eng._getPositionState().realizedPnL, expectedPnl, 'no double booking', CENT);
@@ -183,7 +182,7 @@ const runScenario = async (t, { preIngested }) => {
     // The re-placed TP fills: the body completes through the body-TP path.
     const remainderTp = exchange.orders.get(live().tpOrderId);
     exchange.fill(remainderTp.orderId, remainderTp.size);
-    await exec.checkPendingOrderFills();
+    await eng._test.reconcileTick();
     await flush(() => eng._getPositionState().celestialBodies.length === 0, 'the body to complete');
 
     // Holdback is zero-cost by design: the closing sale carries the cost
@@ -196,7 +195,7 @@ const runScenario = async (t, { preIngested }) => {
     assert.deepEqual(fetchCalls, [], 'no network');
 };
 
-describe('startup adopts a partially filled orphan; the real executor poll books it (review round 2)', () => {
+describe('startup adopts a partially filled orphan; reconciliation books it (review round 2)', () => {
   it('books the pre-adoption tranche exactly once at the prorated cost, keeps the remainder, then completes the body', async (t) => {
     await runScenario(t, { preIngested: false });
   });

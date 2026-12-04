@@ -587,6 +587,8 @@
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
  */
 
+/** @typedef {Map<string, OrderDetails | {lookupError: Error} | null>} PolledOrderStatuses */
+
 /**
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
@@ -610,7 +612,7 @@
  * @property {(orderId: string) => boolean} isLadderOrder
  * @property {(increment: number) => void} setPriceIncrement
  * @property {() => void} clearTimers
- * @property {() => Promise<{filled: number, cancelled: number, polled: number}>} [checkPendingOrderFills]
+ * @property {() => Promise<{filled: number, cancelled: number, polled: number, statuses: PolledOrderStatuses}>} [checkPendingOrderFills]
  * @property {(multiplier: number) => void} [setStaleTimeoutMultiplier]
  * @property {() => Array<any>} [getPendingOrdersList]
  * @property {() => number} [getEffectiveStaleMs]
