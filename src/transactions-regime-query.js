@@ -7,7 +7,7 @@ const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs')
 
 // Page rows contain only table fields. Ledger ownership annotations and raw
 // exchange records remain server-side; accounting still uses the full ledger.
-const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'netFee', 'pnl', 'holdbackAsset', 'holdbackValue', 'avgCost'];
+const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'netFee', 'pnl', 'holdbackAsset', 'holdbackValue'];
 const projectPageRow = row => Object.fromEntries(PAGE_FIELDS.filter(key => key in row).map(key => [key, row[key]]));
 
 const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'holdbackAsset', 'pnl']);

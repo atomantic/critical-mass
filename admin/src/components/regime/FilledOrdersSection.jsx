@@ -250,7 +250,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
               const buys = group.buys
               const sellPrice = sell.fillPrice || sell.price
               const sellValue = sell.quoteAmount || ((sell.size || 0) * (sellPrice || 0))
-              const sellPnl = sell.pnl ?? sell.bodyPnl ?? sell.satellitePnl ?? null
+              const sellPnl = sell.pnl ?? null
               const sellHoldback = isDryRun ? sell.holdbackAsset : sell.holdback
               const sellTime = sell.filledAt || sell.timestamp
 

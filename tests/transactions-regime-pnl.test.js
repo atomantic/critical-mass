@@ -1,7 +1,7 @@
 // @ts-check
 // Regression test for issue #204: TransactionsRegime's Total P&L / Holdback
 // summary multiplied per-order P&L annotations by the number of partial
-// fills. The engine (src/fill-ledger.js:annotateFillsByOrderId, ~line 1200)
+// fills. The engine (src/fill-ledger.js annotateFillsByOrderId)
 // writes bodyPnl/satellitePnl/bodyHoldbackAsset identically to EVERY
 // partial-fill row of the same orderId, so summing across rows inflates
 // Total P&L and Holdback by Nx for any TP that filled in N partials.
@@ -139,13 +139,13 @@ describe('transactionsRegimePnl.computeFillsWithPnL', () => {
     // cycle-pairing rule (netFee ?? fee) charges nothing; the gross fee must
     // not be deducted from proceeds.
     const fills = [
-      { orderId: 'buy-r', side: 'buy', size: 1, price: 100, quoteAmount: 100, netFee: 0, fee: 0, timestamp: 4000 },
+      { orderId: 'buy-r', side: 'buy', sellOrderId: 'sell-r', size: 1, price: 100, quoteAmount: 100, netFee: 0, fee: 0, timestamp: 4000 },
       { orderId: 'sell-r', side: 'sell', size: 1, price: 120, quoteAmount: 120, netFee: 0, fee: 0.5, timestamp: 4001 },
     ];
 
     const enriched = computeFillsWithPnL(fills);
     const sell = enriched.find(f => f.side === 'sell');
-    // proceeds (120, rebated fee) - running-avg cost (100) = 20
+    // proceeds (120, rebated fee) - linked buy cost (100) = 20
     assert.ok(Math.abs(sell.pnl - 20) < 1e-9, `expected rebated pnl ~20, got ${sell.pnl}`);
   });
 });
