@@ -90,3 +90,28 @@ test('a reserves drawdown is subtracted from realizedAssetPnL once per order (#7
   assert.equal(p.realizedPnL, 4);
   assert.ok(Math.abs(p.realizedAssetPnL - 0.2) < 1e-12, `0.3 booked − 0.1 sold, got ${p.realizedAssetPnL}`);
 });
+
+test('#2518: merges consumedBy snapshots with Math.max regardless of row order', () => {
+  const { pairCycleFills, mergeConsumedBy } = require(MODULE);
+  assert.deepStrictEqual(mergeConsumedBy({ a: 0.5, bad: -1 }, { a: 0.25, b: 0.1, c: NaN }), { a: 0.5, b: 0.1 });
+  const rows = [
+    buy('b1', { consumedBy: { s1: 0.9 } }),
+    buy('b1', { consumedBy: { s1: 0.4 } }),
+  ];
+  assert.equal(pairCycleFills(rows).buys.get('b1').consumedBy.s1, 0.9);
+});
+
+test('#2518: no-orderId sells stay distinct and untrackedSell folds per order', () => {
+  const { pairCycleFills, sellPairKey } = require(MODULE);
+  const rows = [
+    sell(undefined, { tradeId: 't1', timestamp: 5 }),
+    sell(undefined, { tradeId: 't2', timestamp: 6 }),
+    sell('m1', { untrackedSell: true }),
+    sell('m1', { size: 2 }),
+  ];
+  const { sells } = pairCycleFills(rows);
+  assert.equal(sells.size, 3);
+  assert.ok(sells.has(sellPairKey({ tradeId: 't1' })));
+  assert.equal(sells.get('m1').untrackedSell, true);
+  assert.equal(sells.get('m1').size, 3);
+});

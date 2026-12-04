@@ -69,7 +69,7 @@ test('shared fold exposes per-order totals and first non-null annotations withou
   const snapshot = structuredClone(fills);
   assert.deepEqual(foldSellAnnotations(fills.values()), new Map([['tp', {
     orderId: 'tp', size: 3, quote: 360, fee: 0, proceeds: 360,
-    bodyId: 'body', timestamp: 3, pnl: 12, holdback: 0, reservesSold: 0.25, costBasis: 0,
+    bodyId: 'body', timestamp: 3, pnl: 12, holdback: 0, reservesSold: 0.25, costBasis: 0, untrackedSell: false,
   }]]));
   assert.deepEqual(pairCycleFills(fills.values()), pairCycleFills(fills), 'pairing accepts a single-pass iterable');
   assert.deepEqual(fills, snapshot);

@@ -1,4 +1,4 @@
-import { buyFillCost, feeOf, quoteOf, isBodyOwnedFill, pairCycleFills } from './cycle-pairing.mjs';
+import { sellPairKey, buyFillCost, feeOf, quoteOf, isBodyOwnedFill, pairCycleFills } from './cycle-pairing.mjs';
 
 // Pure P&L aggregation for the Transactions (Regime) view.
 //
@@ -42,7 +42,7 @@ export function computeFillsWithPnL(fills) {
     }
     // Sell fill
     const isBody = isBodyOwnedFill(fill)
-    const orderTotals = sells.get(fill.orderId)
+    const orderTotals = sells.get(sellPairKey(fill))
     const fillValue = quoteOf(fill)
     // This partial fill's share of its order's total sell value. Used to
     // prorate once-per-orderId annotations across partial rows so the
@@ -81,6 +81,9 @@ export function computeFillsWithPnL(fills) {
 // Preserve the trust order: annotation, explicit buy linkage, annotated cost,
 // then the running-average fallback for unlinked rows.
 function sellPnlForRow(fill, orderTotals, fillShare, fillValue, isBody, totalBtc, totalCost) {
+  // Foreign/manual sells closed no cycle: no cost basis exists, so they carry
+  // no P&L (matches computeRealizedFromCyclePairs and Filled Orders).
+  if (orderTotals?.untrackedSell) return null
   if (orderTotals?.pnl != null) {
     // 1. Server-annotated P&L, prorated across the order's partial rows.
     return orderTotals.pnl * fillShare
@@ -92,7 +95,9 @@ function sellPnlForRow(fill, orderTotals, fillShare, fillValue, isBody, totalBtc
     const proratedCostBasis = orderTotals.costBasis * fillShare
     return (fillValue - feeOf(fill)) - proratedCostBasis
   }
-  // 4. Running average for truly unlinked core sells.
+  // 4. Running average for truly unlinked core sells. With no tracked
+  // position there is no cost basis to price against; never assume $0.
+  if (!(totalBtc > 0)) return null
   const avgCost = totalBtc > 0 ? totalCost / totalBtc : 0
   const proceeds = fillValue - feeOf(fill)
   return proceeds - avgCost * fill.size
