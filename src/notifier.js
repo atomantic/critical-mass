@@ -93,6 +93,7 @@ const EVENT_EMOJI = {
   sentinel_critical: '🚨',
   sentinel_warning: '⚠️',
   sentinel_info: 'ℹ️',
+  fatal_error: '💥',
   arbitrage_opportunity: '💱',
   arbitrage_dislocation: '📉',
   arbitrage_closed: '✅',
@@ -102,7 +103,7 @@ const EVENT_EMOJI = {
  * Critical events that bypass quiet hours
  */
 const CRITICAL_EVENTS = new Set([
-  'safe_mode', 'error', 'flash_move', 'cap_reached', 'sentinel_critical',
+  'safe_mode', 'error', 'flash_move', 'cap_reached', 'sentinel_critical', 'fatal_error',
 ]);
 
 /**

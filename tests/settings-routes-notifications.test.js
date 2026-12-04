@@ -18,6 +18,9 @@ const registerSettingsRoutes = require('../src/routes/settings-routes');
 const { createNotifier } = require('../src/notifier');
 const { tradeEvents } = require('../src/trade-events');
 
+/** Let queued microtasks (fetch mock resolution, .json() await, etc) settle. */
+const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
+
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
 
@@ -167,6 +170,7 @@ describe('PUT /api/notifications/config', () => {
     { label: 'events: non-object', body: { events: [] } },
     { label: 'events: unknown key', body: { events: { unexpected: true } } },
     { label: 'events: non-boolean value', body: { events: { buy_filled: 'yes' } } },
+    { label: 'events: non-boolean sentinel filter', body: { events: { sentinel_critical: 'yes' } } },
     { label: 'unknown top-level key', body: { dailySummaryHour: 9, unexpected: true }, field: 'unexpected' },
     { label: 'quietHours: unknown key', body: { quietHours: { typo: 9 } }, field: 'quietHours.typo' },
   ];
@@ -208,29 +212,21 @@ describe('PUT /api/notifications/config', () => {
     assert.equal(getUpdateConfigCalls(), 1);
   });
 
-  // Issue #2493 — sentinel_critical/sentinel_warning are event filters since
-  // the News Sentinel toggles shipped. They must be accepted (previously the
-  // schema rejected them as unknown fields, which made the filter unusable).
+  // Issue #2493 — sentinel_critical/sentinel_warning (and the fatal_error
+  // split) are event filters since the News Sentinel toggles shipped. They
+  // must be accepted (previously the schema rejected them as unknown fields,
+  // which made the filter unusable).
   it('accepts sentinel filter updates and persists them', async () => {
     const { app } = setup();
     const res = await invoke(app, 'PUT /api/notifications/config', {
-      body: { events: { sentinel_warning: false, sentinel_critical: true } },
+      body: { events: { sentinel_warning: false, sentinel_critical: true, fatal_error: true } },
     });
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.success, true);
     const stored = configUtils.getNotificationConfig();
     assert.equal(stored.events.sentinel_warning, false);
     assert.equal(stored.events.sentinel_critical, true);
-  });
-
-  it('rejects a non-boolean sentinel event filter', async () => {
-    const { app } = setup();
-    const res = await invoke(app, 'PUT /api/notifications/config', {
-      body: { events: { sentinel_critical: 'yes' } },
-    });
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.success, false);
-    assert.equal(configUtils.getNotificationConfig().events.sentinel_critical, true);
+    assert.equal(stored.events.fatal_error, true);
   });
 
   // Issue #2493 acceptance: after the PUT, the next sentinel_warning event is
@@ -260,7 +256,7 @@ describe('PUT /api/notifications/config', () => {
     emit('sentinel_warning', 'News Warning\nW-MARK');
     emit('sentinel_critical', 'NEWS ALERT\nC-MARK');
     t.mock.timers.tick(5000);
-    await new Promise((resolve) => setImmediate(resolve));
+    await flushMicrotasks();
 
     assert.equal(calls.length, 1);
     assert.ok(!calls[0].body.text.includes('W-MARK'), 'suppressed sentinel_warning must not be sent');

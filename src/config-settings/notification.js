@@ -32,6 +32,7 @@ const NOTIFICATION_DEFAULTS = {
     arbitrage_opportunity: true,
     arbitrage_dislocation: true,
     arbitrage_closed: false,
+    fatal_error: true,
     sentinel_critical: true,
     sentinel_warning: true,
   },

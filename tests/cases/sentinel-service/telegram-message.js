@@ -1,7 +1,9 @@
 // @ts-check
-const { describe, it } = require('node:test');
+const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 
 const { createSentinelService } = require('../../../src/sentinel/sentinel-service');
 const { tradeEvents } = require('../../../src/trade-events');
@@ -9,25 +11,25 @@ const { tradeEvents } = require('../../../src/trade-events');
 /**
  * Capture trade events emitted during a forcePoll, then assert the Sentinel
  * alert message is Markdown-marker-free (issue #2493): the notifier escapes
- * the event message, so any *…* markers the producer left in it would reach
- * Telegram as literal \*NEWS ALERT\*.
+ * the event message, so any *…* markers left in it by the producer would
+ * reach Telegram as literal *NEWS ALERT*.
  */
 const captureTradeEvents = () => {
   const events = [];
-  const onTrade = (event) => events.push(event);
-  tradeEvents.on('trade', onTrade);
-  return {
-    events,
-    done: () => tradeEvents.removeListener('trade', onTrade),
-  };
+  const listener = (event) => events.push(event);
+  tradeEvents.on('trade', listener);
+  return { events, stop: () => tradeEvents.off('trade', listener) };
 };
 
 const makeService = (item, keywords) => {
+  // Isolated state dir so the poll neither reads nor moves aside the shared
+  // tmpdir state file.
+  const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-telegram-test-'));
   const io = { to: () => ({ emit: () => {} }) };
-  const service = createSentinelService(io, {
+  return createSentinelService(io, {
     readJSON: () => null,
     writeJSON: () => {},
-    DATA_DIR: os.tmpdir(),
+    DATA_DIR,
     getSentinelConfig: () => ({
       enabled: true,
       pollIntervalMs: 60_000,
@@ -37,10 +39,9 @@ const makeService = (item, keywords) => {
     }),
     fetchAllFeeds: async () => [item],
   });
-  return service;
 };
 
-const item = (guid, title, description) => ({
+const buildItem = (guid, title, description) => ({
   guid,
   title,
   description,
@@ -49,44 +50,26 @@ const item = (guid, title, description) => ({
   pubDate: new Date().toISOString(),
 });
 
+const CASES = [
+  { type: 'sentinel_critical', headline: 'NEWS ALERT', severity: 'critical', item: buildItem('guid-critical', 'Trading halt announced', 'halt market'), keywords: { critical: ['halt'], warning: [], info: [] } },
+  { type: 'sentinel_warning', headline: 'News Warning', severity: 'warning', item: buildItem('guid-warning', 'Selloff builds', 'selloff underway'), keywords: { critical: [], warning: ['selloff'], info: [] } },
+];
+
 describe('Sentinel Telegram messages are Markdown-marker-free (issue #2493)', () => {
-  it('sends NEWS ALERT with no asterisks for a critical alert', async () => {
-    const { events, done } = captureTradeEvents();
-    try {
-      const service = makeService(
-        item('guid-critical', 'Trading halt announced', 'halt market'),
-        { critical: ['halt'], warning: [], info: [] },
-      );
+  let capture;
+  afterEach(() => capture?.stop());
+
+  for (const { type, headline, severity, item, keywords } of CASES) {
+    it(`sends ${headline} with no asterisks for a ${severity} alert`, async () => {
+      capture = captureTradeEvents();
+      const service = makeService(item, keywords);
       await service.forcePoll();
-    } finally {
-      done();
-    }
 
-    const critical = events.find(e => e.type === 'sentinel_critical');
-    assert.ok(critical, 'a sentinel_critical trade event must be emitted');
-    assert.equal(critical.exchange, 'sentinel');
-    assert.ok(critical.message.includes('NEWS ALERT'));
-    assert.ok(!critical.message.includes('*'), `message must not carry asterisks: ${critical.message}`);
-    assert.ok(!critical.message.includes('\\*'), `message must not carry escaped asterisks: ${critical.message}`);
-  });
-
-  it('sends News Warning with no asterisks for a warning alert', async () => {
-    const { events, done } = captureTradeEvents();
-    try {
-      const service = makeService(
-        item('guid-warning', 'Selloff builds', 'selloff underway'),
-        { critical: [], warning: ['selloff'], info: [] },
-      );
-      await service.forcePoll();
-    } finally {
-      done();
-    }
-
-    const warning = events.find(e => e.type === 'sentinel_warning');
-    assert.ok(warning, 'a sentinel_warning trade event must be emitted');
-    assert.equal(warning.exchange, 'sentinel');
-    assert.ok(warning.message.includes('News Warning'));
-    assert.ok(!warning.message.includes('*'), `message must not carry asterisks: ${warning.message}`);
-    assert.ok(!warning.message.includes('\\*'), `message must not carry escaped asterisks: ${warning.message}`);
-  });
+      const event = capture.events.find(e => e.type === type);
+      assert.ok(event, `a ${type} trade event must be emitted`);
+      assert.equal(event.exchange, 'sentinel');
+      assert.ok(event.message.includes(headline), `message must contain ${headline}: ${event.message}`);
+      assert.ok(!event.message.includes('*'), `message must not carry asterisks: ${event.message}`);
+    });
+  }
 });

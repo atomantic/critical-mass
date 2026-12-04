@@ -402,28 +402,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     return flushMicrotasks().then(() => {
       assert.equal(calls.length, 1);
       const text = calls[0].body.text;
-      const message = text.slice(text.indexOf('NEWS ALERT'));
-      assert.ok(message.includes('NEWS ALERT'));
+      const idx = text.indexOf('NEWS ALERT');
+      assert.ok(idx >= 0, `sent text must contain NEWS ALERT: ${text}`);
+      const message = text.slice(idx);
       assert.ok(!message.includes('*'), `message must not carry asterisks: ${message}`);
-      assert.ok(!message.includes('\\*'), `message must not carry escaped asterisks: ${message}`);
-    });
-  });
-
-  it('a sentinel_warning switch-off suppresses sentinel_warning while sentinel_critical still sends', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    setupFsMocks({ ...RUNNING_CONFIG, events: { sentinel_warning: false } });
-    const calls = stubFetch();
-    notifier = createNotifier();
-    notifier.start();
-
-    emit('sentinel_warning', 'News Warning\nW-MARK', 'sentinel');
-    emit('sentinel_critical', 'NEWS ALERT\nC-MARK', 'sentinel');
-    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
-    return flushMicrotasks().then(() => {
-      assert.equal(calls.length, 1);
-      assert.ok(!calls[0].body.text.includes('W-MARK'), 'suppressed sentinel_warning must not be sent');
-      assert.ok(calls[0].body.text.includes('NEWS ALERT'));
-      assert.ok(calls[0].body.text.includes('C-MARK'));
     });
   });
 
@@ -643,7 +625,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
 
       // Telegram recovers; the stuck batch retries, then the next interval flushes the queue
       down = false;
-      emit('sentinel_critical', 'NEWEST CRITICAL');
+      emit('fatal_error', 'NEWEST CRITICAL');
       while (releaseSleep.length) releaseSleep.shift()();
       await flushMicrotasks();
       t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
@@ -673,7 +655,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       assert.equal(releaseSleep.length, 1, 'batch A is sleeping before its retry');
 
       // The process-guard path: a fatal-fault alert is flushed while A is still backing off
-      emit('sentinel_critical', 'fatal fault');
+      emit('fatal_error', 'fatal fault');
       const fatalFlush = notifier.flush();
       await flushMicrotasks();
       assert.equal(calls.length, 2, 'the urgent batch is sent without waiting for A');

@@ -17,14 +17,16 @@ const CONFIG = {
   quietHours: { enabled: false, start: 23, end: 7 },
 }
 
-const setupRoutes = (api) => mockApi({
+const setupRoutes = () => mockApi({
   'GET /api/notifications/config': CONFIG,
   'GET /api/notifications/stats': {},
   'PUT /api/notifications/config': undefined,
-  ...api,
 })
 
-const newsSentinelGroup = () => screen.findByText('News Sentinel').then(heading => heading.parentElement)
+const newsSentinelGroup = async () => {
+  const heading = await screen.findByRole('heading', { name: 'News Sentinel' })
+  return heading.parentElement
+}
 
 it('renders Critical News Alerts and News Warnings toggles under News Sentinel', async () => {
   fakeRealtime({ shared: true })
@@ -32,7 +34,6 @@ it('renders Critical News Alerts and News Warnings toggles under News Sentinel',
   await act(async () => { render(<NotificationsConfig />) })
 
   const group = await newsSentinelGroup()
-  expect(group).toBeTruthy()
   const critical = within(group).getByLabelText('Critical News Alerts')
   const warning = within(group).getByLabelText('News Warnings')
   expect(critical.checked).toBe(true)
@@ -45,9 +46,7 @@ it('sends sentinel filter changes when the operator saves', async () => {
   await act(async () => { render(<NotificationsConfig />) })
 
   const group = await newsSentinelGroup()
-  const critical = within(group).getByLabelText('Critical News Alerts')
-  await act(async () => { fireEvent.click(critical) })
-  expect(critical.checked).toBe(false)
+  await act(async () => { fireEvent.click(within(group).getByLabelText('Critical News Alerts')) })
 
   const save = await screen.findByRole('button', { name: 'Save' })
   await act(async () => { fireEvent.click(save) })

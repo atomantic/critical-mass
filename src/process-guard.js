@@ -69,7 +69,10 @@ const createFaultReporter = ({
     logger.error(`💥 [${source}] Fatal ${kind}: ${message} — notifying operator, then exiting non-zero`, {
       action: 'process-guard', source, kind, error: message, stack: err?.stack ?? null,
     });
-    emitter.emitTradeEvent('sentinel_critical', source, `Fatal ${kind}: ${message}`, {
+    // Fatal faults are reported under their own event type (issue #2493 splits
+    // them from the News Sentinel's sentinel_critical so the news toggle cannot
+    // silence the last-resort fatal-fault alert.
+    emitter.emitTradeEvent('fatal_error', source, `Fatal ${kind}: ${message}`, {
       action: 'process-guard', source, kind, error: message,
     });
 
