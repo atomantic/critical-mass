@@ -127,7 +127,6 @@ const applyPersistedBuyCorrection = (exchange, pair, correction, derived) => {
   const next = projectBuyCorrection(saved.position, correction);
   next.realizedPnL = derived.realizedPnL;
   next.realizedAssetPnL = derived.realizedAssetPnL;
-  next.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
   saveFundRegimeState(exchange, pair, { ...saved, position: next });
   applyBuyCorrectionCapital(exchange, pair, correction);
   const closed = createClosedTrades(exchange, pair);

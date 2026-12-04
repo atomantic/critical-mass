@@ -169,8 +169,8 @@ const createEngineStatePersistence = ({
    * Dry-run counterpart of refreshRealizedFromCyclePairs. Simulated fills never
    * enter the fill ledger, so the ledger (which may still hold live history from
    * before the fund was switched to dry-run) must not be read: realized P&L and
-   * reserves come from the simulated executor, and the held cost basis from the
-   * open dry-run bodies (#2516).
+   * reserves come from the simulated executor (#2516). The held position is
+   * valued from the open dry-run bodies, as for a live fund (valueHeldPosition).
    */
   const refreshRealizedFromDryRun = () => {
     const simulated = getOrderExecutor().getSimulatedPnL?.() || {};
@@ -178,10 +178,6 @@ const createEngineStatePersistence = ({
     const realizedAssetPnL = simulated.realizedAssetPnL || 0;
     positionState.realizedPnL = realizedPnL;
     positionState.realizedAssetPnL = realizedAssetPnL;
-    const bodies = positionState.celestialBodies || [];
-    positionState.heldAssetCostBasis = bodies.length > 0
-      ? bodies.reduce((sum, b) => sum + (b.costBasis || 0), 0)
-      : (positionState.totalCostBasis || 0);
     if (positionState.celestialState) {
       positionState.celestialState.bodiesRealizedPnL = realizedPnL;
       positionState.celestialState.bodiesRealizedAssetPnL = realizedAssetPnL;
@@ -214,14 +210,8 @@ const createEngineStatePersistence = ({
     const derived = fillLedger.getDerivedRealizedPnL();
     positionState.realizedPnL = derived.realizedPnL;
     positionState.realizedAssetPnL = derived.realizedAssetPnL;
-    // Cost basis of currently-held bot position: each buy order's unconsumed
-    // remainder per its consumedBy record (issue #607), or — for orders no
-    // sell has recorded against — buys whose linked sell order has not filled
-    // (sellOrderId alone means a TP was *placed*, not fired).
-    // Used by APY calc for unrealized P&L of body assets:
-    //   unrealizedReturn = body_qty × current_price − heldAssetCostBasis.
-    // Reserves are zero-cost; their full mark-to-market value is profit.
-    positionState.heldAssetCostBasis = derived.heldOpenBuyCostBasis;
+    // The held position (Σ body qty and cost) is valued by valueHeldPosition,
+    // not from the ledger's open-buy cost (#2642).
     if (positionState.celestialState) {
       positionState.celestialState.bodiesRealizedPnL = derived.realizedPnL;
       positionState.celestialState.bodiesRealizedAssetPnL = derived.realizedAssetPnL;

@@ -177,10 +177,8 @@ function Overview({ funds, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
     const totalAssetCostBasis = position?.totalCostBasis ?? 0
     // Total capital deployed including pending orders (for Capital widget)
     const totalCostBasis = apy?.deployedInPosition ?? totalAssetCostBasis
-    // Calculate unrealized from full asset position
-    const unrealizedPnL = totalAssetQty > 0 && lastPrice > 0
-      ? (totalAssetQty * lastPrice) - totalAssetCostBasis
-      : 0
+    // The server values the held position once (engine tick or stopped-fund status)
+    const unrealizedPnL = position?.unrealizedPnL ?? 0
     const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
 
     // Realized P&L includes USD profits + asset holdback valued at current price

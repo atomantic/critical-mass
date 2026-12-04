@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const { createEngineStatePersistence } = require('../src/regime-state-persistence');
 const { createDryRunExecutor } = require('../src/dry-run-executor');
 const { createRegimeEngine } = require('../src/regime-engine');
-const { calculateApyMetrics } = require('../src/apy-calculator');
+const { calculateApyMetrics, valueHeldPosition } = require('../src/apy-calculator');
 const { getUserConfigFile } = require('../src/config-reader');
 
 const noop = () => {};
@@ -36,7 +36,7 @@ const liveLedger = { realizedPnL: 500, realizedAssetPnL: 0.5, heldOpenBuyCostBas
 describe('dry-run realized P&L derivation (#2516)', () => {
   const simulated = { realizedPnL: 12.5, realizedAssetPnL: 0.001 };
 
-  it('reads simulated executor totals and open body cost, ignoring the live ledger', () => {
+  it('reads simulated executor totals, ignoring the live ledger', () => {
     const positionState = /** @type {any} */ ({
       celestialBodies: [{ costBasis: 100 }, { costBasis: 50.5 }],
       celestialState: {},
@@ -47,12 +47,13 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     refreshRealizedFromCyclePairs();
     assert.equal(positionState.realizedPnL, 12.5);
     assert.equal(positionState.realizedAssetPnL, 0.001);
-    assert.equal(positionState.heldAssetCostBasis, 150.5);
+    assert.equal('heldAssetCostBasis' in positionState, false);
+    assert.equal(valueHeldPosition(positionState, 1).cost, 150.5, 'held cost is the open dry-run bodies');
     assert.equal(positionState.celestialState.bodiesRealizedPnL, 12.5);
     assert.equal(positionState.celestialState.bodiesRealizedAssetPnL, 0.001);
   });
 
-  it('does not zero heldAssetCostBasis for an open dry-run body (APY no longer treats it as pure profit)', () => {
+  it('charges an open dry-run body its cost in APY (it is not treated as pure profit)', () => {
     const positionState = /** @type {any} */ ({ celestialBodies: [{ assetQty: 0.01, costBasis: 1000 }] });
     const { refreshRealizedFromCyclePairs } = makePersistence({
       isDryRun: true, positionState,
@@ -60,7 +61,6 @@ describe('dry-run realized P&L derivation (#2516)', () => {
       ledgerDerived: { realizedPnL: 0, realizedAssetPnL: 0, heldOpenBuyCostBasis: 0 },
     });
     refreshRealizedFromCyclePairs();
-    assert.equal(positionState.heldAssetCostBasis, 1000);
     // Body bought at 100k: at an unchanged price its unrealized return is ~0, not +$1000.
     const apy = calculateApyMetrics(
       { ...positionState, engineStartTime: Date.now() - 2 * 86_400_000 },
@@ -70,13 +70,19 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     assert.ok(Math.abs(apy.unrealizedReturn) < 1e-6, `flat price => zero unrealized, got ${apy.unrealizedReturn}`);
   });
 
-  it('falls back to totalCostBasis without bodies', () => {
-    const positionState = /** @type {any} */ ({ celestialBodies: [], totalCostBasis: 77 });
+  it('falls back to totalAsset/totalCostBasis without bodies', () => {
+    const positionState = /** @type {any} */ ({ celestialBodies: [], totalAsset: 1, totalCostBasis: 77 });
     const { refreshRealizedFromCyclePairs } = makePersistence({
       isDryRun: true, positionState, executor: { getSimulatedPnL: () => simulated }, ledgerDerived: liveLedger,
     });
     refreshRealizedFromCyclePairs();
-    assert.equal(positionState.heldAssetCostBasis, 77);
+    const apy = calculateApyMetrics(
+      { ...positionState, engineStartTime: Date.now() - 2 * 86_400_000 },
+      { maxUsdcDeployed: 1000, depositedCapital: 1000 },
+      { lastPrice: 100 },
+    );
+    // 1 coin at $100 against $77 cost, plus 0.001 reserves at $100.
+    assert.equal(apy.unrealizedReturn, 23.1);
   });
 
   it('live funds still derive from the ledger', () => {
@@ -86,7 +92,7 @@ describe('dry-run realized P&L derivation (#2516)', () => {
     });
     refreshRealizedFromCyclePairs();
     assert.equal(positionState.realizedPnL, 500);
-    assert.equal(positionState.heldAssetCostBasis, 12345);
+    assert.equal('heldAssetCostBasis' in positionState, false, 'the ledger open-buy cost does not reach the position (#2642)');
   });
 });
 

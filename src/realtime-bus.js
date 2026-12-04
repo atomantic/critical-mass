@@ -179,7 +179,7 @@ const createRealtimeBus = ({
       status.orders?.total, status.orders?.entries, status.orders?.bodies, orderIds,
       position.cyclesCompleted, position.cycleBuys, position.realizedPnL, position.realizedAssetPnL,
       // Held quantity and cost move on every fill, including a partial one that keeps its order id.
-      position.totalAsset, position.totalCostBasis, position.assetOnOrder, position.heldAssetCostBasis,
+      position.totalAsset, position.totalCostBasis, position.assetOnOrder,
       status.closedTradesSummary?.count, status.closedTradesSummary?.totalPnl,
     ].join('|');
     const key = `${data.exchange}::${data.pair}`;

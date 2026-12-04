@@ -53,7 +53,6 @@ const makeStaleFixture = (overrides = {}) => ({
   cyclesCompleted: 2,
   realizedPnL: 10,
   realizedAssetPnL: 0.0001,
-  heldAssetCostBasis: 500,
   ...overrides,
 });
 
@@ -315,7 +314,7 @@ describe('engine-recalculate-handler', () => {
   });
 
   describe('stopped fund — apply', () => {
-    it('writes cycle-derived values and held cost while retaining pendingEntryOrders, lifecycle, celestialBodies, and ladder fields', async () => {
+    it('writes cycle-derived values while retaining pendingEntryOrders, lifecycle, celestialBodies, and ladder fields', async () => {
       const h = createHarness();
       const staleFixture = makeStaleFixture({ cycleBuys: 4, someLadderField: 'untouched-ladder-value' });
       h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), { position: staleFixture, regime: { mode: 'HARVEST' }, tpOptimizer: { marker: 'tp-opt' }, sizeOptimizer: { marker: 'size-opt' } });
@@ -334,7 +333,7 @@ describe('engine-recalculate-handler', () => {
       assert.equal(saved.cyclesCompleted, 5);
       assert.equal(saved.realizedPnL, 42);
       assert.equal(saved.realizedAssetPnL, 0.002);
-      assert.equal(saved.heldAssetCostBasis, 777);
+      assert.equal('heldAssetCostBasis' in saved, false);
 
       // Non-derived order/lifecycle/body/ladder fields preserved verbatim.
       assert.deepEqual(saved.pendingEntryOrders, [{ orderId: 'entry-live-999' }]);

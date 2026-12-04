@@ -488,7 +488,6 @@
  * @property {number} [initialCapital]
  * @property {number} [originalCapital] - Legacy capital before explicit deposits were tracked
  * @property {number} [depositedCapital] - Operator deposits, excluding profits
- * @property {number} [heldAssetCostBasis] - Cost basis of held open buys
  * @property {string[]} [announcedCaps]
  * @property {number} [lastHourlySummaryEventAt]
  * @property {string[]} [appliedSellCorrections]

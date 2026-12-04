@@ -154,7 +154,7 @@ const createOperatorActions = ({
     resyncLiveCycleCountersAfterRecalc(recalc);
     positionState.cyclesCompleted = recalc.cyclesCompleted;
     // Source of truth — cycle pairs, NOT FIFO/closed-trades. Also updates
-    // realizedAssetPnL and heldAssetCostBasis and persists.
+    // realizedAssetPnL; saveLiveState persists both.
     refreshRealizedFromCyclePairs();
     saveLiveState();
     extendBodiesFromRecoveredBuyRows();

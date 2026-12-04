@@ -12,6 +12,32 @@ const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
 const { resolveDepositedCapital } = require('./deposited-capital');
 
 /**
+ * Value the held position at a price — the one formula every surface uses.
+ *
+ * The held position is Σ body.assetQty and Σ body.costBasis (the values
+ * syncPositionState keeps in totalAsset/totalCostBasis). A position with no
+ * bodies (legacy core state) stores its quantity and cost directly in
+ * totalAsset/totalCostBasis. Reserves (realizedAssetPnL) are not part of it:
+ * they are zero-cost and valued separately.
+ *
+ * @param {{celestialBodies?: Array<{assetQty?: number, costBasis?: number}>, totalAsset?: number, totalCostBasis?: number}|null|undefined} position
+ * @param {number|null|undefined} price
+ * @returns {{qty: number, cost: number, unrealizedPnL: number}}
+ */
+const valueHeldPosition = (position, price) => {
+  const bodies = position?.celestialBodies || [];
+  const qty = bodies.length > 0
+    ? bodies.reduce((sum, b) => sum + (b.assetQty || 0), 0)
+    : (position?.totalAsset || 0);
+  const cost = bodies.length > 0
+    ? bodies.reduce((sum, b) => sum + (b.costBasis || 0), 0)
+    : (position?.totalCostBasis || 0);
+  const mark = Number(price) || 0;
+  const unrealizedPnL = qty > 0 && mark > 0 ? roundUSDC(qty * mark - cost) : 0;
+  return { qty, cost, unrealizedPnL };
+};
+
+/**
  * Calculate APY and return metrics.
  *
  * Glossary (capital fields are unfortunately overloaded — fixing names
@@ -26,8 +52,9 @@ const { resolveDepositedCapital } = require('./deposited-capital');
  * Return decomposition:
  *   - realizedReturn (USD): position.realizedPnL — proceeds − cost on sells
  *     already executed. Locked in.
- *   - unrealizedReturn (USD): held BTC × current price − cost basis of held
- *     BTC. Moves with the market; not yet locked in.
+ *   - unrealizedReturn (USD): the held position's unrealized P&L
+ *     (valueHeldPosition: Σ body qty × price − Σ body cost) plus reserves ×
+ *     price (reserves are zero-cost). Moves with the market; not yet locked in.
  *   - totalReturn = realizedReturn + unrealizedReturn — the user's true
  *     economic gain over the principal.
  *
@@ -73,29 +100,22 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const deployedCapital = deployedInPosition;
   const originalCapital = depositedCapital;
 
-  // Asset breakdown: position split into "active in bodies" vs "reserves".
+  // Asset breakdown: position split into "held in bodies" vs "reserves".
+  // Reserves are zero-cost (their cost is implicitly written off,
+  // docs/pnl-architecture.md), so their whole market value is return.
   const reservesQty = positionState.realizedAssetPnL || 0;
-  const bodyQty = (positionState.celestialBodies || []).reduce((s, b) => s + (b.assetQty || 0), 0);
-  // Modern totalAsset mirrors the body sum. Legacy core positions store the
-  // active quantity and cost directly on the position instead.
-  const hasBodies = (positionState.celestialBodies || []).length > 0;
-  const activeQty = hasBodies ? bodyQty : (positionState.totalAsset || 0);
+  const held = valueHeldPosition(positionState, currentPrice);
+  const activeQty = held.qty;
   const totalHeldQty = reservesQty + activeQty;
   const assetValueUsd = reservesQty * currentPrice;  // legacy field — "what reserves are worth now"
-  const heldAssetMarketValue = totalHeldQty * currentPrice;
 
-  // Cost basis of currently-held position. In the cycle-pair model, reserves
-  // are zero-cost (their cost is implicitly written off, docs/pnl-architecture.md), so this
-  // tracks active body cost only — set by refreshRealizedFromCyclePairs as
-  // Σ cost over buys whose sellOrderId is absent or has no sell fills yet
-  // (sellOrderId is stamped at TP placement, not fill). Falls back to bodyCost
-  // for stale state.
-  const heldAssetCostBasis = positionState.heldAssetCostBasis ?? (hasBodies ? bodyCost : (positionState.totalCostBasis || 0));
   // Without a usable price, open inventory marks to $0 and the whole cost basis
   // would read as a loss (-100% return / APY). Report no unrealized P&L instead.
   const priceAvailable = currentPrice > 0;
-  const priceUnknown = !priceAvailable && (totalHeldQty > 0 || heldAssetCostBasis > 0);
-  const unrealizedReturn = priceUnknown ? 0 : heldAssetMarketValue - heldAssetCostBasis;
+  const priceUnknown = !priceAvailable && (totalHeldQty > 0 || held.cost > 0);
+  // The held position is valued exactly as the engine tick values it, so APY,
+  // Overview, Cost Basis and the position card all agree.
+  const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + assetValueUsd;
 
   // Total economic return over principal: realized + unrealized.
   const totalReturn = realizedReturn + unrealizedReturn;
@@ -312,4 +332,4 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
   );
 };
 
-module.exports = { calculateApyMetrics, initializeApyTracking, backfillEngineStart };
+module.exports = { valueHeldPosition, calculateApyMetrics, initializeApyTracking, backfillEngineStart };

@@ -2,6 +2,7 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
+import PositionCard from '../src/components/regime/PositionCard'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
@@ -671,4 +672,32 @@ it('shows position.cyclesCompleted, not celestial bodiesCompleted, and stopped m
   render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
   await screen.findByText('Cycles: 4')
   expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Buys 2/5')).toBeTruthy()
+})
+
+it('shows the same server-valued Unrealized P&L as the position card for a stopped fund (#2642)', async () => {
+  // A browser recomputation (3 x $70 - $160 = +$50.00) must not reach the page:
+  // the server valued the held position at its own price as +$47.25.
+  const stopped = {
+    isRunning: false,
+    health: { mode: 'STOPPED' },
+    position: { totalAsset: 3, totalCostBasis: 160, avgCostBasis: 160 / 3, realizedPnL: 40, realizedAssetPnL: 0.5, unrealizedPnL: 47.25 },
+    market: { lastPrice: 70, stale: true },
+    apy: { depositedCapital: 1000, deployedInPosition: 160, elapsedDays: 365 },
+  }
+  replyToApi.mockImplementation(async () => Response.json({ status: stopped }))
+  render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
+  await screen.findByText('Stopped')
+  // The last label is the fund card's (the first is the page summary).
+  const overviewLabel = screen.getAllByText('Unrealized P&L').at(-1)
+  expect(overviewLabel.nextElementSibling.textContent).toBe('+$47.25')
+  expect(screen.queryByText('+$50.00')).toBeNull()
+
+  const card = render(
+    <PositionCard
+      position={stopped.position} apy={stopped.apy} market={stopped.market} config={{}}
+      asset="BTC" isDryRun={false} exchange="coinbase" pairQuery="?pair=BTC-USDC"
+    />,
+  )
+  const cardLabel = within(card.container).getByText('Unrealized P&L')
+  expect(cardLabel.nextElementSibling.textContent).toBe('+$47.25')
 })

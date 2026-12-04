@@ -31,11 +31,11 @@ const row = (label) => screen.getAllByText(label)[0].parentElement
 it('derives unrealized, realized and total-return figures and shows the dry-run badge', async () => {
   serve({
     isDryRun: true,
-    position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, cyclesCompleted: 3 },
+    position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, cyclesCompleted: 3, unrealizedPnL: 40 },
   })
   render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
   await screen.findByText('Dry-Run Mode')
-  // 2 BTC x 120 = 240 value; 240 - 200 = +40 (20%); reserves 0.5 x 120 = 60.
+  // Server unrealized +40 on a 200 cost (20%); 2 BTC x 120 = 240 value; reserves 0.5 x 120 = 60.
   expect(row('Unrealized P&L:').textContent).toContain('+$40.00')
   expect(row('Unrealized P&L:').textContent).toContain('(+20.00%)')
   expect(row('USDC Profit:').textContent).toContain('+$30.00')
@@ -45,13 +45,24 @@ it('derives unrealized, realized and total-return figures and shows the dry-run 
 })
 
 it('omits the dry-run badge for live funds and shows negative unrealized P&L without a plus sign', async () => {
-  serve({ position: { totalAsset: 1, totalCostBasis: 150, avgCostBasis: 150 } })
+  serve({ position: { totalAsset: 1, totalCostBasis: 150, avgCostBasis: 150, unrealizedPnL: -30 } })
   render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
   await screen.findByText('Unrealized P&L:')
   expect(screen.queryByText('Dry-Run Mode')).toBeNull()
   const text = row('Unrealized P&L:').textContent
   expect(text).not.toContain('+')
   expect(text).toContain('(')
+})
+
+it('shows the server-valued unrealized P&L instead of recomputing it in the browser (#2642)', async () => {
+  // A browser recomputation would give 2 x 120 - 200 = +40; the server's value wins.
+  serve({ position: { totalAsset: 2, totalCostBasis: 200, avgCostBasis: 100, realizedPnL: 30, realizedAssetPnL: 0.5, unrealizedPnL: 25 } })
+  render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
+  await screen.findByText('Unrealized P&L:')
+  expect(row('Unrealized P&L:').textContent).toContain('+$25.00')
+  expect(row('Unrealized P&L:').textContent).toContain('(+12.50%)')
+  // Total Return = realized 30 + unrealized 25 + reserves 0.5 x 120 = 115, APY's totalReturn by construction.
+  expect(row('Total Return:').textContent).toContain('+$115.00')
 })
 
 it('shows paired USD even for sells with no buys in their cycle and discloses older fills', async () => {

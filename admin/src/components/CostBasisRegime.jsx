@@ -194,8 +194,9 @@ function CostBasisRegime({ exchange = 'coinbase', pair }) {
   const totalCostBasis = position.totalCostBasis || 0
   const avgCost = position.avgCostBasis || 0
   const currentValue = totalAsset * currentPrice
-  const unrealizedPnL = currentValue - totalCostBasis
-  const unrealizedPnLPercent = totalCostBasis > 0 ? ((currentValue / totalCostBasis) - 1) * 100 : 0
+  // The server values the held position once; the page never recomputes it.
+  const unrealizedPnL = position.unrealizedPnL || 0
+  const unrealizedPnLPercent = totalCostBasis > 0 ? (unrealizedPnL / totalCostBasis) * 100 : 0
   const realizedPnL = position.realizedPnL || 0
   const assetReserves = position.realizedAssetPnL || 0
   const assetReservesUsd = assetReserves * currentPrice

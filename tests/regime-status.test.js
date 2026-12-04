@@ -36,7 +36,6 @@ const makeRegimeState = (positionOverrides = {}) => ({
     celestialBodies: [],
     realizedPnL: -999, // deliberately stale/wrong — must be overwritten by derivation
     realizedAssetPnL: -999,
-    heldAssetCostBasis: -999,
     ...positionOverrides,
   },
   regime: { mode: 'harvest', since: 12345 },
@@ -44,7 +43,7 @@ const makeRegimeState = (positionOverrides = {}) => ({
 });
 
 describe('buildStoppedRegimeStatus (issue #357)', () => {
-  it('re-derives realizedPnL / realizedAssetPnL / heldAssetCostBasis from the fill ledger, overwriting stale persisted values', () => {
+  it('re-derives realizedPnL / realizedAssetPnL from the fill ledger, overwriting stale persisted values', () => {
     const ledger = makeFakeLedger({
       derived: { realizedPnL: 4.2, realizedAssetPnL: 0.0001, heldOpenBuyCostBasis: 12.5 },
     });
@@ -56,7 +55,47 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
 
     assert.equal(status.position.realizedPnL, 4.2);
     assert.equal(status.position.realizedAssetPnL, 0.0001);
-    assert.equal(status.position.heldAssetCostBasis, 12.5);
+    assert.equal('heldAssetCostBasis' in status.position, false, 'the ledger open-buy cost is not copied onto the position (#2642)');
+  });
+
+  it('values the held position at the live price instead of the last saved tick (#2642)', () => {
+    // Worked example: bodies 2.0 @ $100 + 1.0 @ $60; the engine last ticked at
+    // $65 (saved unrealized 35) and the live price is now $70.
+    const ledger = makeFakeLedger({
+      derived: { realizedPnL: 40, realizedAssetPnL: 0.5, heldOpenBuyCostBasis: 190 },
+    });
+    const status = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
+      config: { productId: 'BTC-USD', maxUsdcDeployed: 1000 },
+      regimeState: makeRegimeState({
+        celestialBodies: [{ id: 'a', tier: 'asteroid', assetQty: 2, costBasis: 100 }, { id: 'b', tier: 'asteroid', assetQty: 1, costBasis: 60 }],
+        totalAsset: 3, totalCostBasis: 160, unrealizedPnL: 35,
+      }),
+      fillLedger: ledger,
+      market: { lastPrice: 70 },
+    });
+
+    assert.equal(status.position.unrealizedPnL, 50);
+    assert.equal(status.market.lastPrice, 70);
+  });
+
+  it('values the held position at the ledger fallback price, and at 0 without any price', () => {
+    const regimeState = () => makeRegimeState({
+      celestialBodies: [{ id: 'a', tier: 'asteroid', assetQty: 2, costBasis: 100 }, { id: 'b', tier: 'asteroid', assetQty: 1, costBasis: 60 }],
+      unrealizedPnL: 35,
+    });
+    const fallback = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
+      config: { productId: 'BTC-USD' },
+      regimeState: regimeState(),
+      fillLedger: makeFakeLedger({ fills: [{ price: 70, timestamp: 1 }] }),
+    });
+    assert.equal(fallback.position.unrealizedPnL, 50);
+
+    const noPrice = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
+      config: { productId: 'BTC-USD' },
+      regimeState: regimeState(),
+      fillLedger: makeFakeLedger(),
+    });
+    assert.equal(noPrice.position.unrealizedPnL, 0);
   });
 
   it('falls back to the ledger\'s most recent fill price for market.lastPrice (stale:true) when no live market is supplied', () => {

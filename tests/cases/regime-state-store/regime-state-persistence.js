@@ -11,7 +11,7 @@ const { createEngineStatePersistence, RELOADABLE_STATE_FIELDS } = require('../..
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
 const make = (overrides = {}) => {
-  const positionState = { realizedPnL: 999, realizedAssetPnL: 999, heldAssetCostBasis: 999, celestialState: {} };
+  const positionState = { realizedPnL: 999, realizedAssetPnL: 999, celestialState: {} };
   const derived = { realizedPnL: 12.5, realizedAssetPnL: 0.25, heldOpenBuyCostBasis: 80 };
   const flags = { mutating: false, ladderBusy: false };
   const deps = {
@@ -58,7 +58,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     api.refreshRealizedFromCyclePairs();
     assert.equal(positionState.realizedPnL, 12.5);
     assert.equal(positionState.realizedAssetPnL, 0.25);
-    assert.equal(positionState.heldAssetCostBasis, 80);
+    assert.equal('heldAssetCostBasis' in positionState, false, 'the ledger open-buy cost is not copied onto the position (#2642)');
     assert.equal(positionState.celestialState.bodiesRealizedPnL, 12.5);
     assert.equal(positionState.celestialState.bodiesRealizedAssetPnL, 0.25);
   });

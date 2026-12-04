@@ -2,7 +2,7 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { calculateApyMetrics, initializeApyTracking, backfillEngineStart } = require('../src/apy-calculator');
+const { calculateApyMetrics, initializeApyTracking, backfillEngineStart, valueHeldPosition } = require('../src/apy-calculator');
 
 // Helpers
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -493,6 +493,71 @@ describe('calculateApyMetrics without a usable price', () => {
     assert.equal(result.priceAvailable, false);
     assert.equal(result.unrealizedReturn, 0);
     assert.equal(result.totalReturn, 25);
+  });
+});
+
+// ============================================================================
+// valueHeldPosition — the held position is valued once (#2642)
+// ============================================================================
+describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
+  // Bodies 2.0 @ $100 + 1.0 @ $60; reserves 0.5; realized $40. The ledger's
+  // open buys hold 3.6 coins and $190, of which 0.6 coins / $30 belong to no
+  // body — that stale ledger cost (heldAssetCostBasis) must not reach APY.
+  const workedPosition = () => ({
+    ...basePositionState(),
+    realizedPnL: 40,
+    realizedAssetPnL: 0.5,
+    depositedCapital: 1000,
+    totalAsset: 3,
+    totalCostBasis: 160,
+    celestialBodies: [{ assetQty: 2, costBasis: 100 }, { assetQty: 1, costBasis: 60 }],
+    heldAssetCostBasis: 190,
+  });
+
+  it('values Σ body qty against Σ body cost', () => {
+    assert.deepEqual(valueHeldPosition(workedPosition(), 70), { qty: 3, cost: 160, unrealizedPnL: 50 });
+  });
+
+  it('values a legacy position with no bodies from totalAsset/totalCostBasis', () => {
+    assert.deepEqual(
+      valueHeldPosition({ celestialBodies: [], totalAsset: 1.5, totalCostBasis: 90 }, 70),
+      { qty: 1.5, cost: 90, unrealizedPnL: 15 },
+    );
+  });
+
+  it('reports 0 unrealized P&L with a zero or missing price', () => {
+    for (const price of [0, undefined, null, NaN]) {
+      assert.equal(valueHeldPosition(workedPosition(), price).unrealizedPnL, 0, String(price));
+    }
+    assert.deepEqual(valueHeldPosition(null, 70), { qty: 0, cost: 0, unrealizedPnL: 0 });
+  });
+
+  it('charges APY the body cost, not the ledger open-buy cost, over exactly one year', (t) => {
+    const now = 1_800_000_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const pos = { ...workedPosition(), engineStartTime: now - 365 * MS_PER_DAY };
+    const result = calculateApyMetrics(pos, { maxUsdcDeployed: 1000 }, { lastPrice: 70 });
+
+    assert.equal(result.depositedCapital, 1000);
+    assert.equal(result.elapsedDays, 365);
+    assert.equal(result.unrealizedReturn, 85);  // 50 + 0.5 × 70
+    assert.equal(result.totalReturn, 125);      // 40 + 85 (was 95 against the $190 ledger cost)
+    assert.equal(result.estimatedApy, 12.5);
+    // Same figure as the Cost Basis page's Total Return: realized + unrealized + reserves × price.
+    assert.equal(result.totalReturn, 40 + valueHeldPosition(pos, 70).unrealizedPnL + 0.5 * 70);
+  });
+
+  it('keeps the unknown-price guard (#2519): no price gives zero unrealized and no projection', (t) => {
+    const now = 1_800_000_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const pos = { ...workedPosition(), engineStartTime: now - 365 * MS_PER_DAY };
+    for (const lastPrice of [0, undefined]) {
+      const result = calculateApyMetrics(pos, { maxUsdcDeployed: 1000 }, { lastPrice });
+      assert.equal(result.unrealizedReturn, 0);
+      assert.equal(result.totalReturn, 40);
+      assert.equal(result.estimatedApy, 0);
+      assert.equal(result.projectionReady, false);
+    }
   });
 });
 

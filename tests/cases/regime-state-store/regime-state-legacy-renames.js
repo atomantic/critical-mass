@@ -87,6 +87,24 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
     assert.deepEqual(b2, { id: 'b2', assetQty: 0.3, assetOnOrder: 0.25 });
   });
 
+  it('drops a saved heldAssetCostBasis (#2642) on every load path', () => {
+    const st = freshModule();
+    const position = {
+      totalAsset: 3, totalCostBasis: 160, heldAssetCostBasis: 190,
+      celestialBodies: [{ id: 'b1', assetQty: 3, costBasis: 160, assetOnOrder: 2.5 }],
+    };
+    writeState(st, { position });
+    for (const loaded of [
+      st.loadRegimeState('cb', 'BTC-USD').position,
+      st.loadRegimeStateSafe('cb', 'BTC-USD').state.position,
+      st.loadFundRegimeStateReadOnly('cb', 'BTC-USD').position,
+    ]) {
+      assert.equal('heldAssetCostBasis' in loaded, false);
+      assert.equal(loaded.totalCostBasis, 160);
+    }
+    st.evictFundRegimeStateReadOnly('cb', 'BTC-USD');
+  });
+
   it('loads a file with no legacy keys unchanged', () => {
     const st = freshModule();
     const position = {
