@@ -67,6 +67,7 @@ const trimRecord = (record, keepTimeframes) => {
   if (record.type === 'perp_fill') return [record];
   return [];
 };
+const trimRecords = (records, keepTimeframes) => records.flatMap((record) => trimRecord(record, keepTimeframes));
 
 /**
  * Rows of a byte range: those on complete lines, and the unterminated rest (an append
@@ -75,11 +76,9 @@ const trimRecord = (record, keepTimeframes) => {
  */
 const splitRows = (bytes) => {
   const cut = bytes.lastIndexOf(NEWLINE) + 1;
-  return {
-    cut,
-    complete: parseJsonlRecords(bytes.subarray(0, cut).toString('utf8')),
-    rest: parseJsonlRecords(bytes.subarray(cut).toString('utf8')),
-  };
+  const complete = parseJsonlRecords(bytes.subarray(0, cut).toString('utf8'));
+  const rest = parseJsonlRecords(bytes.subarray(cut).toString('utf8'));
+  return { cut, complete, rest, legacy: hasLegacyOutcome(complete) || hasLegacyOutcome(rest) };
 };
 
 const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.promises) => {
@@ -115,14 +114,8 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
   };
 
   const readWhole = async (filePath) => {
-    const { cut, complete, rest } = splitRows(await storage.readFile(filePath));
-    const keepTimeframes = hasLegacyOutcome(complete) || hasLegacyOutcome(rest);
-    return {
-      offset: cut,
-      keepTimeframes,
-      complete: complete.flatMap((record) => trimRecord(record, keepTimeframes)),
-      rest: rest.flatMap((record) => trimRecord(record, keepTimeframes)),
-    };
+    const { cut, complete, rest, legacy } = splitRows(await storage.readFile(filePath));
+    return { offset: cut, keepTimeframes: legacy, complete: trimRecords(complete, legacy), rest: trimRecords(rest, legacy) };
   };
 
   /** Rows appended since `cached` was read, or null when the file must be read whole. */
@@ -131,15 +124,16 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     const from = cached.offset - (cached.offset > 0 ? 1 : 0);
     const bytes = await readBytes(filePath, from, size - from);
     if (cached.offset > 0 && bytes[0] !== NEWLINE) return null;
-    const { cut, complete, rest } = splitRows(bytes.subarray(cached.offset - from));
+    const { cut, complete, rest, legacy } = splitRows(bytes.subarray(cached.offset - from));
     // A legacy outcome needs the timeframes of predictions already trimmed.
-    if (!cached.keepTimeframes && (hasLegacyOutcome(complete) || hasLegacyOutcome(rest))) return null;
+    if (legacy && !cached.keepTimeframes) return null;
+    const { keepTimeframes } = cached;
     return {
       offset: cached.offset + cut,
-      keepTimeframes: cached.keepTimeframes,
+      keepTimeframes,
       // A new array: overlapping requests may both extend the same cached entry.
-      complete: cached.complete.concat(complete.flatMap((record) => trimRecord(record, cached.keepTimeframes))),
-      rest: rest.flatMap((record) => trimRecord(record, cached.keepTimeframes)),
+      complete: cached.complete.concat(trimRecords(complete, keepTimeframes)),
+      rest: trimRecords(rest, keepTimeframes),
     };
   };
 
