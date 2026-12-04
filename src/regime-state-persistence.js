@@ -192,15 +192,14 @@ const createEngineStatePersistence = ({
    * Refresh positionState.realizedPnL and positionState.realizedAssetPnL.
    *
    * SINGLE SOURCE OF TRUTH: both fields are derived from buy↔sell pairing
-   * in the fill ledger. Each buy carries the orderId of the sell that
-   * consumed it; each sell sums its paired buys' cost. closed-trades.json
-   * is an audit log only — it is NOT consulted here.
+   * in the fill ledger, taking each sell's annotations once per orderId.
+   * closed-trades.json is an audit log only — it is NOT consulted here.
    *
-   *   realizedPnL      = Σ (sell_proceeds − Σ paired_buy_cost)
-   *   realizedAssetPnL = Σ max(0, Σ paired_buy_size − sell_size)  (holdback)
+   *   realizedPnL      = Σ per-sell bodyPnl (sell proceeds − prorated cost)
+   *   realizedAssetPnL = Σ bodyHoldbackAsset − Σ bodyReservesSoldAsset
    *
    * Held-back asset (reserves) is treated as zero-cost: the cost of the
-   * un-sold portion was attributed to the paired sell's cost basis. This
+   * un-sold portion is charged to no sell and is implicitly written off. This
    * matches the engine's design contract — buy(n)→sell(1) per cycle — and
    * the per-cycle UI sums in RegimeDashboard.jsx are derived the same way,
    * so the dashboard total always agrees with the cycle row sums.
