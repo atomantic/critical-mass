@@ -65,7 +65,7 @@ const makeStaleFixture = (overrides = {}) => ({
 const createFakeLedger = (calls, pair, fixture = {}) => {
   const {
     recalc = { cyclesCompleted: 5, cycleDetails: [{ id: 'cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6' },
-    preview = { cyclesCompleted: 5, cycleDetails: [{ id: 'preview-cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6', projectedCycleBuys: null },
+    preview = { cyclesCompleted: 5, cycleDetails: [{ id: 'preview-cycle-5' }], orphansFixed: 1, activeCycleId: 'cycle-6', projectedCycleBuys: null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 } },
     derived = { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 },
     currentCycleFillsLength = 3,
   } = fixture;
@@ -193,7 +193,7 @@ describe('engine-recalculate-handler', () => {
         };
         const ledgerFixture = {
           recalc,
-          preview: { ...recalc, projectedCycleBuys: attributed ? afterCycleBuys : null },
+          preview: { ...recalc, projectedCycleBuys: attributed ? afterCycleBuys : null, plannedRealized: { realizedPnL: 42, realizedAssetPnL: 0.002, heldOpenBuyCostBasis: 777 } },
         };
         h.regimeStateByFund.set(key, { position: diskPosition });
         if (running) {
@@ -249,7 +249,7 @@ describe('engine-recalculate-handler', () => {
 
       const mine = callsFor(h.calls, PAIR_A);
       assert.ok(mine.some((c) => c.op === 'previewRecalculateCycles'), 'must call the read-only preview accessor');
-      assert.ok(mine.some((c) => c.op === 'getDerivedRealizedPnL'), 'must derive P&L read-only');
+      assert.equal(firstIndex(mine, 'getDerivedRealizedPnL'), -1, 'the preview header comes from the plan, not the pre-apply ledger');
       assert.equal(firstIndex(mine, 'recalculateCycles'), -1, 'must NEVER call the mutating recalculation on a running preview');
       assert.equal(firstIndex(mine, 'engine.recalculateAndRefresh'), -1, 'must never call live apply during a preview');
       assert.equal(firstIndex(mine, 'persist'), -1, 'must never persist during a preview');

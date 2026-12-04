@@ -1073,13 +1073,15 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * per-cycle detail and the orphan-fix count without risking the engine's
    * periodic save persisting a recalc the operator may cancel.
    *
-   * The realized totals (realizedPnL/realizedAssetPnL) come from the cycle-pair
-   * source of truth (getDerivedRealizedPnL); neither recalculate result carries
-   * its own. cycleDetails rows are priced from the same cycle pairing, so they
-   * sum to those totals together with the live cycle's own sells.
+   * The realized totals come from the cycle-pair source of truth, never a
+   * planner accumulator: apply's header is getDerivedRealizedPnL() after the
+   * plan is applied, and `plannedRealized` is that same derivation run over the
+   * plan's rows (including the legacy auto-link's stamps), so a preview header
+   * equals the post-apply one. cycleDetails rows are priced from the same
+   * pairing, so they sum to those totals together with the live cycle's own sells.
    *
    * @param {{activeCycleId?: string|null, activeCycleStartedAt?: number|null, includeBodyOwnedBuys?: boolean}} [options]
-   * @returns {{cyclesCompleted: number, cycleDetails: Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, projectedCycleBuys: number|null, activeCycleId: string|null, idMap: Object<string, string>}}
+   * @returns {{cyclesCompleted: number, cycleDetails: Array<{cycleId: string, buys: number, sells: number, pnl: number, holdbackAsset: number}>, plannedRealized: ReturnType<typeof realized.computeRealizedFromCyclePairs>, orphansFixed: number, orphansAttributed: number, liveCycleOrphansAttributed: number, projectedCycleBuys: number|null, activeCycleId: string|null, idMap: Object<string, string>}}
    */
   const previewRecalculateCycles = ({ activeCycleId, activeCycleStartedAt, includeBodyOwnedBuys } = {}) => {
     const plan = typeof activeCycleId === 'string' && /^cycle-\d+$/.test(activeCycleId)
@@ -1092,6 +1094,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     return {
       cyclesCompleted: plan.cycleDetails.length,
       cycleDetails: plan.cycleDetails,
+      plannedRealized: realized.computeRealizedFromCyclePairs(plan.plannedRows),
       orphansFixed: plan.orphansFixed,
       orphansAttributed: plan.attributed.length,
       liveCycleOrphansAttributed: plan.liveCycleOrphansAttributed,

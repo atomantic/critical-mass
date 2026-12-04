@@ -143,7 +143,8 @@ describe('fill-ledger-recalc (issue #1335)', () => {
     const preview = ledger.previewRecalculateCycles(boundary);
     const legacyPreview = ledger.previewRecalculateCycles({ ...boundary, includeBodyOwnedBuys: false });
 
-    assert.deepStrictEqual(preview, {
+    const { plannedRealized, ...previewRest } = preview;
+    assert.deepStrictEqual(previewRest, {
       cyclesCompleted: 2,
       cycleDetails: EXPECTED_DETAILS,
       orphansFixed: 6,
@@ -161,6 +162,7 @@ describe('fill-ledger-recalc (issue #1335)', () => {
 
     ledger.setCurrentCycleId(boundary.activeCycleId, boundary.activeCycleStartedAt);
     ledger.recalculateCycles();
+    assert.deepStrictEqual(plannedRealized, ledger.getDerivedRealizedPnL(), 'the preview totals are the post-apply derivation');
     assert.equal(preview.projectedCycleBuys, ledger.getCurrentCycleAllBuysCount());
     assert.equal(legacyPreview.projectedCycleBuys, 1, 'excludes the body buy and its recovered partial row');
     assert.equal(legacyPreview.projectedCycleBuys, ledger.rebuildPositionFromFills().cycleBuys);
@@ -390,6 +392,51 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
     const stopped = createHandler({ ledgerFor: () => openLedger(exchange), state: newState() });
     const applied = await stopped.call({ apply: true }, 'coinbase', PAIR);
     assert.deepStrictEqual(applied.cycleDetails, preview.cycleDetails);
+  });
+
+  describe('preview header prices the legacy auto-link (issue #2650)', () => {
+    // lb2 and lb4 carry no sellOrderId: apply's auto-link stamps them with their cycle's sell.
+    const unlinkedFixture = () => [
+      fill('lb1', 'buy', 'o-lb1', 1, 100, 1000, 'cycle-1', { sellOrderId: 'o-ls' }),
+      fill('lb2', 'buy', 'o-lb2', 1, 200, 1100, 'cycle-1'),
+      fill('ls', 'sell', 'o-ls', 1.5, 240, 2000, 'cycle-1'),
+      fill('lb4', 'buy', 'o-lb4', 2, 50, 2500, 'cycle-2'),
+      fill('ls2', 'sell', 'o-ls2', 2, 80, 2600, 'cycle-2'),
+      fill('lb3', 'buy', 'o-lb3', 1, 150, 3000, 'cycle-3'),
+    ];
+    const LIVE_3 = { activeCycleId: 'cycle-3', activeCycleStartedAt: 2900 };
+
+    it('the preview header equals the post-apply derived totals and the sum of the rows', () => {
+      const ledger = loadLedger(unlinkedFixture());
+      const before = ledger.getDerivedRealizedPnL();
+      const fileSnapshot = JSON.stringify(ledger.getAllFills());
+      const preview = ledger.previewRecalculateCycles(LIVE_3);
+
+      assert.equal(JSON.stringify(ledger.getAllFills()), fileSnapshot, 'preview writes nothing');
+      assert.notEqual(preview.plannedRealized.realizedPnL, before.realizedPnL, 'the link changes the header');
+      const rowsPnl = preview.cycleDetails.reduce((sum, d) => sum + d.pnl, 0);
+      assert.ok(Math.abs(rowsPnl - preview.plannedRealized.realizedPnL) < 0.005);
+
+      ledger.setCurrentCycleId('cycle-3', 2900);
+      ledger.recalculateCycles();
+      const after = ledger.getDerivedRealizedPnL();
+      assert.equal(preview.plannedRealized.realizedPnL, after.realizedPnL);
+      assert.equal(preview.plannedRealized.realizedAssetPnL, after.realizedAssetPnL);
+      assert.equal(preview.plannedRealized.heldOpenBuyCostBasis, after.heldOpenBuyCostBasis);
+    });
+
+    it('a stopped preview reports changes.realizedPnL.after equal to what apply then derives', async () => {
+      const { exchange } = seedLedgerFile(unlinkedFixture());
+      const preview = await createHandler({ ledgerFor: () => openLedger(exchange), state: newState() })
+        .call({ apply: false }, 'coinbase', PAIR);
+      const applied = await createHandler({ ledgerFor: () => openLedger(exchange), state: newState() })
+        .call({ apply: true }, 'coinbase', PAIR);
+
+      assert.equal(preview.changes.realizedPnL.after, applied.changes.realizedPnL.after);
+      assert.equal(preview.changes.realizedAssetPnL.after, applied.changes.realizedAssetPnL.after);
+      const rowsPnl = preview.cycleDetails.reduce((sum, d) => sum + d.pnl, 0);
+      assert.ok(Math.abs(rowsPnl - preview.changes.realizedPnL.after) < 0.005);
+    });
   });
 });
 
