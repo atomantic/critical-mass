@@ -118,8 +118,8 @@ describe('support module structured logging', () => {
       }
     }
     // Guard the guard: a regex that silently stopped matching would pass
-    // vacuously. #314 migrated 128 call sites across these files; removing
-    // backtest-routes.js (#2693) took 3 of them.
+    // vacuously. #314 migrated 128 call sites across these files; removing the
+    // simulation routes (#2693) took 3 of them.
     assert.ok(checked >= 125, `expected to inspect every migrated call site, saw ${checked}`);
   });
 
