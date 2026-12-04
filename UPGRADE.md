@@ -210,8 +210,8 @@ a file, restore removes the newer
 `closed-trades.json`, `manual-trades.json`, `pending-corrective-buys.json`,
 `fill-ledger.json`, `regime-state.json`, or `state.json`. Missing closed trades and
 an explicit empty trade list therefore both produce zero later trades and P&L.
-Missing `dry-run-state.json` writes the same reset tombstone as clearing a
-simulation, preventing an old application-root simulation from being re-imported.
+Missing `dry-run-state.json` is removed from the restored fund, so the fund starts
+with no simulation.
 
 Only these accounting files for restored funds receive absence operations. Other
 funds, rebuildable caches, and machine-local credentials are not removed. Full
@@ -220,7 +220,7 @@ configured funds (including empty funds), plus fund directories carrying account
 state after legacy layout translation, define its restored fund set. Hourly restore
 affects only the selected fund.
 
-Replacements, removals, and resets share one durable rollback transaction. Failure
+Replacements and removals share one durable rollback transaction. Failure
 or interrupted startup recovery restores previous bytes and permissions. New
 journals use version 2; this build still recovers existing version 1 journals.
 Finish recovery with this build before switching back to an older build that does
@@ -316,7 +316,6 @@ Backup archives store data files at the paths they had on the source machine, so
 - If neither names a fund for an exchange the archive carries, restore is **refused before touching any destination** (`legacy-layout-unresolvable-pair`). Configure the fund, then retry.
 - Translation is part of the same atomic rollback transaction as every other replacement.
 - An archive containing both exchange-level and per-fund `placement-intents.json` is refused before stopping engines; reconcile unresolved submissions against the exchange and prepare one verified per-fund intent file before restoring.
-- The restore confirmation screen discloses the `exchange → pair` mapping before committing.
 
 ### Notes on multi-pair funds
 
@@ -353,7 +352,7 @@ directly at the data root (`state.json`, `transactions.tsv`, `optimizer-cache.js
 `coinbase`, places per-fund files in `coinbase/<pair>/` (the pair comes from
 `legacyBaseConfig` when supplied, otherwise this machine's coinbase fund), and
 leaves no root file behind to block the next startup. The restore confirmation
-screen lists each translation. Restore refuses, before writing anything, when
+screen notes that legacy data files will move into the per-fund layout. Restore refuses, before writing anything, when
 no coinbase fund can be resolved or when the archive carries two differing
 generations of the same file (for example a root `state.json` and a different
 `coinbase/<pair>/state.json`); remove the stale copy from the archive and retry.
@@ -369,7 +368,7 @@ generations of the same file (for example a root `state.json` and a different
 
    Set `OPERATOR_PASSWORD` to your operator password in your local shell first (and use your configured gateway URL if it differs). The archive's stored override is merged onto that base to recover what the source machine actually ran.
 
-2. **Data-only restore.** Tick *"Restore data files only and keep this machine's current fund configuration"* in the restore dialog (or send `{"acceptLegacyWithoutBase": true}`). Your state files are recovered, but **you must configure the destination's funds yourself** so their pair identities match the restored state directories.
+2. **Data-only restore.** Click **Restore Data Only** in the restore dialog, which appears for legacy archives (or send `{"acceptLegacyWithoutBase": true}`). Your state files are recovered, but **you must configure the destination's funds yourself** so their pair identities match the restored state directories.
 
 Archives created by this release and later need neither step.
 

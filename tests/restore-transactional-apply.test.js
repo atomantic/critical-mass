@@ -232,7 +232,7 @@ describe('restore-apply — transactional application (#431)', () => {
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('journals removals and resets with replacements, rolling bytes and modes back after a removal (#1702)', () => {
+  it('journals removals with replacements, rolling bytes and modes back after a removal (#1702)', () => {
     const removed = path.join(dataDir, 'later.json');
     const reset = path.join(dataDir, 'dry-run-state.json');
     write(removed, 'later trade');
@@ -243,28 +243,24 @@ describe('restore-apply — transactional application (#431)', () => {
     const remove = fs.rmSync;
     let sawRemoval = false;
     mock.method(fs, 'rmSync', (file, ...args) => {
-      const result = remove(file, ...args);
-      if (String(file) === removed) sawRemoval = true;
-      return result;
-    });
-    const rename = fs.renameSync;
-    mock.method(fs, 'renameSync', (from, to) => {
-      if (String(to) === reset && sawRemoval) {
+      if (String(file) === reset && sawRemoval) {
         sawRemoval = false; // rollback must be able to write this destination
         assert.equal(fs.existsSync(removed), false, 'failure is after the real removal');
         const journal = JSON.parse(read(path.join(dataDir, JOURNAL_FILENAME)));
         assert.equal(journal.journalVersion, 2);
-        assert.deepEqual(journal.entries.slice(-2).map(e => e.operation), ['remove', 'reset']);
+        assert.deepEqual(journal.entries.slice(-2).map(e => e.operation), ['remove', 'remove']);
         throw new Error('Injected failure after removal');
       }
-      return rename(from, to);
+      const result = remove(file, ...args);
+      if (String(file) === removed) sawRemoval = true;
+      return result;
     });
     const previousUmask = process.umask(0o077);
     let result;
     try {
       result = applyStagedFiles({ dataDir, stageDir, absent: [
         { dest: 'later.json', operation: 'remove' },
-        { dest: 'dry-run-state.json', operation: 'reset', contents: '{"version":1,"state":null}' },
+        { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
     } finally { process.umask(previousUmask); }
     assert.equal(result.success, false);
@@ -277,24 +273,24 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), []);
   });
 
-  it('commits removal and dry-run reset durably, including a previously absent reset (#1702)', () => {
+  it('commits removals durably, including an absent destination (#1702)', () => {
     write(path.join(dataDir, 'later.json'), 'later');
     const { events } = traceStorage();
     const result = applyStagedFiles({ dataDir, stageDir, absent: [
       { dest: 'later.json', operation: 'remove' },
-      { dest: 'new-fund/dry-run-state.json', operation: 'reset', contents: '{"version":1,"state":null}' },
+      { dest: 'new-fund/dry-run-state.json', operation: 'remove' },
       { dest: 'missing/closed-trades.json', operation: 'remove' },
     ] });
     assert.equal(result.success, true);
     assert.equal(read(path.join(dataDir, 'later.json')), null);
-    assert.equal(read(path.join(dataDir, 'new-fund/dry-run-state.json')), '{"version":1,"state":null}');
+    assert.equal(fs.existsSync(path.join(dataDir, 'new-fund')), false);
     assert.equal(fs.existsSync(path.join(dataDir, 'missing')), false);
     const removedAt = events.findIndex(e => e.type === 'remove' && e.file === path.join(dataDir, 'later.json'));
     const commitAt = events.findIndex(e => e.status === STATUS.COMMITTED);
     assert.ok(events.slice(removedAt + 1, commitAt).some(e => e.type === 'sync' && e.file === dataDir));
   });
 
-  it('recovers removed/reset originals and removes a newly-created tombstone after a real process death (#1702)', async (t) => {
+  it('recovers removed originals after a real process death (#1702)', async (t) => {
     write(path.join(dataDir, 'later.json'), 'later trade');
     write(path.join(dataDir, 'dry-run-state.json'), 'later simulation');
     fs.chmodSync(path.join(dataDir, 'later.json'), 0o640);
@@ -305,16 +301,15 @@ describe('restore-apply — transactional application (#431)', () => {
       const path = require('path');
       const { applyStagedFiles } = require(${JSON.stringify(require.resolve('../src/restore-apply'))});
       const [dataDir, stageDir] = process.argv.slice(1);
-      const rename = fs.renameSync;
-      fs.renameSync = (from, to) => {
-        const result = rename(from, to);
-        if (String(to) === path.join(dataDir, 'created/dry-run-state.json')) process.kill(process.pid, 'SIGKILL');
+      const remove = fs.rmSync;
+      fs.rmSync = (file, ...args) => {
+        const result = remove(file, ...args);
+        if (String(file) === path.join(dataDir, 'dry-run-state.json')) process.kill(process.pid, 'SIGKILL');
         return result;
       };
       applyStagedFiles({ dataDir, stageDir, absent: [
         { dest: 'later.json', operation: 'remove' },
-        { dest: 'dry-run-state.json', operation: 'reset', contents: '{"version":1,"state":null}' },
-        { dest: 'created/dry-run-state.json', operation: 'reset', contents: '{"version":1,"state":null}' }
+        { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
     `;
     const child = spawn(process.execPath, ['-e', script, dataDir, stageDir], { stdio: 'pipe' });
@@ -322,7 +317,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const exit = await new Promise((resolve, reject) => { child.on('error', reject); child.on('exit', (code, signal) => resolve({ code, signal })); });
     assert.equal(exit.signal, 'SIGKILL');
     assert.equal(read(path.join(dataDir, 'later.json')), null);
-    assert.equal(read(path.join(dataDir, 'dry-run-state.json')), '{"version":1,"state":null}');
+    assert.equal(read(path.join(dataDir, 'dry-run-state.json')), null);
     assert.deepEqual(runStartupRecovery({ dataDir }), { pending: true, recovered: true, blocked: false });
     assert.deepEqual(preRestoreState(), before);
     assert.equal(read(path.join(dataDir, 'later.json')), 'later trade');
