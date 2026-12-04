@@ -78,6 +78,33 @@ describe('Closed Trades dedup and aggregation', () => {
     assert.deepEqual(rows, [['s1', 75, 45, 0.5, 0], ['s2', 50, 70, 0, 0], ['s3', 150, 10, 0.1, 0.2]]);
   });
 
+  it('migrateFromFills writes closed-trades.json once, and not at all when nothing is added', () => {
+    const ct = freshModule().createClosedTrades('coinbase', 'BTC-USD');
+    const fills = [
+      { side: 'buy', orderId: 'b1', sellOrderId: 's1', size: 1, quoteAmount: 50 },
+      { side: 'sell', orderId: 's1', size: 1, quoteAmount: 60 },
+      { side: 'buy', orderId: 'b2', sellOrderId: 's2', size: 1, quoteAmount: 50 },
+      { side: 'sell', orderId: 's2', size: 1, quoteAmount: 70 },
+    ];
+    const ledger = { getAllFills: () => fills };
+    const realRename = fs.renameSync;
+    let writes = 0;
+    fs.renameSync = /** @type {any} */ ((...args) => {
+      if (String(args[1]).endsWith('closed-trades.json')) writes += 1;
+      return /** @type {any} */ (realRename)(...args);
+    });
+    try {
+      ct.migrateFromFills(ledger);
+      assert.equal(ct.getAll().length, 2);
+      assert.equal(writes, 1, 'one write for the whole batch');
+      writes = 0;
+      ct.migrateFromFills(ledger);
+      assert.equal(writes, 0, 'unchanged startup does not rewrite the file');
+    } finally {
+      fs.renameSync = realRename;
+    }
+  });
+
   it('records a sell once even if qtySold differs between live and migration paths', () => {
     const { createClosedTrades } = freshModule();
     const ct = createClosedTrades('test-exchange');
