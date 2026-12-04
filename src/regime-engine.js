@@ -841,9 +841,8 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     // silently reads back DEFAULTS.productId = 'BTC-USDC' for any fund with
     // no explicit override, making `|| f.pair` dead code and misclassifying
     // every such fund as quoting USDC; this exact trap was already
-    // worked around the same way in
-    // config-snapshot.js:117 — `fundBlock?.productId ?? pair`, read from the
-    // raw block).
+    // worked around the same way in config-snapshot.js buildConfigSnapshot —
+    // the fund's raw `productId`, falling back to its pair).
     const quoteCurrency = getQuoteCurrency(productId);
     const sharingQuote = getConfiguredFunds()
       .filter(f => f.exchange === exchange)

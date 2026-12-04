@@ -10,18 +10,17 @@
 
 const fs = require('fs');
 const { isDeepStrictEqual } = require('node:util');
-const { BASE_SNAPSHOT_FILENAME } = require('./config-base-drift');
 const path = require('path');
 const { applyStagedFiles, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('./legacy-namespace-migration');
 const { RUNNING_FLAG } = require('./engine-liveness');
 const {
   buildConfigSnapshot,
-  reconstructConfigOverride,
+  restoreConfigFromSnapshot,
   diffSnapshotAgainstConfig,
 } = require('./config-snapshot');
-const { invalidateConfigCache } = require('./config-utils');
-const { mergeConfig } = require('./config-schema');
+const { invalidateConfigCache, toStoredConfig } = require('./config-utils');
+const { materializeLegacyConfig } = require('./config-schema');
 const { normalizeExchangeTreeToPairs, normalizeLegacyRootToNamespace } = require('./migration');
 const {
   isRestoreSkippedPath,
@@ -104,7 +103,6 @@ const buildRemovedFundsReport = (dataDir, removed) => removed.map(({ exchange, p
  */
 const checkProjectedDestinationAliases = (dataDir, entries, layout, snapshot) => {
   const pathsToWrite = projectedArchivePaths(entries, layout);
-  pathsToWrite.push(BASE_SNAPSHOT_FILENAME);
   if (snapshot) pathsToWrite.push('config.json');
   return checkDestinationAliases(dataDir, pathsToWrite);
 };
@@ -166,11 +164,7 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
   const effective = readEffectiveConfig(paths);
   if (effective.ok === false) return { success: false, error: effective.error };
 
-  const rebuilt = reconstructConfigOverride({
-    snapshot: envelope.snapshot,
-    baseConfig: effective.base,
-    destinationGlobal: effective.config.global,
-  });
+  const rebuilt = restoreConfigFromSnapshot({ snapshot: envelope.snapshot, destinationConfig: effective.config });
 
   const funds = [];
   for (const [exchange, block] of Object.entries(envelope.snapshot?.exchanges || {})) {
@@ -186,9 +180,7 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
     }
   }
 
-  // What restoring this archive would remove from the destination — computed
-  // against the FULL effective config, so a fund defined only in this
-  // machine's data/config.json override is disclosed too (issue #533).
+  // What restoring this archive would remove from the destination (#533).
   const removedFunds = buildRemovedFundsReport(
     paths.dataDir,
     diffSnapshotAgainstConfig({ snapshot: envelope.snapshot, effectiveConfig: effective.config }),
@@ -237,7 +229,7 @@ const resolveRestoreSnapshot = (tempDir, legacy, { legacyBaseConfig, acceptLegac
     // source's base reconstructs what the source machine actually ran.
     const archivedOverride = readJsonFile(path.join(tempDir, 'config.json'));
     if (archivedOverride.ok === false) return { ok: false, code: 'manifest-malformed', error: archivedOverride.error };
-    return { ok: true, snapshot: buildConfigSnapshot(mergeConfig(legacyBaseConfig, archivedOverride.value || {})) };
+    return { ok: true, snapshot: buildConfigSnapshot(materializeLegacyConfig(legacyBaseConfig, archivedOverride.value || {})) };
   }
   if (!acceptLegacyWithoutBase) {
     return {
@@ -253,26 +245,18 @@ const resolveRestoreSnapshot = (tempDir, legacy, { legacyBaseConfig, acceptLegac
 };
 
 /**
- * Rebuild the destination override from a snapshot and refuse an
- * unacknowledged fund removal.
- *
- * The reconstruction already tombstones base-defined pairs the snapshot lacks;
- * the removal check catches every fund the destination actually runs (base OR
- * override-defined) that would disappear, and refuses unless the operator has
- * explicitly accepted it — mirroring acceptLegacyWithoutBase rather than
- * inventing a second idiom (issue #533).
+ * Build the destination configuration from a snapshot and refuse an
+ * unacknowledged fund removal: every fund the destination runs that the
+ * archive lacks would disappear, so the operator must accept it explicitly —
+ * mirroring acceptLegacyWithoutBase rather than inventing a second idiom (#533).
  * @param {Object} params
  * @param {Object} params.snapshot
- * @param {{config: Object, base: Object}} params.destination - Destination effective + base config
+ * @param {{config: Object}} params.destination - Destination's complete configuration
  * @param {RestoreOptions} params.options
- * @returns {{ ok: true, override: Object, droppedFields: Array<string>} | { ok: false, code: string, error: string}}
+ * @returns {{ ok: true, config: Object, droppedFields: Array<string>} | { ok: false, code: string, error: string}}
  */
 const planRestoreConfig = ({ snapshot, destination, options: { acceptFundRemoval, acknowledgedRemovedFunds = null } }) => {
-  const rebuilt = reconstructConfigOverride({
-    snapshot,
-    baseConfig: destination.base,
-    destinationGlobal: destination.config.global,
-  });
+  const rebuilt = restoreConfigFromSnapshot({ snapshot, destinationConfig: destination.config });
   if (rebuilt.ok === false) return { ok: false, code: 'config-snapshot-invalid', error: rebuilt.error };
   const removedFunds = diffSnapshotAgainstConfig({ snapshot, effectiveConfig: destination.config });
   const removedKeys = removedFunds.map(({ exchange, pair }) => `${exchange}/${pair}`);
@@ -288,7 +272,7 @@ const planRestoreConfig = ({ snapshot, destination, options: { acceptFundRemoval
         + 'They may still hold on-disk state or a live exchange order. Review and acknowledge the funds to proceed. No files were changed.',
     };
   }
-  return { ok: true, override: rebuilt.override, droppedFields: rebuilt.droppedFields ?? [] };
+  return { ok: true, config: rebuilt.config, droppedFields: rebuilt.droppedFields };
 };
 
 /**
@@ -312,7 +296,7 @@ const ambiguousLayoutError = (conflicts) =>
  * Resolve the request and read the destination before opening the archive.
  * @param {string} filename
  * @param {{ paths?: Parameters<typeof resolvePaths>[0], legacyBaseConfig: Object|null}} options
- * @returns {{ ok: true, paths: ReturnType<typeof resolvePaths>, zipPath: string, destination: {config: Object, base: Object}}
+ * @returns {{ ok: true, paths: ReturnType<typeof resolvePaths>, zipPath: string, destination: {config: Object}}
  *   | { ok: false, code?: string, error: string}}
  */
 const prepareRestoreContext = (filename, { paths: pathOverrides, legacyBaseConfig }) => {
@@ -328,14 +312,14 @@ const prepareRestoreContext = (filename, { paths: pathOverrides, legacyBaseConfi
 };
 
 /**
- * Resolve the archive's configuration and stage the destination override and base.
+ * Resolve the archive's configuration and stage the destination's data/config.json.
  * @param {Object} options
  * @param {string} options.tempDir
- * @param {{config: Object, base: Object}} options.destination
+ * @param {{config: Object}} options.destination
  * @param {RestoreOptions} options.acknowledgements
  * @param {string} options.filename
  * @param {{warn: Function}} options.logger
- * @returns {{ ok: true, snapshot: Object|null, override: Object|null, legacy: boolean, droppedFields: string[]}
+ * @returns {{ ok: true, snapshot: Object|null, restoredConfig: Object|null, legacy: boolean, droppedFields: string[]}
  *   | { ok: false, code: string, error: string}}
  */
 const stageRestoreConfig = ({ tempDir, destination, acknowledgements, filename, logger }) => {
@@ -344,13 +328,13 @@ const stageRestoreConfig = ({ tempDir, destination, acknowledgements, filename, 
   if (resolvedSnapshot.ok === false) return resolvedSnapshot;
   const { snapshot } = resolvedSnapshot;
 
-  let override = null;
+  let restoredConfig = null;
   /** @type {Array<string>} */
   let droppedFields = [];
   if (snapshot) {
     const planned = planRestoreConfig({ snapshot, destination, options: acknowledgements });
     if (planned.ok === false) return planned;
-    override = planned.override;
+    restoredConfig = planned.config;
     droppedFields = planned.droppedFields;
     if (droppedFields.length > 0) {
       logger.warn(`⚠️ 💾 Restore ${filename}: archive written by a newer build — ignoring ${droppedFields.length} setting(s) this build has no concept of, destination keeps its own defaults (${droppedFields.join(', ')})`, {
@@ -359,22 +343,13 @@ const stageRestoreConfig = ({ tempDir, destination, acknowledgements, filename, 
     }
   }
 
-  if (override) {
-    // Stage the reconstruction OVER the archived config.json rather than writing
-    // it after the copy: the archived diff was relative to the SOURCE's base and
-    // is meaningless against this one, and staging it makes the config
-    // replacement part of the same all-or-nothing application below (#431).
-    // 0600 because an override can hold secrets (Telegram token) — matching
-    // writeUserConfigFile's default for a brand-new file.
-    fs.writeFileSync(path.join(tempDir, 'config.json'), JSON.stringify(override, null, 2), { mode: 0o600 });
+  if (restoredConfig) {
+    // Stage the restored configuration OVER any archived config.json so the
+    // replacement is part of the same all-or-nothing application below (#431).
+    // 0600 because data/config.json can hold secrets (Telegram token).
+    fs.writeFileSync(path.join(tempDir, 'config.json'), JSON.stringify(toStoredConfig(restoredConfig), null, 2), { mode: 0o600 });
   }
-
-  // A source baseline is not portable: the reconstructed override is relative
-  // to THIS base. Stage both in the same rollback transaction, including for
-  // legacy data-only restores, which retain the destination configuration.
-  fs.writeFileSync(path.join(tempDir, BASE_SNAPSHOT_FILENAME), JSON.stringify(destination.base, null, 2), { mode: 0o600 });
-  fs.chmodSync(path.join(tempDir, BASE_SNAPSHOT_FILENAME), 0o600);
-  return { ok: true, snapshot, override, legacy, droppedFields };
+  return { ok: true, snapshot, restoredConfig, legacy, droppedFields };
 };
 
 /**
@@ -430,14 +405,14 @@ const checkLiveDestination = ({ dataDir, destinations, restoredFunds }) => {
  * @param {ReturnType<typeof applyStagedFiles>} options.applied
  * @param {string} options.filename
  * @param {{warn: Function}} options.logger
- * @param {Object|null} options.override
+ * @param {Object|null} options.restoredConfig
  * @param {boolean} options.legacy
  * @param {string[]} options.droppedFields
  * @param {() => void} options.cleanStage
  */
-const finishRestore = ({ applied, filename, logger, override, legacy, droppedFields, cleanStage }) => {
+const finishRestore = ({ applied, filename, logger, restoredConfig, legacy, droppedFields, cleanStage }) => {
   // Post-commit: invalidate first, and never let cleanup fail a committed restore.
-  if (applied.success && override) {
+  if (applied.success && restoredConfig) {
     try { invalidateConfigCache(); } catch (e) {
       logger.warn(`⚠️ 💾 Restore ${filename} committed but the config cache could not be invalidated: ${e.message}`, { action: 'restore-cache-invalidate', filename });
     }
@@ -451,7 +426,7 @@ const finishRestore = ({ applied, filename, logger, override, legacy, droppedFie
     return { success: false, code: applied.code, error: applied.error, rolledBack: applied.rolledBack, ...(applied.recovery ? { recovery: applied.recovery } : {}) };
   }
 
-  return { success: true, filesRestored: applied.filesRestored, configRestored: Boolean(override), legacy, droppedFields };
+  return { success: true, filesRestored: applied.filesRestored, configRestored: Boolean(restoredConfig), legacy, droppedFields };
 };
 
 /**
@@ -487,7 +462,7 @@ const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => 
  * @param {string} filename
  * @param {RestoreOptions} [options]
  * @returns {Promise<{ ok: true, handle: { tempDir: string, live: Object, absent: Array<Object>,
- *   filename: string, logger: Object, override: Object|null, legacy: boolean, droppedFields: string[],
+ *   filename: string, logger: Object, restoredConfig: Object|null, legacy: boolean, droppedFields: string[],
  *   checkConfig: Function, discard: Function}} | { ok: false, code?: string, error: string}>}
  */
 const stageRestore = async (filename, options = {}) => {
@@ -514,7 +489,7 @@ const stageRestore = async (filename, options = {}) => {
 
     const config = stageRestoreConfig({ tempDir, destination, acknowledgements: options, filename, logger });
     if (config.ok === false) return config;
-    const { snapshot, override, legacy, droppedFields } = config;
+    const { snapshot, restoredConfig, legacy, droppedFields } = config;
     const layout = planLayoutTranslation({
       exchangeFiles: groupExchangeFiles(entries), rootFiles: collectRootFilesFromEntries(entries),
       snapshot, destinationConfig: destination.config,
@@ -527,8 +502,8 @@ const stageRestore = async (filename, options = {}) => {
     if (refusal) return { ok: false, ...refusal };
 
     const restoredFunds = restoredArchiveFunds(tempDir, snapshot);
-    const destinations = projectedArchivePaths(entries, layout).concat(BASE_SNAPSHOT_FILENAME);
-    if (override) destinations.push('config.json');
+    const destinations = projectedArchivePaths(entries, layout);
+    if (restoredConfig) destinations.push('config.json');
     // A translated legacy fund can have only a cache file. Check its import
     // journal too, without treating it as an authoritative accounting snapshot.
     const touchedFunds = new Map(restoredFunds.map(fund => [`${fund.exchange}/${fund.pair}`, fund]));
@@ -559,7 +534,7 @@ const stageRestore = async (filename, options = {}) => {
         error: 'The destination configuration changed while preparing the restore. Review the archive against the current configuration and retry. No files were changed.' };
     };
     ready = true;
-    return { ok: true, handle: { tempDir, live, absent, filename, logger, override, legacy, droppedFields, checkConfig, discard } };
+    return { ok: true, handle: { tempDir, live, absent, filename, logger, restoredConfig, legacy, droppedFields, checkConfig, discard } };
   } catch (error) {
     return { ok: false, code: 'staging-failed', error: `Restore failed while preparing the archive: ${error.message}. No files were changed.` };
   } finally {
@@ -569,7 +544,7 @@ const stageRestore = async (filename, options = {}) => {
 
 /** Commit the validated staging tree under the existing rollback journal. */
 const applyStaged = (handle) => {
-  const { tempDir, live, absent, filename, logger, override, legacy, droppedFields, discard } = handle;
+  const { tempDir, live, absent, filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
   const { dataDir } = live;
   let handedOff = false;
   try {
@@ -583,9 +558,9 @@ const applyStaged = (handle) => {
     handedOff = true;
     const applied = applyStagedFiles({
       dataDir, stageDir: tempDir, filename, logger, absent,
-      skip: (name, isRoot, rel) => isRestoreSkippedPath(name, isRoot, rel, { legacy, hasOverride: Boolean(override) }),
+      skip: (name, isRoot, rel) => isRestoreSkippedPath(name, isRoot, rel, { legacy, restoresConfig: Boolean(restoredConfig) }),
     });
-    return finishRestore({ applied, filename, logger, override, legacy, droppedFields, cleanStage: discard });
+    return finishRestore({ applied, filename, logger, restoredConfig, legacy, droppedFields, cleanStage: discard });
   } catch (error) {
     const journaled = handedOff && fs.existsSync(path.join(dataDir, JOURNAL_FILENAME));
     if (!journaled) discard();

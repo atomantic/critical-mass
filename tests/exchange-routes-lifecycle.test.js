@@ -617,11 +617,8 @@ describe('fund lifecycle routes', () => {
       assert.ok(pairs.includes('BTC-USDC') && pairs.includes('ETH-USDC'), 'other funds on the exchange must survive');
     });
 
-    // Regression for #441: saveConfig persists only computeDiff(base, merged),
-    // and computeDiff walks Object.keys(modified) — so a pair deleted outright
-    // was simply absent from the diff, and the next deepMerge(base, diff)
-    // restored it from config.json. DELETE returned {success: true} and the
-    // fund came back on the next load.
+    // Regression for #441: a fund defined in the seed config.json used to
+    // resurrect on the next load after DELETE returned {success: true}.
     it('keeps a fund defined in the BASE config deleted across a fresh config load', async () => {
       writeRegimeState('coinbase', 'ETH-USDC', { lifecycle: 'closed' });
       const { app, fsMocks } = setup();
@@ -631,9 +628,8 @@ describe('fund lifecycle routes', () => {
       });
       assert.equal(res.statusCode, 200, JSON.stringify(res.body));
 
-      // The persisted overrides must carry an explicit tombstone — the base
-      // config.json still defines ETH-USDC and is never rewritten.
-      assert.deepStrictEqual(fsMocks.user().exchanges.coinbase.deletedPairs, ['ETH-USDC']);
+      // data/config.json is the complete configuration: the fund is simply gone.
+      assert.deepStrictEqual(Object.keys(fsMocks.user().exchanges.coinbase.pairs), ['BTC-USDC']);
 
       // Simulate a fresh process: same files on disk, no in-process cache.
       configUtils._resetConfigCacheForTests();

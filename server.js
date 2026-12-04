@@ -13,7 +13,7 @@ const { guardIncompleteRestore } = require('./src/restore-apply');
 const { asyncRoute } = require('./src/routes/route-utils');
 const { errorMiddleware } = require('./src/error-middleware');
 const {
-  initializeConfigBase,
+  initializeConfig,
   getFundConfig,
   getEnabledExchanges,
   getEnabledFunds,
@@ -66,7 +66,7 @@ const { createGatewayShutdown, closeGatewayListeners } = require('./src/gateway-
 guardIncompleteRestore({ processLabel: 'gateway', logger: createContextLogger({ module: 'server' }) });
 
 guardCurrentLayout({ processLabel: 'gateway', logger: createContextLogger({ module: 'server' }) });
-initializeConfigBase();
+initializeConfig();
 
 // ============ Server Setup ============
 

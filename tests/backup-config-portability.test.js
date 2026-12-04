@@ -16,7 +16,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { createBackup, restoreBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup-service');
-const { mergeConfig, GLOBAL_DEFAULTS } = require('../src/config-schema');
+const { GLOBAL_DEFAULTS } = require('../src/config-schema');
+const { readStoredConfig } = require('../src/config-reader');
 const { createUpDownSettings } = require('../src/config-settings/updown');
 const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
 const {
@@ -91,11 +92,10 @@ const makeInstall = (name, baseConfig, userOverride = {}) => {
   return { dataDir, baseConfigFile, paths: { dataDir, baseConfigFile } };
 };
 
-/** Effective (base + override) configuration of an install, read from disk. */
-const effectiveConfig = ({ dataDir, baseConfigFile }) => normalizeToMultiExchange(mergeConfig(
-  JSON.parse(fs.readFileSync(baseConfigFile, 'utf8')),
-  JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')),
-));
+/** Effective configuration of an install, read from disk. */
+const effectiveConfig = ({ dataDir, baseConfigFile }) => normalizeToMultiExchange(
+  readStoredConfig({ baseConfigFile, userConfigFile: path.join(dataDir, 'config.json') }).config,
+);
 
 /** Fund identities (exchange/pair) an install would actually run. */
 const fundIdentities = (install) => {
@@ -232,33 +232,29 @@ describe('placement-intent ownership portability (#1793)', () => {
 });
 
 describe('backup config portability — manifest round-trip (#430)', () => {
-  it('excludes secret base snapshots and restores a destination baseline without changing reconstructed config', async () => {
-    const { BASE_SNAPSHOT_FILENAME, CONFIG_LOCK_DIR, reconcileBaseConfig } = require('../src/config-base-drift');
+  it('never archives or restores a legacy base snapshot or the config lock', async () => {
+    const { CONFIG_LOCK_DIR } = require('../src/config-utils');
+    const { LEGACY_BASE_SNAPSHOT_FILENAME } = require('../src/config-reader');
     const source = makeInstall('source', SOURCE_BASE);
-    writeJson(path.join(source.dataDir, BASE_SNAPSHOT_FILENAME), { ...SOURCE_BASE, secret: 'never-archive-this' });
+    writeJson(path.join(source.dataDir, LEGACY_BASE_SNAPSHOT_FILENAME), { ...SOURCE_BASE, secret: 'never-archive-this' });
     fs.mkdirSync(path.join(source.dataDir, CONFIG_LOCK_DIR));
     const created = await createBackup({ paths: source.paths });
     assert.equal(created.success, true, created.error);
     const listing = spawnSync('unzip', ['-Z1', path.join(source.dataDir, 'backups', created.filename)], { encoding: 'utf8' });
     assert.equal(listing.status, 0);
-    assert.equal(listing.stdout.includes(BASE_SNAPSHOT_FILENAME), false);
+    assert.equal(listing.stdout.includes(LEGACY_BASE_SNAPSHOT_FILENAME), false);
     assert.equal(listing.stdout.includes(CONFIG_LOCK_DIR), false);
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
-    // Even an older/foreign archive that carries a source baseline must not
-    // restore it over the destination baseline.
+    // A foreign archive that carries one must not restore it either.
     const staged = path.join(root, 'foreign');
     fs.mkdirSync(staged);
-    writeJson(path.join(staged, BASE_SNAPSHOT_FILENAME), SOURCE_BASE);
-    const appended = spawnSync('zip', ['-q', '-g', path.join(dest.dataDir, 'backups', created.filename), BASE_SNAPSHOT_FILENAME], { cwd: staged });
+    writeJson(path.join(staged, LEGACY_BASE_SNAPSHOT_FILENAME), SOURCE_BASE);
+    const appended = spawnSync('zip', ['-q', '-g', path.join(dest.dataDir, 'backups', created.filename), LEGACY_BASE_SNAPSHOT_FILENAME], { cwd: staged });
     assert.equal(appended.status, 0);
     const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
     assert.equal(restored.success, true, restored.error);
-    const before = effectiveConfig(dest);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, BASE_SNAPSHOT_FILENAME), 'utf8')), DEST_BASE);
-    const result = reconcileBaseConfig({ ...dest.paths, logger: { warn() {} } });
-    assert.deepEqual(result.pins, []);
-    assert.deepEqual(effectiveConfig(dest), before);
+    assert.equal(fs.existsSync(path.join(dest.dataDir, LEGACY_BASE_SNAPSHOT_FILENAME)), false);
     assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
   });
 
@@ -391,18 +387,19 @@ describe('backup config portability — manifest round-trip (#430)', () => {
     assert.equal(fund.regime.baseSizeUsdc, 88);
   });
 
-  it('keeps data/config.json a minimal diff when the destination base already matches', async () => {
+  it('writes the complete restored configuration, which later base edits never reach', async () => {
     const source = makeInstall('source', SOURCE_BASE);
     const created = await createBackup({ paths: source.paths });
     const dest = makeInstall('dest', SOURCE_BASE);
     transferArchive(source, dest, created.filename);
     assert.equal((await restoreBackup(created.filename, { paths: dest.paths })).success, true);
 
-    // A fully-materialized override would shadow every later edit to the base
-    // config.json, so reconstruction must prune what the base already resolves.
     const written = JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'config.json'), 'utf8'));
-    assert.equal(written.exchanges, undefined, `override should carry no exchange settings: ${JSON.stringify(written)}`);
-    assert.deepEqual(fundIdentities(dest), ['coinbase/ETH-USDC']);
+    assert.equal(written.configFormat, 2);
+    assert.deepEqual(Object.keys(written.exchanges.coinbase.pairs), ['ETH-USDC']);
+    const restored = effectiveConfig(dest);
+    writeJson(dest.baseConfigFile, DEST_BASE);
+    assert.deepEqual(effectiveConfig(dest), restored);
   });
 
   it('drops a destination-only fund the source never had, once the removal is acknowledged', async () => {
@@ -480,7 +477,7 @@ describe('backup config portability — global settings (#2181)', () => {
     }
   });
 
-  it('replaces portable sections across base and override without keeping destination-only nested settings', async (t) => {
+  it('replaces portable sections without keeping destination-only nested settings', async (t) => {
     const archivedGlobal = {
       arbitrage: { enabled: true, venues: { coinbase: { takerFeeBps: 25 } } },
       aggressivenessPresets: { aggressive: { entryOffsetBps: 14 } },
@@ -526,18 +523,15 @@ describe('backup config portability — global settings (#2181)', () => {
     config.mutateConfig(current => { current.global.schedulerInterval = 42000; });
     assert.deepEqual(config.loadConfig().global, { ...expectedGlobal, schedulerInterval: 42000 });
 
-    // Startup base reconciliation must also respect the replacement when a
-    // previously masked nested value is removed from the base.
-    const { reconcileBaseConfig } = require('../src/config-base-drift');
+    // The restored file is complete, so later base edits never reach it.
     const nextBase = JSON.parse(fs.readFileSync(dest.baseConfigFile, 'utf8'));
     delete nextBase.global.arbitrage.venues;
     writeJson(dest.baseConfigFile, nextBase);
-    const { pins } = reconcileBaseConfig({ ...dest.paths, logger: console });
-    assert.deepEqual(pins, []);
-    assert.deepEqual(effectiveConfig(dest).global, { ...expectedGlobal, schedulerInterval: 42000 });
+    config.invalidateConfigCache();
+    assert.deepEqual(config.loadConfig().global, { ...expectedGlobal, schedulerInterval: 42000 });
   });
 
-  it('clears enabled features when the archive used defaults and pins defaults over the destination base', async () => {
+  it('clears enabled features when the archive used defaults', async () => {
     const sourceBase = { exchanges: SOURCE_BASE.exchanges };
     const source = makeInstall('source', sourceBase);
     assert.deepEqual(buildConfigSnapshot(effectiveConfig(source)).global, {});
@@ -564,9 +558,8 @@ describe('backup config portability — global settings (#2181)', () => {
       assert.equal(global.simpleDcaEnabled ?? GLOBAL_DEFAULTS.simpleDcaEnabled, false);
       assert.equal(getArbitrageConfig().enabled, false);
     }
-    const override = JSON.parse(fs.readFileSync(path.join(overrideDest.dataDir, 'config.json'), 'utf8'));
-    assert.deepEqual(override.global ?? {}, {});
-    assert.deepEqual(effectiveConfig(baseDest).global, { ...GLOBAL_DEFAULTS, arbitrage: ARBITRAGE_DEFAULTS });
+    // An omitted portable setting is restored as absent, which resolves to its default.
+    for (const dest of [overrideDest, baseDest]) assert.deepEqual(effectiveConfig(dest).global, {});
   });
 
   it('restores a version-1 revision-127 archive and preserves settings that it omitted', async () => {
@@ -1094,7 +1087,11 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     },
   });
   const restoredFund = (install) => effectiveConfig(install).exchanges.gemini.pairs.BTCUSD;
-  const overrideOf = (install) => JSON.parse(fs.readFileSync(path.join(install.dataDir, 'config.json'), 'utf8'));
+  // dca-engine treats an absent setting exactly like its off value.
+  const consolidationOf = (fund) => ({
+    consolidateAfterOrders: fund.consolidateAfterOrders ?? 0,
+    consolidateInterval: fund.consolidateInterval ?? 'never',
+  });
 
   /** Rewrite an archive's manifest the way a pre-#1420 build wrote it. */
   const asPre1420Archive = (install, filename) => {
@@ -1128,7 +1125,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     }
   });
 
-  it('keeps data/config.json a minimal diff when the destination base sets the same consolidation', async () => {
+  it('restores consolidation onto a destination that already has the same settings', async () => {
     for (const consolidation of [
       { consolidateAfterOrders: 0, consolidateInterval: 'never' },
       { consolidateAfterOrders: 40, consolidateInterval: 'weekly' },
@@ -1140,8 +1137,19 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
       transferArchive(source, dest, created.filename);
       const restored = await restoreBackup(created.filename, { paths: dest.paths });
       assert.equal(restored.success, true, restored.error);
-      assert.equal(overrideOf(dest).exchanges, undefined, `${tag}: ${JSON.stringify(overrideOf(dest))}`);
+      assert.deepEqual(consolidationOf(restoredFund(dest)), consolidation, tag);
     }
+  });
+
+  it('keeps consolidation off when the destination global block turns it on', async () => {
+    const source = makeInstall('source', dcaBase({}));
+    const created = await createBackup({ paths: source.paths });
+    const dest = makeInstall('dest', { ...dcaBase({}), global: { consolidateAfterOrders: 25, consolidateInterval: 'daily' } });
+    transferArchive(source, dest, created.filename);
+    const restored = await restoreBackup(created.filename, { paths: dest.paths });
+    assert.equal(restored.success, true, restored.error);
+    const { consolidateAfterOrders, consolidateInterval } = restoredFund(dest);
+    assert.deepEqual({ consolidateAfterOrders, consolidateInterval }, { consolidateAfterOrders: 0, consolidateInterval: 'never' });
   });
 
   it('restores a pre-#1420 archive onto a base with consolidation off', async () => {
@@ -1154,9 +1162,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
     assert.deepEqual(restored.droppedFields, []);
-    assert.equal(overrideOf(dest).exchanges, undefined, JSON.stringify(overrideOf(dest)));
-    assert.equal(restoredFund(dest).consolidateAfterOrders, 0);
-    assert.equal(restoredFund(dest).consolidateInterval, 'never');
+    assert.deepEqual(consolidationOf(restoredFund(dest)), { consolidateAfterOrders: 0, consolidateInterval: 'never' });
   });
 
   it('restores a pre-#1420 archive onto a base with consolidation on, leaving it off', async () => {
@@ -1168,9 +1174,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     transferArchive(source, dest, created.filename);
     const restored = await restoreBackup(created.filename, { paths: dest.paths });
     assert.equal(restored.success, true, restored.error);
-    const fund = restoredFund(dest);
-    assert.equal(fund.consolidateAfterOrders, 0);
-    assert.equal(fund.consolidateInterval, 'never');
+    assert.deepEqual(consolidationOf(restoredFund(dest)), { consolidateAfterOrders: 0, consolidateInterval: 'never' });
     assert.deepEqual(
       buildConfigSnapshot(effectiveConfig(dest)).exchanges,
       buildConfigSnapshot(effectiveConfig(source)).exchanges,

@@ -16,10 +16,9 @@ const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('./config-settin
 const fs = require('fs');
 const { atomicWriteSync } = require('./durable-write');
 const path = require('path');
-const { jsonReadError } = require('./json-diagnostics');
 const { normalizeConfig: normalizeIntervalConfig } = require('./interval-utils');
 const pathsModule = require('./paths');
-const { reconcileBaseConfig, withConfigWriteLock, readConfigObject } = require('./config-base-drift');
+const { withUnreclaimedLock } = require('./file-lock');
 const { createContextLogger } = require('./console-logger');
 const { reportReloadFailure } = require('./config-reload-warning');
 const { getRetainedFundStateConflict } = require('./fund-state-conflict');
@@ -29,6 +28,8 @@ const {
   USER_CONFIG_FILE,
   getUserConfigFile,
   resolveBaseConfigFile,
+  LEGACY_BASE_SNAPSHOT_FILENAME,
+  readStoredConfig,
   invalidateConfigCache,
   _resetConfigCacheForTests,
 } = configReader;
@@ -37,7 +38,9 @@ const {
   REGIME_DEFAULTS,
   GLOBAL_DEFAULTS,
   EXCHANGE_LEVEL_KEYS,
-  DELETED_PAIRS_KEY,
+  CONFIG_FORMAT_KEY,
+  CONFIG_FORMAT_VERSION,
+  LEGACY_CELESTIAL_FLAG,
   PAIR_RE,
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
@@ -45,8 +48,6 @@ const {
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   omitExcludedGlobals,
   deepMerge,
-  computeDiff,
-  computeConfigOverride,
   isMultiExchangeConfig,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
@@ -55,8 +56,6 @@ const {
   getBaseCurrency,
   getQuoteCurrency,
   productIdMatchesPair,
-  getDeletedPairs,
-  clearDeletedPair,
   maskSecret,
   isMaskedSecret,
   MERGE_PROXIMITY_BOUNDS,
@@ -76,62 +75,75 @@ const getDefaultPair = (exchange) => configReader.getDefaultPair(exchange, repor
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
  */
 
+const CONFIG_LOCK_DIR = '.config-write.lock';
+
+// Never steal by age or PID: after a crash, an operator must stop all writers
+// before removing this directory (a full cold start sweeps it). A bounded wait
+// lets concurrent writers finish normally and fails closed if ownership cannot
+// be established.
 /**
- * Atomically replace the user override file (data/config.json) with `override`.
- *
- * Split out of `saveConfig` so backup restore can rebuild the override file at
- * an explicit path (temp-directory tests, and the restore path that reconstructs
- * overrides against the destination's base config) without going through the
- * live config cache (issue #430).
- *
- * @param {Object} override - Base-relative override object to persist
+ * @template T
+ * @param {string} dataDir
+ * @param {() => T} action
+ * @param {number} [timeoutMs]
+ * @returns {T}
+ */
+const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => withUnreclaimedLock(
+  path.join(dataDir, CONFIG_LOCK_DIR),
+  { waitMs: timeoutMs, pollMs: 20 },
+  action,
+  () => new Error(`Config write lock busy: ${CONFIG_LOCK_DIR}; see UPGRADE.md`),
+);
+
+/**
+ * The on-disk form of a complete configuration: the format marker first, then
+ * the configuration itself.
+ * @param {Object} config - Complete configuration
+ * @returns {Object}
+ */
+const toStoredConfig = (config) => ({ [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION, ...config });
+
+/**
+ * Atomically replace data/config.json with `value`, preserving its mode
+ * (0600 for a new file, since it can hold the Telegram token).
+ * @param {Object} value - Object to persist
  * @param {string} [file] - Target path; defaults to the live data/config.json
  * @returns {void}
  */
-const writeUserConfigFile = (override, file = getUserConfigFile()) => {
+const writeUserConfigFile = (value, file = getUserConfigFile()) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  atomicWriteSync(file, JSON.stringify(override, null, 2), { preserveMode: true });
+  atomicWriteSync(file, JSON.stringify(value, null, 2), { preserveMode: true });
 };
 
 /**
- * Write `config` to the user config file. The caller MUST already hold the
- * config write lock (`withConfigWriteLock`) — see `saveConfig`/`mutateConfig`.
- * @param {MultiExchangeConfig} config - Full merged configuration to save
+ * Write `config` to data/config.json as the complete configuration. The
+ * caller MUST already hold the config write lock (`withConfigWriteLock`) —
+ * see `saveConfig`/`mutateConfig`.
+ * @param {MultiExchangeConfig} config - Full configuration to save
  * @returns {void}
  */
 const writeConfigLocked = (config) => {
-  const baseFile = resolveBaseConfigFile();
-  // Guard the parse the same way loadRawConfig does (#185): the base config
-  // can be transiently unreadable (mid-write from another process, disk
-  // hiccup), and a raw SyntaxError here would abort the whole save — and the
-  // caller (e.g. updateRegimeConfig) has already mutated its own working
-  // copy expecting saveConfig to either persist it or throw a clear error.
-  let base;
-  try {
-    base = fs.existsSync(baseFile)
-      ? JSON.parse(fs.readFileSync(baseFile, 'utf8'))
-      : {};
-  } catch (err) {
-    throw jsonReadError(err, 'saveConfig base config');
+  const stored = structuredClone(config);
+  // The retired celestial flag stays readable for the engine's startup
+  // warning until the next settings save drops it. Saved configs can contain
+  // flat exchange funds, nested pairs, or a legacy flat single-exchange root.
+  for (const block of Object.values(stored.exchanges || { coinbase: stored })) {
+    delete block?.regime?.[LEGACY_CELESTIAL_FLAG];
+    for (const fund of Object.values(block?.pairs || {})) delete fund?.regime?.[LEGACY_CELESTIAL_FLAG];
   }
-  const userFile = getUserConfigFile();
-  const selected = fs.existsSync(userFile) ? readConfigObject(userFile) : {};
-  // Explicit selections (including upgrade pins) survive a later base that
-  // happens to equal them. Only deleting the override opts back into defaults.
-  writeUserConfigFile(computeConfigOverride(base, config, selected));
+  writeUserConfigFile(toStoredConfig(stored));
   // Bust the cache so the next read picks up our write immediately, even
   // before the OS updates mtime.
   invalidateConfigCache();
 };
 
 /**
- * Save configuration to user config file (data/config.json).
- * Persists base differences plus existing explicit selections.
+ * Save the complete configuration to data/config.json.
  *
  * Only the write is serialized: `config` was read before the lock, so a key
  * another process wrote in between is reverted. Read-modify-write callers
  * must use `mutateConfig` instead (issue #1396).
- * @param {MultiExchangeConfig} config - Full merged configuration to save
+ * @param {MultiExchangeConfig} config - Full configuration to save
  * @returns {void}
  */
 const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => writeConfigLocked(config));
@@ -343,14 +355,9 @@ const getConfiguredExchanges = () => {
 };
 
 /**
- * Load → seed/normalize → mutate a single fund block → clear its deletion
- * tombstone → save. The shared write topology behind `updateFundConfig` and
- * `updateRegimeConfig` (issue #689) — before this helper existed the two
- * re-implemented `isNew` / seed-DEFAULTS / `isLegacy && pair === legacyPair` /
- * `normalizeExchangeBlock` independently and had already diverged: only
- * `updateFundConfig` cleared a fund's deletion tombstone (#441), so a regime
- * update on a tombstoned pair wrote into `pairs[pair].regime` while
- * `normalizeExchangeBlock` kept hiding that pair on every read.
+ * Load → seed/normalize → mutate a single fund block → save. The shared write
+ * topology behind `updateFundConfig` and `updateRegimeConfig` (issue #689), so
+ * the `isNew` / seed-DEFAULTS / legacy-flat handling cannot diverge.
  *
  * @param {string} exchange
  * @param {string} pair - Pair name
@@ -383,10 +390,6 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
     normalized.pairs[pair] = mutator(fundBlock, isNew);
     config.exchanges[exchange] = normalized;
   }
-
-  // Writing a fund re-establishes it: drop any deletion tombstone so a re-add
-  // of a previously removed pair isn't suppressed on the next load (#441).
-  config.exchanges[exchange] = clearDeletedPair(config.exchanges[exchange], pair);
 });
 
 /**
@@ -521,10 +524,6 @@ const removeFund = (exchange, pair) => mutateConfig((config) => {
   }
 
   delete normalized.pairs[pair];
-  // Deleting the key is not enough on its own: saveConfig persists only the
-  // diff against the base config.json, so a pair defined there would re-merge
-  // on the next load. Record an explicit tombstone (#441).
-  normalized[DELETED_PAIRS_KEY] = [...new Set([...getDeletedPairs(normalized), pair])];
   config.exchanges[exchange] = normalized;
 });
 
@@ -649,21 +648,51 @@ const updateExchangeRegimeConfig = (exchange, updates) => (
 // Settings share fund writes' lock and fresh read through mutateConfig.
 const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({ loadConfig, mutateConfig });
 const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressivenessSettings({
-  loadConfig, mutateConfig, computeDiff, configLogger, validateRegimeConfig,
+  loadConfig, mutateConfig, configLogger, validateRegimeConfig,
 });
 const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig });
 const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({ loadConfig, mutateConfig });
 const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({ loadConfig, mutateConfig });
 const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({ loadConfig, mutateConfig });
 
-const initializeConfigBase = () => {
-  const result = reconcileBaseConfig({ dataDir: pathsModule.DATA_DIR, baseConfigFile: resolveBaseConfigFile(), logger: configLogger });
-  if (result.pins.length) invalidateConfigCache();
-  return result;
-};
+/**
+ * Make data/config.json the complete configuration before anything loads
+ * funds. Run once per gateway/engine start, under the config write lock.
+ *
+ * - No data/config.json: seed it from the base config.json (or the shipped
+ *   config.example.json). Later edits to either never reach this install.
+ * - A pre-#2534 sparse override: write the configuration it resolves to
+ *   (see `readStoredConfig`), so the install keeps running exactly what it
+ *   ran before the upgrade.
+ * - Complete: nothing to do.
+ *
+ * The retired base snapshot is removed only after the complete file is
+ * durable; a crash in between leaves a complete file and the next start
+ * finishes the removal. A corrupt file fails closed without being replaced.
+ * @param {{dataDir?: string, baseConfigFile?: string}} [paths] - Overrides for tests
+ * @returns {{source: 'complete' | 'legacy' | 'seed'}}
+ */
+const initializeConfig = ({ dataDir = pathsModule.DATA_DIR, baseConfigFile = resolveBaseConfigFile() } = {}) => (
+  withConfigWriteLock(dataDir, () => {
+    const userConfigFile = path.join(dataDir, 'config.json');
+    const { config, source } = readStoredConfig({ userConfigFile, baseConfigFile });
+    if (source !== 'complete') {
+      writeUserConfigFile(toStoredConfig(config), userConfigFile);
+      invalidateConfigCache();
+      configLogger.info(source === 'seed'
+        ? '✅ [config] Created data/config.json from the base configuration; edit settings in the admin UI from now on'
+        : '✅ [config] Upgraded data/config.json to store the complete configuration; base config edits no longer apply', { source });
+    }
+    fs.rmSync(path.join(dataDir, LEGACY_BASE_SNAPSHOT_FILENAME), { force: true });
+    return { source };
+  })
+);
 
 module.exports = {
-  initializeConfigBase,
+  initializeConfig,
+  CONFIG_LOCK_DIR,
+  withConfigWriteLock,
+  toStoredConfig,
   BACKUP_INTERVAL_BOUNDS,
   loadConfig,
   saveConfig,
@@ -743,13 +772,9 @@ module.exports = {
   // Secret handling
   maskSecret,
   isMaskedSecret,
-  computeDiff,
   resolveFundConfig,
   resolveRegimeConfig,
-  DELETED_PAIRS_KEY,
   EXCHANGE_LEVEL_KEYS,
-  getDeletedPairs,
-  clearDeletedPair,
   omitExcludedGlobals,
   PAIR_RE,
   STRICT_PAIR_RE,

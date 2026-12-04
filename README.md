@@ -147,7 +147,7 @@ Sentinel RSS feeds use public destinations by default. To add a trusted LAN or T
 git clone https://github.com/atomantic/critical-mass.git
 cd critical-mass
 npm run install:all   # Install both server and admin UI dependencies
-cp config.example.json config.json  # Copy example config and customize
+cp config.example.json config.json  # Optional: customize the first-start configuration
 ```
 
 ### Docker Compose on Linux
@@ -211,6 +211,14 @@ Create exchange-specific key files in the `data/` directory:
 
 ### Bot Settings (`config.json`)
 
+On first start, the gateway copies `config.json` (or `config.example.json`
+when there is no `config.json`) to `data/config.json`. From then on,
+`data/config.json` holds the complete live configuration: change settings in
+the admin UI. Later edits to `config.json` or `config.example.json`, including
+ones that arrive with an upgrade, do not change an existing installation. To
+edit `data/config.json` by hand, stop the gateway and then the engines first,
+as described in [UPGRADE.md](UPGRADE.md).
+
 Each exchange can run either the fixed DCA strategy or the adaptive regime strategy:
 
 ```json
@@ -246,7 +254,6 @@ Simple DCA is disabled by default. The example explicitly opts in with
 enable scheduled DCA trades or the DCA trade API/CLI. Keep the global switch
 false for a regime-only installation. Review every enabled DCA fund's budget
 and `dryRun` setting before enabling it; the switch applies across exchanges.
-Restart the gateway after editing the base configuration.
 
 **Simple DCA is deprecated.** Scheduled DCA, Backtest, Optimizer and the legacy
 CLI continue to work during this release. Before upgrading past it, check the

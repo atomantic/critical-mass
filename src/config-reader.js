@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Shared disk reader for the base config and user overrides.
+ * Shared disk reader for data/config.json, the complete operator configuration.
  * @typedef {(diagnostic: ReturnType<typeof jsonReadError>, configFile: string) => void} ReloadFailureHandler
  * @typedef {{fresh?: boolean, onReloadFailed?: ReloadFailureHandler}} ReadOptions
  */
@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const pathsModule = require('./paths');
 const { jsonReadError } = require('./json-diagnostics');
-const { mergeConfig, normalizeToMultiExchange, getDeletedPairs } = require('./config-schema');
+const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');
+const { isPlainObject } = require('./value-guards');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const EXAMPLE_CONFIG_FILE = path.join(__dirname, '..', 'config.example.json');
@@ -19,16 +20,76 @@ const getUserConfigFile = () => path.join(pathsModule.DATA_DIR, 'config.json');
 // isolated test processes can redirect user config without touching live data.
 const USER_CONFIG_FILE = getUserConfigFile();
 
-// Resolve the effective base-config path. config.json is git-ignored (it holds
-// the operator's real allocations/capital), so a fresh clone won't have one —
-// fall back to the committed config.example.json so the app boots out of the
-// box with safe dry-run defaults. Operator overrides still land in
-// data/config.json and merge on top either way.
+// Resolve the seed config. config.json is git-ignored (it holds the operator's
+// real allocations/capital), so a fresh clone won't have one — fall back to
+// the committed config.example.json so the app boots out of the box with safe
+// dry-run defaults. A complete data/config.json never consults it.
 const resolveBaseConfigFile = () =>
   fs.existsSync(BASE_CONFIG_FILE) ? BASE_CONFIG_FILE : EXAMPLE_CONFIG_FILE;
 
-// In-process cache for the merged config. Invalidated when either the base
-// or user config file's mtime changes, so external edits (e.g. from another
+/** Pre-#2534 record of the base a sparse data/config.json was last resolved against. */
+const LEGACY_BASE_SNAPSHOT_FILENAME = 'config-base.snapshot.json';
+/** @param {string} userConfigFile */
+const legacySnapshotFileFor = (userConfigFile) => path.join(path.dirname(userConfigFile), LEGACY_BASE_SNAPSHOT_FILENAME);
+
+const _statMtimeMs = (file) => {
+  try { return fs.statSync(file).mtimeMs; } catch { return 0; }
+};
+
+/**
+ * Parse a config file that must hold a JSON object. Failures become a
+ * sanitized `jsonReadError` diagnostic tagged with the file's logical name.
+ * @param {string} file
+ * @param {string} label - Logical name for diagnostics
+ * @returns {Record<string, any>}
+ */
+const readConfigObject = (file, label) => {
+  let text;
+  let value;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+    value = JSON.parse(text);
+    if (!isPlainObject(value)) throw new Error('Expected a configuration object');
+  } catch (error) {
+    throw Object.assign(jsonReadError(error, label, text), { configFile: label });
+  }
+  return value;
+};
+
+/**
+ * Read the stored configuration from explicit paths.
+ *
+ * A data/config.json carrying the format marker is complete and is returned
+ * without consulting any other file. Without the marker it is a pre-#2534
+ * sparse override: it resolves against the base it was last reconciled with
+ * (the legacy base snapshot, falling back to the current seed) so the result
+ * is exactly the configuration that install last ran. With no data/config.json
+ * the seed itself is the configuration. A format this build does not know is
+ * refused.
+ *
+ * @param {{userConfigFile: string, baseConfigFile: string}} paths
+ * @returns {{config: Record<string, any>, source: 'complete' | 'legacy' | 'seed'}}
+ * @throws {Error} A `jsonReadError` diagnostic naming the unreadable file
+ */
+const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
+  const readOptional = (file, label) => (_statMtimeMs(file) > 0 ? readConfigObject(file, label) : null);
+  const stored = readOptional(userConfigFile, 'user config');
+  if (stored && Object.hasOwn(stored, CONFIG_FORMAT_KEY)) {
+    const { [CONFIG_FORMAT_KEY]: format, ...config } = stored;
+    if (format === CONFIG_FORMAT_VERSION) return { config, source: 'complete' };
+    // A newer build's format is not a legacy override; reading it as one
+    // would merge the seed back in.
+    throw Object.assign(new Error(`user config: unsupported ${CONFIG_FORMAT_KEY} ${JSON.stringify(format)} (expected ${CONFIG_FORMAT_VERSION}); upgrade critical-mass`), {
+      code: 'ERR_CONFIG_FORMAT', configFile: 'user config',
+    });
+  }
+  const snapshot = stored ? readOptional(legacySnapshotFileFor(userConfigFile), 'legacy base snapshot') : null;
+  const base = snapshot ?? readOptional(baseConfigFile, 'base config') ?? {};
+  return stored ? { config: materializeLegacyConfig(base, stored), source: 'legacy' } : { config: base, source: 'seed' };
+};
+
+// In-process cache for the stored config. Invalidated when the mtime of any
+// file it may be read from changes, so external edits (e.g. from another
 // process) are picked up automatically. This eliminates O(N) disk reads
 // when a single request fans out across many funds.
 /** @type {Record<string, any> | null} */
@@ -41,12 +102,8 @@ let _configCacheKey = null;
 // the next clean load (#185 review).
 let _configReloadFailedLogged = false;
 
-const _statMtimeMs = (file) => {
-  try { return fs.statSync(file).mtimeMs; } catch { return 0; }
-};
-
 /**
- * Drop the in-process merged-config cache so the next read comes from disk.
+ * Drop the in-process config cache so the next read comes from disk.
  *
  * Normally the mtime-keyed cache self-invalidates, but a backup restore
  * rewrites `config.json` wholesale and must not depend on filesystem timestamp
@@ -68,41 +125,30 @@ const invalidateConfigCache = () => {
 const _resetConfigCacheForTests = invalidateConfigCache;
 
 /**
- * Load raw configuration from base config, with user overrides from data/config.json merged on top.
+ * Load the raw stored configuration (see `readStoredConfig`).
  * @param {ReadOptions} [options]
  *   A fresh read bypasses the cache and rejects a corrupt file, as required before a write.
  * @returns {Record<string, any>} Raw configuration object
  */
 const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
-  const baseFile = resolveBaseConfigFile();
-  const userConfigFile = getUserConfigFile();
-  const baseMtime = _statMtimeMs(baseFile);
-  const userMtime = _statMtimeMs(userConfigFile);
-  const cacheKey = `${baseFile}|${baseMtime}|${userConfigFile}|${userMtime}`;
+  const paths = { userConfigFile: getUserConfigFile(), baseConfigFile: resolveBaseConfigFile() };
+  const cacheKey = [paths.userConfigFile, paths.baseConfigFile, legacySnapshotFileFor(paths.userConfigFile)]
+    .map((file) => `${file}|${_statMtimeMs(file)}`).join('|');
   if (!fresh && _configCache && _configCacheKey === cacheKey) {
     return _configCache;
   }
-  // Guard JSON.parse: loadRawConfig runs inside setInterval/setTimeout
-  // callbacks (server.js exchange refresh, regime-engine updateMetrics →
+  // Guard the read: loadRawConfig runs inside setInterval/setTimeout callbacks
+  // (server.js exchange refresh, regime-engine updateMetrics →
   // handleTpAdjustment), so a thrown SyntaxError is an uncaught exception that
   // KILLS the whole gateway/engine — taking down live trading with no recovery
-  // (observed crashing the gateway 2026-04-28 and the cryptocom engine
-  // 2026-05-18 on a transient empty/partial read). The atomic write in
-  // saveConfig (#123) only protects USER_CONFIG_FILE; the base config is still
-  // exposed, and external corruption can hit either file. On a parse failure
-  // with a last-good cache in hand, keep running on it; only a cold-start
-  // failure (no cache yet) rethrows so the operator repairs before the engine
-  // boots on the wrong config — mirroring fill-ledger.js's cold-start contract
-  // (issue #185).
-  let base;
-  let user;
-  let configFile = 'base config';
+  // (observed on a transient empty/partial read). On a read failure with a
+  // last-good cache in hand, keep running on it; only a cold-start failure (no
+  // cache yet) rethrows so the operator repairs before the engine boots on the
+  // wrong config — mirroring fill-ledger.js's cold-start contract (#185).
+  let config;
   try {
-    base = baseMtime > 0 ? JSON.parse(fs.readFileSync(baseFile, 'utf8')) : {};
-    configFile = 'user config';
-    user = userMtime > 0 ? JSON.parse(fs.readFileSync(userConfigFile, 'utf8')) : {};
-  } catch (err) {
-    const diagnostic = jsonReadError(err, configFile);
+    ({ config } = readStoredConfig(paths));
+  } catch (diagnostic) {
     if (!fresh && _configCache) {
       // Leave _configCacheKey stale so the next call retries the read and picks
       // up the repaired file immediately once it parses cleanly again. Warn once
@@ -110,7 +156,7 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
       // otherwise flood every process's log. Operators must still notice their
       // change didn't take effect; the engine keeps running on last-good config.
       if (!_configReloadFailedLogged && onReloadFailed) {
-        onReloadFailed(diagnostic, configFile);
+        onReloadFailed(diagnostic, diagnostic.configFile);
         _configReloadFailedLogged = true;
       }
       return _configCache;
@@ -118,7 +164,7 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
     throw diagnostic;
   }
   _configReloadFailedLogged = false; // clean load — re-arm the failure warning
-  _configCache = Object.keys(user).length ? mergeConfig(base, user) : base;
+  _configCache = config;
   _configCacheKey = cacheKey;
   return _configCache;
 };
@@ -156,22 +202,19 @@ const getDefaultPair = (exchange, onReloadFailed) => {
   const config = normalizeToMultiExchange(loadRawConfig({ onReloadFailed }));
   const block = config.exchanges?.[exchange];
   if (!block) return null;
-  // Tombstoned pairs are skipped so a deleted fund can never become an
-  // exchange's default (#441). Filtered inline rather than via
-  // normalizeExchangeBlock to keep the legacy-flat semantics exactly as they
-  // were: a flat block with no productId still resolves to null, not DEFAULTS.
-  const deleted = new Set(getDeletedPairs(block));
   if (block.pairs && typeof block.pairs === 'object') {
-    const keys = Object.keys(block.pairs).filter((p) => !deleted.has(p));
+    const keys = Object.keys(block.pairs);
     return keys.length > 0 ? keys[0] : null;
   }
-  return (block.productId && !deleted.has(block.productId)) ? block.productId : null;
+  return block.productId || null;
 };
 
 module.exports = {
   USER_CONFIG_FILE,
   getUserConfigFile,
   resolveBaseConfigFile,
+  LEGACY_BASE_SNAPSHOT_FILENAME,
+  readStoredConfig,
   invalidateConfigCache,
   _resetConfigCacheForTests,
   loadRawConfig,

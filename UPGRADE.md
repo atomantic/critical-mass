@@ -63,6 +63,50 @@ Critical Mass. The production image and CI use Node.js 26.
 
 ---
 
+## `data/config.json` Holds the Complete Configuration
+
+`data/config.json` now stores the complete configuration instead of only the
+settings that differ from the root `config.json` (or the image's
+`config.example.json`). The root file is only the starting point for a new
+installation.
+
+- **First start.** When there is no `data/config.json`, gateway or engine
+  startup copies the root `config.json`, or `config.example.json` when there is
+  none, into it. Change settings in the admin UI from then on.
+- **Existing installations.** The first start of this release writes the
+  configuration the installation last ran into `data/config.json`. That
+  configuration is your saved settings resolved against the base recorded in
+  `data/config-base.snapshot.json`, or against the current root config when
+  there is no snapshot. Deleted funds stay deleted and restored settings stay
+  as restored. Startup then deletes the snapshot and logs `Upgraded
+  data/config.json to store the complete configuration`. Defaults that this or
+  a later release adds to `config.example.json` are not applied; a new setting
+  uses its built-in default.
+- **Root config edits no longer apply.** Changes to `config.json` or
+  `config.example.json`, including those an upgrade brings, never change an
+  existing installation. To edit a setting by hand, stop the gateway and then
+  the engines, edit `data/config.json`, and start the engines followed by the
+  gateway. Keep its `"configFormat": 2` entry; without it the file is read as
+  an old partial override.
+- **Write safety.** Startup and settings writes are atomic and serialized by
+  `data/.config-write.lock`, and each settings write re-reads
+  `data/config.json` after taking the lock, so concurrent engine and gateway
+  updates to different keys all persist. If a crash leaves the lock behind, the
+  next full start via `npm start`, `npm run upgrade`, or the Docker entrypoint
+  clears it before starting any writers. A corrupt `data/config.json` or
+  snapshot blocks startup without replacing either file.
+- **Backups.** Archives still carry the non-secret settings in their manifest
+  and never include `data/config.json`, which can hold credentials. Archives
+  from earlier releases restore as before. A restore writes the archived funds
+  and portable settings into the destination's complete configuration and
+  keeps the destination's Telegram and Sentinel credentials.
+- **Rollback.** Restore a backup taken before the upgrade rather than starting
+  an older build on the upgraded data. An older build reads the complete file
+  as a partial override, so a fund you deleted that its root `config.json`
+  still defines comes back.
+
+---
+
 ## Orphan Gate: Releasing an Entry by Hand
 
 A fund records its own stray (orphaned) sell orders in an orphan gate, saved in
@@ -230,52 +274,6 @@ check the marker, so the guard only protects rollbacks from this release onward.
 
 ---
 
-## Base Defaults Stay Pinned Across Upgrades (v2.28.0)
-
-Gateway and engine startup now record the full parsed base configuration in
-`data/config-base.snapshot.json`. Before loading fund settings, a later startup
-compares that snapshot with the current root `config.json` (or the image's
-`config.example.json`). Changed or removed defaults absent from `data/config.json`
-are pinned to their previous values in that override file. Each pin produces a
-warning naming the setting and its old/new defaults; credential values are redacted.
-Explicit overrides win, unchanged values are untouched, and newly introduced
-settings receive their new defaults. Arrays are treated as a single setting.
-
-The first startup only records a baseline. **It cannot recover defaults from an
-older image that never wrote a snapshot.** Check risk limits on this first upgrade
-against your previous configuration or backup. Subsequent upgrades preserve them.
-A later settings save retains explicit pins, even if a future base temporarily
-matches their value.
-
-To adopt a new default for one setting, stop the gateway and then the engines
-using the ordered shutdown below, remove that leaf from `data/config.json`, and
-restart the engines followed by the gateway. Do this **after** the upgrade's first
-successful startup has advanced the snapshot; otherwise reconciliation will pin
-that setting again. Keep the snapshot intact. For example, remove only
-`regime.maxDrawdownPercent` inside the relevant exchange/pair override to adopt
-its current base value. Other settings remain selected.
-
-Snapshot and override writes are atomic, and concurrent startup/settings writes
-are serialized by `data/.config-write.lock`. Settings writes re-read
-`data/config.json` after taking the lock, so concurrent engine and gateway updates
-to different keys all persist. If a crash leaves the lock behind, the next full
-start via `npm start`, `npm run upgrade`, or the Docker entrypoint clears it before
-starting any writers.
-A corrupt override or snapshot blocks startup without replacing either file.
-An unreadable base skips reconciliation and retains the existing config reader's
-last-good/cold-start failure behavior.
-
-The snapshot is private configuration (0600 when created) and can contain secrets.
-Application backup archives continue to carry the non-secret effective settings
-in their existing manifest, excluding the raw base snapshot and lock artifacts.
-Restore reconstructs the override and records the destination base snapshot in
-the same rollback transaction. A foreign snapshot in an archive is replaced with
-the destination base, so it cannot repin source defaults after restoration.
-Whole-volume filesystem backups should retain the snapshot with the data directory
-and protect it as carefully as `data/config.json`.
-
----
-
 ## Dry-Run State Storage & Simulation Age Limit
 
 Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
@@ -326,14 +324,14 @@ Backup archives store data files at the paths they had on the source machine, so
 
 ### Why
 
-`data/config.json` stores only the *difference* between your effective configuration and the machine-local base `config.json` (or, on a fresh clone, the shipped `config.example.json`). If your funds are defined in the base file — the normal native-install layout — then saving an unchanged configuration produces an empty override, and a backup of the data directory carried **no fund identity at all**.
+Before the complete [`data/config.json`](#dataconfigjson-holds-the-complete-configuration), that file stored only the *difference* between your effective configuration and the machine-local base `config.json` (or, on a fresh clone, the shipped `config.example.json`). If your funds were defined in the base file — the normal native-install layout — then saving an unchanged configuration produced an empty override, and a backup of the data directory carried **no fund identity at all**.
 
 Restoring such an archive onto a fresh clone recovered the state files of, say, `coinbase/ETH-USDC` with a `1234` allocation, while the destination's effective configuration still said `BTC-USDC` at `10000`. The original fund was stranded and its capital settings were lost.
 
 ### What changed
 
 - Archives now contain **`backup-manifest.json`**: a versioned, schema-allowlisted snapshot of the *effective* non-secret configuration — every configured pair identity, its capital settings and its full regime (strategy) block, already materialized so it depends on no base file.
-- Restore validates the manifest, reconstructs `data/config.json` against **the destination's** base config, and verifies in memory that loading the result reproduces the archived funds — all **before** a single destination file is written.
+- Restore validates the manifest, applies it to **the destination's** configuration, and verifies in memory that loading the result reproduces the archived funds — all **before** a single destination file is written.
 - Secrets never enter the manifest: `notifications` (Telegram bot token) and `sentinel` (AI classification credentials) are excluded by allowlist, and a restore leaves the destination's own copies of both untouched. API keys (`*-keys.json`) are excluded from the archive as before.
 - The restore confirmation screen (Settings → Backups) shows a pre-flight compatibility report listing exactly which funds the archive would restore.
 

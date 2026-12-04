@@ -97,12 +97,8 @@ describe('fund-paths getExchangeDataDir seam (issue #1973)', () => {
 
     const configFile = path.join(root, 'config.json');
     fs.writeFileSync(configFile, JSON.stringify({
-      exchanges: {
-        coinbase: {
-          pairs: { 'SOL-USDC': {}, 'ETH-USDC': {} },
-          deletedPairs: ['SOL-USDC'],
-        },
-      },
+      configFormat: 2,
+      exchanges: { coinbase: { pairs: { 'ETH-USDC': {}, 'SOL-USDC': {} } } },
     }));
     const expected = path.join(root, 'coinbase', 'ETH-USDC');
     invalidateConfigCache();

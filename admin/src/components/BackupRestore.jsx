@@ -85,7 +85,7 @@ function BackupRestore() {
   const [blockedBy, setBlockedBy] = useState(null)
   // Pre-flight result for the selected archive: whether it carries a #430
   // configuration manifest, which funds it would restore, and whether that
-  // replays cleanly onto THIS machine's base config. Read-only — fetched when
+  // replays cleanly onto THIS machine's configuration. Read-only — fetched when
   // the operator selects an archive, before any restore is submitted.
   const [deleting, setDeleting] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)

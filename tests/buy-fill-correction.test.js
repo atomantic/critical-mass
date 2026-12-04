@@ -215,14 +215,14 @@ describe('terminal buy economic reconciliation (#836)', () => {
   });
 
   it('preserves capital idempotency metadata through configuration snapshot restoration', () => {
-    const { buildConfigSnapshot, validateConfigSnapshot, reconstructConfigOverride } = require('../src/config-snapshot');
+    const { buildConfigSnapshot, validateConfigSnapshot, restoreConfigFromSnapshot } = require('../src/config-snapshot');
     const source = { exchanges: { coinbase: { pairs: { [PAIR]: { productId: PAIR,
       regime: { maxUsdcDeployed: 998, appliedBuyCorrections: ['actual'], buyCorrectionCapitalRemainder: 0.003 } } } } } };
     const snapshot = buildConfigSnapshot(source);
     assert.equal(validateConfigSnapshot(snapshot).valid, true);
-    const restored = reconstructConfigOverride({ snapshot, baseConfig: { exchanges: { coinbase: { pairs: { [PAIR]: { productId: PAIR } } } } } });
+    const restored = restoreConfigFromSnapshot({ snapshot, destinationConfig: { exchanges: { coinbase: { pairs: { [PAIR]: { productId: PAIR } } } } } });
     assert.equal(restored.ok, true);
-    const regime = restored.override.exchanges.coinbase.pairs[PAIR].regime;
+    const regime = restored.config.exchanges.coinbase.pairs[PAIR].regime;
     assert.deepEqual(regime.appliedBuyCorrections, ['actual']);
     near(regime.buyCorrectionCapitalRemainder, 0.003);
     config = { ...config, ...regime };

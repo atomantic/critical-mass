@@ -46,15 +46,18 @@ for (const k of ["coinbase", "gemini", "cryptocom"]) {
 }
 ' || fail "packaged loader did not resolve the seeded funds"
 
-# 3. An existing data/config.json overlays the seed without resetting it.
+# 3. Startup upgrades a pre-complete partial data/config.json onto the seed
+#    into the complete configuration, keeping its saved settings.
 run -e '
 const fs = require("fs");
 fs.writeFileSync("/app/data/config.json", JSON.stringify({ exchanges: { gemini: { dryRun: false } } }));
 const c = require("/app/src/config-utils");
+c.initializeConfig();
+if (JSON.parse(fs.readFileSync("/app/data/config.json", "utf8")).configFormat !== 2) throw new Error("data/config.json not upgraded");
 const cfg = c.loadConfig();
-if (cfg.exchanges.gemini.dryRun !== false) throw new Error("overlay not applied");
-if (!cfg.exchanges.cryptocom || !cfg.exchanges.coinbase) throw new Error("overlay dropped seeded exchanges");
-' || fail "user config overlay failed"
+if (cfg.exchanges.gemini.dryRun !== false) throw new Error("saved setting lost");
+if (!cfg.exchanges.cryptocom || !cfg.exchanges.coinbase) throw new Error("upgrade dropped seeded exchanges");
+' || fail "partial user config upgrade failed"
 
 # 4. The documented Up Dip reset command is available in the runtime image.
 docker run --rm --network none --entrypoint sh "$IMAGE" -ec '

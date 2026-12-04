@@ -48,13 +48,10 @@ const BASE_CONFIG = {
   },
 };
 
-// Mirrors void's layout: the full config (with the dead keys) lives in the BASE
-// config.json; saveConfig writes only a diff to the USER data/config.json, and
-// loads deepMerge base+user. This is the exact arrangement that makes the
-// self-heal-on-disk impossible — the test pins the real contract: the save
-// succeeds and the dropped keys never enter the persisted user overrides.
+// The seed config.json holds the fund; the first save writes the complete
+// configuration to data/config.json.
 const setupFsMocks = (base) => {
-  let userData = null; // the user-override diff written by saveConfig
+  let userData = null; // the complete configuration written by saveConfig
   configUtils._resetConfigCacheForTests();
 
   mock.method(fs, 'existsSync', (filePath) => {
@@ -111,8 +108,8 @@ const invoke = async (app, key, req = {}) => {
 describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = () => {
-    const fsMocks = setupFsMocks(BASE_CONFIG);
+  const setup = (base = BASE_CONFIG) => {
+    const fsMocks = setupFsMocks(base);
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },
@@ -138,23 +135,25 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
     assert.equal(res.body.success, true);
   });
 
-  it('persists the dryRun change and never writes the dead keys into the overrides', async () => {
-    const { app, fsMocks } = setup();
+  it('persists the dryRun change and never writes dead keys from the request', async () => {
+    const clean = structuredClone(BASE_CONFIG);
+    clean.exchanges.coinbase.pairs['BTC-USDC'].regime = { enabled: true, baseSizeUsdc: 50 };
+    const { app, fsMocks } = setup(clean);
     const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
-    await invoke(app, 'PUT /api/:exchange/config', reqFor({ ...got.body, dryRun: false }));
+    const deadKeys = BASE_CONFIG.exchanges.coinbase.pairs['BTC-USDC'].regime;
+    await invoke(app, 'PUT /api/:exchange/config', reqFor({ ...got.body, dryRun: false, regime: { ...got.body.regime, ...deadKeys } }));
 
     const after = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
     assert.equal(after.body.dryRun, false, 'dryRun change must persist');
     assert.equal(after.body.regime.baseSizeUsdc, 50, 'known regime field must survive');
     assert.equal(after.body.regime.enabled, true, 'known regime field must survive');
 
-    // The dropped keys must never be written into the persisted user overrides
-    // (they stay inert in the base file but are never propagated forward or to
-    // the engine). Assert against what saveConfig actually wrote to disk.
+    // The dropped keys must never reach the stored configuration (or, through
+    // it, the engine). Assert against what saveConfig actually wrote to disk.
     const written = JSON.stringify(fsMocks.user());
-    assert.ok(!written.includes('satelliteTpEnabled'), 'dead key must not enter saved overrides');
-    assert.ok(!written.includes('tpMergeMinImprovementPct'), 'dead key must not enter saved overrides');
-    assert.ok(!written.includes('maxSatelliteOrders'), 'dead key must not enter saved overrides');
+    assert.ok(!written.includes('satelliteTpEnabled'), 'dead key must not be saved');
+    assert.ok(!written.includes('tpMergeMinImprovementPct'), 'dead key must not be saved');
+    assert.ok(!written.includes('maxSatelliteOrders'), 'dead key must not be saved');
   });
 
   it('keeps the engine-written correction metadata through a full save', async () => {
@@ -191,8 +190,8 @@ describe('PUT /api/:exchange/config keeps engine-credited capital (#1395)', () =
     ({ buildSavePayload } = await import('../admin/src/utils/configSavePayload.mjs'));
   });
 
-  const setup = () => {
-    const fsMocks = setupFsMocks(BASE_CONFIG);
+  const setup = (base = BASE_CONFIG) => {
+    const fsMocks = setupFsMocks(base);
     configUtils.updateRegimeConfig('coinbase', 'BTC-USDC', { maxUsdcDeployed: 1000 });
     const ipcCalls = [];
     const app = createFakeApp();
@@ -427,8 +426,8 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
 describe('PUT /api/:exchange/config persists consolidation settings (#548)', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = () => {
-    const fsMocks = setupFsMocks(BASE_CONFIG);
+  const setup = (base = BASE_CONFIG) => {
+    const fsMocks = setupFsMocks(base);
     const app = createFakeApp();
     registerExchangeRoutes(app, {
       exchangeIPCMap: { coinbase: { request: () => Promise.resolve({ success: true }) } },

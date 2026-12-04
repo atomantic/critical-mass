@@ -453,7 +453,7 @@ describe('full restore stages and validates before quiescence', () => {
     fs.writeFileSync(dest.paths.baseConfigFile, '{');
     const result = await checkStaging(created.filename, {paths: dest.paths});
     assert.equal(result.code, 'destination-config-unreadable');
-    assert.match(result.error, /config.json: invalid JSON/);
+    assert.match(result.error, /base config: invalid JSON/);
   });
 
   it('passes a manifest archive that restores cleanly', async () => {
@@ -969,15 +969,19 @@ describe('full restore stages and validates before quiescence', () => {
     assert.match(check.error, /coinbase\/\[1\]\/state.json/);
   });
 
-  it('checks generated configuration destinations before stopping engines', async () => {
+  it('checks the generated configuration destination before stopping engines', async () => {
+    const source = makeInstall('source-generated-case', BASE);
+    const created = await createBackup({ paths: source.paths });
+    assert.equal(created.success, true, created.error);
     const dest = makeInstall('dest-generated-case', BASE);
-    const backups = path.join(dest.dataDir, 'backups');
-    fs.mkdirSync(backups);
-    const filename = 'backup-generated-case.zip';
-    archiveWithMembers(path.join(backups, filename), [{ name: 'state.json', content: '{}' }]);
-    const baseFile = path.join(dest.dataDir, 'CONFIG-BASE.SNAPSHOT.JSON');
-    fs.writeFileSync(baseFile, '{"keep":true}');
-    const options = { paths: dest.paths, acceptLegacyWithoutBase: true };
+    transfer(source, dest, created.filename);
+    const filename = created.filename;
+    // Restore writes data/config.json; an existing differently-cased alias
+    // must refuse the restore rather than be written through.
+    fs.rmSync(path.join(dest.dataDir, 'config.json'));
+    const aliasFile = path.join(dest.dataDir, 'CONFIG.JSON');
+    fs.writeFileSync(aliasFile, '{"keep":true}');
+    const options = { paths: dest.paths };
     const check = await checkStaging(filename, options);
     assert.equal(check.code, 'destination-path-unsafe');
     assert.equal((await inspectBackup(filename, options)).code, check.code);
@@ -990,7 +994,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(result.body.code, check.code);
     assert.deepEqual(calls, []);
     assert.equal((await restoreBackup(filename, options)).code, check.code);
-    assert.equal(fs.readFileSync(baseFile, 'utf8'), '{"keep":true}');
+    assert.equal(fs.readFileSync(aliasFile, 'utf8'), '{"keep":true}');
   });
 
   it('refuses case aliases of protected accounting, credentials, and journals', async () => {
