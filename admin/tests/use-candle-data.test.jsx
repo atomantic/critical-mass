@@ -755,12 +755,13 @@ describe('live observation eviction', () => {
   })
 
   it('computes optional indicator series only when requested', async () => {
-    const candles = Array.from({ length: 60 }, (_, i) => ({ timestamp: i * 60_000, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 }))
+    const candles = Array.from({ length: 120 }, (_, i) => ({ timestamp: i * 60_000, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 }))
     mockApi(['GET /api/candles/coinbase'], makeFetchMock({ '1m': candles }))
     const { result } = renderHook(() => useCandleData('coinbase', { defaultInterval: '1m', maxBucketsOverride: 30, overlays: ['rsi', 'atomoku'] }))
     await vi.waitFor(() => expect(result.current.chartData.length).toBe(30))
     const latest = result.current.chartData.at(-1)
     expect(latest.rsi).not.toBeNull()
+    expect(latest.atomokuConv).not.toBeNull()
     expect(latest.stochK).toBeNull()
     expect(latest.macdLine).toBeNull()
   })
