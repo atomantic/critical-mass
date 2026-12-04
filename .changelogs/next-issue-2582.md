@@ -1,0 +1,1 @@
+- Removed two obsolete offline UpDown research scripts: the zero-cost composite backtest and the finished Up-dip selection study. Use `validate-updown.js` (costed) and `backtest-up-dip.js` instead.

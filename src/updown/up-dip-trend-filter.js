@@ -9,8 +9,8 @@
  * and holds pass through unchanged. With fewer than smaPeriod daily candles it
  * reports "insufficient daily history" and blocks entries rather than guessing.
  *
- * This filter was chosen after the held-out results of
- * scripts/research-up-selection.js were visible (docs/updown-up-dip-setup.md),
+ * This filter was chosen after the held-out results of the selection research
+ * were visible (docs/updown-up-dip-setup.md; the research script was removed),
  * so it runs only as a second, clearly labelled paper book under live test.
  * Paper only; nothing here places orders.
  */

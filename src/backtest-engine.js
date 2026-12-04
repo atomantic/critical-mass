@@ -326,7 +326,7 @@ const getPriceData = async (intervals, intervalType = 'daily', exchange = 'coinb
   const nowSeconds = Math.floor(now / 1000);
 
   // Load existing cache if available (transparently accepts the legacy
-  // {candles} envelope so a cache written by scripts/backtest-updown.js is
+  // {candles} envelope so a cache written by the retired offline backtest is
   // never silently dropped — see #566).
   let cachedPrices = readPriceCache(cacheFile);
 
