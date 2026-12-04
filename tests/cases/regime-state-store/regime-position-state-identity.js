@@ -27,12 +27,14 @@ describe('positionState identity (issue #1594)', () => {
   it('a captured reference observes resetCycleBuys results', async () => {
     const eng = makeEngine();
     const captured = eng._getPositionState();
-    captured.cyclesCompleted = 3;
+    captured.cycleBuys = 2;
     eng._test.setRunning(true);
 
-    await eng.resetCycleBuys();
+    const result = await eng.resetCycleBuys();
 
+    assert.equal(result.success, true);
     assert.equal(eng._getPositionState(), captured);
+    assert.equal(captured.cycleBuys, 0);
   });
 
   it('a captured reference observes resetDryRun and drops stale keys', () => {
