@@ -78,6 +78,19 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
     assert.equal(status.market.lastPrice, 70);
   });
 
+  it('publishes the ledger fallback price it valued at when the live market has no ticker yet (#2642)', () => {
+    const status = buildStoppedRegimeStatus('coinbase', 'BTC-USD', {
+      config: { productId: 'BTC-USD' },
+      regimeState: makeRegimeState({
+        celestialBodies: [{ id: 'a', tier: 'asteroid', assetQty: 2, costBasis: 100 }, { id: 'b', tier: 'asteroid', assetQty: 1, costBasis: 60 }],
+      }),
+      fillLedger: makeFakeLedger({ fills: [{ price: 70, timestamp: 1 }] }),
+      market: { lastPrice: 0, bid: 0 },
+    });
+    assert.deepEqual(status.market, { lastPrice: 70, bid: 0, stale: true });
+    assert.equal(status.position.unrealizedPnL, 50);
+  });
+
   it('values the held position at the ledger fallback price, and at 0 without any price', () => {
     const regimeState = () => makeRegimeState({
       celestialBodies: [{ id: 'a', tier: 'asteroid', assetQty: 2, costBasis: 100 }, { id: 'b', tier: 'asteroid', assetQty: 1, costBasis: 60 }],
