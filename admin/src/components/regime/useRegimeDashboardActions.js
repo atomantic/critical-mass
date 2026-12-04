@@ -144,12 +144,11 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       addToast({ type: 'error', title: 'Set TP failed', message: 'Limit price must be above average cost' })
       return
     }
-    const endpoint = mode === 'pct' ? 'set-body-tp' : 'set-body-tp-price'
     const payload = mode === 'pct' ? { bodyId: tpEditModal.bodyId, tpPct: value } : { bodyId: tpEditModal.bodyId, limitPrice: value }
     setSettingTp(true)
     setTpError('')
     try {
-      const result = await post(endpoint, payload)
+      const result = await post('set-body-tp', payload)
       const data = result.data ?? {}
       if (result.ok && data.success) {
         fetchStatus()

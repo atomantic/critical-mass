@@ -99,7 +99,6 @@ beforeEach(() => {
     'POST /api/coinbase/regime/reset-cycle?pair=BTC-USDC',
     'POST /api/coinbase/regime/rollup-all?pair=BTC-USDC',
     'POST /api/coinbase/regime/rollup-body?pair=BTC-USDC',
-    'POST /api/coinbase/regime/set-body-tp-price?pair=BTC-USDC',
     'POST /api/coinbase/regime/set-body-tp?pair=BTC-USDC',
   ], replyToApi)
 })

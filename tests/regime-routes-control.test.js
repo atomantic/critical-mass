@@ -337,7 +337,7 @@ describe('Body TP and roll-up routes', () => {
   for (const [action, input] of [
     ['rollup-body', {}],
     ['set-body-tp', { tpPct: 12.5 }],
-    ['set-body-tp-price', { limitPrice: 0.045 }],
+    ['set-body-tp', { limitPrice: 0.045 }],
   ]) {
     it(`rejects missing, non-string and blank body IDs on ${action} without calling IPC`, async () => {
       const app = setupApp(() => assert.fail('invalid body ID reached IPC'));
@@ -363,11 +363,10 @@ describe('Body TP and roll-up routes', () => {
     ]);
   });
 
-  const invalidNumbers = [undefined, null, 0, -5, Infinity, NaN, 'Infinity', '12.5abc', [12.5], true, '', '   '];
+  const invalidNumbers = [0, -5, Infinity, NaN, 'Infinity', '12.5abc', [12.5], true, '', '   '];
 
-  for (const { action, field, invalid, valid, expected, error } of [
+  for (const { field, invalid, valid, expected, error } of [
     {
-      action: 'set-body-tp',
       field: 'tpPct',
       invalid: [...invalidNumbers, 51],
       valid: [12.5, ' 12.5 '],
@@ -375,7 +374,6 @@ describe('Body TP and roll-up routes', () => {
       error: /tpPct must be a number between 0 and 50/,
     },
     {
-      action: 'set-body-tp-price',
       field: 'limitPrice',
       invalid: invalidNumbers,
       valid: [0.045, ' 0.045 '],
@@ -383,7 +381,7 @@ describe('Body TP and roll-up routes', () => {
       error: /limitPrice must be a positive number/,
     },
   ]) {
-    const route = `POST /api/:exchange/regime/${action}`;
+    const route = 'POST /api/:exchange/regime/set-body-tp';
 
     it(`rejects invalid ${field} values without calling IPC`, async () => {
       const app = setupApp(() => assert.fail('invalid TP value reached IPC'));
@@ -405,10 +403,21 @@ describe('Body TP and roll-up routes', () => {
 
         assert.equal(res.statusCode, 200);
       }
-      const expectedCall = [`regime:${action}`, { bodyId: 'body-1', [field]: expected }, 'cryptocom', 'CRO_USD', 60_000];
+      const expectedCall = ['regime:set-body-tp', { bodyId: 'body-1', [field]: expected }, 'cryptocom', 'CRO_USD', 60_000];
       assert.deepEqual(request.mock.calls.map(call => call.arguments), [expectedCall, expectedCall]);
     });
   }
+
+  it('rejects set-body-tp with both or neither of tpPct and limitPrice without calling IPC', async () => {
+    const app = setupApp(() => assert.fail('ambiguous TP request reached IPC'));
+
+    for (const body of [{ tpPct: 5, limitPrice: 0.045 }, {}, { tpPct: null, limitPrice: null }]) {
+      const res = await invoke(app, 'POST /api/:exchange/regime/set-body-tp', reqFor({ bodyId: 'body-1', ...body }));
+
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body.error, /Provide exactly one of tpPct or limitPrice/);
+    }
+  });
 });
 
 // Issue #454: apply/preview/merge/createBody are read-only-vs-mutating

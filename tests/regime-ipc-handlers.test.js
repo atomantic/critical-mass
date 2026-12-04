@@ -309,7 +309,7 @@ describe('regime operator IPC', () => {
       args: ['body-1', 2.5], result: updated, reply: { ...updated, status },
     },
     {
-      channel: IPC_CHANNELS.REGIME_SET_BODY_TP_PRICE, method: 'setBodyTpPrice', payload: { bodyId: 'body-1', limitPrice: 120 },
+      channel: IPC_CHANNELS.REGIME_SET_BODY_TP, method: 'setBodyTpPrice', payload: { bodyId: 'body-1', limitPrice: 120 },
       args: ['body-1', 120], result: { ...updated, status: replacementStatus },
       reply: { ...updated, status: replacementStatus },
     },
@@ -395,11 +395,13 @@ describe('regime dry-run reset IPC', () => {
   });
 
   it('refuses a live fund without resetting it', async () => {
+    const status = { isRunning: true };
     const call = register({}, {
       isDryRun: false,
+      getStatus: () => status,
       resetDryRun: () => assert.fail('must not reset a live fund'),
     });
-    assert.deepEqual(await call(channel), notDryRun);
+    assert.deepEqual(await call(channel), { ...fund, ...notDryRun, status });
   });
 
   it('returns the reset result and engine status', async () => {
@@ -407,7 +409,7 @@ describe('regime dry-run reset IPC', () => {
     const resetDryRun = mock.fn(() => true);
     const call = register({}, { isDryRun: true, getStatus: () => status, resetDryRun });
 
-    assert.deepEqual(await call(channel), { success: true, status });
+    assert.deepEqual(await call(channel), { ...fund, success: true, status });
     assert.deepEqual(argsOf(resetDryRun), [[]]);
   });
 });

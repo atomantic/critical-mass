@@ -311,25 +311,23 @@ module.exports = (app, deps) => {
     res.json(result);
   }));
 
+  // One route for both units: exactly one of tpPct or limitPrice.
   app.post('/api/:exchange/regime/set-body-tp', proxyRegime(IPC_CHANNELS.REGIME_SET_BODY_TP, {
     timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
     payload: (req) => {
       const bodyId = trimBodyId(req.body?.bodyId);
       if (!bodyId) return rejectRequest('bodyId is required');
+      const hasPct = req.body.tpPct != null;
+      const hasPrice = req.body.limitPrice != null;
+      if (hasPct === hasPrice) return rejectRequest('Provide exactly one of tpPct or limitPrice');
+      if (hasPrice) {
+        const price = parseFiniteNumber(req.body.limitPrice);
+        if (!Number.isFinite(price) || price <= 0) return rejectRequest('limitPrice must be a positive number');
+        return { bodyId, limitPrice: price };
+      }
       const pct = parseFiniteNumber(req.body.tpPct);
       if (!Number.isFinite(pct) || pct <= 0 || pct > 50) return rejectRequest('tpPct must be a number between 0 and 50');
       return { bodyId, tpPct: pct };
-    },
-  }));
-
-  app.post('/api/:exchange/regime/set-body-tp-price', proxyRegime(IPC_CHANNELS.REGIME_SET_BODY_TP_PRICE, {
-    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
-    payload: (req) => {
-      const bodyId = trimBodyId(req.body?.bodyId);
-      if (!bodyId) return rejectRequest('bodyId is required');
-      const price = parseFiniteNumber(req.body.limitPrice);
-      if (!Number.isFinite(price) || price <= 0) return rejectRequest('limitPrice must be a positive number');
-      return { bodyId, limitPrice: price };
     },
   }));
 
