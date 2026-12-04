@@ -127,7 +127,7 @@ function expectUnknownStatus() {
   for (const label of ['Running', 'Stopped', 'DRY-RUN', 'DRAINING', 'CLOSED']) {
     expect(screen.queryAllByText(label, { exact: true }).filter(node => !node.closest('.exchange-selector'))).toHaveLength(0)
   }
-  for (const label of ['Start', 'Stop', 'Close Fund', 'Reopen', 'Reset', 'Restart Engine']) expect(screen.queryByRole('button', { name: label, exact: true })).toBeNull()
+  for (const label of ['Start', 'Stop', 'Close Fund', 'Reopen', 'Reset']) expect(screen.queryByRole('button', { name: label, exact: true })).toBeNull()
 }
 
 it('never renders or writes A config while B loads, then saves only B values without comparing A engine mode', async () => {
@@ -164,7 +164,6 @@ it('never renders or writes A config while B loads, then saves only B values wit
   expect(JSON.parse(options.body)).toEqual({ regime: { baseSizeUsdc: 333 } })
   await act(async () => statusB.resolve(response(status(false, false, 'closed'))))
   expect(await screen.findByRole('button', { name: 'Reopen', exact: true })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Restart Engine' })).toBeNull()
 })
 
 it('keeps an unsaved fund draft when tab navigation is cancelled and leaves when confirmed', async () => {

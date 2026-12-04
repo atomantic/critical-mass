@@ -8,7 +8,7 @@ import RegimeField from './config/RegimeField'
 import { REGIME_FIELDS, PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
-import { apiGet, apiPost, apiPut } from '../utils/apiClient'
+import { apiPut } from '../utils/apiClient'
 import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
@@ -19,7 +19,7 @@ import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
-import { useNotify, useToast } from './useToast'
+import { useNotify } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 
@@ -40,31 +40,18 @@ const instantSettings = config => ({
   regimeEnabled: config?.regime?.enabled,
 })
 
-function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, engineDryRun = null, onRestart, loadError, onRetry }) {
+function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, loadError, onRetry }) {
   const [savedConfig, setSavedConfig] = useState(initialConfig)
   const [savedToggles, setSavedToggles] = useState(() => instantSettings(initialConfig))
   const [optimisticToggle, setOptimisticToggle] = useState(null)
   const [toggleBusy, setToggleBusy] = useState(false)
-  const [restarting, setRestarting] = useState(false)
   const notify = useNotify()
-  const { removeToast } = useToast()
-  // Id of the sticky "restart the engine to apply" warning currently on screen.
-  // Dismissed when the restart succeeds or a later save applies cleanly, so it
-  // never contradicts a newer success toast.
-  const restartWarningRef = useRef(null)
-  const dismissRestartWarning = () => {
-    if (restartWarningRef.current !== null) removeToast(restartWarningRef.current)
-    restartWarningRef.current = null
-  }
-  const warnRestartNeeded = (message) => {
-    dismissRestartWarning() // one warning at a time; the newest supersedes
-    restartWarningRef.current = notify('warning', message, { sticky: true })
-  }
   const [errorKeys, setErrorKeys] = useState([])
   const [expandedPresets, setExpandedPresets] = useState(new Set())
-  // Fund saves, immediate toggles and restarts share a synchronous transport
-  // gate. An older background poll cannot replace a write's acknowledged values.
+  // Fund saves and immediate toggles share a synchronous transport gate. An
+  // older background poll cannot replace a write's acknowledged values.
   const pendingWrite = useRef(0)
+  const notAppliedSave = useRef(false)
   // Losing the authoritative config closes this draft until a retry succeeds.
   const scope = JSON.stringify([exchange, pair, strategy, Boolean(initialConfig)])
   const latestScope = useRef({ scope })
@@ -75,7 +62,9 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     save: saveFund,
     scope,
     feedback(type, message) {
-      if (type !== 'success' || restartWarningRef.current === null) notify(type, message)
+      // A saved-but-not-applied result already raised its own warning.
+      if (type === 'success' && notAppliedSave.current) notAppliedSave.current = false
+      else notify(type, message)
     },
   })
   const isRegime = strategy === 'regime'
@@ -107,8 +96,9 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
   }
   const isFibonacci = !isRegime && config?.dcaStrategy === 'fibonacci'
 
-  // The live engine can still be running in the previous mode until restarted.
-  const restartNeeded = isRegime && engineRunning === true && typeof engineDryRun === 'boolean' && savedToggles.dryRun !== engineDryRun
+  // The engine picks its paper or live executor when it starts, so a running
+  // regime fund's Dry Run is fixed until it is stopped (the server refuses it too).
+  const dryRunLocked = isRegime && engineRunning === true
 
   // Do not render editable defaults or retain a previous draft when this fund's
   // summary has not arrived. All hooks stay above this gate so Retry can mount
@@ -176,11 +166,10 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
       if (owner !== latestScope.current) return draft
       const result = data || {}
       const confirmed = savedFund ?? config
-      if (kind === 'applied') {
-        dismissRestartWarning()
-      } else if (kind === 'notApplied') {
-        warnRestartNeeded('Configuration saved, but the live engine is still using the previous settings. Restart the engine to apply it.')
-      } else {
+      if (kind === 'notApplied') {
+        notAppliedSave.current = true
+        notify('warning', 'Configuration saved, but the live engine is still using the previous settings. Restart the engine to apply it.')
+      } else if (kind !== 'applied') {
         setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
         throw new Error(message)
       }
@@ -214,12 +203,11 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
       if (owner !== latestScope.current) return
       if (kind === 'applied') {
         setSavedToggles(previous => adoptToggle(previous, saved))
-        dismissRestartWarning()
         notify('success', `${label} saved`)
         onSave?.()
       } else if (kind === 'notApplied') {
         setSavedToggles(previous => adoptToggle(previous, saved))
-        warnRestartNeeded(`${label} saved, but the live engine is still using the previous setting. Restart the engine to apply it.`)
+        notify('warning', `${label} saved, but the live engine is still using the previous setting. Restart the engine to apply it.`)
         onSave?.()
       } else {
         notify('error', message)
@@ -231,56 +219,8 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     }
   }
 
-  // Restart the regime engine so it reconstructs from the freshly-saved config.
-  // This is the only way a dryRun change actually takes effect — the engine
-  // captures dryRun (and picks its live vs paper order executor) at construction
-  // and never re-derives it on a config update. start refuses if already
-  // running, so stop first; an engine that is already stopped just starts fresh.
-  const handleRestartEngine = async () => {
-    if (pendingWrite.current > 0) return
-    pendingWrite.current += 1
-    setRestarting(true)
-    const intendedDryRun = savedToggles.dryRun
-    try {
-      const stop = await apiPost(`/api/${exchange}/regime/stop${pairQuery}`, undefined, { allowEmpty: true })
-      if (!stop.ok) {
-        const stopErr = stop.data || {}
-        const alreadyStopped = typeof stopErr.error === 'string' && stopErr.error.includes('not running')
-        if (!alreadyStopped) {
-          // Never start after an unconfirmed stop: the old engine may still trade.
-          const reason = stop.status
-            ? (stopErr.error || `HTTP ${stop.status}`)
-            : 'the server is unreachable'
-          notify('error', `Could not stop the engine to apply the change (${reason}). It may still be running with its previous Dry Run setting — retry the restart.`)
-          onRestart?.()
-          return
-        }
-      }
-      const start = await apiPost(`/api/${exchange}/regime/start${pairQuery}`, undefined, { allowEmpty: true })
-      if (start.ok) {
-        const refreshed = await apiGet(`/api/${exchange}/regime/status${pairQuery}`)
-        const status = refreshed.data?.status
-        if (refreshed.ok && status?.isRunning === true && typeof intendedDryRun === 'boolean' && status.isDryRun === intendedDryRun) {
-          dismissRestartWarning()
-          notify('success', 'Engine restarted — change applied')
-        } else {
-          warnRestartNeeded('Restart requested, but the running engine could not be confirmed with the saved Dry Run setting. Refresh engine status before trading or retrying.')
-        }
-        onSave?.()
-        onRestart?.()
-      } else {
-        const reason = start.data?.error || (start.status ? `HTTP ${start.status}` : 'the server is unreachable')
-        notify('error', `Engine stopped but did not start again (${reason}) — start it manually from the dashboard.`)
-        onRestart?.()
-      }
-    } finally {
-      pendingWrite.current -= 1
-      setRestarting(false)
-    }
-  }
-
   const handleToggleDryRun = () => {
-    if (pendingWrite.current > 0) return // a save or another toggle is already in flight
+    if (pendingWrite.current > 0 || dryRunLocked) return // a write is in flight, or the fund is running
     const next = !config.dryRun
     persistToggle(
       'Dry Run',
@@ -312,12 +252,12 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     }
   }
 
-  // Render-state mirror of pendingWrite: true while a save, toggle or
-  // restart is in flight. Drives the disabled state of every
+  // Render-state mirror of pendingWrite: true while a save or toggle is in
+  // flight. Drives the disabled state of every
   // fund-config control (inputs, selects, both toggles, Save, Reset) so the
   // two write paths can't be interleaved from the UI, while global preset
   // editing (savingPresets/presetsDirty) stays on its own, independent gate.
-  const locked = saving || toggleBusy || restarting
+  const locked = saving || toggleBusy
 
   const CONSOLIDATE_INTERVAL_OPTIONS = [
     { value: 'never', label: 'Off' },
@@ -387,26 +327,12 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
               label="Dry Run"
               checked={Boolean(config.dryRun)}
               onChange={handleToggleDryRun}
-              disabled={locked}
+              disabled={locked || dryRunLocked}
               colorOn="bg-yellow-500"
+              hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
             />
           </div>
         </fieldset>
-
-        {restartNeeded && (
-          <div className="mb-3 p-2 rounded-sm text-sm bg-amber-900/40 border border-amber-700 text-amber-200 flex items-center justify-between gap-3">
-            <span>⚠️ Dry-run mode is applied when the engine starts — restart it for this change to take effect.</span>
-            <Button
-              variant="caution"
-              size="xs"
-              className="font-medium whitespace-nowrap"
-              onClick={handleRestartEngine}
-              disabled={locked}
-            >
-              {restarting ? 'Restarting…' : 'Restart Engine'}
-            </Button>
-          </div>
-        )}
 
         {/* Strategy Header */}
         <div className="border-b border-gray-700 pb-3 mb-4">
@@ -655,7 +581,7 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
       {/* Warning - more compact */}
       <p className="mt-3 text-xs text-gray-400">
         {isRegime
-          ? 'Saved settings are applied to the running engine immediately. A Dry Run change takes effect after the engine restarts.'
+          ? 'Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.'
           : 'Changes take effect on the next run. The bot will not make additional trades this interval if it has already run.'}
       </p>
     </div>
