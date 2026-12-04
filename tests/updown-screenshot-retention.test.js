@@ -8,19 +8,7 @@ const path = require('path');
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
 const { createProviderStore } = require('../src/ai/provider-store');
 const { registerFeatureRoutes } = require('../src/updown');
-
-const createFakeApp = () => {
-  const handlers = {};
-  const register = method => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), post: register('POST'), delete: register('DELETE') };
-};
-
-const createRes = () => ({
-  statusCode: 200,
-  body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
+const { createFakeApp, createRes } = require('./helpers/route-harness');
 
 const createReq = (query = { providerId: 'vision' }) => ({
   query,

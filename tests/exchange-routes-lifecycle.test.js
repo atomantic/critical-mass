@@ -36,6 +36,7 @@ const regimeStateStore = require('../src/regime-state-store');
 const fundPaths = require('../src/fund-paths');
 const adapters = require('../src/adapters');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(configDataDir, 'config.json');
@@ -109,23 +110,8 @@ const setupFsMocks = (base) => {
   return { user: () => userData };
 };
 
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
-};
 
-const createRes = () => ({
-  statusCode: 200, body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
 
-const invoke = async (app, key, req = {}) => {
-  const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-  return res;
-};
 
 // A real temp dir standing in for data/<exchange>/<pair>/ — populated per
 // test with regime-state.json / regime-engine-running.json as needed, and

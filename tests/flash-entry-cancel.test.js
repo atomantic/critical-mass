@@ -23,6 +23,7 @@ const oldForceSave = dryRunState.forceSave;
 dryRunState.forceSave = () => {};
 const { createRegimeEngine } = require('../src/regime-engine');
 const { tradeEvents } = require('../src/trade-events');
+const { deferred } = require('./helpers/deferred');
 
 let seq = 0;
 const engines = [];
@@ -38,12 +39,6 @@ after(async () => {
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
-
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve: /** @type {(v?: any) => void} */ (resolve) };
-};
 
 /** Adapter whose balance reads resolve at once unless `hold` is set. */
 const makeAdapter = () => {

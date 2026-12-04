@@ -7,6 +7,7 @@ const {
 } = require('../src/market-data-service');
 const { createHealthMonitor, instrumentAdapterForHealth, isRateLimitError } = require('../src/health-monitor');
 const { getPendingWrites } = require('../src/pending-writes');
+const { deferred } = require('./helpers/deferred');
 
 // ---------------------------------------------------------------------------
 // Test doubles
@@ -909,11 +910,6 @@ describe('createTimerTracker', () => {
 // ---------------------------------------------------------------------------
 
 // Helper: a deferred promise with explicit resolve handle
-const deferred = () => {
-  let resolve;
-  const promise = new Promise(r => { resolve = r; });
-  return { promise, resolve };
-};
 const tick = () => new Promise(r => setImmediate(r));
 const pendingOrderWrites = () => getPendingWrites().filter(w => w.label.startsWith('market-order:')).length;
 

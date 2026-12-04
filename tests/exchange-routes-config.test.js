@@ -23,6 +23,7 @@ const registerExchangeRoutes = require('../src/routes/exchange-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 // A coinbase fund whose stored regime block carries three dead keys (mirrors the
 // live coinbase/BTC-USDC config that triggered the bug).
@@ -85,24 +86,6 @@ const setupFsMocks = (base) => {
   supportConfigDescriptors(USER_CONFIG_FILE);
 
   return { user: () => userData };
-};
-
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-  return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
-};
-
-const createRes = () => ({
-  statusCode: 200, body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
-
-const invoke = async (app, key, req = {}) => {
-  const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-  return res;
 };
 
 describe('PUT /api/:exchange/config tolerates stale regime keys', () => {

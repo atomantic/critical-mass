@@ -8,12 +8,8 @@ const vm = require('node:vm');
 const http = require('node:http');
 const express = require('express');
 const { createGatewayShutdown, closeGatewayListeners, SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
+const { deferred } = require('./helpers/deferred');
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-};
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const makeGateway = (overrides = {}) => {
   const calls = [];

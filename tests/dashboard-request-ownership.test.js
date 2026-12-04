@@ -1,16 +1,11 @@
 const assert = require('node:assert/strict')
 const { describe, it } = require('node:test')
+const { deferred } = require('./helpers/deferred')
 
 // Exercises the real request owner used by RegimeDashboard's fills reads and the
 // UpDown dashboard's status reads (#508) with deferred fetch promises, so every
 // await boundary can be interleaved deterministically: overlapping polls, action
 // boundaries, failures and unmounts.
-
-const deferred = () => {
-  let settle
-  const promise = new Promise(resolve => { settle = resolve })
-  return { promise, resolve: settle }
-}
 
 const flush = async () => {
   for (let i = 0; i < 6; i += 1) await new Promise(resolve => setImmediate(resolve))

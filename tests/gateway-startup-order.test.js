@@ -17,6 +17,7 @@ const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { deferred } = require('./helpers/deferred');
 
 const source = fs.readFileSync(require.resolve('../server'), 'utf8');
 const startBlock = source.slice(source.indexOf('// ============ Start Server'), source.indexOf('// ============ Graceful Shutdown'));
@@ -24,11 +25,6 @@ assert.ok(startBlock.includes('bindGatewayListeners('), 'server.js start block m
 
 const authBlock = source.slice(source.indexOf('const operatorAuth = createOperatorAuth'), source.indexOf('// Exact credentialed CORS'));
 
-const deferred = () => {
-  let resolve; let reject;
-  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
-  return { promise, resolve, reject };
-};
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const runStartBlock = ({ stopping = false, host, allowRemote = true } = {}) => {

@@ -3,7 +3,7 @@
  * Shared fake-Express harness for route tests.
  *
  * - createFakeApp(): records handlers by "METHOD /path" in `handlers` and exposes
- *   get/put/post/delete registrars.
+ *   get/put/patch/post/delete registrars.
  * - createRes(): minimal response object with status()/json() that records
  *   `statusCode` and `body`.
  * - invoke(app, key, req): calls the handler registered under `key` with a
@@ -17,6 +17,7 @@ const createFakeApp = () => {
     handlers,
     get: register('GET'),
     put: register('PUT'),
+    patch: register('PATCH'),
     post: register('POST'),
     delete: register('DELETE'),
   };

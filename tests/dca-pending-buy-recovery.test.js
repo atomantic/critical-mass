@@ -27,6 +27,7 @@ const placementIntents = require('../src/placement-intent-storage');
 const adapters = require('../src/adapters');
 const logger = require('../src/logger');
 const { getRunIdentifier } = require('../src/interval-utils');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 const DCA_ENGINE = require.resolve('../src/dca-engine');
 const EXCHANGE_ROUTES = require.resolve('../src/routes/exchange-routes');
@@ -638,20 +639,6 @@ describe('explicit pending buy recovery never places a new buy', () => {
 });
 
 describe('trade endpoints distinguish pending recovery from rejection (issue #963)', () => {
-  const createFakeApp = () => {
-    const handlers = {};
-    const register = (method) => (route, handler) => { handlers[`${method} ${route}`] = handler; };
-    return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
-  };
-  const invoke = async (app, key, req = {}) => {
-    const res = {
-      statusCode: 200, body: null,
-      status(code) { this.statusCode = code; return this; },
-      json(payload) { this.body = payload; return this; },
-    };
-    await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-    return res;
-  };
 
   /** Register a route module with runIntervalCycle stubbed to `result`. */
   const withStubbedCycle = (routesPath, result, entryPoint = 'runIntervalCycle', calls = []) => {

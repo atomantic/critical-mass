@@ -4,13 +4,7 @@ const { createEngineShutdown } = require('../src/engine-shutdown');
 const { createIPCServer } = require('../src/ipc/ipc-server');
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { trackPendingWrite, drainPendingWrites } = require('../src/pending-writes');
-
-const deferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-};
+const { deferred } = require('./helpers/deferred');
 
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 

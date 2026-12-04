@@ -10,37 +10,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 
 const { registerFeatureRoutes } = require('../src/updown');
+const { createFakeApp, createRes, invoke } = require('./helpers/route-harness');
 
 /** Minimal express-like app that captures route handlers. */
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => {
-    handlers[`${method} ${route}`] = handler;
-  };
-  return {
-    handlers,
-    get: register('GET'),
-    put: register('PUT'),
-    patch: register('PATCH'),
-    post: register('POST'),
-    delete: register('DELETE'),
-  };
-};
-
 /** Minimal res stub capturing the JSON payload. */
-const createRes = () => ({
-  statusCode: 200,
-  body: null,
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.body = payload; return this; },
-});
-
-const invoke = async (app, key, req = {}) => {
-  const res = createRes();
-  await app.handlers[key]({ body: {}, params: {}, query: {}, ...req }, res);
-  return res;
-};
-
 /**
  * Register the updown routes against an in-memory trades store. Since readTrades
  * now directly reads and parses files, we mock fs operations to simulate a
