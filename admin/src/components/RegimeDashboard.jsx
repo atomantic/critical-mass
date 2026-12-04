@@ -4,9 +4,9 @@ import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
-import React, { useState, lazy, Suspense } from 'react'
+import React, { useState, useMemo, lazy, Suspense } from 'react'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
-import { LastPriceContext } from './regime/LastPriceContext'
+import { FundReturnsContext } from './regime/FundReturnsContext'
 import EmptyRegimeState from './regime/EmptyRegimeState'
 import AuthDeniedBanner from './regime/AuthDeniedBanner'
 import StoppedBanner from './regime/StoppedBanner'
@@ -78,6 +78,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     isDryRun, market, position, regime, health, dryRunState, pendingOrdersList, placementIntents,
     buysPaused, isDrainingOrClosed, apy, tpOptimizer, sizeOptimizer, risk, riskPosition, riskConfig, macroConfig,
   } = useDerivedDashboardStatus(status, config)
+  const { realizedReturn, reservesValue, priceUnknown } = apy
+  const lastPrice = market.lastPrice
+  const fundReturns = useMemo(() => ({ realizedReturn, reservesValue, priceUnknown, lastPrice }),
+    [realizedReturn, reservesValue, priceUnknown, lastPrice])
 
   if (loading) {
     return (
@@ -95,7 +99,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const priceDecimals = getPriceDecimals(market.lastPrice)
 
   return (
-    <LastPriceContext.Provider value={market.lastPrice || 0}>
+    <FundReturnsContext.Provider value={fundReturns}>
     <div className="space-y-6">
       {/* Error display */}
       {error && (
@@ -118,7 +122,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
       <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} setResetCycleConfirm={setResetCycleConfirm} resettingCycle={resettingCycle} />
 
-      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} />
+      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
 
       {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
       <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
@@ -304,8 +308,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               dryRunFilled={dryRunState?.filledOrders}
               isDryRun={isDryRun}
               celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
-              avgCostBasis={position.avgCostBasis}
-              config={config}
               priceDecimals={priceDecimals}
               asset={asset}
               isRunning={isRunning}
@@ -377,7 +379,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onConfirm={handleExecuteConvert}
       />
     </div>
-    </LastPriceContext.Provider>
+    </FundReturnsContext.Provider>
   )
 }
 

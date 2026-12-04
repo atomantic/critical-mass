@@ -10,6 +10,7 @@ const { createBackupKinds } = require('../src/backup-scheduler');
 const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/pending-writes');
 const maintenance = require('../src/restore-maintenance');
 const backup = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { deferred } = require('./helpers/deferred');
@@ -172,7 +173,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
       assert.equal(w.prunes(), 1);
       w.write('fill-ledger.json', 3);
       w.write('regime-state.json', 3);
-      assert.equal((await backup.restoreBackup(res.body.filename, { paths: w.paths })).success, true);
+      assert.equal((await restoreBackup(res.body.filename, { paths: w.paths })).success, true);
       for (const file of ['fill-ledger.json', 'regime-state.json']) {
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.fundDir, file), 'utf8')), fixturePayload(file, { generation: 2 }));
       }

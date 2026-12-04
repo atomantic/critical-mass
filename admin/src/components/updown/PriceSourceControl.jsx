@@ -1,7 +1,8 @@
 import { formatUsd } from '../../utils/format.mjs'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import Button from '../ui/Button'
-import { apiGet, apiPut, describeMutationFailure } from '../../utils/apiClient'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
 
 const labelOf = (source) => PRICE_SOURCE_LABELS[source] ?? source
@@ -18,7 +19,6 @@ const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
  * A switch always passes through an inline confirm because it archives the paper history.
  */
 export default function PriceSourceControl({ status, onSwitched }) {
-  const [lastArchive, setLastArchive] = useState(null)
   const [pending, setPending] = useState(null)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState(null)
@@ -26,13 +26,11 @@ export default function PriceSourceControl({ status, onSwitched }) {
   const { priceSource, stateSource, settingError, pauseReason, substitutesLastHour } = status ?? {}
 
   // The stamp changes when a switch (here or elsewhere) archives, so re-read then.
-  useEffect(() => {
-    let live = true
-    apiGet('/api/updown/config').then(res => {
-      if (live && res.ok) setLastArchive(res.data.lastArchive ?? null)
-    })
-    return () => { live = false }
-  }, [priceSource, stateSource])
+  const { data: config, setData: setConfig } = useOwnedResource('/api/updown/config', {
+    key: 'updown-config',
+    refreshKey: `${priceSource}|${stateSource}`,
+  })
+  const lastArchive = config?.lastArchive ?? null
 
   const confirmSwitch = useCallback(async () => {
     setSwitching(true)
@@ -44,9 +42,9 @@ export default function PriceSourceControl({ status, onSwitched }) {
       return
     }
     setPending(null)
-    if (res.data.summary) setLastArchive(res.data.summary)
+    if (res.data.summary) setConfig(previous => ({ ...previous, lastArchive: res.data.summary }))
     onSwitched?.()
-  }, [pending, onSwitched])
+  }, [pending, onSwitched, setConfig])
 
   const openConfirmation = (source) => {
     setError(null)

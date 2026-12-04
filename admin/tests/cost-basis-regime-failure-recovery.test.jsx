@@ -158,18 +158,20 @@ it('rejects an unchanged response without an owned snapshot and retries a full r
   expect(view.text()).toContain('BTC Position')
 })
 
-it('queues one more read for changes during a failed fill read', async () => {
+it('lets the newest change supersede an in-flight fill read', async () => {
   const view = fixture()
   await view.ready()
   await view.tick()
   await view.tick()
-  expect(view.reads()).toHaveLength(1)
+  // Each change starts a read that supersedes the one before it.
+  expect(view.reads()).toHaveLength(3)
   await view.respond({ failure: { kind: 'transport' } })
   expect(view.text()).toContain('Error: Offline')
-  expect(view.reads()).toHaveLength(2)
+  expect(view.reads()).toHaveLength(3)
+  click('Retry')
   await view.respond()
   expect(view.text()).not.toMatch(/Error:|Data is stale/)
-  expect(view.reads()).toHaveLength(2)
+  expect(view.reads()).toHaveLength(4)
 })
 
 for (const kind of ['transport', 'http', 'parse']) {
@@ -198,7 +200,7 @@ it('retains a valid empty snapshot on stale refresh failure and explicitly recov
   expect(view.text()).not.toContain('Error:')
   click('Refresh Now')
   click('Refresh Now')
-  expect(view.reads()).toHaveLength(3)
+  expect(view.reads()).toHaveLength(4)
   await view.respond({ price: 456 })
   expect(view.text()).toContain('$456')
   expect(view.text()).not.toContain('Data is stale')

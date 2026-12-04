@@ -17,6 +17,7 @@ const { trackPendingWrite } = require('./pending-writes');
 
 const { getAdapter } = require('./adapters');
 const { getUnaccountedFills } = require('./sync-fills');
+const { createFillDriftClassifier } = require('./fill-drift-classifier');
 const { getRegimeConfig, updateRegimeConfig, getBaseCurrency, getQuoteCurrency, getConfiguredFunds, loadConfig, normalizeExchangeBlock } = require('./config-utils');
 const { LEGACY_CELESTIAL_FLAG } = require('./config-schema');
 const { createFillLedger, FillValidationError } = require('./fill-ledger');
@@ -138,33 +139,13 @@ const MIN_FILL_DRIFT_SWEEP_MS = 60_000;
 /**
  * Create regime engine instance.
  *
- * Two signatures (string-typed second arg disambiguates):
- *   createRegimeEngine(exchange, exchangeConfig, callbacks)
- *   createRegimeEngine(exchange, pair, exchangeConfig, callbacks)
- *
  * @param {string} exchange
- * @param {string|Object} pairOrExchangeConfig
- * @param {Object} [exchangeConfigOrCallbacks]
- * @param {Object} [maybeCallbacks]
+ * @param {string} pair
+ * @param {Object} exchangeConfig
+ * @param {Object} [callbacks]
  * @returns {Object}
  */
-const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCallbacks, maybeCallbacks) => {
-  let pair;
-  let exchangeConfig;
-  let callbacks;
-  if (typeof pairOrExchangeConfig === 'string') {
-    pair = pairOrExchangeConfig;
-    exchangeConfig = exchangeConfigOrCallbacks || {};
-    callbacks = maybeCallbacks || {};
-  } else {
-    pair = null;
-    exchangeConfig = pairOrExchangeConfig || {};
-    callbacks = exchangeConfigOrCallbacks || {};
-  }
-
-  const { getDefaultPair } = require('./config-utils');
-  if (!pair) pair = getDefaultPair(exchange) || exchangeConfig.productId || 'default';
-
+const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const { productId } = exchangeConfig;
   const config = getRegimeConfig(exchange, pair);
   const baseCurrency = getBaseCurrency(productId);
@@ -627,6 +608,7 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   let fillDriftAbort = null;
   // Most recent drift verdict, surfaced on getState() so the UI/operator sees a
   // leak without reading logs. null until the first sweep completes.
+  /** @type {import('./types').FillDrift|null} */
   let fillDrift = null;
   // Most recent "does the model cover what we actually hold" verdict, surfaced
   // on getState() alongside fillDrift. null until the first sweep completes.
@@ -2012,6 +1994,32 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
   };
 
   /**
+   * Whether the ledger or fund state already holds this order: ledger rows,
+   * a body's buy order or TP, or a pending entry/ladder order.
+   * @param {string} orderId
+   * @returns {boolean}
+   */
+  const fundKnowsOrder = (orderId) =>
+    fillLedger.getFillsForOrder(orderId).length > 0
+    || (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId || (b.buyOrders || []).some(o => o.orderId === orderId))
+    || [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])].some(o => o.orderId === orderId);
+
+  // Verdicts live as long as the engine: an order's client order id never changes.
+  const fillDriftClassifier = createFillDriftClassifier({
+    exchange, pair, logger,
+    getOrder: (orderId) => adapter.getOrder(orderId),
+    isKnownToFund: fundKnowsOrder,
+  });
+
+  /** Net asset / USD of a set of unaccounted orders (a buy adds, a sell subtracts). */
+  const netDrift = (orders) => ({
+    netAsset: roundAsset(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalBtc : -o.totalBtc), 0)),
+    // Netted like `netAsset` — a gross sum would report a matched missing
+    // buy+sell as ~0 net asset but double the dollars.
+    usd: roundUSDC(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalUsdc : -o.totalUsdc), 0)),
+  });
+
+  /**
    * Detect-only sweep: ask the exchange for every fill since engine start and
    * report the ones the local ledger never recorded. Runs on its own timer
    * (fillDriftSweepMs), never under the reconcile lock.
@@ -2023,6 +2031,11 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    * auto-ingesting historical fills into a live engine would re-open cycle and
    * cost-basis accounting mid-flight. Repair stays an operator action
    * (scripts/backfill-missing-fills.js).
+   *
+   * Each unaccounted order is classified own / foreign / unknown (see
+   * fill-drift-classifier.js): the fund's own missed fills are published under
+   * `fillDrift.own` and logged at warn; foreign activity stays at info.
+   * Dismissed Manual Trades orders are excluded. Still read-only.
    *
    * It also checks the second, independent way asset can go missing: the ledger
    * can be complete while the POSITION MODEL still fails to represent what the
@@ -2044,7 +2057,9 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
    */
   const sweepLedgerDrift = async (signal) => {
     const startDate = new Date(positionState.engineStartTime).toISOString();
-    const result = await getUnaccountedFills(exchange, fillLedger, null, { startDate, pair: productId, signal });
+    // Orders the operator dismissed in Manual Trades are not drift.
+    const manualTradeStore = callbacks.getManualTradeStore?.() ?? null;
+    const result = await getUnaccountedFills(exchange, fillLedger, manualTradeStore, { startDate, pair: productId, signal });
     if (signal?.aborted) return;
     if (!result.success) {
       logger.warn(`⚠️ [${exchange}] Ledger drift sweep failed: ${result.error}`, { error: result.error });
@@ -2052,10 +2067,10 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
     }
 
     const orders = result.unaccountedOrders || [];
-    const asset = roundAsset(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalBtc : -o.totalBtc), 0));
-    // Netted like `asset` above — a gross sum would report a matched missing
-    // buy+sell as ~0 net asset but double the dollars.
-    const usd = roundUSDC(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalUsdc : -o.totalUsdc), 0));
+    const classified = await fillDriftClassifier.classify(orders, signal);
+    if (signal?.aborted) return;
+    const { netAsset: asset, usd } = netDrift(orders);
+    const own = netDrift(classified.own);
     fillDrift = {
       checkedAt: Date.now(),
       fills: result.unaccountedCount,
@@ -2063,21 +2078,41 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
       netAsset: asset,
       usd,
       orderIds: orders.slice(0, 20).map(o => o.orderId),
+      own: {
+        fills: classified.own.reduce((sum, o) => sum + o.fillCount, 0),
+        orders: classified.own.length,
+        netAsset: own.netAsset,
+        usd: own.usd,
+        orderIds: classified.own.slice(0, 20).map(o => o.orderId),
+      },
+      unknownOrders: classified.unknown.length,
     };
 
-    if (result.unaccountedCount > 0) {
+    if (fillDrift.own.orders > 0) {
+      logger.warn(
+        `🩸 [${exchange}] Ledger drift: ${fillDrift.own.fills} fill(s) across ${fillDrift.own.orders} of this fund's own order(s) are missing from the ledger — net ${own.netAsset} ${baseCurrency} / $${own.usd} since ${startDate}; orders ${fillDrift.own.orderIds.join(', ')}`,
+        { pair: productId, ownFills: fillDrift.own.fills, ownOrders: fillDrift.own.orders, netAsset: own.netAsset, usd: own.usd, since: startDate, orderIds: fillDrift.own.orderIds }
+      );
+    }
+
+    const otherOrders = [...classified.foreign, ...classified.unknown];
+    if (otherOrders.length > 0) {
       // The exchange history is account-wide, so manual trades and other bots
       // on this product land here too — expected, hence info rather than warn.
+      const other = netDrift(otherOrders);
+      const otherFills = otherOrders.reduce((sum, o) => sum + o.fillCount, 0);
+      const unclassified = classified.unknown.length > 0 ? `; ${classified.unknown.length} not yet classified` : '';
       logger.info(
-        `🩸 [${exchange}] Ledger drift: ${result.unaccountedCount} exchange fill(s) across ${orders.length} order(s) not in the ledger (foreign activity expected) — net ${asset} ${baseCurrency} / $${usd} unaccounted since ${startDate}`,
+        `🩸 [${exchange}] Ledger drift: ${otherFills} exchange fill(s) across ${otherOrders.length} order(s) not in the ledger (foreign activity expected${unclassified}) — net ${other.netAsset} ${baseCurrency} / $${other.usd} unaccounted since ${startDate}`,
         {
           pair: productId,
-          unaccountedFills: result.unaccountedCount,
-          unaccountedOrders: orders.length,
-          netAsset: asset,
-          usd,
+          unaccountedFills: otherFills,
+          unaccountedOrders: otherOrders.length,
+          unknownOrders: classified.unknown.length,
+          netAsset: other.netAsset,
+          usd: other.usd,
           since: startDate,
-          orderIds: fillDrift.orderIds,
+          orderIds: otherOrders.slice(0, 20).map(o => o.orderId),
         }
       );
     }
@@ -3086,22 +3121,4 @@ const createRegimeEngine = (exchange, pairOrExchangeConfig, exchangeConfigOrCall
 
 module.exports = {
   createRegimeEngine,
-  createInitialMarketState,
-  createInitialPositionState,
-  restorePersistedCycleId,
-  repairHistoricalFillAnnotations,
-  planBodyGrowthFromRecoveredBuyRows,
-  cancelPartialFillOrder,
-  buildPartialFillData,
-  makeFillDedupKey,
-  resolveEntryBudget,
-  isBuyAlreadyCommitted,
-  isUnsettledBuyRow,
-  collectBuyBookingBatch,
-  boundRecoveredBuyRows,
-  measureUnbookedOrderQty,
-  shouldSkipBuyRecommit,
-  isStrandedDustBody,
-  isFullTpExecution,
-  pruneStaleTpCancelMarkers,
 };

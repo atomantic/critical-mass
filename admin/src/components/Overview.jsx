@@ -171,20 +171,22 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const unrealizedPnL = position?.unrealizedPnL ?? 0
     const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
 
-    // Realized P&L includes USD profits + asset holdback valued at current price
-    const realizedUsdcPnL = position?.realizedPnL ?? 0
+    const realizedUsdcPnL = apy?.realizedReturn ?? 0
     const realizedAssetPnL = position?.realizedAssetPnL ?? 0
-    const realizedPnL = realizedUsdcPnL + (realizedAssetPnL * lastPrice)
+    const reservesValue = apy?.reservesValue ?? 0
+    const realizedPnL = realizedUsdcPnL + reservesValue
+    const totalReturn = apy?.totalReturn ?? 0
+    const priceUnknown = Boolean(apy?.priceUnknown)
+    const reservesPriceUnknown = priceUnknown && realizedAssetPnL !== 0
     const availableCapital = apy?.availableCapital ?? 0
     const estimatedApy = apy?.estimatedApy ?? 0
-    // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
-    const depositedCapital = apy?.depositedCapital ?? apy?.initialCapital ?? 0
+    const capitalBasis = apy?.capitalBasis ?? 0
     const elapsedDays = apy?.elapsedDays ?? 0
     const cyclesPerDay = apy?.cyclesPerDay ?? 0
     const projectionReady = apy != null && (apy.projectionReady ?? elapsedDays >= 1)
     const estimatedDailyUsdc = apy?.estimatedDailyUsdc ?? 0
     const estimatedDailyAsset = apy?.estimatedDailyAsset ?? 0
-    const totalLiquidValuePercent = depositedCapital > 0 ? 100 * realizedPnL / depositedCapital : null
+    const totalLiquidValuePercent = !reservesPriceUnknown && capitalBasis > 0 ? 100 * realizedPnL / capitalBasis : null
     const engineStartTime = apy?.engineStartTime
     const cycleBuys = position?.cycleBuys ?? 0
     const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
@@ -194,13 +196,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const regimeMode = regime?.mode || (status?.config?.regimeMode) || null
     const healthMode = health?.mode || 'STOPPED'
 
-    // Expected gain if all pending sell orders fill at their target prices
-    const expectedCycleGain = (celestial?.bodies || []).reduce((sum, body) => {
-      if (body.tpPrice > 0 && body.assetOnOrder > 0) {
-        return sum + body.assetOnOrder * (body.tpPrice - body.avgPrice)
-      }
-      return sum
-    }, 0)
+    const expectedCycleGain = celestial?.expectedGainAtTarget ?? 0
 
     return {
       exchange: ex.name,
@@ -229,8 +225,12 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       expectedCycleGain,
       realizedPnL,
       realizedUsdcPnL,
+      totalReturn,
+      reservesValue,
+      priceUnknown,
+      reservesPriceUnknown,
       estimatedApy,
-      depositedCapital,
+      capitalBasis,
       elapsedDays,
       cyclesPerDay,
       projectionReady,
@@ -263,8 +263,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     available: acc.available + c.availableCapital,
     unrealized: acc.unrealized + c.unrealizedPnL,
     realized: acc.realized + c.realizedPnL,
+    totalReturn: acc.totalReturn + c.totalReturn,
+    priceUnknown: acc.priceUnknown || c.priceUnknown,
+    reservesPriceUnknown: acc.reservesPriceUnknown || c.reservesPriceUnknown,
     expectedCycleGain: acc.expectedCycleGain + c.expectedCycleGain,
-  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, expectedCycleGain: 0 })
+  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, totalReturn: 0, priceUnknown: false, reservesPriceUnknown: false, expectedCycleGain: 0 })
 
   // Keep quote profits grouped by currency alongside the per-asset breakdown.
   const quoteBreakdown = availableCards.reduce((acc, card) => {
@@ -276,17 +279,18 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, {})
   const assetBreakdown = availableCards.reduce((acc, c) => {
     if (c.realizedAssetPnL !== 0) {
-      if (!acc[c.baseCurrency]) acc[c.baseCurrency] = { qty: 0, usd: 0 }
-      acc[c.baseCurrency].qty += c.realizedAssetPnL
-      acc[c.baseCurrency].usd += c.realizedAssetPnL * c.lastPrice
+      const asset = acc[c.baseCurrency] ??= { qty: 0, usd: 0, priceUnknown: false }
+      asset.qty += c.realizedAssetPnL
+      asset.usd += c.reservesValue
+      asset.priceUnknown ||= c.reservesPriceUnknown
     }
     return acc
   }, {})
 
-  const projectedCards = availableCards.filter(c => c.projectionReady && c.depositedCapital > 0)
-  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.depositedCapital, 0)
+  const projectedCards = availableCards.filter(c => c.projectionReady && !c.priceUnknown && c.capitalBasis > 0)
+  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.capitalBasis, 0)
   const weightedApy = projectedCapital > 0
-    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.depositedCapital, 0) / projectedCapital
+    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.capitalBasis, 0) / projectedCapital
     : null
 
   // Aggregate annual yield projections
@@ -294,13 +298,16 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const annualAssetBreakdown = availableCards.reduce((acc, c) => {
     if (c.estimatedDailyAsset !== 0) {
       const key = c.baseCurrency
-      if (!acc[key]) acc[key] = { qty: 0, usd: 0 }
-      acc[key].qty += c.estimatedDailyAsset * 365
-      acc[key].usd += c.estimatedDailyAsset * 365 * c.lastPrice
+      const asset = acc[key] ??= { qty: 0, usd: 0, priceUnknown: false }
+      asset.qty += c.estimatedDailyAsset * 365
+      asset.usd += c.estimatedDailyAsset * 365 * c.lastPrice
+      asset.priceUnknown ||= c.reservesPriceUnknown
     }
     return acc
   }, {})
-  const totalAnnualAssetUsd = Object.values(annualAssetBreakdown).reduce((sum, a) => sum + a.usd, 0)
+  const annualAssets = Object.values(annualAssetBreakdown)
+  const annualPriceUnknown = annualAssets.some(a => a.priceUnknown)
+  const totalAnnualAssetUsd = annualAssets.reduce((sum, a) => sum + a.usd, 0)
   const totalAnnualLiquid = totalAnnualUsdc + totalAnnualAssetUsd
 
   if (!fundsLoaded && !fundsError) {
@@ -350,7 +357,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             {formatUsd(totals.unrealized, { signed: true })}
           </div>
           <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
-          {totals.expectedCycleGain > 0 && (
+          {totals.expectedCycleGain !== 0 && (
             <div className="mt-1">
               <div className="text-xs text-cyan-400 font-mono truncate">{formatUsd(totals.expectedCycleGain, { signed: true })}</div>
               <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
@@ -359,15 +366,19 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </div>
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Total Realized (USD + Reserves)</div>
-          <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.realized)}`}>
-            {formatUsd(totals.realized, { signed: true })}
+          <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
+            {totals.reservesPriceUnknown ? 'Price unavailable' : formatUsd(totals.realized, { signed: true })}
           </div>
           {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
             <div key={quote} className="text-xs text-white font-mono truncate">{formatUsd(amounts.realized)} {quote}</div>
           ))}
-          {Object.entries(assetBreakdown).map(([asset, { qty, usd }]) => (
-            <div key={asset} className="text-xs text-orange-400 font-mono truncate">{signedPrefix(qty)}{formatAsset(qty, asset)} ({formatUsd(usd)})</div>
+          {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
+            <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatUsd(usd)})</div>
           ))}
+          <div className="text-xs text-gray-400 mt-1">Total Return</div>
+          <div className={`text-sm font-mono ${totals.priceUnknown ? 'text-amber-400' : pnlColorClass(totals.totalReturn)}`}>
+            {totals.priceUnknown ? 'Price unavailable' : formatUsd(totals.totalReturn, { signed: true })}
+          </div>
         </div>
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
@@ -375,17 +386,17 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
           </div>
           {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
-          {totalAnnualLiquid !== 0 && (
+          {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
             <div className="mt-1">
-              <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${totalAnnualLiquid >= 0 ? 'text-cyan-400' : 'text-red-400'}`}>
-                Realized run rate: {formatUsd(totalAnnualLiquid)}/yr
+              <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
+                Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatUsd(totalAnnualLiquid)}/yr`}
               </div>
               {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
                 <div key={quote} className="text-xs text-white font-mono truncate">{formatUsd(amounts.annual)} {quote}</div>
               ))}
-              {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd }]) => (
+              {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
                 <div key={asset} className="text-xs text-orange-400 font-mono truncate">
-                  {signedPrefix(qty)}{qty.toFixed(6)} {asset} ({formatUsd(usd)})
+                  {signedPrefix(qty)}{qty.toFixed(6)} {asset} ({priceUnknown ? 'price unavailable' : formatUsd(usd)})
                 </div>
               ))}
             </div>
@@ -543,24 +554,28 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             </div>
           )}
           {card.totalAssetQty > 0 && card.lastPrice > 0 && <div className="text-2xs text-gray-400">if sold now</div>}
-          {card.expectedCycleGain > 0 && (
+          {card.expectedCycleGain !== 0 && (
             <div className="text-2xs text-cyan-400 font-mono truncate">{formatUsd(card.expectedCycleGain, { signed: true })} at target</div>
           )}
         </div>
         <div className="min-w-0">
           <div className="text-xs text-gray-400 truncate">Total Realized (USD + Reserves) {card.totalLiquidValuePercent ? `(${card.totalLiquidValuePercent.toFixed(2)}%)` : ''}</div>
-          <div className={`font-mono truncate ${pnlColorClass(card.realizedPnL)}`}>
-            {formatUsd(card.realizedPnL, { signed: true })}
+          <div className={`font-mono ${card.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(card.realizedPnL)}`}>
+            {card.reservesPriceUnknown ? 'Price unavailable' : formatUsd(card.realizedPnL, { signed: true })}
           </div>
           <div className="text-xs text-white font-mono truncate">{formatUsd(card.realizedUsdcPnL)} {card.quoteCurrency}</div>
           {card.realizedAssetPnL !== 0 && (
-            <div className="text-xs text-orange-400 truncate">{signedPrefix(card.realizedAssetPnL)}{card.realizedAssetPnL.toFixed(8)} {card.baseCurrency}</div>
+            <div className="text-xs text-orange-400">{signedPrefix(card.realizedAssetPnL)}{card.realizedAssetPnL.toFixed(8)} {card.baseCurrency} ({card.priceUnknown ? 'price unavailable' : formatUsd(card.reservesValue)})</div>
           )}
         </div>
         <div className="min-w-0">
-          <div className="text-xs text-gray-400">Total-return APY</div>
+          <div className="text-xs text-gray-400">Total Return</div>
+          <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : pnlColorClass(card.totalReturn)}`}>
+            {card.priceUnknown ? 'Price unavailable' : formatUsd(card.totalReturn, { signed: true })}
+          </div>
+          <div className="text-xs text-gray-400 mt-1">Total-return APY</div>
           <div className={`font-mono ${pnlColorClass(card.estimatedApy)}`}>
-            {card.projectionReady ? `${card.estimatedApy.toFixed(1)}%${card.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}
+            {card.priceUnknown ? 'Price unavailable' : card.projectionReady ? `${card.estimatedApy.toFixed(1)}%${card.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}
           </div>
         </div>
       </div>
@@ -569,7 +584,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       {(card.engineStartTime || card.isRunning) && (
         <div className="mb-3 pt-2 border-t border-gray-700 text-xs">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: {formatUsd(card.depositedCapital)}</span>
+            <span>Deposited: {formatUsd(card.capitalBasis)}</span>
             <span className="text-green-400">Max: {formatUsd(card.maxUsdcDeployed)}</span>
             <span className="text-cyan-400">Avail: {formatUsd(card.availableCapital)}</span>
           </div>
@@ -578,7 +593,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             <span>{card.cyclesPerDay.toFixed(1)} cycles/day</span>
             <span>Buys {card.cycleBuys}/{card.maxCycleBuys}</span>
           </div>
-          {card.projectionReady && <div className="grid grid-cols-2 gap-2">
+          {card.projectionReady && !card.priceUnknown && <div className="grid grid-cols-2 gap-2">
             <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0 overflow-hidden">
               <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
               <div className="font-mono text-xs text-green-400 truncate">

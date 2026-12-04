@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { apiGet, apiPost } from '../../utils/apiClient'
+import { apiPost } from '../../utils/apiClient'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 // POST the merge preview and toast on failure. Resolves to the preview payload,
@@ -20,34 +21,16 @@ async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
 }
 
 export default function useDcaConversion({ exchange, pairQuery, isRunning, addToast, fetchStatus, fetchFills }) {
-  const [dcaState, setDcaState] = useState(null)
-  const [dcaStateError, setDcaStateError] = useState(null)
-  const [dcaStateAttempt, setDcaStateAttempt] = useState(0)
-  const retryDcaState = useCallback(() => setDcaStateAttempt(n => n + 1), [])
+  // Read only while the engine is stopped (for the upgrade button).
+  const { data, error, reload: retryDcaState, setData: setDcaState } = useOwnedResource(
+    `/api/${exchange}/state${pairQuery}`,
+    { enabled: !isRunning, errorMessage: 'Network error' },
+  )
+  const dcaState = isRunning ? null : data
+  const dcaStateError = isRunning ? null : error
   const [convertPreview, setConvertPreview] = useState(null)
   const [converting, setConverting] = useState(false)
   const [showConvertConfirm, setShowConvertConfirm] = useState(false)
-  // Fetch DCA state when engine is not running (for upgrade button)
-  useEffect(() => {
-    if (!isRunning) {
-      const controller = new AbortController()
-      setDcaStateError(null)
-      apiGet(`/api/${exchange}/state${pairQuery}`, { signal: controller.signal })
-        .then(result => {
-          if (!result.ok) throw new Error(result.error || 'Network error')
-          setDcaState(result.data)
-        })
-        .catch(err => {
-          if (err.name === 'AbortError') return
-          setDcaState(null)
-          setDcaStateError(err.message || 'Network error')
-        })
-      return () => controller.abort()
-    } else {
-      setDcaState(null)
-      setDcaStateError(null)
-    }
-  }, [exchange, isRunning, pairQuery, dcaStateAttempt])
   // DCA conversion handlers
   const handlePreviewConvert = useCallback(async () => {
     const data = await fetchConvertPreview({ exchange, pairQuery, addToast })
@@ -94,7 +77,7 @@ export default function useDcaConversion({ exchange, pairQuery, isRunning, addTo
     } finally {
       setConverting(false)
     }
-  }, [exchange, pairQuery, addToast, fetchStatus, fetchFills, convertPreview?.merge])
+  }, [exchange, pairQuery, addToast, fetchStatus, fetchFills, setDcaState, convertPreview?.merge])
 
   return { dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm, handlePreviewConvert, handleExecuteConvert }
 }

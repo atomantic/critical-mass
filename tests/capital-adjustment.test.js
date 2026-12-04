@@ -14,7 +14,7 @@ const load = () => import(pathToFileURL(path.join(__dirname, '../admin/src/utils
 
 test('rejects a non-numeric or negative target', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000 };
+  const apy = { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 };
 
   assert.deepEqual(computeCapitalAdjustment(apy, NaN), { ok: false, error: 'Enter a valid positive number' });
   assert.deepEqual(computeCapitalAdjustment(apy, -1), { ok: false, error: 'Enter a valid positive number' });
@@ -22,7 +22,7 @@ test('rejects a non-numeric or negative target', async () => {
 
 test('reports a noop when the typed value matches current available capital', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000 };
+  const apy = { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 };
 
   assert.deepEqual(computeCapitalAdjustment(apy, 500), { ok: true, noop: true, delta: 0 });
   // Within the existing 1-cent dead zone too.
@@ -31,7 +31,7 @@ test('reports a noop when the typed value matches current available capital', as
 
 test('an ordinary deposit/withdrawal that needs no clamping computes the raw delta', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 500, depositedCapital: 1000, maxUsdcDeployed: 1000 };
+  const apy = { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 };
 
   const result = computeCapitalAdjustment(apy, 750);
   assert.equal(result.ok, true);
@@ -43,7 +43,7 @@ test('an ordinary deposit/withdrawal that needs no clamping computes the raw del
 test('withdrawing all the way to exactly $0 deposited is the intentional auto-derive sentinel — allowed', async () => {
   const { computeCapitalAdjustment } = await load();
   // currentDeposited (1000) + delta (-1000) == 0 exactly, no clamp needed.
-  const apy = { availableCapital: 1000, depositedCapital: 1000, maxUsdcDeployed: 2000 };
+  const apy = { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 2000 };
 
   const result = computeCapitalAdjustment(apy, 0);
   assert.equal(result.ok, true);
@@ -54,7 +54,7 @@ test('withdrawing all the way to exactly $0 deposited is the intentional auto-de
 test('under-$100 edge: a withdrawal that would land deposited capital between $0 and $100 is blocked, not silently zeroed', async () => {
   const { computeCapitalAdjustment } = await load();
   // currentDeposited 1000, delta -950 -> raw 50, which the OLD code silently wrote as 0.
-  const apy = { availableCapital: 1000, depositedCapital: 1000, maxUsdcDeployed: 2000 };
+  const apy = { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 2000 };
 
   const result = computeCapitalAdjustment(apy, 50);
   assert.equal(result.ok, false);
@@ -64,7 +64,7 @@ test('under-$100 edge: a withdrawal that would land deposited capital between $0
 
 test('a withdrawal that would drive deposited capital negative is blocked, not silently zeroed', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 1000, depositedCapital: 500, maxUsdcDeployed: 2000 };
+  const apy = { availableCapital: 1000, capitalBasis: 500, maxUsdcDeployed: 2000 };
 
   const result = computeCapitalAdjustment(apy, 0);
   assert.equal(result.ok, false);
@@ -74,7 +74,7 @@ test('a withdrawal that would drive deposited capital negative is blocked, not s
 test('under-$1000 edge: a withdrawal that would drop max deployed below $1000 is blocked, not floored', async () => {
   const { computeCapitalAdjustment } = await load();
   // currentMax 1200, delta -300 -> raw 900, which the OLD code silently floored to 1000.
-  const apy = { availableCapital: 1200, depositedCapital: 1200, maxUsdcDeployed: 1200 };
+  const apy = { availableCapital: 1200, capitalBasis: 1200, maxUsdcDeployed: 1200 };
 
   const result = computeCapitalAdjustment(apy, 900);
   assert.equal(result.ok, false);
@@ -85,18 +85,16 @@ test('under-$1000 edge: a withdrawal that would drop max deployed below $1000 is
 test('deposited-capital clamp is reported ahead of a simultaneous max clamp', async () => {
   const { computeCapitalAdjustment } = await load();
   // Both would clamp; deposited's check runs first.
-  const apy = { availableCapital: 1000, depositedCapital: 1000, maxUsdcDeployed: 1000 };
+  const apy = { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 1000 };
 
   const result = computeCapitalAdjustment(apy, 40);
   assert.equal(result.ok, false);
   assert.match(result.error, /deposited capital/);
 });
 
-test('falls back to initialCapital when depositedCapital is absent', async () => {
+test('requires a server capital basis before producing a write', async () => {
   const { computeCapitalAdjustment } = await load();
-  const apy = { availableCapital: 500, initialCapital: 1000, maxUsdcDeployed: 1000 };
-
-  const result = computeCapitalAdjustment(apy, 750);
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.updates, { depositedCapital: 1250, maxUsdcDeployed: 1250 });
+  const result = computeCapitalAdjustment({ availableCapital: 500, maxUsdcDeployed: 1000 }, 750);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Deposited capital is unavailable/);
 });

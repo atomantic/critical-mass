@@ -7,9 +7,7 @@ import { TIER_EMOJIS } from './celestialConstants'
  */
 const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
   const emoji = TIER_EMOJIS[body.tier] || '🛰️'
-  const pnlPercent = body.avgPrice > 0 && body.tpPrice > 0
-    ? ((body.tpPrice - body.avgPrice) / body.avgPrice * 100).toFixed(2)
-    : '—'
+  const tpPercent = body.tpPercent
   const capitalPct = maxUsdcDeployed > 0
     ? ((body.costBasis / maxUsdcDeployed) * 100).toFixed(1)
     : '—'
@@ -27,7 +25,7 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
           <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis, { grouping: false })}</span></div>
           <div>Avg: <span className="text-white font-mono">{formatPriceByMagnitude(body.avgPrice, { usd: true })}</span></div>
           {body.tpPrice > 0 && (
-            <div>TP: <span className="text-purple-400 font-mono">{formatPriceByMagnitude(body.tpPrice, { usd: true })}</span> <span className="text-green-400">+{pnlPercent}%</span></div>
+            <div>TP: <span className="text-purple-400 font-mono">{formatPriceByMagnitude(body.tpPrice, { usd: true })}</span> <span className="text-green-400">{tpPercent == null ? '—' : `${Number(tpPercent) >= 0 ? '+' : ''}${tpPercent}%`}</span></div>
           )}
         </div>
       </div>

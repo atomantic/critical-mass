@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { compareCycleIds } = require('../admin/src/utils/regimeFillGroups.mjs')
+const { compareCycleIds } = require('../shared/cycle-pairing.mjs')
 
 describe('compareCycleIds', () => {
   it('places current first', () => {

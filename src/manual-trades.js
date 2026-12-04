@@ -567,25 +567,6 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
-   * Drop a pending body intent whose publication was confirmed NOT to happen
-   * (engine refused for a non-duplicate reason, no position state on disk), so
-   * the next import starts clean. Never called on a thrown publication — that
-   * outcome is unknown and must be resumed instead.
-   * @param {string} tradeId
-   * @returns {ManualTrade|null}
-   */
-  const discardBodyIntent = (tradeId) => {
-    const trade = trades.get(tradeId);
-    if (!trade) return null;
-
-    trade.bodyIntent = null;
-    trade.updatedAt = Date.now();
-
-    persist();
-    return trade;
-  };
-
-  /**
    * Mark a buy-first trade as having a TP body placed. This is the commit
    * point of a body intent (issue #1022): callers reach it only once the body
    * is durable (or proven retired), so it also seals the intent as committed.
@@ -815,22 +796,6 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
-   * Dismiss a manual trade
-   * @param {string} tradeId
-   * @returns {ManualTrade|null}
-   */
-  const dismiss = (tradeId) => {
-    const trade = trades.get(tradeId);
-    if (!trade) return null;
-
-    trade.status = STATUS.DISMISSED;
-    trade.updatedAt = Date.now();
-
-    persist();
-    return trade;
-  };
-
-  /**
    * Dismiss fill order IDs from unaccounted fills view
    * @param {string[]} orderIds
    */
@@ -857,12 +822,6 @@ const createManualTradeStore = (exchange, pair) => {
   const getAll = () => Array.from(trades.values()).sort((a, b) => b.createdAt - a.createdAt);
 
   /**
-   * Get pending manual trades (buy_pending status)
-   * @returns {ManualTrade[]}
-   */
-  const getPending = () => getAll().filter(t => t.status === STATUS.BUY_PENDING);
-
-  /**
    * Get a manual trade by ID
    * @param {string} tradeId
    * @returns {ManualTrade|null}
@@ -880,20 +839,6 @@ const createManualTradeStore = (exchange, pair) => {
    * @returns {ManualTrade[]}
    */
   const getPendingRecoveryIntents = () => getAll().filter(t => t.recoveryIntent);
-
-  /**
-   * Get pending buy order IDs (for orphan protection)
-   * @returns {Set<string>}
-   */
-  const getPendingBuyOrderIds = () => {
-    const ids = new Set();
-    for (const t of trades.values()) {
-      if (t.status === STATUS.BUY_PENDING && t.buyOrderId) {
-        ids.add(t.buyOrderId);
-      }
-    }
-    return ids;
-  };
 
   /**
    * Store-owned async serialization keyed by order. Every importer built over
@@ -956,17 +901,13 @@ const createManualTradeStore = (exchange, pair) => {
     recordCheck,
     markTpPlaced,
     recordBodyIntent,
-    discardBodyIntent,
     refreshBuyTotals,
-    dismiss,
     dismissFills,
     isFillDismissed,
     getAll,
-    getPending,
     getPendingBodyIntents,
     getPendingRecoveryIntents,
     getById,
-    getPendingBuyOrderIds,
   };
 };
 

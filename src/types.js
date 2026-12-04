@@ -458,13 +458,27 @@
 
 /**
  * @typedef {Object} PendingOrder
- * @property {'entry' | 'ladder_entry' | 'take_profit' | 'body_tp'} type - Order type
+ * @property {'entry' | 'ladder_entry' | 'take_profit' | 'body_tp' | 'satellite_tp'} type - Order type
  * @property {number} price - Order price
  * @property {number} size - Order size
  * @property {number} sizeUsdc - Order size in USDC (for entries)
  * @property {number} placedAt - Timestamp when placed
  * @property {number|null} [staleMs] - Per-order adaptive stale timeout for entries (null = regime-adjusted global timeout)
  * @property {boolean} [recoveredFromExchange] - Whether recovered on startup
+ * @property {number} [estSellFee] - Estimated fee on a TP sell
+ * @property {number|null} [estCostBasis] - Prorated cost of the asset on order for this TP
+ * @property {number|null} [estPnl] - Estimated TP profit after the sell fee and cost
+ * @property {number|null} [estHoldback] - Asset expected to remain after executing the TP
+ */
+
+/**
+ * @typedef {Object} StatusReturns
+ * @property {number} realizedReturn - Quote-currency profit already realized
+ * @property {number} unrealizedReturn - Held position P&L plus marked reserves
+ * @property {number} totalReturn - Realized and unrealized returns combined
+ * @property {number} reservesValue - Marked value of reserve inventory
+ * @property {boolean} priceUnknown - A market mark is required to display market-valued returns
+ * @property {number} capitalBasis - Deposited capital, with legacy starting capital as fallback
  */
 
 /**
@@ -649,6 +663,29 @@
  * @property {string} feeCurrency
  * @property {number} timestamp - Milliseconds since epoch
  * @property {'MAKER'|'TAKER'|string} liquidityIndicator
+ */
+
+/**
+ * Exchange fills the ledger never recorded, from the periodic ledger drift
+ * sweep (engine status `fillDrift`). The top-level totals cover every
+ * unaccounted order on the account's history for this product (Manual Trades
+ * dismissals excluded); `own` is the subset the sweep proved this fund placed.
+ * @typedef {Object} FillDriftOwn
+ * @property {number} fills - Unrecorded fills across the fund's own orders
+ * @property {number} orders - The fund's own orders with unrecorded fills
+ * @property {number} netAsset - Net base asset (buys minus sells)
+ * @property {number} usd - Net quote amount (buys minus sells)
+ * @property {string[]} orderIds - Up to 20 order ids
+ *
+ * @typedef {Object} FillDrift
+ * @property {number} checkedAt - Milliseconds since epoch
+ * @property {number} fills
+ * @property {number} orders
+ * @property {number} netAsset
+ * @property {number} usd
+ * @property {string[]} orderIds - Up to 20 order ids
+ * @property {FillDriftOwn} own
+ * @property {number} unknownOrders - Orders whose ownership could not be determined this sweep (retried next sweep)
  */
 
 /**

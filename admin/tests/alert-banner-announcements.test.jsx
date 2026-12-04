@@ -127,7 +127,7 @@ it('updates the live-region content node for a new alert with an unchanged human
   expect(status.firstElementChild).toBe(replacementAnnouncement)
 })
 
-it('re-reads once more when a change arrives while a read is in flight', async () => {
+it('lets a change that arrives mid-read supersede the in-flight read', async () => {
   vi.useFakeTimers()
   setAlerts([])
   let release
@@ -145,10 +145,12 @@ it('re-reads once more when a change arrives while a read is in flight', async (
     socket.emit('sentinel:alert', { id: 'c1' })
     await vi.advanceTimersByTimeAsync(3000)
   })
-  expect(reads).toHaveLength(1)
+  // The newer read owns the snapshot; the gated first read is discarded.
+  expect(reads.filter(url => url.endsWith('/status'))).toHaveLength(2)
+  expect(screen.getByRole('alert').textContent).toContain('1 critical alert: Feed outage')
+  setAlerts([])
   await act(async () => { release(); await vi.advanceTimersByTimeAsync(0) })
   expect(screen.getByRole('alert').textContent).toContain('1 critical alert: Feed outage')
-  expect(reads.filter(url => url.endsWith('/status'))).toHaveLength(2)
 })
 
 it('coalesces repeated status frames into a single trailing read after three seconds', async () => {

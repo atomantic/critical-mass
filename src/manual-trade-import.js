@@ -26,6 +26,7 @@ const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfal
 const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
+const { isDcaConversionFill } = require('./dca-converter');
 const { hasOrderExecution } = require('./order-status');
 const { isFilledStatus, isCancelledStatus, sleep } = require('./shared-utils');
 const { parseSellImport, parseBuyImport, parsePairImport, parseTradeIdPayload, parseRetryRecovery } = require('./manual-trade-input');
@@ -931,6 +932,10 @@ const createManualTradeImporter = ({
   };
 
   const importBuyLocked = async ({ buyOrderId, note, createBody }) => {
+    if (fillLedger.getFillsForOrder(buyOrderId).some(isDcaConversionFill)) {
+      return fail(`Order ${buyOrderId} was already imported by Convert DCA.`);
+    }
+
     const { fills: buyFills, error } = await fetchOrderFills(buyOrderId, 'buy');
     if (error) return fail(error);
 

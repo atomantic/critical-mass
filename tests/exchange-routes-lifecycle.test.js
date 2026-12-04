@@ -83,10 +83,10 @@ const setupFsMocks = (base) => {
     return realFs.readFileSync(filePath, ...rest);
   });
   let mtime = 0;
-  mock.method(fs, 'statSync', (filePath) => {
+  mock.method(fs, 'statSync', (filePath, ...rest) => {
     if (filePath === USER_CONFIG_FILE && userData !== null) return { mtimeMs: ++mtime, mode: 0o600 };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime, mode: 0o600 };
-    return realFs.statSync(filePath);
+    return realFs.statSync(filePath, ...rest);
   });
   mock.method(fs, 'writeFileSync', (filePath, data, ...rest) => {
     if (filePath === USER_CONFIG_FILE || String(filePath).startsWith(USER_CONFIG_FILE + '.')) {
@@ -538,24 +538,24 @@ describe('fund lifecycle routes', () => {
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
         params: { exchange: 'coinbase', pair: 'btc-usdc' },
       });
-      assert.equal(res.statusCode, 400);
+      assert.equal(res.statusCode, 409);
       assert.match(res.body.error, /lifecycle is 'draining'/);
       assert.equal(loadState.mock.calls[0].arguments[1], 'BTC-USDC');
     });
 
-    it('refuses deletion (400) when the fund lifecycle is active (default, no state file)', async () => {
+    it('refuses deletion (409) when the fund lifecycle is active (default, no state file)', async () => {
       const { app, fsMocks } = setup();
 
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
         params: { exchange: 'coinbase', pair: 'BTC-USDC' },
       });
 
-      assert.equal(res.statusCode, 400);
+      assert.equal(res.statusCode, 409);
       assert.match(res.body.error, /lifecycle is 'active'/);
       assert.ok(!fsMocks.user(), 'config must be untouched when deletion is refused');
     });
 
-    it('refuses deletion (400) when the fund lifecycle is draining', async () => {
+    it('refuses deletion (409) when the fund lifecycle is draining', async () => {
       writeRegimeState('coinbase', 'BTC-USDC', { lifecycle: 'draining' });
       const { app, fsMocks } = setup();
 
@@ -563,12 +563,12 @@ describe('fund lifecycle routes', () => {
         params: { exchange: 'coinbase', pair: 'BTC-USDC' },
       });
 
-      assert.equal(res.statusCode, 400);
+      assert.equal(res.statusCode, 409);
       assert.match(res.body.error, /lifecycle is 'draining'/);
       assert.ok(!fsMocks.user(), 'config must be untouched when deletion is refused');
     });
 
-    it('refuses deletion (400) when lifecycle is closed but the regime engine is still running', async () => {
+    it('refuses deletion (409) when lifecycle is closed but the regime engine is still running', async () => {
       writeRegimeState('coinbase', 'BTC-USDC', { lifecycle: 'closed' });
       writeRunningFlag('coinbase', 'BTC-USDC');
       const { app, fsMocks } = setup();
@@ -577,9 +577,28 @@ describe('fund lifecycle routes', () => {
         params: { exchange: 'coinbase', pair: 'BTC-USDC' },
       });
 
-      assert.equal(res.statusCode, 400);
+      assert.equal(res.statusCode, 409);
       assert.match(res.body.error, /engine is still flagged as running/i);
       assert.ok(!fsMocks.user(), 'config must be untouched when deletion is refused');
+    });
+
+    it('returns 409 when the closed fund is the last one on its exchange', async () => {
+      writeRegimeState('coinbase', 'BTC-USDC', { lifecycle: 'closed' });
+      writeRegimeState('coinbase', 'ETH-USDC', { lifecycle: 'closed' });
+      const { app, fsMocks } = setup();
+
+      const first = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
+        params: { exchange: 'coinbase', pair: 'ETH-USDC' },
+      });
+      assert.equal(first.statusCode, 200);
+      const configBefore = fsMocks.user();
+
+      const last = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
+        params: { exchange: 'coinbase', pair: 'BTC-USDC' },
+      });
+      assert.equal(last.statusCode, 409);
+      assert.match(last.body.error, /Cannot remove the last remaining fund on coinbase/);
+      assert.deepEqual(fsMocks.user(), configBefore);
     });
 
     it('deletes the fund only when lifecycle is closed AND the engine is stopped', async () => {
@@ -593,11 +612,14 @@ describe('fund lifecycle routes', () => {
       const { app, fsMocks } = setup();
       const created = await invoke(app, 'POST /api/:exchange/funds', {
         params: { exchange: 'coinbase' },
-        body: { pair: 'SOL-USDC' },
+        body: { pair: 'SOL-USDC', dryRun: false },
       });
       assert.equal(created.statusCode, 200, JSON.stringify(created.body));
 
       writeRegimeState('coinbase', 'SOL-USDC', { lifecycle: 'closed', cyclesCompleted: 7, realizedPnL: 123 });
+      const ledgerPath = path.join(fundDir('coinbase', 'SOL-USDC'), 'fill-ledger.json');
+      const history = JSON.stringify({ rows: [{ orderId: 'old-order' }] });
+      realFs.writeFileSync(ledgerPath, history);
       // No running flag written -> shouldAutoResumeRegime is false.
 
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
@@ -611,8 +633,8 @@ describe('fund lifecycle routes', () => {
       // The deletion leaves both lifecycle and ledger history intact. A later
       // add cannot silently inherit it; after the operator archives the old
       // directory, the same pair can be created with a fresh active lifecycle.
-      const ledgerPath = path.join(fundDir('coinbase', 'SOL-USDC'), 'fill-ledger.json');
-      realFs.writeFileSync(ledgerPath, JSON.stringify({ rows: [{ orderId: 'old-order' }] }));
+      assert.equal(realFs.readFileSync(ledgerPath, 'utf8'), history);
+      assert.equal(regimeStateStore.loadFundRegimeState('coinbase', 'SOL-USDC').position.cyclesCompleted, 7);
       const refused = await invoke(app, 'POST /api/:exchange/funds', {
         params: { exchange: 'coinbase' },
         body: { pair: 'SOL-USDC' },
@@ -644,6 +666,32 @@ describe('fund lifecycle routes', () => {
       assert.ok(pairs.includes('SOL-USDC'), 'the pair should be available again after its old directory is archived');
       assert.ok(pairs.includes('BTC-USDC') && pairs.includes('ETH-USDC'), 'other funds on the exchange must survive');
     });
+
+    for (const previouslyLive of [false, true]) {
+      it(`checks a closed dry-run fund with previously live state: ${previouslyLive}`, async () => {
+        mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
+        const { app, fsMocks } = setup();
+        const created = await invoke(app, 'POST /api/:exchange/funds', {
+          params: { exchange: 'coinbase' },
+          body: { pair: 'SOL-USDC' },
+        });
+        assert.equal(created.body.config.dryRun, true);
+        const dir = fundDir('coinbase', 'SOL-USDC');
+        realFs.mkdirSync(dir, { recursive: true });
+        const snapshot = JSON.stringify({ version: 1, state: { position: { lifecycle: 'closed' } } });
+        const paperPath = path.join(dir, 'dry-run-state.json');
+        realFs.writeFileSync(paperPath, snapshot);
+        if (previouslyLive) writeRegimeState('coinbase', 'SOL-USDC', { lifecycle: 'active' });
+
+        const result = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
+          params: { exchange: 'coinbase', pair: 'SOL-USDC' },
+        });
+        assert.equal(result.statusCode, previouslyLive ? 409 : 200);
+        if (previouslyLive) assert.match(result.body.error, /its live lifecycle is still open/);
+        assert.equal(Object.hasOwn(fsMocks.user().exchanges.coinbase.pairs ?? {}, 'SOL-USDC'), previouslyLive);
+        assert.equal(realFs.readFileSync(paperPath, 'utf8'), snapshot);
+      });
+    }
 
     // Regression for #441: a fund defined in the seed config.json used to
     // resurrect on the next load after DELETE returned {success: true}.

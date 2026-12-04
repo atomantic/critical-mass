@@ -41,6 +41,7 @@ const statusAt = (lastPrice, totalAsset = 0.1) => ({
   isRunning: true, entryMode: 'ladder', lifecycle: { lifecycle: 'active' },
   market: { lastPrice, atr1m: 123, atr5m: 234, vwap: 59900, vwapDistance: 0.5, realizedVol: 1, volBaseline: 0.5 },
   position: { cycleBuys: 1, totalAsset, totalCostBasis: 5000, avgCostBasis: 50000, realizedPnL: 90, realizedAssetPnL: 0.1 },
+  apy: { realizedReturn: 90, reservesValue: lastPrice / 10, priceUnknown: false },
   regime: { mode: 'HARVEST', since: 1 }, health: { mode: 'ACTIVE' }, risk: {},
   pendingOrders: [{ orderId: 'tp-1', type: 'take_profit', side: 'sell', size: 0.01, price: 61000, timestamp: 1, status: 'open' }],
   placementIntents: [], config,
@@ -50,13 +51,14 @@ const push = (status) => act(() => {
   store.status = JSON.parse(JSON.stringify(status))
   store.socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: store.status })
 })
+let api
 const snapshot = () => ({ ...renders })
 
 beforeEach(() => {
   store.socket = fakeRealtime({ shared: true, startConnected: true })
   Object.assign(renders, { filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null })
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
-  mockApi([
+  api = mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
@@ -91,8 +93,9 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     // outranks the HTTP read, whose parsed objects jsdom keeps in another realm).
     await push(statusAt(60000))
     await screen.findByText(/1 sell across 1 cycle/)
-    // let the config/fills/chart reads finish committing
-    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    // Every setup read must have been issued, then let their commits flush.
+    await vi.waitFor(() => expect(api.calls).toHaveLength(7), { timeout: 10000 })
+    await act(async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0)) })
   }
 
   it('a price-only push re-renders neither the fills table, nor the other charts, orders or config, yet price still updates', async () => {

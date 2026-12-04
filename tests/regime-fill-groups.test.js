@@ -142,7 +142,14 @@ test('60 price updates reuse history; fills, cycle selection and remount invalid
   const memoSource = source.slice(source.indexOf('  const filteredFills = useMemo'), source.indexOf('  // Derive the most recent cycle ID'));
   assert.ok(memoSource.includes('historicalFillGroups'));
   const reserveSource = source.match(/const reservesUsd = .*\n/)[0];
-  const run = new Function('useMemo', 'deriveRegimeFillGroups', 'searchRegimeFillGroups', 'compareCycleGroupsByRecency', 'fillAggregates', 'liveFills', 'showAllCycles', 'fillSearchId', 'status', `${memoSource}\nconst { totalHoldback } = searchedFillGroups; const lastPrice = status.market.lastPrice; ${reserveSource} return { history: historicalFillGroups, searched: searchedFillGroups, reservesUsd };`);
+  const run = new Function('useMemo', 'deriveRegimeFillGroups', 'searchRegimeFillGroups', 'compareCycleGroupsByRecency', 'fillAggregates', 'liveFills', 'showAllCycles', 'fillSearchId', 'status', `
+    ${memoSource}
+    const { totalHoldback } = searchedFillGroups;
+    const { market: { lastPrice }, apy: { reservesValue } } = status;
+    const fundWide = showAllCycles && !fillSearchId;
+    ${reserveSource}
+    return { history: historicalFillGroups, searched: searchedFillGroups, reservesUsd };
+  `);
   let calls = 0, cache = [], cursor = 0;
   const useMemo = (fn, deps) => {
     const slot = cursor++;
@@ -152,17 +159,20 @@ test('60 price updates reuse history; fills, cycle selection and remount invalid
   const fills = [buy('b', { sellOrderId: 's' }), sell('s'), sell('s2', { cycleId: 'cycle-2', bodyPnl: 10 })];
   const render = (price, snapshot = fills, all = true, search = '', aggregates = null) => {
     cursor = 0;
-    return run(useMemo, (...args) => { calls++; return utils.deriveRegimeFillGroups(...args); }, utils.searchRegimeFillGroups, utils.compareCycleGroupsByRecency, aggregates, snapshot, all, search, { market: { lastPrice: price }, pendingOrders: [] });
+    // Give the server fixture a distinct mark to catch client recomputation.
+    const status = { market: { lastPrice: price }, apy: { reservesValue: price + 7 } };
+    return run(useMemo, (...args) => { calls++; return utils.deriveRegimeFillGroups(...args); }, utils.searchRegimeFillGroups, utils.compareCycleGroupsByRecency, aggregates, snapshot, all, search, status);
   };
   const first = render(100);
   for (let i = 1; i <= 60; i++) {
     const next = render(100 + i);
     assert.equal(next.history, first.history);
     assert.equal(next.searched.cycleGroups, first.searched.cycleGroups);
-    assert.equal(next.reservesUsd, 100 + i);
+    assert.equal(next.reservesUsd, 107 + i);
   }
   assert.equal(calls, 1);
-  render(200, fills, true, 'b'); assert.equal(calls, 1);
+  assert.equal(render(200, fills, true, 'b').reservesUsd, 200);
+  assert.equal(calls, 1);
   assert.equal(render(200, fills, false).history.sellGroups.length, 1); assert.equal(calls, 2);
   const refreshed = [...fills, sell('s3')];
   render(200, refreshed); assert.equal(calls, 3);

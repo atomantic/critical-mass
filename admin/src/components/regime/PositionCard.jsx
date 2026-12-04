@@ -58,6 +58,9 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
   }
 
   const projectionReady = apy.projectionReady ?? apy.elapsedDays >= 1
+  const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0 } = apy
+  const assetPnL = position.realizedAssetPnL || 0
+  const realizedPct = capitalBasis > 0 ? 100 * realizedReturn / capitalBasis : 0
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 overflow-hidden">
@@ -102,29 +105,24 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
           </div>
         </div>
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
-          {(() => {
-            const usdPnL = position.realizedPnL || 0
-            const assetPnL = position.realizedAssetPnL || 0
-            const assetUsd = assetPnL * (market.lastPrice || 0)
-            // Percent should match the displayed USD figure: realized USD over what was actually deposited.
-            // Don't conflate with held-asset value at current price (volatile, grows with BTC price).
-            // eslint-disable-next-line no-restricted-syntax -- apy totals, not a regime setting default
-            const denom = apy.depositedCapital || apy.initialCapital || 0
-            const pct = denom > 0 ? (usdPnL / denom) * 100 : 0
-            return <>
-              <div className="text-gray-400 truncate">Realized USD {pct ? `(${pct.toFixed(2)}%)` : ''}</div>
-              <div className={`font-mono text-base ${pnlColorClass(usdPnL)}`}>
-                {formatUsd(usdPnL, { signed: true })}
+          <div className="text-gray-400 truncate">Realized USD {realizedPct ? `(${realizedPct.toFixed(2)}%)` : ''}</div>
+          <div className={`font-mono text-base ${pnlColorClass(realizedReturn)}`}>
+            {formatUsd(realizedReturn, { signed: true })}
+          </div>
+          {assetPnL !== 0 && (
+            <div className={`${assetPnL < 0 ? 'text-amber-400' : 'text-orange-400'} text-xs font-mono`}>
+              <div className="truncate">Holdback: {signedPrefix(assetPnL)}{assetPnL.toFixed(8)} {asset}</div>
+              <div className={priceUnknown ? 'text-amber-400' : 'truncate'}>
+                {priceUnknown ? 'Price unavailable' : formatUsd(reservesValue, { signed: true })}
               </div>
-              {/* Signed: a stale-TP oversell can draw reserves below zero (same as FilledOrdersSection). */}
-              {assetPnL !== 0 && (
-                <div className={`${assetPnL < 0 ? 'text-amber-400' : 'text-orange-400'} text-xs font-mono`}>
-                  <div className="truncate">Holdback: {signedPrefix(assetPnL)}{assetPnL.toFixed(8)} {asset}</div>
-                  {assetUsd !== 0 && <div className="truncate">{formatUsd(assetUsd, { signed: true })}</div>}
-                </div>
-              )}
-            </>
-          })()}
+            </div>
+          )}
+        </div>
+        <div className="col-span-2 flex items-baseline justify-between gap-2 bg-gray-900/50 rounded-sm p-2">
+          <div className="text-gray-400">Total Return</div>
+          <div className={`font-mono ${priceUnknown ? 'text-amber-400' : pnlColorClass(totalReturn)}`}>
+            {priceUnknown ? 'Price unavailable' : formatUsd(totalReturn, { signed: true })}
+          </div>
         </div>
       </div>
 
@@ -231,15 +229,15 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       {apy.engineStartTime && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: {formatUsd(apy.depositedCapital || apy.initialCapital, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
+            <span>Deposited: {formatUsd(capitalBasis, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
             <span className="text-green-400">Max: {formatUsd(apy.maxUsdcDeployed, { decimals: 0, maxDecimals: 3, locale: [] })}</span>
             <CapitalAdjust apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
-            <span>Total-return APY: {projectionReady
+            <span>Total-return APY: {priceUnknown ? 'Price unavailable' : projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
             <span>Running: {apy.elapsedDays?.toFixed(1)}d</span>
             <span>{apy.cyclesPerDay?.toFixed(1)} cycles/day</span>
           </div>
-          {projectionReady && <div className="grid grid-cols-2 gap-2">
+          {projectionReady && !priceUnknown && <div className="grid grid-cols-2 gap-2">
             <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0">
               <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
               <div className="flex flex-col font-mono text-xs min-w-0">

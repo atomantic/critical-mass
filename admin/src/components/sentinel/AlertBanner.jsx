@@ -1,30 +1,119 @@
 import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../../lib/router'
 import { apiGet, apiPost } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
-import useRealtimeRefresh from '../../hooks/useRealtimeRefresh'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
+
+const EMPTY_ALERTS = []
 
 /**
  * Compact alert banner shown globally when critical/warning sentinel alerts are active.
  * Keyboard-accessible link that navigates to /sentinel.
  */
 export default function AlertBanner() {
-  const [activeAlerts, setActiveAlerts] = useState([])
-  const [loadError, setLoadError] = useState(null)
+  const [dismissError, setDismissError] = useState(null)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState({ text: '', revision: 0 })
   const alertSnapshot = useRef({ initialized: false, alerts: [] })
   const bannerRef = useRef(null)
-  const pending = useRef(false)
-  const rerun = useRef(false)
-  const [loading, setLoading] = useState(false)
   const [dismissing, setDismissing] = useState(false)
-  // Status says alerts are active but their details could not be read. A failed
-  // status read alone never raises the banner: with nothing known to be active
-  // there is nothing to warn about.
-  const [detailsUnavailable, setDetailsUnavailable] = useState(false)
+  // Status first; the alerts read only follows when Sentinel is enabled and
+  // reports live alerts. A failed alerts read keeps the banner up with an
+  // "details unavailable" headline (detailsUnavailable) rather than failing the
+  // whole read, since status already reported live alerts. A failed status read
+  // alone never raises the banner: with nothing known to be active there is
+  // nothing to warn about.
+  const readAlerts = useCallback(async ({ signal } = {}) => {
+    const status = await apiGet('/api/sentinel/status', { signal })
+    if (!status.ok || signal?.aborted) return { ok: false, error: 'Status unavailable' }
+    const { data } = status
+    if (data.config?.enabled === false || !(data.criticalAlerts > 0 || data.warningAlerts > 0)) {
+      return { ok: true, data: { alerts: [], detailsUnavailable: false } }
+    }
+    try {
+      const page = await apiGet('/api/sentinel/alerts', { signal })
+      if (!page.ok) throw new Error('Alerts unavailable')
+      const items = await completePagedItems('/api/sentinel/alerts', page.data, { signal })
+      const alerts = items.filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
+      return { ok: true, data: { alerts, detailsUnavailable: false } }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // Status reported live alerts but their details are unreadable: keep the
+      // last known alerts and announce nothing, since only a successful read may
+      // confirm that alerts cleared.
+      return {
+        ok: true,
+        data: { alerts: alertSnapshot.current.alerts, detailsUnavailable: true, failed: true },
+      }
+    }
+  }, [])
+
+  const announce = useCallback(({ alerts: nextAlerts, failed }) => {
+    // A new owned read reconciled the list, so an earlier dismissal failure is stale.
+    setDismissError(null)
+    if (failed) return
+    const previous = alertSnapshot.current
+    if (nextAlerts.length === 0) {
+      if (previous.initialized && previous.alerts.length) {
+        const message = `All ${plural(previous.alerts.length, 'active Sentinel alert')} cleared.`
+        const urgent = previous.alerts.some(alert => alert.severity === 'critical')
+        setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
+        setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
+      }
+      alertSnapshot.current = { initialized: true, alerts: [] }
+      return
+    }
+    let changed
+    let removed = []
+    if (previous.initialized) {
+      const before = new Map(previous.alerts.map((alert, index) => [alert.id ?? `${alert.title}-${index}`, alert]))
+      const after = new Map(nextAlerts.map((alert, index) => [alert.id ?? `${alert.title}-${index}`, alert]))
+      changed = [...after].filter(([id, alert]) => {
+        const old = before.get(id)
+        return !old || old.severity !== alert.severity
+      }).map(([, alert]) => alert)
+      removed = [...before].filter(([id]) => !after.has(id)).map(([, alert]) => alert)
+    } else {
+      changed = nextAlerts
+    }
+    if (changed.length || removed.length) {
+      const criticalCount = nextAlerts.filter(alert => alert.severity === 'critical').length
+      const warningCount = nextAlerts.filter(alert => alert.severity === 'warning').length
+      const summary = [
+        criticalCount && `${plural(criticalCount, 'critical alert')}`,
+        warningCount && `${plural(warningCount, 'warning')}`,
+      ].filter(Boolean).join(' and ')
+      const titles = changed.slice(0, 3).map(alert => alert.title).filter(Boolean).join('; ')
+      const additionalTitles = Math.max(0, changed.length - 3)
+      const changes = [
+        removed.length && `${plural(removed.length, 'alert')} cleared`,
+        `${summary}${titles ? `: ${titles}${additionalTitles ? `, and ${additionalTitles} more` : ''}` : ''}`,
+      ].filter(Boolean).join('. ')
+      const message = `${changes}. View details in Sentinel.`
+      const urgent = changed.some(alert => alert.severity === 'critical') || removed.some(alert => alert.severity === 'critical')
+      setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
+      setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
+    }
+    alertSnapshot.current = { initialized: true, alerts: nextAlerts }
+  }, [])
+
+  // Re-read when the gateway reports a new alert or a status change (dismiss,
+  // clear) rather than on a timer (#1880). The hook sequences overlapping reads
+  // so the newest one wins.
+  const { data, error, loading, reload } = useOwnedResource(readAlerts, {
+    key: 'sentinel-alert-banner',
+    errorMessage: 'Sentinel alerts unavailable.',
+    onData: announce,
+    events: ['sentinel:alert', 'sentinel:status'],
+    rooms: ['sentinel'],
+    minIntervalMs: 3000,
+  })
+  const activeAlerts = data?.alerts ?? EMPTY_ALERTS
+  const detailsUnavailable = Boolean(data?.detailsUnavailable)
+  const loadError = dismissError
+    || (error || data?.failed ? 'Sentinel alerts unavailable.' : null)
   const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
@@ -38,112 +127,16 @@ export default function AlertBanner() {
     return () => { document.body.style.paddingBottom = prev }
   }, [visible])
 
-  // Status already reported live alerts, so a failure here is real, not noise.
-  const readAlerts = async () => {
-    try {
-      const { ok, data } = await apiGet('/api/sentinel/alerts')
-      if (!ok) throw new Error('Alerts unavailable')
-      return await completePagedItems('/api/sentinel/alerts', data)
-    } catch (error) {
-      setDetailsUnavailable(true)
-      throw error
-    }
-  }
-
-  const fetchAlerts = async () => {
-    // A change that lands mid-read must not be lost: re-read once this one ends.
-    if (pending.current) { rerun.current = true; return }
-    pending.current = true
-    setLoading(true)
-    try {
-      const { ok, data } = await apiGet('/api/sentinel/status')
-      if (!ok) throw new Error('Status unavailable')
-      setDetailsUnavailable(false)
-      // A disabled Sentinel has no live alerts worth a global banner; skip the alerts read.
-      if (data.config?.enabled !== false && (data.criticalAlerts > 0 || data.warningAlerts > 0)) {
-        const undismissed = (await readAlerts())
-          .filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
-        const nextAlerts = undismissed
-        const previous = alertSnapshot.current
-        let changed = []
-        let removed = []
-        if (previous.initialized) {
-          const before = new Map(previous.alerts.map((alert, index) => [alert.id ?? `${alert.title}-${index}`, alert]))
-          const after = new Map(nextAlerts.map((alert, index) => [alert.id ?? `${alert.title}-${index}`, alert]))
-          changed = [...after].filter(([id, alert]) => {
-            const old = before.get(id)
-            return !old || old.severity !== alert.severity
-          }).map(([, alert]) => alert)
-          removed = [...before].filter(([id]) => !after.has(id)).map(([, alert]) => alert)
-        } else {
-          changed = nextAlerts
-        }
-        if (changed.length || removed.length) {
-          const criticalCount = nextAlerts.filter(alert => alert.severity === 'critical').length
-          const warningCount = nextAlerts.filter(alert => alert.severity === 'warning').length
-          let message
-          if (nextAlerts.length === 0) {
-            message = `All ${plural(removed.length, 'active Sentinel alert')} cleared.`
-          } else {
-            const summary = [
-              criticalCount && `${plural(criticalCount, 'critical alert')}`,
-              warningCount && `${plural(warningCount, 'warning')}`,
-            ].filter(Boolean).join(' and ')
-            const titles = changed.slice(0, 3).map(alert => alert.title).filter(Boolean).join('; ')
-            const additionalTitles = Math.max(0, changed.length - 3)
-            const changes = [
-              removed.length && `${plural(removed.length, 'alert')} cleared`,
-              `${summary}${titles ? `: ${titles}${additionalTitles ? `, and ${additionalTitles} more` : ''}` : ''}`,
-            ].filter(Boolean).join('. ')
-            message = `${changes}. View details in Sentinel.`
-          }
-          const urgent = changed.some(alert => alert.severity === 'critical') || removed.some(alert => alert.severity === 'critical')
-          setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
-          setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
-        }
-        alertSnapshot.current = { initialized: true, alerts: nextAlerts }
-        setActiveAlerts(nextAlerts)
-      } else {
-        const previous = alertSnapshot.current
-        if (previous.initialized && previous.alerts.length) {
-          const message = `All ${plural(previous.alerts.length, 'active Sentinel alert')} cleared.`
-          const urgent = previous.alerts.some(alert => alert.severity === 'critical')
-          setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
-          setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
-        }
-        alertSnapshot.current = { initialized: true, alerts: [] }
-        setActiveAlerts([])
-      }
-      setLoadError(null)
-    } catch {
-      setLoadError('Sentinel alerts unavailable.')
-    } finally {
-      pending.current = false
-      setLoading(false)
-      if (rerun.current) {
-        rerun.current = false
-        fetchAlerts()
-      }
-    }
-  }
   const dismissAll = async () => {
     setDismissing(true)
     try {
       const results = await Promise.all(activeAlerts.map(alert => apiPost(`/api/sentinel/dismiss/${alert.id}`)))
-      await fetchAlerts()
-      if (results.some(result => !result.ok)) setLoadError('Could not dismiss alerts.')
+      await reload()
+      setDismissError(results.some(result => !result.ok) ? 'Could not dismiss alerts.' : null)
     } finally {
       setDismissing(false)
     }
   }
-  // Initial read, then re-read when the gateway reports a new alert or a status
-  // change (dismiss, clear) rather than on a timer (#1880).
-  useEffect(() => {
-    fetchAlerts()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  useRealtimeRefresh({ events: ['sentinel:alert', 'sentinel:status'], rooms: ['sentinel'], minIntervalMs: 3000, onRefresh: fetchAlerts })
-
   // The slot is always rendered as a zero-height anchor so alerts that arrive
   // after the first paint never push <main> down. The banner itself is fixed
   // to the bottom edge (beneath the toast stack, z-50) rather than floating
@@ -191,7 +184,7 @@ export default function AlertBanner() {
       <RetryBanner
         variant="inline"
         role="group"
-        onRetry={fetchAlerts}
+        onRetry={reload}
         retrying={loading}
         retryingLabel="Loading..."
         buttonVariant="link"

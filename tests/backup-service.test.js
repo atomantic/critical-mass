@@ -26,10 +26,10 @@ const {
   listBackups,
   deleteBackup,
   pruneBackups,
-  restoreBackup,
   inspectBackup,
   getNewestBackupTimeAsync,
 } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 const { isRestoreSkippedPath } = require('../src/backup-common');
 const { GLOBAL_DEFAULTS } = require('../src/config-utils');
 Object.assign(pathsModule, originalPaths);

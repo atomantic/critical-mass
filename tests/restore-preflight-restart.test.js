@@ -20,6 +20,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const { restoreBackup } = require('./helpers/restore-backup');
 const { performRestore } = require('../src/restore-coordinator');
 const maintenance = require('../src/restore-maintenance');
 const { ledgerOf } = require('./helpers/ledger-fixture');
@@ -27,7 +28,6 @@ const { buildConfigSnapshot } = require('../src/config-snapshot');
 const {
   createBackup,
   createFundStateBackup,
-  restoreBackup,
   inspectBackup,
   stageRestore,
   applyStaged,

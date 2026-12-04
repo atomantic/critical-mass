@@ -12,7 +12,8 @@ const os = require('os');
 const path = require('path');
 
 const { performRestore } = require('../src/restore-coordinator');
-const { createBackup, restoreBackup, stageRestore, applyStaged } = require('../src/backup-service');
+const { createBackup, stageRestore, applyStaged } = require('../src/backup-service');
+const { restoreBackup } = require('./helpers/restore-backup');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const roots = [];

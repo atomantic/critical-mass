@@ -33,6 +33,7 @@ let read
 // absorb; under CPU load they exceed findBy*'s 1s budget. Run one throwaway
 // pass through each path before any test so those costs land outside it.
 beforeAll(async () => {
+  await import('../src/components/ConfigEditor')
   const warmupSocket = fakeRealtime({ shared: true, startConnected: true, manualCleanup: true })
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   const warmupApi = mockApi([
@@ -110,6 +111,7 @@ beforeEach(() => {
     'POST /api/coinbase/regime/stop?pair=BTC-USDC',
     'POST /api/gemini/regime/stop?pair=BTC-USDC',
     'PUT /api/gemini/config?pair=BTC-USDC',
+    'DELETE /api/coinbase/funds/BTC-USDC',
   ], replyToApi)
 })
 afterEach(() => { vi.clearAllMocks() })
@@ -126,7 +128,7 @@ function expectUnknownStatus() {
   for (const label of ['Running', 'Stopped', 'DRY-RUN', 'DRAINING', 'CLOSED']) {
     expect(screen.queryAllByText(label, { exact: true }).filter(node => !node.closest('.exchange-selector'))).toHaveLength(0)
   }
-  for (const label of ['Start', 'Stop', 'Close Fund', 'Reopen', 'Reset']) expect(screen.queryByRole('button', { name: label, exact: true })).toBeNull()
+  for (const label of ['Start', 'Stop', 'Close Fund', 'Reopen', 'Remove fund', 'Reset']) expect(screen.queryByRole('button', { name: label, exact: true })).toBeNull()
 }
 
 it('never renders or writes A config while B loads, then saves only B values without comparing A engine mode', async () => {
@@ -442,6 +444,91 @@ it.each([
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getAllByText(badge, { exact: true }).some(node => !node.closest('.exchange-selector'))).toBe(true)
   expect(screen.queryByText(/Failed to (start|stop|close|reopen|reset)/)).toBeNull()
+})
+
+it.each([
+  [true, 'active', 'Close Fund'],
+  [true, 'draining', 'Stop'],
+  [false, 'active', 'Start'],
+])('hides Remove fund when running=%s and lifecycle=%s', async (running, lifecycle, control) => {
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(running, true, lifecycle))
+    : response(config(111, true)))
+  mount()
+  await screen.findByRole('button', { name: control, exact: true })
+  expect(screen.queryByRole('button', { name: 'Remove fund', exact: true })).toBeNull()
+})
+
+it('confirms removal once, refreshes the list, and goes to Overview even with an unsaved draft', async () => {
+  const request = replyToApi.getMockImplementation()
+  const mutation = deferred()
+  const refresh = deferred()
+  const note = 'On-disk state at data/coinbase/BTC-USDC/ was not deleted.'
+  let removed = false
+  replyToApi.mockImplementation((url, options) => {
+    if (url === '/api/coinbase/funds/BTC-USDC' && options.method === 'DELETE') return mutation.promise
+    if (url === '/api/exchanges' && removed) return refresh.promise
+    return request(url, options)
+  })
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(url.includes('/coinbase/') ? status(false, true, 'closed') : status(true))
+    : response(config(111, true)))
+
+  window.history.replaceState({}, '', '/coinbase/btc-usdc/config')
+  mount()
+  const input = await screen.findByLabelText('Base Size (USDC)')
+  fireEvent.change(input, { target: { value: '123' } })
+  const trigger = await screen.findByRole('button', { name: 'Remove fund', exact: true })
+  fireEvent.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: /Remove\s*coinbase\/BTC-USDC\s*\?/ })
+  expect(dialog.textContent).toMatch(/history stays in the data directory and in backups/)
+  expect(dialog.textContent).toMatch(/move or archive its data directory/)
+  const confirm = within(dialog).getByRole('button', { name: 'Remove fund', exact: true })
+  act(() => {
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+  })
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(1)
+  expect(within(dialog).getByRole('button', { name: 'Removing…' }).disabled).toBe(true)
+
+  removed = true
+  await act(async () => mutation.resolve(response({ success: true, note })))
+  expect(window.location.pathname).toBe('/')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText(note)).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(2)
+  const remaining = { name: 'gemini', pair: 'BTC-USDC', productId: 'BTC-USDC' }
+  await act(async () => refresh.resolve(response({ exchanges: [remaining] })))
+  // Wait for the loaded card. The loading placeholder's link is replaced
+  // when the remaining fund's status arrives.
+  const remainingLink = await screen.findByRole('link', { name: /gemini.*BTC-USDC.*Running/i }, { timeout: 5000 })
+  expect(screen.queryByRole('link', { name: /coinbase.*BTC-USDC/i })).toBeNull()
+  fireEvent.click(remainingLink)
+  await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTC-USDC'))
+  fireEvent.click(selectorTrigger())
+  expect(screen.queryByRole('button', { name: /coinbase BTC-USDC/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /gemini BTC-USDC/ })).toBeTruthy()
+})
+
+it('shows the last-fund refusal inside the confirmation and keeps the configured fund', async () => {
+  const error = 'Cannot remove the last remaining fund on coinbase'
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url === '/api/coinbase/funds/BTC-USDC'
+    ? Promise.resolve(Response.json({ success: false, error }, { status: 409 }))
+    : request(url, options))
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(false, false, 'closed'))
+    : response(config(111)))
+
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove fund', exact: true }))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove fund', exact: true }))
+  expect((await within(dialog).findByRole('alert')).textContent).toBe(error)
+  expect(window.location.pathname).toBe('/coinbase/BTC-USDC/config')
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(1)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(within(selectorTrigger()).getByText('Closed')).toBeTruthy()
 })
 
 it('allows the same action on another fund while the previous request is still pending', async () => {
