@@ -79,8 +79,8 @@ const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
  * Legacy boolean closure is what can break it (a partly-sold order read as
  * fully closed).
  *
- * Reserves (realizedAssetPnL) are treated as zero-cost: the cost was already
- * attributed to the paired sell's basis.
+ * Reserves (realizedAssetPnL) are treated as zero-cost: the held-back
+ * portion's cost is charged to no sell and is implicitly written off.
  *
  * Side-effect-free — safe to call on every status emit and state save.
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must
