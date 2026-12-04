@@ -1,7 +1,6 @@
 import React from 'react'
 import { beforeEach, expect, it } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import CostBasisDCA from '../src/components/CostBasisDCA'
 import CostBasisRegime from '../src/components/CostBasisRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -93,15 +92,4 @@ it('shows paired USD even for sells with no buys in their cycle and discloses ol
   expect(table.parentElement.className).toContain('overflow-x-auto')
   await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
   expect(within(table).getAllByRole('row').slice(1).map(r => r.cells[1].textContent)).toEqual(['BUY', 'SELL'])
-})
-
-it('prices only the held part of a DCA order after a partial cancelled sale', async () => {
-  mockApi(['GET /api/coinbase/status?pair=BTC-USDC'], async () => Response.json({ currentPrice: 120 }))
-  const order = { date: '2026-11-01', status: 'sell_failed', assetBought: 1, executedSellQuantity: 0.4,
-    costBasis: 100, buyPrice: 100, costPerAsset: 100, holdback: 0.1, sellQuantity: 0.5, sellPrice: 130, netFees: 0 }
-  render(<CostBasisDCA pair="BTC-USDC" summary={{ config: { productId: 'BTC-USDC' }, costBasis: {
-    totalAssetBought: 1, totalCostBasis: 100, avgCostPerAsset: 100, pendingAsset: 0, pendingCostBasis: 0,
-    reservesAsset: 0.1, reservesCostBasis: 10, reservesAvgCost: 100, orderBreakdown: [order],
-  } }} />)
-  expect(await screen.findByText('+$12.00 (20.0%)')).toBeTruthy()
 })

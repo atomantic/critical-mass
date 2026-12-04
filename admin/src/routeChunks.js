@@ -24,18 +24,12 @@ export const routePaths = {
 
 const loadChunks = new Map()
 const lazyRoute = (path, load) => {
-  const loaders = loadChunks.get(path) ?? []
-  loaders.push(load)
-  loadChunks.set(path, loaders)
+  loadChunks.set(path, load)
   return lazy(load)
 }
 
-export const Dashboard = lazyRoute(routePaths.fund, () => import('./components/Dashboard'))
 export const ConfigEditor = lazyRoute(routePaths.config, () => import('./components/ConfigEditor'))
-export const TransactionsDCA = lazyRoute(routePaths.transactions, () => import('./components/TransactionsDCA'))
 export const TransactionsRegime = lazyRoute(routePaths.transactions, () => import('./components/TransactionsRegime'))
-export const ChartsDCA = lazyRoute(routePaths.charts, () => import('./components/ChartsDCA'))
-export const CostBasisDCA = lazyRoute(routePaths.costBasis, () => import('./components/CostBasisDCA'))
 export const CostBasisRegime = lazyRoute(routePaths.costBasis, () => import('./components/CostBasisRegime'))
 export const Overview = lazyRoute(routePaths.overview, () => import('./components/Overview'))
 export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/KeysConfig'))
@@ -51,16 +45,13 @@ export const SentinelDashboard = lazyRoute(routePaths.sentinel, () => import('./
 export const ArbitrageDashboard = lazyRoute(routePaths.arbitrage, () => import('./components/arbitrage/Dashboard'))
 const loadLogs = () => import('./components/LogViewer')
 export const LogViewer = lazyRoute(routePaths.logs, loadLogs)
-loadChunks.set(routePaths.gatewayLogs, [loadLogs])
+loadChunks.set(routePaths.gatewayLogs, loadLogs)
 
-// Start fetching the static chunk while the session request is in flight.
-// Fund strategy is private configuration, so defer routes with two variants.
+// Start fetching the route's chunk while the session request is in flight.
 export function preloadInitialRoute(pathname) {
   const routes = rankRoutes([...loadChunks.keys()].map(path => ({ path })))
   const route = routes.find(({ path }) => matchPath(path, pathname))
-  const loaders = loadChunks.get(route?.path)
-  if (loaders?.length === 1) {
-    // Let the route error boundary report a failure when the route renders.
-    void loaders[0]().catch(() => {})
-  }
+  const load = loadChunks.get(route?.path)
+  // Let the route error boundary report a failure when the route renders.
+  if (load) void load().catch(() => {})
 }

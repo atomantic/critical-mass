@@ -12,7 +12,7 @@ const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator'
 
 const setup = regime => {
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
-  return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} strategy="regime" />)
+  return render(<ConfigEditor config={{ productId: 'BTC-USD', regime }} />)
 }
 const save = async expected => {
   fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
@@ -69,16 +69,6 @@ it('describes candle-based sizing, flash cooldowns and both TP evaluation paths'
   }
   expect(screen.getByText(/After at least .* completed cycles, evaluates the TP range every .* cycles or on the next completed cycle/)).toBeTruthy()
   expect(screen.getByText(/Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate/)).toBeTruthy()
-})
-
-it.each([
-  { sellMarkupPercent: 10, holdbackPercent: 15, expected: '-6.50%', color: 'text-red-400' },
-  { sellMarkupPercent: 10, holdbackPercent: 5, expected: '+4.50%', color: 'text-green-400' },
-  { sellMarkupPercent: 0, holdbackPercent: 0, expected: '+0.00%', color: 'text-green-400' },
-])('displays the DCA return per cycle as $expected in $color', ({ sellMarkupPercent, holdbackPercent, expected, color }) => {
-  render(<ConfigEditor config={{ productId: 'BTC-USD', sellMarkupPercent, holdbackPercent }} strategy="dca" />)
-  const preview = within(screen.getByText('Return/Cycle:').parentElement)
-  expect(preview.getByText(expected).classList.contains(color)).toBe(true)
 })
 
 it('preserves zero values, input identity and partial numeric drafts through unrelated edits', async () => {
@@ -227,7 +217,7 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   ], (url, options = {}) => options.method
     ? new Promise(resolve => { finish = () => resolve(Response.json({ success: true, applied: true })) })
     : Promise.resolve(Response.json({ presets: {} })))
-  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } }} strategy="regime" />)
+  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } }} />)
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
   fireEvent.click(action === 'save' ? screen.getByRole('button', { name: /Save Configuration/ }) : screen.getByRole('switch', { name: 'Dry Run' }))
   const fieldset = screen.getByLabelText('Product ID').closest('fieldset')

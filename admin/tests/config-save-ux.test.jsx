@@ -74,7 +74,7 @@ describe('config save response handling', () => {
       ? new Promise(resolve => { finishToggle = () => resolve(response(200, { success: true, applied: true })) })
       : Promise.resolve(response(200, { presets: {} })))
     const onSave = vi.fn()
-    const view = render(<ConfigEditor config={{ ...config, dryRun: false }} strategy="regime" onSave={onSave} />)
+    const view = render(<ConfigEditor config={{ ...config, dryRun: false }} onSave={onSave} />)
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
 
@@ -90,7 +90,7 @@ describe('config save response handling', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('Base Size (USD)').value).toBe('9')
     // The parent refreshes the saved snapshot after a confirmed toggle.
-    view.rerender(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" onSave={onSave} />)
+    view.rerender(<ConfigEditor config={{ ...config, dryRun: true }} onSave={onSave} />)
     fireEvent.blur(screen.getByLabelText('Base Size (USD)')) // a number field shows its typed text until blurred
     fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }))
     expect(screen.getByLabelText('Base Size (USD)').value).toBe(String(REGIME_DEFAULTS.baseSizeUsdc))
@@ -98,28 +98,15 @@ describe('config save response handling', () => {
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
   })
 
-  it.each([
-    ['regime', 'Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.'],
-    ['dca', 'Changes take effect on the next run. The bot will not make additional trades this interval if it has already run.'],
-  ])('tells %s funds when a saved change takes effect', (strategy, text) => {
+  it('tells the operator when a saved change takes effect', () => {
     stubSave(200, {})
-    render(<ConfigEditor config={{ ...config, intervalType: 'daily' }} strategy={strategy} />)
-    expect(screen.getByText(text)).toBeTruthy()
-  })
-
-  it('shows the humanized Enabled rejection and restores the unsaved switch', async () => {
-    stubSave(400, { errors: ['enabled: expected boolean'] })
-    const onSave = vi.fn()
-    render(<ConfigEditor config={config} strategy="dca" onSave={onSave} />)
-    fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
-    await screen.findByText('Enabled: expected boolean')
-    expect(screen.getByRole('switch', { name: 'Enabled' }).getAttribute('aria-checked')).toBe('false')
-    expect(onSave).not.toHaveBeenCalled()
+    render(<ConfigEditor config={config} />)
+    expect(screen.getByText('Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.')).toBeTruthy()
   })
 
   it('humanizes all joined full-save field errors and retains the draft', async () => {
     stubSave(400, { error: 'regime.ladderMaxAthDropPct must be between 10 and 95; minOrderSizeUsdc must be between 1 and 100; maxAssetExposure must be 0 (uncapped) or between 0.01 and 10.0; tpAbsoluteMin must be between 0.01 and 1.0' })
-    render(<ConfigEditor config={config} strategy="regime" />)
+    render(<ConfigEditor config={config} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '999' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText('Max ATH Drop % must be between 10 and 95; Min Order Size must be between 1 and 100; Max Asset Exposure must be 0 (uncapped) or between 0.01 and 10.0; TP Absolute Min % must be between 0.01 and 1.0')
@@ -130,7 +117,7 @@ describe('config save response handling', () => {
     const saved = { ...config, dryRun: true }
     stubSave(503, { persisted: true, applied: false, config: saved, error: 'engine unavailable' })
     const onSave = vi.fn()
-    render(<ConfigEditor config={config} strategy="regime" onSave={onSave} />)
+    render(<ConfigEditor config={config} onSave={onSave} />)
     if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Dry Run' }) : screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(/Restart the engine to apply it/)
@@ -140,7 +127,7 @@ describe('config save response handling', () => {
 
   it('disables Dry Run on a running regime fund with a hint, and sends no write', () => {
     stubSave(200, { success: true, applied: true })
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning />)
+    render(<ConfigEditor config={{ ...config, dryRun: true }} engineRunning />)
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     expect(dryRun.disabled).toBe(true)
     expect(screen.getByText('Stop the fund to change Dry Run.')).toBeTruthy()
@@ -150,12 +137,11 @@ describe('config save response handling', () => {
   })
 
   it.each([
-    ['a stopped regime fund', 'regime', false],
-    ['a regime fund whose engine status is unknown', 'regime', null],
-    ['a Simple DCA fund', 'dca', true],
-  ])('keeps the Dry Run switch working on %s', async (_label, strategy, engineRunning) => {
+    ['a stopped regime fund', false],
+    ['a regime fund whose engine status is unknown', null],
+  ])('keeps the Dry Run switch working on %s', async (_label, engineRunning) => {
     stubSave(200, { success: true, applied: true, config: { ...config, dryRun: false } })
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy={strategy} engineRunning={engineRunning} />)
+    render(<ConfigEditor config={{ ...config, dryRun: true }} engineRunning={engineRunning} />)
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     expect(dryRun.disabled).toBe(false)
     expect(screen.queryByText('Stop the fund to change Dry Run.')).toBeNull()
@@ -167,27 +153,23 @@ describe('config save response handling', () => {
   it('shows the server refusal when Dry Run changes on a fund the server sees as running', async () => {
     stubSave(409, { success: false, error: 'Stop the fund before changing Dry Run. The mode is chosen when the engine starts.' })
     const onSave = vi.fn()
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" engineRunning={false} onSave={onSave} />)
+    render(<ConfigEditor config={{ ...config, dryRun: true }} engineRunning={false} onSave={onSave} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     await screen.findByText('Stop the fund before changing Dry Run. The mode is chosen when the engine starts.')
     expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
     expect(onSave).not.toHaveBeenCalled()
   })
 
-  describe.each([
-    ['regime', 'Dry Run'],
-    ['dca', 'Dry Run'],
-    ['dca', 'Enabled'],
-  ])('%s %s autosave preserves the draft', (strategy, toggle) => {
+  describe('Dry Run autosave preserves the draft', () => {
+    const toggle = 'Dry Run'
     it.each(['persisted-not-applied', 'success', 'empty success', 'unpersisted failure'])(
       'keeps unrelated edits and the next Save diff after %s', async outcome => {
         const initial = {
-          ...config, dryRun: false, enabled: false, minOrderSize: 5,
+          ...config, dryRun: false,
           regime: { ...config.regime, minOrderSizeUsdc: 5 },
         }
-        const field = toggle === 'Dry Run' ? 'dryRun' : 'enabled'
         const persisted = outcome !== 'unpersisted failure'
-        const saved = { ...initial, [field]: true }
+        const saved = { ...initial, dryRun: true }
         let writes = 0
         mockApi([
           'GET /api/presets/aggressiveness',
@@ -201,11 +183,12 @@ describe('config save response handling', () => {
           return response(200, outcome === 'empty success' ? { success: true } : { success: true, applied: true, config: saved })
         })
         const onSave = vi.fn()
-        const view = render(<ConfigEditor config={initial} strategy={strategy} onSave={onSave} />)
-        // Product ID is read-only on a regime fund, so use another editable field there.
-        const [editLabel, editValue] = strategy === 'regime' ? ['Base Size (USD)', '9'] : ['Product ID', 'ETH-USD']
+        const view = render(<ConfigEditor config={initial} onSave={onSave} />)
+        // Product ID is read-only once set, so edit another field.
+        const editLabel = 'Base Size (USD)'
+        const editValue = '9'
         fireEvent.change(screen.getByLabelText(editLabel), { target: { value: editValue } })
-        const orderLabel = strategy === 'regime' ? 'Min Order Size ($)' : 'Min Order (USD)'
+        const orderLabel = 'Min Order Size ($)'
         fireEvent.change(screen.getByLabelText(orderLabel), { target: { value: '17' } })
         // Blurring exposes the committed config value instead of FormInput's
         // focused text buffer, so the test detects a replaced draft.
@@ -215,7 +198,7 @@ describe('config save response handling', () => {
         else await screen.findByText(persisted ? `${toggle} saved` : 'Toggle rejected for test')
         expect(onSave).toHaveBeenCalledTimes(persisted ? 1 : 0)
         // Model the parent refresh triggered by a confirmed autosave.
-        if (persisted) view.rerender(<ConfigEditor config={saved} strategy={strategy} onSave={onSave} />)
+        if (persisted) view.rerender(<ConfigEditor config={saved} onSave={onSave} />)
         expect(screen.getByRole('switch', { name: toggle }).getAttribute('aria-checked')).toBe(String(persisted))
         expect(screen.getByLabelText(editLabel).value).toBe(editValue)
         expect(screen.getByLabelText(orderLabel).value).toBe('17')
@@ -224,11 +207,9 @@ describe('config save response handling', () => {
         await screen.findByText('Save rejected for test')
         const puts = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')
         expect(puts.map(([url]) => url)).toEqual(['/api/coinbase/config', '/api/coinbase/config'])
-        expect(JSON.parse(puts[0][1].body)).toEqual({ [field]: true })
+        expect(JSON.parse(puts[0][1].body)).toEqual({ dryRun: true })
         const [, request] = puts[1]
-        expect(JSON.parse(request.body)).toEqual(strategy === 'regime'
-          ? { regime: { baseSizeUsdc: 9, minOrderSizeUsdc: 17 } }
-          : { productId: 'ETH-USD', minOrderSize: 17 })
+        expect(JSON.parse(request.body)).toEqual({ regime: { baseSizeUsdc: 9, minOrderSizeUsdc: 17 } })
         if (outcome === 'persisted-not-applied') expect(screen.getByText(/Restart the engine to apply it/)).toBeTruthy()
       },
     )
@@ -321,7 +302,7 @@ describe('fund-config write serialization (issue #1747)', () => {
       if (options.method === 'PUT') return write.promise
       return response(200, { presets: {} })
     })
-    render(<ConfigEditor config={{ ...config, dryRun: true }} strategy="regime" exchange="gemini" pair="BTC-USD" engineRunning={false} />)
+    render(<ConfigEditor config={{ ...config, dryRun: true }} exchange="gemini" pair="BTC-USD" engineRunning={false} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     const save = screen.getByRole('button', { name: 'Save Configuration' })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })

@@ -99,7 +99,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
 export default function FundSubNav({
   tabs, buildPath, isActiveTab, fundsUnavailable, exchangesError, retryExchanges,
   currentExchange, currentPair, exchanges, onExchangeChange, onAddFund,
-  currentStrategy, regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
+  regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
 }) {
   return (
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
@@ -139,7 +139,7 @@ export default function FundSubNav({
                 onAddFund={onAddFund}
               />
             )}
-            {!fundsUnavailable && currentStrategy === 'regime' && regimeRunning !== null && (
+            {!fundsUnavailable && regimeRunning !== null && (
               <RegimeControls
                 key={`${currentExchange}:${currentPair}`}
                 regimeRunning={regimeRunning}

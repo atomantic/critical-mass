@@ -23,7 +23,6 @@ vi.mock('../src/lib/router', async () => {
 })
 vi.mock('../src/components/LogViewer', () => ({ default: () => { renders.logs += 1; return <div>Logs page</div> } }))
 vi.mock('../src/components/ConfigEditor', () => ({ default: () => { renders.config += 1; return <div>Config page</div> } }))
-vi.mock('../src/components/Dashboard', () => ({ default: () => null }))
 vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 

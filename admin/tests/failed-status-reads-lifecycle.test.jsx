@@ -1,7 +1,6 @@
 import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import Dashboard from '../src/components/Dashboard'
 import useDcaConversion from '../src/components/regime/useDcaConversion'
 import LegacyDcaPanel from '../src/components/regime/LegacyDcaPanel'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -31,27 +30,4 @@ it('the Simple DCA panel shows an inline error with Retry for a failed DCA read'
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(retry).toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: 'Convert DCA' })).toBeNull()
-})
-
-const summary = {
-  config: { productId: 'BTC-USD' },
-  state: { orders: [{ id: 'o1', status: 'pending', buyPrice: 1, sellPrice: 2, amount: 1, createdAt: 1 }] },
-  stats: { pendingOrders: 1 },
-  costBasis: null,
-  nextTrade: null,
-}
-
-it.each([[503], [504]])('dashboard hides Export to Regime when the regime status read returns %i', async status => {
-  const fetchMock = vi.fn(async url => String(url).includes('/regime/status') ? fail(status, { running: false }) : ok({}))
-  mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], fetchMock)
-  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
-  await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/regime/status'))).toBe(true))
-  expect(await screen.findByText(/Pending Sell Orders/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Export to Regime' })).toBeNull()
-})
-
-it('dashboard shows Export to Regime when status reads successfully as not running', async () => {
-  mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], async url => String(url).includes('/regime/status') ? ok({ running: false }) : ok({}))
-  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
-  expect(await screen.findByRole('button', { name: 'Export to Regime' })).toBeTruthy()
 })

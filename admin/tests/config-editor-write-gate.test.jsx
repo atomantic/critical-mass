@@ -21,7 +21,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
       if (String(url).includes('presets')) return response(200, { presets })
       return o.method === 'PUT' ? put.promise : response(200, {})
     })
-    render(<ConfigEditor config={regimeConfig} strategy="regime" />)
+    render(<ConfigEditor config={regimeConfig} />)
     await screen.findByRole('button', { name: /Conservative/ })
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
     const save = screen.getByRole('button', { name: /Save Configuration/ })
@@ -44,21 +44,24 @@ describe('ConfigEditor shared write gate (#455)', () => {
     expect(save.disabled).toBe(true)
   })
 
-  it('a pending toggle autosave locks Save, the other toggle and the DCA fields, and releases them when it settles', async () => {
+  it('a pending toggle autosave locks Save and the fund fields, and releases them when it settles', async () => {
     const toggle = deferred()
-    mockApi(['PUT /api/coinbase/config'], async (url, o = {}) => o.method === 'PUT' ? toggle.promise : response(200, {}))
-    render(<ConfigEditor config={{ productId: 'BTC-USD', dryRun: false, enabled: false, intervalType: 'daily' }} strategy="dca" />)
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => {
+      if (String(url).includes('presets')) return response(200, { presets })
+      return o.method === 'PUT' ? toggle.promise : response(200, {})
+    })
+    render(<ConfigEditor config={regimeConfig} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
-    expect(screen.getByRole('switch', { name: 'Enabled' }).disabled).toBe(true)
-    expect(screen.getByLabelText('Product ID').matches(':disabled')).toBe(true)
-    fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+    expect(screen.getByRole('switch', { name: 'Dry Run' }).disabled).toBe(true)
+    expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     expect(writes('PUT')).toHaveLength(1)
     expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ dryRun: true })
     await act(async () => toggle.resolve(response(200, { success: true, applied: true })))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
-    expect(screen.getByLabelText('Product ID').matches(':disabled')).toBe(false)
+    expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(false)
   })
 
   it('keeps an acknowledged Dry Run toggle when an older status arrives during an unrelated draft edit', async () => {
@@ -68,14 +71,14 @@ describe('ConfigEditor shared write gate (#455)', () => {
     ], async (url, options) => String(url).includes('presets')
       ? response(200, { presets })
       : response(200, JSON.parse(options.body).dryRun === true ? { success: true, applied: true, config: { dryRun: true } } : { success: true, applied: true }))
-    const { rerender } = render(<ConfigEditor config={regimeConfig} strategy="regime" />)
+    const { rerender } = render(<ConfigEditor config={regimeConfig} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     fireEvent.click(dryRun)
     await waitFor(() => expect(dryRun.disabled).toBe(false))
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
 
-    rerender(<ConfigEditor config={{ ...regimeConfig }} strategy="regime" />)
+    rerender(<ConfigEditor config={{ ...regimeConfig }} />)
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByLabelText('Min Order Size ($)').value).toBe('9')
     expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ dryRun: true })
@@ -88,7 +91,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
   it('an edit made while a full save is in flight cannot be submitted by a second write', async () => {
     const put = deferred()
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => String(url).includes('presets') ? response(200, { presets }) : o.method === 'PUT' ? put.promise : response(200, {}))
-    render(<ConfigEditor config={regimeConfig} strategy="regime" />)
+    render(<ConfigEditor config={regimeConfig} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
@@ -99,7 +102,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
 
 describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
   it('shows the server default for every absent regime field and never invents an empty one', () => {
-    const { container } = render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} strategy="regime" />)
+    const { container } = render(<ConfigEditor config={{ productId: 'BTC-USD', regime: {} }} />)
     const empty = [...container.querySelectorAll('fieldset input[type="number"], fieldset input[type="text"], fieldset select')]
       .filter(el => el.value === '' && el.id !== 'productId' && el.type !== 'hidden')
       .map(el => el.id || el.name || el.getAttribute('aria-label'))
@@ -109,7 +112,7 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
 
   it('a saved 0 is shown as 0 rather than the default, and an untouched form cannot be saved', async () => {
     mockApi(['GET /api/presets/aggressiveness'], async (url, o = {}) => response(200, o.method ? {} : { presets }))
-    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { harvestScale: 0, trendScale: 0 } }} strategy="regime" />)
+    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { harvestScale: 0, trendScale: 0 } }} />)
     expect(screen.getByLabelText('Trend Scale').value).toBe('0')
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     expect(save.disabled).toBe(true)
@@ -119,7 +122,7 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
 
   it('clearing a number field commits nothing (no coerced 0); a valid entry does', async () => {
     mockApi(['GET /api/presets/aggressiveness'], async (url, o = {}) => response(200, o.method ? {} : { presets }))
-    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { minOrderSizeUsdc: 5 } }} strategy="regime" />)
+    render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { minOrderSizeUsdc: 5 } }} />)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '' } })
     expect(screen.queryByText('Unsaved changes')).toBeNull()
     const save = screen.getByRole('button', { name: /Save Configuration/ })

@@ -1,8 +1,6 @@
 import RetryBanner from './ui/RetryBanner'
 import Card from './ui/Card'
 import LoadingState from './ui/LoadingState'
-import { formatUsd } from '../utils/format.mjs'
-import { FormInput, FormSelect } from './ui/FormControls'
 import { SectionCard } from './ui/SectionCard'
 import RegimeField from './config/RegimeField'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
@@ -13,7 +11,6 @@ import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
-import { INTERVAL_OPTIONS } from '../utils/intervals.mjs'
 import { useState, useLayoutEffect, useRef } from 'react'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
@@ -28,6 +25,8 @@ const LEVEL_TEXT_CLASS = { green: 'text-green-400', blue: 'text-blue-400', yello
 
 function editableFund(config) {
   if (!config) return config
+  // A stored fund-level enabled (it only governed Simple DCA) has no control
+  // and is never saved; Dry Run saves through its own instant toggle.
   const { enabled, dryRun, regime, ...fund } = config
   // A stored regime.enabled (retired, #2639) is not editable and never saved.
   const { enabled: retiredRegimeEnabled, ...editableRegime } = regime ?? {}
@@ -35,11 +34,10 @@ function editableFund(config) {
 }
 
 const instantSettings = config => ({
-  enabled: config?.enabled,
   dryRun: config?.dryRun,
 })
 
-function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, strategy = 'dca', engineRunning = null, loadError, onRetry }) {
+function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pair, engineRunning = null, loadError, onRetry }) {
   const [savedConfig, setSavedConfig] = useState(initialConfig)
   const [savedToggles, setSavedToggles] = useState(() => instantSettings(initialConfig))
   const [optimisticToggle, setOptimisticToggle] = useState(null)
@@ -52,7 +50,7 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
   const pendingWrite = useRef(0)
   const notAppliedSave = useRef(false)
   // Losing the authoritative config closes this draft until a retry succeeds.
-  const scope = JSON.stringify([exchange, pair, strategy, Boolean(initialConfig)])
+  const scope = JSON.stringify([exchange, pair, Boolean(initialConfig)])
   const latestScope = useRef({ scope })
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
 
@@ -66,9 +64,7 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
       else notify(type, message)
     },
   })
-  const isRegime = strategy === 'regime'
   const { data: presetsData, error: presetsLoadError, loading: presetsLoading, reload: loadPresets, setData: setPresetsData } = useOwnedResource('/api/presets/aggressiveness', {
-    enabled: isRegime,
     errorMessage: 'request failed',
   })
   const presets = presetsData?.presets ?? null
@@ -89,13 +85,11 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
   const config = draft && {
     ...draft,
     dryRun: optimisticToggle?.key === 'dryRun' ? optimisticToggle.value : savedToggles.dryRun,
-    enabled: optimisticToggle?.key === 'enabled' ? optimisticToggle.value : savedToggles.enabled,
   }
-  const isFibonacci = !isRegime && config?.dcaStrategy === 'fibonacci'
 
   // The engine picks its paper or live executor when it starts, so a running
-  // regime fund's Dry Run is fixed until it is stopped (the server refuses it too).
-  const dryRunLocked = isRegime && engineRunning === true
+  // fund's Dry Run is fixed until it is stopped (the server refuses it too).
+  const dryRunLocked = engineRunning === true
 
   // Do not render editable defaults or retain a previous draft when this fund's
   // summary has not arrived. All hooks stay above this gate so Retry can mount
@@ -188,7 +182,7 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     reset()
   }
 
-  // These toggles save immediately and acknowledge only the setting they own.
+  // Instant toggles save immediately and acknowledge only the setting they own.
   // Keeping them outside the draft preserves any unrelated pending edits.
   const persistToggle = async (label, doFetch, optimistic, adoptToggle) => {
     const owner = latestScope.current
@@ -227,60 +221,15 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
     )
   }
 
-  const handleToggleEnabled = () => {
-    if (pendingWrite.current > 0) return // a save or another toggle is already in flight
-    const next = !config.enabled
-    persistToggle(
-      'Enabled',
-      () => saveFundConfig(exchange, pairQuery, { enabled: next }),
-      { key: 'enabled', value: next },
-      (prev, saved) => ({ ...prev, enabled: saved?.enabled ?? next }),
-    )
-  }
-
   // Render-state mirror of pendingWrite: true while a save or toggle is in
-  // flight. Drives the disabled state of every
-  // fund-config control (inputs, selects, both toggles, Save, Reset) so the
-  // two write paths can't be interleaved from the UI, while global preset
-  // editing (savingPresets/presetsDirty) stays on its own, independent gate.
+  // flight. Drives the disabled state of every fund-config control (inputs,
+  // selects, the Dry Run toggle, Save, Reset) so the two write paths can't be
+  // interleaved from the UI, while global preset editing
+  // (savingPresets/presetsDirty) stays on its own, independent gate.
   const locked = saving || toggleBusy
-
-  const CONSOLIDATE_INTERVAL_OPTIONS = [
-    { value: 'never', label: 'Off' },
-    { value: 'daily', label: 'Daily' },
-    { value: 'weekly', label: 'Weekly' },
-  ]
-
-  const DCA_STRATEGY_OPTIONS = [
-    { value: 'fixed', label: 'Fixed Amount DCA' },
-    { value: 'fibonacci', label: 'Fibonacci DCA' },
-  ]
-
-  // Generate Fibonacci preview sequence
-  const getFibPreview = (baseAmount, count = 8) => {
-    const fib = [1, 1]
-    for (let i = 2; i < count; i++) fib.push(fib[i-1] + fib[i-2])
-    return fib.map(n => formatUsd(n * baseAmount, { decimals: 0, grouping: false })).join(' → ')
-  }
 
   const quoteCurrency = getQuoteCurrency(config.productId)
   const baseCurrency = getBaseCurrency(config.productId)
-  const intervalsToSpread = config.intervalsToSpread || config.daysToSpread || 1
-  const intervalAmount = intervalsToSpread ? (config.totalAllocation / intervalsToSpread) : 0
-  const intervalLabel = INTERVAL_OPTIONS.find(o => o.value === config.intervalType)?.label || 'Daily'
-  const cashReturnPercent = (1 - config.holdbackPercent / 100) * (1 + config.sellMarkupPercent / 100) * 100 - 100
-  const isCashLoss = cashReturnPercent < 0
-
-  // Describe consolidation behavior
-  const getConsolidationStatus = () => {
-    const threshold = config.consolidateAfterOrders || 0
-    const interval = config.consolidateInterval || 'never'
-    const parts = []
-    if (threshold > 0) parts.push(`when orders > ${threshold}`)
-    if (interval !== 'never') parts.push(`${interval}`)
-    if (parts.length === 0) return 'Manual only'
-    return parts.join(' + ')
-  }
 
   return (
     <div>
@@ -298,17 +247,6 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
         <fieldset className="rounded-lg border border-gray-700 p-3 mb-4">
           <legend className="px-1 text-sm font-medium text-gray-300">Instant-apply controls</legend>
           <div className="flex flex-wrap items-start gap-3 w-full min-w-0 md:max-w-lg">
-            {!isRegime && (
-              <div className="min-w-0 flex-1 basis-48">
-                <ToggleSwitch
-                  label="Enabled"
-                  checked={Boolean(config.enabled)}
-                  onChange={handleToggleEnabled}
-                  disabled={locked}
-                  colorOn="bg-green-500"
-                />
-              </div>
-            )}
             <ToggleSwitch
               label="Dry Run"
               checked={Boolean(config.dryRun)}
@@ -322,253 +260,104 @@ function ConfigEditor({ config: initialConfig, onSave, exchange = 'coinbase', pa
 
         {/* Strategy Header */}
         <div className="border-b border-gray-700 pb-3 mb-4">
-          {isRegime ? (
-            <div className="bg-purple-900/30 border border-purple-700/50 rounded-sm p-3 text-xs">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-purple-400 font-medium">Regime-Aware Volatility Engine Configuration</span>
+          <div className="bg-purple-900/30 border border-purple-700/50 rounded-sm p-3 text-xs">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-purple-400 font-medium">Regime-Aware Volatility Engine Configuration</span>
+            </div>
+            <p className="text-gray-400 leading-relaxed mb-3">
+              An advanced volatility-driven trading system that replaces fixed-interval DCA with ATR-based triggers.
+              It adapts to three market regimes: <span className="text-green-400">HARVEST</span> (mean-reverting, full entries),
+              <span className="text-yellow-400"> CAUTION</span> (elevated volatility, reduced sizing), and
+              <span className="text-red-400"> TREND</span> (strong momentum; buys scaled by Trend Scale, none at 0). Uses real-time WebSocket data,
+              dynamic take-profit based on recent volatility, and automatic safety modes.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-gray-400">
+              <div>
+                <span className="text-gray-400">Entry Trigger:</span>
+                <span className="ml-1 text-white">k × ATR price move</span>
               </div>
-              <p className="text-gray-400 leading-relaxed mb-3">
-                An advanced volatility-driven trading system that replaces fixed-interval DCA with ATR-based triggers.
-                It adapts to three market regimes: <span className="text-green-400">HARVEST</span> (mean-reverting, full entries),
-                <span className="text-yellow-400"> CAUTION</span> (elevated volatility, reduced sizing), and
-                <span className="text-red-400"> TREND</span> (strong momentum; buys scaled by Trend Scale, none at 0). Uses real-time WebSocket data,
-                dynamic take-profit based on recent volatility, and automatic safety modes.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-gray-400">
-                <div>
-                  <span className="text-gray-400">Entry Trigger:</span>
-                  <span className="ml-1 text-white">k × ATR price move</span>
-                </div>
-                <div>
-                  <span className="text-gray-400">Position Sizing:</span>
-                  <span className="ml-1 text-white">Regime &amp; drawdown-scaled sizing</span>
-                </div>
-                <div>
-                  <span className="text-gray-400">Take-Profit:</span>
-                  <span className="ml-1 text-white">Dynamic volatility-based</span>
-                </div>
+              <div>
+                <span className="text-gray-400">Position Sizing:</span>
+                <span className="ml-1 text-white">Regime &amp; drawdown-scaled sizing</span>
+              </div>
+              <div>
+                <span className="text-gray-400">Take-Profit:</span>
+                <span className="ml-1 text-white">Dynamic volatility-based</span>
               </div>
             </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-4 mb-2">
-                <FormSelect
-                  label="DCA Strategy"
-                  value={config.dcaStrategy || 'fixed'}
-                  onChange={(v) => handleChange('dcaStrategy', v)}
-                  options={DCA_STRATEGY_OPTIONS}
-                  className="w-48"
-                />
-                {isFibonacci && (
-                  <FormInput
-                    label="Fib Base Amount"
-                    value={config.fibBaseAmount || 10}
-                    onChange={(v) => handleChange('fibBaseAmount', v)}
-                    type="number"
-                    className="w-32"
-                  />
-                )}
-              </div>
-              {isFibonacci && (
-                <div className="bg-gray-900/50 rounded-sm p-3 text-xs">
-                  <div className="text-gray-400 mb-1">
-                    <span className="text-yellow-400 font-medium">Fibonacci Sequence:</span>{' '}
-                    <span className="text-white font-mono">{getFibPreview(config.fibBaseAmount || 10)}</span>
-                  </div>
-                  <p className="text-gray-400 leading-relaxed">
-                    This strategy is a volatility-harvesting accumulation system that incrementally builds an asset position using
-                    Fibonacci-sized buys on a fixed cadence during sideways conditions, continuously resetting a limit-sell order
-                    based on the updated weighted cost basis while retaining a small percentage as long-term inventory.
-                    It relies on short-term mean reversion within low-to-moderate volatility regimes to capture small, repeated
-                    price oscillations that exceed the effective fee floor (~0.045% per entry), making modest profit targets
-                    (sub-1%) more structurally aligned than large moves. There is no directional edge; the mechanism is position
-                    sizing plus inventory cycling, and during trending or volatility expansion regimes it transitions from a
-                    trading system into an asset accumulation engine, concentrating capital over a short window (Fibonacci ramp)
-                    and potentially locking funds into drawdowns, which is acceptable under the assumption of long-term asset
-                    conviction and no need for near-term capital liquidity.
-                  </p>
-                </div>
-              )}
-            </>
-          )}
+          </div>
         </div>
 
-        {/* Regular DCA Trading Settings - 3 column grid */}
-        {!isRegime && (
-          // A native disabled fieldset gates every input/select/checkbox below in
-          // one place (browser-enforced, no per-field disabled prop needed) while
-          // display:contents keeps it out of the layout so the grid/flex classes
-          // on its children behave exactly as they did inside the old Fragment.
-          <fieldset disabled={locked} className="contents">
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-4">
-              <FormInput label="Product ID" value={config.productId} onChange={(v) => handleChange('productId', v)} />
-              {!isFibonacci && (
-                <>
-                  <FormInput label={`Allocation (${quoteCurrency})`} value={config.totalAllocation} onChange={(v) => handleChange('totalAllocation', v)} type="number" />
-                  <FormInput label="Intervals" value={config.intervalsToSpread} onChange={(v) => handleChange('intervalsToSpread', v)} type="number" />
-                </>
-              )}
-              <FormSelect label="Interval" value={config.intervalType} onChange={(v) => handleChange('intervalType', v)} options={INTERVAL_OPTIONS} />
-              <FormInput label="Markup %" value={config.sellMarkupPercent} onChange={(v) => handleChange('sellMarkupPercent', v)} type="number" />
-              <FormInput label="Holdback %" value={config.holdbackPercent} onChange={(v) => handleChange('holdbackPercent', v)} type="number" />
-              <FormInput label={`Min Order (${quoteCurrency})`} value={config.minOrderSize} onChange={(v) => handleChange('minOrderSize', v)} type="number" />
-              <FormInput label={`Max Price (${quoteCurrency})`} value={config.maxBuyPrice} onChange={(v) => handleChange('maxBuyPrice', v)} type="number" />
-            </div>
-            {/* Holdback vs Markup validation warning */}
-            {(() => {
-              const holdback = config.holdbackPercent || 0;
-              const markup = config.sellMarkupPercent || 1;
-              const cashReturn = (1 - holdback / 100) * (1 + markup / 100) * 100 - 100;
-              const maxHoldbackForCashBreakeven = (markup / (1 + markup / 100)).toFixed(2);
-
-              if (holdback > markup && holdback > 0) {
-                return (
-                  <div className="mb-4 p-2 bg-amber-900/30 border border-amber-600/50 rounded-sm text-xs">
-                    <div className="text-amber-400 font-medium mb-1">⚠️ Holdback exceeds Markup</div>
-                    <div className="text-gray-300">
-                      Each cycle returns{' '}
-                      <span className="text-red-400 font-medium">{cashReturn.toFixed(2)}% cash</span>
-                      {' '}but gains{' '}
-                      <span className="text-green-400 font-medium">+{holdback}% {baseCurrency}</span>.
-                      <div className="mt-1 text-gray-400">
-                        For cash-neutral cycles at {markup}% markup, set holdback ≤ {maxHoldbackForCashBreakeven}%.
-                      </div>
-                    </div>
-                  </div>
-                );
-              }
-              return null;
-            })()}
-
-            {/* Consolidation - inline row (hidden for Fibonacci which handles its own consolidation) */}
-            {!isFibonacci && (
-              <div className="border-t border-gray-700 pt-3 mb-4">
-                <div className="flex items-center gap-4">
-                  <span className="text-xs text-gray-400 whitespace-nowrap">Auto-Consolidate:</span>
-                  <FormInput label="When orders >" type="number" density="standard"
-                    className="grid grid-cols-[auto_4rem] items-center gap-2"
-                    value={config.consolidateAfterOrders || 0}
-                    onChange={value => handleChange('consolidateAfterOrders', Math.trunc(value))} />
-                  <FormSelect label="or on schedule:" className="grid grid-cols-[auto_1fr] items-center gap-2"
-                    value={config.consolidateInterval || 'never'} options={CONSOLIDATE_INTERVAL_OPTIONS}
-                    onChange={value => handleChange('consolidateInterval', value)} />
-                  <span className="text-xs text-gray-400 ml-auto">
-                    Active: <span className="text-white">{getConsolidationStatus()}</span>
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Calculated Values - compact */}
-            <div className="border-t border-gray-700 pt-3 mb-4">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                {!isFibonacci && (
-                  <div>
-                    <span className="text-gray-400">Buy per {intervalLabel}:</span>
-                    <span className="ml-1 text-white">{formatUsd(intervalAmount, { grouping: false })}</span>
-                  </div>
-                )}
-                {isFibonacci && (
-                  <div>
-                    <span className="text-gray-400">Strategy:</span>
-                    <span className="ml-1 text-yellow-400">Fibonacci</span>
-                  </div>
-                )}
-                <div>
-                  <span className="text-gray-400">Return/Cycle:</span>
-                  <span className={`ml-1 ${isCashLoss ? 'text-red-400' : 'text-green-400'}`}>
-                    {isCashLoss ? '' : '+'}{cashReturnPercent.toFixed(2)}%
-                  </span>
-                </div>
-                <div>
-                  <span className="text-gray-400">Holdback:</span>
-                  <span className="ml-1 text-white">{config.holdbackPercent}%</span>
-                </div>
-                <div>
-                  <span className="text-gray-400">Sell Multiplier:</span>
-                  <span className="ml-1 text-white">{(1 + config.sellMarkupPercent / 100).toFixed(2)}x</span>
-                </div>
-              </div>
-            </div>
-          </fieldset>
-        )}
-
         {/* Regime Engine Settings - 2-column card grid */}
-        {isRegime && (
-          <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(initialConfig?.productId)} />
-            <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
-            <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-            <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-            <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
-            <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-            <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-            <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-          </fieldset>
-        )}
+        <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(initialConfig?.productId)} />
+          <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
+          <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+          <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
+          <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+          <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
+          <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+          <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
+          <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+          <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
+          <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+          <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+          <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+        </fieldset>
       </Card>
 
-      {isRegime && (
-        <section aria-label="Global presets" className="mt-6 bg-gray-800 rounded-lg p-4">
-          {presetsError && !editingPresets && (
-            <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
-          )}
-          {editingPresets && (
-            <SectionCard title="Global Aggressiveness Presets">
-              <div className="text-xs text-gray-400 mb-3">
-                These presets are shared across all regime funds. Save Presets updates them separately from this fund.
-              </div>
-              <fieldset disabled={savingPresets} className="contents">
-                <div className="space-y-2">
-                  {Object.entries(AGGRESSIVENESS_LEVEL_META).map(([id, { label, color: levelColor }]) => {
-                    const color = LEVEL_TEXT_CLASS[levelColor]
-                    const isExpanded = expandedPresets.has(id)
-                    const params = editingPresets[id] || {}
-                    return (
-                      <div key={id} className="bg-gray-800/60 rounded-lg overflow-hidden">
-                        {/* eslint-disable-next-line no-restricted-syntax -- preset disclosure toggle */}
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          onClick={() => togglePresetExpanded(id)}
-                          className="min-h-10 w-full flex items-center justify-between px-3 py-2 hover:bg-gray-700/50 transition-colors"
-                        >
-                          <span className={`text-sm font-medium ${color}`}>{label}</span>
-                          {/* eslint-disable-next-line no-restricted-syntax -- decorative disclosure chevron */}
-                          <span className="text-gray-500 text-xs">{isExpanded ? '▼' : '▶'}</span>
-                        </button>
-                        {isExpanded && (
-                          <div className="px-3 pb-3">
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                              {PRESET_FIELDS.map(field => (
-                                <RegimeField key={field.key} field={field} preset value={params[field.key]}
-                                  onChange={value => handlePresetParamChange(id, field.key, value)} />
-                              ))}
-                            </div>
+      <section aria-label="Global presets" className="mt-6 bg-gray-800 rounded-lg p-4">
+        {presetsError && !editingPresets && (
+          <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
+        )}
+        {editingPresets && (
+          <SectionCard title="Global Aggressiveness Presets">
+            <div className="text-xs text-gray-400 mb-3">
+              These presets are shared across all regime funds. Save Presets updates them separately from this fund.
+            </div>
+            <fieldset disabled={savingPresets} className="contents">
+              <div className="space-y-2">
+                {Object.entries(AGGRESSIVENESS_LEVEL_META).map(([id, { label, color: levelColor }]) => {
+                  const color = LEVEL_TEXT_CLASS[levelColor]
+                  const isExpanded = expandedPresets.has(id)
+                  const params = editingPresets[id] || {}
+                  return (
+                    <div key={id} className="bg-gray-800/60 rounded-lg overflow-hidden">
+                      {/* eslint-disable-next-line no-restricted-syntax -- preset disclosure toggle */}
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => togglePresetExpanded(id)}
+                        className="min-h-10 w-full flex items-center justify-between px-3 py-2 hover:bg-gray-700/50 transition-colors"
+                      >
+                        <span className={`text-sm font-medium ${color}`}>{label}</span>
+                        {/* eslint-disable-next-line no-restricted-syntax -- decorative disclosure chevron */}
+                        <span className="text-gray-500 text-xs">{isExpanded ? '▼' : '▶'}</span>
+                      </button>
+                      {isExpanded && (
+                        <div className="px-3 pb-3">
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                            {PRESET_FIELDS.map(field => (
+                              <RegimeField key={field.key} field={field} preset value={params[field.key]}
+                                onChange={value => handlePresetParamChange(id, field.key, value)} />
+                            ))}
                           </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-                <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
-                  onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
-              </fieldset>
-            </SectionCard>
-          )}
-        </section>
-      )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
+                onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
+            </fieldset>
+          </SectionCard>
+        )}
+      </section>
 
       {/* Warning - more compact */}
       <p className="mt-3 text-xs text-gray-400">
-        {isRegime
-          ? 'Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.'
-          : 'Changes take effect on the next run. The bot will not make additional trades this interval if it has already run.'}
+        Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.
       </p>
     </div>
   )

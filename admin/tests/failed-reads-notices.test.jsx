@@ -4,7 +4,6 @@ import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import ConfigEditor from '../src/components/ConfigEditor'
-import Dashboard from '../src/components/Dashboard'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -122,7 +121,7 @@ it('config editor shows Presets unavailable for a failed read and shows the edit
   let down = true
   mockApi(['GET /api/presets/aggressiveness'], async url => String(url).includes('/presets/aggressiveness')
     ? (down ? fail(500) : ok({ presets: PRESETS })) : ok({}))
-  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { enabled: false } }} strategy="regime" />)
+  render(<ConfigEditor config={{ productId: 'BTC-USD', regime: { enabled: false } }} />)
   expect((await screen.findByText(/Presets unavailable/))).toBeTruthy()
   expect(screen.queryByText('Global Aggressiveness Presets')).toBeNull()
   down = false
@@ -130,22 +129,4 @@ it('config editor shows Presets unavailable for a failed read and shows the edit
   fireEvent.click(alert.querySelector('button'))
   expect(await screen.findByText('Global Aggressiveness Presets')).toBeTruthy()
   expect(screen.queryByText(/Presets unavailable/)).toBeNull()
-})
-
-it('dca dashboard says regime status is unavailable, keeps Export hidden and recovers on Retry', async () => {
-  let down = true
-  mockApi(['GET /api/coinbase/regime/status?pair=BTC-USDC', 'GET /api/coinbase/status?pair=BTC-USDC'], async url =>
-    String(url).includes('/regime/status') ? (down ? fail(503) : ok({ running: false })) : ok({}))
-  const summary = {
-    config: { productId: 'BTC-USD' },
-    state: { orders: [{ id: 'o1', status: 'pending', buyPrice: 1, sellPrice: 2, amount: 1, createdAt: 1 }] },
-    stats: { pendingOrders: 1 }, costBasis: null, nextTrade: null,
-  }
-  render(<Dashboard pair="BTC-USDC" summary={summary} onRefresh={vi.fn()} exchange="coinbase" />)
-  expect(await screen.findByText(/Regime status unavailable/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Export to Regime' })).toBeNull()
-  down = false
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByRole('button', { name: 'Export to Regime' })).toBeTruthy()
-  expect(screen.queryByText(/Regime status unavailable/)).toBeNull()
 })

@@ -91,6 +91,21 @@ it('waits for a configured pair before redirecting a legacy exchange URL', async
   expect(window.location.pathname).toBe('/gemini/BTCUSD')
 })
 
+it('opens the regime views for a fund the list still reports as Simple DCA, and sends old Charts links to its dashboard', async () => {
+  const dcaFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', strategy: 'fixed', enabled: true }
+  mockApi(['GET /api/exchanges', 'GET /api/gemini/regime/status?pair=BTCUSD'], async url => response(url === '/api/exchanges'
+    ? { exchanges: [dcaFund], simpleDcaEnabled: true }
+    : { status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
+  mount('/gemini/BTCUSD/charts')
+  await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTCUSD'))
+  await screen.findByRole('heading', { name: 'Regime dashboard' })
+  const tabs = screen.getByRole('navigation', { name: 'Fund views' })
+  const tabNames = ['Dashboard', 'Cost Basis', 'Transactions', 'Config', 'API Keys', 'Logs']
+  expect(within(tabs).getAllByRole('link').map(link => link.textContent).filter(name => tabNames.includes(name) || name === 'Charts'))
+    .toEqual(tabNames)
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/summary'))).toBe(false)
+})
+
 it('sends unmatched routes to Overview without selecting a fallback fund', async () => {
   mockApi(['GET /api/exchanges'], async () => response({ exchanges: [] }))
   mount('/unknown/path/to/panel')
