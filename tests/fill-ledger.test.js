@@ -274,13 +274,13 @@ describe('Fill Ledger', () => {
     assert.equal(pos.avgCostBasis, 1001 / 0.01);
     assert.equal(pos.cycleBuys, 1);
     assert.equal(pos.lastEntryPrice, 100000);
-    assert.equal(pos.realizedPnL, 0);
+    assert.equal(pos.realizedPnL, undefined, 'rebuild no longer computes realized P&L');
   });
 
   // =======================================================================
   // 11. rebuildPositionFromFills — buy then sell with profit
   // =======================================================================
-  it('rebuilds position with realized P&L after buy and sell', () => {
+  it('rebuilds position after buy and sell (realized P&L comes from cycle pairing)', () => {
     const ledger = createTestLedger();
     ledger.startNewCycle();
 
@@ -308,12 +308,6 @@ describe('Fill Ledger', () => {
 
     // After selling all BTC, totalAsset should be 0
     assert.equal(pos.totalAsset, 0);
-    // costBasis for 0.01 BTC = 100000*0.01 + 1 = 1001
-    // avgCost = 1001/0.01 = 100100
-    // proceeds = 105000*0.01 - 1 = 1049
-    // soldCostBasis = 0.01 * 100100 = 1001
-    // realizedPnL = 1049 - 1001 = 48
-    assert.equal(pos.realizedPnL, 48);
     assert.equal(pos.totalCostBasis, 0);
   });
 
@@ -546,38 +540,6 @@ describe('Fill Ledger', () => {
   });
 
   // =======================================================================
-  // 21. getStats summary
-  // =======================================================================
-  it('getStats returns correct aggregate statistics', () => {
-    const ledger = createTestLedger();
-    ledger.startNewCycle();
-
-    ledger.ingestFill(makeBuyFill({
-      tradeId: 'stat-buy',
-      price: '100000',
-      size: '0.01',
-      totalCommission: '1.00',
-      rebate: '0',
-    }));
-    ledger.ingestFill(makeSellFill({
-      tradeId: 'stat-sell',
-      price: '105000',
-      size: '0.005',
-      totalCommission: '0.50',
-      rebate: '0',
-    }));
-
-    const stats = ledger.getStats();
-
-    assert.equal(stats.totalFills, 2);
-    assert.equal(stats.buyFills, 1);
-    assert.equal(stats.sellFills, 1);
-    assert.equal(stats.totalBuyAsset, 0.01);
-    assert.equal(stats.totalSellAsset, 0.005);
-    assert.equal(stats.currentCycleId, 'cycle-1');
-  });
-
-  // =======================================================================
   // 22. aggregateFills
   // =======================================================================
   it('aggregateFills calculates correct totals for a set of fills', () => {
@@ -659,27 +621,6 @@ describe('Fill Ledger', () => {
       Math.abs(agg.avgPrice - 0.0837) < 0.0001,
       `avgPrice ${agg.avgPrice} should be approximately 0.0837, not rounded to ${Math.round(agg.avgPrice * 100) / 100}`,
     );
-  });
-
-  // =======================================================================
-  // 23. getFillsSince
-  // =======================================================================
-  it('getFillsSince returns only fills after the given timestamp', () => {
-    const ledger = createTestLedger();
-    ledger.startNewCycle();
-
-    const t1 = new Date('2025-01-01T00:00:00Z').getTime();
-    const t2 = new Date('2025-01-02T00:00:00Z').getTime();
-    const t3 = new Date('2025-01-03T00:00:00Z').getTime();
-
-    ledger.ingestFill(makeBuyFill({ tradeId: 'since-1', tradeTime: '2025-01-01T00:00:00Z' }));
-    ledger.ingestFill(makeBuyFill({ tradeId: 'since-2', tradeTime: '2025-01-02T00:00:00Z' }));
-    ledger.ingestFill(makeBuyFill({ tradeId: 'since-3', tradeTime: '2025-01-03T00:00:00Z' }));
-
-    const recent = ledger.getFillsSince(t2);
-    assert.equal(recent.length, 2);
-    assert.equal(recent[0].tradeId, 'since-2');
-    assert.equal(recent[1].tradeId, 'since-3');
   });
 
   // =======================================================================
@@ -781,25 +722,6 @@ describe('Fill Ledger', () => {
     const c2Fills = ledger.getCurrentCycleFills();
     assert.equal(c2Fills.length, 1);
     assert.equal(c2Fills[0].tradeId, 'move-1');
-  });
-
-  // =======================================================================
-  // 28. getCurrentCycleBuysCount
-  // =======================================================================
-  it('getCurrentCycleBuysCount counts unique buy orders in current cycle', () => {
-    const ledger = createTestLedger();
-    ledger.startNewCycle();
-
-    // Two fills from the same order
-    ledger.ingestFill(makeBuyFill({ tradeId: 'bc-1', orderId: 'order-X', tradeTime: '2025-01-01T00:00:00Z' }));
-    ledger.ingestFill(makeBuyFill({ tradeId: 'bc-2', orderId: 'order-X', tradeTime: '2025-01-01T00:01:00Z' }));
-    // One fill from a different order
-    ledger.ingestFill(makeBuyFill({ tradeId: 'bc-3', orderId: 'order-Y', tradeTime: '2025-01-01T00:02:00Z' }));
-
-    // Sell fills should not count
-    ledger.ingestFill(makeSellFill({ tradeId: 'bc-4', orderId: 'order-Z', tradeTime: '2025-01-01T00:03:00Z' }));
-
-    assert.equal(ledger.getCurrentCycleBuysCount(), 2); // order-X and order-Y
   });
 
   // =======================================================================
@@ -998,7 +920,7 @@ describe('Fill Ledger', () => {
     // Reload — cycle-1 should still be active (satellite sells excluded from ratio)
     const ledger2 = createTestLedger(exchange);
     assert.equal(ledger2.getCurrentCycleId(), 'cycle-1');
-    assert.equal(ledger2.getCurrentCycleBuysCount(), 1);
+    assert.equal(ledger2.getCurrentCycleAllBuysCount(), 1);
   });
 
   // =======================================================================
@@ -2314,7 +2236,7 @@ describe('Fill Ledger', () => {
       const rebuilt = ledger.rebuildPositionFromFills();
 
       assert.equal(rebuilt.cycleBuys, 2);
-      assert.equal(ledger.getCurrentCycleBuysCount(), 2);
+      assert.equal(ledger.getCurrentCycleAllBuysCount(), 2);
       assert.equal(rebuilt.totalAsset, 0.001, 'no core TP may be sized over an unlinked import');
     });
 
@@ -2925,7 +2847,7 @@ describe('Fill Ledger', () => {
   // getCurrentCycleAllBuysCount — celestial-mode cycleBuys survival (#210-A)
   // =======================================================================
   describe('getCurrentCycleAllBuysCount (issue #210-A)', () => {
-    it('counts body-owned buys that getCurrentCycleBuysCount excludes', () => {
+    it('counts body-owned buys together with core buys', () => {
       const ledger = createTestLedger();
       ledger.startNewCycle();
       // Two body-owned buys (celestial mode) + one plain core buy, all this cycle.
@@ -2937,9 +2859,6 @@ describe('Fill Ledger', () => {
       ledger.annotateFillsByOrderId('body-buy-2', { isBodyOwned: true, bodyId: 'body-A' });
       ledger.ingestFill(makeBuyFill({ tradeId: 'b3', orderId: 'core-buy-1' }));
 
-      // The body-excluding count (used by the non-celestial core path) drops the
-      // two body-owned buys — the exact bug that zeroed cycleBuys on restart.
-      assert.equal(ledger.getCurrentCycleBuysCount(), 1, 'body-excluding count sees only the core buy');
       // The all-buys count matches the live commitBuyAccounting (one per unique buy order).
       assert.equal(ledger.getCurrentCycleAllBuysCount(), 3, 'all-buys count survives celestial mode');
     });

@@ -1,12 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fixture = require('./helpers/regime-aggregate-fixture');
+const cumulativePnlPoints = require('./helpers/regime-cumulative-pnl');
 
 test('legacy client cycle, chart and cost-basis calculations on linked partial fills', async () => {
-  const { deriveRegimeFillGroups, deriveRegimeCumulativePnl } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
   const rows = fixture();
   const history = deriveRegimeFillGroups(rows);
-  const points = deriveRegimeCumulativePnl({ fills: rows });
+  const points = cumulativePnlPoints(history);
   const costCycles = new Map();
   for (const fill of rows) {
     const cycle = costCycles.get(fill.cycleId) || { bought: 0, sold: 0, cost: 0, proceeds: 0, entries: 0, exits: 0 };

@@ -85,7 +85,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const heldAssetMarketValue = totalHeldQty * currentPrice;
 
   // Cost basis of currently-held position. In the cycle-pair model, reserves
-  // are zero-cost (their cost was attributed to the paired sell), so this
+  // are zero-cost (their cost is implicitly written off, docs/pnl-architecture.md), so this
   // tracks active body cost only — set by refreshRealizedFromCyclePairs as
   // Σ cost over buys whose sellOrderId is absent or has no sell fills yet
   // (sellOrderId is stamped at TP placement, not fill). Falls back to bodyCost

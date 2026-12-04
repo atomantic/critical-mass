@@ -3,7 +3,7 @@
  * Canonical buy↔sell cycle pairing and per-sell realized P&L (issue #697).
  *
  * The ONE rule set behind both the engine's `realizedPnL`/`realizedAssetPnL`
- * (src/fill-ledger.js computeRealizedFromCyclePairs, loaded via require(esm))
+ * (src/fill-ledger-realized.js computeRealizedFromCyclePairs, loaded via require(esm))
  * and the dashboard's Filled Orders rows and grand total
  * (admin/src/utils/regimeFillGroups.mjs). Keeping it in one pure module is what
  * guarantees the Position card and the Filled Orders total agree.

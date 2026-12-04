@@ -729,10 +729,10 @@ const stageConversion = (exchange, pair, importId) => {
     return t && t < min ? t : min;
   }, Date.now());
 
-  // realizedPnL / realizedAssetPnL are derived from FIFO replay over the fill ledger
-  // by the regime engine itself (refreshRealizedFromFifo). Don't seed them here —
+  // realizedPnL / realizedAssetPnL are derived from cycle pairing over the fill ledger
+  // by the regime engine itself (refreshRealizedFromCyclePairs). Don't seed them here —
   // and don't fold DCA assetReserves into realizedAssetPnL: the migrated DCA fills
-  // already feed the FIFO computation, which yields true reserves at runtime.
+  // already feed that derivation, which yields true reserves at runtime.
   const allocation = state.totalAllocated || 0;
   const position = {
     ...currentPosition,
@@ -978,7 +978,7 @@ const stageMerge = (exchange, pair, importId) => {
   cs.totalBodiesCreated = (cs.totalBodiesCreated || 0) + newBodies.length;
   position.celestialState = cs;
 
-  // realizedAssetPnL is derived from FIFO replay; the migrated DCA fills already
+  // realizedAssetPnL is derived from cycle pairing; the migrated DCA fills already
   // feed that computation, so do not fold state.assetReserves in here.
 
   // 9. Attribute DCA capital exactly once (issue #860). totalAllocated is the

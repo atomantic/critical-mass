@@ -133,7 +133,6 @@ to match them.
 | `closed-trades.json` | Audit log with one aggregate entry per sell order | A newly booked tranche updates the existing row; replays remain unchanged. It should match cycle-pair sums within rounding when data is clean |
 | `closedTradesSummary.totalPnl` API field | Σ over closed-trades entries | May lag if recovery scripts inserted bodies but didn't backfill closed-trades |
 | `body.avgPrice` | Weighted average of body's recorded buys | Drifts when bodies consolidate; only meaningful for the current snapshot |
-| FIFO replay (`computeFifoRealized`) | Lot-consumption over the entire ledger by timestamp, ignoring cycle boundaries | RETAINED for diagnostics only. Disagrees with cycle pairing when sells span cycles or when a single body's TP retains designed holdback |
 
 ## What is NOT a source of truth
 
@@ -146,8 +145,8 @@ Each of these caused a real accounting regression — see the catalog below.
   realizedAssetPnL inflation bug (see [R1](#r1-realizedassetpnl-cumulative-inflation)).
 - **Closed-trades sum as `realizedPnL`**: was the source until rectification
   cleared the file; engine then used a partial sum. Now always cycle-pair.
-- **FIFO replay**: ignores cycle boundaries; over-counts when designed
-  holdback exists. Diagnostic only.
+- **FIFO replay** (removed): it ignored cycle boundaries and over-counted when
+  designed holdback existed. Cycle pairing is the only realized-P&L model.
 
 ## Recovery properties
 
@@ -194,7 +193,7 @@ These all happened in production. Review the relevant entry before changing P&L 
   `migrateFromFills()` runs unconditionally (idempotent dedup).
 - **Don't**: re-introduce closed-trades as the realizedPnL source.
 
-### R4 (SUPERSEDED): UI per-cycle PnL sum shown as totals
+### R4 (SUPERSEDED, history): UI per-cycle PnL sum shown as totals
 - **Original symptom**: cycles 6–9 showed negative thousands after over-broad
   buy re-linking; the visible "total" diverged from FIFO.
 - **Original fix**: UI Summary read `position.realizedPnL` (FIFO) directly.
@@ -217,18 +216,17 @@ These all happened in production. Review the relevant entry before changing P&L 
 - **Don't**: insert synthetic position-snapshot fills into the ledger. Use a
   separate state field if you need a starting balance.
 
-### R6: FIFO inflation from uncovered sells (diagnostic-only after R4)
+### R6 (HISTORY, FIFO-era; the FIFO replay is deleted): inflation from uncovered sells
 - **Symptom**: coinbase `realizedAssetPnL` showed 2.486 BTC; correct value
   was 2.054 BTC. Inflation of exactly 0.432 BTC.
 - **Cause**: a 1 BTC manual sell on 2026-02-08 happened before bot ledger had
   1 BTC of buys. The old `computeFifoRealized()` silently added full
   proceeds without cost basis for the uncovered portion.
-- **Fix**: `computeFifoRealized()` now derives `remainingAssetQty` from
-  `totalBuyQty − totalSellQty` and prorates each sell's `realizedPnL`
-  contribution by the covered fraction.
+- **Fix (historical)**: the FIFO replay derived `remainingAssetQty` from
+  `totalBuyQty − totalSellQty` and prorated each sell's `realizedPnL`
+  contribution by the covered fraction. The replay has since been deleted.
 - **Note**: cycle-pair derivation is immune to this bug because it relies on
-  the explicit `sellOrderId` linkage, not chronological ordering. R6 only
-  matters for the diagnostic FIFO function.
+  the explicit `sellOrderId` linkage, not chronological ordering.
 
 ### R7: APY math and return-decomposition errors
 - **Symptom**: coinbase showed `estimatedApy: 1397%` and

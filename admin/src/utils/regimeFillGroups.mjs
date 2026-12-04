@@ -185,19 +185,15 @@ const toEpochMs = (val) => {
 }
 
 /**
- * Derives chronological cumulative P&L points for chart display.
- * Aligned with shared/cycle-pairing.mjs (live) and deriveDryRunFillGroups (dry run).
+ * Derives chronological cumulative P&L points for the dry-run chart.
+ * Live mode reads the server's pnlPoints (fill aggregates) instead.
  *
  * @param {object} [params]
- * @param {object[]} [params.fills] - raw fills from GET /regime/fills (live mode)
- * @param {boolean} [params.isDryRun] - whether the engine is running in dry-run mode
  * @param {object[]} [params.dryRunFilled] - simulated filledOrders from status.dryRun.filledOrders
  * @returns {Array<{ date: Date, pnl: number, cumulative: number }>}
  */
-export function deriveRegimeCumulativePnl({ fills = [], isDryRun = false, dryRunFilled = [] } = {}) {
-  const groups = isDryRun
-    ? deriveDryRunFillGroups(dryRunFilled)
-    : deriveRegimeFillGroups(fills)
+export function deriveRegimeCumulativePnl({ dryRunFilled = [] } = {}) {
+  const groups = deriveDryRunFillGroups(dryRunFilled)
 
   const sellGroups = groups?.sellGroups || []
   const sorted = [...sellGroups].sort((a, b) => {

@@ -68,7 +68,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     ledgerCreations++;
     const { createTransactionsReadView } = require('../src/transactions-regime-query');
     const view = createTransactionsReadView(() => pageRows, () => `instance-${ledgerCreations}`);
-    return { load: () => {}, getAllFills: () => pageRows, getStats: () => ({}),
+    return { load: () => {}, getAllFills: () => pageRows,
       getFillPage: query => view.query(query), getFillAggregates: () => view.aggregates() };
   };
   const makeRunningReadView = require('../src/transactions-regime-query').createTransactionsReadView(() => pageRows, () => 'running');
