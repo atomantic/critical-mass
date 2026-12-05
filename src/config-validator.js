@@ -26,9 +26,12 @@ const REGIME_CROSS_FIELD_PARTNERS = /** @type {const} */ ([
   ['autoAggressivenessGovernorStart', '<', 'autoAggressivenessGovernorEnd'],
 ]);
 
-// [feature, prerequisite]: the feature may only be true while the prerequisite is true.
+// [feature, prerequisite, message]: the feature may only be true while the
+// prerequisite is true. The message reaches the operator as is, so it names
+// the settings by their labels and fits either save that breaks the rule:
+// turning the feature on, or turning the prerequisite off.
 const REGIME_REQUIRED_PARTNERS = /** @type {const} */ ([
-  ['recoveryTargetsEnabled', 'macroEnabled'],
+  ['recoveryTargetsEnabled', 'macroEnabled', 'Recovery Targets needs Macro Regime: turn on Macro Regime, or turn off Recovery Targets first.'],
 ]);
 
 /**
@@ -51,10 +54,10 @@ const validateRegimeConfig = (config) => {
     }
   }
 
-  for (const [featureKey, requiredKey] of REGIME_REQUIRED_PARTNERS) {
+  for (const [featureKey, requiredKey, message] of REGIME_REQUIRED_PARTNERS) {
     const required = value[requiredKey];
     if (value[featureKey] === true && required !== undefined && required !== true) {
-      errors.push(`${featureKey} requires ${requiredKey} (turn on Macro Regime first)`);
+      errors.push(message);
     }
   }
 

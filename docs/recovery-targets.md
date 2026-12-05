@@ -107,7 +107,8 @@ With the setting off, plans are byte-identical to before. `repriceStartupBodyTak
 
 ## Settings
 
-On the `takeProfit` card (`shared/regime-fields.mjs`), hot-reloadable. Config validation rejects `recoveryTargetsEnabled: true` with `macroEnabled: false`.
+On the `takeProfit` card (`shared/regime-fields.mjs`), hot-reloadable. Config validation rejects `recoveryTargetsEnabled: true` with `macroEnabled: false`,
+whichever side the save changes, with "Recovery Targets needs Macro Regime: turn on Macro Regime, or turn off Recovery Targets first."
 
 | key | default | bounds |
 |---|---|---|

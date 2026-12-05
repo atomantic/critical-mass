@@ -348,18 +348,35 @@ describe('recovery targets settings', () => {
     }
   });
 
+  const NEEDS_MACRO = 'Recovery Targets needs Macro Regime: turn on Macro Regime, or turn off Recovery Targets first.';
+
   it('rejects turning recovery targets on without macro regime', () => {
     const result = validateRegimeConfig({ recoveryTargetsEnabled: true, macroEnabled: false });
     assert.equal(result.valid, false);
-    assert.match(result.errors.join(' '), /recoveryTargetsEnabled requires macroEnabled/);
+    assert.deepEqual(result.errors, [NEEDS_MACRO]);
     assert.equal(validateRegimeConfig({ recoveryTargetsEnabled: true, macroEnabled: true }).valid, true);
   });
 
   it('checks a one-sided update against the current config', () => {
-    assert.equal(validateAndSanitizeRegimeConfig({ recoveryTargetsEnabled: true }, { macroEnabled: false }).valid, false);
-    assert.equal(validateAndSanitizeRegimeConfig({ macroEnabled: false }, { recoveryTargetsEnabled: true }).valid, false);
+    // Either save that breaks the rule gets the one message, which fits both.
+    for (const [update, current] of [
+      [{ recoveryTargetsEnabled: true }, { macroEnabled: false }],
+      [{ macroEnabled: false }, { recoveryTargetsEnabled: true }],
+    ]) {
+      const result = validateAndSanitizeRegimeConfig(update, current);
+      assert.equal(result.valid, false, JSON.stringify(update));
+      assert.deepEqual(result.errors, [NEEDS_MACRO], JSON.stringify(update));
+    }
     const ok = validateAndSanitizeRegimeConfig({ recoveryTargetsEnabled: true }, { macroEnabled: true });
     assert.equal(ok.valid, true);
     assert.deepEqual(ok.value, { recoveryTargetsEnabled: true });
+  });
+
+  it('reaches the operator as written: the save error copy relabels nothing in it', async () => {
+    const { describeConfigSaveError } = await import('../admin/src/utils/configSaveError.mjs');
+    const { errors } = validateAndSanitizeRegimeConfig({ macroEnabled: false }, { recoveryTargetsEnabled: true });
+    // The body the config route sends (sendValidationErrors), as the fund config save reads it.
+    assert.deepEqual(describeConfigSaveError(400, { success: false, error: errors.join('; '), errors }),
+      { kind: 'rejected', message: NEEDS_MACRO });
   });
 });
