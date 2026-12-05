@@ -20,9 +20,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [fillsError, setFillsError] = useState(null)
-  const { status, loading: ordersLoading, error: statusError, unreachable, reload } = useFundStatus(exchange, pair)
-  const openOrders = status?.pendingOrders ?? []
-  const ordersError = statusError || (unreachable ? 'Engine status is unavailable' : null)
+  const { status, unreachable, reload } = useFundStatus(exchange, pair)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
@@ -123,91 +121,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           Viewing dry-run simulated transactions
         </div>
       )}
-
-      {/* Open Orders Section */}
-      <Card>
-        <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
-          {openOrders.length > 0 && <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse"></span>}
-          Open Orders
-        </h3>
-        {ordersError && (
-          <RetryBanner
-            variant="inline"
-            className="mb-2"
-            tone="warning"
-            message={openOrders.length > 0 ? `Open orders may be stale: ${ordersError}` : `Open orders unavailable: ${ordersError}`}
-            onRetry={() => reload()}
-            size="xs"
-          />
-        )}
-        {openOrders.length > 0 && (
-          <div className={`overflow-x-auto ${ordersError ? 'opacity-60' : ''}`}>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-gray-400 text-left border-b border-gray-700">
-                  <th className="px-4 py-2">Type</th>
-                  <th className="px-4 py-2">Side</th>
-                  <th className="px-4 py-2">Size ({baseCurrency})</th>
-                  <th className="px-4 py-2">Price</th>
-                  <th className="px-4 py-2">Value</th>
-                  <th className="px-4 py-2">Status</th>
-                  <th className="px-4 py-2">Order ID</th>
-                </tr>
-              </thead>
-              <tbody>
-                {openOrders.map(order => (
-                  <tr key={order.orderId} className="border-t border-gray-700/50 hover:bg-gray-700/30">
-                    <td className="px-4 py-2">
-                      {(order.type === 'entry' || order.type === 'ladder_entry') ? (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-emerald-900/50 text-emerald-400" title="Limit buy entry order">Entry</span>
-                      ) : (order.type === 'satellite_tp' || order.type === 'body_tp') ? (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-purple-900/50 text-purple-400" title={`Celestial body take-profit (${order.type.replace('_tp', '')})`}>
-                          {order.tierEmoji || '🛰️'}
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-cyan-900/50 text-cyan-400" title="Take-profit sell order">TP</span>
-                      )}
-                    </td>
-                    <td className={`px-4 py-2 font-medium ${
-                      order.side === 'buy' ? 'text-green-400' : 'text-red-400'
-                    }`}>
-                      {(order.side || (order.type === 'take_profit' ? 'sell' : 'buy')).toUpperCase()}
-                    </td>
-                    <td className="px-4 py-2 font-mono">
-                      {formatAsset(order.size)}
-                      {order.filledSize > 0 && (
-                        <span className="ml-1 text-yellow-400 text-xs" title={`${formatAsset(order.filledSize)} filled of ${formatAsset(order.size)}`}>
-                          ({formatAsset(order.filledSize)} filled)
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2">{formatPrice(order.price)}</td>
-                    <td className="px-4 py-2">{formatUsd((order.price || 0) * (order.size || 0))}</td>
-                    <td className="px-4 py-2">
-                      {order.filledSize > 0 ? (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-orange-900/50 text-orange-400">
-                          partial
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-yellow-900/50 text-yellow-400">
-                          {order.status || 'open'}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-gray-400 text-xs font-mono">
-                      {order.orderId}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {ordersLoading && <LoadingState className="text-sm" message="Loading open orders..." />}
-        {openOrders.length === 0 && !ordersLoading && !ordersError && (
-          <div className="text-sm text-gray-400">No open orders</div>
-        )}
-      </Card>
 
       {/* Summary */}
       {pageInfo.total > 0 && (

@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -45,7 +45,7 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
   expect(fillsReads().length).toBe(before + 1)
 })
 
-it('reads only fills on page, sort, and filter and updates the order card on a status push', async () => {
+it('reads only fills on page, sort, and filter and ignores pending orders on a status push', async () => {
   const base = '/api/coinbase/regime'
   const fillsUrl = ({ page = 0, side = 'all', sortDir = 'desc', revision = '' } = {}) =>
     `${base}/fills?pair=BTC-USDC&paged=true&page=${page}&pageSize=100&side=${side}&cycle=all&sortField=timestamp&sortDir=${sortDir}&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100${revision}`
@@ -62,8 +62,8 @@ it('reads only fills on page, sort, and filter and updates the order card on a s
     ])),
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
-  const ladderRow = screen.getByText('ladder-buy').closest('tr')
-  expect(within(ladderRow).getByTitle('Limit buy entry order').textContent).toBe('Entry')
+  expect(screen.queryByText('ladder-buy')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
 
   for (const [button, url] of [['Next', pageUrl], ['Time', sortUrl], ['Buys', filterUrl]]) {
     const before = calls.length
@@ -79,7 +79,7 @@ it('reads only fills on page, sort, and filter and updates the order card on a s
     })
   })
   expect(screen.queryByText('ladder-buy')).toBeNull()
-  expect(within(screen.getByText('partially-filled-buy').closest('tr')).getByText('partial')).toBeTruthy()
+  expect(screen.queryByText('partially-filled-buy')).toBeNull()
   expect(calls.length).toBe(before)
 })
 
@@ -93,8 +93,7 @@ it('shows a stopped fund’s persisted take profit from its status', async () =>
     ] } },
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
-  const row = (await screen.findByText('stopped-tp')).closest('tr')
-  expect(within(row).getByText('SELL')).toBeTruthy()
-  expect(within(row).getByText('☄️')).toBeTruthy()
-  expect(within(row).getByText('open')).toBeTruthy()
+  expect(await screen.findByRole('button', { name: /Manual Trades/ })).toBeTruthy()
+  expect(screen.queryByText('stopped-tp')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
 })

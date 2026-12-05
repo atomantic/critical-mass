@@ -46,14 +46,14 @@ it('transactions shows the unreachable banner for a failed status read and recov
   const state = stubTransactions({ statusDown: true })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
   expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
-  expect(await screen.findByText(/Open orders unavailable: Saved regime state is corrupt/)).toBeTruthy()
+  expect(screen.queryByText(/Open orders unavailable/)).toBeNull()
   expect(screen.queryByText(/Viewing dry-run simulated transactions/)).toBeNull()
-  expect(screen.queryByText('No open orders')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
   state.statusDown = false
-  fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry status', exact: true }))
   expect(await screen.findByText(/Viewing dry-run simulated transactions/)).toBeTruthy()
   expect(screen.queryByText('Engine Unreachable')).toBeNull()
-  expect(screen.getByText('No open orders')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
 })
 
 it('transactions treats a 2xx status with an unreadable body as unavailable without failing fills', async () => {
@@ -70,13 +70,13 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USD" />)
   expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
   expect(screen.queryByText(/Transactions unavailable/)).toBeNull()
-  expect(await screen.findByText(/Open orders unavailable/)).toBeTruthy()
+  expect(screen.queryByText(/Open orders unavailable/)).toBeNull()
 })
 
 it('transactions uses the fund pair when a separate product ID is unavailable', async () => {
   stubTransactions()
   render(<TransactionsRegime exchange="coinbase" pair="SOL-USD" />)
-  await screen.findByText('Open Orders')
+  await screen.findByRole('button', { name: /Manual Trades/ })
   expect(document.body.textContent).toContain('SOL')
   expect(document.body.textContent).not.toContain('BTC')
 })
