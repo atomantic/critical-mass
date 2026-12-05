@@ -1,11 +1,10 @@
-import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react'
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useRealtimeConnection } from './useRealtimeConnection'
 import useRegimeStateEvents from './useRegimeStateEvents'
 import findFund from '../utils/findFund'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiDelete, apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
-import { updateFundStatus, applyStatusPatch } from './useFundStatus'
-import { createFundStatusOwner } from '../utils/regimeStatusSnapshot.mjs'
+import { updateFundStatus, useFundHeaderStatus } from './useFundStatus'
 
 // Every fund shows the same tabs (charts and cost basis live on the Dashboard).
 const FUND_TABS = Object.freeze([
@@ -27,58 +26,6 @@ function applyFundState(funds, exchange, pair, patch) {
     return current === value
   })) return funds
   return funds.map(entry => entry === fund ? { ...entry, ...patch } : entry)
-}
-
-const NO_HEADER = Object.freeze({ fund: null, hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, error: null })
-
-// Header fields of the selected fund. A private owner reads /regime/status once
-// and then follows compact `regime:state` events and confirmed actions, so the
-// shell never subscribes to the full `regime:status` stream (#1863, #2490).
-// State only changes when a header field does.
-function useFundHeader(exchange, pair) {
-  const fund = exchange ? `${exchange}::${pair}` : null
-  // An external store, so a header change renders in the same sync lane as the
-  // old shared-status store and the effects that follow it flush immediately.
-  const [store] = useState(() => ({ header: NO_HEADER, listeners: new Set(), owner: null }))
-  const subscribe = useCallback(listener => {
-    store.listeners.add(listener)
-    return () => store.listeners.delete(listener)
-  }, [store])
-  const getSnapshot = useCallback(() => store.header.fund === fund ? store.header : NO_HEADER, [store, fund])
-  const header = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-
-  useEffect(() => {
-    if (!fund) return
-    const owner = createFundStatusOwner({
-      exchange,
-      pair,
-      onUpdate: ({ status, probeError }) => {
-        const next = {
-          fund,
-          hasStatus: Boolean(status),
-          isRunning: status?.isRunning ?? null,
-          isDryRun: Boolean(status?.isDryRun),
-          lifecycle: status?.lifecycle?.lifecycle || 'active',
-          engineDown: Boolean(status?.engineDown),
-          error: probeError,
-        }
-        if (Object.keys(next).every(key => store.header[key] === next[key])) return
-        store.header = next
-        for (const listener of store.listeners) listener()
-      },
-    })
-    store.owner = owner
-    owner.probe()
-    return () => {
-      if (store.owner === owner) store.owner = null
-      store.header = NO_HEADER
-      owner.dispose()
-    }
-  }, [store, fund, exchange, pair])
-
-  const reload = useCallback(options => store.owner?.retry(options), [store])
-  const apply = useCallback(patch => store.owner?.updateStatus(previous => applyStatusPatch(previous, patch)), [store])
-  return { header, reload, apply }
 }
 
 // Fund list, regime status, action fencing and lifecycle actions for the
@@ -131,17 +78,17 @@ export default function useFundController({ location, navigate, addToast, isGlob
   }
 
   const pollRegime = fundReady
-  const { header, reload: fetchRegimeStatus, apply: applyHeaderPatch } = useFundHeader(
+  const { header, reload: fetchRegimeStatus } = useFundHeaderStatus(
     pollRegime ? currentExchange : null, currentPair,
   )
-  const unreachable = header.engineDown || Boolean(header.error)
+  const unreachable = header.engineDown || (!header.hasStatus && Boolean(header.error))
   const knownStatus = !unreachable && typeof header.isRunning === 'boolean'
   const regimeRunning = knownStatus ? header.isRunning : null
   const regimeDryRun = knownStatus ? header.isDryRun : null
   const regimeLifecycle = knownStatus ? header.lifecycle : null
-  const statusError = header.error || (header.hasStatus && !knownStatus && !unreachable)
-    ? 'Failed to fetch engine status'
-    : unreachable ? 'Engine unreachable' : null
+  const statusError = header.error ?? (unreachable
+    ? 'Engine unreachable'
+    : header.hasStatus && !knownStatus ? 'Failed to fetch engine status' : null)
 
   const urlFundKey = `${urlExchange}::${urlPair}`
   const removedSelection = useRef(null)
@@ -243,11 +190,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   const pairQuery = () => buildPairQuery(currentPair)
 
-  // Also feeds any open dashboard's store entry for the same fund.
-  const updateRegimeControls = (patch) => {
-    applyHeaderPatch(patch)
-    updateFundStatus(currentExchange, currentPair, patch)
-  }
+  const updateRegimeControls = patch => updateFundStatus(currentExchange, currentPair, patch)
   const patchSelectedFund = useEffectEvent(() => {
     if (!knownStatus && !unreachable) return
     patchFundState(currentExchange, currentPair, unreachable

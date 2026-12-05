@@ -63,6 +63,7 @@ export function createFundStatusOwner({
   exchange,
   pair,
   staleMs,
+  watch = true,
   onUpdate,
 } = {}) {
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
@@ -74,13 +75,18 @@ export function createFundStatusOwner({
   let probeFailed = false
   let probeError = null
   let disposed = false
+  let watchdogEnabled = watch
 
   const getSnapshot = () => {
     const raw = latestSnapshot.status
     const isSilent = Boolean(raw) && silentSeq === latestSnapshot.seq
     const isStale = isSilent || probeFailed || Boolean(raw?.engineDown || raw?.market?.stale)
 
-    const effectiveStatus = isSilent || probeFailed ? toUnreachableStatus(raw, { silent: isSilent }) : raw
+    // A failed read cannot establish that the engine stopped. Keep every field
+    // needed to operate on the last accepted position, with stale pricing.
+    const effectiveStatus = probeFailed && raw
+      ? { ...raw, statusSilent: isSilent, market: raw.market ? { ...raw.market, stale: true } : null }
+      : isSilent ? toUnreachableStatus(raw) : raw
 
     return {
       status: effectiveStatus,
@@ -106,10 +112,23 @@ export function createFundStatusOwner({
 
   const armWatchdog = (seq) => {
     clearWatchdog()
-    if (disposed || staleMs == null) return
+    if (disposed || !watchdogEnabled || staleMs == null) return
     timer = setTimeout(() => {
       handleSilence(seq)
     }, staleMs)
+  }
+
+  const setWatchdogEnabled = (enabled) => {
+    watchdogEnabled = enabled
+    if (enabled) {
+      if (latestSnapshot.status?.isRunning === true) armWatchdog(latestSnapshot.seq)
+    } else {
+      clearWatchdog()
+      if (silentSeq !== null) {
+        silentSeq = null
+        notify()
+      }
+    }
   }
 
   const handleSilence = (expectedSeq) => {
@@ -202,6 +221,7 @@ export function createFundStatusOwner({
     probe,
     retry,
     getSnapshot,
+    setWatchdogEnabled,
     dispose,
     get isDisposed() { return disposed },
   }

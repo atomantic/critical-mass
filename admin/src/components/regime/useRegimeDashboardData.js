@@ -36,7 +36,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   }, [fillsOwner, configOwner])
 
   // A silent engine adds no synthetic point at its frozen price.
-  const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable ? null : status)
+  const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable || statusError ? null : status)
   // The last hour of 1-minute candles backfills the price chart, so a stopped
   // fund still draws a line. A failed or empty candle read is ignored (the live
   // buffer still feeds the chart). Only candles older than the live buffer's
@@ -125,7 +125,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     ...(reads.fills.state === 'error' ? [fetchFills()] : []),
   ]), [reads, presetsError, statusError, reload, fetchPresets, fetchConfig, fetchFills])
   const failedReads = Object.values(reads).filter(read => read.error)
-  const error = [statusError && 'Status request failed', ...failedReads.map(read => read.error)].filter(Boolean).join('. ')
+  const error = [statusError, ...failedReads.map(read => read.error)].filter(Boolean).join('. ')
   const stale = (statusStale && Boolean(status)) || failedReads.some(read => read.hasData)
 
   // Refresh the Filled Orders table and the Cumulative P&L card when a fill

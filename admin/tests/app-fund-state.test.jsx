@@ -356,14 +356,15 @@ for (const lifecycle of ['draining', 'closed']) it(`clears the previous fund's $
   expectUnknownStatus()
 })
 
-it('invalidates known status on a failed reconnect read for the same fund and recovers through Retry', async () => {
+it('keeps known status on a failed reconnect read for the same fund and recovers through Retry', async () => {
   mount()
   await screen.findByDisplayValue('111')
   await screen.findByRole('button', { name: 'Stop', exact: true })
   read.mockImplementation(url => url.includes('/regime/status') ? response({}, false) : response({}))
   await act(async () => socket.reconnect())
   await screen.findByRole('button', { name: 'Retry engine status' })
-  expectUnknownStatus()
+  expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
+  expect(within(selectorTrigger()).getByText('Dry-Run')).toBeTruthy()
   read.mockImplementation(() => response(status(false)))
   fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' }))
   await screen.findByRole('button', { name: 'Start', exact: true })
