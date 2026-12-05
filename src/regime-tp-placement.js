@@ -159,10 +159,10 @@ const createTpPlacement = ({
     const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
     const feeFloorPct = ((2 * feeRatePerSide) + (0.01 / body.costBasis)) / (1 - holdbackRatio) * 100;
 
-    // Holdback floor: TP% must generate enough profit for at least 1 satoshi holdback
+    // Holdback floor: approximate the markup needed to retain 1 satoshi from the body quantity.
     // Only applied when achievable within the tier's effective max TP —
     // tiny bodies that can't produce 1 sat holdback at a reasonable price just get normal TP
-    const holdbackFloorPct = (0.00000001 * body.avgPrice) / (body.assetQty * holdbackRatio) * 100;
+    const holdbackFloorPct = 0.00000001 / (body.assetQty * holdbackRatio) * 100;
     const effectiveMax = config.tpMaxPercent * (tierCfg.tpMaxScale || 1);
 
     const minTpPct = holdbackFloorPct <= effectiveMax
@@ -171,7 +171,7 @@ const createTpPlacement = ({
     let finalTpPct = Math.min(Math.max(tierTpPct, minTpPct), effectiveMax);
 
     if (overrideTpPct != null) {
-      // User-specified override: use exactly this TP%, subject to fee floor only
+      // User-specified override: use exactly this TP%, subject to the minimum TP floor
       finalTpPct = Math.max(overrideTpPct, minTpPct);
     } else if (body.manualTpPct != null) {
       // Persisted manual override: re-use the user's last manual TP% on re-placement
