@@ -1,0 +1,1 @@
+- Crypto.com fills value CRO and other non-quote fees in the order’s quote currency before booking or reporting them. Fills with an unavailable conversion price remain retryable.
