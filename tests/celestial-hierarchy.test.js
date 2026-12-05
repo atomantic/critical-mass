@@ -1015,6 +1015,23 @@ describe('buildCelestialPayload', () => {
     assert.deepEqual(empty.bodies, []);
   });
 
+  it("buildCelestialPayload reports each body's target mode", () => {
+    const stranded = {
+      ...baseBody, id: 'b-rec',
+      recovery: { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 99, reshapePending: true },
+    };
+    const payload = buildCelestialPayload({
+      celestialBodies: [{ ...baseBody, id: 'b-man', manualTpPct: 12 }, stranded, { ...baseBody, id: 'b-plain' }],
+    });
+    const [manual, recovery, plain] = payload.bodies;
+    assert.equal(manual.targetMode, 'manual');
+    assert.equal(manual.recovery, null);
+    assert.equal(recovery.targetMode, 'recovery');
+    assert.deepEqual(recovery.recovery, { source: 'ema200h', targetPrice: 56500, strandedAt: 10 });
+    assert.equal(plain.targetMode, 'markup');
+    assert.equal(plain.recovery, null);
+  });
+
   it('null tpPercent when avgPrice or tpPrice is zero', () => {
     const noTp = buildCelestialPayload({ celestialBodies: [{ ...baseBody, tpPrice: 0 }] });
     assert.equal(noTp.bodies[0].tpPercent, null);

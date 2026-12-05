@@ -584,6 +584,10 @@ const buildCelestialPayload = (position) => {
         createdAt: b.createdAt,
         lastMergedAt: b.lastMergedAt,
         mergeCount: b.mergeCount,
+        targetMode: b.manualTpPct != null ? 'manual' : b.recovery ? 'recovery' : 'markup',
+        recovery: b.recovery
+          ? { source: b.recovery.source, targetPrice: b.recovery.targetPrice, strandedAt: b.recovery.strandedAt }
+          : null,
         buyOrders: (b.buyOrders || []).map(bo => ({
           orderId: bo.orderId,
           price: bo.price,

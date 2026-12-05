@@ -164,6 +164,18 @@ describe('engine status projection', () => {
     assert.equal(status.effectiveStaleMs, 654);
   });
 
+  it('status macro carries the recovery levels', () => {
+    const engine = makeEngine();
+    const levels = { ema200h: 1, ema20d: 2, ema50d: 3, asOf: 4 };
+    engine._test.setMacroRegime({
+      getState: () => ({}),
+      getAutoSizeMult: () => ({}),
+      getRecoveryLevels: () => levels,
+    });
+    assert.deepEqual(engine.getStatus().macro.recoveryLevels, levels);
+    engine._test.setMacroRegime(null);
+  });
+
   it('reports the live Auto multiplier at current capital deployment', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const engine = makeEngine();
