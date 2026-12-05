@@ -33,6 +33,53 @@ afterEach(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
+const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
+  const now = Date.now();
+  const raw = {
+    trade_id: 'trade-1', order_id: 'buy-1', instrument_name: 'BTC_USDT',
+    side: 'BUY', traded_price: '100', traded_quantity: '1',
+    create_time: now - 1000, fee_instrument_name: 'USDT', ...fields,
+  };
+  global.fetch = async (url, options) => {
+    let result;
+    if (options.method === 'GET') {
+      const ticker = new URL(url);
+      assert.match(ticker.pathname, /\/public\/get-tickers$/);
+      assert.equal(ticker.searchParams.get('instrument_name'), 'CRO_USDT');
+      const price = quotePrice();
+      result = { data: price === undefined ? [] : [{ i: 'CRO_USDT', a: price }] };
+    } else {
+      const request = JSON.parse(options.body);
+      if (request.method === 'private/get-order-detail') {
+        result = { order_info: {
+          order_id: 'buy-1', instrument_name: 'BTC_USDT', side: 'BUY',
+          create_time: now - 2000, update_time: now - 1000, cumulative_quantity: '1',
+        } };
+      } else {
+        assert.equal(request.method, 'private/get-trades');
+        result = { data: [raw] };
+      }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
+  };
+  const keysPath = path.join(tempDir, 'keys.json');
+  fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
+  const adapter = createCryptocomAdapter(keysPath);
+  const { createFillLedger } = require('../src/fill-ledger');
+  const { createManualTradeStore } = require('../src/manual-trades');
+  const { createManualTradeImporter } = require('../src/manual-trade-import');
+  const ledger = createFillLedger('cryptocom', PAIR, PAIR);
+  ledger.load();
+  const store = createManualTradeStore('cryptocom', PAIR);
+  store.load();
+  const logger = { info() {}, warn() {}, error() {} };
+  const importer = createManualTradeImporter({
+    exchange: 'cryptocom', pair: PAIR, adapter, fillLedger: ledger, store, injectBody,
+    fundConfig: { productId: PAIR }, logger,
+  });
+  return { now, adapter, createFillLedger, ledger, store, importer, logger };
+};
+
 describe('Crypto.com quote fee ingestion (#1800)', () => {
   for (const { name, fields, expected } of [
     { name: 'signed charge', fields: { fees: '-0.25', fee: '9' }, expected: 0.25 },
@@ -44,29 +91,7 @@ describe('Crypto.com quote fee ingestion (#1800)', () => {
   ]) {
     it(`preserves ${name} across both readers, import, reload and replay`, async (t) => {
       const clock = useVirtualClock(t); // request pacing runs on virtual time
-      const now = Date.now();
-      const raw = {
-        trade_id: 'trade-1', order_id: 'buy-1', instrument_name: 'BTC_USDT',
-        side: 'BUY', traded_price: '100', traded_quantity: '1',
-        create_time: now - 1000, fee_instrument_name: 'USDT', ...fields,
-      };
-      global.fetch = async (_url, options) => {
-        const request = JSON.parse(options.body);
-        let result;
-        if (request.method === 'private/get-order-detail') {
-          result = { order_info: {
-            order_id: 'buy-1', instrument_name: 'BTC_USDT', side: 'BUY',
-            create_time: now - 2000, update_time: now - 1000, cumulative_quantity: '1',
-          } };
-        } else {
-          assert.equal(request.method, 'private/get-trades');
-          result = { data: [raw] };
-        }
-        return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
-      };
-      const keysPath = path.join(tempDir, 'keys.json');
-      fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
-      const adapter = createCryptocomAdapter(keysPath);
+      const { now, adapter, createFillLedger, store, importer } = setupBuy(fields);
       const fills = await clock.run(adapter.getOrderFills('buy-1'));
       const reconciled = await clock.run(adapter.getReconciliationFills(PAIR, now - 3000));
       assert.equal(fills.length, 1);
@@ -77,18 +102,6 @@ describe('Crypto.com quote fee ingestion (#1800)', () => {
       assert.equal(reconciled[0].fee + 0, expected);
       assert.equal(reconciled[0].feeCurrency, 'USDT');
 
-      const { createFillLedger } = require('../src/fill-ledger');
-      const { createManualTradeStore } = require('../src/manual-trades');
-      const { createManualTradeImporter } = require('../src/manual-trade-import');
-      const ledger = createFillLedger('cryptocom', PAIR, PAIR);
-      ledger.load();
-      const store = createManualTradeStore('cryptocom', PAIR);
-      store.load();
-      const importer = createManualTradeImporter({
-        exchange: 'cryptocom', pair: PAIR, adapter, fillLedger: ledger, store,
-        fundConfig: { productId: PAIR },
-        logger: { info() {}, warn() {}, error() {} },
-      });
       assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: false }))).success, true);
       assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: false }))).success, true);
       const reloaded = createFillLedger('cryptocom', PAIR, PAIR);
@@ -101,4 +114,65 @@ describe('Crypto.com quote fee ingestion (#1800)', () => {
       assert.equal(store.getAll().length, 1, 'replay keeps one manual trade');
     });
   }
+});
+
+describe('Crypto.com non-quote fees (#2793)', () => {
+  for (const { currency, fees, price, expected } of [
+    { currency: 'CRO', fees: '-2', price: '0.125', expected: 0.25 },
+    { currency: 'BTC', fees: '-0.0025', price: undefined, expected: 0.25 },
+  ]) {
+    it(`values ${currency} in quote units before reporting fees or booking cost basis`, async (t) => {
+      const clock = useVirtualClock(t);
+      const { now, adapter, ledger, importer } = setupBuy(
+        { fee_instrument_name: currency, fees },
+        () => price,
+        async (body) => {
+          assert.equal(body.costBasis, 100.25);
+          return { success: true };
+        },
+      );
+      const [fill] = await clock.run(adapter.getOrderFills('buy-1'));
+      assert.equal(fill.commission, expected);
+      assert.equal(fill.netFee, expected);
+      const [reconciled] = await clock.run(adapter.getReconciliationFills(PAIR, now - 3000));
+      assert.equal(reconciled.fee, expected);
+      assert.equal(reconciled.feeCurrency, 'USDT');
+      assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: true }))).success, true);
+      assert.equal(ledger.getAllFills()[0].netFee, expected);
+    });
+  }
+
+  it('leaves the fill unbooked while the CRO price is unavailable and allows a retry', async (t) => {
+    const clock = useVirtualClock(t);
+    let price;
+    const { now, adapter, ledger, store, importer, logger } = setupBuy(
+      { fee_instrument_name: 'CRO', fees: '-2' }, () => price,
+    );
+    const { createFillHandler } = require('../src/regime-fill-handler');
+    const { handleOrderFill } = createFillHandler({
+      core: {
+        exchange: 'cryptocom', logger, fillLedger: ledger, getAdapter: () => adapter,
+        engineLocks: { withFillGate: run => run() },
+      },
+      fencedWrite: (_label, run) => run(),
+    });
+    const priceUnavailable = { incompleteFills: true, feePriceUnavailable: true };
+    await assert.rejects(clock.run(adapter.getOrderFills('buy-1')), priceUnavailable);
+    await assert.rejects(clock.run(adapter.getReconciliationFills(PAIR, now - 3000)), priceUnavailable);
+    const status = {
+      orderId: 'buy-1', side: 'buy', status: 'FILLED', filledSize: 1,
+      averageFilledPrice: 100, placedAt: now - 2000, totalFees: 2,
+    };
+    await assert.rejects(clock.run(handleOrderFill(status)), priceUnavailable);
+    assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1' }))).success, false);
+    const missingTrades = t.mock.method(adapter, 'getOrderFills', async () => []);
+    await assert.rejects(clock.run(handleOrderFill(status)), /Trade fees unconfirmed/);
+    missingTrades.mock.restore();
+    assert.equal(ledger.getAllFills().length, 0);
+    assert.equal(store.getAll().length, 0);
+
+    price = '0.125';
+    assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: false }))).success, true);
+    assert.equal(ledger.getAllFills()[0].netFee, 0.25);
+  });
 });

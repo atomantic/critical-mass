@@ -196,6 +196,14 @@ const createFillHandler = ({
           { incompleteFills: true }
         );
       }
+      // Crypto.com order status supplies an amount without a reliable quote
+      // denomination. Only trade rows can establish a nonzero fee's value.
+      if (exchange === 'cryptocom' && Number(fillData.totalFees || 0) !== 0) {
+        throw Object.assign(
+          new Error(`[${exchange}] Trade fees unconfirmed for terminal order ${fillData.orderId} — leaving fill gap retryable`),
+          { incompleteFills: true },
+        );
+      }
       const { ledgerTotalForOrder, fillGap, cumulativeQuote, recordedQuote, remainingQuote, gapPrice } = gap;
       if (!gap.valid) {
         throw Object.assign(
@@ -320,7 +328,8 @@ const createFillHandler = ({
   /**
    * Fetch the trade-level fills for an order, retrying once after a short delay
    * when the first lookup is empty or throws. The caller decides whether
-   * order-status data supports booking any remaining quantity.
+   * order-status data supports booking any remaining quantity. If a trade fee
+   * price is unavailable, propagate the error before considering that fallback.
    * @param {Object} fillData - Fill data from order status / polling
    * @returns {Promise<Array>} Raw fills (possibly empty)
    */
@@ -337,12 +346,14 @@ const createFillHandler = ({
     // fillData (order status, from a SEPARATE already-succeeded
     // adapter.getOrder call), never from the failed getOrderFills call.
     let rawFills;
+    let feePriceError;
     if (fillData.confirmedFills) {
       rawFills = fillData.confirmedFills;
     } else {
       try {
         rawFills = await getAdapter().getOrderFills(fillData.orderId);
       } catch (err) {
+        if (err.feePriceUnavailable) feePriceError = err;
         logger.warn(
           `⚠️ [${exchange}] getOrderFills failed for ${fillData.orderId}: ${err.message} — will retry once`,
           { orderId: fillData.orderId, side: fillData.side, error: err.message, incompleteFills: err.incompleteFills === true }
@@ -365,6 +376,7 @@ const createFillHandler = ({
       try {
         rawFills = await getAdapter().getOrderFills(fillData.orderId);
       } catch (err) {
+        if (err.feePriceUnavailable) feePriceError = err;
         logger.warn(
           `⚠️ [${exchange}] getOrderFills still failing for ${fillData.orderId} after the retry: ${err.message}`,
           { orderId: fillData.orderId, side: fillData.side, error: err.message, incompleteFills: err.incompleteFills === true }
@@ -372,6 +384,7 @@ const createFillHandler = ({
         rawFills = [];
       }
     }
+    if (rawFills.length === 0 && feePriceError) throw feePriceError;
     return rawFills;
   };
 

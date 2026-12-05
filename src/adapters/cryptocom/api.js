@@ -83,14 +83,14 @@ const createResponseError = (data, endpoint) => {
 
 /**
  * @param {any} raw
- * @param {{seenTrades: Set<string>, feeCurrency: string}} [reconciliation]
+ * @param {Set<string>} [seenTrades] - Reconciliation trade IDs
  * @returns {import('../normalize').NormalizedTrade|null}
  */
-const parseTrade = (raw, reconciliation) => {
-  const tradeId = reconciliation
-    ? takeReconciliationTradeId(raw.trade_id, reconciliation.seenTrades)
+const parseTrade = (raw, seenTrades) => {
+  const tradeId = seenTrades
+    ? takeReconciliationTradeId(raw.trade_id, seenTrades)
     : raw.trade_id?.toString();
-  if (reconciliation && !tradeId) return null;
+  if (seenTrades && !tradeId) return null;
 
   const time = raw.create_time || raw.trade_time;
   const numericTime = Number(time || 0);
@@ -102,15 +102,15 @@ const parseTrade = (raw, reconciliation) => {
   const commission = raw.fees !== undefined ? -parseFloat(raw.fees || 0) : parseFloat(raw.fee || 0);
   return {
     tradeId,
-    orderId: reconciliation ? String(raw.order_id || '') : raw.order_id?.toString(),
+    orderId: seenTrades ? String(raw.order_id || '') : raw.order_id?.toString(),
     productId: raw.instrument_name,
-    side: reconciliation ? String(raw.side || '') : (raw.side || '').toUpperCase(),
+    side: seenTrades ? String(raw.side || '') : (raw.side || '').toUpperCase(),
     price: parseFloat(raw.traded_price || raw.price || 0),
     size: parseFloat(raw.traded_quantity || raw.quantity || 0),
     commission,
     tradeTime: undefined,
-    timestamp: time || reconciliation ? tradeDate.getTime() : Date.now(),
-    feeCurrency: reconciliation ? raw.fee_instrument_name || raw.fee_currency || reconciliation.feeCurrency : undefined,
+    timestamp: time || seenTrades ? tradeDate.getTime() : Date.now(),
+    feeCurrency: raw.fee_instrument_name || raw.fee_currency,
     liquidityIndicator,
   };
 };
@@ -221,20 +221,11 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * Make public REST request (no auth)
    * @param {string} method - API method
    * @param {Object} [params] - Query parameters
+   * @param {AbortSignal} [signal]
    * @returns {Promise<any>} API response result
    */
-  const readPublic = async (method, params = {}) =>
-    (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params })).result;
-
-  /**
-   * Extract quote currency from product ID
-   * @param {string} productId - Product ID (e.g., 'BTC-USDC' or 'BTC_USDT')
-   * @returns {string} Quote currency
-   */
-  const getQuoteCurrency = (productId) => {
-    const parts = productId.replace('_', '-').split('-');
-    return parts[1] || 'USDT';
-  };
+  const readPublic = async (method, params = {}, signal) =>
+    (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params, signal })).result;
 
   /**
    * Get account balance for a specific currency
@@ -278,13 +269,14 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   /**
    * Get current price for a product
    * @param {string} productId - Product ID (e.g., 'BTC-USDT' or 'BTC_USDT')
+   * @param {AbortSignal} [signal]
    * @returns {Promise<number>} Current price
    */
-  adapter.getCurrentPrice = async (productId) => {
+  const getCurrentPrice = async (productId, signal) => {
     const instrument = toCryptocomSymbol(productId);
     const result = await readPublic('public/get-tickers', {
       instrument_name: instrument,
-    });
+    }, signal);
 
     const ticker = result.data?.find(t => t.i === instrument);
     if (!ticker) {
@@ -297,6 +289,42 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       throw createPriceUnavailableError('cryptocom', productId, ticker.a || ticker.b);
     }
     return price;
+  };
+  adapter.getCurrentPrice = getCurrentPrice;
+
+  /**
+   * Normalize commission in place before either fill reader can publish it.
+   * Share a market quote within this read, so a later retry can fetch it afresh.
+   * @param {import('../normalize').NormalizedTrade[]} trades
+   * @param {string} [productId]
+   * @param {AbortSignal} [signal]
+   */
+  const priceTradeFees = async (trades, productId, signal) => {
+    const rates = new Map();
+    for (const trade of trades) {
+      signal?.throwIfAborted();
+      const [base, quote = 'USDT'] = toCryptocomSymbol(trade.productId || productId || '').split('_');
+      const feeCurrency = String(trade.feeCurrency || quote).toUpperCase();
+      trade.feeCurrency = quote;
+      if (trade.commission === 0 || feeCurrency === quote) continue;
+
+      const market = `${feeCurrency}-${quote}`;
+      try {
+        if (feeCurrency !== base && !rates.has(market)) {
+          rates.set(market, await getCurrentPrice(market, signal));
+        }
+        const rate = feeCurrency === base ? trade.price : rates.get(market);
+        if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError('cryptocom', market, rate);
+        trade.commission *= rate;
+      } catch (cause) {
+        signal?.throwIfAborted();
+        throw Object.assign(new Error(`Crypto.com fee price unavailable for ${market} on trade ${trade.tradeId}`, { cause }), {
+          incompleteFills: true,
+          feePriceUnavailable: true,
+        });
+      }
+    }
+    signal?.throwIfAborted();
   };
 
   /**
@@ -847,6 +875,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       },
     });
 
+    await priceTradeFees(matching, instrument);
     return matching.map(trade => toOrderFill({
       ...trade,
       tradeTime: new Date(trade.timestamp).toISOString(),
@@ -925,11 +954,10 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       }
     }
     report();
-    const reconciliation = { seenTrades: new Set(), feeCurrency: getQuoteCurrency(normalizedProductId) };
-    const fills = scan.rawFills.flatMap(raw => {
-      const trade = parseTrade(raw, reconciliation);
-      return trade ? [toReconciliationFill(trade)] : [];
-    });
+    const seenTrades = new Set();
+    const trades = scan.rawFills.map(raw => parseTrade(raw, seenTrades)).filter(Boolean);
+    await priceTradeFees(trades, normalizedProductId, signal);
+    const fills = trades.map(toReconciliationFill);
     // The request range stops at scan start. The exchange may still be indexing
     // trades up to this bound. Keep it non-enumerable for array consumers.
     Object.defineProperty(fills, 'coveredThrough', { value: Number(scan.endNs / NS_PER_MS) });
