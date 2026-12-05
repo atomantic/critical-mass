@@ -699,6 +699,11 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
         const trades = await fetchTradesSince(symbol, sinceMs);
         return trades
           .filter(trade => trade.order_id?.toString() === orderId.toString())
+          // A trade without a fee does not cover any of the expected size
+          // yet. Filter before normalization, which defaults absent fees to 0.
+          .filter(({ fee_amount: fee }) =>
+            (typeof fee === 'number' || (typeof fee === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(fee.trim())))
+            && Number.isFinite(Number(fee)))
           .map(raw => toOrderFill(parseTrade(raw)));
       },
     });

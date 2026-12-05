@@ -405,13 +405,17 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
         ok: true, status: 200, text: async () => JSON.stringify({ order_id: '889', symbol: 'ETHUSD', timestampms: Date.now() - 60_000, executed_amount: '1' }),
       };
       if (endpoint === '/v1/mytrades') return {
-        ok: true, status: 200, text: async () => JSON.stringify(++calls >= 2 ? [freshTrade] : []),
+        ok: true, status: 200, text: async () => JSON.stringify([
+          ++calls >= 2 ? { ...freshTrade, fee_amount: '0' } : freshTrade,
+        ]),
       };
       throw new Error(`unexpected endpoint ${endpoint}`);
     };
     const timing = { queuedMs: 0 };
     const fills = await restQueueTiming.run(timing, () => createGeminiAdapter(writeKeys('gemini')).getOrderFills('889'));
     assert.equal(fills.length, 1);
+    assert.equal(fills[0].netFee, 0);
+    assert.equal(calls, 2, 'a trade with no fee does not satisfy the fill scan');
     assert.ok(timing.queuedMs >= 700, 'retry sleep must be available for health latency exclusion');
     const monitor = createHealthMonitor('gemini', { maxLatencyMs: 500 });
     const wrapped = instrumentAdapterForHealth(createGeminiAdapter(writeKeys('gemini')), monitor);

@@ -188,6 +188,14 @@ const createFillHandler = ({
       isTerminalFill,
     });
     if (gap) {
+      // Gemini order status has no cumulative fees. Only the trades covering
+      // this gap can tell us what it cost, even if earlier trades had fees.
+      if (exchange === 'gemini') {
+        throw Object.assign(
+          new Error(`[${exchange}] Waiting for trades with fees for terminal order ${fillData.orderId}`),
+          { incompleteFills: true }
+        );
+      }
       const { ledgerTotalForOrder, fillGap, cumulativeQuote, recordedQuote, remainingQuote, gapPrice } = gap;
       if (!gap.valid) {
         throw Object.assign(
@@ -311,8 +319,8 @@ const createFillHandler = ({
 
   /**
    * Fetch the trade-level fills for an order, retrying once after a short delay
-   * when the first lookup is empty or throws. Never throws: an empty result lets
-   * the caller fall back to order-status data.
+   * when the first lookup is empty or throws. The caller decides whether
+   * order-status data supports booking any remaining quantity.
    * @param {Object} fillData - Fill data from order status / polling
    * @returns {Promise<Array>} Raw fills (possibly empty)
    */
@@ -336,7 +344,7 @@ const createFillHandler = ({
         rawFills = await getAdapter().getOrderFills(fillData.orderId);
       } catch (err) {
         logger.warn(
-          `⚠️ [${exchange}] getOrderFills failed for ${fillData.orderId}: ${err.message} — will retry once, then fall back to order-status data if it still fails`,
+          `⚠️ [${exchange}] getOrderFills failed for ${fillData.orderId}: ${err.message} — will retry once`,
           { orderId: fillData.orderId, side: fillData.side, error: err.message, incompleteFills: err.incompleteFills === true }
         );
         rawFills = [];
@@ -358,7 +366,7 @@ const createFillHandler = ({
         rawFills = await getAdapter().getOrderFills(fillData.orderId);
       } catch (err) {
         logger.warn(
-          `⚠️ [${exchange}] getOrderFills still failing for ${fillData.orderId} after the retry: ${err.message} — falling back to order-status data`,
+          `⚠️ [${exchange}] getOrderFills still failing for ${fillData.orderId} after the retry: ${err.message}`,
           { orderId: fillData.orderId, side: fillData.side, error: err.message, incompleteFills: err.incompleteFills === true }
         );
         rawFills = [];
