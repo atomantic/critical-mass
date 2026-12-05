@@ -15,6 +15,7 @@
 
 const { calculateEMA, clamp } = require('./volatility-utils');
 const { createLongTermCandleStore } = require('./long-term-candle-store');
+const { computeDailyRecoveryEmas } = require('./recovery-targets');
 const { computeDepressionScore } = require('./depression-score');
 const { computeAutoSizeMultiplier } = require('./auto-aggressiveness');
 
@@ -455,6 +456,30 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
     return typeof newest === 'number' && Date.now() - newest <= LONG_TERM_MAX_AGE_MS;
   };
 
+  /** @type {{candles: unknown, emas: {ema20d: number|null, ema50d: number|null}}|null} */
+  let dailyRecoveryCache = null;
+
+  /**
+   * Recovery targets for stranded sells: the 200h EMA plus the daily 20/50 EMAs.
+   * Each level is null while its source is missing or stale. The daily pair is
+   * cached by candle-array reference, which the store replaces on every load,
+   * trim and refresh.
+   * @returns {import('./recovery-targets').RecoveryLevels}
+   */
+  const getRecoveryLevels = () => {
+    const h200 = emas.h200;
+    const ema200h = config.macroEnabled !== false && !isStale() && h200 > 0 ? h200 : null;
+    let daily = { ema20d: null, ema50d: null };
+    if (longTermStore && isLongTermFresh()) {
+      const candles = longTermStore.getCandles();
+      if (dailyRecoveryCache?.candles !== candles) {
+        dailyRecoveryCache = { candles, emas: computeDailyRecoveryEmas(candles) };
+      }
+      daily = dailyRecoveryCache.emas;
+    }
+    return { ema200h, ...daily, asOf: lastUpdate || null };
+  };
+
   /**
    * Auto-aggressiveness size multiplier (Phase 3). Neutral unless enabled, the
    * depression score is ready, and the macro data is fresh.
@@ -617,6 +642,7 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
     getMode,
     getMultipliers,
     getAutoSizeMult,
+    getRecoveryLevels,
     getState,
     restoreState,
     updateConfig,

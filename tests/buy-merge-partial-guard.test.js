@@ -461,6 +461,40 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
   });
 });
 
+describe('buy-merge into a stranded body (recovery targets)', () => {
+  it('a buy folded into a stranded body keeps it stranded at its cap', async () => {
+    const target = {
+      ...makeBody('stranded-target', 64577, 0.01, 'tp-stranded'),
+      recovery: { source: 'ema50d', targetPrice: 70000, strandedAt: 5, updatedAt: 5 },
+    };
+    const placed = [];
+    const eng = makeEngine({
+      bodies: [target],
+      adapter: {
+        getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),
+        getOrderFills: async () => buyFills('buy-stranded', 0.01, 64577),
+      },
+      executor: {
+        placeBodyTpOrder: async (qty, price) => {
+          placed.push(price);
+          return { success: true, orderId: `tp-stranded-new-${placed.length}` };
+        },
+      },
+    });
+    eng._getConfig().recoveryTargetsEnabled = true;
+
+    await eng._test.handleOrderFill({ orderId: 'buy-stranded', side: 'buy', filledSize: 0.01, averageFilledPrice: 64577 });
+
+    const [body] = eng._getPositionState().celestialBodies;
+    assert.equal(body.recovery.reshapePending, true);
+    assert.equal(body.recovery.targetPrice, 70000);
+    assert.equal(placed.length, 1);
+    // No macro levels: the pending cap prices the TP. The cap sits above the
+    // body's fee/holdback floor (about 68370 for this merged body).
+    assert.equal(placed[0], 70000, 'no macro levels, so the TP goes out at the cap');
+  });
+});
+
 describe('buy-merge TP sizing (issue #2710)', () => {
   for (const minimumIncreases of [false, true]) {
     const scenario = minimumIncreases ? 'becomes dust during placement' : 'uses the full-quantity fallback';

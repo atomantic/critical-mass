@@ -5,6 +5,7 @@ const { roundPrice } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { tradeEvents } = require('./trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
+const { markReshaped } = require('./recovery-targets');
 const {
   boundRecoveredBuyRows, collectBuyBookingBatch, isBuyAlreadyCommitted,
   isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
@@ -383,6 +384,7 @@ const createBuyBooking = ({
     let body;
     if (isMerge) {
       body = celestialHierarchy.mergeIntoBody(mergeTarget, newBuy, config.maxUsdcDeployed, undefined, logger);
+      markReshaped(body, Date.now());
       const idx = positionState.celestialBodies.findIndex(b => b.id === body.id);
       if (idx !== -1) positionState.celestialBodies[idx] = body;
     } else {

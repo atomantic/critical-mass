@@ -2428,6 +2428,29 @@ describe('Manual Trade Import', () => {
       );
     });
 
+    it('extendPersistedBody marks a stranded saved body reshapePending', async () => {
+      const fillsByOrder = { 'buy-1': [buyFills[0]] };
+      const adapter = createFakeAdapter({ fillsByOrder });
+      const importer = createImporter({ adapter, injectBody: null });
+
+      const first = await importer.importBuy({ buyOrderId: 'buy-1', createBody: true });
+      assert.equal(first.success, true);
+      const bodyId = first.trade.bodyId;
+
+      const preStop = readRegimeStateFile();
+      const stranded = preStop.position.celestialBodies.find((b) => b.id === bodyId);
+      stranded.recovery = { source: 'ema50d', targetPrice: 66400, strandedAt: 5, updatedAt: 5 };
+      fs.writeFileSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json'), JSON.stringify(preStop, null, 2));
+
+      fillsByOrder['buy-1'] = buyFills;
+      const second = await importer.importBuy({ buyOrderId: 'buy-1', createBody: true });
+      assert.equal(second.extended, true);
+
+      const saved = readRegimeStateFile().position.celestialBodies.find((b) => b.id === bodyId);
+      assert.equal(saved.recovery.reshapePending, true);
+      assert.equal(saved.recovery.targetPrice, 66400);
+    });
+
     it('extends the persisted body on regime-state.json with fills that arrived since it was created (engine not running)', async () => {
       const fillsByOrder = { 'buy-1': [buyFills[0]] };
       const adapter = createFakeAdapter({ fillsByOrder });

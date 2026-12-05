@@ -4,6 +4,9 @@ import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { MACRO_COLORS } from './regimeStyles'
+import { RECOVERY_LEVEL_NAMES, RECOVERY_SOURCE_LABELS } from '../../../../shared/recovery-sources.mjs'
+
+const RECOVERY_LEVEL_ROWS = RECOVERY_LEVEL_NAMES.map(key => [key, RECOVERY_SOURCE_LABELS[key]])
 
 export default function MacroRegimePanel({ config, macro }) {
   return (
@@ -48,6 +51,19 @@ export default function MacroRegimePanel({ config, macro }) {
                 <span className="text-white font-mono">{formatPrice(m.emas?.d20)}</span>
               </div>
             </div>
+            {config.recoveryTargetsEnabled === true && (
+              <div className="mt-2 pt-2 border-t border-gray-700">
+                <h4 className="text-2xs font-medium text-gray-400 mb-1">Recovery levels</h4>
+                <div className="grid grid-cols-3 gap-x-3 text-xs">
+                  {RECOVERY_LEVEL_ROWS.map(([key, label]) => (
+                    <div key={key} className="flex justify-between">
+                      <span className="text-gray-400">{label}</span>
+                      <span className="text-white font-mono">{Number.isFinite(m.recoveryLevels?.[key]) ? formatPrice(m.recoveryLevels[key]) : '—'}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-gray-700">
               <div className="text-center">
                 <div className="text-2xs text-gray-400">Size</div>

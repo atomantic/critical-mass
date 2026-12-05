@@ -30,6 +30,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
+const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('./trade-events');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, floorToIncrement, sleep } = require('./shared-utils');
@@ -51,6 +52,7 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
  * @property {number} [roundedFullQty]
  * @property {number} [baseMinSize]
  * @property {true} [dust]
+ * @property {import('./recovery-targets').RecoveryState} [recovery] - Present only when the recovery branch priced the TP; placeBodyTp saves it on the body once the exchange accepts the order
  */
 
 /**
@@ -133,11 +135,39 @@ const createTpPlacement = ({
   };
 
   /**
+   * The recovery precedence level (setting on, live only): a stranded body's
+   * recovery target and the state to save with its TP, never below the
+   * body's floor. The floor is the body's own plan at override 0; the
+   * override path never reaches this branch. Null when the branch does not
+   * price the TP: setting off, dry-run, a skipped floor plan, or a body
+   * planRecoveryTp does not strand.
+   * @param {import('./celestial-hierarchy').CelestialBody} body
+   * @returns {{targetPrice: number, recovery: import('./recovery-targets').RecoveryState}|null}
+   */
+  const planRecoveryTarget = (body) => {
+    if (config.recoveryTargetsEnabled !== true || isDryRun) return null;
+    const floorPlan = planBodyTp(body, { overrideTpPct: 0 });
+    if (floorPlan.skip) return null;
+    return planRecoveryTp({
+      recovery: body.recovery,
+      avgPrice: body.avgPrice,
+      lastPrice: getMarketState().lastPrice,
+      levels: getMacroRegime()?.getRecoveryLevels() ?? null,
+      expected: expectedRecoveryLevels(config),
+      floor: floorPlan.tpPrice,
+      strandedPct: config.recoveryStrandedPct ?? 10,
+      now: Date.now(),
+    });
+  };
+
+  /**
    * Plan a body's TP without placing it: tier TP%, fee and holdback floors,
-   * override / manual / merge-cap precedence, price rounding, the P&L bump
+   * override / manual / recovery / merge-cap precedence, price rounding, the P&L bump
    * loop and the minimum-order fallback — exactly what placeBodyTp places.
    * Returns `skip` (with the values its log line needs) when no TP would be
-   * placed. Pure apart from reading market state and product details.
+   * placed. Pure apart from reading market state, product details, the
+   * recovery levels and the clock: a recovery-priced plan returns the
+   * `recovery` state for placeBodyTp to save.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {{mergeMaxTpPct?: number|null, overrideTpPct?: number|null}} [hints] - One-shot TP% hints (placeBodyTp consumes them from the body)
    * @returns {BodyTpPlan}
@@ -170,16 +200,25 @@ const createTpPlacement = ({
       : feeFloorPct;
     let finalTpPct = Math.min(Math.max(tierTpPct, minTpPct), effectiveMax);
 
+    /** @type {ReturnType<typeof planRecoveryTarget>} */
+    let recoveryTarget = null;
     if (overrideTpPct != null) {
       // User-specified override: use exactly this TP%, subject to the minimum TP floor
       finalTpPct = Math.max(overrideTpPct, minTpPct);
     } else if (body.manualTpPct != null) {
       // Persisted manual override: re-use the user's last manual TP% on re-placement
       finalTpPct = Math.max(body.manualTpPct, minTpPct);
-    } else if (mergeMaxTpPct != null) {
-      // Merge cap: after a manual merge, TP% must not exceed the pre-merge target's TP%.
-      // This guarantees the combined sell price is lower (lower avgPrice × capped TP%).
-      finalTpPct = Math.max(Math.min(finalTpPct, mergeMaxTpPct), minTpPct);
+    } else {
+      recoveryTarget = planRecoveryTarget(body);
+      if (recoveryTarget) {
+        // Recovery target of a stranded body: like the override, it ignores the
+        // tier max and keeps the fee and holdback floors.
+        finalTpPct = Math.max((recoveryTarget.targetPrice / body.avgPrice - 1) * 100, minTpPct);
+      } else if (mergeMaxTpPct != null) {
+        // Merge cap: after a manual merge, TP% must not exceed the pre-merge target's TP%.
+        // This guarantees the combined sell price is lower (lower avgPrice × capped TP%).
+        finalTpPct = Math.max(Math.min(finalTpPct, mergeMaxTpPct), minTpPct);
+      }
     }
 
     let tpPrice = roundPrice(body.avgPrice * (1 + finalTpPct / 100), getPriceIncrement());
@@ -220,14 +259,16 @@ const createTpPlacement = ({
     // If even the full body is below minimum, skip — it needs more buys to consolidate.
     const sized = sizeBodyTpAt(body, tpPrice);
     if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
+    // Only a recovery-priced plan has the key, so every other plan is unchanged.
+    const recoveryField = recoveryTarget ? { recovery: recoveryTarget.recovery } : {};
     if (sized.fullQtyFallback) {
       const fullQty = sized.sellQty;
       const fullPnl = fullQty * tpPrice * (1 - feeRatePerSide) - body.costBasis;
       if (fullPnl < 0.01) return { skip: 'full_qty_negative_pnl', tpPrice, fullQty, fullPnl };
-      return { tpPrice, sellQty: fullQty, holdbackQty: 0, finalTpPct, tierCfg, fullQtyFallback: { sellQty, fullQty, baseMinSize: parseFloat(getProductDetails().baseMinSize) } };
+      return { tpPrice, sellQty: fullQty, holdbackQty: 0, finalTpPct, tierCfg, fullQtyFallback: { sellQty, fullQty, baseMinSize: parseFloat(getProductDetails().baseMinSize) }, ...recoveryField };
     }
 
-    return { tpPrice, sellQty, holdbackQty, finalTpPct, tierCfg, fullQtyFallback: null };
+    return { tpPrice, sellQty, holdbackQty, finalTpPct, tierCfg, fullQtyFallback: null, ...recoveryField };
   };
 
   /**
@@ -333,6 +374,16 @@ const createTpPlacement = ({
       body.tpOrderId = orderId;
       body.tpPrice = tpPrice;
       body.assetOnOrder = sellQty;
+      // A recovery-priced TP saves its target with the order the exchange accepted.
+      // A manual target set while this placement was in flight wins. If the
+      // setting was turned off meanwhile, its hand-back has already run, so
+      // hand this body back the same way: a manual target at the price just placed.
+      if (plan.recovery && body.manualTpPct == null) {
+        body.recovery = plan.recovery;
+        if (config.recoveryTargetsEnabled !== true && handBackRecoveryBodies([body]) > 0) {
+          logger.info(`🔧 [${exchange}] Recovery Targets off: body ${body.id.slice(-8)} keeps its sell at ${fmtPrice(tpPrice)} as a manual target`, { bodyId: body.id });
+        }
+      }
 
       // Re-aggregate position-level fields so positionState.assetOnOrder reflects
       // ALL bodies' TP orders, not just the most-recently-placed one. Without this,

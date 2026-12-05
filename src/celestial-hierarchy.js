@@ -49,6 +49,7 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
  * @property {boolean} [needsTpReprice]
  * @property {number} [consumedCostFraction]
  * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]
+ * @property {import('./recovery-targets').RecoveryState} [recovery] - Recovery target of a stranded body; absent on working bodies
  */
 
 /**
@@ -583,6 +584,10 @@ const buildCelestialPayload = (position) => {
         createdAt: b.createdAt,
         lastMergedAt: b.lastMergedAt,
         mergeCount: b.mergeCount,
+        targetMode: b.manualTpPct != null ? 'manual' : b.recovery ? 'recovery' : 'markup',
+        recovery: b.recovery
+          ? { source: b.recovery.source, targetPrice: b.recovery.targetPrice, strandedAt: b.recovery.strandedAt }
+          : null,
         buyOrders: (b.buyOrders || []).map(bo => ({
           orderId: bo.orderId,
           price: bo.price,

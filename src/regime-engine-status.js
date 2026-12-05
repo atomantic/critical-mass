@@ -160,6 +160,7 @@ const buildRegimeEngineStatus = ({
       autoAggressiveness: macroRegime.getAutoSizeMult(
         getDeployedCapitalRatio(positionState.totalCostBasis, config.maxUsdcDeployed)
       ),
+      recoveryLevels: macroRegime.getRecoveryLevels?.() ?? null,
     } : null,
     health: healthMonitor.getState(),
     pause: tailEvents.getPauseState(),

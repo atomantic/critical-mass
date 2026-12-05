@@ -13,6 +13,7 @@
 const { createPositionSizer } = require('./position-sizer');
 const { feeOf } = require('../shared/cycle-pairing.mjs');
 const celestialHierarchy = require('./celestial-hierarchy');
+const { markReshaped } = require('./recovery-targets');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 
 /**
@@ -102,6 +103,7 @@ const recoverOrphanBuys = (deps, cycleFills) => {
     }
 
     const merged = celestialHierarchy.mergeIntoBody(target, newBuy, config.maxUsdcDeployed, orderId, logger);
+    markReshaped(merged, Date.now());
     // Overwrite mergeIntoBody's Date.now() lastMergedAt with the orphan's
     // actual fill time, and the appended buyOrder's filledAt likewise.
     merged.lastMergedAt = fillTime;

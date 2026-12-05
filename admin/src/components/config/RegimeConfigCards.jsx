@@ -93,6 +93,14 @@ export function TakeProfitCard(props) {
         {' '}Example: 0.01 BTC at $100,000/BTC targeting $110,000/BTC, with ratio 0.5 and tier scale 1, has $100 gross profit. Allocating $50 to retained BTC leaves about 0.00045455 BTC (4.55% of the position), with about 0.00954545 BTC to sell.
         {' '}This example excludes fees and rounds quantities to eight decimals. Actual placement also applies quantity rounding, a minimum holdback, fee floors and exchange minimums; net returns are not guaranteed.
       </div>
+      <div className="mt-3 border-t border-gray-700 pt-3">
+        {fields('recovery')}
+        {fv('recoveryTargetsEnabled') === true && (
+          <div className="grid grid-cols-2 gap-3">
+            {fields('recoveryTuning')}
+          </div>
+        )}
+      </div>
     </SectionCard>
   )
 }

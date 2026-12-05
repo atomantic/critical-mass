@@ -63,6 +63,8 @@ const { createReconcileLoop } = require('./regime-reconcile');
 const { createOrphanGate } = require('./orphan-gate');
 const { createEntryEvaluator, CAP_ALERT_LABELS } = require('./regime-entry');
 const { createTpPlacement } = require('./regime-tp-placement');
+const { createRecoveryPass } = require('./regime-recovery-pass');
+const { handBackRecoveryBodies } = require('./recovery-targets');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
@@ -1671,6 +1673,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     return result;
   };
 
+  // Whether the latest metrics candle fetch failed (a degraded exchange); the
+  // recovery pass holds off until a fetch succeeds.
+  let lastMetricsFetchFailed = false;
+
   /**
    * Update volatility metrics via REST API
    */
@@ -1699,6 +1705,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       logger.warn(`⚠️ [${exchange}] Metrics update failed (using cached): ${err.message}`, { error: err.message });
       fetchFailed = true;
     });
+    lastMetricsFetchFailed = fetchFailed;
 
     // If fetch failed, skip metrics update but continue with regime classification using cached values
     if (fetchFailed) {
@@ -2137,10 +2144,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * One reconcile pass, then the TP safety net (#2486). The metrics and
-   * reconcile intervals start in the same tick and stay phase-locked, so the
-   * metrics tick's safety net always found the multi-second reconcile lock
-   * held and never ran. Running it here, once the pass settles, covers it.
+   * One reconcile pass, then the TP safety net (#2486), then the recovery
+   * pass. The metrics and reconcile intervals start in the same tick and stay
+   * phase-locked, so the metrics tick's safety net always found the
+   * multi-second reconcile lock held and never ran. Running it here, once the
+   * pass settles, covers it. The recovery pass runs here for the same reason.
    */
   const reconcileThenEnsureTp = async () => {
     try {
@@ -2153,6 +2161,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     // lock is already free here.
     if (!isRunning) return;
     await ensureTakeProfitPlaced();
+    if (!isRunning) return;
+    try {
+      await runRecoveryPass();
+    } catch (err) {
+      logger.error(`❌ [${exchange}] Recovery pass failed: ${err.message}`, { error: err.message });
+    }
   };
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
@@ -2727,6 +2741,17 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       && updates.fillDriftSweepMs !== config.fillDriftSweepMs;
     Object.assign(config, updates);
 
+    // Turning Recovery Targets off hands every stranded body's resting sell to
+    // the operator as a manual target, so nothing moves unexpectedly.
+    if (config.recoveryTargetsEnabled !== true) {
+      const handedBack = handBackRecoveryBodies(positionState.celestialBodies || []);
+      if (handedBack > 0) {
+        logger.info(`🔧 [${exchange}] Recovery Targets off: ${handedBack} stranded bodies keep their sells as manual targets`);
+        if (!isDryRun) saveLiveState();
+        else saveDryRunState();
+      }
+    }
+
     if (isRunning) {
       if (Boolean(macroRegime) !== Boolean(config.macroEnabled)) {
         // An entry still awaiting preflight must re-evaluate sizing and offsets
@@ -2879,7 +2904,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const {
     extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
     _mergeBodyImpl, manualMergeBody, rollupAllBodies, resetCycleBuys,
-    setBodyTpPercent, setBodyTpPrice,
+    setBodyTpPercent, setBodyTpPrice, clearBodyManualTp,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
@@ -2896,6 +2921,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
+  });
+
+  // Recovery Targets (regime-recovery-pass): adopt or re-target stranded
+  // bodies' sells, then auto-collapse one same-target group. Run by
+  // reconcileThenEnsureTp after each live reconcile tick.
+  const { runRecoveryPass } = createRecoveryPass({
+    core, planBodyTp,
+    getMacroRegime: () => macroRegime,
+    getMarketState: () => marketState,
+    tpPlacementInFlight,
+    // Forwarded: createOperatorActions types its actions as bare Functions.
+    manualMergeBody: (bodyId, opts) => manualMergeBody(bodyId, opts),
+    getIsRunning: () => isRunning,
+    isSafeMode: () => healthMonitor.getState().mode === 'SAFE',
+    didLastMetricsFetchFail: () => lastMetricsFetchFailed,
   });
 
   fillLedger.setBuyCorrectionHandler(correction => {
@@ -2994,6 +3034,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     resetCycleBuys,
     setBodyTpPercent,
     setBodyTpPrice,
+    clearBodyManualTp,
     previewLadder,
     rebuildLadder,
     cancelLadder,
@@ -3031,6 +3072,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       setDustMergeRetryAfter: (v) => { dustMergeRetryAfter = v; },
       setFillDrainMs: (v) => { fillDrainMs = v; },
       setFlashEntryWaitMs: (v) => { flashEntryWaitMs = v; },
+      setMacroRegime: (v) => { macroRegime = v; },
+      setLastMetricsFetchFailed: (v) => { lastMetricsFetchFailed = v; },
+      reconcileThenEnsureTp: () => reconcileThenEnsureTp(),
+      runRecoveryPass: () => runRecoveryPass(),
       getFlashCancelSweep: () => flashCancelSweep,
       // Speeds up the incompleteFills engine-level retry (issue #679
       // follow-up) for tests — production keeps the 10s/5-attempt default.

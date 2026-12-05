@@ -7,6 +7,7 @@ import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from 
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
 import { formatDuration, formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+import TargetModeBadge from './TargetModeBadge'
 
 export const REGIME_ORDER_TOUCH_TARGET = 'min-h-11 min-w-11 inline-flex items-center justify-center regime-order-touch-target'
 
@@ -62,7 +63,7 @@ function OpenOrdersTable({
         variant="quiet" size="xs" touchTarget="always" className={`${REGIME_ORDER_TOUCH_TARGET} ml-1 leading-none`}
         onClick={(e) => {
           e.stopPropagation()
-          setTpEditModal({ bodyId: bd.id, currentTpPct: order.tpPercent, currentPrice: order.price, avgPrice: bd.avgPrice, bodyLabel: bd.id.slice(-8), inputValue: String(order.tpPercent ?? ''), priceValue: String(order.price ?? ''), mode })
+          setTpEditModal({ bodyId: bd.id, currentTpPct: order.tpPercent, currentPrice: order.price, avgPrice: bd.avgPrice, bodyLabel: bd.id.slice(-8), targetMode: bd.targetMode, inputValue: String(order.tpPercent ?? ''), priceValue: String(order.price ?? ''), mode })
         }}
       >
         ✎
@@ -201,6 +202,7 @@ function OpenOrdersTable({
                   <td className="text-right py-2 pr-2 font-mono text-white">
                     <span className="inline-flex items-center gap-1 justify-end">
                       {formatPrice(order.price)}
+                      <TargetModeBadge body={bodyLookup.get(order.orderId)} />
                       {renderTpEditBtn(order, 'price')}
                     </span>
                   </td>

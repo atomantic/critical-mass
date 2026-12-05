@@ -236,6 +236,10 @@ describe('regime operator IPC', () => {
       args: ['body-1', 120], result: { ...updated, status: replacementStatus },
       reply: { ...updated, status: replacementStatus },
     },
+    {
+      channel: IPC_CHANNELS.REGIME_CLEAR_BODY_TP, method: 'clearBodyManualTp', payload: { bodyId: 'body-1' },
+      args: ['body-1'], result: updated, reply: { ...updated, status },
+    },
   ];
 
   for (const { channel, method, payload, args, result, reply } of cases) {

@@ -807,3 +807,41 @@ describe('long-term bias hot-reload', () => {
     assert.equal(history.mock.callCount(), beforeStop);
   });
 });
+
+describe('getRecoveryLevels', () => {
+  const restored = (lastUpdate) => ({ mode: 'RANGING', score: 0, emas: { h21: 1, h50: 1, h200: 56500, d20: 1 }, lastUpdate });
+
+  it('reports the restored 200h EMA while fresh and null once stale', () => {
+    const regime = createMacroRegime('test', defaultConfig({ longTermBiasEnabled: false }), createMockAdapter(), 'RCV-USDC');
+    regime.restoreState(restored(Date.now()));
+    const fresh = regime.getRecoveryLevels();
+    assert.deepEqual({ ema200h: fresh.ema200h, ema20d: fresh.ema20d, ema50d: fresh.ema50d }, { ema200h: 56500, ema20d: null, ema50d: null });
+    regime.restoreState(restored(Date.now() - 7 * 3600_000));
+    assert.equal(regime.getRecoveryLevels().ema200h, null);
+  });
+
+  it('reports nothing with macro disabled', () => {
+    const regime = createMacroRegime('test', defaultConfig({ macroEnabled: false, longTermBiasEnabled: false }), createMockAdapter(), 'RCV-USDC');
+    regime.restoreState(restored(Date.now()));
+    assert.equal(regime.getRecoveryLevels().ema200h, null);
+  });
+
+  it('computes the daily EMAs from the long-term store, today included', async () => {
+    // 60 daily candles ending now, in the ms-timestamp shape the long-term store keeps.
+    const daily = Array.from({ length: 60 }, (_, i) => ({
+      timestamp: Date.now() - (59 - i) * 86400 * 1000,
+      close: 50_000 + i * 100,
+    }));
+    const regime = createMacroRegime('test', defaultConfig(), createMockAdapter({ dailyCandles: daily }), 'RCV-USDC');
+    regime.start();
+    try {
+      let levels = regime.getRecoveryLevels();
+      for (let i = 0; i < 40 && levels.ema50d === null; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        levels = regime.getRecoveryLevels();
+      }
+      assert.equal(levels.ema20d, calculateEMA(daily, 20));
+      assert.equal(levels.ema50d, calculateEMA(daily, 50));
+    } finally { regime.stop(); }
+  });
+});

@@ -96,6 +96,7 @@ beforeEach(() => {
     'POST /api/coinbase/regime/rollup-all?pair=BTC-USDC',
     'POST /api/coinbase/regime/rollup-body?pair=BTC-USDC',
     'POST /api/coinbase/regime/set-body-tp?pair=BTC-USDC',
+    'POST /api/coinbase/regime/clear-body-tp?pair=BTC-USDC',
   ], replyToApi)
 })
 afterEach(() => { vi.useRealTimers() })
@@ -226,11 +227,12 @@ describe('mutation/socket status ordering', () => {
     ['reset cycle', 'handleResetCycle', []],
     ['TP percentage', 'handleSetTp', ['pct']],
     ['TP price', 'handleSetTp', ['price']],
+    ['TP back to auto', 'handleClearManualTp', []],
     ['ladder cancellation', 'handleExecuteCancelLadder', []],
   ])('refreshes current status after a late %s reply without reviving running state', async (_name, action, args) => {
     const { result } = renderHook(useDashboardWithActions)
     await waitFor(() => expect(result.current.loading).toBe(false))
-    if (action === 'handleSetTp') act(() => result.current.setTpEditModal({ bodyId: 'body-1', inputValue: '2', priceValue: '61000', avgPrice: 50000 }))
+    if (action === 'handleSetTp' || action === 'handleClearManualTp') act(() => result.current.setTpEditModal({ bodyId: 'body-1', inputValue: '2', priceValue: '61000', avgPrice: 50000 }))
     let respond
     mutationResponse = () => new Promise(resolve => { respond = resolve })
     let mutation

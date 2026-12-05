@@ -32,6 +32,7 @@ const { tradeEvents } = require('./trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { snapshotBody } = require('./regime-pure-helpers');
+const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 
 /**
@@ -62,7 +63,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
 
 /**
  * @param {OperatorActionsDeps} deps
- * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
+ * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
   core: {
@@ -324,7 +325,13 @@ const createOperatorActions = ({
       if (targetCancel.abort) return targetCancel.abort;
 
       // Merge bodies (pure data)
+      // A stranded input keeps the result stranded, capped at the higher target.
+      // mergeBodies mutates and returns target, so a stale target.recovery is
+      // overwritten or removed below.
+      const reshaped = reshapeRecovery([source.recovery, target.recovery], Date.now());
       merged = celestialHierarchy.mergeBodies(target, source, config.maxUsdcDeployed, logger);
+      if (merged.manualTpPct != null) delete merged.recovery;
+      else if (reshaped) merged.recovery = reshaped;
 
       // Remove source from celestialBodies
       positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
@@ -489,6 +496,31 @@ const createOperatorActions = ({
   };
 
   /**
+   * Cancel a body's resting TP ahead of a manual re-place. Returns null when
+   * the cancel is clean, else the refusal result for the operator.
+   * @param {Object} body
+   * @param {string} context
+   * @returns {Promise<{success: false, message: string, status: Object}|null>}
+   */
+  const cancelTpOrRefuse = async (body, context) => {
+    const outcome = await cancelBodyTpForReplace(body, context);
+    if (outcome === 'cancelled') return null;
+    // A tranche that sold during the cancel was booked by the helper, which
+    // also re-placed a right-sized TP — the operator can retry against the
+    // reduced body.
+    const reason = {
+      filled: 'already filled',
+      unresolved: 'cancel failed',
+      booked: 'sold during cancel — sale booked and the TP re-sized to what the body still holds; retry to apply the new TP',
+      booking_failed: 'sold during cancel — booking deferred to reconciliation',
+    }[outcome];
+    saveLiveState();
+    const state = getState();
+    if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
+    return { success: false, message: `Existing TP ${reason}`, status: state };
+  };
+
+  /**
    * Manually set the TP% for a specific celestial body.
    * Cancels the existing TP, then re-places it at the specified percentage above avgPrice.
    * The override is subject to the fee floor (cannot be set so low it loses money).
@@ -507,26 +539,15 @@ const createOperatorActions = ({
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
 
     if (body.tpOrderId) {
-      const outcome = await cancelBodyTpForReplace(body, 'Manual TP edit');
-      if (outcome !== 'cancelled') {
-        // A tranche that sold during the cancel was booked by the helper,
-        // which also re-placed a right-sized TP — the operator can retry the
-        // edit against the reduced body.
-        const reason = {
-          filled: 'already filled',
-          unresolved: 'cancel failed',
-          booked: 'sold during cancel — sale booked and the TP re-sized to what the body still holds; retry to apply the new TP',
-          booking_failed: 'sold during cancel — booking deferred to reconciliation',
-        }[outcome];
-        saveLiveState();
-        const state = getState();
-        if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
-        return { success: false, message: `Existing TP ${reason}`, status: state };
-      }
+      const refused = await cancelTpOrRefuse(body, 'Manual TP edit');
+      if (refused) return refused;
     }
 
     const hadManualTpPct = Object.hasOwn(body, 'manualTpPct');
     const prevManualTpPct = body.manualTpPct;
+    // A manual target always wins over a recovery target; restored on failure.
+    const prevRecovery = body.recovery;
+    delete body.recovery;
     body.manualTpPct = tpPct;
     body._overrideTpPct = tpPct;
     const placed = await placeBodyTp(body);
@@ -534,6 +555,7 @@ const createOperatorActions = ({
     if (!placed) {
       if (hadManualTpPct) body.manualTpPct = prevManualTpPct;
       else delete body.manualTpPct;
+      if (prevRecovery) body.recovery = prevRecovery;
       saveLiveState();
       const state = getState();
       if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
@@ -574,6 +596,50 @@ const createOperatorActions = ({
 
     const tpPct = ((limitPrice - body.avgPrice) / body.avgPrice) * 100;
     return setBodyTpPercent(bodyId, tpPct);
+  };
+
+  /**
+   * Hand a manual TP target back to the engine ("back to auto"): cancels the
+   * resting TP, drops manualTpPct and re-places through the normal planner
+   * (which may price it as a recovery target or at markup).
+   * @param {string} bodyId
+   * @returns {Promise<{success: boolean, message: string, status?: Object}>}
+   */
+  const clearBodyManualTp = async (bodyId) => {
+    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
+
+    const body = (positionState.celestialBodies || []).find(b => b.id === bodyId);
+    if (!body) return { success: false, message: `Body ${bodyId.slice(-8)} not found` };
+    if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
+    if (body.manualTpPct == null) return { success: false, message: `Body ${bodyId.slice(-8)} has no manual target` };
+
+    if (body.tpOrderId) {
+      const refused = await cancelTpOrRefuse(body, 'Back to auto');
+      if (refused) return refused;
+    }
+
+    const prevManualTpPct = body.manualTpPct;
+    delete body.manualTpPct;
+    const placed = await placeBodyTp(body);
+
+    if (!placed) {
+      body.manualTpPct = prevManualTpPct;
+      saveLiveState();
+      const state = getState();
+      if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
+      return { success: false, message: 'Could not place an automatic TP — the manual target is kept', status: state };
+    }
+
+    logger.info(`🔁 [${exchange}] Manual TP cleared: body ${body.id.slice(-8)} is automatic again → ${fmtPrice(body.tpPrice)}`);
+    saveLiveState();
+    const state = getState();
+    if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
+    return {
+      success: true,
+      message: `TP for body ${bodyId.slice(-8)} is automatic again at ${fmtPrice(body.tpPrice)}`,
+      status: state,
+    };
   };
 
   /**
@@ -1029,6 +1095,7 @@ const createOperatorActions = ({
     }
 
     celestialHierarchy.mergeIntoBody(body, shortfall, config.maxUsdcDeployed, buyOrderId, logger);
+    markReshaped(body, Date.now());
     celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
     const tpResult = await placeBodyTpWithRetry(body, 'ManualExtend');
     saveLiveState();
@@ -1045,6 +1112,7 @@ const createOperatorActions = ({
     resetCycleBuys,
     setBodyTpPercent,
     setBodyTpPrice,
+    clearBodyManualTp,
     previewLadder,
     rebuildLadder,
     cancelLadder,
