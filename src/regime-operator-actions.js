@@ -32,6 +32,7 @@ const { tradeEvents } = require('./trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { snapshotBody } = require('./regime-pure-helpers');
+const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 
 /**
@@ -324,7 +325,13 @@ const createOperatorActions = ({
       if (targetCancel.abort) return targetCancel.abort;
 
       // Merge bodies (pure data)
+      // A stranded input keeps the result stranded, capped at the higher target.
+      // mergeBodies mutates and returns target, so a stale target.recovery is
+      // overwritten or removed below.
+      const reshaped = reshapeRecovery([source.recovery, target.recovery], Date.now());
       merged = celestialHierarchy.mergeBodies(target, source, config.maxUsdcDeployed, logger);
+      if (merged.manualTpPct != null) delete merged.recovery;
+      else if (reshaped) merged.recovery = reshaped;
 
       // Remove source from celestialBodies
       positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
@@ -1029,6 +1036,7 @@ const createOperatorActions = ({
     }
 
     celestialHierarchy.mergeIntoBody(body, shortfall, config.maxUsdcDeployed, buyOrderId, logger);
+    markReshaped(body, Date.now());
     celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
     const tpResult = await placeBodyTpWithRetry(body, 'ManualExtend');
     saveLiveState();

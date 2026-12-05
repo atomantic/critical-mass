@@ -139,6 +139,50 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.equal(positionState.celestialBodies.length, 2);
   });
 
+  describe('stranded bodies through a roll-up (recovery targets)', () => {
+    const strandedBody = (orderId, qty, price, recovery) => ({ ...body(orderId, qty, price), recovery });
+    const rollUp = async (source, target) => {
+      const { api, positionState, live } = make({ fillLedger: { annotateFillsByOrderId() {}, persist() {} } });
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true }) };
+      positionState.celestialBodies = [source, target];
+      const res = await api.manualMergeBody(source.id, { targetId: target.id });
+      assert.equal(res.success, true, res.message);
+      return positionState.celestialBodies.find((b) => b.id === target.id);
+    };
+
+    it('a roll-up involving a stranded body keeps the result stranded at no more than the higher target', async () => {
+      const source = strandedBody('buy-1', 0.01, 100, { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
+      const target = strandedBody('buy-2', 0.01, 110, { source: 'ema50d', targetPrice: 66400, strandedAt: 5, updatedAt: 5 });
+      const merged = await rollUp(source, target);
+      const { updatedAt, ...rest } = merged.recovery;
+      assert.equal(typeof updatedAt, 'number');
+      assert.deepEqual(rest, { source: 'ema50d', targetPrice: 66400, strandedAt: 5, reshapePending: true });
+    });
+
+    it('a roll-up into a manual target stays manual with no recovery', async () => {
+      const source = strandedBody('buy-1', 0.01, 100, { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
+      const target = { ...body('buy-2', 0.01, 110), manualTpPct: 12 };
+      const merged = await rollUp(source, target);
+      assert.equal(merged.manualTpPct, 12);
+      assert.equal('recovery' in merged, false);
+    });
+
+    it('a roll-up of working bodies adds no recovery state', async () => {
+      const merged = await rollUp(body('buy-1', 0.01, 100), body('buy-2', 0.01, 110));
+      assert.equal('recovery' in merged, false);
+    });
+  });
+
+  it('extendBody marks a stranded body reshapePending and keeps its cap', async () => {
+    const { api, positionState } = make();
+    const grown = { ...body('buy-1', 0.01, 100), recovery: { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 } };
+    positionState.celestialBodies = [grown];
+    const res = await api.extendBody(grown.id, { assetQty: 0.03, costBasis: 3, avgPrice: 100 }, 'buy-9');
+    assert.equal(res.success, true);
+    assert.equal(grown.recovery.reshapePending, true);
+    assert.equal(grown.recovery.targetPrice, 56500);
+  });
+
   it('previewLadder sizes against the current adapter, market state and price increment', async () => {
     const seen = [];
     const { api, live } = make({

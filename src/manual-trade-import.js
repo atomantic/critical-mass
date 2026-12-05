@@ -22,6 +22,7 @@
  *     self-healing.
  */
 
+const { markReshaped } = require('./recovery-targets');
 const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfall } = require('./celestial-hierarchy');
 const { loadFundRegimeState, saveFundRegimeState } = require('./regime-state-store');
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
@@ -897,6 +898,7 @@ const createManualTradeImporter = ({
     // this path.
     const { maxUsdcDeployed } = getRegimeConfig(exchange, pair);
     mergeIntoBody(body, shortfall, maxUsdcDeployed, buyOrderId, log);
+    markReshaped(body, Date.now());
     const hadTp = !!body.tpOrderId;
     if (hadTp) body.needsTpReprice = true;
     syncPositionState(saved.position, saved.position.celestialBodies);
