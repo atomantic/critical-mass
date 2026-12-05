@@ -612,7 +612,7 @@ describe('initializeApyTracking', () => {
 
     assert.equal(pos.engineStartTime, orderTime, 'Should use earliest placedAt');
     assert.equal(pos.initialCapital, 10000);
-    assert.equal(pos.originalCapital, 10000);
+    assert.equal(pos.originalCapital, 0);
     assert.equal(pos.depositedCapital, 10000);
   });
 
@@ -677,21 +677,23 @@ describe('initializeApyTracking', () => {
     initializeApyTracking(pos, config, 'test-exchange', () => []);
 
     assert.equal(pos.engineStartTime, existingStart, 'Should preserve existing start time');
-    assert.equal(pos.originalCapital, 10000);
+    assert.equal(pos.originalCapital, 0);
+    assert.equal(pos.depositedCapital, 10000);
   });
 
-  it('sets originalCapital from initialCapital when not already set (restore path)', () => {
+  it('prefers an explicit config deposit to the legacy original capital on restore', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - 3 * MS_PER_DAY;
-    pos.initialCapital = 8000;
-    pos.originalCapital = 0;
+    pos.originalCapital = 9000;
 
     const config = baseConfig();
-    config.maxUsdcDeployed = 10000;
+    config.depositedCapital = 8000;
 
     initializeApyTracking(pos, config, 'test-exchange', () => []);
 
-    assert.equal(pos.originalCapital, 8000, 'Should set originalCapital from initialCapital');
+    assert.equal(pos.depositedCapital, 8000);
+    assert.equal(config.depositedCapital, 8000);
+    assert.equal(pos.originalCapital, 9000);
   });
 
   it('derives depositedCapital from maxUsdcDeployed - profits when not set', () => {
@@ -707,10 +709,27 @@ describe('initializeApyTracking', () => {
 
     initializeApyTracking(pos, config, 'test-exchange', () => []);
 
-    // ensureDepositedCapital: originalCapital is 0, so derived = round(max(0, 10000 - 500)) = 9500
-    // But first originalCapital gets set to initialCapital (10000) since it was 0/falsy
-    // Then ensureDepositedCapital sees originalCapital > 0 (10000), uses that
-    assert.equal(pos.depositedCapital, 10000);
+    assert.equal(pos.depositedCapital, 9500);
+    assert.equal(pos.originalCapital, 0);
+  });
+
+  it('uses the config deposit when starting fresh', () => {
+    const pos = basePositionState();
+    const config = { ...baseConfig(), depositedCapital: 8000 };
+
+    initializeApyTracking(pos, config, 'test-exchange');
+
+    assert.equal(pos.depositedCapital, 8000);
+    assert.equal(config.depositedCapital, 8000);
+  });
+
+  it('floors the inferred deposit at zero', () => {
+    const pos = { ...basePositionState(), engineStartTime: 1000, realizedPnL: 12000 };
+
+    initializeApyTracking(pos, baseConfig(), 'test-exchange');
+
+    assert.equal(pos.depositedCapital, 0);
+    assert.equal(pos.originalCapital, 0);
   });
 
   it('handles getFilledOrders being undefined', () => {
@@ -752,9 +771,9 @@ describe('initializeApyTracking', () => {
     assert.equal(pos.depositedCapital, 10000);
   });
 
-  it('sets originalCapital on backfill when not already set', () => {
+  it('subtracts realized profits when initializing from historical fills', () => {
     const pos = basePositionState();
-    pos.originalCapital = 0;
+    pos.realizedPnL = 2000;
 
     const config = baseConfig();
     config.maxUsdcDeployed = 12000;
@@ -762,7 +781,8 @@ describe('initializeApyTracking', () => {
     const orderTime = Date.now() - 10 * MS_PER_DAY;
     initializeApyTracking(pos, config, 'test-exchange', () => [{ placedAt: orderTime }]);
 
-    assert.equal(pos.originalCapital, 12000, 'Should set originalCapital to initialCapital on backfill');
+    assert.equal(pos.originalCapital, 0);
+    assert.equal(pos.depositedCapital, 10000);
     assert.equal(pos.initialCapital, 12000);
   });
 
@@ -777,6 +797,7 @@ describe('initializeApyTracking', () => {
     initializeApyTracking(pos, config, 'test-exchange', () => [{ placedAt: orderTime }]);
 
     assert.equal(pos.originalCapital, 9500, 'Should preserve existing originalCapital on backfill');
+    assert.equal(pos.depositedCapital, 9500);
   });
 });
 
@@ -785,13 +806,13 @@ describe('initializeApyTracking', () => {
 // regime-engine's ledger backfill)
 // ---------------------------------------------------------------------------
 describe('backfillEngineStart', () => {
-  it('moves engineStartTime back and seeds capital when no start is set', () => {
+  it('moves engineStartTime back and sets initialCapital when no start is set', () => {
     const pos = {};
     const moved = backfillEngineStart(pos, { maxUsdcDeployed: 500 }, 1000);
     assert.equal(moved, true);
     assert.equal(pos.engineStartTime, 1000);
     assert.equal(pos.initialCapital, 500);
-    assert.equal(pos.originalCapital, 500);
+    assert.equal(pos.originalCapital, undefined);
     assert.equal(pos.depositedCapital, undefined, 'does not touch depositedCapital');
   });
 

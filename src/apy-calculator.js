@@ -215,10 +215,9 @@ const calculateApyMetrics = (positionState, config, marketState) => {
 };
 
 /**
- * Single writer for the APY start-of-tracking fields. Moves engineStartTime back
- * to `earliestTime` when the engine has no start or started later, and seeds
- * initialCapital/originalCapital. Never touches depositedCapital (callers finish
- * that with ensureDepositedCapital) and never overwrites an existing originalCapital.
+ * Moves engineStartTime back to `earliestTime` when the engine has no start or
+ * started later. The current deployment budget is only a legacy APY fallback
+ * because it can already include profits from historical fills.
  * @param {Object} positionState - Position state (mutated in place)
  * @param {Object} config - Regime config
  * @param {number} earliestTime - Earliest fill/order timestamp (ms)
@@ -228,10 +227,6 @@ const backfillEngineStart = (positionState, config, earliestTime) => {
   if (positionState.engineStartTime && positionState.engineStartTime <= earliestTime) return false;
   positionState.engineStartTime = earliestTime;
   positionState.initialCapital = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
-  // Only set originalCapital if not already set (preserve true starting value)
-  if (!positionState.originalCapital) {
-    positionState.originalCapital = positionState.initialCapital;
-  }
   return true;
 };
 
@@ -256,14 +251,9 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
     }, Infinity);
   }
 
-  const ensureDepositedCapital = () => {
-    if (!positionState.depositedCapital || positionState.depositedCapital === 0) {
-      const maxUsdc = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
-      const profits = positionState.realizedPnL || 0;
-      positionState.depositedCapital = resolveDepositedCapital(positionState, config)
-        || roundUSDC(Math.max(0, maxUsdc - profits));
-    }
-  };
+  if (!positionState.depositedCapital) {
+    positionState.depositedCapital = resolveCapitalBasis(positionState, config).depositedCapital;
+  }
 
   const logTrackingState = (trackingMode, message) => {
     logger.info(message, {
@@ -275,7 +265,6 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
   };
 
   if (earliestOrderTime !== Infinity && backfillEngineStart(positionState, config, earliestOrderTime)) {
-    ensureDepositedCapital();
     logTrackingState(
       'backfilled',
       `📊 [${exchange}] APY tracking backfilled: deposited=$${Number(positionState.depositedCapital).toFixed(2)} max=$${Number(config.maxUsdcDeployed).toFixed(2)}`
@@ -284,10 +273,6 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
   }
 
   if (earliestOrderTime !== Infinity || positionState.engineStartTime) {
-    if (!positionState.originalCapital) {
-      positionState.originalCapital = positionState.initialCapital || config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
-    }
-    ensureDepositedCapital();
     logTrackingState(
       'restored',
       `📊 [${exchange}] APY tracking restored: deposited=$${Number(positionState.depositedCapital).toFixed(2)} max=$${Number(config.maxUsdcDeployed).toFixed(2)}`
@@ -297,8 +282,9 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
 
   positionState.engineStartTime = Date.now();
   positionState.initialCapital = config.maxUsdcDeployed || DEFAULT_MAX_USDC_DEPLOYED;
-  positionState.originalCapital = positionState.initialCapital;
-  positionState.depositedCapital = positionState.initialCapital;
+  if (!positionState.originalCapital && !positionState.realizedPnL) {
+    positionState.originalCapital = positionState.depositedCapital;
+  }
   logTrackingState(
     'fresh',
     `📊 [${exchange}] APY tracking started fresh: deposited=$${Number(positionState.depositedCapital).toFixed(2)}`
