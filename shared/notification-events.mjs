@@ -61,6 +61,8 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'entry_placed', label: 'Entry Placed', group: 'Trading', emoji: '📥', defaultEnabled: true },
   { key: 'ladder_placed', label: 'Ladder Placed', group: 'Trading', emoji: '🪜', defaultEnabled: true },
   { key: 'body_rollup', label: 'Body Roll-up', group: 'Trading', emoji: '🧩', defaultEnabled: true },
+  { key: 'body_recovery_target', label: 'Recovery Target', group: 'Trading', emoji: '🧭', defaultEnabled: false },
+  { key: 'body_auto_collapse', label: 'Auto-collapse', group: 'Trading', emoji: '🧲', defaultEnabled: true },
 
   // Informational
   { key: 'regime_change', label: 'Regime Change', group: 'Informational', emoji: '🔄', defaultEnabled: true },
