@@ -100,6 +100,8 @@ beforeEach(() => {
     'GET /api/gemini/regime/config?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/chart-data?pair=BTC-USDC',
+    // The dashboard can read legacy state while the first status is loading.
+    'GET /api/gemini/state?pair=BTC-USDC',
     'GET /api/gemini/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/gemini/config?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
@@ -471,9 +473,11 @@ it('confirms removal once, refreshes the list, and goes to Overview even with an
     if (url === '/api/exchanges' && removed) return refresh.promise
     return request(url, options)
   })
-  read.mockImplementation(url => url.includes('/regime/status')
-    ? response(url.includes('/coinbase/') ? status(false, true, 'closed') : status(true))
-    : response(config(111, true)))
+  read.mockImplementation(url => {
+    if (url.includes('/regime/status')) return response(url.includes('/coinbase/') ? status(false, true, 'closed') : status(true))
+    if (url === '/api/gemini/state?pair=BTC-USDC') return response({ pendingOrders: [] })
+    return response(config(111, true))
+  })
 
   window.history.replaceState({}, '', '/coinbase/btc-usdc/config')
   mount()

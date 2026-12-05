@@ -52,7 +52,7 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
     getMacroRegime: () => ({ getRecoveryLevels: () => levels }),
     getMarketState: () => ({ lastPrice }),
     tpPlacementInFlight: new Set(),
-    manualMergeBody: async (id, opts) => { calls.merge.push([id, opts]); return { success: true, message: 'merged' }; },
+    manualMergeBody: async (id, { targetId, label }) => { calls.merge.push([id, { targetId, label }]); return { success: true, message: 'merged' }; },
     getIsRunning: () => true,
     isSafeMode: () => false,
     didLastMetricsFetchFail: () => false,
@@ -172,9 +172,24 @@ describe('re-place phase', () => {
 
       assert.deepEqual(calls.place, [], `${outcome}: left to the existing outcome handling`);
       assert.deepEqual(result.retargeted, [], outcome);
-      assert.equal(planet.recovery.targetPrice, 55000, `${outcome}: a re-place by that handling uses the new target`);
+      const expectedTarget = outcome === 'unresolved' ? 56500 : 55000;
+      assert.equal(planet.recovery.targetPrice, expectedTarget, outcome);
       assert.equal(calls.saves, 1, outcome);
     }
+  });
+
+  it('does not collapse a body into a new target group when its old sell could not be cancelled', async () => {
+    const a = body('a', { avgPrice: 51000, tpPrice: 58700, recovery: rec({ source: 'ema20d', targetPrice: 58700 }) });
+    const b = body('b', { avgPrice: 52000, tpPrice: 56500, recovery: rec() });
+    const { runRecoveryPass, calls } = make({
+      bodies: [a, b], floors: { a: 52000, b: 53000 },
+      over: { core: { cancelBodyTpForReplace: async () => 'unresolved' } },
+    });
+
+    assert.equal((await runRecoveryPass()).collapsed, null);
+    assert.deepEqual(calls.merge, []);
+    assert.equal(a.recovery.source, 'ema20d');
+    assert.equal(a.tpOrderId, 'tp-a');
   });
 
   it('does not report a re-target whose placement failed', async () => {
@@ -487,8 +502,8 @@ describe('collapse phase', () => {
       const harness = makeGoingInactive(stop, {
         bodies: group(), floors,
         over: (goInactive) => ({
-          manualMergeBody: async (id, opts) => {
-            merges.push([id, opts]);
+          manualMergeBody: async (id, { targetId, label }) => {
+            merges.push([id, { targetId, label }]);
             goInactive();
             return { success: true, message: 'merged' };
           },
@@ -498,7 +513,7 @@ describe('collapse phase', () => {
       const result = await harness.runRecoveryPass();
 
       assert.deepEqual(merges, [['a', MERGE]], `${stop}: c is not merged`);
-      assert.equal(result.collapsed, null, stop);
+      assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] }, stop);
       assert.equal(harness.getCollapseRetryAfter(), 0, `${stop}: not a failure`);
       assert.deepEqual(harness.warnings, [], stop);
     }
@@ -519,8 +534,8 @@ describe('collapse phase', () => {
     const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
       bodies, floors,
       over: {
-        manualMergeBody: async (id, opts) => {
-          calls.merge.push([id, opts]);
+        manualMergeBody: async (id, { targetId, label }) => {
+          calls.merge.push([id, { targetId, label }]);
           // The operator's edit on c completes while a merges.
           if (id === 'a') setManualTarget(c);
           return { success: true, message: 'merged' };
@@ -546,8 +561,8 @@ describe('collapse phase', () => {
       bodies, floors,
       over: {
         core: { logger: { info: () => {}, warn: (m) => warnings.push(m), error: () => {} } },
-        manualMergeBody: async (id, opts) => {
-          calls.merge.push([id, opts]);
+        manualMergeBody: async (id, { targetId, label }) => {
+          calls.merge.push([id, { targetId, label }]);
           setManualTarget(target);
           return { success: true, message: 'merged' };
         },
@@ -557,7 +572,7 @@ describe('collapse phase', () => {
     const result = await runRecoveryPass();
 
     assert.deepEqual(calls.merge, [['a', MERGE]]);
-    assert.equal(result.collapsed, null);
+    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
     assert.equal(getCollapseRetryAfter(), 0);
     assert.deepEqual(warnings, []);
   });

@@ -63,7 +63,7 @@ available at all, the pass does nothing.
 - **Pending reshape**: same adopt/replace choice using the capped recompute; no action while an expected level is missing.
 - **Tracking** (`trackTarget`): candidates are the current target, the body's own source level (clamped to the floor) and every available level at or above the floor.
   The lowest wins, clamped to the floor. The target never rises. `replace` happens only when `next <= restingTpPrice × (1 − recoveryRetargetPct/100)`.
-- A re-placed sell at or below the market executes at once at the best bid, still at least the target; this is accepted.
+- A re-placed sell can execute immediately against available bids at or above its limit. Any unfilled quantity can remain open.
 
 ## Auto-collapse
 

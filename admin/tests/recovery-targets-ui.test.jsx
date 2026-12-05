@@ -59,8 +59,8 @@ describe('recovery targets UI', () => {
 
   it('explains recovery targets in the Collapse All confirmation when enabled', () => {
     const { rerender } = render(<CollapseAllConfirmation open busy={false} bodyCount={3} recoveryTargetsEnabled onClose={() => {}} onConfirm={() => {}} />)
-    expect(screen.getByText(/gets a recovery target/)).toBeTruthy()
+    expect(screen.getByText(/qualifies for Recovery Targets/)).toBeTruthy()
     rerender(<CollapseAllConfirmation open busy={false} bodyCount={3} onClose={() => {}} onConfirm={() => {}} />)
-    expect(screen.queryByText(/gets a recovery target/)).toBeNull()
+    expect(screen.queryByText(/qualifies for Recovery Targets/)).toBeNull()
   })
 })
