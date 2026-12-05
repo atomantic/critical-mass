@@ -146,7 +146,7 @@ it('reads each configured fund explicitly from Overview', async () => {
 it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
   [regimePair, '/config', 'Bot Configuration', '/config'],
-  [regimePair, '/transactions', 'Open Orders', '/regime/fills'],
+  [regimePair, '/transactions', 'Manual Trades', '/regime/fills'],
   // There are no Charts or Cost Basis tabs: old links open the Dashboard.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Regime Engine is not running', '/regime/fills/cycles', undefined, `/coinbase/${regimePair}`],

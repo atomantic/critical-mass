@@ -17,16 +17,22 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
     if (url.includes('/regime/fills')) {
       return ok({
         revision: 'r1',
-        fills: [],
+        fills: [{ tradeId: 'ledger-buy', timestamp: '2026-12-05T12:00:00.000Z', cycleId: 'cycle-1', side: 'buy', size: 0.01, price: 50000, quoteAmount: 500, fee: 0, holdbackAsset: null, pnl: null }],
         cycleIds: [],
-        summary: { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 },
-        pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
+        summary: { totalBuys: 1, totalSells: 0, totalAssetBought: 0.01, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 },
+        pageInfo: { page: 0, pageCount: 1, total: 1, start: 1, end: 1, hasPrev: false, hasNext: false },
       })
     }
     if (url.includes('/regime/status')) return ok({ status: { isDryRun: false } })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
+
+  expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
+  expect(screen.queryByRole('columnheader', { name: 'Type' })).toBeNull()
+  expect(await screen.findByRole('heading', { name: 'Summary' })).toBeTruthy()
+  expect(screen.getByRole('columnheader', { name: 'Time' })).toBeTruthy()
+  expect(screen.getByText('cycle-1')).toBeTruthy()
 
   fireEvent.click(await screen.findByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })

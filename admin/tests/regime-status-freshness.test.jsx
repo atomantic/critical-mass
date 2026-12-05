@@ -545,7 +545,7 @@ describe('status shared by mounted regime tabs', () => {
     expect(releaseStatus).toBeTypeOf('function')
     await act(async () => releaseStatus(reply({ status: runningStatus() })))
     expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
-    expect(await screen.findAllByRole('heading', { name: 'Open Orders' })).toHaveLength(2)
+    expect(await screen.findAllByRole('heading', { name: 'Open Orders' })).toHaveLength(1)
     expect(statusReads()).toBe(1)
   })
 
@@ -554,7 +554,8 @@ describe('status shared by mounted regime tabs', () => {
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(statusReads()).toBe(1)
     view.rerender(<TransactionsRegime {...fundProps} />)
-    await screen.findByRole('heading', { name: 'Open Orders' })
+    await screen.findByRole('button', { name: /Manual Trades/ })
+    expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
     expect(statusReads()).toBe(1)
   })
 })
