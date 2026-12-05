@@ -4,7 +4,7 @@
  *
  * Operator-facing reconciliation of trades made outside the regime engine.
  * These are the only paths that write directly into the fill ledger (the
- * documented source of truth for realized P&L — see CLAUDE.md) and, on the
+ * documented source of truth for realized P&L — see AGENTS.md) and, on the
  * sell-first recovery path, place a live exchange order.
  *
  * Extracted from the engine (now src/engine-main.js) so the behavior is
@@ -16,7 +16,7 @@
  *  1. Validate every input BEFORE the first ledger or store mutation, so a
  *     rejected request leaves no trace on disk.
  *  2. Fetch ALL fill sets before ingesting ANY of them, so a late failure can
- *     never leave unpaired buy rows behind. Per CLAUDE.md, a buy whose
+ *     never leave unpaired buy rows behind. Per AGENTS.md, a buy whose
  *     `sellOrderId` is absent counts toward `heldOpenAssetQty` — orphan buy
  *     rows permanently inflate the open-position quantity position coverage sees and are not
  *     self-healing.
@@ -861,7 +861,7 @@ const createManualTradeImporter = ({
    * adapter it has there, exactly as it already does for an overpriced TP%
    * (Leaving a stale TP in place would otherwise
    * silently understate its assetOnOrder relative to the grown assetQty
-   * beyond the system's planned holdback fraction, per CLAUDE.md). A body
+   * beyond the system's planned holdback fraction, per AGENTS.md). A body
    * with no tpOrderId yet needs no flag — the engine's normal
    * ensureTakeProfitPlaced pass places one fresh, already sized correctly
    * from the grown assetQty.

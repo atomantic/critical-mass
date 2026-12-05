@@ -2,17 +2,9 @@
 
 Critical Mass uses a single release branch: `main`. The Release workflow runs through `workflow_run` after the CI workflow succeeds on a push to `main`, reads the root `package.json` version, and publishes a matching `vX.Y.Z` tag and GitHub Release only when that tag does not already exist. After a new release is created, it invokes the reusable Docker workflow with that exact tag. Ordinary merges with an unchanged version intentionally do not publish another release or republish its image.
 
-Pull requests that touch Docker packaging or the backend code copied into the image run the path-filtered **Docker check** workflow. It builds the linux/amd64 image without pushing, scans it for fixable HIGH and CRITICAL vulnerabilities, and runs the seed-config, boot, storage, and stop-order smoke tests. The boot test starts the production entrypoint offline with fresh storage and checks the dashboard, gateway authentication, PM2 process stability, and clean shutdown. Docker check stays optional because a path-filtered required check would leave unrelated PRs pending.
+Pull requests that touch Docker packaging or entrypoint/launcher files run the path-filtered **Docker check** workflow. It builds the linux/amd64 image without pushing and runs the seed-config, boot, storage, and stop-order smoke tests. The boot test starts the production entrypoint offline with fresh storage and checks the dashboard, gateway authentication, PM2 process stability, and clean shutdown. Docker check stays optional because a path-filtered required check would leave unrelated PRs pending.
 
-The required `build (26.x)` check reports the combined results of the
-parallel backend (typecheck followed by tests) and admin jobs. The
-Docker PR check uses the default branch's amd64 release build cache in
-read-only mode and disables Trivy's Actions cache. Trigger paths include
-`Dockerfile`, `.dockerignore`, `docker/**`, `docker-entrypoint.sh`, `docker-compose.yml`,
-`ecosystem.config.cjs`, `server.js`, `config.example.json`, `src/**`, `engines/**`,
-`shared/**`, `scripts/pm2-stack.js`, the Docker smoke and storage scripts, the
-Docker workflows, and `package*.json`. The admin paths are `admin/package*.json`,
-`admin/vite.config.js`, `admin/postcss.config.js`, and `admin/index.html`.
+The `main` branch ruleset requires the `backend-tests` (typecheck followed by tests) and `admin` (render tests, lint, and build) checks from `.github/workflows/ci.yml`. The Docker PR check uses the default branch's amd64 release build cache in read-only mode. Trigger paths include `Dockerfile`, `.dockerignore`, `docker/**`, `docker-entrypoint.sh`, `docker-compose.yml`, `ecosystem.config.cjs`, `server.js`, `config.example.json`, `engines/**`, `scripts/pm2-stack.js`, the Docker smoke and storage scripts, the Docker workflows, and `package*.json`. The admin paths are `admin/package*.json`, `admin/vite.config.js`, `admin/postcss.config.js`, and `admin/index.html`.
 The storage smoke test uses the candidate image for both its shell fixtures and
 entrypoint checks.
 Release images are built on native amd64 and arm64 runners and published as a
@@ -33,7 +25,7 @@ single multi-platform manifest assembled from the two image digests.
 
 ### Published image security
 
-After image publication succeeds, the Release workflow runs the **Scan release image** job (`Image Security` workflow) on the new versioned image. The scheduled and manual **Image Security** runs scan `latest`. Trivy checks the published linux/amd64 image and reports fixable HIGH and CRITICAL findings in the job summary. Findings fail the scan job after publication. Check **Publish release image** to confirm whether publication succeeded.
+After image publication succeeds, the Release workflow runs the **Scan release image** job (`Image Security` workflow) on the new versioned image. Manual **Image Security** runs (`workflow_dispatch`) scan `latest`. Trivy checks the published linux/amd64 image and reports fixable HIGH and CRITICAL findings in the job summary. Findings fail the scan job after publication. Check **Publish release image** to confirm whether publication succeeded.
 
 ## Automation compatibility
 

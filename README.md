@@ -234,7 +234,7 @@ exchange.
 1. Check its open orders on the exchange.
 2. Stop the fund, open its dashboard, and use **Convert DCA**.
 3. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
-4. Once every fund is converted, set `global.simpleDcaEnabled` to `false`.
+4. Once every fund is converted, stop the stack and set `global.simpleDcaEnabled` to `false` in `data/config.json`.
 
 **A buy awaiting fill recovery.** Convert DCA refuses a fund whose Simple DCA
 buy is still awaiting fill recovery. Resolve it first with **Resume buy
@@ -405,11 +405,11 @@ npm run pm2:restart    # Restart
 npm run pm2:stop       # Stop
 ```
 
-Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Read its output for any version-specific operator actions before the upgrade finishes.
+Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Check `UPGRADE.md` and `.changelogs/` for any version-specific operator actions before upgrading.
 
 ## Testing
 
-Developer quick reference (contributor details live in `CLAUDE.md`):
+Developer quick reference (contributor details live in `AGENTS.md`):
 
 ```bash
 npm run check              # full gate: backend + admin tests, admin lint, typecheck, admin build

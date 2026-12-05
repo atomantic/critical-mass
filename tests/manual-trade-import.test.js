@@ -8,7 +8,7 @@
  * tests/fill-ledger.test.js does) and a fake adapter. Nothing here touches an
  * exchange or a real data file.
  *
- * Accounting post-conditions follow CLAUDE.md's P&L model: cycles are atomic
+ * Accounting post-conditions follow AGENTS.md's P&L model: cycles are atomic
  * buy(n)->sell(1), imported reconciliation fills carry cycleId null so
  * recalculateCycles can place them, and a buy whose `sellOrderId` is absent is
  * an OPEN position. That last rule is why the failure paths assert the ledger
@@ -903,7 +903,7 @@ describe('Manual Trade Import', () => {
       assert.equal(result.success, false);
       assert.match(result.error, /Failed to fetch sell order fills: gateway timeout/);
       // The original ordering ingested buys first, leaving rows with no
-      // sellOrderId — CLAUDE.md counts those toward heldOpenAssetQty,
+      // sellOrderId — AGENTS.md counts those toward heldOpenAssetQty,
       // permanently inflating the open-position quantity position coverage sees.
       assert.equal(fillLedger.getFillCount(), 0);
       assert.deepEqual(fillLedger.getFillsForOrder('buy-1'), []);
@@ -2722,7 +2722,7 @@ describe('Manual Trade Import', () => {
     // positionState.celestialBodies, so injectBody's in-memory duplicate
     // check can't see it on a later retry. The fill ledger still can:
     // placeBodyTp stamps BOTH `bodyId` and `sellOrderId` onto a body's buy
-    // fills the moment its TP is PLACED (crash-resilient linkage, CLAUDE.md),
+    // fills the moment its TP is PLACED (crash-resilient linkage, AGENTS.md),
     // before the sell ever fills, and that stamp survives the body's later
     // removal. A retry must consult `bodyId` specifically (round 4: a bare
     // `sellOrderId` alone is NOT safe — recalculateCycles' generic

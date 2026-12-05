@@ -8,7 +8,7 @@
  *
  * Operator repair scripts must never write `fill-ledger.json` or
  * `regime-state.json` under a running engine — it holds both in memory and
- * rewrites them on its own timer, silently discarding the repair (CLAUDE.md).
+ * rewrites them on its own timer, silently discarding the repair (AGENTS.md).
  *
  * `regime-engine-running.json` looks like a heartbeat and is not one: it is
  * written once on start (`{"running":true,...}`) and once on stop

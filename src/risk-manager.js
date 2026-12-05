@@ -567,7 +567,7 @@ const resolveDrawdownCapitalBase = (position, config) => {
  *                                             reserves, marked to market
  *
  * i.e. quote capital + all held asset at market — the Total P&L model from
- * CLAUDE.md with the principal added so the percentage is a fund-level
+ * AGENTS.md with the principal added so the percentage is a fund-level
  * drawdown rather than a P&L swing on a small denominator.
  *
  * Why not market value alone (totalAsset × price, the original definition):
@@ -583,7 +583,7 @@ const resolveDrawdownCapitalBase = (position, config) => {
  * is ~neutral (quote → asset at the fill price). Only price moves on held
  * asset (bodies + reserves) and realized losses move equity down.
  *
- * The +holdback-cost step is deliberate, not an accounting leak: CLAUDE.md's
+ * The +holdback-cost step is deliberate, not an accounting leak: AGENTS.md's
  * P&L model books reserves as zero-cost (their cost went to the paired sell),
  * and this equity stays consistent with the dashboard's Total P&L. The step is
  * permanent — carried by both equity and the peak from then on — so the dollar

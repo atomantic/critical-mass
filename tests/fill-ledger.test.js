@@ -2587,7 +2587,7 @@ describe('Fill Ledger', () => {
       const ledger = createTestLedger('autolink-body');
 
       // Body A: buy 1.0, TP sell fills 0.95 with a bodyPnl annotation — the
-      // healthy holdback shape (CLAUDE.md "Holdback is the design").
+      // healthy holdback shape (AGENTS.md "Holdback is the design").
       ledger.ingestFill(makeBuyFill({
         tradeId: 'ba-buy', orderId: 'bodyA-buy', price: '100', size: '1.0',
         totalCommission: '0', rebate: '0', tradeTime: '2026-01-01T00:00:00Z',

@@ -41,7 +41,7 @@ test('old TP redirects learn shared body IDs and fallback charges only sold quan
     sell('new', { bodyId: 'body', size: 3, quoteAmount: 360, netFee: 1 })
   ]);
   assert.deepEqual(result.sellGroups[0].buys.map(b => b.orderId), ['b1', 'b2']);
-  assert.equal(result.totalPnl, 57.5); // 359 proceeds - 402 linked cost x 3/4 sold (CLAUDE.md proration, #697)
+  assert.equal(result.totalPnl, 57.5); // 359 proceeds - 402 linked cost x 3/4 sold (AGENTS.md proration, #697)
   assert.equal(result.totalHoldback, 1);
   assert.deepEqual(result.orphanCandidates, []);
 });

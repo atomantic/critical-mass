@@ -14,7 +14,7 @@
  *        - dry-run: the simulated buys no core sell has consumed yet
  *          (deriveDryRunFillGroups' `pendingBuys`);
  *        - live: core (non-body) buys since the last core sell, walked
- *          chronologically. Cycles are atomic (CLAUDE.md "P&L model"), so only
+ *          chronologically. Cycles are atomic (AGENTS.md "P&L model"), so only
  *          the live (highest-numbered) cycle's fills are walked: a core TP
  *          never rests on a previous cycle's buys.
  *

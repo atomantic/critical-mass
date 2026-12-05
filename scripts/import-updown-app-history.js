@@ -9,7 +9,7 @@
  *     [--ledger data/updown-trades.json] [--apply]
  *
  * --apply backs the ledger up next to itself (updown-trades.json.bak-<ts>) and
- * writes atomically. The gateway owns this file — stop it first (see CLAUDE.md /
+ * writes atomically. The gateway owns this file — stop it first (see AGENTS.md /
  * UPGRADE.md); --apply refuses while anything listens on its ports (whatever the PM2
  * process is called) and holds those ports for the whole write, unless --ledger
  * points elsewhere. --apply also refuses while the dry run lists

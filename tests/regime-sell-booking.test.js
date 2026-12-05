@@ -3,7 +3,7 @@
 // (handleBodyTpFill, commitMergedSnapshotSell, handleUntrackedSellFill,
 // ingestOrderFillEvidence) live in src/regime-sell-booking.js as pure
 // planners. These tests pin them two ways: named holdback / partial fixtures
-// (the P&L model in CLAUDE.md), and a property sweep against reference
+// (the P&L model in AGENTS.md), and a property sweep against reference
 // copies of the pre-extraction inline code, so any drift in a formula, a
 // rounding call or an annotation key order fails here. The engine-level
 // behavior stays covered by body-tp-cancel-execution, merge-fill-concurrency,

@@ -765,7 +765,7 @@ describe('extendBody (issue #726)', () => {
   // assetQty (codex delta review, round 4) — leaving a stale TP in place
   // would silently balloon the effective holdback fraction past whatever
   // calculateTakeProfitSize planned for it at TP-placement time, per
-  // CLAUDE.md, writing the new fill's real cost off as fake zero-cost profit.
+  // AGENTS.md, writing the new fill's real cost off as fake zero-cost profit.
   it('grows an existing live body and re-places its TP sized to the grown assetQty', async () => {
     const { engine, cancels, placed } = makeExtendEngine();
     const pos = engine._getPositionState();

@@ -342,7 +342,7 @@ const createPendingOrderBody = (fillLedger, order, maxUsdcDeployed) => {
  * mergeToRegime never stamped sellOrderId on a filled order's buy fill and
  * never opened a fresh cycle for the pending block, so a completed DCA
  * trade's buy and sell landed in the SAME cycle as the still-open pending
- * buys. Per CLAUDE.md's P&L model, cycles are atomic buy(n)->sell(1): mixing
+ * buys. Per AGENTS.md's P&L model, cycles are atomic buy(n)->sell(1): mixing
  * a closed pair into the live cycle left the sell unpaired (realized P&L
  * zeroed) and the cycle's low sell ratio meant recalculateCycles() restored
  * it as the active cycle on the next engine start.
@@ -899,7 +899,7 @@ const stageMerge = (exchange, pair, importId) => {
   // ingest the still-open pending buys into the ledger's live active cycle
   // (reused when open, per ingestDcaOrdersIntoLedger's merge-mode branch)
   // instead of the filled orders' cycle — keeps cycles atomic (buy(n)->
-  // sell(1), per CLAUDE.md) so a completed DCA trade's realized P&L is
+  // sell(1), per AGENTS.md) so a completed DCA trade's realized P&L is
   // never zeroed by an unrelated open position sharing its cycle (#692).
   // isBodyOwned/bodyId for the pending buys is annotated below in step 4b,
   // once their celestial bodies exist.

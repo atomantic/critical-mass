@@ -7,7 +7,7 @@
  * recovered partial rows. They operate on the fill ledger and position state
  * passed in and keep no state of their own. No accounting changes — code move
  * only; per-sell bodyPnl/bodyHoldbackAsset annotations are written exactly as
- * before (see the P&L model in CLAUDE.md).
+ * before (see the P&L model in AGENTS.md).
  */
 
 const { createPositionSizer } = require('./position-sizer');

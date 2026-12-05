@@ -10,7 +10,7 @@
  * credit, per-buy consumption, the sell's booking annotation) still lands
  * before the handler's first await. Formulas are unchanged — code move only.
  *
- * P&L model reminders (see CLAUDE.md): designed holdback is NOT a partial
+ * P&L model reminders (see AGENTS.md): designed holdback is NOT a partial
  * fill. A healthy TP sells `body.assetOnOrder < body.assetQty`; the true
  * partial case is `summary.totalSize < body.assetOnOrder`, and cost basis is
  * prorated by `summary.totalSize / body.assetQty`.
