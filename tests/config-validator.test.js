@@ -330,3 +330,36 @@ describe('shared sizing contract (#867)', () => {
     }
   });
 });
+
+describe('recovery targets settings', () => {
+  const { REGIME_DEFAULTS } = require('../src/config-schema');
+  const { validateRegimeConfig, validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+
+  it('defaults to off with a 10% stranded threshold and a 1.5% step', () => {
+    assert.equal(REGIME_DEFAULTS.recoveryTargetsEnabled, false);
+    assert.equal(REGIME_DEFAULTS.recoveryStrandedPct, 10);
+    assert.equal(REGIME_DEFAULTS.recoveryRetargetPct, 1.5);
+  });
+
+  it('rejects out-of-range thresholds and steps', () => {
+    for (const bad of [{ recoveryStrandedPct: 1 }, { recoveryStrandedPct: 51 },
+      { recoveryRetargetPct: 0.2 }, { recoveryRetargetPct: 11 }]) {
+      assert.equal(validateRegimeConfig(bad).valid, false, JSON.stringify(bad));
+    }
+  });
+
+  it('rejects turning recovery targets on without macro regime', () => {
+    const result = validateRegimeConfig({ recoveryTargetsEnabled: true, macroEnabled: false });
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join(' '), /recoveryTargetsEnabled requires macroEnabled/);
+    assert.equal(validateRegimeConfig({ recoveryTargetsEnabled: true, macroEnabled: true }).valid, true);
+  });
+
+  it('checks a one-sided update against the current config', () => {
+    assert.equal(validateAndSanitizeRegimeConfig({ recoveryTargetsEnabled: true }, { macroEnabled: false }).valid, false);
+    assert.equal(validateAndSanitizeRegimeConfig({ macroEnabled: false }, { recoveryTargetsEnabled: true }).valid, false);
+    const ok = validateAndSanitizeRegimeConfig({ recoveryTargetsEnabled: true }, { macroEnabled: true });
+    assert.equal(ok.valid, true);
+    assert.deepEqual(ok.value, { recoveryTargetsEnabled: true });
+  });
+});

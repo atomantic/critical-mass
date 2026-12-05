@@ -26,6 +26,11 @@ const REGIME_CROSS_FIELD_PARTNERS = /** @type {const} */ ([
   ['autoAggressivenessGovernorStart', '<', 'autoAggressivenessGovernorEnd'],
 ]);
 
+// [feature, prerequisite]: the feature may only be true while the prerequisite is true.
+const REGIME_REQUIRED_PARTNERS = /** @type {const} */ ([
+  ['recoveryTargetsEnabled', 'macroEnabled'],
+]);
+
 /**
  * Validate regime strategy configuration.
  * @param {unknown} config - Untrusted regime config to validate
@@ -43,6 +48,13 @@ const validateRegimeConfig = (config) => {
       errors.push(`${lowerKey} must be less than ${upperKey}`);
     } else if (operator === '<=' && lower > upper) {
       errors.push(`${lowerKey} must not exceed ${upperKey}`);
+    }
+  }
+
+  for (const [featureKey, requiredKey] of REGIME_REQUIRED_PARTNERS) {
+    const required = value[requiredKey];
+    if (value[featureKey] === true && required !== undefined && required !== true) {
+      errors.push(`${featureKey} requires ${requiredKey} (turn on Macro Regime first)`);
     }
   }
 
@@ -106,6 +118,14 @@ const validateAndSanitizeRegimeConfig = (rawUpdate, currentConfig = {}) => {
     }
     if (Object.hasOwn(value, upperKey) && !Object.hasOwn(value, lowerKey) && currentConfig?.[lowerKey] !== undefined) {
       validationSubset[lowerKey] = currentConfig[lowerKey];
+    }
+  }
+  for (const [featureKey, requiredKey] of REGIME_REQUIRED_PARTNERS) {
+    if (Object.hasOwn(value, featureKey) && !Object.hasOwn(value, requiredKey) && currentConfig?.[requiredKey] !== undefined) {
+      validationSubset[requiredKey] = currentConfig[requiredKey];
+    }
+    if (Object.hasOwn(value, requiredKey) && !Object.hasOwn(value, featureKey) && currentConfig?.[featureKey] !== undefined) {
+      validationSubset[featureKey] = currentConfig[featureKey];
     }
   }
   const result = validateRegimeConfig(validationSubset);

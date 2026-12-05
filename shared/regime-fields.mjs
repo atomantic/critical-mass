@@ -172,6 +172,22 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     card: 'takeProfit', input: 'number', editable: true, label: 'Holdback Ratio',
     hint: 'Base share of gross TP profit allocated to retained asset ({min}-{max})',
   },
+  {
+    key: 'recoveryTargetsEnabled', default: false, type: 'boolean',
+    card: 'takeProfit', group: 'recovery', input: 'toggle', editable: true, label: 'Recovery Targets',
+    hint: "When the price falls well below a body's cost, move its sell to the 200-hour, 20-day or 50-day EMA (never below a profit) and merge bodies aiming at the same average. Needs Macro Regime. Live trading only.",
+    errorLabel: 'Recovery Targets',
+  },
+  {
+    key: 'recoveryStrandedPct', default: 10, type: 'number', min: 2, max: 50,
+    card: 'takeProfit', group: 'recoveryTuning', input: 'number', editable: true, label: 'Stranded Below Cost %',
+    hint: "How far the price must fall below a body's average cost before it gets a recovery target",
+  },
+  {
+    key: 'recoveryRetargetPct', default: 1.5, type: 'number', min: 0.25, max: 10,
+    card: 'takeProfit', group: 'recoveryTuning', input: 'number', editable: true, label: 'Re-target Step %',
+    hint: 'Minimum drop before a recovery sell is moved lower',
+  },
 
   // Regime detection
   {
