@@ -1,10 +1,7 @@
-import RetryBanner from '../ui/RetryBanner'
 import { formatDateTime } from '../../utils/format.mjs'
 import { useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
 import { signalBadgeColors, getSignalIcon, getActionLabel, labelHistoryActions } from '../../constants/signals'
-import { apiGet } from '../../utils/apiClient'
-import { useOwnedResource } from '../../hooks/useOwnedResource'
 
 function ConfidenceBar({ value }) {
   const pct = Math.max(0, Math.min(100, (value ?? 0) * 100))
@@ -16,22 +13,9 @@ function ConfidenceBar({ value }) {
   )
 }
 
-const HISTORY_ERROR = 'Signal history unavailable.'
-// A reply without a signals array is a failed read, never an empty history.
-const readSignals = async options => {
-  const result = await apiGet('/api/updown/signals', options)
-  return Array.isArray(result.data?.signals)
-    ? { ok: true, data: result.data }
-    : { ok: false, error: HISTORY_ERROR }
-}
-
-export default function SignalPanel({ signal, indicators, position }) {
-  // Live signals that arrived before (or after) the history read resolved are
-  // merged with it rather than replaced; a failed read is reported, not shown
-  // as an empty history.
+export default function SignalPanel({ signal, signalHistory, indicators, position }) {
+  // Keep newly emitted signals visible while the next status payload catches up.
   const [liveSignals, setLiveSignals] = useState([])
-  const { data, error: historyError, reload: fetchHistory } = useOwnedResource(readSignals)
-  const loaded = Array.isArray(data?.signals) ? data.signals : null
 
   useEffect(() => {
     if (!signal?.timestamp) return
@@ -43,12 +27,12 @@ export default function SignalPanel({ signal, indicators, position }) {
   }, [signal])
 
   const history = useMemo(() => {
-    if (!loaded) return liveSignals
+    const loaded = Array.isArray(signalHistory) ? signalHistory : []
     const loadedStamps = new Set(loaded.map(h => h.timestamp))
     return [...liveSignals.filter(h => !loadedStamps.has(h.timestamp)), ...loaded]
       .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
       .slice(0, 50)
-  }, [liveSignals, loaded])
+  }, [liveSignals, signalHistory])
 
   // Show loading state until live indicators arrive to avoid displaying stale signals
   const liveReady = !!indicators?.type || !!indicators?.timeframes
@@ -98,16 +82,6 @@ export default function SignalPanel({ signal, indicators, position }) {
         <div className="mb-4 text-xs text-gray-400">
           Composite score: <span className="font-mono text-white">{liveScore.toFixed(1)}</span>
         </div>
-      )}
-
-      {historyError && (
-        <RetryBanner
-          variant="inline"
-          className="justify-between mb-2 text-xs"
-          message={historyError}
-          onRetry={fetchHistory}
-          size="xs"
-        />
       )}
 
       {/* History Log */}

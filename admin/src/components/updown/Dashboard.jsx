@@ -347,7 +347,7 @@ export default function UpDownDashboard() {
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
             {tick => <>
               <TimeframeGrid indicators={rawIndicators} tickMomentum={tick?.tickMomentum} />
-              <SignalPanel signal={signal || status.latestSignal} indicators={isRunning && liveMarket(tick, status).priceFresh ? rawIndicators : null} position={status.position} />
+              <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} indicators={isRunning && liveMarket(tick, status).priceFresh ? rawIndicators : null} position={status.position} />
             </>}
           </LiveTick>
           <TradeHistory />

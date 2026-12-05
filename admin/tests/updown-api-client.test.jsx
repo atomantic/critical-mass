@@ -32,8 +32,10 @@ it('says the save may have reached the server when the reply never arrived', asy
   expect((await screen.findByRole('alert')).textContent).toMatch(/Failed to fetch.*may have reached the server/)
 })
 
-it('reports unavailable signal history for a non-JSON reply instead of an empty list', async () => {
-  mockApi(['GET /api/updown/signals'], async () => new Response('Invalid JSON'))
-  render(<SignalPanel signal={null} indicators={null} position={null} />)
-  expect(await screen.findByText('Signal history unavailable.')).toBeTruthy()
+it('renders signal history from status without making a second request', () => {
+  const api = mockApi([], async () => new Response('Unexpected request'))
+  render(<SignalPanel signal={null} signalHistory={[{ timestamp: 1, action: 'OPEN', confidence: 0.8 }]} indicators={null} position={null} />)
+  expect(screen.getByText('History')).toBeTruthy()
+  expect(screen.getByText('OPEN')).toBeTruthy()
+  expect(api.calls).toHaveLength(0)
 })
