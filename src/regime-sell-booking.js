@@ -149,41 +149,6 @@ const collectBodyLinkedBuyOrderIds = (body) => {
 };
 
 /**
- * The aggregate closed-trade record for a body TP sale. A second booking of
- * the same order adds its newly-booked tranche; a replay stays idempotent
- * (closedTrades.record owns that).
- * @param {Object} args
- * @param {string} args.sellOrderId
- * @param {{timestamp: number, cycleId: string|null}} args.stamp - sellTradeStamp(summary)
- * @param {number} args.recordedAt
- * @param {{totalSize: number, totalFees: number}} args.summary
- * @param {Object} args.body
- * @param {ReturnType<typeof classifyTpFill>} args.fill
- * @returns {Object}
- */
-const buildBodyTpClosedTrade = ({ sellOrderId, stamp, recordedAt, summary, body, fill }) => {
-  const { isPartial, proceeds, proratedCostBasis, pnl, holdbackAsset, reservesSoldAsset } = fill;
-  return {
-    sellOrderId,
-    ...stamp,
-    recordedAt,
-    qtySold: summary.totalSize,
-    sellProceeds: roundUSDC(proceeds),
-    sellFees: roundUSDC(summary.totalFees),
-    costBasis: proratedCostBasis,
-    buyAvgPrice: roundUSDC(body.avgPrice),
-    pnl: roundUSDC(pnl),
-    holdbackAsset: isPartial ? 0 : holdbackAsset,
-    ...(!isPartial && reservesSoldAsset > 0 && { reservesSoldAsset }),
-    isPartial,
-    bodyId: body.id,
-    bodyTier: body.tier,
-    buyOrderIds: [...(body.sourceOrderIds || []), ...(body.buyOrders || []).map(b => b.orderId)].filter(id => id !== 'core-migration'),
-    source: 'live',
-  };
-};
-
-/**
  * Whether a merge-snapshot sale closed the snapshot body (issue #607). With a
  * live merged body it closed unless the live body owns the remainder of a
  * true partial. With no live body, it closed only if no other body holds its
@@ -381,7 +346,6 @@ module.exports = {
   planBodyTpBooking,
   planPartialBodyRemainder,
   collectBodyLinkedBuyOrderIds,
-  buildBodyTpClosedTrade,
   isMergedSnapshotClosed,
   planLiveMergedDeduction,
   planClosedSnapshotDetach,

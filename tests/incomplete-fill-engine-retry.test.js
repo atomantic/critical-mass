@@ -368,10 +368,6 @@ describe('terminal fallback reconciles cumulative quote (#808)', () => {
     near(ledger.getSellBooking(orderId).bodyPnl, 6.98);
     near(pos.realizedPnL, 6.98);
     near(eng._getConfig().maxUsdcDeployed, capitalAfterBooking + 1.98);
-    const { createClosedTrades } = require('../src/closed-trades');
-    const closed = createClosedTrades('coinbase', livePair);
-    closed.load();
-    near(closed.getTotalPnL(), 6.98);
     assert.equal(ledger.getRecordedSizeForOrder(orderId), 0.02);
     assert.equal(ledger.getFillsForOrder(orderId).length, 1);
     assert.ok(pos.appliedSellCorrections.includes(actualFill.tradeId));

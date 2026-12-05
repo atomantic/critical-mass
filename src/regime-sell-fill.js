@@ -9,7 +9,7 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const { makeFillDedupKey } = require('./regime-pure-helpers');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
-  buildBodyTpClosedTrade, isMergedSnapshotClosed, planLiveMergedDeduction, planClosedSnapshotDetach,
+  isMergedSnapshotClosed, planLiveMergedDeduction, planClosedSnapshotDetach,
   buildMergedSnapshotSellBooking, isSellBookedAsBody,
 } = require('./regime-sell-booking');
 
@@ -17,7 +17,6 @@ const {
  * @typedef {object} SellFillBookingDeps
  * @property {import('./regime-engine-context').RegimeEngineCore} core
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
- * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedSellFills
  * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
  * @property {Map<string, number>} dustWaitLoggedQty
@@ -42,34 +41,11 @@ const createSellFillBooking = ({
     pendingMergeTpOrders, getOrderExecutor, placeBodyTp, saveLiveState,
   },
   callbacks,
-  closedTrades,
   recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
   isBodyTpSellOrder, bookTpCancelExecution,
   recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
   resetCycle, getState,
 }) => {
-  /**
-   * Identity fields for a closed trade, derived from the SELL's own fills.
-   *
-   * Every closedTrades.record() site must spread this instead of stamping
-   * ad hoc. Reading live engine state at record time is wrong twice over:
-   * resetCycle() advances the cycle counter BEFORE the trade is recorded
-   * (filing it under a later cycle), and the offline-fill paths book a fill
-   * that may have happened days earlier (dating it to engine-restart time).
-   * The 612c14ce incident hit both — a cycle-18 sell written as cycle-21.
-   * Live values remain as fallbacks only for a summary with no usable fills.
-   *
-   * `recordedAt` is deliberately NOT included: it means "when the engine
-   * booked this", so Date.now() is correct for it.
-   *
-   * @param {{cycleId: string|null, lastTimestamp: number}} summary - aggregateFills result for the sell
-   * @returns {{timestamp: number, cycleId: string|null}}
-   */
-  const sellTradeStamp = (summary) => ({
-    timestamp: summary.lastTimestamp || Date.now(),
-    cycleId: summary.cycleId ?? fillLedger.getCurrentCycleId(),
-  });
-
   /**
    * Apply capital growth idempotently per sell order (issue #210-B). The credit
    * is a non-idempotent config.json write; claiming the credit in the fill
@@ -693,7 +669,7 @@ const createSellFillBooking = ({
    *     commit its sell annotation, synchronously with the credit
    *  4. applyPartialBodyTpFill (+ re-place the TP) or applyFullBodyTpFill
    *     (+ link the source buys to this sell)
-   *  5. record the closed trade, then a final body's durable cycle close
+   *  5. a final body's durable cycle close
    * @param {Object} args
    * @param {Object} args.fillData - Fill data
    * @param {Object} args.summary - Aggregated fill summary
@@ -752,17 +728,6 @@ const createSellFillBooking = ({
       // hundreds), not a full-ledger rewrite per buy.
       fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId: fillData.orderId });
     }
-
-    // Record the aggregate closed trade. A second booking of the same
-    // order adds its newly-booked tranche; a replay remains idempotent.
-    closedTrades.record(buildBodyTpClosedTrade({
-      sellOrderId: fillData.orderId,
-      stamp: sellTradeStamp(summary),
-      recordedAt: Date.now(),
-      summary,
-      body,
-      fill,
-    }), { additive: booking.additive });
 
     // If no bodies remain, do a full cycle reset — AFTER the bookkeeping
     // above, persisted first: resetCycle can wait on the ladder lock behind

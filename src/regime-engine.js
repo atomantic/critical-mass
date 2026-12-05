@@ -2634,7 +2634,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const { handleSellOrderFill } = createSellFillBooking({
     core,
     callbacks,
-    closedTrades,
     recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
     isBodyTpSellOrder, bookTpCancelExecution,
     recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
@@ -2674,7 +2673,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const startupRecovery = createStartupRecovery({
     core,
     replacePositionState, createInitialPositionState,
-    closedTrades, completedMergeTpOrders,
+    completedMergeTpOrders,
     getProductDetails: () => productDetails,
     restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
@@ -2918,8 +2917,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const bodies = positionState.celestialBodies;
     Object.assign(positionState, next, { celestialBodies: bodies });
     config.maxUsdcDeployed = applyBuyCorrectionCapital(exchange, pair, correction);
-    closedTrades.load();
-    closedTrades.applyBuyCorrection(correction);
   });
 
   fillLedger.setSellCorrectionHandler(correction => {
@@ -2933,8 +2930,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const bodies = positionState.celestialBodies;
     Object.assign(positionState, next, { celestialBodies: bodies });
     config.maxUsdcDeployed = applySellCorrectionCapital(exchange, pair, correction);
-    closedTrades.load();
-    closedTrades.applySellCorrection(correction);
   });
 
   /** Publish one generation of this fund's files as the backup fence holder. */

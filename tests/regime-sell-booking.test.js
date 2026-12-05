@@ -16,7 +16,6 @@ const {
   planBodyTpBooking,
   planPartialBodyRemainder,
   collectBodyLinkedBuyOrderIds,
-  buildBodyTpClosedTrade,
   isMergedSnapshotClosed,
   planLiveMergedDeduction,
   planClosedSnapshotDetach,
@@ -146,7 +145,6 @@ describe('planBodyTpBooking', () => {
     const fill = classifyTpFill({ body, summary });
     planBodyTpBooking({ body, summary, fill, sellOrderId: 's', additive: false });
     planPartialBodyRemainder({ body, summary, soldRatio: fill.soldRatio });
-    buildBodyTpClosedTrade({ sellOrderId: 's', stamp: { timestamp: 1, cycleId: 'cycle-1' }, recordedAt: 2, summary, body, fill });
     assert.equal(JSON.stringify(body), before);
   });
 });
@@ -163,32 +161,13 @@ describe('planPartialBodyRemainder', () => {
   });
 });
 
-describe('body linkage and closed trade', () => {
+describe('body linkage', () => {
   it('links source orders and tranches but never core-migration', () => {
     const ids = collectBodyLinkedBuyOrderIds({
       sourceOrderIds: ['a', 'b'],
       buyOrders: [{ orderId: 'b' }, { orderId: 'c' }, { orderId: 'core-migration' }],
     });
     assert.deepEqual([...ids], ['a', 'b', 'c']);
-  });
-
-  it('records the closed trade with the stamp, prorated cost and holdback', () => {
-    const body = holdbackBody();
-    const summary = sale(0.005);
-    const fill = classifyTpFill({ body, summary });
-    const trade = buildBodyTpClosedTrade({
-      sellOrderId: 's', stamp: { timestamp: 10, cycleId: 'cycle-3' }, recordedAt: 20, summary, body, fill,
-    });
-    assert.deepEqual(Object.keys(trade), [
-      'sellOrderId', 'timestamp', 'cycleId', 'recordedAt', 'qtySold', 'sellProceeds', 'sellFees',
-      'costBasis', 'buyAvgPrice', 'pnl', 'holdbackAsset', 'isPartial', 'bodyId', 'bodyTier',
-      'buyOrderIds', 'source',
-    ]);
-    assert.equal(trade.costBasis, 250);
-    assert.equal(trade.holdbackAsset, 0.005);
-    assert.equal(trade.isPartial, false);
-    assert.deepEqual(trade.buyOrderIds, ['seed-b1', 'seed-b1']);
-    assert.equal(trade.source, 'live');
   });
 });
 
@@ -362,25 +341,7 @@ const referenceBodyTp = (fillData, summary, body, booking) => {
     costBasis: roundUSDC(body.costBasis * (1 - soldRatio)),
     consumedCostFraction: 1 - (1 - prevConsumed) * (1 - soldRatio),
   };
-  const closedTrade = {
-    sellOrderId: fillData.orderId,
-    ...{ timestamp: 1, cycleId: 'cycle-1' },
-    recordedAt: 2,
-    qtySold: summary.totalSize,
-    sellProceeds: roundUSDC(proceeds),
-    sellFees: roundUSDC(summary.totalFees),
-    costBasis: proratedCostBasis,
-    buyAvgPrice: roundUSDC(body.avgPrice),
-    pnl: roundUSDC(pnl),
-    holdbackAsset: isPartial ? 0 : holdbackAsset,
-    ...(!isPartial && reservesSoldAsset > 0 && { reservesSoldAsset }),
-    isPartial,
-    bodyId: body.id,
-    bodyTier: body.tier,
-    buyOrderIds: [...(body.sourceOrderIds || []), ...(body.buyOrders || []).map(b => b.orderId)].filter(id => id !== 'core-migration'),
-    source: 'live',
-  };
-  return { isPartial, pnl, holdbackAsset, reservesSoldAsset, soldRatio, consumption, sellBooking, remainder, closedTrade };
+  return { isPartial, pnl, holdbackAsset, reservesSoldAsset, soldRatio, consumption, sellBooking, remainder };
 };
 
 const referenceSnapshot = (summary, mergeSnapshot, liveMerged, liveCostBasis) => {
@@ -441,7 +402,7 @@ describe('planners match the pre-extraction inline code', () => {
     cases.push({ body, summary, isPartialFill: pick([undefined, false, true]), additive: random() > 0.5 });
   }
 
-  it('body TP booking: classification, consumption, annotation, remainder, closed trade', () => {
+  it('body TP booking: classification, consumption, annotation, remainder', () => {
     let partials = 0;
     let fulls = 0;
     for (const { body, summary, isPartialFill, additive } of cases) {
@@ -459,11 +420,6 @@ describe('planners match the pre-extraction inline code', () => {
       assert.deepEqual(plan.sellBooking, ref.sellBooking);
       assert.deepEqual(Object.keys(plan.sellBooking), Object.keys(ref.sellBooking));
       assert.deepEqual(planPartialBodyRemainder({ body, summary, soldRatio: fill.soldRatio }), ref.remainder);
-      const trade = buildBodyTpClosedTrade({
-        sellOrderId: 'sell-x', stamp: { timestamp: 1, cycleId: 'cycle-1' }, recordedAt: 2, summary, body, fill,
-      });
-      assert.deepEqual(trade, ref.closedTrade);
-      assert.deepEqual(Object.keys(trade), Object.keys(ref.closedTrade));
       if (fill.isPartial) partials++; else fulls++;
     }
     assert.ok(partials > 100 && fulls > 100, `sweep covers both branches (${partials} partial, ${fulls} full)`);

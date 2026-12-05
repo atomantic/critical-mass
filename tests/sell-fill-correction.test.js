@@ -45,6 +45,16 @@ const audit = () => {
   return closed.getAll().find(trade => trade.sellOrderId === 'sell');
 };
 
+// The engine no longer writes closed-trades.json (#2736): a correction leaves
+// the record seeded below exactly as it was.
+const assertAuditUntouched = () => {
+  const trade = audit();
+  near(trade.sellProceeds, 39.96);
+  near(trade.sellFees, 0.04);
+  near(trade.pnl, 5);
+  assert.equal(trade.appliedSellCorrections, undefined);
+};
+
 const seedBookedSell = () => {
   const ledger = createLedger();
   const cycleId = ledger.startNewCycle();
@@ -95,7 +105,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyPnl, 5.5);
     near(position().realizedPnL, 5.5);
     near(config.maxUsdcDeployed, 1000.5);
-    near(audit().sellProceeds, 40.46);
+    assertAuditUntouched();
 
     ledger = createLedger();
     ledger.ingestFill(correctedFill('actual-b', 1950, 0.03));
@@ -106,9 +116,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyHoldbackAsset, 0);
     near(position().realizedPnL, 4.99);
     near(config.maxUsdcDeployed, 999.99);
-    near(audit().sellProceeds, 39.95);
-    near(audit().sellFees, 0.05);
-    near(audit().pnl, 4.99);
+    assertAuditUntouched();
     assert.deepEqual(ledger.getBuyOrderConsumption('buy').consumedBy, { sell: 0.02 });
     assert.equal(ledger.getFillsForOrder('sell').reduce((sum, row) => sum + row.size, 0), 0.02);
     near(ledger.getFillsForOrder('sell').reduce((sum, row) => sum + row.quoteAmount, 0), 40);
@@ -117,7 +125,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
     assert.equal(ledger.ingestFill(correctedFill('actual-a', 2050, 0.02)).ingested, false);
     assert.equal(ledger.ingestFill(correctedFill('actual-b', 1950, 0.03)).ingested, false);
     near(config.maxUsdcDeployed, 999.99);
-    near(audit().pnl, 4.99);
+    assertAuditUntouched();
   });
 
   it('leaves a real excess tranche unbooked and its capital-credit watermark available', () => {
@@ -159,11 +167,11 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyPnl, 6.98);
     near(position().realizedPnL, 6.98);
     near(config.maxUsdcDeployed, 1001.98);
-    near(audit().pnl, 6.98);
+    assertAuditUntouched();
     assert.equal(ledger.getRecordedSizeForOrder('sell'), 0.02);
   });
 
-  for (const target of ['regime-state', 'config', 'closed-trades', 'journal-status']) {
+  for (const target of ['regime-state', 'config', 'journal-status']) {
     it(`resumes exactly once after a ${target} publication failure`, () => {
       let ledger = seedBookedSell();
       const actual = { tradeId: `actual-${target}`, orderId: 'sell', side: 'sell',
@@ -182,8 +190,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
         fs.renameSync = (from, to) => {
           const dest = String(to);
           const fail = target === 'regime-state' ? dest.endsWith('regime-state.json')
-            : target === 'closed-trades' ? dest.endsWith('closed-trades.json')
-              : dest.endsWith('fill-ledger.json') && ++ledgerWrites === 2;
+            : dest.endsWith('fill-ledger.json') && ++ledgerWrites === 2;
           if (!injected && fail) {
             injected = true;
             throw new Error(`injected ${target} fault`);
@@ -203,7 +210,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
       near(ledger.getSellBooking('sell').bodyPnl, 6.98);
       near(position().realizedPnL, 6.98);
       near(config.maxUsdcDeployed, 1001.98);
-      near(audit().pnl, 6.98);
+      assertAuditUntouched();
       assert.equal(ledger.getFillsForOrder('sell').filter(row =>
         row.sellEconomicCorrections?.some(correction => correction.id === actual.tradeId && correction.status === 'applied')).length, 1);
     });

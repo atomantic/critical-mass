@@ -103,7 +103,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     near(audit.getTotalPnL(), 8);
   });
 
-  it('corrects consumed cost, audit P&L and credited capital without changing consumption', () => {
+  it('corrects consumed cost, realized P&L and credited capital without changing consumption', () => {
     const { ledger } = seed({ consumed: 0.4 });
     ledger.ingestFill(real('actual', 1, 110, 2));
     near(position().celestialBodies[0].costBasis, 67.2);
@@ -113,9 +113,11 @@ describe('terminal buy economic reconciliation (#836)', () => {
     near(position().realizedPnL, 3.2);
     near(config.maxUsdcDeployed, 995.2);
     assert.deepEqual(ledger.getBuyOrderConsumption('buy').consumedBy, { sale: 0.4 });
+    // The engine no longer writes closed-trades.json (#2736): the record
+    // already on disk keeps its original P&L.
     const audit = createClosedTrades(EXCHANGE, PAIR);
     audit.load();
-    near(audit.getTotalPnL(), 3.2);
+    near(audit.getTotalPnL(), 8);
     assert.equal(position().cyclesCompleted, 0);
   });
 
@@ -231,23 +233,23 @@ describe('terminal buy economic reconciliation (#836)', () => {
     near(config.maxUsdcDeployed, 998);
   });
 
-  it('retries an audit failure after position and capital publication exactly once', () => {
+  it('applies a correction without writing closed-trades.json, and a resume does not reapply it (#2736)', () => {
     let { ledger } = seed({ consumed: 0.4 });
     fs.renameSync = (from, to) => {
-      if (String(to).endsWith('closed-trades.json')) throw new Error('injected audit fault');
+      if (String(to).endsWith('closed-trades.json')) throw new Error('closed-trades.json must not be written');
       return originalRename(from, to);
     };
-    assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), /injected audit fault/);
-    fs.renameSync = originalRename;
+    ledger.ingestFill(real('actual', 1, 110));
     near(position().celestialBodies[0].costBasis, 66);
     near(config.maxUsdcDeployed, 996);
     ledger = createLedger();
     ledger.resumeBuyCorrections();
+    fs.renameSync = originalRename;
     near(position().celestialBodies[0].costBasis, 66);
     near(config.maxUsdcDeployed, 996);
     const audit = createClosedTrades(EXCHANGE, PAIR);
     audit.load();
-    near(audit.getTotalPnL(), 4);
+    near(audit.getTotalPnL(), 8);
   });
 
   it('rolls back economics and sell annotations if the journal cannot publish', () => {

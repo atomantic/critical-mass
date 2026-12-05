@@ -603,7 +603,8 @@ it('closes the last body cycle when its TP fills after a rejected buy-merge canc
     orderId, side: 'sell', status: 'FILLED', filledSize: target.assetOnOrder, averageFilledPrice: 50500,
   });
 
-  assert.ok(findTrade(orderId), 'the full body TP records a closed trade');
+  assert.ok(Number.isFinite(eng.getFillLedger().getSellBooking(orderId)?.bodyPnl), 'the full body TP is booked as a body sale');
+  assert.equal(findTrade(orderId), undefined, 'the sale no longer writes closed-trades.json (#2736)');
   assert.equal(pos.cyclesCompleted, cyclesBefore + 1);
   assert.equal(pos.celestialBodies.length, 0);
   assert.equal(pos.cycleBuys, 0, 'the cycle resets after the last body closes');
