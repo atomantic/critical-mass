@@ -479,4 +479,21 @@ describe('recovery targets in planBodyTp', () => {
     assert.equal(target.tpOrderId, 'tp-1');
     assert.equal('recovery' in target, false, 'a manual target always wins over a recovery target');
   });
+
+  it('hands the body back as a manual target at the placed price when the setting turns off while the placement is in flight', async () => {
+    const h = on(make(withLevels()));
+    const target = body();
+    h.positionState.celestialBodies = [target];
+    h.live.orderExecutor.placeBodyTpOrder = async (_qty, _price, _id, _avg, opts) => {
+      h.config.recoveryTargetsEnabled = false; // the operator saves settings mid-POST
+      if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-1' });
+      return { success: true, orderId: 'tp-1' };
+    };
+    assert.equal(await h.api.placeBodyTp(target), true);
+    assert.equal(target.tpOrderId, 'tp-1');
+    assert.equal(target.tpPrice, 103);
+    assert.equal('recovery' in target, false, 'no recovery target with the setting off');
+    assert.ok(Math.abs(target.manualTpPct - 3) < 1e-9, `manualTpPct ${target.manualTpPct}: the sell stays where it was placed`);
+    assert.equal(h.api.planBodyTp(target).tpPrice, 103, 'a later re-place keeps that price');
+  });
 });

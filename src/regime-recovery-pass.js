@@ -19,6 +19,11 @@
  * Decisions come from the pure planner (recovery-targets.js). A body with a
  * manual target, gated by the orphan gate, with a TP placement in flight or
  * with a TP sale pending reconciliation is left alone.
+ *
+ * Every exchange call awaits, so the pass re-checks that it is still active
+ * (setting on, engine running) before each body, before the collapse and
+ * before each merge, and stops quietly once it is not. A sell it already
+ * cancelled is always re-placed.
  */
 const { decideRecoveryAction, pickCollapseGroup, anyLevel, expectedRecoveryLevels } = require('./recovery-targets');
 const { RECOVERY_SOURCE_LABELS } = require('../shared/recovery-sources.mjs');
@@ -64,6 +69,9 @@ const createRecoveryPass = ({
 
   const bodies = () => positionState.celestialBodies || [];
 
+  /** The setting is still on and the engine still running. Not active is not a failure: no backoff. */
+  const isActive = () => config.recoveryTargetsEnabled === true && getIsRunning();
+
   /**
    * An auto body with a resting TP that nothing else is working on.
    * @param {CelestialBody} body
@@ -73,6 +81,15 @@ const createRecoveryPass = ({
     && !orphanGate.blocks(body.id)
     && !tpPlacementInFlight.has(body.id)
     && body.pendingTpCancelExecution?.orderId !== body.tpOrderId;
+
+  /**
+   * Still fit to merge in a collapse group aiming at `source`: an eligible
+   * body whose settled (not pending) recovery target is that level.
+   * @param {CelestialBody|undefined} body
+   * @param {import('./recovery-targets').RecoveryLevelName} source
+   */
+  const isCollapsible = (body, source) => !!body && isEligible(body)
+    && body.recovery?.source === source && !body.recovery.reshapePending;
 
   /**
    * @param {CelestialBody} body
@@ -109,7 +126,9 @@ const createRecoveryPass = ({
     let changed = false;
     try {
       for (const body of [...bodies()]) {
-        // Re-checked per body: each re-place awaits the exchange.
+        // Re-checked per body: each re-place awaits the exchange. Once the
+        // setting is off or the engine stopped, no later body is touched.
+        if (!isActive()) break;
         if (!bodies().includes(body) || !isEligible(body)) continue;
         const floorPlan = planBodyTp(body, { overrideTpPct: 0 });
         if (floorPlan.skip) continue;
@@ -130,6 +149,8 @@ const createRecoveryPass = ({
         // handling (a sale booked during the cancel) uses the new target too.
         if (action.recovery) body.recovery = action.recovery;
         if (await cancelBodyTpForReplace(body, 'Recovery retarget') !== 'cancelled') continue;
+        // The sell is gone: re-place it even if the pass went inactive during
+        // the cancel, so the body is never left without a TP.
         if (await placeBodyTp(body)) {
           retargeted.push(body.id);
           if (body.recovery) announceTarget(body, 'retarget', fromPrice);
@@ -147,7 +168,7 @@ const createRecoveryPass = ({
    * @returns {Promise<CollapseGroup|null>}
    */
   const collapseOneGroup = async () => {
-    if (now() < collapseRetryAfter) return null;
+    if (!isActive() || now() < collapseRetryAfter) return null;
     // A fill that started during the re-place phase finishes first: a merge
     // never waits on fills. Busy, not failed: no backoff.
     if (engineLocks.isMutatingPosition()) return null;
@@ -165,7 +186,16 @@ const createRecoveryPass = ({
       const clear = members.filter((b, i) => orders[i] && !(orders[i].filledSize > 0) && bodies().includes(b) && isEligible(b));
       const pick = pickCollapseGroup(clear);
       if (!pick) return;
+      /** @param {string} id */
+      const stillCollapsible = (id) => isCollapsible(bodies().find((b) => b.id === id), pick.source);
+      /** @type {string[]} */
+      const merged = [];
       for (const id of pick.mergeIds) {
+        // Each merge awaits the exchange. Stop quietly (no backoff) once the
+        // pass is inactive or the target no longer qualifies; skip a member
+        // that no longer does, e.g. one the operator just gave a manual target.
+        if (!isActive() || !stillCollapsible(pick.targetId)) return;
+        if (!stillCollapsible(id)) continue;
         const result = await manualMergeBody(id, { targetId: pick.targetId, label: 'Auto-collapse' })
           .catch((err) => ({ success: false, message: err.message }));
         if (!result.success) {
@@ -173,12 +203,14 @@ const createRecoveryPass = ({
           logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
           return;
         }
+        merged.push(id);
       }
-      collapsed = pick;
+      if (!merged.length) return;
+      collapsed = { ...pick, mergeIds: merged };
       const tpPrice = bodies().find((b) => b.id === pick.targetId)?.tpPrice || 0;
-      const count = pick.mergeIds.length + 1;
+      const count = merged.length + 1;
       const message = `Auto-collapse: ${count} bodies aiming at the ${RECOVERY_SOURCE_LABELS[pick.source]} merged into ${pick.targetId.slice(-8)}${tpPrice > 0 ? `, sell at ${fmtPrice(tpPrice)}` : ''}`;
-      logger.info(`🧲 [${exchange}] ${message}`, { source: pick.source, targetId: pick.targetId, mergeIds: pick.mergeIds, tpPrice });
+      logger.info(`🧲 [${exchange}] ${message}`, { source: pick.source, targetId: pick.targetId, mergeIds: merged, tpPrice });
       tradeEvents.emitTradeEvent('body_auto_collapse', exchange, message, {
         pair, count, source: pick.source, targetBodyId: pick.targetId, tpPrice,
       });

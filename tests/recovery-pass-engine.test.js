@@ -139,6 +139,14 @@ const sizeRestingTp = (eng, body) => {
  */
 const strandedPlanet = () => makeBody('planet', 51405, 0.1, 'tp-old');
 
+/** A body already stranded at the 200h EMA, its sell `tp-<id>` resting there. */
+const trackedBody = (id, avgPrice, qty) => ({
+  ...makeBody(id, avgPrice, qty, `tp-${id}`),
+  tpPrice: 56500,
+  mergeCount: 0,
+  recovery: { source: 'ema200h', targetPrice: 56500, strandedAt: 1, updatedAt: 1 },
+});
+
 /** Collect the trade events `run` emits. */
 const captureTradeEvents = async (run) => {
   const events = [];
@@ -233,5 +241,106 @@ describe('recovery pass engine wiring', () => {
     assert.equal('recovery' in planet, false);
     assert.deepEqual(cancels, []);
     assert.equal(planet.tpOrderId, 'tp-old', 'the resting sell is untouched');
+  });
+});
+
+describe('the setting turned off or the engine stopped mid-pass', () => {
+  it('a newly stranded sell in flight when the setting turns off ends as a manual target at that sell', async () => {
+    const satellite = makeBody('satellite', 49675, 0.1, 'tp-old');
+    const eng = makeRecoveryEngine({
+      bodies: [satellite],
+      executor: {
+        placeBodyTpOrder: async () => {
+          // The operator saves settings while the POST is in flight.
+          eng.updateConfig({ recoveryTargetsEnabled: false });
+          return { success: true, orderId: 'tp-new' };
+        },
+      },
+    });
+    sizeRestingTp(eng, satellite);
+
+    await eng._test.runRecoveryPass();
+
+    assert.equal(eng._getConfig().recoveryTargetsEnabled, false);
+    assert.equal(satellite.tpOrderId, 'tp-new');
+    assert.equal(satellite.tpPrice, 56500);
+    assert.equal('recovery' in satellite, false, 'no recovery target with the setting off');
+    assert.ok(Math.abs(satellite.manualTpPct - (56500 / 49675 - 1) * 100) < 1e-9, `manualTpPct ${satellite.manualTpPct}`);
+    assert.equal(eng._test.planBodyTp(satellite).tpPrice, 56500, 'a later re-place keeps the sell where it rests');
+  });
+
+  it('turning the setting off mid-pass leaves the later bodies alone', async () => {
+    const cancels = [];
+    // first is far from its target, so the pass cancels and re-places it;
+    // second rests within the step of the 200h EMA, so the pass would adopt it.
+    const first = makeBody('first', 49675, 0.1, 'tp-first');
+    const second = { ...makeBody('second', 51405, 0.1, 'tp-second'), tpPrice: 56400 };
+    const eng = makeRecoveryEngine({
+      bodies: [first, second],
+      executor: {
+        cancelBodyTpOrder: async (bodyId, orderId) => {
+          cancels.push([bodyId, orderId]);
+          eng.updateConfig({ recoveryTargetsEnabled: false });
+          return { cancelled: true };
+        },
+      },
+    });
+    sizeRestingTp(eng, first);
+    sizeRestingTp(eng, second);
+
+    const result = await eng._test.runRecoveryPass();
+
+    assert.deepEqual(result.adopted, []);
+    assert.deepEqual(cancels, [['first', 'tp-first']]);
+    assert.equal(second.tpOrderId, 'tp-second');
+    assert.equal('recovery' in second, false);
+    assert.equal(second.manualTpPct, undefined);
+    // first's sell was already cancelled: it is re-placed, at markup now that the setting is off.
+    assert.ok(first.tpOrderId, 'a cancelled sell is always re-placed');
+    assert.match(first.tpOrderId, /^tp-new-/);
+    assert.ok(first.tpPrice < 56500, `re-placed at ${first.tpPrice}`);
+    assert.equal('recovery' in first, false);
+    assert.equal(first.manualTpPct, undefined);
+  });
+
+  it('stopping the engine mid-pass cancels nothing more and skips the collapse without a backoff', async () => {
+    const cancels = [];
+    const places = [];
+    let stopOnCancel = true;
+    // Two newly stranded bodies to re-place, then a pair ready to collapse.
+    const fresh1 = makeBody('fresh1', 49675, 0.1, 'tp-fresh1');
+    const fresh2 = makeBody('fresh2', 49675, 0.1, 'tp-fresh2');
+    const a = trackedBody('a', 51405, 0.1);
+    const b = trackedBody('b', 50000, 0.05);
+    const eng = makeRecoveryEngine({
+      bodies: [fresh1, fresh2, a, b],
+      executor: {
+        cancelBodyTpOrder: async (bodyId) => {
+          cancels.push(bodyId);
+          if (stopOnCancel) eng._test.setRunning(false);
+          return { cancelled: true };
+        },
+        placeBodyTpOrder: async (_qty, tpPrice, bodyId) => {
+          places.push([bodyId, tpPrice]);
+          return { success: true, orderId: `tp-${bodyId}-${places.length}` };
+        },
+      },
+    });
+    for (const body of [fresh1, fresh2, a, b]) sizeRestingTp(eng, body);
+
+    const stopped = await eng._test.runRecoveryPass();
+
+    assert.deepEqual(cancels, ['fresh1'], 'no cancel after the stop');
+    assert.deepEqual(places, [['fresh1', 56500]], 'the cancelled sell is still re-placed');
+    assert.equal(fresh2.tpOrderId, 'tp-fresh2');
+    assert.equal(stopped.collapsed, null);
+    assert.equal(eng._getPositionState().celestialBodies.length, 4);
+
+    // Running again: the collapse was skipped, not refused, so it does not back off.
+    stopOnCancel = false;
+    eng._test.setRunning(true);
+    const resumed = await eng._test.runRecoveryPass();
+    assert.equal(resumed.collapsed?.targetId, 'a');
+    assert.deepEqual(eng._getPositionState().celestialBodies.map((x) => x.id), ['a']);
   });
 });

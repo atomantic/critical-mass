@@ -155,7 +155,7 @@ const pickCollapseGroup = (bodies) => {
   const groups = new Map();
   for (const b of bodies) {
     const r = b.recovery;
-    if (!b.tpOrderId || b.manualTpPct || !r || r.reshapePending || r.source === 'floor') continue;
+    if (!b.tpOrderId || b.manualTpPct != null || !r || r.reshapePending || r.source === 'floor') continue;
     const list = groups.get(r.source) || [];
     list.push(b);
     groups.set(r.source, list);

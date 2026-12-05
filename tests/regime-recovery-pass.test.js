@@ -62,6 +62,31 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
   return { ...pass, calls, clock, core };
 };
 
+/**
+ * make() with a switch that turns the setting off or stops the engine, per
+ * `stop`, and the pass's warnings collected. `over(goInactive)` returns the
+ * make() overrides; the collaborator that should flip the switch calls
+ * goInactive() as a racing operator save or engine stop would.
+ */
+const makeGoingInactive = (stop, { over, ...opts }) => {
+  let running = true;
+  const warnings = [];
+  const goInactive = () => {
+    if (stop === 'setting off') harness.core.config.recoveryTargetsEnabled = false;
+    else running = false;
+  };
+  const { core: coreOver = {}, ...depsOver } = over(goInactive);
+  const harness = make({
+    ...opts,
+    over: {
+      ...depsOver,
+      getIsRunning: () => running,
+      core: { logger: { info: () => {}, warn: (m) => warnings.push(m), error: () => {} }, ...coreOver },
+    },
+  });
+  return { ...harness, warnings };
+};
+
 /** Collect the trade events `run` emits. */
 const captureTradeEvents = async (run) => {
   const events = [];
@@ -199,6 +224,36 @@ describe('re-place phase', () => {
     assert.deepEqual(result.adopted, ['control']);
     assert.deepEqual(bodies.filter((b) => b.recovery).map((b) => b.id), ['control']);
     assert.deepEqual([calls.cancel, calls.place, calls.merge], [[], [], []]);
+  });
+
+  it('stops before the next body once the pass goes inactive, but re-places the sell it cancelled', async () => {
+    for (const stop of ['setting off', 'engine stopped']) {
+      const cancels = [];
+      // The satellite is far from its target (cancel and re-place); the planet
+      // sits within the step of it (adopt).
+      const satellite = body('satellite', { avgPrice: 49675, tpPrice: 50900 });
+      const planet = body('planet', { avgPrice: 51405, tpPrice: 57000, costBasis: 5140.5 });
+      const harness = makeGoingInactive(stop, {
+        bodies: [satellite, planet], floors: { satellite: 49900, planet: 51600 },
+        over: (goInactive) => ({
+          core: {
+            cancelBodyTpForReplace: async (b, context) => {
+              cancels.push([b.id, context]);
+              goInactive();
+              return 'cancelled';
+            },
+          },
+        }),
+      });
+
+      const result = await harness.runRecoveryPass();
+
+      assert.deepEqual(cancels, [['satellite', 'Recovery retarget']], stop);
+      assert.deepEqual(harness.calls.place, ['satellite'], `${stop}: a cancelled sell is always re-placed`);
+      assert.deepEqual(result.adopted, [], `${stop}: the next body is left alone`);
+      assert.equal(planet.recovery, undefined, stop);
+      assert.equal(harness.calls.saves, 1, `${stop}: the re-place is saved`);
+    }
   });
 });
 
@@ -405,6 +460,106 @@ describe('collapse phase', () => {
     const result = await runRecoveryPass();
     assert.deepEqual(result.adopted, ['black']);
     assert.deepEqual(black.recovery, { source: 'ema50d', targetPrice: 66400, strandedAt: 900_000, updatedAt: 1_000_000 });
+  });
+
+  it('skips the collapse without a backoff once the pass goes inactive', async () => {
+    for (const stop of ['setting off', 'engine stopped']) {
+      // The satellite's re-place comes last; its cancel ends the pass's run.
+      const harness = makeGoingInactive(stop, {
+        bodies: [...group(), body('satellite', { avgPrice: 49675, tpPrice: 50900 })],
+        floors: { ...floors, satellite: 49900 },
+        over: (goInactive) => ({ core: { cancelBodyTpForReplace: async () => { goInactive(); return 'cancelled'; } } }),
+      });
+
+      const result = await harness.runRecoveryPass();
+
+      assert.deepEqual(result.retargeted, ['satellite'], stop);
+      assert.equal(result.collapsed, null, stop);
+      assert.deepEqual([harness.calls.getOrder, harness.calls.merge], [[], []], stop);
+      assert.equal(harness.getCollapseRetryAfter(), 0, `${stop}: not a failure`);
+      assert.deepEqual(harness.warnings, [], stop);
+    }
+  });
+
+  it('stops between merges without a backoff once the pass goes inactive', async () => {
+    for (const stop of ['setting off', 'engine stopped']) {
+      const merges = [];
+      const harness = makeGoingInactive(stop, {
+        bodies: group(), floors,
+        over: (goInactive) => ({
+          manualMergeBody: async (id, opts) => {
+            merges.push([id, opts]);
+            goInactive();
+            return { success: true, message: 'merged' };
+          },
+        }),
+      });
+
+      const result = await harness.runRecoveryPass();
+
+      assert.deepEqual(merges, [['a', MERGE]], `${stop}: c is not merged`);
+      assert.equal(result.collapsed, null, stop);
+      assert.equal(harness.getCollapseRetryAfter(), 0, `${stop}: not a failure`);
+      assert.deepEqual(harness.warnings, [], stop);
+    }
+  });
+
+  /**
+   * The end state of an operator TP edit (setBodyTpPercent) landing on `b`:
+   * its recovery target dropped, a manual target and a new sell in place.
+   */
+  const setManualTarget = (b) => {
+    delete b.recovery;
+    Object.assign(b, { manualTpPct: 2.5, tpOrderId: `tp-${b.id}-manual`, tpPrice: 53300 });
+  };
+
+  it('does not merge a member that gained a manual target between merges', async () => {
+    const bodies = group();
+    const c = bodies.find((b) => b.id === 'c');
+    const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
+      bodies, floors,
+      over: {
+        manualMergeBody: async (id, opts) => {
+          calls.merge.push([id, opts]);
+          // The operator's edit on c completes while a merges.
+          if (id === 'a') setManualTarget(c);
+          return { success: true, message: 'merged' };
+        },
+      },
+    });
+
+    const events = await captureTradeEvents(async () => {
+      assert.deepEqual((await runRecoveryPass()).collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
+    });
+
+    assert.deepEqual(calls.merge, [['a', MERGE]], 'c keeps the target the operator just set');
+    assert.equal(c.manualTpPct, 2.5);
+    assert.equal(getCollapseRetryAfter(), 0);
+    assert.deepEqual(events.filter((e) => e.type === 'body_auto_collapse').map((e) => e.data.count), [2], 'reports the bodies actually merged');
+  });
+
+  it('stops the group without a backoff when its target no longer qualifies', async () => {
+    const bodies = group();
+    const target = bodies.find((b) => b.id === 'b');
+    const warnings = [];
+    const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
+      bodies, floors,
+      over: {
+        core: { logger: { info: () => {}, warn: (m) => warnings.push(m), error: () => {} } },
+        manualMergeBody: async (id, opts) => {
+          calls.merge.push([id, opts]);
+          setManualTarget(target);
+          return { success: true, message: 'merged' };
+        },
+      },
+    });
+
+    const result = await runRecoveryPass();
+
+    assert.deepEqual(calls.merge, [['a', MERGE]]);
+    assert.equal(result.collapsed, null);
+    assert.equal(getCollapseRetryAfter(), 0);
+    assert.deepEqual(warnings, []);
   });
 });
 

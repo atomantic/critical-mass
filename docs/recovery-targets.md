@@ -71,8 +71,11 @@ groups them by source, and picks one group of at least two (lowest current targe
 merge target; the others merge into it, smallest cost first. Different floors are different targets, so floor bodies never merge.
 
 The collapse runs under one `withMergeLock` hold through `manualMergeBody(id, { targetId, label: 'Auto-collapse' })`. Inside the hold each member's TP is looked up
-with `getOrder`; unknown or partially filled members are dropped and the group is re-picked. Any failed merge stops the group and sets a 5-minute backoff.
-A busy lock (or `isMutatingPosition()`) skips the collapse with no backoff. The merged body's TP is re-placed by the merge primitive with the capped recompute.
+with `getOrder`; unknown or partially filled members are dropped and the group is re-picked. Before each merge the target and the member are re-checked: eligible
+(as above) with a settled target (no pending reshape) on the group's source. A member that no longer qualifies (for example, the operator just set its target by hand)
+is skipped; a target that no longer qualifies stops the group. Any failed merge stops the group and sets a 5-minute backoff.
+A busy lock (or `isMutatingPosition()`), a target that no longer qualifies or a pass that is no longer active (see Pass wiring) skips or stops the collapse with no backoff.
+`body_auto_collapse` reports only the bodies actually merged. The merged body's TP is re-placed by the merge primitive with the capped recompute.
 
 ## `planBodyTp` precedence
 
@@ -83,6 +86,7 @@ A busy lock (or `isMutatingPosition()`) skips the collapse with no backoff. The 
 5. Dynamic tier markup.
 
 The recovery plan carries `recovery`. `placeBodyTp` saves it in `adoptTpOrder`, only on an order the exchange accepted and only when the body has no `manualTpPct` at that moment.
+If the setting was turned off while that order was in flight, `adoptTpOrder` hands the body back instead (see below): a manual target at the price just placed.
 With the setting off, plans are byte-identical to before. `repriceStartupBodyTakeProfits` exempts bodies with `recovery` from the overpriced test.
 
 ## Manual targets, back-to-auto and turn-off hand-back
@@ -92,7 +96,8 @@ With the setting off, plans are byte-identical to before. `repriceStartupBodyTak
   deletes `manualTpPct` and calls `placeBodyTp`, which applies the stranding rule. On failure the manual target is restored. Wired as route
   `POST /api/:exchange/regime/clear-body-tp`, IPC `REGIME_CLEAR_BODY_TP`, an `onRunningEngine` handler and the engine method.
 - **Turn-off hand-back** (`handBackRecoveryBodies`): every body with `recovery` gets `manualTpPct = (restingTpPrice/avgPrice − 1) × 100` and loses `recovery`, so the order stays put.
-  It runs in `updateConfig` whenever the setting is not true after the update, and at startup (when saved state exists) before the startup TP reprice.
+  It runs in `updateConfig` whenever the setting is not true after the update, at startup (when saved state exists) before the startup TP reprice, and in
+  `adoptTpOrder` for a recovery-priced sell that was in flight when the setting turned off.
   Turning the setting back on leaves those bodies manual until the operator hands them back.
 
 ## Persistence
@@ -120,6 +125,9 @@ On the `takeProfit` card (`shared/regime-fields.mjs`), hot-reloadable. Config va
   no pending TP cancel execution), compute the floor and `decideRecoveryAction`; `adopt` writes the state, `replace` sets `recovery` first, then `cancelBodyTpForReplace(body, 'Recovery retarget')`
   and `placeBodyTp` only if the cancel returned `cancelled`. State is saved if anything changed.
 - **Collapse phase**: one group per pass under the merge lock, as above.
+- **Mid-pass re-checks**: every exchange call awaits, so the pass re-checks that it is still active (`recoveryTargetsEnabled === true` and the engine running)
+  before each body, before the collapse and before each merge. Once inactive it stops quietly: no backoff, no warning. A sell the pass already cancelled
+  is still re-placed, so no body is left without a TP.
 
 ## Dry-run inertness
 

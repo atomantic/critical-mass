@@ -168,6 +168,8 @@ describe('collapse grouping', () => {
   it('never groups floor, manual, pending or TP-less bodies, or a lone body', () => {
     assert.equal(pickCollapseGroup([body('a', 'floor', 51600, 1), body('b', 'floor', 51600, 2)]), null);
     assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1), body('b', 'ema200h', 56500, 2, { manualTpPct: 5 })]), null);
+    assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1), body('b', 'ema200h', 56500, 2, { manualTpPct: 0 })]), null,
+      'any manual target counts, even 0%');
     assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1),
       body('b', 'ema200h', 56500, 2, { recovery: rec({ reshapePending: true }) })]), null);
     assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1), body('b', 'ema200h', 56500, 2, { tpOrderId: null })]), null);

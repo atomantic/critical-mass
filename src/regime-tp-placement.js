@@ -30,7 +30,7 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
-const { expectedRecoveryLevels, planRecoveryTp } = require('./recovery-targets');
+const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('./trade-events');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, floorToIncrement, sleep } = require('./shared-utils');
@@ -375,8 +375,15 @@ const createTpPlacement = ({
       body.tpPrice = tpPrice;
       body.assetOnOrder = sellQty;
       // A recovery-priced TP saves its target with the order the exchange accepted.
-      // A manual target set while this placement was in flight wins.
-      if (plan.recovery && body.manualTpPct == null) body.recovery = plan.recovery;
+      // A manual target set while this placement was in flight wins. If the
+      // setting was turned off meanwhile, its hand-back has already run, so
+      // hand this body back the same way: a manual target at the price just placed.
+      if (plan.recovery && body.manualTpPct == null) {
+        body.recovery = plan.recovery;
+        if (config.recoveryTargetsEnabled !== true && handBackRecoveryBodies([body]) > 0) {
+          logger.info(`🔧 [${exchange}] Recovery Targets off: body ${body.id.slice(-8)} keeps its sell at ${fmtPrice(tpPrice)} as a manual target`, { bodyId: body.id });
+        }
+      }
 
       // Re-aggregate position-level fields so positionState.assetOnOrder reflects
       // ALL bodies' TP orders, not just the most-recently-placed one. Without this,
