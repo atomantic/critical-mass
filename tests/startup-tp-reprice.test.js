@@ -53,6 +53,8 @@ websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { saveRegimeState } = require('../src/regime-state-store');
+const { createPositionSizer } = require('../src/position-sizer');
+const { getTierConfig } = require('../src/celestial-hierarchy');
 
 const engines = [];
 after(async () => {
@@ -306,5 +308,38 @@ describe('startup TP reprice with Recovery Targets', () => {
     assert.equal(body.tpOrderId, TP_ORDER_ID);
     assert.ok(Math.abs(body.manualTpPct - 40) < 0.01, `manualTpPct ${body.manualTpPct} should be about 40`);
     assert.equal('recovery' in body, false);
+  });
+
+  it('a stranded body saved while the setting is off and flagged for a reprice is re-placed at its handed-back manual target', async () => {
+    const pair = '__startup_tp_stranded_off_reprice__';
+    savedRegimeConfig.set(pair, { recoveryTargetsEnabled: false });
+    const { eng, cancels, placed } = makeEngine(pair);
+    // 40% above avgPrice (90333.33), resting on the exchange, but sized before
+    // extendPersistedBody grew the body to 0.006 (needsTpReprice).
+    const tpPrice = 126466.66;
+    const recovery = { source: 'ema50d', targetPrice: tpPrice, strandedAt: 1, updatedAt: 1 };
+    const stranded = { ...makeBody(), id: 'body-stranded-reprice', needsTpReprice: true, tpPrice, recovery };
+    delete stranded.manualTpPct;
+    // hasSavedState reads disk only: the state must be saved before start().
+    saveRegimeState({ ...eng._getPositionState(), celestialBodies: [stranded] }, null, 'coinbase', null, null, pair);
+
+    const result = await eng.start();
+    assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+    assert.deepEqual(cancels, [TP_ORDER_ID]);
+    assert.equal(placed.length, 1);
+    // The hand-back runs before the reprice, so the re-place is priced at that
+    // manual target, the saved resting price, not at markup.
+    const [size, price] = placed[0];
+    assert.ok(Math.abs(price - tpPrice) < 1, `re-placed at ${price}, expected the handed-back ${tpPrice}`);
+    const body = eng._getPositionState().celestialBodies.find(b => b.id === 'body-stranded-reprice');
+    assert.equal(body.tpOrderId, 'tp-manual-new');
+    assert.equal(body.needsTpReprice, false);
+    assert.ok(Math.abs(body.manualTpPct - 40) < 0.01, `manualTpPct ${body.manualTpPct} should be about 40`);
+    assert.equal('recovery' in body, false);
+    // Re-sized for the grown body: the resting sell carried 0.004.
+    const resized = createPositionSizer('coinbase', eng._getConfig())
+      .calculateTakeProfitSize(body.assetQty, body.avgPrice, price, getTierConfig(body.tier).holdbackScale).sellQty;
+    assert.equal(size, resized);
+    assert.notEqual(size, 0.004);
   });
 });

@@ -244,6 +244,43 @@ describe('recovery pass engine wiring', () => {
   });
 });
 
+describe('auto-collapse through the real engine locks', () => {
+  it('a reconcile tick merges a same-source group into its largest body, smallest first', async () => {
+    const cancels = [];
+    const places = [];
+    const planet = trackedBody('planet', 51405, 0.1);
+    const small = trackedBody('small', 50000, 0.05);
+    const mid = trackedBody('mid', 49675, 0.08);
+    const eng = makeRecoveryEngine({
+      bodies: [planet, small, mid],
+      executor: {
+        cancelBodyTpOrder: async (bodyId, orderId) => { cancels.push([bodyId, orderId]); return { cancelled: true }; },
+        placeBodyTpOrder: async (_qty, tpPrice, bodyId) => {
+          places.push({ bodyId, tpPrice });
+          return { success: true, orderId: `tp-merged-${places.length}` };
+        },
+      },
+    });
+    for (const b of [planet, small, mid]) sizeRestingTp(eng, b);
+
+    const events = await captureTradeEvents(() => eng._test.reconcileThenEnsureTp());
+
+    assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet']);
+    // Each merge cancels the member's sell, then the target's, and re-places one.
+    assert.deepEqual(cancels, [['small', 'tp-small'], ['planet', 'tp-planet'], ['mid', 'tp-mid'], ['planet', 'tp-merged-1']]);
+    assert.deepEqual(places, [{ bodyId: 'planet', tpPrice: 56500 }, { bodyId: 'planet', tpPrice: 56500 }]);
+    assert.equal(planet.tpOrderId, 'tp-merged-2');
+    assert.ok(Math.abs(planet.assetQty - 0.23) < 1e-12);
+    assert.deepEqual({ ...planet.recovery, updatedAt: 0 }, { source: 'ema200h', targetPrice: 56500, strandedAt: 1, updatedAt: 0 },
+      'the recompute settled the pending reshape');
+    assert.deepEqual(events.filter((e) => e.type === 'body_auto_collapse').map((e) => e.data), [{
+      pair: TEST_PAIR, count: 3, source: 'ema200h', targetBodyId: 'planet', tpPrice: 56500,
+    }]);
+    const { mergeInProgress, reconcileInProgress } = eng._test.getFlags();
+    assert.deepEqual({ mergeInProgress, reconcileInProgress }, { mergeInProgress: false, reconcileInProgress: false }, 'both locks released');
+  });
+});
+
 describe('the setting turned off or the engine stopped mid-pass', () => {
   it('a newly stranded sell in flight when the setting turns off ends as a manual target at that sell', async () => {
     const satellite = makeBody('satellite', 49675, 0.1, 'tp-old');
