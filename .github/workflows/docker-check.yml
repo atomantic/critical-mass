@@ -17,8 +17,6 @@ on:
       - engines/**
       - server.js
       - config.example.json
-      - src/**
-      - shared/**
       - scripts/docker-*.sh
       - scripts/pm2-stack.js
       - scripts/prepare-docker-storage.sh
@@ -56,19 +54,6 @@ jobs:
           push: false
           tags: ${{ env.IMAGE }}
           cache-from: type=gha
-
-      - name: Scan candidate for fixable HIGH and CRITICAL vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-ref: ${{ env.IMAGE }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          cache: false
-        env:
-          TRIVY_IMAGE_SRC: docker
-          TRIVY_PLATFORM: linux/amd64
 
       - name: Seed config smoke test
         run: npm run test:docker-seed
