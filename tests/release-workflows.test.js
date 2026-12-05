@@ -18,6 +18,14 @@ const ciWorkflow = fs.readFileSync(
   path.join(root, '.github/workflows/ci.yml'),
   'utf8',
 );
+const dockerCheckWorkflow = fs.readFileSync(
+  path.join(root, '.github/workflows/docker-check.yml'),
+  'utf8',
+);
+const imageSecurityWorkflow = fs.readFileSync(
+  path.join(root, '.github/workflows/image-security.yml'),
+  'utf8',
+);
 
 const count = (text, pattern) => (text.match(pattern) || []).length;
 
@@ -98,6 +106,25 @@ test('the required CI check keeps its name, needs both test jobs and runs after 
   assert.match(build, /^    name: build \(26\.x\)$/m);
   assert.match(build, /^    needs: \[backend-tests, admin\]$/m);
   assert.match(build, /^    if: \$\{\{ always\(\) \}\}$/m);
+});
+
+test('Docker checks run for packaging changes without duplicating application tests or image scans', () => {
+  const paths = dockerCheckWorkflow.slice(dockerCheckWorkflow.indexOf('  pull_request:'), dockerCheckWorkflow.indexOf('\nconcurrency:'));
+  assert.match(paths, /^      - Dockerfile$/m);
+  assert.match(paths, /^      - engines\/\*\*$/m);
+  assert.doesNotMatch(paths, /^      - (?:src|shared)\/\*\*$/m);
+  assert.doesNotMatch(dockerCheckWorkflow, /aquasecurity\/trivy-action|TRIVY_/);
+  for (const step of ['Build amd64 image (not pushed)', 'Seed config smoke test', 'Boot smoke test', 'Storage smoke test', 'Stop order smoke test']) {
+    assert.ok(dockerCheckWorkflow.includes(`- name: ${step}`), `Found step ${step}`);
+  }
+});
+
+test('image security remains callable for releases without a weekly schedule', () => {
+  assert.match(imageSecurityWorkflow, /^  workflow_dispatch:$/m);
+  assert.match(imageSecurityWorkflow, /^  workflow_call:$/m);
+  assert.doesNotMatch(imageSecurityWorkflow, /^  schedule:$/m);
+  assert.match(imageSecurityWorkflow, /ghcr\.io\/atomantic\/critical-mass:\$\{\{ inputs\.release_tag \|\| 'latest' \}\}/);
+  assert.match(jobBlock(imageSecurityWorkflow, 'scan'), /aquasecurity\/trivy-action/);
 });
 
 function workflowScript(workflow, step) {

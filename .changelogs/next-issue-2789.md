@@ -1,0 +1,1 @@
+- Run Docker image builds and smoke checks only for packaging changes; scan published release images instead of every PR or weekly image.
