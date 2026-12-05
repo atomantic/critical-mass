@@ -4,9 +4,9 @@ import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { MACRO_COLORS } from './regimeStyles'
-import { RECOVERY_SOURCE_LABELS } from '../../../../shared/recovery-sources.mjs'
+import { RECOVERY_LEVEL_NAMES, RECOVERY_SOURCE_LABELS } from '../../../../shared/recovery-sources.mjs'
 
-const RECOVERY_LEVEL_ROWS = ['ema200h', 'ema20d', 'ema50d'].map(key => [key, RECOVERY_SOURCE_LABELS[key]])
+const RECOVERY_LEVEL_ROWS = RECOVERY_LEVEL_NAMES.map(key => [key, RECOVERY_SOURCE_LABELS[key]])
 
 export default function MacroRegimePanel({ config, macro }) {
   return (
