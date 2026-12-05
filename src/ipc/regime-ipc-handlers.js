@@ -224,6 +224,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     ? engine.setBodyTpPrice(payload.bodyId, payload.limitPrice)
     : engine.setBodyTpPercent(payload.bodyId, payload.tpPct)));
 
+  onRunningEngine(IPC_CHANNELS.REGIME_CLEAR_BODY_TP, (engine, payload) => engine.clearBodyManualTp(payload.bodyId));
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));

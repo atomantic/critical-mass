@@ -285,4 +285,26 @@ describe('startup TP reprice with Recovery Targets', () => {
     assert.equal(body.tpOrderId, TP_ORDER_ID);
     assert.deepEqual(body.recovery, recovery);
   });
+
+  it('a stranded body saved while the setting is off starts as a manual target and keeps its TP', async () => {
+    const pair = '__startup_tp_stranded_off__';
+    savedRegimeConfig.set(pair, { recoveryTargetsEnabled: false });
+    const { eng, cancels, placed } = makeEngine(pair);
+    // 40% above avgPrice (90333.33), resting on the exchange.
+    const tpPrice = 126466.66;
+    const recovery = { source: 'ema50d', targetPrice: tpPrice, strandedAt: 1, updatedAt: 1 };
+    const stranded = { ...makeBody(), id: 'body-stranded-off', needsTpReprice: false, tpPrice, recovery };
+    delete stranded.manualTpPct;
+    // hasSavedState reads disk only: the state must be saved before start().
+    saveRegimeState({ ...eng._getPositionState(), celestialBodies: [stranded] }, null, 'coinbase', null, null, pair);
+
+    const result = await eng.start();
+    assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+    assert.deepEqual(cancels, [], 'a handed-back body is manual, so the overpriced cancel skips it');
+    assert.deepEqual(placed, []);
+    const body = eng._getPositionState().celestialBodies.find(b => b.id === 'body-stranded-off');
+    assert.equal(body.tpOrderId, TP_ORDER_ID);
+    assert.ok(Math.abs(body.manualTpPct - 40) < 0.01, `manualTpPct ${body.manualTpPct} should be about 40`);
+    assert.equal('recovery' in body, false);
+  });
 });

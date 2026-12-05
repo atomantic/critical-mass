@@ -216,4 +216,22 @@ describe('recovery pass engine wiring', () => {
     const saved = loadFundRegimeState('coinbase', TEST_PAIR).position.celestialBodies;
     assert.deepEqual(saved.find((b) => b.id === 'planet').recovery, recovery);
   });
+
+  it('turning the setting off hands stranded bodies to the operator at their resting price', async () => {
+    const cancels = [];
+    const planet = strandedPlanet();
+    planet.tpPrice = 56500;
+    planet.recovery = { source: 'ema200h', targetPrice: 56500, strandedAt: 1, updatedAt: 1 };
+    const eng = makeRecoveryEngine({
+      bodies: [planet],
+      executor: { cancelBodyTpOrder: async (bodyId, orderId) => { cancels.push([bodyId, orderId]); return { cancelled: true }; } },
+    });
+
+    eng.updateConfig({ recoveryTargetsEnabled: false });
+
+    assert.ok(Math.abs(planet.manualTpPct - (56500 / 51405 - 1) * 100) < 1e-9);
+    assert.equal('recovery' in planet, false);
+    assert.deepEqual(cancels, []);
+    assert.equal(planet.tpOrderId, 'tp-old', 'the resting sell is untouched');
+  });
 });

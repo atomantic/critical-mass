@@ -83,7 +83,7 @@ describe('createOperatorActions (issue #1978)', () => {
   it('exposes the engine-facing actions', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
-      '_mergeBodyImpl', 'cancelLadder', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
+      '_mergeBodyImpl', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
       'isExtendInFlight', 'manualMergeBody', 'previewLadder', 'rebuildLadder',
       'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice',
     ]);
@@ -320,5 +320,98 @@ describe('Body take-profit edits', () => {
     assert.deepEqual(calls, ['saveLiveState']);
     assert.deepEqual(updates, [status]);
     assert.equal(result.status, status);
+  });
+
+  const cancelClean = (seen = []) => async (target, context) => {
+    seen.push(context);
+    target.tpOrderId = null;
+    target.tpPrice = 0;
+    target.assetOnOrder = 0;
+    return 'cancelled';
+  };
+
+  it('clearBodyManualTp removes the manual target, cancels with Back to auto, and re-places', async () => {
+    const contexts = [];
+    let placed = 0;
+    const { api, positionState } = make({
+      cancelBodyTpForReplace: cancelClean(contexts),
+      placeBodyTp: async (target) => { placed++; target.tpPrice = 103; return true; },
+    });
+    const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 112, assetOnOrder: 0.009, manualTpPct: 12 };
+    positionState.celestialBodies = [target];
+
+    const result = await api.clearBodyManualTp(target.id);
+
+    assert.equal(result.success, true);
+    assert.equal('manualTpPct' in target, false);
+    assert.deepEqual(contexts, ['Back to auto']);
+    assert.equal(placed, 1);
+  });
+
+  it('clearBodyManualTp refuses a body without a manual target', async () => {
+    const { api, positionState } = make({
+      cancelBodyTpForReplace: async () => assert.fail('must not cancel'),
+      placeBodyTp: async () => assert.fail('must not place'),
+    });
+    const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 102 };
+    positionState.celestialBodies = [target];
+
+    const result = await api.clearBodyManualTp(target.id);
+
+    assert.equal(result.success, false);
+    assert.match(result.message, /no manual target/);
+  });
+
+  it('clearBodyManualTp keeps the manual target when the re-place fails', async () => {
+    const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => false });
+    const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 112, assetOnOrder: 0.009, manualTpPct: 12 };
+    positionState.celestialBodies = [target];
+
+    const result = await api.clearBodyManualTp(target.id);
+
+    assert.equal(result.success, false);
+    assert.equal(target.manualTpPct, 12);
+  });
+
+  it('clearBodyManualTp leaves the TP alone when the cancel is refused', async () => {
+    const { api, positionState } = make({
+      cancelBodyTpForReplace: async () => 'unresolved',
+      placeBodyTp: async () => assert.fail('must not place'),
+    });
+    const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 112, manualTpPct: 12 };
+    positionState.celestialBodies = [target];
+
+    const result = await api.clearBodyManualTp(target.id);
+
+    assert.equal(result.success, false);
+    assert.match(result.message, /cancel failed/);
+    assert.equal(target.manualTpPct, 12);
+  });
+
+  it('setBodyTpPercent clears recovery', async () => {
+    const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => true });
+    const target = {
+      ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 120, assetOnOrder: 0.009,
+      recovery: { source: 'ema20d', targetPrice: 120, strandedAt: 1, updatedAt: 1 },
+    };
+    positionState.celestialBodies = [target];
+
+    const result = await api.setBodyTpPercent(target.id, 4);
+
+    assert.equal(result.success, true);
+    assert.equal('recovery' in target, false);
+  });
+
+  it('setBodyTpPercent restores recovery when the placement fails', async () => {
+    const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => false });
+    const recovery = { source: 'ema20d', targetPrice: 120, strandedAt: 1, updatedAt: 1 };
+    const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 120, assetOnOrder: 0.009, recovery: { ...recovery } };
+    positionState.celestialBodies = [target];
+
+    const result = await api.setBodyTpPercent(target.id, 4);
+
+    assert.equal(result.success, false);
+    assert.deepEqual(target.recovery, recovery);
+    assert.equal('manualTpPct' in target, false);
   });
 });

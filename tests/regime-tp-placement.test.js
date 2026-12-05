@@ -465,4 +465,18 @@ describe('recovery targets in planBodyTp', () => {
     assert.equal(await h.api.placeBodyTp(rejected), false);
     assert.equal('recovery' in rejected, false);
   });
+
+  it('drops the recovery state when a manual target lands while the placement is in flight', async () => {
+    const h = on(make(withLevels()));
+    const target = body();
+    h.positionState.celestialBodies = [target];
+    h.live.orderExecutor.placeBodyTpOrder = async (_qty, _price, _id, _avg, opts) => {
+      target.manualTpPct = 5;
+      if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-1' });
+      return { success: true, orderId: 'tp-1' };
+    };
+    assert.equal(await h.api.placeBodyTp(target), true);
+    assert.equal(target.tpOrderId, 'tp-1');
+    assert.equal('recovery' in target, false, 'a manual target always wins over a recovery target');
+  });
 });

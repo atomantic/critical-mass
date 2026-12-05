@@ -36,6 +36,7 @@ const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { describePlacementIntents } = require('./placement-intent-storage');
 const { classifyBodyTpCancellation } = require('./cancellation-result');
 const { createOrphanGate } = require('./orphan-gate');
+const { handBackRecoveryBodies } = require('./recovery-targets');
 
 /**
  * Reconcile ticks before an owed orphan-rectification re-run (after a failed
@@ -1337,6 +1338,17 @@ const createStartupRecovery = ({
         action: 'start', pair, error: err.message,
       });
       return { success: false, error: err.message, needsOperator: true };
+    }
+
+    // A fund saved with Recovery Targets on and restarted with it off: hand its
+    // stranded bodies to the operator as manual targets before the reprice pass
+    // (later in this sequence), so they are treated as manual and keep their TP.
+    if (hasSavedState && config.recoveryTargetsEnabled !== true) {
+      const handedBack = handBackRecoveryBodies(positionState.celestialBodies || []);
+      if (handedBack > 0) {
+        logger.info(`🔧 [${exchange}] Recovery Targets off: ${handedBack} stranded bodies keep their sells as manual targets`);
+        saveLiveState();
+      }
     }
 
     // An operator reset is a durable boundary, not a new fill. Restore it

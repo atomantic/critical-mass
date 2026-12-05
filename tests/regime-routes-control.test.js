@@ -391,6 +391,27 @@ describe('Body TP and roll-up routes', () => {
     });
   }
 
+  it('forwards clear-body-tp with a trimmed bodyId and a 60-second timeout', async () => {
+    const request = mock.fn(async () => ({ success: true }));
+    const app = setupApp(request);
+
+    const res = await invoke(app, 'POST /api/:exchange/regime/clear-body-tp', reqFor({ bodyId: ' body-1 ' }));
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(request.mock.calls.map(call => call.arguments), [
+      ['regime:clear-body-tp', { bodyId: 'body-1' }, 'cryptocom', 'CRO_USD', 60_000],
+    ]);
+  });
+
+  it('rejects clear-body-tp without a bodyId', async () => {
+    const app = setupApp(() => assert.fail('bodyId-less request reached IPC'));
+
+    const res = await invoke(app, 'POST /api/:exchange/regime/clear-body-tp', reqFor({}));
+
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /bodyId is required/);
+  });
+
   it('rejects set-body-tp with both or neither of tpPct and limitPrice without calling IPC', async () => {
     const app = setupApp(() => assert.fail('ambiguous TP request reached IPC'));
 

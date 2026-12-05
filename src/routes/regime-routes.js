@@ -280,6 +280,15 @@ module.exports = (app, deps) => {
     },
   }));
 
+  // Hand a manual target back to the engine (Recovery Targets "back to auto").
+  app.post('/api/:exchange/regime/clear-body-tp', proxyRegime(IPC_CHANNELS.REGIME_CLEAR_BODY_TP, {
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
+    payload: (req) => {
+      const bodyId = trimBodyId(req.body?.bodyId);
+      return bodyId ? { bodyId } : rejectRequest('bodyId is required');
+    },
+  }));
+
   // ============ Data Queries (forwarded via IPC) ============
 
   app.get('/api/:exchange/regime/chart-data', fundRoute(async (req, res) => {

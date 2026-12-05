@@ -64,6 +64,7 @@ const { createOrphanGate } = require('./orphan-gate');
 const { createEntryEvaluator, CAP_ALERT_LABELS } = require('./regime-entry');
 const { createTpPlacement } = require('./regime-tp-placement');
 const { createRecoveryPass } = require('./regime-recovery-pass');
+const { handBackRecoveryBodies } = require('./recovery-targets');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
@@ -2740,6 +2741,17 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       && updates.fillDriftSweepMs !== config.fillDriftSweepMs;
     Object.assign(config, updates);
 
+    // Turning Recovery Targets off hands every stranded body's resting sell to
+    // the operator as a manual target, so nothing moves unexpectedly.
+    if (config.recoveryTargetsEnabled !== true) {
+      const handedBack = handBackRecoveryBodies(positionState.celestialBodies || []);
+      if (handedBack > 0) {
+        logger.info(`🔧 [${exchange}] Recovery Targets off: ${handedBack} stranded bodies keep their sells as manual targets`);
+        if (!isDryRun) saveLiveState();
+        else saveDryRunState();
+      }
+    }
+
     if (isRunning) {
       if (Boolean(macroRegime) !== Boolean(config.macroEnabled)) {
         // An entry still awaiting preflight must re-evaluate sizing and offsets
@@ -2892,7 +2904,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const {
     extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
     _mergeBodyImpl, manualMergeBody, rollupAllBodies, resetCycleBuys,
-    setBodyTpPercent, setBodyTpPrice,
+    setBodyTpPercent, setBodyTpPrice, clearBodyManualTp,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
@@ -3022,6 +3034,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     resetCycleBuys,
     setBodyTpPercent,
     setBodyTpPrice,
+    clearBodyManualTp,
     previewLadder,
     rebuildLadder,
     cancelLadder,

@@ -375,7 +375,8 @@ const createTpPlacement = ({
       body.tpPrice = tpPrice;
       body.assetOnOrder = sellQty;
       // A recovery-priced TP saves its target with the order the exchange accepted.
-      if (plan.recovery) body.recovery = plan.recovery;
+      // A manual target set while this placement was in flight wins.
+      if (plan.recovery && body.manualTpPct == null) body.recovery = plan.recovery;
 
       // Re-aggregate position-level fields so positionState.assetOnOrder reflects
       // ALL bodies' TP orders, not just the most-recently-placed one. Without this,
