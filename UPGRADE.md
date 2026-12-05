@@ -58,7 +58,7 @@ already admitted. It starts the engines before the gateway so IPC is available
 when the gateway starts. Check expected fund status on the dashboard after the
 upgrade. See [PM2 architecture](docs/pm2-architecture.md) for shutdown timing.
 
-## Simple DCA Removed (vX.Y.Z)
+## Simple DCA Removed (v3.3.0)
 
 This release removes Simple DCA, its Backtest and its Optimizer. It does not
 migrate, delete or rewrite any Simple DCA state or config: each fund's

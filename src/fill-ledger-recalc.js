@@ -15,7 +15,7 @@
  * same attribution Filled Orders uses; the planner keeps no P&L total of its own.
  *
  * Accounting-adjacent: cycle ids feed `computeRealizedFromCyclePairs`. Read
- * the P&L model in CLAUDE.md before changing anything here.
+ * the P&L model in AGENTS.md before changing anything here.
  */
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
@@ -144,7 +144,7 @@ const linkedOrderIdsOf = (fill) => {
  * Orphans are first grouped into linked components (shared order ID, or a
  * buy's `sellOrderId` / `consumedBy` naming another orphan's sell), and each
  * component moves as a unit, so a linked buy can never be separated from its
- * (partial) sell — cycles are atomic (CLAUDE.md P&L model). A component is
+ * (partial) sell — cycles are atomic (AGENTS.md P&L model). A component is
  * placed by, in order:
  *   1. same order ID as fills already in a cycle (partial-fill rows of one
  *      order) — exactly one such cycle wins;

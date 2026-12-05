@@ -1004,7 +1004,7 @@ const createOperatorActions = ({
    * mergeIntoBody a live DCA-buy-fill merge uses, then cancels and
    * re-places the body's TP (mirrors setBodyTpPercent/the startup reprice
    * pass, via cancelBodyTpForReplace — issue #670) so it covers the grown
-   * assetQty. Per CLAUDE.md, `assetQty - assetOnOrder` IS the designed
+   * assetQty. Per AGENTS.md, `assetQty - assetOnOrder` IS the designed
    * holdback — but only for the BOUNDED, PLANNED fraction
    * calculateTakeProfitSize computes at TP-placement time. Leaving a stale
    * TP in place after growing assetQty would silently balloon that fraction

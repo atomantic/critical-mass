@@ -11,7 +11,7 @@ import { sellPairKey, quoteOf, pairCycleFills } from './cycle-pairing.mjs';
 //
 // The engine writes server-annotated bodyPnl/satellitePnl/bodyHoldbackAsset
 // identically to EVERY partial-fill row of the same orderId (see
-// src/fill-ledger-booking.js and the project CLAUDE.md P&L section:
+// src/fill-ledger-booking.js and the project AGENTS.md P&L section:
 // "don't sum bodyPnl across an orderId's partial fill rows — it multiplies
 // pnl by N"). Summing per row would therefore multiply Total P&L and
 // Holdback by the number of partial fills for any TP that filled in N

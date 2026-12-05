@@ -12,7 +12,7 @@
  * The `consumedBy` record helpers live here because the held-open
  * derivation reads them; the ledger's consumption store imports them back.
  *
- * Accounting-critical: read the P&L model in CLAUDE.md and
+ * Accounting-critical: read the P&L model in AGENTS.md and
  * docs/pnl-architecture.md before changing anything here.
  */
 

@@ -485,7 +485,7 @@ describe('dca-converter fund routing (issue #414)', () => {
   // issue #692 — mergeToRegime's ingestion loop had drifted from
   // executeConversion's: it never called startNewCycle() before the pending
   // buys and never stamped sellOrderId on a filled order's buy fill. Per
-  // CLAUDE.md, cycles are atomic buy(n)->sell(1); mixing a completed pair
+  // AGENTS.md, cycles are atomic buy(n)->sell(1); mixing a completed pair
   // into the same cycle as still-open pending buys left the completed
   // trade's sell unpaired (realizedPnL zeroed) and made the low sell-ratio
   // cycle look "active" to recalculateCycles(). Both loops now share
@@ -548,7 +548,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       const openBuy = ledger.find(f => f.tradeId === 'dca-convert-buy-buy-open');
       assert.ok(doneBuy && doneSell && openBuy, 'all three synthetic fills must be ingested');
 
-      // Cycles are atomic buy(n)->sell(1) (CLAUDE.md) — the pending buy's
+      // Cycles are atomic buy(n)->sell(1) (AGENTS.md) — the pending buy's
       // cycle must differ from the completed pair's cycle.
       assert.equal(doneBuy.cycleId, doneSell.cycleId, 'the completed buy and its sell share one cycle');
       assert.notEqual(openBuy.cycleId, doneBuy.cycleId, "the pending buy must not land in the completed trade's cycle");

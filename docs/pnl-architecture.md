@@ -5,7 +5,7 @@ historical regressions we've hit, and the invariants that prevent them from
 recurring. **Read this before changing anything that touches `realizedPnL`,
 `realizedAssetPnL`, or `fill-ledger.json`.**
 
-See `CLAUDE.md` for the short version. This doc is the long form.
+See `AGENTS.md` for the short version. This doc is the long form.
 
 ## The model
 

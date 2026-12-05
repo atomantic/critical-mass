@@ -8,7 +8,7 @@
  * (admin/src/utils/regimeFillGroups.mjs). Keeping it in one pure module is what
  * guarantees the Position card and the Filled Orders total agree.
  *
- * Rules (see CLAUDE.md "P&L model"):
+ * Rules (see AGENTS.md "P&L model"):
  *   - A sell whose folded `untrackedSell` flag is true (a foreign/manual sell)
  *     is priced once, here: pnl null, holdback 0, reservesSold 0, never counted
  *     as unpaired, whatever bodyPnl/holdback annotations its rows carry. Every
