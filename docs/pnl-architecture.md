@@ -3,7 +3,7 @@
 This doc describes how realized and unrealized P&L are computed, the
 historical regressions we've hit, and the invariants that prevent them from
 recurring. **Read this before changing anything that touches `realizedPnL`,
-`realizedAssetPnL`, `closed-trades.json`, or `fill-ledger.json`.**
+`realizedAssetPnL`, or `fill-ledger.json`.**
 
 See `CLAUDE.md` for the short version. This doc is the long form.
 
@@ -53,8 +53,7 @@ against the full proceeds, so those proceeds are realized USD at zero cost,
 and reserves must shrink by the same quantity or the asset is counted twice.
 
 The engine records this as `bodyHoldbackAsset: 0` plus a separate,
-non-negative `bodyReservesSoldAsset` (and `reservesSoldAsset` on the
-closed-trade record), never as a negative holdback: the pairing clamps
+non-negative `bodyReservesSoldAsset`, never as a negative holdback: the pairing clamps
 negative holdback annotations to 0 (legacy corrupt rows), and
 `fill-ledger.js`'s `load()` rewrites any sell still carrying one — negative
 `bodyHoldbackAsset`/`satelliteHoldbackAsset` rows written between #769 and
@@ -95,7 +94,7 @@ fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
 `src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
 state save and status emit. It also derives `heldOpenAssetQty` (the open base
 quantity per the consumption records), which only position coverage reads; no
-open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is a legacy audit log that the engine no longer writes (issue #2736); see [the table below](#subordinate-display-sources).
+open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is a retired audit log: no code reads or writes it, and backups leave it out (issues #2736, #2777).
 
 ### Why per-sell annotations
 
@@ -174,7 +173,6 @@ to match them.
 
 | Source | What it is | When it diverges |
 |---|---|---|
-| `closed-trades.json` | Legacy audit log with one aggregate entry per sell order. The engine stopped writing it in issue #2736: no sale, fill correction or start-up rebuild touches it, so it holds only sales booked before that release. Entry-tranche recovery (`src/regime-entry-tranche-recovery.js`) still reads it, read-only, as proof for sales booked before consumption records existed (#607) | Always, for any sale booked after #2736. Never read it for totals |
 | `body.avgPrice` | Weighted average of body's recorded buys | Drifts when bodies consolidate; only meaningful for the current snapshot |
 
 ## What is NOT a source of truth
@@ -199,7 +197,7 @@ that ledger is not a self-healing operation and can cause P&L drift.
 
 | Action | Self-heal? | Mechanism |
 |---|---|---|
-| Delete or truncate `closed-trades.json` | ✅ (nothing to heal) | Nothing reads it for P&L, and the engine no longer writes or rebuilds it (#2736). Entry-tranche recovery loses its pre-#607 proof and reports such an entry for manual review instead of booking it |
+| Delete or truncate a leftover `closed-trades.json` | ✅ (nothing to heal) | Retired: no code reads or writes it (#2736, #2777), and new backups leave it out. Restoring an older backup that holds one copies it back unchanged |
 | Rebuild the ledger from raw exchange executions | ❌ | Exchange exports do not contain cycle ownership, buy-to-sell pairing, `consumedBy`, `bodyPnl`, or holdback annotations. Preserve the annotated ledger and relevant state before any rebuild; use the [targeted repair steps](#step-4-prepare-a-targeted-repair) to investigate and verify a recovery |
 | Bodies removed/added | ✅ | Cycle-pair derivation reads ledger annotations, not body state |
 | WS drops fills | ❌ until ingested | Underlying data integrity problem; rectification scripts pull from exchange API |
@@ -232,7 +230,7 @@ These all happened in production. Review the relevant entry before changing P&L 
   Once new sells got logged post-rectify, the partial closed-trades sum became
   preferred.
 - **Fix**: always use the ledger-derived value; closed-trades is audit-only.
-  (Since #2736 the engine no longer writes the file at all.)
+  (The file is now retired: no code reads or writes it, #2736 and #2777.)
 - **Don't**: re-introduce closed-trades as the realizedPnL source.
 
 ### R4 (SUPERSEDED, history): UI per-cycle PnL sum shown as totals
@@ -387,10 +385,11 @@ When reviewing changes that touch P&L code, verify:
    execution; a pass with no unbooked rows (a crash replay) still replaces.
 4. **Exchange balance is never used to compute bot metrics.** Only for
    reality-check logging or by rectification scripts.
-5. **Nothing writes `closed-trades.json`** (issue #2736). The sale path, the
-   buy/sell fill corrections and engine start-up no longer record or rebuild
-   it; only entry-tranche recovery reads an existing file, read-only. It is
-   never a P&L source or a state mutator.
+5. **`closed-trades.json` is retired** (issues #2736, #2777). No code reads or
+   writes it, and new backups leave it out; a leftover copy stays on disk
+   untouched. Entry-tranche recovery no longer takes a closed-trade record as
+   proof: an entry order it cannot prove from the ledger and live bodies is
+   reported for manual review (book it through Manual Trades), never booked.
 6. **UI summary totals are summed from per-cycle pnl**, not sourced
    independently. Cycle rows and grand total agree by construction.
 7. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy

@@ -653,7 +653,7 @@ const createSellFillBooking = ({
     });
 
     // No bodies left: the cycle closes. The reset runs in the caller, after
-    // this sell's P&L annotation and closed-trade record are committed (#766).
+    // this sell's P&L annotation is committed (#766).
     return positionState.celestialBodies.length === 0;
   };
 

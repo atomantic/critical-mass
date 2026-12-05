@@ -52,8 +52,9 @@ describe('hourly fund-state snapshots', () => {
     assert.equal(first.success, true);
     assert.equal(second.success, true);
     assert.equal(third.success, true);
-    assert.equal(third.files, 3);
+    assert.equal(third.files, 2);
     assert.equal(third.funds[0].files.includes('chart-data-buffer.json'), false);
+    assert.equal(third.funds[0].files.includes('closed-trades.json'), false, 'the retired closed-trades.json is not captured (#2777)');
 
     const snapshots = listFundStateBackups({ paths });
     assert.deepEqual(snapshots.map(({ snapshotId }) => snapshotId), [third.snapshotId, second.snapshotId]);
@@ -82,11 +83,25 @@ describe('hourly fund-state snapshots', () => {
     const restored = restoreFundStateBackup(snapshot.snapshotId, 'coinbase', 'BTC-USDC', { paths });
 
     assert.equal(restored.success, true, JSON.stringify(restored));
-    assert.equal(restored.filesRestored, 3);
+    assert.equal(restored.filesRestored, 2);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'fill-ledger.json'), 'utf8')), ledgerOf('fill-1'));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'regime-state.json'), 'utf8')), { position: { totalAsset: 0.5 } });
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'closed-trades.json'), 'utf8')), [{ id: 'trade-1' }]);
+    assert.equal(fs.existsSync(path.join(fundDir, 'closed-trades.json')), false);
     assert.equal(fs.existsSync(path.join(fundDir, 'chart-data-buffer.json')), false);
+  });
+
+  it('restores a snapshot taken before closed-trades.json was retired (#2777)', (t) => {
+    const fixture = makeRecoveryFixture(t);
+    // A pre-#2777 snapshot captured closed-trades.json and lists it.
+    writeJson(path.join(fixture.snapshotDir, 'coinbase', 'BTC-USDC', 'closed-trades.json'), [{ sellOrderId: 'old-sell' }]);
+    fixture.manifest.funds[0].files.push('closed-trades.json');
+    writeJson(fixture.manifestFile, fixture.manifest);
+    writeJson(path.join(fixture.liveDir, 'fill-ledger.json'), ledgerOf('live'));
+    const restored = restoreFundStateBackup(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
+    assert.equal(restored.success, true, JSON.stringify(restored));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fixture.liveDir, 'fill-ledger.json'), 'utf8')), ledgerOf('saved'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fixture.liveDir, 'closed-trades.json'), 'utf8')), [{ sellOrderId: 'old-sell' }],
+      'the old file is restored as-is');
   });
 
   it('includes dry-run-state.json in snapshots (regression test for #702)', () => {
@@ -153,14 +168,11 @@ describe('hourly fund-state snapshots', () => {
   });
 });
 
-// An absent sidecar and an explicit empty one describe the same generation.
 const { exerciseFundRestoreGeneration } = require('./helpers/fund-restore-generation');
 const { ledgerOf } = require('./helpers/ledger-fixture');
-for (const explicitEmpty of [false, true]) {
-  it(`hourly restore resets newer accounting (${explicitEmpty ? 'empty' : 'absent'} closed trades, #1702)`, async (t) => {
-    await exerciseFundRestoreGeneration(t, 'hourly', explicitEmpty);
-  });
-}
+it('hourly restore resets newer accounting and leaves closed-trades.json alone (#1702, #2777)', async (t) => {
+  await exerciseFundRestoreGeneration(t, 'hourly');
+});
 
 // Each damaged recovery point has an older, complete sibling. Invalid entries
 // must remain available for diagnosis without spending the retention budget.
@@ -248,7 +260,7 @@ describe('complete snapshot validation (#1703)', () => {
   it('rechecks a source lost after preflight and preserves every live destination', (t) => {
     const fixture = makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'fill-ledger.json'), ledgerOf('live'));
-    writeJson(path.join(fixture.liveDir, 'closed-trades.json'), ['live-sidecar']);
+    writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
     assert.deepEqual(checkFundStateRestorePreconditions(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths }), { ok: true });
     fs.unlinkSync(fixture.ledger);
@@ -261,7 +273,7 @@ describe('complete snapshot validation (#1703)', () => {
 
   it('refuses a file lost during staging before any live replacement or removal', (t) => {
     const fixture = makeRecoveryFixture(t);
-    writeJson(path.join(fixture.liveDir, 'closed-trades.json'), ['live-sidecar']);
+    writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
     const copy = fs.copyFileSync;
     let copied = 0;
@@ -279,7 +291,7 @@ describe('complete snapshot validation (#1703)', () => {
 
   it('validates the staged restore before planning absent-sidecar changes', (t) => {
     const fixture = makeRecoveryFixture(t);
-    writeJson(path.join(fixture.liveDir, 'closed-trades.json'), ['live-sidecar']);
+    writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
     const copy = fs.copyFileSync;
     t.mock.method(fs, 'copyFileSync', (source, target) => {

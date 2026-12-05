@@ -963,13 +963,10 @@ describe('backup-service — pruneBackups retention', () => {
   }
 });
 
-// An absent sidecar and an explicit empty one describe the same generation.
 const { exerciseFundRestoreGeneration } = require('./helpers/fund-restore-generation');
-for (const explicitEmpty of [false, true]) {
-  it(`full restore resets newer accounting (${explicitEmpty ? 'empty' : 'absent'} closed trades, #1702)`, async (t) => {
-    await exerciseFundRestoreGeneration(t, 'full', explicitEmpty);
-  });
-}
+it('full restore resets newer accounting and leaves closed-trades.json alone (#1702, #2777)', async (t) => {
+  await exerciseFundRestoreGeneration(t, 'full');
+});
 
 it('full restore resets a configured fund that had no accounting files yet (#1702)', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-empty-fund-restore-'));
@@ -988,7 +985,8 @@ it('full restore resets a configured fund that had no accounting files yet (#170
   }
   const result = await restoreBackup(archived.filename, { paths });
   assert.equal(result.success, true, JSON.stringify(result));
-  assert.deepEqual(fs.readdirSync(fundDir), []);
+  // closed-trades.json is retired (#2777): restore leaves the live copy alone.
+  assert.deepEqual(fs.readdirSync(fundDir), ['closed-trades.json']);
 });
 
 // #1885: a full archive restore would refuse must not be published as a recovery

@@ -16,7 +16,7 @@ const { applyStagedFiles, STAGE_PREFIX } = require('./restore-apply');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('./config-utils');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('./dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('./placement-intent-document');
-const { ensureBackupsDir, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, SILENT_LOGGER } = require('./backup-common');
+const { ensureBackupsDir, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
 
 const FUND_STATE_MANIFEST_VERSION = 1;
@@ -26,7 +26,6 @@ const FUND_STATE_MANIFEST_VERSION = 1;
 const FUND_STATE_SNAPSHOT_FILENAMES = [
   'fill-ledger.json',
   'regime-state.json',
-  'closed-trades.json',
   'state.json',
   'dry-run-state.json',
   'manual-trades.json',
@@ -251,7 +250,8 @@ const validateFundStateSnapshot = (snapshotDir, snapshotId, stagedManifest) => {
       identities.add(identity);
       const filenames = new Set();
       for (const name of fund.files) {
-        if (!FUND_STATE_CAPTURED_FILENAMES.includes(name) || filenames.has(name)) {
+        // A snapshot taken before #2777 may list a retired file; it restores as-is.
+        if (!(FUND_STATE_CAPTURED_FILENAMES.includes(name) || RETIRED_FUND_STATE_FILENAMES.includes(name)) || filenames.has(name)) {
           throw new Error(`Snapshot contains an unsupported or duplicate state file for ${identity}`);
         }
         filenames.add(name);

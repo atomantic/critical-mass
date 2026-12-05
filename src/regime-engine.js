@@ -24,7 +24,6 @@ const { createFillLedger, FillValidationError } = require('./fill-ledger');
 const { clearCycleBuysBaseline } = require('./cycle-buys-baseline');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('./buy-fill-correction');
 const { applySellCorrectionCapital } = require('./sell-fill-correction');
-const { createClosedTrades } = require('./closed-trades');
 const { createTradeWindow } = require('./trade-window');
 const {
   createHealthMonitor,
@@ -206,7 +205,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   // Create all component instances
   const fillLedger = createFillLedger(exchange, productId, pair);
-  const closedTrades = createClosedTrades(exchange, pair);
 
   // Fund identity stamped on the notifier-facing events below (issue #1030),
   // so an exchange with several funds says which one tripped.
@@ -1458,9 +1456,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
   };
 
-  const { recoverUnbookedOwnedEntryTranches, sealLegacyClosure } = createEntryTrancheRecovery({
-    core, closedTrades,
-  });
+  const { recoverUnbookedOwnedEntryTranches, sealLegacyClosure } = createEntryTrancheRecovery({ core });
 
   // The booking paths call back into fill dispatch for execution discovered
   // during a TP cancel. Late calls also read the active placement functions.

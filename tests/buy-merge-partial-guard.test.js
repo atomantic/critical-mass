@@ -564,8 +564,6 @@ describe('buy-merge cancellation outcomes — characterization (#331)', () => {
   }
 });
 
-const CLOSED_TRADES = path.join(JUNK_DIR, 'closed-trades.json');
-const readClosed = () => (fs.existsSync(CLOSED_TRADES) ? JSON.parse(fs.readFileSync(CLOSED_TRADES, 'utf8')) : []);
 const sellFills = (orderId, size, price) => [{
   tradeId: `${orderId}-t1`,
   orderId,
@@ -577,7 +575,6 @@ const sellFills = (orderId, size, price) => [{
   liquidityIndicator: 'MAKER',
   tradeTime: new Date().toISOString(),
 }];
-const findTrade = (id) => readClosed().find(t => t.sellOrderId === id);
 
 it('closes the last body cycle when its TP fills after a rejected buy-merge cancellation', async () => {
   const orderId = 'tp-after-cancel-rejection';
@@ -604,7 +601,6 @@ it('closes the last body cycle when its TP fills after a rejected buy-merge canc
   });
 
   assert.ok(Number.isFinite(eng.getFillLedger().getSellBooking(orderId)?.bodyPnl), 'the full body TP is booked as a body sale');
-  assert.equal(findTrade(orderId), undefined, 'the sale no longer writes closed-trades.json (#2736)');
   assert.equal(pos.cyclesCompleted, cyclesBefore + 1);
   assert.equal(pos.celestialBodies.length, 0);
   assert.equal(pos.cycleBuys, 0, 'the cycle resets after the last body closes');
@@ -626,36 +622,31 @@ describe('untracked sell with no bodies — no body owns it, so it never closes 
     return { eng, pos, acknowledged, fill: { orderId, side: 'sell', status: 'FILLED', filledSize: 0.01, averageFilledPrice: 50000 } };
   };
 
-  it('a foreign (manual) sell is annotated untrackedSell and never credits capital, bumps cycles, or records a trade', async () => {
+  it('a foreign (manual) sell is annotated untrackedSell and never credits capital or bumps cycles', async () => {
     const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'manual-672' });
-    const closedBefore = readClosed().length;
     const pnlBefore = computeRealizedFromCyclePairs(eng.getFillLedger().getAllFills()).realizedPnL;
     await eng._test.handleOrderFill(fill);
     assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
     assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'maxUsdcDeployed unchanged');
     assert.equal(pos.cyclesCompleted || 0, 0, 'cyclesCompleted unchanged');
     assert.equal(pos.realizedPnL, pnlBefore, 'realizedPnL unchanged');
-    assert.equal(readClosed().length, closedBefore, 'no closed trade written');
-    assert.equal(findTrade('manual-672'), undefined);
     const fills = eng.getFillLedger().getFillsForOrder('manual-672');
     assert.ok(fills.length > 0 && fills.every(f => f.untrackedSell === true), 'fill carries untrackedSell');
     assert.ok(fills.every(f => !f.capitalCredited), 'no capital claim stamped');
     assert.equal(pos.avgCostBasis, 49000, 'cycle not reset');
   });
 
-  it('a sell carrying a retired core-TP id is untracked too: no capital, P&L, cycle or trade (#2576)', async () => {
+  it('a sell carrying a retired core-TP id is untracked too: no capital, P&L or cycle (#2576)', async () => {
     // Before #2576 the engine's own single take-profit closed the cycle here.
     // Every sell now needs a body owner; the load-time migration hands a saved
     // core TP to its migrated body, so a sell with zero bodies is never ours.
     const { eng, pos, acknowledged, fill } = makeCoreEngine({ orderId: 'tp-core-672' });
-    const closedBefore = readClosed().length;
     const pnlBefore = computeRealizedFromCyclePairs(eng.getFillLedger().getAllFills()).realizedPnL;
     await eng._test.handleOrderFill(fill);
     assert.deepEqual(acknowledged, [fill.orderId], 'a completed booking acknowledges the executor once');
     assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'maxUsdcDeployed unchanged');
     assert.equal(pos.realizedPnL, pnlBefore, 'realizedPnL unchanged');
     assert.equal(pos.cyclesCompleted || 0, 0, 'cyclesCompleted unchanged');
-    assert.equal(readClosed().length, closedBefore, 'no closed trade written');
     assert.ok(eng.getFillLedger().getFillsForOrder('tp-core-672').every(f => f.untrackedSell === true), 'fill carries untrackedSell');
     assert.equal('activeTpOrderId' in pos, false, 'no legacy TP field is reintroduced');
   });
@@ -686,7 +677,6 @@ describe('untracked sell with no bodies — no body owns it, so it never closes 
       assert.deepEqual(acknowledged, [], 'the replay guard skips executor acknowledgement');
       assert.equal(eng._getConfig().maxUsdcDeployed, 10000, 'replay never credits capital');
       assert.equal(pos.cyclesCompleted || 0, 0, 'replay never counts a second cycle');
-      assert.equal(findTrade(orderId), undefined, 'replay never creates a trade');
       if (pendingReset) {
         assert.equal(pos.pendingCycleResetFor, null, 'the owed reset is completed');
         assert.equal(pos.avgCostBasis, 0, 'the old position was reset');

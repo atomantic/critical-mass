@@ -12,7 +12,7 @@ const { restoreBackup } = require('./helpers/restore-backup');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 
 let root, paths, backupsDir, fundBackupsDir;
-const stateFiles = ['fill-ledger.json', 'regime-state.json', 'closed-trades.json', 'state.json', 'dry-run-state.json'];
+const stateFiles = ['fill-ledger.json', 'regime-state.json', 'state.json', 'dry-run-state.json'];
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-backup-durability-'));
@@ -161,9 +161,10 @@ describe('durable fund-state snapshot publication before retention', () => {
     const publication = events.findIndex(({ kind }) => kind === 'rename');
     assert.ok(publication > 0);
     const synced = events.slice(0, publication).filter(({ kind }) => kind === 'sync').map(({ file }) => file);
-    assert.deepEqual(synced.slice(0, 6).map((file) => path.basename(file)), [...stateFiles, 'fund-state-manifest.json']);
+    const copiedCount = stateFiles.length + 1;
+    assert.deepEqual(synced.slice(0, copiedCount).map((file) => path.basename(file)), [...stateFiles, 'fund-state-manifest.json']);
     const stageDir = events[publication].file;
-    assert.deepEqual(synced.slice(6), [path.join(stageDir, 'coinbase', 'BTC-USDC'), path.join(stageDir, 'coinbase'), stageDir]);
+    assert.deepEqual(synced.slice(copiedCount), [path.join(stageDir, 'coinbase', 'BTC-USDC'), path.join(stageDir, 'coinbase'), stageDir]);
     assert.deepEqual(events.slice(publication + 1), [
       { kind: 'sync', file: fundBackupsDir }, { kind: 'sync', file: backupsDir }, { kind: 'sync', file: paths.dataDir },
     ]);

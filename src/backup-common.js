@@ -131,8 +131,18 @@ const NON_PORTABLE_ARTIFACTS = [
   },
 ];
 
+/**
+ * Per-fund files the engine no longer uses (issue #2777). New full archives and
+ * fund-state snapshots leave them out; backups taken before still list them,
+ * and restoring one copies the old file back unchanged (nothing reads it). No
+ * code deletes a copy already on disk.
+ */
+const RETIRED_FUND_STATE_FILENAMES = ['closed-trades.json'];
+
 const buildZipExcludeArgs = ({ includePriceCache }) => {
   const patterns = NON_PORTABLE_ARTIFACTS.flatMap(({ zip }) => zip);
+  // With zip -ws, the single wildcards match only <exchange>/<pair>/<name>.
+  patterns.push(...RETIRED_FUND_STATE_FILENAMES.map((name) => `*/*/${name}`));
   if (!includePriceCache) patterns.push('**-price-cache**.json', '**/**-price-cache**.json');
   return patterns.flatMap((pattern) => ['-x', pattern]);
 };
@@ -245,6 +255,7 @@ const unzipMember = (name) => name.replace(/[\\*?\[\]]/g, '\\$&');
 module.exports = {
   buildZipExcludeArgs,
   isRestoreSkippedPath,
+  RETIRED_FUND_STATE_FILENAMES,
   BACKUPS_DIR,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,

@@ -22,12 +22,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const { createBackup, inspectBackup, stageRestore } = require('../src/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { inspectLegacyLayout } = require('../src/layout-preflight');
 const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/migration');
 const { JOURNAL_FILENAME } = require('../src/restore-apply');
+const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup-common');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -85,6 +87,12 @@ const makeLegacyLayoutArchive = async (sourceConfig, files) => {
   for (const [rel, text] of Object.entries(files)) write(path.join(source.dataDir, rel), text);
   const created = await createBackup({ paths: source.paths });
   assert.equal(created.success, true, created.error);
+  // New archives leave out retired per-fund files (#2777); add them back as an
+  // archive taken before then held them.
+  const retired = Object.keys(files).filter((rel) => RETIRED_FUND_STATE_FILENAMES.includes(path.basename(rel)) && rel.split('/').length === 3);
+  if (retired.length > 0) {
+    execFileSync('zip', ['-q', path.join(source.dataDir, 'backups', /** @type {string} */ (created.filename)), ...retired], { cwd: source.dataDir });
+  }
   return { source, filename: /** @type {string} */ (created.filename) };
 };
 

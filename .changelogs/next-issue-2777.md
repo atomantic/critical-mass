@@ -1,0 +1,2 @@
+- `closed-trades.json` is retired: nothing uses it any more, and new backups and hourly snapshots leave it out. A copy already on disk is left alone, and older backups that include it still restore.
+- At startup, an entry order that could only be confirmed as unbooked through an old closed-trade record is no longer booked automatically. It is logged for manual review instead; book it through Manual Trades if it is unsold.

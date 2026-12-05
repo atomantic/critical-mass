@@ -31,7 +31,7 @@ describe('scheduled backup maintenance windows', () => {
       const fundDir = path.join(dataDir, 'coinbase', 'BTC-USDC');
       const baseConfigFile = path.join(root, 'config.json');
       const paths = { dataDir, baseConfigFile };
-      const files = ['fill-ledger.json', 'regime-state.json', 'closed-trades.json', 'state.json', 'dry-run-state.json'];
+      const files = ['fill-ledger.json', 'regime-state.json', 'state.json', 'dry-run-state.json'];
       fs.mkdirSync(fundDir, { recursive: true });
       fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: { coinbase: { pairs: { 'BTC-USDC': { enabled: true, productId: 'BTC-USDC' } } } } }));
       const write = (file, generation) => fs.writeFileSync(path.join(fundDir, file), JSON.stringify(fixturePayload(file, { generation })));
