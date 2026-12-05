@@ -9,6 +9,7 @@ import { flushResultToast } from '../utils/flushResult.mjs'
 import { plural } from '../utils/plural.mjs'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
+const EXCHANGE_LABELS = { coinbase: 'Coinbase', gemini: 'Gemini', cryptocom: 'Crypto.com' }
 
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
@@ -35,7 +36,7 @@ const LogRow = memo(function LogRow({ entry }) {
   )
 })
 
-export default function LogViewer({ processName }) {
+export default function LogViewer({ processName, exchange }) {
   const tailSelectId = useId()
   const [tailLines, setTailLines] = useState(500)
   const [fullscreen, setFullscreen] = useState(false)
@@ -67,9 +68,16 @@ export default function LogViewer({ processName }) {
   }
 
   const status = describeStatus(subscribed, terminal)
+  const exchangeLabel = exchange ? (EXCHANGE_LABELS[exchange] || exchange) : null
 
   const logContent = (
     <div className={fullscreen ? 'fixed inset-0 z-50 h-dvh bg-gray-900 flex flex-col' : ''}>
+      {exchangeLabel && (
+        <div className="px-4 pt-3">
+          <h2 className="text-sm font-semibold text-gray-100">Exchange Engine Logs</h2>
+          <p className="text-xs text-gray-400">Shared stream across every {exchangeLabel} pair on this exchange.</p>
+        </div>
+      )}
       {/* Header bar */}
       <div className="flex items-center gap-3 px-4 py-2 bg-gray-800 border-b border-gray-700 flex-wrap">
         <div className="flex items-center gap-2">
@@ -134,7 +142,7 @@ export default function LogViewer({ processName }) {
       >
         {logs.length === 0 ? (
           <div className="text-gray-400 text-center py-8">
-            {subscribed ? 'Waiting for log output...' : terminal ? status.text : `Connecting to ${processName}...`}
+            {subscribed ? 'Waiting for log output...' : terminal ? status.text : exchangeLabel ? `Connecting to the shared ${exchangeLabel} exchange engine log...` : `Connecting to ${processName}...`}
           </div>
         ) : (
           logs.map((entry) => <LogRow key={entry.id} entry={entry} />)

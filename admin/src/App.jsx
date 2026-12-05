@@ -277,7 +277,7 @@ function AppContent() {
                     <Route path={routePaths.keys} element={<KeysConfig key={currentExchange} exchange={currentExchange} funds={exchanges.filter(e => e.name === currentExchange)} onSave={fetchExchanges} />} />
 
                     {/* PM2 Logs - per exchange engine */}
-                    <Route path={routePaths.logs} element={<LogViewer processName={`critical-mass-${currentExchange}`} />} />
+                    <Route path={routePaths.logs} element={<LogViewer processName={`critical-mass-${currentExchange}`} exchange={currentExchange} />} />
 
                   </>)}
 
