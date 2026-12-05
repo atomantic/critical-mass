@@ -1,5 +1,4 @@
 require('./src/runtime-env').loadRuntimeEnv();
-require('./src/data-writer-fence').holdDataWriterUntilExit();
 
 const { createContextLogger } = require('./src/logger');
 const { guardCurrentLayout } = require('./src/layout-preflight');

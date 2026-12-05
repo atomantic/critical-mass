@@ -111,34 +111,24 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
   }
 
   const dataDir = action === 'start' ? require('../src/paths').resolveDataDir() : null;
-  const release = dataDir && require('../src/data-writer-fence').registerConfiguredDataWriter(dataDir);
-  try {
-    const stopped = stopAll();
-    if (action === 'stop') return;
-    for (const port of requiredPorts) await probe(port);
-    assertStopped(NAMES, stopped);
-    if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
+  const stopped = stopAll();
+  if (action === 'stop') return;
+  for (const port of requiredPorts) await probe(port);
+  assertStopped(NAMES, stopped);
+  if (stopped.length) pm2(['delete', ...stopped.map(app => String(app.pm_id))]);
 
-    // This confirms this PM2 daemon's state only. A second supervisor or
-    // checkout on the same data directory is outside the supported stack.
-    assertStopped(NAMES);
+  // This confirms this PM2 daemon's state only. A second supervisor or
+  // checkout on the same data directory is outside the supported stack.
+  assertStopped(NAMES);
 
-    if (dataDir) {
-      sweepLocksAtColdStart(dataDir);
-      // Every process this stack starts now registers for its whole life, which
-      // is the census offline restore (scripts/offline-restore.js) relies on.
-      require('../src/data-writer-fence').enableWriterEvidence(dataDir);
-    }
+  if (dataDir) sweepLocksAtColdStart(dataDir);
 
-    // Recreate rather than restart so edited .env values replace PM2's old env.
-    pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);
-    confirmOnline(ENGINES);
-    pm2(['start', 'ecosystem.config.cjs', '--only', GATEWAY]);
-    confirmOnline(PRODUCTION_NAMES);
-    pm2(['save']);
-  } finally {
-    if (release) release();
-  }
+  // Recreate rather than restart so edited .env values replace PM2's old env.
+  pm2(['start', 'ecosystem.config.cjs', '--only', ENGINES.join(',')]);
+  confirmOnline(ENGINES);
+  pm2(['start', 'ecosystem.config.cjs', '--only', GATEWAY]);
+  confirmOnline(PRODUCTION_NAMES);
+  pm2(['save']);
 }
 
 if (require.main === module) {

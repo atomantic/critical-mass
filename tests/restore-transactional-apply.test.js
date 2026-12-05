@@ -1004,10 +1004,9 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
     write(path.join(install.dataDir, OWNER_DIR, '123-00000000-0000-0000-0000-000000000000'), '');
     write(path.join(install.dataDir, `${OWNER_PREFIX}456-orphan-candidate`, '456-identity'), '');
     write(path.join(install.dataDir, '.alpha.json.restore-tmp'), '{}');
-    const { PREFIX, EVIDENCE_NAME, OFFLINE_NAME, WRITER_PREFIX } = require('../src/data-writer-fence');
-    fs.mkdirSync(path.join(install.dataDir, EVIDENCE_NAME));
-    fs.mkdirSync(path.join(install.dataDir, OFFLINE_NAME));
-    fs.mkdirSync(path.join(install.dataDir, WRITER_PREFIX + 'fixture'));
+    // Markers the removed offline restore's writer fence left behind (#2726).
+    const PREFIX = '.maintenance-fence-';
+    for (const name of ['evidence', 'offline', 'writer-fixture']) fs.mkdirSync(path.join(install.dataDir, PREFIX + name));
     write(path.join(install.dataDir, 'fund', '.state.json.restore-tmp'), '{}');
     const created = await createBackup({ paths: install });
     assert.equal(created.success, true, created.error);
@@ -1017,6 +1016,6 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
       .stdout.toString().split('\n').filter(Boolean);
 
     assert.equal(entries.some((e) => e.includes('.restore-')), false, `restore bookkeeping leaked into the archive: ${entries.join(', ')}`);
-    assert.equal(entries.some((e) => e.includes(PREFIX)), false, `writer fence bookkeeping leaked into the archive: ${entries.join(', ')}`);
+    assert.equal(entries.some((e) => e.includes(PREFIX)), false, `legacy writer fence markers leaked into the archive: ${entries.join(', ')}`);
   });
 });
