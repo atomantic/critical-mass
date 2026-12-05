@@ -366,3 +366,103 @@ describe('a body detached while its TP placement was in flight (review round 1)'
     assert.equal(positionState.orphanGate, undefined);
   });
 });
+
+describe('recovery targets in planBodyTp', () => {
+  const LEVELS = { ema200h: 103, ema20d: 104, ema50d: 120, asOf: 1 };
+  // A neutral macro TP multiplier, as with no macro: calculateDynamicTpPercent reads it.
+  const withLevels = (levels = LEVELS) => ({ getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => levels }) });
+  const body = (over = {}) => ({ id: 'body-r', tier: 'satellite', assetQty: 1, costBasis: 100, avgPrice: 100,
+    tpOrderId: null, tpPrice: 0, assetOnOrder: 0, buyOrders: [], sourceOrderIds: [], ...over });
+  const rec = (over = {}) => ({ source: 'ema20d', targetPrice: 112, strandedAt: 1, updatedAt: 1, ...over });
+  const on = (h) => { h.config.recoveryTargetsEnabled = true; h.config.recoveryStrandedPct = 10; h.live.marketState.lastPrice = 85; return h; };
+
+  it('leaves plans byte-identical with the setting off', () => {
+    const h = make(withLevels());
+    h.live.marketState.lastPrice = 85;
+    const baseline = h.api.planBodyTp(body());
+    const plan = h.api.planBodyTp(body({ recovery: rec() }));
+    assert.deepEqual(plan, baseline);
+    assert.equal('recovery' in plan, false);
+  });
+
+  it('strands a body at the lowest level above its floor', () => {
+    const plan = on(make(withLevels())).api.planBodyTp(body());
+    assert.equal(plan.tpPrice, 103);
+    assert.deepEqual({ ...plan.recovery, strandedAt: 0, updatedAt: 0 }, { source: 'ema200h', targetPrice: 103, strandedAt: 0, updatedAt: 0 });
+  });
+
+  it('ignores the tier max TP', () => {
+    const plan = on(make(withLevels({ ema200h: 99, ema20d: 112, ema50d: 130 }))).api.planBodyTp(body());
+    assert.equal(plan.tpPrice, 112);
+  });
+
+  it('carries the recovery state on a full-body fallback plan too', () => {
+    const h = on(make(withLevels()));
+    h.live.productDetails = { baseMinSize: '1', baseIncrement: '0.01' };
+    const plan = h.api.planBodyTp(body());
+    assert.equal(plan.tpPrice, 103);
+    assert.equal(plan.holdbackQty, 0);
+    assert.equal(plan.recovery.source, 'ema200h');
+  });
+
+  it('lets a manual target win', () => {
+    const plan = on(make(withLevels())).api.planBodyTp(body({ manualTpPct: 2, recovery: rec() }));
+    assert.equal(plan.tpPrice, 102);
+    assert.equal('recovery' in plan, false);
+  });
+
+  it('beats the merge cap', () => {
+    assert.equal(on(make(withLevels())).api.planBodyTp(body({ recovery: rec() }), { mergeMaxTpPct: 1 }).tpPrice, 112);
+  });
+
+  it('never prices below the floor', () => {
+    const h = on(make(withLevels()));
+    const floor = h.api.planBodyTp(body(), { overrideTpPct: 0 }).tpPrice;
+    const plan = h.api.planBodyTp(body({ recovery: rec({ source: 'ema200h', targetPrice: 100.05 }) }));
+    assert.equal(plan.tpPrice, floor);
+    assert.equal(plan.recovery.source, 'floor');
+  });
+
+  it('keeps a stranded target on a re-place with no fresh levels', () => {
+    const plan = on(make(withLevels({ ema200h: null, ema20d: null, ema50d: null }))).api.planBodyTp(body({ recovery: rec() }));
+    assert.equal(plan.tpPrice, 112);
+  });
+
+  it('does not strand with an expected level missing, without a price, or in dry-run', () => {
+    const missing = on(make(withLevels({ ...LEVELS, ema20d: null })));
+    assert.equal('recovery' in missing.api.planBodyTp(body()), false);
+    missing.config.longTermBiasEnabled = false;
+    assert.equal(missing.api.planBodyTp(body()).recovery.source, 'ema200h');
+    const noPrice = on(make(withLevels()));
+    noPrice.live.marketState.lastPrice = 0;
+    assert.equal('recovery' in noPrice.api.planBodyTp(body()), false);
+    assert.equal('recovery' in on(make({ ...withLevels(), isDryRun: true })).api.planBodyTp(body()), false);
+  });
+
+  it('recomputes a reshape without rising above its cap', () => {
+    const pending = rec({ source: 'ema50d', targetPrice: 110, reshapePending: true });
+    const lower = on(make(withLevels({ ema200h: 99, ema20d: 104, ema50d: 115 }))).api.planBodyTp(body({ recovery: pending }));
+    assert.equal(lower.tpPrice, 104);
+    assert.equal(lower.recovery.source, 'ema20d');
+    assert.equal('reshapePending' in lower.recovery, false);
+    const capped = on(make(withLevels({ ema200h: 99, ema20d: 99.5, ema50d: 115 }))).api.planBodyTp(body({ recovery: pending }));
+    assert.equal(capped.tpPrice, 110);
+    const waiting = on(make(withLevels({ ema200h: 103, ema20d: null, ema50d: null }))).api.planBodyTp(body({ recovery: pending }));
+    assert.equal(waiting.tpPrice, 110);
+    assert.equal(waiting.recovery.reshapePending, true);
+  });
+
+  it('persists the recovery state only when the exchange accepts the TP', async () => {
+    const h = on(make(withLevels()));
+    const accepted = body();
+    h.positionState.celestialBodies = [accepted];
+    assert.equal(await h.api.placeBodyTp(accepted), true);
+    assert.equal(accepted.recovery.source, 'ema200h');
+    assert.equal(accepted.tpPrice, 103);
+    const rejected = body({ id: 'body-x' });
+    h.positionState.celestialBodies.push(rejected);
+    h.live.orderExecutor.placeBodyTpOrder = async () => ({ success: false, error: 'rejected' });
+    assert.equal(await h.api.placeBodyTp(rejected), false);
+    assert.equal('recovery' in rejected, false);
+  });
+});

@@ -713,8 +713,10 @@ const createStartupRecovery = ({
       // placeBodyTp reapplies body.manualTpPct whenever it re-places
       // (~line 5452), so a manual-TP body extended while the engine was
       // stopped must still go through this cancel+replace — skipping it
-      // here left its TP undersized forever and the flag never cleared
-      const overpriced = body.manualTpPct == null && currentTpPct > bEffectiveMax * 1.01;
+      // here left its TP undersized forever and the flag never cleared.
+      // A stranded body's recovery target ignores the tier max by design:
+      // repricing it would cancel and re-place it on every restart.
+      const overpriced = body.manualTpPct == null && !body.recovery && currentTpPct > bEffectiveMax * 1.01;
       if (overpriced || body.needsTpReprice) {
         const reason = overpriced
           ? `TP% ${currentTpPct.toFixed(2)}% exceeds max ${bEffectiveMax.toFixed(2)}%`

@@ -36,6 +36,14 @@ const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
+// A fund's saved regime settings, overlaid per pair for the same reason:
+// no throwaway pair is written to the shared config.json. regime-engine
+// destructures getRegimeConfig at load too.
+const originalGetRegimeConfig = configUtils.getRegimeConfig;
+/** @type {Map<string, Record<string, unknown>>} */
+const savedRegimeConfig = new Map();
+configUtils.getRegimeConfig = (exchange, pair) => ({ ...originalGetRegimeConfig(exchange, pair), ...savedRegimeConfig.get(pair) });
+
 // regime-engine's connectWebSocket() calls a REAL createWebSocketFeed(...) —
 // stub it BEFORE requiring regime-engine (which destructures it at load) so
 // start() never attempts a real network connection.
@@ -56,6 +64,7 @@ after(async () => {
     eng._test.clearTimers();
   }
   configUtils.updateRegimeConfig = originalUpdateRegimeConfig;
+  configUtils.getRegimeConfig = originalGetRegimeConfig;
   websocketFeedModule.createWebSocketFeed = originalCreateWebSocketFeed;
   isolatedData.cleanup();
 });
@@ -253,5 +262,27 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
       false,
       'the flag must clear here too, or the NEXT restart would needlessly cancel+replace the freshly-placed, already-correctly-sized TP'
     );
+  });
+});
+
+describe('startup TP reprice with Recovery Targets', () => {
+  it('startup reprice leaves a stranded body\'s TP alone', async () => {
+    const pair = '__startup_tp_stranded__';
+    savedRegimeConfig.set(pair, { recoveryTargetsEnabled: true });
+    const { eng, cancels, placed } = makeEngine(pair);
+    // 40% above avgPrice (90333.33): over tpMaxPercent 15 × satellite tpMaxScale 1 × 1.01.
+    const tpPrice = 126466.66;
+    const recovery = { source: 'ema50d', targetPrice: tpPrice, strandedAt: 1, updatedAt: 1 };
+    const stranded = { ...makeBody(), id: 'body-stranded-1', needsTpReprice: false, tpPrice, recovery };
+    delete stranded.manualTpPct;
+    eng._getPositionState().celestialBodies = [stranded];
+
+    const result = await eng.start();
+    assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+    assert.deepEqual(cancels, [], 'a recovery target above the tier max is not overpriced');
+    assert.deepEqual(placed, []);
+    const body = eng._getPositionState().celestialBodies.find(b => b.id === 'body-stranded-1');
+    assert.equal(body.tpOrderId, TP_ORDER_ID);
+    assert.deepEqual(body.recovery, recovery);
   });
 });
