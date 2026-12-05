@@ -17,6 +17,8 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The main ruleset requires backend-tests and admin. Update that rule before
+# renaming or removing either of these check names.
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
