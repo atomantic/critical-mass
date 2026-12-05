@@ -3,8 +3,6 @@ import { beforeEach, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import PositionCard from '../src/components/regime/PositionCard'
-import CostBasisRegime from '../src/components/CostBasisRegime'
-import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Sub-dollar pairs (e.g. CRO_USD) must keep their price precision across the
@@ -100,35 +98,26 @@ it('hides the holdback line when reserves are exactly zero', () => {
   expect(screen.queryByText(/Holdback:/)).toBeNull()
 })
 
-it('derives the base currency from the pair when the config has no productId', async () => {
-  mockApi([
-    'GET /api/coinbase/config?pair=CRO-USD',
-    'GET /api/coinbase/regime/fills/cycles?pair=CRO-USD',
-    'GET /api/coinbase/regime/status?pair=CRO-USD',
-  ], async (url) => {
-    url = String(url)
-    return Response.json(url.includes('/regime/status')
-      ? { status: { isDryRun: false, position: { totalAsset: 2, totalCostBasis: 1, avgCostBasis: 0.5, realizedAssetPnL: 0 }, market: { lastPrice: 0.5 } } }
-      : url.includes('/regime/fills/cycles') ? { cycles: [], detailFills: [], revision: 'r1' } : { config: {} })
-  })
-  render(<CostBasisRegime exchange="coinbase" pair="CRO-USD" />)
-  expect(await screen.findByText(/Position \+ Reserves:/)).toBeTruthy()
-  expect(screen.getByText('2.00000000 CRO')).toBeTruthy()
-  expect(screen.queryByText(/BTC/)).toBeNull()
+it('values the held position and position plus reserves at the current price', () => {
+  // 10 BTC x $100 = $1,000 held; reserves value $25 comes from the server.
+  renderPosition(positionFixture(0.25))
+  expect(screen.getByText('Current Value').nextElementSibling.textContent).toBe('$1,000.00')
+  expect(screen.getByText('Combined Value').nextElementSibling.textContent).toBe('$1,025.00')
 })
 
-it('describes Total Value with the figures the card actually sums', async () => {
-  mockApi([
-    'GET /api/coinbase/config?pair=BTC-USDC',
-    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
-    'GET /api/coinbase/regime/status?pair=BTC-USDC',
-  ], async (url) => {
-    url = String(url)
-    return Response.json(url.includes('/regime/status')
-      ? { status: { isDryRun: false, position: { totalAsset: 1, totalCostBasis: 100, avgCostBasis: 100 }, market: { lastPrice: 100 } } }
-      : url.includes('/regime/fills/cycles') ? { cycles: [], detailFills: [], revision: 'r1' } : { config: { productId: 'BTC-USDC' } })
-  })
-  render(<CostBasisRegime exchange="coinbase" pair="BTC-USDC" />)
-  expect(await screen.findByText(/Position and reserves valued at the current price/)).toBeTruthy()
-  expect(screen.queryByText(/realized profit/)).toBeNull()
+it('marks the position values unavailable when held inventory has no price', () => {
+  render(
+    <PositionCard
+      position={positionFixture(0.25)}
+      apy={{ capitalBasis: 1000, elapsedDays: 5, realizedReturn: -12.5, reservesValue: 0, totalReturn: -12.5, priceUnknown: true }}
+      market={{ lastPrice: 0 }}
+      config={{}}
+      asset="BTC"
+      isDryRun={false}
+      exchange="coinbase"
+      pairQuery="?pair=BTC-USDC"
+    />,
+  )
+  expect(screen.getByText('Current Value').nextElementSibling.textContent).toBe('Price unavailable')
+  expect(screen.getByText('Combined Value').nextElementSibling.textContent).toBe('Price unavailable')
 })

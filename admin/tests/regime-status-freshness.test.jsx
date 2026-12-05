@@ -4,7 +4,6 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
-import CostBasisRegime from '../src/components/CostBasisRegime'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
@@ -464,7 +463,6 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 describe('status shared by mounted regime tabs', () => {
   it.each([
     ['Dashboard', RegimeDashboard],
-    ['Cost Basis', CostBasisRegime],
     ['Transactions', TransactionsRegime],
   ])('shows Engine Unreachable on %s when a running engine falls silent', async (_name, Tab) => {
     vi.useFakeTimers()
@@ -480,30 +478,15 @@ describe('status shared by mounted regime tabs', () => {
     expect(screen.queryByText('Engine Unreachable')).toBeNull()
   })
 
-  it('shows an unreachable status while Cost Basis is still reading its own data', async () => {
-    const otherFetch = replyToApi.getMockImplementation()
-    let releaseFills
-    replyToApi.mockImplementation((url, options) => url.includes('/regime/fills/cycles')
-      ? new Promise(resolve => { releaseFills = resolve })
-      : otherFetch(url, options))
-    statusResponse = async () => reply({ status: stoppedStatus(0, { engineDown: true }) })
-    render(<CostBasisRegime {...fundProps} />)
-    expect(await screen.findByText('Engine Unreachable')).toBeTruthy()
-    expect(screen.getByText('Loading regime cost basis...')).toBeTruthy()
-    await act(async () => releaseFills(reply({ cycles: [], detailFills: [] })))
-    expect(screen.queryByText('Loading regime cost basis...')).toBeNull()
-    expect(screen.getByText('Engine Unreachable')).toBeTruthy()
-  })
-
-  it('issues one status request while Dashboard and Cost Basis mount in parallel', async () => {
+  it('issues one status request while Dashboard and Transactions mount in parallel', async () => {
     let releaseStatus
     statusResponse = () => new Promise(resolve => { releaseStatus = resolve })
-    render(<><RegimeDashboard {...fundProps} /><CostBasisRegime {...fundProps} /></>)
+    render(<><RegimeDashboard {...fundProps} /><TransactionsRegime {...fundProps} /></>)
     expect(statusReads()).toBe(1)
     expect(releaseStatus).toBeTypeOf('function')
     await act(async () => releaseStatus(reply({ status: runningStatus() })))
     expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
-    expect(await screen.findByText('BTC Position')).toBeTruthy()
+    expect(await screen.findAllByRole('heading', { name: 'Open Orders' })).toHaveLength(2)
     expect(statusReads()).toBe(1)
   })
 
@@ -511,8 +494,6 @@ describe('status shared by mounted regime tabs', () => {
     const view = render(<RegimeDashboard {...fundProps} />)
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(statusReads()).toBe(1)
-    view.rerender(<CostBasisRegime {...fundProps} />)
-    await screen.findByText('BTC Position')
     view.rerender(<TransactionsRegime {...fundProps} />)
     await screen.findByRole('heading', { name: 'Open Orders' })
     expect(statusReads()).toBe(1)

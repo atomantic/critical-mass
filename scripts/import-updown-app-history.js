@@ -34,7 +34,6 @@ const totals = (trades) => ({
 })
 
 async function main(argv) {
-  if (argv.includes('--apply')) require('../src/data-writer-fence').holdDataWriterUntilExit()
   const arg = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : def }
   const apply = argv.includes('--apply')
   const allowOrphans = argv.includes('--allow-orphaned-imports')

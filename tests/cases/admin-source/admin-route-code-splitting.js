@@ -15,7 +15,6 @@ const appSource = fs.readFileSync(
 const routeComponents = [
   'ConfigEditor',
   'TransactionsRegime',
-  'CostBasisRegime',
   'Overview',
   'KeysConfig',
   'NotificationsConfig',

@@ -46,6 +46,65 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 30_000;
 const ENGINE_MAINTENANCE_TTL_MS = 15 * 60_000;
 
 /**
+ * What an archive applier reports back.
+ * @typedef {Object} RestoreApplyResult
+ * @property {boolean} success
+ * @property {number} [filesRestored]
+ * @property {string} [error]
+ * @property {string} [code]
+ * @property {boolean} [rolledBack] - `false` means the rollback did not complete
+ * @property {Object} [recovery] - Retained rollback artifacts
+ * @property {boolean} [configRestored]
+ * @property {boolean} [legacy]
+ * @property {string[]} [warnings]
+ */
+
+/**
+ * Archive applier. The second argument is the preflight's staged handle, when
+ * the preflight produced one.
+ * @typedef {(filename: string, handle?: StagedRestoreHandle) => RestoreApplyResult | Promise<RestoreApplyResult>} RestoreApplier
+ */
+
+/**
+ * Staged restore owned by the coordinator until it reaches the applier.
+ * @typedef {{discard: Function}} StagedRestoreHandle
+ */
+
+/**
+ * Outcome of the restore's checks that run before any writer stops.
+ * @typedef {Object} RestorePreflightResult
+ * @property {boolean} ok
+ * @property {string} [code]
+ * @property {string} [error]
+ * @property {StagedRestoreHandle} [handle]
+ */
+
+/**
+ * Result of the optional pre-restore recovery archive.
+ * @typedef {{success: boolean, filename?: string, error?: string}} RecoveryPointResult
+ */
+
+/**
+ * A writer that did not confirm it stopped.
+ * @typedef {Object} UnconfirmedWriter
+ * @property {string} exchange - Exchange name, or `gateway`
+ * @property {string} reason
+ * @property {string} [error]
+ * @property {Array<Object>} [failedFunds]
+ * @property {Array<{label: string, runningMs: number}>} [pendingWrites]
+ * @property {string} [writer] - Gateway writer name
+ */
+
+/**
+ * Gateway-local service that owns archived files.
+ * @typedef {{name: string, stop?: Function, resume?: Function}} GatewayWriter
+ */
+
+/**
+ * @typedef {(timeoutMs: number) => Promise<{drained: boolean, pending: Array<{label: string, runningMs: number}>}>} DrainPendingWrites
+ */
+
+/**
  * Classify an engine's `regime:stop-all` acknowledgement.
  *
  * Only an explicit `{ success: true, stopped: [...] }` counts as confirmed
@@ -83,7 +142,7 @@ const classifyStopAck = (ack) => {
  * answer. Never throws.
  *
  * @param {string} exchange - Exchange name
- * @param {{request: Function, isConnected?: () => boolean}} [ipc] - IPC client for that engine
+ * @param {{request: Function, isConnected?: () => boolean} | undefined} ipc - IPC client for that engine, if any
  * @param {number} timeoutMs - Acknowledgement timeout
  * @returns {Promise<{exchange: string, confirmed: boolean, reason?: string, stopped?: Array<Object>, failed?: Array<Object>, error?: string}>} Per-exchange result
  */
@@ -255,13 +314,14 @@ const noteRestartOutcome = (message, { restarted, failed }) => {
  * this archive is the only way back from restoring the wrong or an older
  * archive. It fails open: restore is also the remedy for a corrupt config or
  * data file, the same damage that can make archiving fail.
- * @param {(() => Promise<{success: boolean, filename?: string, error?: string}>) | undefined} createRecoveryPoint
+ * @param {(() => Promise<RecoveryPointResult>) | undefined} createRecoveryPoint
  * @param {{info: Function, error: Function}} logger
  * @param {string} filename - Archive being restored, for log context
  * @returns {Promise<{filename: string} | {error: string} | null>} null when no recovery point is configured
  */
 const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
   if (!createRecoveryPoint) return null;
+  /** @type {RecoveryPointResult} */
   const result = await Promise.resolve()
     .then(() => createRecoveryPoint())
     .then((r) => r, (err) => ({ success: false, error: err.message }));
@@ -292,11 +352,11 @@ const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
  * @param {Object} params.exchangeIPCMap - Map of exchange name -> IPC client
  * @param {string[]} params.configuredExchanges - Exchanges expected to have a live engine process
  * @param {{exchange: string, pair: string}} [params.restoredFund] - Single fund to leave stopped after success
- * @param {(filename: string) => {success: boolean, filesRestored?: number, error?: string}} params.restore - Archive applier
- * @param {Array<{name: string, stop?: Function, resume?: Function}>} params.gatewayWriters - Gateway services owning archived files
- * @param {(timeoutMs: number) => Promise<{drained: boolean, pending: Array<{label: string, runningMs: number}>}>} [params.drainPendingWrites] - Join for work already in flight
+ * @param {(filename: string) => RestoreApplyResult | Promise<RestoreApplyResult>} params.restore - Archive applier
+ * @param {GatewayWriter[]} params.gatewayWriters - Gateway services owning archived files
+ * @param {DrainPendingWrites} [params.drainPendingWrites] - Join for work already in flight
  * @param {() => any} [params.invalidateCaches] - Drops in-memory views of the restored files
- * @param {() => Promise<{success: boolean, filename?: string, error?: string}>} [params.createRecoveryPoint] - Archives the live data before it is replaced
+ * @param {() => Promise<RecoveryPointResult>} [params.createRecoveryPoint] - Archives the live data before it is replaced
  * @param {{info: Function, warn: Function, error: Function}} params.logger - Context logger
  * @param {number} params.stopTimeoutMs - Per-engine acknowledgement timeout
  * @param {number} params.drainTimeoutMs - How long to wait for in-flight gateway work
@@ -334,6 +394,7 @@ const applyRestoreUnderLock = async ({
 
   const stoppedFunds = acks.flatMap((a) => a.stopped || []);
   const stoppedEngines = stoppedFunds.map(describeFund);
+  /** @type {UnconfirmedWriter[]} */
   const unconfirmed = acks.filter((a) => !a.confirmed).map((a) => ({
     exchange: a.exchange,
     reason: a.reason,
@@ -418,6 +479,7 @@ const applyRestoreUnderLock = async ({
 
   // A throwing applier (ENOSPC mid-copy, unreadable archive) must still reach
   // the reload below.
+  /** @type {{ok: boolean, result?: RestoreApplyResult, err?: Error}} */
   const applied = await Promise.resolve()
     .then(() => !proceed
       ? { success: false, code: 'writers-not-quiesced', error: 'Gateway writers did not confirm shutdown. No files were changed.', rolledBack: true }
@@ -535,11 +597,23 @@ const applyRestoreUnderLock = async ({
  * engine window would refuse trading until its TTL expired. An incomplete
  * rollback retains the gateway lock until startup recovery proves coherence.
  *
- * @param {Object} params - See `applyRestoreUnderLock`, plus:
- * @param {() => Promise<{ok: boolean, code?: string, error?: string, handle?: Object}> | {ok: boolean, code?: string, error?: string, handle?: Object}} [params.preflight]
- *   - Archive and acknowledgement checks that need no writer stopped
+ * @param {Object} params - As `applyRestoreUnderLock`, with defaults, plus `preflight` and `startTimeoutMs`
+ * @param {string} params.filename - Backup archive filename
+ * @param {boolean} [params.force] - Operator override: apply even with unconfirmed writers
+ * @param {Object} [params.exchangeIPCMap] - Map of exchange name -> IPC client
+ * @param {string[]} [params.configuredExchanges] - Exchanges expected to have a live engine process
  * @param {{exchange: string, pair: string}} [params.restoredFund] - Single fund to leave stopped after success
+ * @param {RestoreApplier} params.restore - Archive applier, given the preflight's staged handle
+ * @param {GatewayWriter[]} [params.gatewayWriters] - Gateway services owning archived files
+ * @param {DrainPendingWrites} [params.drainPendingWrites] - Join for work already in flight
+ * @param {() => any} [params.invalidateCaches] - Drops in-memory views of the restored files
+ * @param {() => Promise<RecoveryPointResult>} [params.createRecoveryPoint] - Archives the live data before it is replaced
+ * @param {{info: Function, warn: Function, error: Function}} params.logger - Context logger
+ * @param {number} [params.stopTimeoutMs] - Per-engine acknowledgement timeout
+ * @param {number} [params.drainTimeoutMs] - How long to wait for in-flight gateway work
  * @param {number} [params.startTimeoutMs] - Per-fund restart acknowledgement timeout
+ * @param {() => Promise<RestorePreflightResult> | RestorePreflightResult} [params.preflight]
+ *   - Archive and acknowledgement checks that need no writer stopped
  * @returns {Promise<{status: number, body: Object}>} HTTP status + response body
  */
 const performRestore = async ({
@@ -576,8 +650,10 @@ const performRestore = async ({
 
   // Checked under the lock so no other maintenance operation changes the
   // destination between this verdict and the restore it gates.
+  /** @type {StagedRestoreHandle | null | undefined} */
   let staged;
   if (preflight) {
+    /** @type {RestorePreflightResult} */
     const check = await Promise.resolve()
       .then(() => preflight())
       .then((r) => r, (err) => ({ ok: false, error: err?.message || String(err) }));

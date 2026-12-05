@@ -41,7 +41,6 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 const { acquireLock } = require('./file-lock');
 const { DATA_DIR } = require('./paths');
-const { PREFIX: DATA_WRITER_FENCE_PREFIX } = require('./data-writer-fence');
 const { fsyncDir } = require('./fsync-dir');
 const { atomicWriteSync, fsyncFile } = require('./durable-write');
 const { EXIT_STARTUP_REFUSED } = require('./layout-preflight');
@@ -60,7 +59,13 @@ const STAGE_PREFIX = '.restore-temp-';
 
 /** Immutable, per-contender identities; never archive or restore these files. */
 const OWNER_PREFIX = '.restore-owner-';
-const RESTORE_BOOKKEEPING_PREFIXES = [OWNER_PREFIX, STAGE_PREFIX, ORIGINALS_PREFIX, DATA_WRITER_FENCE_PREFIX];
+/**
+ * Markers the removed offline restore's writer fence left in a data directory
+ * (#2726). Nothing creates them now, but existing installs still hold some, so
+ * backups keep leaving them out and restores keep leaving them in place.
+ */
+const LEGACY_WRITER_FENCE_PREFIX = '.maintenance-fence-';
+const RESTORE_BOOKKEEPING_PREFIXES = [OWNER_PREFIX, STAGE_PREFIX, ORIGINALS_PREFIX, LEGACY_WRITER_FENCE_PREFIX];
 const RESTORE_TMP_SUFFIX = '.restore-tmp';
 
 /** Restore transaction files belong to the live destination, never the staged set. */
