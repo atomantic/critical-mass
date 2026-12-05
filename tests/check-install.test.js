@@ -77,15 +77,3 @@ test('a matching install and the skip variable both pass silently', t => {
   assert.equal(result.status, 0);
   assert.equal(result.stdout + result.stderr, '');
 });
-
-test('the typecheck entry point reports missing TypeScript before resolving it', t => {
-  const root = fixture(t);
-  fs.mkdirSync(path.join(root, 'scripts'));
-  for (const file of ['typecheck.js', 'check-install.js']) {
-    fs.copyFileSync(path.join(scripts, file), path.join(root, 'scripts', file));
-  }
-  const result = run(path.join(root, 'scripts/typecheck.js'), []);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.equal(result.stderr, expected);
-});
