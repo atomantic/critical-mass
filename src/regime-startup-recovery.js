@@ -898,7 +898,7 @@ const createStartupRecovery = ({
         return fill.timestamp < earliest ? fill.timestamp : earliest;
       }, Infinity);
       if (earliestFillTime !== Infinity && _backfillEngineStart(positionState, config, earliestFillTime)) {
-        logger.info(`📊 [${exchange}] APY tracking backfilled to first fill: ${new Date(earliestFillTime).toISOString()}, original=$${positionState.originalCapital}`);
+        logger.info(`📊 [${exchange}] APY tracking backfilled to first fill: ${new Date(earliestFillTime).toISOString()}`);
       }
     }
   };

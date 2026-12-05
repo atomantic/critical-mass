@@ -392,7 +392,7 @@ describe('startup cycle accounting', () => {
         assert.equal(position.cyclesCompleted, 1);
         assert.equal(position.engineStartTime, earliest);
         assert.equal(position.initialCapital, 2500);
-        assert.equal(position.originalCapital, originalCapital || 2500);
+        assert.equal(position.originalCapital, originalCapital);
       }
     });
   }

@@ -3,6 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('../src/risk-manager');
+const { initializeApyTracking } = require('../src/apy-calculator');
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -356,6 +357,26 @@ it('rejected regime updates cannot replace the drawdown safety threshold (#495)'
 });
 
 describe('risk-manager fund equity (issue #693)', () => {
+  it('counts credited profit once when measuring drawdown after recovery (#2792)', (t) => {
+    const config = { maxUsdcDeployed: 10000, maxDrawdownPercent: 10 };
+    const riskManager = setup(t, config);
+    const position = {
+      engineStartTime: 1000, initialCapital: 10000, realizedPnL: 500,
+      totalAsset: 1, totalCostBasis: 2000,
+    };
+
+    initializeApyTracking(position, config, 'test-exchange');
+
+    const atCost = computeFundEquity(position, config, 2000);
+    assert.deepEqual(atCost, { capitalBase: 9500, equity: 10000 });
+    riskManager.updateDrawdown(atCost.equity, atCost.capitalBase);
+
+    const afterLoss = computeFundEquity(position, config, 1000);
+    const result = riskManager.updateDrawdown(afterLoss.equity, afterLoss.capitalBase);
+    assert.equal(result.drawdownPercent, 10);
+    assert.equal(result.isPaused, true);
+  });
+
   it('equity = capital − open cost + realized + (body asset + reserves) × price', () => {
     const { equity, capitalBase } = computeFundEquity(
       { depositedCapital: 1000, totalCostBasis: 300, realizedPnL: 20, totalAsset: 3, realizedAssetPnL: 0.5 },
