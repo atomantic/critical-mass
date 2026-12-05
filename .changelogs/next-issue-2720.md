@@ -1,1 +1,0 @@
-- The gateway now loads only Coinbase history for its shared BTC candle cache, reducing exchange requests at startup and after a restore. It removes the unused shared candle endpoint and rejects six-hour exchange candle requests, which previously returned four-hour candles on Crypto.com.

@@ -1,1 +1,0 @@
-- The fund-operation fields (Add Fund, take-profit edit, capital adjust and the fill and cycle filters) now share one field style, with a visible keyboard focus ring and a red border on an invalid value.

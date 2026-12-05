@@ -1,2 +1,0 @@
-- Regime funds no longer copy fills from orders they did not place (other funds', Simple DCA's or your own manual orders on the same product) into their fill ledger at startup.
-- Regime funds no longer reset their last-entry time and anchor price when the exchange balance briefly reads below the tracked position (for example, right after a take-profit fills or after a withdrawal). That reset let a new entry skip the minimum interval and price-move checks, and repeat on every reconcile until the balance caught up. The position coverage check still reports the shortfall.

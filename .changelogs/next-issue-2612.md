@@ -1,1 +1,0 @@
-- Developer tooling only: the admin source-text guard tests for interval timers, `window.confirm` and low-contrast colors are replaced by ESLint rules that run in `npm run lint:admin`.

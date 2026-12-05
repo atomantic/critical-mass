@@ -1,1 +1,0 @@
-- The fund running flag (which decides whether a fund resumes after a restart) is now written atomically, so a crash mid-write can no longer leave a truncated flag.

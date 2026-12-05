@@ -1,1 +1,0 @@
-- The 30-minute ledger drift sweep now tells this fund's own missed fills from foreign activity by their client order id tag. The dashboard shows a banner naming the fund's own orders whose fills are missing from the ledger, with a link to Manual Trades, even when there is no position ledger gap. Orders dismissed in Manual Trades no longer count as drift.

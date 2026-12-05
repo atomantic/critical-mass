@@ -1,1 +1,0 @@
-- The Simple DCA dashboard, its Charts tab and its Cost Basis and Transactions views are removed, and every fund now opens the regime views. Funds with unconverted Simple DCA records use **Convert DCA** on the fund dashboard. Old Charts links open the fund dashboard. The fund-level Enabled switch on the Config page, which only governed Simple DCA, is gone.

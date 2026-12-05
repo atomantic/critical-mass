@@ -1,1 +1,0 @@
-- Restarting a fund no longer cancels or adopts open buy orders it did not place. Startup now acts on an unsaved open buy only when it carries this fund's order tag, so buys placed from the exchange UI, by Simple DCA or Manual Trades, or by another fund on the same product are left alone.

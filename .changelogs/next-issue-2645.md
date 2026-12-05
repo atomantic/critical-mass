@@ -1,1 +1,0 @@
-- Internal restructuring only: the gateway now builds its server in one module and starts it from a small entry script, with no change to startup, shutdown or any route. Its startup, shutdown and backup tests now run the real gateway instead of reading its source text.

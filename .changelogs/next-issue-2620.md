@@ -1,1 +1,0 @@
-- Gemini and Crypto.com price, bid/ask, increments and candle reads now retry brief exchange errors (a 502/503/504, a rate limit or a dropped connection) up to twice before failing, as Coinbase already did, so a single hiccup no longer fails an entry or a limit order.

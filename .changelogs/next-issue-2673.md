@@ -1,1 +1,0 @@
-- The Manual Trades fields (the unaccounted-fills start date, the recovery buy price, the existing and replacement buy order IDs and the import note) now share the admin's field style, with a visible keyboard focus ring and a red border on an invalid recovery price.

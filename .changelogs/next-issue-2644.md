@@ -1,1 +1,0 @@
-- Developer tooling only: the status payload no longer carries the unused `satellites` and `closedTradesSummary` blocks, the `celestialState` realized-P&L mirrors or 21 unread APY fields. Saved state that still has the mirrors loads cleanly. Nothing on screen changes.

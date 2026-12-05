@@ -1,1 +1,0 @@
-- Tighten existing exchange keys, provider keys, operator auth, and config file permissions to owner-only access at gateway startup.

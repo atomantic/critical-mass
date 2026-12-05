@@ -1,1 +1,0 @@
-- **Lighter regime Config tab** — the fund Config tab for regime funds no longer loads the fill history, so it opens faster on funds with large ledgers. Settings load and save as before.

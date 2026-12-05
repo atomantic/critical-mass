@@ -1,1 +1,0 @@
-- Docker checks now boot the packaged gateway and exchange engines offline and verify they stay up and shut down cleanly. Backend changes also trigger the image check before release.

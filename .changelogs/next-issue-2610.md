@@ -1,1 +1,0 @@
-- **Removed dead developer scripts** — retired several unused maintenance and benchmark scripts, the `test:changed` shortcut and four unused npm aliases. Nothing you run for trading changes; `npm test` and `npm run check` work as before.

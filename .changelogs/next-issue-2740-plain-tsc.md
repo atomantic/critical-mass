@@ -1,1 +1,0 @@
-- Developer tooling: `npm run typecheck` is now plain `tsc` and must report zero errors. The last baselined file (closed-trades ledger) now type-checks cleanly with JSDoc types only, so the per-file error baseline and its ratchet script are removed. No behaviour change.

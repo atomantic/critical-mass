@@ -1,1 +1,0 @@
-- Developer tooling only: seven tests no longer evaluate production source through `vm`; they load modules over `require.cache` fakes (new `tests/helpers/module-fakes.js`) or plain imports, and the candle sync logic moved from `useCandleData` into a pure `candleSync.mjs` module.

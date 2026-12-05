@@ -1,2 +1,0 @@
-- The Cumulative P&L chart moved to the fund Dashboard, beside the price chart, with its entries and take-profits-filled counts. The Dashboard's price chart also backfills the last hour of one-minute candles, so a stopped fund still shows a price line.
-- Regime funds no longer have a Charts tab, because the Dashboard already shows the same price, volatility and regime charts. Old Charts links open the fund's Dashboard. Simple DCA funds keep their Charts tab.

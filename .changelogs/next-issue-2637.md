@@ -1,1 +1,0 @@
-- Dashboards show the real regime defaults before data loads (for example 15 max cycle buys instead of 10) and display a $0 deployment cap as $0 instead of the default.

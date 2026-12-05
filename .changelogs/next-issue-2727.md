@@ -1,1 +1,0 @@
-- Transactions updates Open Orders from fund status and loads only fills when you change pages, sorts, or filters.

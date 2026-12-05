@@ -1,2 +1,0 @@
-- Realized P&L, reserves, Filled Orders and APY now exclude sells flagged as untracked duplicates, matching Transactions, so the Position card, Overview, Filled Orders and Transactions totals agree. On a ledger with flagged duplicate take-profits, the totals drop by those orders' annotated amounts the next time they refresh.
-- Transactions no longer estimates a cost for sells the ledger cannot pair; such sells show no P&L instead, as they already did in the other views.
