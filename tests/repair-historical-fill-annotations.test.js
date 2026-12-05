@@ -212,14 +212,43 @@ describe('repairHistoricalFillAnnotations', () => {
     assert.equal(byTrade(ledger, 'p-buy').sellOrderId, undefined);
   });
 
-  it('preserves a negatively booked sell carrying a booking marker', () => {
+  for (const annotation of [{ isBodyOwned: true, bodyPnl: -1 }, { isSatellite: true, satellitePnl: -1 }]) {
+    it(`preserves a historical loss recorded as ${annotation.isBodyOwned ? 'body' : 'satellite'} P&L`, () => {
+      const { ledger } = makeLedger();
+      ledger.ingestFill({ tradeId: 'buy', orderId: 'buy', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+      ledger.ingestFill({ tradeId: 'sell', orderId: 'sell', side: 'sell', price: '60000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
+      ledger.annotateFillsByOrderId('sell', annotation);
+      const before = { ...byTrade(ledger, 'sell') };
+
+      run(ledger, { celestialBodies: [], activeTpOrderId: null });
+
+      assert.deepEqual(byTrade(ledger, 'sell'), before);
+      assert.equal(byTrade(ledger, 'buy').sellOrderId, undefined);
+    });
+  }
+
+  for (const linked of [false, true]) {
+    it(`reconstructs missing negative P&L from ${linked ? 'a linked buy' : 'a size match for a body-owned sell'}`, () => {
+      const { ledger } = makeLedger();
+      ledger.ingestFill({ tradeId: 'buy', orderId: 'buy', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+      ledger.ingestFill({ tradeId: 'sell', orderId: 'sell', side: 'sell', price: '40000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
+      if (linked) ledger.annotateFillsByOrderId('buy', { sellOrderId: 'sell' });
+      else ledger.annotateFillsByOrderId('sell', { isBodyOwned: true });
+
+      run(ledger, { celestialBodies: [], activeTpOrderId: null });
+
+      assert.equal(byTrade(ledger, 'sell').bodyPnl, -100);
+      assert.equal(byTrade(ledger, 'buy').sellOrderId, 'sell');
+    });
+  }
+
+  it('skips a sell with bodyBookedSize and no P&L', () => {
     const { ledger } = makeLedger();
     ledger.ingestFill({ tradeId: 'booked-buy', orderId: 'booked-buy-o', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
     ledger.ingestFill({ tradeId: 'booked-sell', orderId: 'booked-sell-o', side: 'sell', price: '60000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
     ledger.annotateFillsByOrderId('booked-sell-o', {
       isBodyOwned: true,
       bodyBookedSize: 0.01,
-      bodyPnl: -1,
       bodyCostBasis: 601,
       bodyBtcQty: 0.012,
       bodyHoldbackAsset: 0,
@@ -231,14 +260,13 @@ describe('repairHistoricalFillAnnotations', () => {
     assert.deepEqual(byTrade(ledger, 'booked-sell'), before);
   });
 
-  it('preserves a negatively booked sell carrying the bodyBooked marker', () => {
+  it('skips a sell with bodyBooked and no P&L', () => {
     const { ledger } = makeLedger();
     ledger.ingestFill({ tradeId: 'booked-flag-buy', orderId: 'booked-flag-buy-o', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
     ledger.ingestFill({ tradeId: 'booked-flag-sell', orderId: 'booked-flag-sell-o', side: 'sell', price: '60000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
     ledger.annotateFillsByOrderId('booked-flag-sell-o', {
       isBodyOwned: true,
       bodyBooked: true,
-      bodyPnl: -1,
       bodyCostBasis: 601,
       bodyBtcQty: 0.012,
       bodyHoldbackAsset: 0,

@@ -279,14 +279,16 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     }
   }
   const sellRowsByOrder = new Map();
+  const ownedSellOrderIds = new Set();
   for (const f of cycleFills) {
     if (f.side !== 'sell') continue;
     if (!sellRowsByOrder.has(f.orderId)) sellRowsByOrder.set(f.orderId, []);
     sellRowsByOrder.get(f.orderId).push(f);
+    if (f.isBodyOwned || f.isSatellite) ownedSellOrderIds.add(f.orderId);
     const isBooked = f.bodyBookedSize != null || f.bodyBooked;
-    const invalidAnnotation = (f.bodyPnl ?? f.satellitePnl) < 0 || (f.bodyHoldbackAsset ?? f.satelliteHoldbackAsset) < 0;
+    const hasPnl = (f.bodyPnl ?? f.satellitePnl) != null;
     if (f.untrackedSell || f.cycleAttribution === 'timeframe'
-      || isBooked || ((f.isBodyOwned || f.isSatellite) && !invalidAnnotation)) skippedOrderIds.add(f.orderId);
+      || isBooked || hasPnl) skippedOrderIds.add(f.orderId);
   }
   // Chronological by aggregate (last-row) timestamp: grouping keeps each order at
   // its first row's position, so interleaved partial fills of two orders would
@@ -327,8 +329,10 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     const pnl = proceeds - costBasis;
     const holdbackAsset = roundAsset(quantity - sellFill.size);
 
-    // Sanity check: body PnL should be positive and holdback non-negative
-    if (pnl >= 0 && holdbackAsset >= 0) {
+    // A loss can be reconstructed for a known body sell. A size match
+    // alone cannot establish ownership of an unattributed losing sell (#1398).
+    const knownBodySell = ownedSellOrderIds.has(sellFill.orderId) || buysBySellId.has(sellFill.orderId);
+    if (Number.isFinite(pnl) && (pnl >= 0 || knownBodySell) && holdbackAsset >= 0) {
       fillLedger.annotateFillsByOrderId(sellFill.orderId, {
         isBodyOwned: true,
         bodyCostBasis: costBasis,
@@ -344,16 +348,13 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
       annotatedCount += 1 + matchingBuys.length;
       logger.info(`🔧 [${exchange}] Annotated body sell: ${sellFill.orderId.slice(0, 8)} PnL=$${pnl.toFixed(4)}, holdback=${holdbackAsset.toFixed(8)} ${baseCurrency}`);
     } else {
-      // A size match with an impossible P&L is no pairing, and no proof the
-      // sell is the engine's: leave it unannotated. Stamping isBodyOwned would
-      // make the fill path skip a foreign sell as "already booked" instead of
-      // flagging it untrackedSell (issue #1398). The buy stays available.
+      // Leave rejected sells unannotated and their buys available.
       // Such a sell is re-examined every boot, so it is logged once in total.
       rejectedSellOrderIds.push(sellFill.orderId);
     }
   }
   if (rejectedSellOrderIds.length > 0) {
-    logger.warn(`⚠️ [${exchange}] Left ${rejectedSellOrderIds.length} sell(s) unannotated — size-matched buy gives no valid PnL: ${rejectedSellOrderIds.map(id => id.slice(0, 8)).join(', ')}`);
+    logger.warn(`⚠️ [${exchange}] Left ${rejectedSellOrderIds.length} sell(s) unannotated — insufficient ownership evidence or invalid fill amounts: ${rejectedSellOrderIds.map(id => id.slice(0, 8)).join(', ')}`);
   }
   return annotatedCount;
 };

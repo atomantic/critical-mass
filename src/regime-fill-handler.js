@@ -188,6 +188,14 @@ const createFillHandler = ({
       isTerminalFill,
     });
     if (gap) {
+      // Gemini order status has no cumulative fees. Only the trades covering
+      // this gap can tell us what it cost, even if earlier trades had fees.
+      if (exchange === 'gemini') {
+        throw Object.assign(
+          new Error(`[${exchange}] Waiting for trades with fees for terminal order ${fillData.orderId}`),
+          { incompleteFills: true }
+        );
+      }
       // Crypto.com order status supplies an amount without a reliable quote
       // denomination. Only trade rows can establish a nonzero fee's value.
       if (exchange === 'cryptocom' && Number(fillData.totalFees || 0) !== 0) {
@@ -319,8 +327,9 @@ const createFillHandler = ({
 
   /**
    * Fetch the trade-level fills for an order, retrying once after a short delay
-   * when the first lookup is empty or throws. An unavailable fee price must
-   * stay retryable, since status data cannot establish that fee's quote value.
+   * when the first lookup is empty or throws. The caller decides whether
+   * order-status data supports booking any remaining quantity. If a trade fee
+   * price is unavailable, propagate the error before considering that fallback.
    * @param {Object} fillData - Fill data from order status / polling
    * @returns {Promise<Array>} Raw fills (possibly empty)
    */
@@ -346,7 +355,7 @@ const createFillHandler = ({
       } catch (err) {
         if (err.feePriceUnavailable) feePriceError = err;
         logger.warn(
-          `⚠️ [${exchange}] getOrderFills failed for ${fillData.orderId}: ${err.message}`,
+          `⚠️ [${exchange}] getOrderFills failed for ${fillData.orderId}: ${err.message} — will retry once`,
           { orderId: fillData.orderId, side: fillData.side, error: err.message, incompleteFills: err.incompleteFills === true }
         );
         rawFills = [];

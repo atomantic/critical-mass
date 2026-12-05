@@ -84,8 +84,8 @@ const makeExecutor = (over = {}) => ({
   ...over,
 });
 
-const makeEngine = (adapter, pair = TEST_PAIR) => {
-  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+const makeEngine = (adapter, pair = TEST_PAIR, exchange = 'coinbase') => {
+  const eng = createRegimeEngine(exchange, pair, { dryRun: false, productId: pair }, {});
   eng._test.setRunning(true);
   eng._test.setProductDetails(PRODUCT_DETAILS);
   eng._test.setAdapter(adapter);
@@ -629,6 +629,41 @@ describe('synthetic fallback accounts for the GAP, not the stale ledger total (c
     assert.equal(pos.cycleBuys, cycleBuysBefore, 'cycleBuys must not advance for a pass with nothing booked');
     assert.equal(eng.getFillLedger().getFillsForOrder(orderId).length, 0, 'no fill row — real or synthetic — was recorded for this orderId');
   });
+});
+
+describe('Gemini terminal fills with delayed fees', () => {
+  for (const netFee of [0.25, 0]) {
+    it(`books the sell once trade history reports its ${netFee} fee`, async () => {
+      const orderId = `gemini-terminal-${netFee}`;
+      let fills = [];
+      const eng = makeEngine({ getOrderFills: async () => fills }, orderId, 'gemini');
+      const pos = eng._getPositionState();
+      const body = { id: 'gemini-body', tier: 'satellite', assetQty: 0.02,
+        costBasis: 35, avgPrice: 1750, assetOnOrder: 0.02, tpOrderId: orderId,
+        sourceOrderIds: [], buyOrders: [] };
+      pos.celestialBodies = [body];
+      const terminal = { orderId, side: 'SELL', status: 'FILLED', filledSize: 0.02,
+        filledValue: 40, averageFilledPrice: 2000, totalFees: 0 };
+      const ledger = eng.getFillLedger();
+      const initialCapital = eng._getConfig().maxUsdcDeployed;
+
+      await handlePolledFill(eng, orderId, terminal);
+      assert.deepEqual(ledger.getFillsForOrder(orderId), []);
+      assert.deepEqual(pos.celestialBodies, [body]);
+      assert.equal(pos.realizedPnL, 0);
+      assert.equal(eng._getConfig().maxUsdcDeployed, initialCapital);
+      assert.equal(eng._test.getIncompleteFillRetryCount(orderId), 1);
+
+      fills = [{ tradeId: `${orderId}-trade`, orderId, side: 'sell', size: 0.02,
+        price: 2000, netFee, tradeTime: new Date().toISOString() }];
+      await advanceClock(5);
+      const rows = ledger.getFillsForOrder(orderId);
+      assert.deepEqual(rows.map(row => [row.tradeId, row.netFee]), [[fills[0].tradeId, netFee]]);
+      assert.equal(pos.realizedPnL, 5 - netFee);
+      assert.equal(eng._getConfig().maxUsdcDeployed, initialCapital + 5 - netFee);
+      assert.equal(eng._test.getIncompleteFillRetryCount(orderId), 0);
+    });
+  }
 });
 
 describe('incompleteFills engine-level retry (issue #679 follow-up)', () => {
