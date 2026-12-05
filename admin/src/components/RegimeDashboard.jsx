@@ -2,6 +2,7 @@ import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
+import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
 import React, { useState, useMemo, lazy, Suspense } from 'react'
@@ -125,63 +126,83 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
 
       {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
-      <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+      <PanelErrorBoundary title="Convert DCA">
+        <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
+      </PanelErrorBoundary>
 
       {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
         <>
           <EmptyRegimeState isDryRun={isDryRun} />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
-            <RegimePriceChart priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
+            <PanelErrorBoundary title="Price chart">
+              <RegimePriceChart priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
+            </PanelErrorBoundary>
           )}
         </>
       ) : status ? (
         <>
           {/* Live Status Bar */}
-          <LiveStatusBar asset={asset} market={market} position={position} config={config}
-            prevPrice={prevPriceRef.current} health={health} regime={regime} celestial={status?.celestial}
-            macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
+          <PanelErrorBoundary title="Live status">
+            <LiveStatusBar asset={asset} market={market} position={position} config={config}
+              prevPrice={prevPriceRef.current} health={health} regime={regime} celestial={status?.celestial}
+              macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
+          </PanelErrorBoundary>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
           {/* Left Column: Volatility, Risk & Timeline */}
           <div className="space-y-4">
             {/* Volatility Metrics - Compact */}
-            <VolatilityMetrics market={market} />
+            <PanelErrorBoundary title="Volatility metrics">
+              <VolatilityMetrics market={market} />
+            </PanelErrorBoundary>
 
             {/* Volatility Chart */}
-            {chartLoading ? <ChartPlaceholder height={200} label="Loading volatility history..." /> : (
-              <VolatilityChart
-                atrData={atrHistory}
-                regimeData={regimeHistory}
-                height={200}
-              />
-            )}
+            <PanelErrorBoundary title="Volatility chart">
+              {chartLoading ? <ChartPlaceholder height={200} label="Loading volatility history..." /> : (
+                <VolatilityChart
+                  atrData={atrHistory}
+                  regimeData={regimeHistory}
+                  height={200}
+                />
+              )}
+            </PanelErrorBoundary>
 
             {/* TP Auto-Management Panel */}
-            <TpOptimizerPanel tpOptimizer={tpOptimizer} />
+            <PanelErrorBoundary title="TP auto-management">
+              <TpOptimizerPanel tpOptimizer={tpOptimizer} />
+            </PanelErrorBoundary>
 
             {/* Size Auto-Management Panel */}
-            <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} />
+            <PanelErrorBoundary title="Size auto-management">
+              <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} />
+            </PanelErrorBoundary>
 
             {/* Fill Time Stats */}
-            <FillTimeStats fillTimeStats={status?.fillTimeStats} effectiveStaleMs={status?.effectiveStaleMs} pendingEntryStaleMs={status?.pendingEntryStaleMs} orderStaleMs={config?.orderStaleMs} />
+            <PanelErrorBoundary title="Fill time stats">
+              <FillTimeStats fillTimeStats={status?.fillTimeStats} effectiveStaleMs={status?.effectiveStaleMs} pendingEntryStaleMs={status?.pendingEntryStaleMs} orderStaleMs={config?.orderStaleMs} />
+            </PanelErrorBoundary>
 
             {/* Risk Limits */}
-            <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
+            <PanelErrorBoundary title="Risk limits">
+              <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
+            </PanelErrorBoundary>
           </div>
 
           {/* Middle Column: Position & Risk */}
           <div className="space-y-4">
             {/* 3D Celestial Visualization */}
             {status?.celestial && (
-              <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
-                <CelestialVisualization
-                  celestial={status.celestial}
-                  pendingOrders={pendingOrdersList}
-                  maxUsdcDeployed={config?.maxUsdcDeployed}
-                  baseCurrency={asset}
-                />
-              </Suspense>
+              <PanelErrorBoundary title="Celestial visualization">
+                <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
+                  <CelestialVisualization
+                    celestial={status.celestial}
+                    pendingOrders={pendingOrdersList}
+                    maxUsdcDeployed={config?.maxUsdcDeployed}
+                    baseCurrency={asset}
+                  />
+                </Suspense>
+              </PanelErrorBoundary>
             )}
 
             {/* Position */}
@@ -207,44 +228,56 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           {/* Right Column: Timeline & Price Chart */}
           <div className="space-y-4">
             {/* Macro Regime Panel */}
-            <MacroRegimePanel config={macroConfig} macro={status?.macro} />
+            <PanelErrorBoundary title="Macro regime">
+              <MacroRegimePanel config={macroConfig} macro={status?.macro} />
+            </PanelErrorBoundary>
 
             {status?.macro && (
-              <LongTermBiasPanel
-                bias={status.macro.longTermBias}
-                autoAggressiveness={status.macro.autoAggressiveness}
-                config={config}
-                presets={presets}
-                exchange={exchange}
-                pairQuery={pairQuery}
-                onConfigUpdate={fetchConfig}
-                addToast={addToast}
-              />
+              <PanelErrorBoundary title="Long-term bias">
+                <LongTermBiasPanel
+                  bias={status.macro.longTermBias}
+                  autoAggressiveness={status.macro.autoAggressiveness}
+                  config={config}
+                  presets={presets}
+                  exchange={exchange}
+                  pairQuery={pairQuery}
+                  onConfigUpdate={fetchConfig}
+                  addToast={addToast}
+                />
+              </PanelErrorBoundary>
             )}
 
             {/* Regime Timeline */}
-            {chartLoading ? <ChartPlaceholder height={60} label="Loading regime timeline..." /> : <RegimeTimeline data={regimeHistory} currentRegime={regime} height={60} />}
+            <PanelErrorBoundary title="Regime timeline">
+              {chartLoading ? <ChartPlaceholder height={60} label="Loading regime timeline..." /> : <RegimeTimeline data={regimeHistory} currentRegime={regime} height={60} />}
+            </PanelErrorBoundary>
 
-            {chartLoading ? <ChartPlaceholder height={280} label="Loading price history..." /> : <RegimePriceChart
-              priceData={priceHistory}
-              regimeData={regimeHistory}
-              currentPrice={priceHistory.length ? undefined : market.lastPrice}
-              anchorPrice={position.anchorPrice}
-              atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
-              kFactor={config?.kFactor}
-              height={280}
-            />}
+            <PanelErrorBoundary title="Price chart">
+              {chartLoading ? <ChartPlaceholder height={280} label="Loading price history..." /> : <RegimePriceChart
+                priceData={priceHistory}
+                regimeData={regimeHistory}
+                currentPrice={priceHistory.length ? undefined : market.lastPrice}
+                anchorPrice={position.anchorPrice}
+                atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
+                kFactor={config?.kFactor}
+                height={280}
+              />}
+            </PanelErrorBoundary>
 
-            <CumulativePnlCard
-              isDryRun={Boolean(isDryRun)}
-              dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
-              fillAggregates={fillAggregates}
-              fillsLoading={fillsLoading}
-              fillsUnavailable={fillsUnavailable}
-            />
+            <PanelErrorBoundary title="Cumulative P&L">
+              <CumulativePnlCard
+                isDryRun={Boolean(isDryRun)}
+                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
+                fillAggregates={fillAggregates}
+                fillsLoading={fillsLoading}
+                fillsUnavailable={fillsUnavailable}
+              />
+            </PanelErrorBoundary>
 
             {/* Configuration Summary */}
-            <ConfigurationSummary config={config} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
+            <PanelErrorBoundary title="Configuration summary">
+              <ConfigurationSummary config={config} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
+            </PanelErrorBoundary>
           </div>
         </div>
 
@@ -317,23 +350,27 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           </Card>
 
           {/* Unresolved placement intents — while any exist the fund refuses new placements */}
-          <PlacementIntentsPanel placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+          <PanelErrorBoundary title="Placement intents">
+            <PlacementIntentsPanel placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+          </PanelErrorBoundary>
 
         </div>
         </>
       ) : null}
 
-      <FilledOrdersSection
-        fillsLoading={fillsLoading}
-        fillsUnavailable={fillsUnavailable}
-        retry={retry}
-        liveFills={liveFills}
-        fillAggregates={fillAggregates}
-        isDryRun={isDryRun}
-        dryRunFilled={dryRunState?.filledOrders}
-        pendingOrdersList={pendingOrdersList}
-        asset={asset}
-      />
+      <PanelErrorBoundary title="Filled orders">
+        <FilledOrdersSection
+          fillsLoading={fillsLoading}
+          fillsUnavailable={fillsUnavailable}
+          retry={retry}
+          liveFills={liveFills}
+          fillAggregates={fillAggregates}
+          isDryRun={isDryRun}
+          dryRunFilled={dryRunState?.filledOrders}
+          pendingOrdersList={pendingOrdersList}
+          asset={asset}
+        />
+      </PanelErrorBoundary>
 
       {/* Operational confirmations: each reads only its own state from the action hooks */}
       <CancelLadderConfirmation
