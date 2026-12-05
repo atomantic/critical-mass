@@ -523,7 +523,7 @@ const planLegacyCycleLinks = (rows, completedCycleIds, currentCycleId) => {
     if (fill.cycleId && fill.cycleId === currentCycleId) continue;
     // A buy folded in by timestamp alone (#705) was never part of the core
     // position the cycle's TP sold — stamping it would book its cost as
-    // consumed by that sell (realized P&L / reserves / closed-trades).
+    // consumed by that sell (realized P&L / reserves).
     if (fill.cycleAttribution === 'timeframe') continue;
     if (fill.side === 'buy' && fill.cycleId && !fill.sellOrderId && completedCycleIds.has(fill.cycleId)) {
       const sellId = cycleSellIds.get(fill.cycleId);

@@ -224,11 +224,16 @@ orders on the fund before restarting it.
 Hourly fund snapshots and full archives now reproduce the presence or absence of
 the accounting files listed below for each included fund. If a snapshot predates
 a file, restore removes the newer
-`closed-trades.json`, `manual-trades.json`, `pending-corrective-buys.json`,
-`fill-ledger.json`, `regime-state.json`, or `state.json`. Missing closed trades and
-an explicit empty trade list therefore both produce zero later trades and P&L.
+`manual-trades.json`, `pending-corrective-buys.json`,
+`fill-ledger.json`, `regime-state.json`, or `state.json`.
 Missing `dry-run-state.json` is removed from the restored fund, so the fund starts
 with no simulation.
+
+`closed-trades.json` is retired (issue #2777): nothing reads or writes it, new
+snapshots and archives leave it out, and restore never removes a copy on disk.
+Restoring an older backup that holds one copies it back unchanged. An entry
+order that only a closed-trade record could prove unbooked is now logged for
+manual review at startup; book it through Manual Trades.
 
 Only these accounting files for restored funds receive absence operations. Other
 funds, rebuildable caches, and machine-local credentials are not removed. Full
@@ -318,7 +323,7 @@ resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
 
 ## Multi-Pair Fund Layout & Legacy Archive Restore
 
-Per-fund state lives under `data/<exchange>/<pair>/` (`state.json`, `regime-state.json`, `fill-ledger.json`, `transactions.tsv`, `chart-data-buffer.json`, `optimizer-cache.json`, `pending-corrective-buys.json`, `regime-engine-running.json`, `dry-run-state.json`, `closed-trades.json`, `manual-trades.json`, `placement-intents.json`). Exchange-scoped context (`long-term-candles-*.json`, `*price-cache-*.json`, `<exchange>-keys.json`) stays at `data/<exchange>/` or `data/`.
+Per-fund state lives under `data/<exchange>/<pair>/` (`state.json`, `regime-state.json`, `fill-ledger.json`, `transactions.tsv`, `chart-data-buffer.json`, `optimizer-cache.json`, `pending-corrective-buys.json`, `regime-engine-running.json`, `dry-run-state.json`, `manual-trades.json`, `placement-intents.json`; older installs may also hold a retired `closed-trades.json`). Exchange-scoped context (`long-term-candles-*.json`, `*price-cache-*.json`, `<exchange>-keys.json`) stays at `data/<exchange>/` or `data/`.
 
 Live startup layout migration (`pair-migration.js`) has been removed; installs still using pre-multi-pair `data/<exchange>/` per-fund files are refused at startup (`src/layout-preflight.js`, exit `78`) and must bridge through [v3.1.0](#minimum-data-layout-v310).
 

@@ -1,6 +1,5 @@
 // @ts-check
 
-const { LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice, isFilledStatus } = require('./shared-utils');
 const { isBuyAlreadyCommitted, isUnsettledBuyRow, measureUnbookedOrderQty } = require('./regime-pure-helpers');
@@ -9,7 +8,6 @@ const celestialHierarchy = require('./celestial-hierarchy');
 /**
  * @typedef {object} EntryTrancheRecoveryDeps
  * @property {import('./regime-engine-context').RegimeEngineCore} core
- * @property {ReturnType<typeof import('./closed-trades').createClosedTrades>} closedTrades
  */
 
 /**
@@ -22,7 +20,6 @@ const createEntryTrancheRecovery = ({
     exchange, productId, baseCurrency, config, logger, positionState, fillLedger, getAdapter,
     lookupOrNull, saveLiveState,
   },
-  closedTrades,
 }) => {
   /**
    * Seal the legacy boolean closure into consumption records (issue #607),
@@ -93,9 +90,10 @@ const createEntryTrancheRecovery = ({
    *     Blind to a body committed without the entry shrinking — rejected
    *     below when it books less than live tranches hold.
    * Both are blind to a pre-#607 sale by a body that is gone AND held a
-   * tranche the entry never shrank for, so an order is also skipped when any
-   * gone body's sale since it started filling is not proven (by its
-   * closed-trade record) to exclude it.
+   * tranche the entry never shrank for, so an order with no #607 consumption
+   * record is also skipped when any sale since it started filling is not a
+   * live body's (issue #2777: the closed-trade records that used to prove
+   * such a sale excluded the order are retired).
    * The missing quantity becomes a body of its own at the cost the ledger
    * shows beyond the tranches bodies hold, and the entry shrinks by it (both saved together, so a
    * restart finds nothing missing). A new body, not a merge: this runs before
@@ -104,14 +102,10 @@ const createEntryTrancheRecovery = ({
    * placed with every other TP-less body at the end of startup.
    *
    * An order NO live body owns, whose every row a gone body stamped (issue
-   * #772), has no live tranche to measure against. Its gone bodies' closed-
-   * trade records stand in for them, but only when they prove how much of
-   * the order those bodies held (provenGoneBodyHolding): each held nothing
-   * but this order, closed with a live-recorded sale, and no other body
-   * sale since the order started filling can have drawn from it. That
-   * figure and the entry's measure must agree, and #607 consumption, where
-   * recorded, must match it; the tranche is then booked at the order's
-   * average cost. Anything short of that is only reported.
+   * #772), has no live tranche to measure against, and nothing on the ledger
+   * says how much of it the gone bodies held. It is only reported for manual
+   * review (the operator books it through Manual Trades); it used to be
+   * booked when closed-trade records proved that figure (retired in #2777).
    *
    * Runs BEFORE sealLegacyClosure so the seal counts the tranche as open
    * rather than as closed by an earlier sale, and before anything that
@@ -121,9 +115,6 @@ const createEntryTrancheRecovery = ({
    */
   const recoverUnbookedOwnedEntryTranches = async () => {
     const EPS = 1e-8;
-    // Two independent quantity measures must agree to within this — a few
-    // roundAsset() steps (8 dp each) of summed closed-trade figures.
-    const HOLDING_TOLERANCE = 5e-8;
     const candidates = [];
     const seenOrders = new Set();
     // Ladder rungs are tracked and shrunk exactly like entries.
@@ -141,10 +132,10 @@ const createEntryTrancheRecovery = ({
       if (!measure.owned) {
         // A body that owned the order and stamped every row of it may be gone
         // (its TP sold) while a tranche it never held is still in the ledger.
-        // Nothing live bounds how much the gone bodies held, so this is booked
-        // only when their closed-trade records prove it (issue #772), and
-        // reported otherwise. Rows no body stamped are booked this boot by
-        // bookStartupOpenEntryPartial / the orphan-buy recovery instead.
+        // Nothing live bounds how much the gone bodies held, so this is only
+        // reported for manual review (issues #772, #2777). Rows no body
+        // stamped are booked this boot by bookStartupOpenEntryPartial / the
+        // orphan-buy recovery instead.
         if (!fillLedger.getFillsForOrder(orderId).some(isUnsettledBuyRow)) {
           candidates.push({ entry, list, orderId, ledger, measure, reportOnly: true });
         }
@@ -171,122 +162,21 @@ const createEntryTrancheRecovery = ({
     // measure sees a closed body's share of an order — and a body committed
     // without the entry shrinking (a post-commit throw, or the pre-#756
     // orphan recovery) inflates the entry's measure by that same share. Only
-    // book an order no gone body's sale could have held part of: one whose
-    // closed-trade record lists its buy orders without this one.
-    const liveBodyIds = new Set((positionState.celestialBodies || []).map(b => b.id));
-    let tradeBySell = null;
-    let allTrades = null;
-    const loadTrades = () => {
-      if (tradeBySell) return;
-      closedTrades.load();
-      allTrades = closedTrades.getAll();
-      tradeBySell = new Map(allTrades.filter(t => t.sellOrderId).map(t => [t.sellOrderId, t]));
-    };
-    /**
-     * Find the first body sale since the order started filling that is not
-     * proven to exclude it. `provenBodyIds` are gone bodies whose share of
-     * the order is already accounted for (the unowned case below).
-     * @returns {Object|null} the offending sell row, or null when none
-     */
-    const unprovenBodySale = (orderId, { skipLiveBodies, provenBodyIds = new Set() }) => {
-      loadTrades();
-      const firstFillAt = Math.min(...fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy').map(f => f.timestamp || 0));
-      for (const f of fillLedger.getAllFills()) {
-        if (f.side !== 'sell' || !f.orderId || (f.timestamp || 0) < firstFillAt) continue;
-        // A body sale is known by its annotation or, where annotation repair
-        // has not run yet, by its closed-trade record.
-        const trade = tradeBySell.get(f.orderId);
-        const bodyId = f.bodyId || trade?.bodyId;
-        if (!trade && !(f.bodyId || f.isBodyOwned || f.isSatellite)) continue;
-        if (skipLiveBodies && bodyId && liveBodyIds.has(bodyId)) continue;
-        if (trade && trade.bodyId && provenBodyIds.has(trade.bodyId)) continue;
-        if (Array.isArray(trade?.buyOrderIds) && !trade.buyOrderIds.includes(orderId)) continue;
-        return f;
-      }
-      return null;
-    };
+    // book an order no gone body's sale could have held part of: with no
+    // consumption record, every sale since the order started filling must be
+    // a live body's (stamped with a live body's id, or the resting TP of a
+    // live body: an offline fill annotation repair has not stamped yet) or a
+    // known foreign sale (untrackedSell). Any other sale, stamped or not,
+    // could be a gone body's and blocks booking.
+    const liveBodies = positionState.celestialBodies || [];
+    const liveBodyIds = new Set(liveBodies.map(b => b.id));
+    const liveTpOrderIds = new Set(liveBodies.map(b => b.tpOrderId).filter(Boolean));
     const goneBodySaleMayHold = (orderId, ledger) => {
       if (ledger.consumedBy) return false;
-      return unprovenBodySale(orderId, { skipLiveBodies: true }) !== null;
-    };
-
-    /**
-     * How much of an order no live body owns the gone bodies that held it
-     * are PROVEN to have held (issue #772), from their closed-trade records.
-     *
-     * Every row of such an order carries a gone body's stamp, so nothing on
-     * the rows or in live state bounds that body's share. A closed-trade
-     * record does, but only when the body held nothing else: `qtySold` and
-     * `holdbackAsset` are body-wide, and a body mixing orders cannot say which
-     * order its sale drew from. So the figure is proven only when:
-     *   - at least one closed-trade record lists the order, every such record
-     *     belongs to a gone body, and every record of those bodies (all their
-     *     sales, partial or full) lists this order and no other;
-     *   - each such body closed (a full, non-partial sale) and every record is
-     *     `source: 'live'` — migrated records may infer holdback from buy
-     *     linkage, so they cannot prove how much the engine booked;
-     *   - every row of the order names one of them (a row marked owned
-     *     without a bodyId could be another gone body's);
-     *   - every body sale since the order started filling — a live body's
-     *     too — is one of theirs or is recorded as excluding the order (a
-     *     merge-snapshot sale writes no closed-trade record, and a live body
-     *     whose snapshot sold part of this order no longer lists it); and
-     *   - #607 consumption, where recorded, agrees: no `__legacy__` seed (the
-     *     seal, or a first sale's seed, already counted the unbooked tranche
-     *     as sold) and Σ consumedBy equals the held figure.
-     * A body's held quantity is what its sales consumed: sold, plus the
-     * holdback booked as reserves on the full fill.
-     * @returns {{heldQty: number}|{reason: string}}
-     */
-    const provenGoneBodyHolding = (orderId, ledger) => {
-      if (ledger.consumedBy && Object.prototype.hasOwnProperty.call(ledger.consumedBy, LEGACY_CONSUMPTION_KEY)) {
-        return { reason: 'its consumption record already counts pre-#607 sales as a lump that may include the tranche' };
-      }
-      loadTrades();
-      const listing = allTrades.filter(t => Array.isArray(t.buyOrderIds) && t.buyOrderIds.includes(orderId));
-      if (listing.length === 0) return { reason: 'no closed-trade record says which body sold its booked part' };
-      const bodyIds = new Set();
-      for (const t of listing) {
-        if (!t.bodyId) return { reason: 'a non-body sale lists it' };
-        if (liveBodyIds.has(t.bodyId)) return { reason: 'a live body sold part of it' };
-        bodyIds.add(t.bodyId);
-      }
-      let heldQty = 0;
-      for (const bodyId of bodyIds) {
-        const sales = allTrades.filter(t => t.bodyId === bodyId);
-        let closed = false;
-        for (const t of sales) {
-          const ids = Array.isArray(t.buyOrderIds) ? t.buyOrderIds : [];
-          if (ids.length === 0 || ids.some(id => id !== orderId)) {
-            return { reason: `body ${String(bodyId).slice(-8)} also held other buys, so its sales do not say how much of this order it held` };
-          }
-          if (t.source !== 'live') return { reason: `body ${String(bodyId).slice(-8)} has a sale with no recorded holdback` };
-          const sold = Number(t.qtySold) || 0;
-          if (t.isPartial) {
-            heldQty += sold;
-          } else {
-            closed = true;
-            heldQty += Math.max(sold + (Number(t.holdbackAsset) || 0), sold);
-          }
-        }
-        if (!closed) return { reason: `body ${String(bodyId).slice(-8)} has no closing sale on record` };
-      }
-      // Every row must be attributable to a proven body: a row marked owned
-      // (isBodyOwned / isSatellite / sellOrderId) without a bodyId could be
-      // another gone body's whose share no record here accounts for.
-      const strayRow = fillLedger.getFillsForOrder(orderId)
-        .find(f => f.side === 'buy' && !bodyIds.has(f.bodyId));
-      if (strayRow) {
-        return { reason: strayRow.bodyId
-          ? `body ${String(strayRow.bodyId).slice(-8)} stamped it but has no sale on record listing it`
-          : 'a row of it names no body, so which body held it is unknown' };
-      }
-      const sale = unprovenBodySale(orderId, { skipLiveBodies: false, provenBodyIds: bodyIds });
-      if (sale) return { reason: `sale ${String(sale.orderId).slice(0, 8)} since it started filling is not proven to exclude it` };
-      if (ledger.consumedBy && Math.abs((Number(ledger.consumedQty) || 0) - heldQty) > HOLDING_TOLERANCE) {
-        return { reason: `its consumption record (${roundAsset(Number(ledger.consumedQty) || 0)}) disagrees with the closed trades (${roundAsset(heldQty)})` };
-      }
-      return { heldQty };
+      const firstFillAt = Math.min(...fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy').map(f => f.timestamp || 0));
+      return fillLedger.getAllFills().some(f => f.side === 'sell' && f.orderId
+        && (f.timestamp || 0) >= firstFillAt && f.untrackedSell !== true
+        && !(f.bodyId ? liveBodyIds.has(f.bodyId) : liveTpOrderIds.has(f.orderId)));
     };
 
     /**
@@ -334,32 +224,11 @@ const createEntryTrancheRecovery = ({
       const buyRows = fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy' && f.size > 0);
       if (reportOnly) {
         // No live body owns the order and gone bodies stamped every row of it
-        // (issue #772). Book only when the closed trades prove what those
-        // bodies held AND that agrees with the entry's own measure; anything
-        // short of that is reported for manual review.
+        // (issue #772). Nothing proves how much those bodies held, so the gap
+        // is reported for manual review and never booked (issue #2777).
         const gap = roundAsset(ledger.size - everBooked);
         if (!(gap > EPS)) continue;
-        const details = { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size };
-        const proof = provenGoneBodyHolding(orderId, ledger);
-        if (!('heldQty' in proof)) {
-          logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: ledger holds ${gap} ${baseCurrency} more than its tracked remainder says was ever booked, and no live body owns the order — possibly a tranche a closed body never held, but ${proof.reason}; manual review required`, { ...details, reason: proof.reason });
-          continue;
-        }
-        const closedGap = roundAsset(ledger.size - proof.heldQty);
-        if (Math.abs(closedGap - gap) > HOLDING_TOLERANCE) {
-          // The entry shrank for more or less than the closed bodies held: a
-          // body committed without the shrink, or one gone without a sale.
-          logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: its tracked remainder says ${gap} ${baseCurrency} was never booked, but the closed bodies that held it leave ${closedGap} ${baseCurrency} — the measures disagree, manual review required`, { ...details, heldQty: proof.heldQty });
-          continue;
-        }
-        const qty = roundAsset(Math.min(gap, closedGap));
-        // The missed rows are not identifiable, and no live tranche's cost can
-        // be subtracted out: the order's average stands in.
-        const body = bookMissedTranche({ list, orderId, qty, unitCost: ledger.cost / ledger.size, buyRows });
-        recovered++;
-        logger.warn(`🔧 [${exchange}] Entry ${orderId.slice(0, 8)}: booked ${qty} ${baseCurrency} the ledger held but neither a live body nor the closed bodies that owned the order recorded (pre-#671 startup ingest) → body ${body.id.slice(-8)} @ ${fmtPrice(body.avgPrice)}`, {
-          ...details, bodyId: body.id, qty, costBasis: body.costBasis, heldQty: proof.heldQty,
-        });
+        logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: ledger holds ${gap} ${baseCurrency} more than its tracked remainder says was ever booked, and no live body owns the order — possibly a tranche a closed body never held; manual review required (book it through Manual Trades if it is unsold)`, { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size });
         continue;
       }
       if (everBooked < measure.trancheQty - EPS) {

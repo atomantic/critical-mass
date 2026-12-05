@@ -185,7 +185,7 @@ const createEngineStatePersistence = ({
    *
    * SINGLE SOURCE OF TRUTH: both fields are derived from buy↔sell pairing
    * in the fill ledger, taking each sell's annotations once per orderId.
-   * closed-trades.json is an audit log only — it is NOT consulted here.
+   * The retired closed-trades.json audit log is never consulted (#2777).
    *
    *   realizedPnL      = Σ per-sell bodyPnl (sell proceeds − prorated cost)
    *   realizedAssetPnL = Σ bodyHoldbackAsset − Σ bodyReservesSoldAsset

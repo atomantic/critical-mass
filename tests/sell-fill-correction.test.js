@@ -8,7 +8,6 @@ const path = require('path');
 const fundPaths = require('../src/fund-paths');
 const configUtils = require('../src/config-utils');
 const regimeStateStore = require('../src/regime-state-store');
-const { createClosedTrades } = require('../src/closed-trades');
 
 const EXCHANGE = 'sell-correction-test';
 const PAIR = 'BTC-USDC';
@@ -39,22 +38,6 @@ const correctedFill = (tradeId, price, netFee) => ({
 
 const position = () => regimeStateStore.loadRegimeState(EXCHANGE, PAIR).position;
 
-const audit = () => {
-  const closed = createClosedTrades(EXCHANGE, PAIR);
-  closed.load();
-  return closed.getAll().find(trade => trade.sellOrderId === 'sell');
-};
-
-// The engine no longer writes closed-trades.json (#2736): a correction leaves
-// the record seeded below exactly as it was.
-const assertAuditUntouched = () => {
-  const trade = audit();
-  near(trade.sellProceeds, 39.96);
-  near(trade.sellFees, 0.04);
-  near(trade.pnl, 5);
-  assert.equal(trade.appliedSellCorrections, undefined);
-};
-
 const seedBookedSell = () => {
   const ledger = createLedger();
   const cycleId = ledger.startNewCycle();
@@ -74,10 +57,6 @@ const seedBookedSell = () => {
 
   regimeStateStore.saveRegimeState({ activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
     celestialBodies: [], appliedSellCorrections: [] }, {}, EXCHANGE, null, null, PAIR);
-  const closed = createClosedTrades(EXCHANGE, PAIR);
-  closed.record({ sellOrderId: 'sell', timestamp: 1, qtySold: 0.02, sellProceeds: 39.96,
-    sellFees: 0.04, costBasis: 34.96, pnl: 5, buyAvgPrice: 1748, holdbackAsset: 0,
-    buyOrderIds: ['buy'], source: 'live' });
   return ledger;
 };
 
@@ -105,7 +84,6 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyPnl, 5.5);
     near(position().realizedPnL, 5.5);
     near(config.maxUsdcDeployed, 1000.5);
-    assertAuditUntouched();
 
     ledger = createLedger();
     ledger.ingestFill(correctedFill('actual-b', 1950, 0.03));
@@ -116,7 +94,6 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyHoldbackAsset, 0);
     near(position().realizedPnL, 4.99);
     near(config.maxUsdcDeployed, 999.99);
-    assertAuditUntouched();
     assert.deepEqual(ledger.getBuyOrderConsumption('buy').consumedBy, { sell: 0.02 });
     assert.equal(ledger.getFillsForOrder('sell').reduce((sum, row) => sum + row.size, 0), 0.02);
     near(ledger.getFillsForOrder('sell').reduce((sum, row) => sum + row.quoteAmount, 0), 40);
@@ -125,7 +102,6 @@ describe('terminal sell economic reconciliation (#837)', () => {
     assert.equal(ledger.ingestFill(correctedFill('actual-a', 2050, 0.02)).ingested, false);
     assert.equal(ledger.ingestFill(correctedFill('actual-b', 1950, 0.03)).ingested, false);
     near(config.maxUsdcDeployed, 999.99);
-    assertAuditUntouched();
   });
 
   it('leaves a real excess tranche unbooked and its capital-credit watermark available', () => {
@@ -167,7 +143,6 @@ describe('terminal sell economic reconciliation (#837)', () => {
     near(ledger.getSellBooking('sell').bodyPnl, 6.98);
     near(position().realizedPnL, 6.98);
     near(config.maxUsdcDeployed, 1001.98);
-    assertAuditUntouched();
     assert.equal(ledger.getRecordedSizeForOrder('sell'), 0.02);
   });
 
@@ -210,7 +185,6 @@ describe('terminal sell economic reconciliation (#837)', () => {
       near(ledger.getSellBooking('sell').bodyPnl, 6.98);
       near(position().realizedPnL, 6.98);
       near(config.maxUsdcDeployed, 1001.98);
-      assertAuditUntouched();
       assert.equal(ledger.getFillsForOrder('sell').filter(row =>
         row.sellEconomicCorrections?.some(correction => correction.id === actual.tradeId && correction.status === 'applied')).length, 1);
     });

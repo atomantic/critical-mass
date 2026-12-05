@@ -8,10 +8,14 @@ const backup = require('../../src/backup-service');
 const { restoreBackup } = require('./restore-backup');
 const fundPaths = require('../../src/fund-paths');
 const dryRun = require('../../src/dry-run-state');
-const { createClosedTrades } = require('../../src/closed-trades');
-const { createFillLedger } = require('../../src/fill-ledger');
 
-const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
+/**
+ * closed-trades.json is retired (#2777): a copy on disk at backup time is not
+ * captured, and a restore leaves the live copy as it is.
+ * @param {import('node:test').TestContext} t
+ * @param {'hourly'|'full'} format
+ */
+const exerciseFundRestoreGeneration = async (t, format) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-restore-generation-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dataDir = path.join(root, 'data');
@@ -25,7 +29,7 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
   write(path.join(dataDir, 'coinbase', 'ETH-USDC', 'chart-data-buffer.json'), { cacheOnly: true });
   write(path.join(fund, 'fill-ledger.json'), []);
   write(path.join(fund, 'regime-state.json'), { position: {} });
-  if (explicitEmpty) write(path.join(fund, 'closed-trades.json'), []);
+  write(path.join(fund, 'closed-trades.json'), []);
   const saved = format === 'hourly' ? backup.createFundStateBackup({ paths }) : await backup.createBackup({ paths });
   assert.equal(saved.success, true, JSON.stringify(saved));
 
@@ -46,8 +50,6 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
   ];
   for (const file of protectedFiles) write(file, { preserve: path.basename(file) });
   const originals = protectedFiles.map(file => fs.readFileSync(file));
-  const cold = () => { const reader = createClosedTrades('coinbase', 'BTC-USDC'); reader.load(); return reader; };
-  assert.equal(cold().getTotalPnL(), 25, 'later sale really reaches the cold consumer');
 
   const restored = format === 'hourly'
     ? backup.restoreFundStateBackup(saved.snapshotId, 'coinbase', 'BTC-USDC', { paths })
@@ -55,13 +57,8 @@ const exerciseFundRestoreGeneration = async (t, format, explicitEmpty) => {
   assert.equal(restored.success, true, JSON.stringify(restored));
   const ledger = JSON.parse(fs.readFileSync(path.join(fund, 'fill-ledger.json'), 'utf8'));
   assert.deepEqual(ledger, []);
-  const reader = cold();
-  const fillLedger = createFillLedger('coinbase', 'BTC-USDC', 'BTC-USDC');
-  fillLedger.load();
-  reader.migrateFromFills(fillLedger);
-  assert.equal(reader.getCount(), 0);
-  assert.equal(reader.getTotalPnL(), 0);
-  assert.equal(fs.existsSync(path.join(fund, 'closed-trades.json')), explicitEmpty);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fund, 'closed-trades.json'), 'utf8')), [{ sellOrderId: 'later-sell', pnl: 25 }],
+    'the retired closed-trades.json is neither backed up nor touched by restore');
   for (const name of ['manual-trades.json', 'pending-corrective-buys.json', 'state.json']) {
     assert.equal(fs.existsSync(path.join(fund, name)), false, `${name} must return to absence`);
   }

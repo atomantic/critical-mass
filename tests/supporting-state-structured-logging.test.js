@@ -7,7 +7,6 @@ describe('supporting state structured logging', () => {
   it('keeps persistent trading-state modules off direct console calls', () => {
     for (const relativePath of [
       '../src/dry-run-state.js',
-      '../src/closed-trades.js',
       '../src/manual-trades.js',
       '../src/chart-data-buffer.js',
     ]) {
