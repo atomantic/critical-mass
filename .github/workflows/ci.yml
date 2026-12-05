@@ -70,19 +70,3 @@ jobs:
 
       - name: Build admin UI
         run: npm run build
-
-  build:
-    # Preserve the check name configured in the main branch ruleset.
-    name: build (26.x)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [backend-tests, admin]
-    if: ${{ always() }}
-    steps:
-      - name: Require all CI jobs to succeed
-        env:
-          BACKEND: ${{ needs.backend-tests.result }}
-          ADMIN: ${{ needs.admin.result }}
-        run: |
-          printf 'Backend: %s\nAdmin: %s\n' "$BACKEND" "$ADMIN"
-          [[ "$BACKEND" == success && "$ADMIN" == success ]]

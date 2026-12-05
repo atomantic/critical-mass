@@ -92,12 +92,15 @@ test('image publication runs only for a newly created tag, and latest only throu
   assert.doesNotMatch(dispatch, /publish_latest/);
 });
 
-test('the required CI check keeps its name, needs both test jobs and runs after failures', () => {
+test('the required CI jobs keep their check names and run on every PR to main', () => {
   assert.match(ciWorkflow, /^name: CI$/m);
-  const build = jobBlock(ciWorkflow, 'build');
-  assert.match(build, /^    name: build \(26\.x\)$/m);
-  assert.match(build, /^    needs: \[backend-tests, admin\]$/m);
-  assert.match(build, /^    if: \$\{\{ always\(\) \}\}$/m);
+  assert.match(ciWorkflow, /^  pull_request:\n    branches: \[main\]\n  push:\n    branches: \[main\]$/m);
+  for (const check of ['backend-tests', 'admin']) {
+    const job = jobBlock(ciWorkflow, check);
+    assert.doesNotMatch(job, /^    (?:name|if):/m);
+    assert.match(job, /^    runs-on:/m);
+  }
+  assert.doesNotMatch(ciWorkflow, /^  build:/m);
 });
 
 function workflowScript(workflow, step) {
@@ -107,20 +110,6 @@ function workflowScript(workflow, step) {
   assert.ok(script, `Found shell script for ${step}`);
   return script[1].replace(/^ {10}/gm, '');
 }
-
-test('the required CI check fails for a non-success result in any dependency', () => {
-  const script = workflowScript(ciWorkflow, 'Require all CI jobs to succeed');
-  assert.match(ciWorkflow, /BACKEND: \$\{\{ needs\.backend-tests\.result \}\}/);
-  assert.match(ciWorkflow, /ADMIN: \$\{\{ needs\.admin\.result \}\}/);
-  const success = { BACKEND: 'success', ADMIN: 'success' };
-  const run = (env) => execFileSync('bash', ['-c', script], { env, stdio: 'pipe' });
-  assert.doesNotThrow(() => run(success));
-  for (const job of Object.keys(success)) {
-    for (const result of ['failure', 'cancelled', 'skipped']) {
-      assert.throws(() => run({ ...success, [job]: result }), { status: 1 });
-    }
-  }
-});
 
 const amd64Digest = 'sha256:' + 'a'.repeat(64);
 const arm64Digest = 'sha256:' + 'b'.repeat(64);
