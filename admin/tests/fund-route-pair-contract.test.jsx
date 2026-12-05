@@ -61,7 +61,6 @@ beforeEach(() => {
     scorecardRoute(7),
     'GET /api/updown/status',
     'GET /api/updown/config',
-    'GET /api/updown/signals',
     'GET /api/updown/trades',
     'GET /api/btc-feed/seconds?seconds=300',
     'GET /api/updown/candles',

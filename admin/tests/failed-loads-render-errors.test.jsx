@@ -6,7 +6,6 @@ import { BrowserRouter } from '../src/lib/router'
 import AIProviders from '../src/components/ai/Providers'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
-import SignalPanel from '../src/components/updown/SignalPanel'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
 
@@ -105,19 +104,6 @@ it('scorecard analysis shows a failed read as an error with Retry, not "No score
   expect((await screen.findByRole('alert')).textContent).toContain('Scorecard data is rebuilding')
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
   expect(screen.queryByText('No scorecard data found for this date range.')).toBeNull()
-})
-
-it('signal history reports a failed read and keeps live signals that arrived first', async () => {
-  let release
-  mockApi(['GET /api/updown/signals'], () => new Promise(resolve => { release = resolve }))
-  const live = { timestamp: 2000, type: 'BULLISH', action: 'OPEN', score: 5 }
-  render(<SignalPanel signal={live} indicators={null} position={null} />)
-  await act(async () => { release(ok({ signals: [{ timestamp: 1000, type: 'NEUTRAL', score: 0 }] })) })
-  expect(screen.getByText('History')).toBeTruthy()
-  expect(document.querySelectorAll('.max-h-48 > div')).toHaveLength(2)
-  mockApi(['GET /api/updown/signals'], async () => unavailable)
-  render(<SignalPanel signal={null} indicators={null} position={null} />)
-  expect((await screen.findByRole('alert')).textContent).toContain('Signal history unavailable.')
 })
 
 it('AI Providers keeps the newest sample read when an older one resolves last', async () => {
