@@ -269,6 +269,31 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     });
   }
 
+  it('uses the fee floor when dynamic markup is lower for a mid-size satellite', () => {
+    const { api, config } = make();
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 15;
+    const b = body('buy-1', 0.02, 50_000);
+
+    const plan = api.planBodyTp(b);
+
+    // 0.2% round-trip fees plus $0.01 on a $1,000 cost basis, grossed up for 50% holdback.
+    assert.equal(plan.skip, undefined);
+    assert.equal(plan.tpPrice, 50_201);
+    assert.ok(plan.holdbackQty >= 0.00000001);
+  });
+
+  it('honors a 1% manual TP for a mid-size satellite', () => {
+    const { api, config } = make();
+    config.tpMaxPercent = 15;
+    const b = { ...body('buy-1', 0.02, 50_000), manualTpPct: 1 };
+
+    const plan = api.planBodyTp(b);
+
+    assert.equal(plan.skip, undefined);
+    assert.equal(plan.tpPrice, 50_500);
+  });
+
   it('sizeBodyTpAt reports dust when even the full body is below the exchange minimum', () => {
     const { api, live } = make();
     live.productDetails = { baseMinSize: '0.3', baseIncrement: '0.01' };
