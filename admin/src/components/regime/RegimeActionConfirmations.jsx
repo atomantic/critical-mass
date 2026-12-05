@@ -50,7 +50,7 @@ export function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargets
     >
       <p className="text-gray-400 text-xs mb-4">
         {recoveryTargetsEnabled
-          ? "Aborts if any TP has a partial fill. A combined body far below cost gets a recovery target from the moving averages instead, never below a profit. Otherwise the final TP% is capped at the highest body's pre-merge TP%, so the combined sell price can only move down."
+          ? "Aborts if any TP has a partial fill. A combined body that qualifies for Recovery Targets can get a new take-profit price based on the moving averages and the profitability floor."
           : "Aborts if any TP has a partial fill. Final TP% is capped at the highest body's pre-merge TP%, so the combined sell price can only move down."}
       </p>
     </ConfirmDialog>

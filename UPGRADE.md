@@ -233,7 +233,7 @@ with no simulation.
 snapshots and archives leave it out, and restore never removes a copy on disk.
 Restoring an older backup that holds one copies it back unchanged. An entry
 order that only a closed-trade record could prove unbooked is now logged for
-manual review at startup; book it through Manual Trades.
+manual review at startup.
 
 Only these accounting files for restored funds receive absence operations. Other
 funds, rebuildable caches, and machine-local credentials are not removed. Full

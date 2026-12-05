@@ -104,7 +104,7 @@ const createEntryTrancheRecovery = ({
    * An order NO live body owns, whose every row a gone body stamped (issue
    * #772), has no live tranche to measure against, and nothing on the ledger
    * says how much of it the gone bodies held. It is only reported for manual
-   * review (the operator books it through Manual Trades); it used to be
+   * review; it used to be
    * booked when closed-trade records proved that figure (retired in #2777).
    *
    * Runs BEFORE sealLegacyClosure so the seal counts the tranche as open
@@ -228,7 +228,7 @@ const createEntryTrancheRecovery = ({
         // is reported for manual review and never booked (issue #2777).
         const gap = roundAsset(ledger.size - everBooked);
         if (!(gap > EPS)) continue;
-        logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: ledger holds ${gap} ${baseCurrency} more than its tracked remainder says was ever booked, and no live body owns the order — possibly a tranche a closed body never held; manual review required (book it through Manual Trades if it is unsold)`, { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size });
+        logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: ledger holds ${gap} ${baseCurrency} more than its tracked remainder says was ever booked, and no live body owns the order — possibly a tranche a closed body never held; manual review required`, { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size });
         continue;
       }
       if (everBooked < measure.trancheQty - EPS) {

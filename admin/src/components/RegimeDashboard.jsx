@@ -347,7 +347,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         open={collapseAllConfirm}
         busy={collapsingAll}
         bodyCount={status?.celestial?.bodies?.length || 0}
-        recoveryTargetsEnabled={macroConfig?.recoveryTargetsEnabled === true}
+        recoveryTargetsEnabled={!isDryRun && macroConfig?.recoveryTargetsEnabled === true}
         onClose={() => setCollapseAllConfirm(false)}
         onConfirm={handleCollapseAll}
       />

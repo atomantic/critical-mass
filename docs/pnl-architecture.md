@@ -390,7 +390,7 @@ When reviewing changes that touch P&L code, verify:
    writes it, and new backups leave it out; a leftover copy stays on disk
    untouched. Entry-tranche recovery no longer takes a closed-trade record as
    proof: an entry order it cannot prove from the ledger and live bodies is
-   reported for manual review (book it through Manual Trades), never booked.
+   reported for manual review and left unbooked.
 6. **UI summary totals are summed from per-cycle pnl**, not sourced
    independently. Cycle rows and grand total agree by construction.
 7. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy

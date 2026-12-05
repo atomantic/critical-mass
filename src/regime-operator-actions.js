@@ -185,7 +185,7 @@ const createOperatorActions = ({
    * Manually merge a body into the next-highest body by TP price.
    * Cancels both TPs, combines all buys, re-places a single merged TP.
    * @param {string} bodyId - ID of the source body (lower TP) to roll up
-   * @returns {Promise<{success: boolean, message: string, mergedBody?: Object}>}
+   * @returns {Promise<{success: boolean, message: string, mergedBody?: Object, skipped?: boolean}>}
    */
   // Inner merge primitive — assumes the caller holds the merge lock (see the
   // manualMergeBody wrapper). opts.targetId forces a specific merge target
@@ -193,7 +193,7 @@ const createOperatorActions = ({
   // a restored sub-min body can carry a stale tpPrice); opts.label customises
   // the log prefix (#189).
   const _mergeBodyImpl = async (bodyId, opts = {}) => {
-    const { targetId = null, label = 'Manual roll-up' } = opts;
+    const { targetId = null, label = 'Manual roll-up', canBegin } = opts;
     if (!getIsRunning()) {
       return { success: false, message: 'Engine not running' };
     }
@@ -248,6 +248,11 @@ const createOperatorActions = ({
           return { success: false, message: `${which} body ${body.id.slice(-8)} has a partially filled TP order (${orderStatus.filledSize} filled) — cannot merge` };
         }
       }
+    }
+
+    // Automatic callers can lose eligibility during the exchange reads.
+    if (canBegin && !canBegin()) {
+      return { success: false, skipped: true, message: 'Merge is no longer eligible' };
     }
 
     logger.info(`🔗 [${exchange}] ${label}: merging body ${source.id.slice(-8)} (TP ${fmtPrice(source.tpPrice)}) → ${target.id.slice(-8)} (TP ${fmtPrice(target.tpPrice)})`);
@@ -401,7 +406,7 @@ const createOperatorActions = ({
    * with an operator roll-up or the reconcile loop (#189). Nested callers that
    * already hold the lock (rollupAllBodies) reenter rather than self-deadlocking.
    * @param {string} bodyId
-   * @param {{targetId?: string, label?: string}} [opts]
+   * @param {{targetId?: string, label?: string, canBegin?: () => boolean}} [opts]
    */
   const manualMergeBody = async (bodyId, opts = {}) =>
     engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts));
@@ -520,6 +525,12 @@ const createOperatorActions = ({
     return { success: false, message: `Existing TP ${reason}`, status: state };
   };
 
+  // Hold the same structure lock as the recovery reprice so an operator edit
+  // cannot race either recovery phase. Fills can still book during cancellation.
+  /** @param {() => Promise<{success: boolean, message: string, status?: Object}>} edit */
+  const withTpEditLock = async (edit) => engineLocks.withReconcileLock(edit)
+    || { success: false, message: engineLocks.describeBusy('structure') };
+
   /**
    * Manually set the TP% for a specific celestial body.
    * Cancels the existing TP, then re-places it at the specified percentage above avgPrice.
@@ -528,7 +539,7 @@ const createOperatorActions = ({
    * @param {number} tpPct - Desired TP% (e.g. 2.5 means 2.5% above avgPrice)
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
-  const setBodyTpPercent = async (bodyId, tpPct) => {
+  const setBodyTpPercent = (bodyId, tpPct) => withTpEditLock(async () => {
     if (!getIsRunning()) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
     if (!Number.isFinite(tpPct) || tpPct <= 0) return { success: false, message: 'tpPct must be a positive number' };
@@ -574,7 +585,7 @@ const createOperatorActions = ({
       message: `TP set to ${body.tpPrice ? fmtPrice(body.tpPrice) : `${tpPct.toFixed(2)}%`} for body ${bodyId.slice(-8)}`,
       status: state,
     };
-  };
+  });
 
   /**
    * Manually set the TP limit price for a specific celestial body.
@@ -605,7 +616,7 @@ const createOperatorActions = ({
    * @param {string} bodyId
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
-  const clearBodyManualTp = async (bodyId) => {
+  const clearBodyManualTp = (bodyId) => withTpEditLock(async () => {
     if (!getIsRunning()) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
 
@@ -640,7 +651,7 @@ const createOperatorActions = ({
       message: `TP for body ${bodyId.slice(-8)} is automatic again at ${fmtPrice(body.tpPrice)}`,
       status: state,
     };
-  };
+  });
 
   /**
    * Preview what a ladder rebuild would place (dry calculation, no orders)

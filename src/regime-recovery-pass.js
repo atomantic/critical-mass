@@ -45,7 +45,7 @@ const COLLAPSE_RETRY_MS = 300_000;
  *   getMacroRegime: () => ({ getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels } | null),
  *   getMarketState: () => { lastPrice: number },
  *   tpPlacementInFlight: Set<string>,
- *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string}) => Promise<{success: boolean, message: string}>,
+ *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string, canBegin?: () => boolean}) => Promise<{success: boolean, message: string, skipped?: boolean}>,
  *   getIsRunning: () => boolean,
  *   isSafeMode: () => boolean,
  *   didLastMetricsFetchFail: () => boolean,
@@ -147,8 +147,22 @@ const createRecoveryPass = ({
         }
         // Set before the cancel, so a re-place by the cancel's own outcome
         // handling (a sale booked during the cancel) uses the new target too.
+        const previousRecovery = body.recovery;
+        const previousOrderId = body.tpOrderId;
         if (action.recovery) body.recovery = action.recovery;
-        if (await cancelBodyTpForReplace(body, 'Recovery retarget') !== 'cancelled') continue;
+        let outcome;
+        try {
+          outcome = await cancelBodyTpForReplace(body, 'Recovery retarget');
+        } finally {
+          // An unresolved cancel leaves the old sell live. Keep its target
+          // label, unless a fill or hand-back already changed the body.
+          if ((!outcome || outcome === 'unresolved') && body.tpOrderId === previousOrderId
+              && body.recovery === action.recovery) {
+            if (previousRecovery) body.recovery = previousRecovery;
+            else delete body.recovery;
+          }
+        }
+        if (outcome !== 'cancelled') continue;
         // The sell is gone: re-place it even if the pass went inactive during
         // the cancel, so the body is never left without a TP.
         if (await placeBodyTp(body)) {
@@ -194,14 +208,19 @@ const createRecoveryPass = ({
         // Each merge awaits the exchange. Stop quietly (no backoff) once the
         // pass is inactive or the target no longer qualifies; skip a member
         // that no longer does, e.g. one the operator just gave a manual target.
-        if (!isActive() || !stillCollapsible(pick.targetId)) return;
+        if (!isActive() || !stillCollapsible(pick.targetId)) break;
         if (!stillCollapsible(id)) continue;
-        const result = await manualMergeBody(id, { targetId: pick.targetId, label: 'Auto-collapse' })
+        const result = await manualMergeBody(id, {
+          targetId: pick.targetId,
+          label: 'Auto-collapse',
+          canBegin: () => isActive() && stillCollapsible(pick.targetId) && stillCollapsible(id),
+        })
           .catch((err) => ({ success: false, message: err.message }));
         if (!result.success) {
+          if ('skipped' in result && result.skipped) continue;
           collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
           logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
-          return;
+          break;
         }
         merged.push(id);
       }

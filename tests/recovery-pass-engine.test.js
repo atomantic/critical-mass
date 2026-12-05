@@ -9,6 +9,7 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { deferred } = require('./helpers/deferred');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-recovery-pass-test');
@@ -245,6 +246,49 @@ describe('recovery pass engine wiring', () => {
 });
 
 describe('auto-collapse through the real engine locks', () => {
+  it('serializes manual edits and rechecks the setting before cancelling a merge leg', async () => {
+    const lookupStarted = deferred();
+    const releaseLookup = deferred();
+    const cancels = [];
+    const planet = trackedBody('planet', 51405, 0.1);
+    const small = trackedBody('small', 50000, 0.05);
+    let lookups = 0;
+    const eng = makeRecoveryEngine({
+      bodies: [planet, small],
+      adapter: {
+        getOrder: async () => {
+          if (++lookups === 3) {
+            lookupStarted.resolve(null);
+            await releaseLookup.promise;
+          }
+          return { filledSize: 0, status: 'OPEN' };
+        },
+      },
+      executor: {
+        cancelBodyTpOrder: async (id) => { cancels.push(id); return { cancelled: true }; },
+      },
+    });
+    for (const b of [planet, small]) sizeRestingTp(eng, b);
+
+    const pass = eng._test.runRecoveryPass();
+    await lookupStarted.promise;
+    let manualEdit;
+    try {
+      manualEdit = await eng.setBodyTpPercent(small.id, 20);
+      eng.updateConfig({ recoveryTargetsEnabled: false });
+    } finally {
+      releaseLookup.resolve(null);
+    }
+    const result = await pass;
+
+    assert.equal(manualEdit.success, false);
+    assert.match(manualEdit.message, /progress|busy/i);
+    assert.equal(result.collapsed, null);
+    assert.deepEqual(cancels, []);
+    assert.equal(small.tpOrderId, 'tp-small');
+    assert.ok(small.manualTpPct > 0, 'turning recovery off hands the sell back unchanged');
+  });
+
   it('a reconcile tick merges a same-source group into its largest body, smallest first', async () => {
     const cancels = [];
     const places = [];
