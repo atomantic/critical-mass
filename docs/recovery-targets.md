@@ -13,8 +13,9 @@ at the same average. Off by default; requires Macro Regime. Sources: `src/recove
 - **Floor** (minimum profitable price): `planBodyTp(body, { overrideTpPct: 0 }).tpPrice`. It is always computed with
   that call, never with a second formula. It includes the fee floor
   `(2·feeRate + $0.01/costBasis)/(1 − holdbackRatio)`, the 1-satoshi holdback floor, price rounding and the
-  P&L bump loop (estimated USD P&L at least $0.01, holdback at least 1 sat). The holdback floor has a known
-  units bug that raises it for mid-size bodies (GitHub issue #2780); the floor inherits whatever `planBodyTp` computes.
+  P&L bump loop (estimated USD P&L at least $0.01, holdback at least 1 sat). The floor inherits whatever
+  `planBodyTp` computes, so a change to those inputs (such as the #2780 holdback-floor fix) moves it with no
+  recovery-side change.
 - **Levels**: `ema200h`, `ema20d`, `ema50d`. A level is available when it is a finite number above 0.
 - **Stranded body**: an auto body carrying `body.recovery`.
 
