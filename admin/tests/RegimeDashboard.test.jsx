@@ -6,7 +6,7 @@ import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardD
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [] }))
+const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [], failingPanel: null }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: fixture.livePrices, atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 // The dashboard renders outside a Router; keep the real router exports and stub only <Link>.
 vi.mock('../src/lib/router', async (importOriginal) => ({
@@ -14,10 +14,16 @@ vi.mock('../src/lib/router', async (importOriginal) => ({
   Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a>,
 }))
 // Canvas/WebGL/chart engines are separately covered by the browser smoke harness.
-vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
+vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => {
+  if (fixture.failingPanel === 'Price chart') throw new Error('Invalid candle data')
+  return <div>Price chart</div>
+} }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
-vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => <div>Celestial visualization</div> }))
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => {
+  if (fixture.failingPanel === 'Celestial visualization') throw new Error('Invalid orbit data')
+  return <div>Celestial visualization</div>
+} }))
 
 function runningStatus() {
   return {
@@ -68,12 +74,41 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks()
   fixture.livePrices = []
+  fixture.failingPanel = null
 })
 
 async function renderDashboard() {
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
   await screen.findByRole('heading', { name: 'Risk Limits' })
 }
+
+describe('RegimeDashboard panel errors', () => {
+  it.each([
+    ['Price chart', 'Invalid candle data', 'Celestial visualization'],
+    ['Celestial visualization', 'Invalid orbit data', 'Price chart'],
+  ])('keeps trading controls mounted when the %s throws', async (panel, message, healthyPanel) => {
+    const dashboard = <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
+    const { rerender } = render(dashboard, { onCaughtError: () => {} })
+    await screen.findByText(panel)
+    const position = screen.getByRole('heading', { name: 'Position', exact: true })
+    const openOrders = screen.getByRole('heading', { name: 'Open Orders' })
+    const filter = screen.getByRole('textbox', { name: 'Filter open orders by ID' })
+    fireEvent.change(filter, { target: { value: 'ladder-1' } })
+
+    fixture.failingPanel = panel
+    rerender(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('heading', { name: `${panel} unavailable` })).toBeTruthy()
+    expect(within(alert).getByText(message)).toBeTruthy()
+    expect(await screen.findByText(healthyPanel)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
+    expect(screen.getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Open Orders' })).toBe(openOrders)
+    expect(screen.getByRole('textbox', { name: 'Filter open orders by ID' })).toBe(filter)
+    expect(filter.value).toBe('ladder-1')
+  })
+})
 
 describe('RegimeDashboard progressive paint', () => {
   function deferredFetch(pending) {
