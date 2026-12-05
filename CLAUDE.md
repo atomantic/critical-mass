@@ -47,7 +47,7 @@ For P&L and APY calculations, always trace the full data flow from raw fills →
 
 ## P&L Model — Read Before Changing `fill-ledger*.js`, `regime-engine.js`, or Filled Orders UI
 
-This engine flips buy orders profitably. The accounting unit is the **cycle**, structured as **buy(n) → sell(1)**: many buys accumulate, then one TP sell closes them. **Cycles are atomic** — a sell only consumes its own cycle's buys (the one cross-cycle exception is the operator-triggered "Collapse All" merge action). Do NOT model this as FIFO over the global ledger: cycle pairing (`computeRealizedFromCyclePairs` in `fill-ledger-realized.js`) is the only realized-P&L model.
+This engine flips buy orders profitably. The accounting unit is the **cycle**, structured as **buy(n) → sell(1)**: many buys accumulate, then one TP sell closes them. **Cycles are atomic** — a sell only consumes its own cycle's buys (body merges — operator roll-up / Collapse All, dust consolidation, recovery auto-collapse — are the designed cross-cycle exception). Do NOT model this as FIFO over the global ledger: cycle pairing (`computeRealizedFromCyclePairs` in `fill-ledger-realized.js`) is the only realized-P&L model.
 
 **Holdback is the design, not a partial fill.** A body buys X asset, then the engine places a TP for `body.assetOnOrder = X − planned_holdback`. The TP fills 100% of `assetOnOrder` and the remainder (`body.assetQty − summary.totalSize`) is intentionally retained as asset-side profit. This is why `summary.totalSize === body.assetQty` is NEVER true on a healthy fill, and why `classifyTpFill` in `src/regime-sell-booking.js` prorates cost basis: `proratedCostBasis = body.costBasis × (summary.totalSize / body.assetQty)`. The "partial fill" case worth guarding against is `summary.totalSize < body.assetOnOrder` (TP placed for X, exchange filled <X) — distinct from designed holdback.
 
@@ -64,6 +64,6 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 
 ## Reference Docs (`docs/`)
 - **Accounting & execution:** `docs/pnl-architecture.md`, `docs/fill-ledger-sell-linkage.md`, `docs/buy-fill-booking.md`, `docs/regime-fill-read-api.md`
-- **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`
+- **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`, `docs/recovery-targets.md`
 - **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`
 - **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/gateway-http-dependency.md`, `docs/admin-react19-migration.md`, `docs/perf-route-audit.md`, `docs/RELEASING.md`, `UPGRADE.md`

@@ -16,9 +16,9 @@ buy(n) → sell(1)
 ```
 
 Many buys accumulate inside a body; one TP sell closes them. **Cycles are
-atomic** — a sell only consumes its own cycle's buys. The one designed
-exception is the operator-triggered "Collapse All" merge, which deliberately
-spans cycles.
+atomic** — a sell only consumes its own cycle's buys. The designed
+exception is body merges (operator roll-up / Collapse All, dust consolidation,
+recovery auto-collapse), which deliberately span cycles.
 
 ### Holdback is intentional
 
@@ -239,8 +239,9 @@ These all happened in production. Review the relevant entry before changing P&L 
 - **Original fix**: UI Summary read `position.realizedPnL` (FIFO) directly.
 - **Why superseded**: the rationale was "sells span cycles; FIFO is the only
   honest answer." The engine actually enforces atomic cycles (verified
-  2026-05-14: 99.8% atomicity across all live ledgers; the one cross-cycle
-  case is the operator-triggered Collapse All). FIFO actively diverges from
+  2026-05-14: 99.8% atomicity across all live ledgers; the cross-cycle
+  cases are body merges: operator roll-up / Collapse All, dust consolidation,
+  recovery auto-collapse). FIFO actively diverges from
   the cycle-pair sum because of designed holdback, so it's wrong as a
   summary.
 - **Current rule**: UI summary sums per-cycle pnl. Engine summary derives
