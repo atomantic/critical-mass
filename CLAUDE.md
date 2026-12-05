@@ -13,7 +13,7 @@
 - `src/` — Core backend modules: regime engine (`regime-*.js`, `celestial-hierarchy.js`, `order-executor.js`), fill accounting (`fill-ledger*.js`, `closed-trades.js`, `apy-calculator.js`), adapters (`adapters/{coinbase,gemini,cryptocom}/`), HTTP routes (`routes/`), UpDown prediction (`updown/`), Sentinel (`sentinel/`), Arbitrage (`arbitrage/`), BTC 1s feed (`btc-feed/`), legacy Simple DCA records (`dca-converter.js`, `dca-conversion-transaction.js`, `dca-legacy-state.js`, `dca-deprecation.js`: read-only inventory and Convert DCA; the Simple DCA engine itself is removed).
 - `shared/` — Pure ESM (`.mjs`) modules shared between Node backend (loaded synchronously) and React admin UI (`cycle-pairing.mjs`, `regime-fill-aggregates.mjs`, `transactions-regime-pnl.mjs`, `celestial-tiers.mjs`, `signal-actions.mjs`, etc.). `regime-fields.mjs` defines regime defaults, validation, preset values and editor metadata.
 - `admin/` — React 19 + Vite + Tailwind + Three.js (`@react-three/fiber`) UI. Owned chart primitives (`admin/src/components/charts/primitives/`, `admin/src/lib/chart-math.js`) and local Three.js helpers (`admin/src/components/celestial/`).
-- `scripts/` — Test runner (`test.js`), typecheck ratchet (`typecheck.js`), PM2/dev launchers (`pm2-stack.js`, `dev.js`), changelog folder (`fold-changelog.js`), and offline backtest/audit tools.
+- `scripts/` — Test runner (`test.js`), PM2/dev launchers (`pm2-stack.js`, `dev.js`), changelog folder (`fold-changelog.js`), and offline backtest/audit tools.
 
 ## Verification & Development Commands
 Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapper (never bare `node --test`, which lacks data-dir isolation and preloads):
@@ -21,12 +21,12 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm test -- tests/<file>.test.js` — run one test file (supports `--test-name-pattern="..."`)
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`)
 - `npm run lint:admin` — ESLint on `admin/`
-- `npm run typecheck` — `tsc --noEmit -p jsconfig.json` ratcheted against `typecheck-baseline.json` (run `npm run typecheck -- --update` after fixing errors to lower the baseline when convenient; never raise it without justification)
+- `npm run typecheck` — plain `tsc --noEmit -p jsconfig.json` (after the install check); it must exit 0, with no `@ts-ignore`, `@ts-nocheck` or `@ts-expect-error` to get there
 - `npm run build` — build production admin UI to `admin/dist`
 - `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`)
 - **Linked worktrees** (`git worktree add ../<name>`): before running anything, link the main checkout's installs instead of reinstalling — `ln -s "$REPO_ROOT/node_modules" node_modules && ln -s "$REPO_ROOT/admin/node_modules" admin/node_modules`, with `REPO_ROOT` the main checkout. If the branch changes `package.json`, `admin/package.json` or a lockfile, remove that link and run `npm ci` in that directory of the worktree instead. Never run `npm install`, `npm ci` or `npm prune` through a link: other worktrees share it. The links are git-ignored, but stage files by path rather than `git add -A`.
 
-New `src/` files should begin with `// @ts-check` and introduce zero typecheck errors.
+New `src/` files should begin with `// @ts-check`; every change must keep the typecheck at zero errors.
 
 ## Bug Fixing
 When fixing bugs, always verify you're editing the correct code path (e.g., derivatives/UpDown vs. regime vs. the Convert DCA import path, server vs. client) before making changes. Ask for clarification if the affected module is ambiguous.

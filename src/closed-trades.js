@@ -59,6 +59,13 @@ const dedupKeyFor = (trade) =>
  * @property {string|null} cycleId
  * @property {string[]} buyOrderIds
  * @property {string} source
+ * @property {string[]} [appliedBuyCorrections] - buy-correction ids already applied
+ * @property {number} [buyCorrectionCostRemainder] - unrounded cost carried between buy corrections
+ * @property {number} [buyCorrectionPnlRemainder] - unrounded pnl carried between buy corrections
+ * @property {string[]} [appliedSellCorrections] - sell-correction ids already applied
+ * @property {number} [sellCorrectionProceedsRemainder] - unrounded proceeds carried between sell corrections
+ * @property {number} [sellCorrectionFeesRemainder] - unrounded fees carried between sell corrections
+ * @property {number} [sellCorrectionPnlRemainder] - unrounded pnl carried between sell corrections
  */
 
 const getClosedTradesPath = (exchange, pair) => {

@@ -416,7 +416,7 @@ npm run check              # full gate: backend + admin tests, admin lint, typec
 npm test                   # backend suite (npm test -- tests/<file>.test.js to run one file)
 npm run test:admin         # admin (Vitest) suite
 npm run lint:admin         # ESLint on admin/
-npm run typecheck          # ratcheted TypeScript check
+npm run typecheck          # TypeScript check (tsc, must report zero errors)
 ```
 
 Always run tests through `npm test`, not `node --test` directly. Backend tests

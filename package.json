@@ -29,7 +29,7 @@
     "test:admin": "node scripts/check-install.js admin && npm test --prefix admin",
     "lint:admin": "node scripts/check-install.js admin && npm run lint --prefix admin",
     "test:all": "npm test && npm run test:admin",
-    "typecheck": "node scripts/typecheck.js",
+    "typecheck": "node scripts/check-install.js && tsc --noEmit -p jsconfig.json",
     "check": "node scripts/check.js"
   },
   "keywords": [
