@@ -31,7 +31,7 @@ export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onCo
   )
 }
 
-export function CollapseAllConfirmation({ open, busy, bodyCount, onClose, onConfirm }) {
+export function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargetsEnabled = false, onClose, onConfirm }) {
   if (!open) return null
   return (
     <ConfirmDialog
@@ -49,7 +49,9 @@ export function CollapseAllConfirmation({ open, busy, bodyCount, onClose, onConf
       onConfirm={onConfirm}
     >
       <p className="text-gray-400 text-xs mb-4">
-        Aborts if any TP has a partial fill. Final TP% is capped at the highest body's pre-merge TP%, so the combined sell price can only move down.
+        {recoveryTargetsEnabled
+          ? "Aborts if any TP has a partial fill. A combined body far below cost gets a recovery target from the moving averages instead, never below a profit. Otherwise the final TP% is capped at the highest body's pre-merge TP%, so the combined sell price can only move down."
+          : "Aborts if any TP has a partial fill. Final TP% is capped at the highest body's pre-merge TP%, so the combined sell price can only move down."}
       </p>
     </ConfirmDialog>
   )

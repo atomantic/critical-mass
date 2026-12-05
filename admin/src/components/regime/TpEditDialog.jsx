@@ -10,7 +10,7 @@ import { formatPrice } from '../../utils/format.mjs'
 // (null while closed); `setTp` is its setter, so the dialog needs no per-field
 // callbacks. The initial-focus marker is used when the dialog opens. React's
 // autoFocus handles inputs mounted by a mode switch while it is open.
-export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, priceDecimals = 2 }) {
+export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2 }) {
   if (!tp) return null
   const close = () => setTp(null)
   return (
@@ -105,6 +105,14 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, pr
           {tp.avgPrice && (
             <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatPrice(tp.avgPrice)}</p>
           )}
+        </div>
+      )}
+      {tp.targetMode === 'manual' && (
+        <div className="mt-3">
+          <Button variant="secondary" size="compact-xs" onClick={onClearManual} disabled={busy}>
+            Use automatic target
+          </Button>
+          <p className="text-gray-400 text-xs mt-1">Hands this sell back to the engine.</p>
         </div>
       )}
       {error && <p role="alert" className="mt-3 text-red-300 text-sm">{error}</p>}

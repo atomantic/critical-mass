@@ -133,6 +133,31 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setResetCycleConfirm(false)
     }
   }
+  // Shared post / busy flag / error / toast / refresh handling for the TP edit modal's actions.
+  const postBodyTpChange = async (endpoint, payload, failureTitle) => {
+    setSettingTp(true)
+    setTpError('')
+    try {
+      const result = await post(endpoint, payload)
+      const data = result.data ?? {}
+      if (result.ok && data.success) {
+        fetchStatus()
+        fetchFills()
+        setTpEditModal(null)
+      } else {
+        // Keep the modal open on failure so the operator can retry — the old TP
+        // is still resting on the exchange, so silently closing misled them.
+        setTpError(failureMessage(result, data))
+        addToast({ type: 'error', title: failureTitle, message: failureMessage(result, data) })
+        if (data.status) fetchStatus()
+      }
+    } catch (err) {
+      setTpError(err.message)
+      addToast({ type: 'error', title: failureTitle, message: err.message })
+    } finally {
+      setSettingTp(false)
+    }
+  }
   // Manually set TP target (by % or limit price) for a celestial body
   const handleSetTp = async (mode) => {
     if (settingTp) return // re-entry guard: Enter key bypasses the disabled button state
@@ -145,28 +170,13 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       return
     }
     const payload = mode === 'pct' ? { bodyId: tpEditModal.bodyId, tpPct: value } : { bodyId: tpEditModal.bodyId, limitPrice: value }
-    setSettingTp(true)
-    setTpError('')
-    try {
-      const result = await post('set-body-tp', payload)
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
-        fetchStatus()
-        fetchFills()
-        setTpEditModal(null)
-      } else {
-        // Keep the modal open on failure so the operator can retry — the old TP
-        // is still resting on the exchange, so silently closing misled them.
-        setTpError(failureMessage(result, data))
-        addToast({ type: 'error', title: 'Set TP failed', message: failureMessage(result, data) })
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      setTpError(err.message)
-      addToast({ type: 'error', title: 'Set TP failed', message: err.message })
-    } finally {
-      setSettingTp(false)
-    }
+    await postBodyTpChange('set-body-tp', payload, 'Set TP failed')
+  }
+
+  // Hand a manually targeted body's sell back to the engine's automatic target.
+  const handleClearManualTp = async () => {
+    if (settingTp) return
+    await postBodyTpChange('clear-body-tp', { bodyId: tpEditModal.bodyId }, 'Use automatic target failed')
   }
 
   const handleCancelLadder = () => {
@@ -200,7 +210,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
-    handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp,
+    handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
     handleCancelLadder, handleExecuteCancelLadder,
   }
 }

@@ -70,7 +70,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
-    handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp,
+    handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
     handleCancelLadder, handleExecuteCancelLadder,
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
@@ -347,6 +347,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         open={collapseAllConfirm}
         busy={collapsingAll}
         bodyCount={status?.celestial?.bodies?.length || 0}
+        recoveryTargetsEnabled={macroConfig?.recoveryTargetsEnabled === true}
         onClose={() => setCollapseAllConfirm(false)}
         onConfirm={handleCollapseAll}
       />
@@ -369,7 +370,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onClose={() => setRollUpConfirm(null)}
         onConfirm={handleRollUp}
       />
-      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} priceDecimals={priceDecimals} />
+      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} onClearManual={handleClearManualTp} priceDecimals={priceDecimals} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}
         busy={converting}

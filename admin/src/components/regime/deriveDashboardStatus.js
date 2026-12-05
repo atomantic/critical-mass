@@ -37,6 +37,7 @@ export function deriveDashboardStatus(status, config) {
   const riskConfig = config && { maxAssetExposure: config.maxAssetExposure, maxUsdcDeployed: config.maxUsdcDeployed, maxDrawdownPercent: config.maxDrawdownPercent }
   const macroConfig = config && {
     macroEnabled: config.macroEnabled,
+    recoveryTargetsEnabled: config.recoveryTargetsEnabled,
     macroAccumulationSizeMult: config.macroAccumulationSizeMult,
     macroAccumulationTpMult: config.macroAccumulationTpMult,
     macroAccumulationOffsetMult: config.macroAccumulationOffsetMult,
