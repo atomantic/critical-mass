@@ -1,1 +1,0 @@
-- Fix an inflated take-profit floor for mid-size positions so automatic targets and eligible manual targets can use lower prices.
