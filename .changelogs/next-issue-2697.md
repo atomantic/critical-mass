@@ -1,4 +1,0 @@
-- The "Simple DCA" notification switches (Sell Placed, Orders Consolidated) are removed. Saved values for them are ignored and dropped the next time you save notification settings.
-- `GET /api/exchanges` no longer returns each fund's `strategy` or the top-level `simpleDcaEnabled` (the admin's Simple DCA banner reads the flag from `GET /api/legacy-dca`), and `GET /api/:exchange/summary` now always returns only `exchange` and `config`.
-- A fund that is still marked `enabled` in config but is not running no longer affects the `/api/health` roll-up; only started funds count.
-- Existing `state.json`, `transactions.tsv` and Simple DCA config keys are left in place and are still read by **Convert DCA**.

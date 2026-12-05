@@ -1,1 +1,0 @@
-- Internal typing fix only: order placement results are now fully type-checked, so the typecheck catches code that reads a field a placement result does not carry. No behavior change.

@@ -1,2 +1,0 @@
-- Removed the dry-run "Optimal TP Analysis" and historical analytics panels from the regime dashboard. They never showed data for body-based funds, and dry-run funds keep placing and filling body take-profits exactly as before.
-- A dry-run sell that no body owns no longer closes a cycle or grows the simulated capital, matching how live funds treat it. Old dry-run state files that still carry the retired single take-profit load cleanly and drop it on the next save.

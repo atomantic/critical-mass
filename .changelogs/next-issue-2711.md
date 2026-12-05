@@ -1,1 +1,0 @@
-- Stopped funds keep sending live dashboard and chart updates after a backup.

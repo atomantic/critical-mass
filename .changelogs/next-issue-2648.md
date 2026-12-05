@@ -1,1 +1,0 @@
-- A stopped dry-run fund now keeps showing its paper position and P&L instead of the live fund's, and is labelled as a dry run.

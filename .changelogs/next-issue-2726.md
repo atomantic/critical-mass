@@ -1,1 +1,0 @@
-- Removed the `npm run restore:offline` command for native installs. Restore a backup from the dashboard, which works on native PM2, Docker and Umbrel.

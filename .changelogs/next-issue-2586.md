@@ -1,1 +1,0 @@
-- **Removed unused model tiers from AI providers** — the Light, Medium and Heavy model tier fields were never read, so they are gone from the provider form; the default model is still used for Sentinel and UpDown screenshot analysis. Sample provider cards also drop their unused CLI details.

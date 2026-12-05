@@ -1,1 +1,0 @@
-- A failed Close, Reopen or Reset now shows its error once, inside its dialog, instead of also raising a toast hidden behind the dialog. The Reset dialog now stays open when the reset fails, so you can read the error and try again.

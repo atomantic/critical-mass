@@ -1,1 +1,0 @@
-- A dry-run fund that was closed on paper can now be reopened, and starting or auto-closing a dry-run fund reads its paper lifecycle instead of the live fund's.

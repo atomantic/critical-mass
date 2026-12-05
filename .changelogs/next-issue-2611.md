@@ -1,1 +1,0 @@
-- Developer-facing: the backend test suite runs about 5 seconds faster, because the test-runner lifecycle tests now run concurrently, redundant fixture self-tests were removed, and the engine test teardown flushes the dry-run save timer instead of waiting for it.

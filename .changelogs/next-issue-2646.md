@@ -1,1 +1,0 @@
-- Developer tooling only: the exchange engine's body moved into its own module behind the same PM2 entry point, so its startup test now runs the real module with faked dependencies instead of rewriting its source. No change to engine startup, shutdown or trading behavior.

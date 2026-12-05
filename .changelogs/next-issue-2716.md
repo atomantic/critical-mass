@@ -1,1 +1,0 @@
-- Convert DCA now reports when an import is already running for the same fund. The exchanges CLI lists only Product and Dry-Run for each exchange.

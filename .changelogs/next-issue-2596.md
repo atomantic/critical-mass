@@ -1,3 +1,0 @@
-## Exchange connections
-- **A fund whose exchange lookup failed at start now recovers its price tick** — if the exchange's ticker or product lookup errored while an engine was starting (a 5xx or a dropped connection), the fund traded on a 0.01 price tick for the whole run, which mis-rounded prices on sub-cent products such as CRO_USD. The engine now retries every minute and picks up the real price tick within a minute instead.
-- **Adding a fund no longer fails while the public ticker is down** — the add-fund product check on Gemini and Crypto.com now reads only the product's order increments, not the live price.

@@ -1,1 +1,0 @@
-- The gateway no longer logs "Enabled exchanges" at startup, and `GET /api/exchanges` and the backup restore previews no longer report the fund-level `enabled` flag. That flag only switched the removed Simple DCA engine. It stays in config.json and is ignored.

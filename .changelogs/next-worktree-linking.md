@@ -1,1 +1,0 @@
-- Developer docs only: CLAUDE.md now says how a linked git worktree reuses the main checkout's installed packages instead of reinstalling them.

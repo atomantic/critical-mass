@@ -1,1 +1,0 @@
-- Remove the unused Simple DCA market-buy adapter methods and trim inactive bookkeeping from the market data, scorecard, and feed polling code.

@@ -1,1 +1,0 @@
-- Restoring an hourly fund snapshot leaves the restored fund stopped for review. Other running funds on that exchange restart automatically, and the dashboard lists any that need a manual restart. Funds on other exchanges keep running.

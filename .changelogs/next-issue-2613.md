@@ -1,1 +1,0 @@
-- **Release docs and tests.** Release-safety tests now check only the release invariants, so renaming a CI step or rewording the release docs no longer fails `npm test`. Corrected the Release trigger, changelog format and `?pair` route notes in the docs.

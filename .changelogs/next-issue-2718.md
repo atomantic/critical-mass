@@ -1,1 +1,0 @@
-- The Configuration tab now loads and retries its own fund settings, and live refreshes preserve unsaved edits. Transactions and Cost Basis use the fund list for product details.

@@ -1,1 +1,0 @@
-- **Removed unused P&L diagnostics** — dead fill-ledger helpers and the unused FIFO replay are gone, and the P&L docs now describe only the cycle-pair model. No displayed number changes.

@@ -1,1 +1,0 @@
-- Fix the Entry Mode card to show the mode the engine uses while a position is held.

@@ -1,1 +1,0 @@
-- Internal cleanup: every exchange adapter must now define the order-lookup, quote and key-check methods the engine relies on, so a missing method fails at startup instead of silently weakening reconciliation. No behavior change for Coinbase, Gemini or Crypto.com.
