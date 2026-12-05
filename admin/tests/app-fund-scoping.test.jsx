@@ -153,18 +153,19 @@ it('reads fund config only on its own tab without reloading the fund list', asyn
 })
 
 it('drops fund banners, sub-nav and status when navigating from a fund to a global page', async () => {
+  const error = 'Status service unavailable'
   replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
-    if (url.includes('/regime/status')) return Promise.resolve(response({}, false, 502))
+    if (url.includes('/regime/status')) return Promise.resolve(response({ error }, false, 502))
     return Promise.resolve(response({}))
   })
   mount('/coinbase/BTC-USDC')
-  await screen.findByText('Failed to fetch engine status')
+  await screen.findByText(error)
   expect(screen.getByRole('navigation', { name: 'Fund views' })).toBeTruthy()
   fireEvent.click(screen.getAllByRole('link', { name: 'Backups' })[0])
   await screen.findByText('Backups page')
-  expect(screen.queryByText('Failed to fetch engine status')).toBeNull()
+  expect(screen.queryByText(error)).toBeNull()
   expect(screen.queryByRole('navigation', { name: 'Fund views' })).toBeNull()
 })
 
@@ -196,10 +197,10 @@ it('discards a status read that was in flight when the operator left the fund fo
   expect(screen.queryByRole('button', { name: 'Stop', exact: true })).toBeNull()
 })
 
-it('keeps the shell off the full status store: the route makes its own status read (#2490)', async () => {
+it('shares one status read when the route subscribes after the shell', async () => {
   mount('/coinbase/BTC-USDC')
   await screen.findByRole('button', { name: 'Start', exact: true })
   fireEvent.click(await screen.findByRole('button', { name: 'Read initial route status' }))
   await screen.findByText('Route status loaded')
-  expect(fundReads()).toEqual(Array(2).fill('/api/coinbase/regime/status?pair=BTC-USDC'))
+  expect(fundReads()).toEqual(['/api/coinbase/regime/status?pair=BTC-USDC'])
 })

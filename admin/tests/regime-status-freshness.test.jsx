@@ -3,12 +3,14 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import App from '../src/App'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
 import { mergeRegimeStatus, toUnreachableStatus, createFundStatusOwner } from '../src/utils/regimeStatusSnapshot.mjs'
 import { STATUS_STALE_MS, useFundStatus } from '../src/hooks/useFundStatus'
+import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -18,6 +20,8 @@ const emitStatus = status => act(() => {
 })
 
 const addToast = vi.hoisted(() => vi.fn())
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
@@ -68,6 +72,7 @@ beforeEach(() => {
   statusResponse = null
   mutationResponse = null
   replyToApi = vi.fn(async (url, options) => {
+    if (url === '/api/exchanges') return { exchanges: [{ name: fundProps.exchange, pair: fundProps.pair }] }
     if (options?.method === 'POST' && mutationResponse) return mutationResponse()
     if (url.includes('/regime/status')) return statusResponse ? statusResponse(url, options) : { status: httpStatus }
     if (url.includes('/regime/config')) return { config }
@@ -77,6 +82,7 @@ beforeEach(() => {
     return {}
   })
   mockApi([
+    'GET /api/exchanges',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
@@ -112,6 +118,56 @@ const expectNoRunningPanels = () => {
   expect(entryModeLabel()).toBe('REACTIVE')
   expect(screen.queryByText('1 order ($250.00)')).toBeNull()
 }
+
+it('shares status with the shell and keeps live controls on a failed follow-up probe', async () => {
+  httpStatus = {
+    ...runningStatus(),
+    pendingOrders: [
+      { orderId: 'tp-low', type: 'body_tp', side: 'sell', status: 'open', price: 62000, size: 0.01 },
+      { orderId: 'tp-high', type: 'body_tp', side: 'sell', status: 'open', price: 63000, size: 0.01 },
+    ],
+    celestial: { bodies: [
+      { id: 'low', tpOrderId: 'tp-low', tpPrice: 62000, costBasis: 600, avgPrice: 60000 },
+      { id: 'high', tpOrderId: 'tp-high', tpPrice: 63000, costBasis: 610, avgPrice: 61000 },
+    ] },
+  }
+  // Discovery supplies the initial list, while both views share the status read.
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+  render(<BrowserRouter><App /></BrowserRouter>)
+  await screen.findByRole('heading', { name: 'Open Orders' })
+  expect(statusReads()).toBe(1)
+
+  const expectOrderActions = () => {
+    expect(screen.getByRole('button', { name: /Cancel Ladder/ }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Collapse All (2)' }).disabled).toBe(false)
+    expect(screen.getAllByTitle('Edit TP target').length).toBeGreaterThan(0)
+    expect(screen.getByTitle(/Roll up into/)).toBeTruthy()
+  }
+  expectOrderActions()
+  expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
+
+  const probeError = 'The engine status lookup timed out'
+  statusResponse = async () => reply({ error: probeError }, 504)
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  const shellRetry = screen.getByRole('button', { name: 'Retry engine status' })
+  expect(within(shellRetry.closest('[role=alert]')).getByText(probeError)).toBeTruthy()
+  expect(screen.getByText(`${probeError}. Showing last good data (stale).`)).toBeTruthy()
+  expect(statusReads()).toBe(2)
+  expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
+  expectOrderActions()
+
+  statusResponse = null
+  httpStatus = stoppedStatus()
+  fireEvent.click(shellRetry)
+  await screen.findByRole('button', { name: 'Start', exact: true })
+  expect(screen.queryByRole('button', { name: /Cancel Ladder/ })).toBeNull()
+  expect(screen.queryByTitle('Edit TP target')).toBeNull()
+  expect(screen.getByText('Engine Stopped')).toBeTruthy()
+
+  emitStatus(runningStatus())
+  expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
+  expect(screen.queryByText('Engine Stopped')).toBeNull()
+})
 
 describe('regime status snapshot rules', () => {
   it('replaces on a stopped payload or a running-state change and merges running emits', () => {
@@ -315,10 +371,10 @@ describe('mutation/socket status ordering', () => {
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reset cycle & resume buying' }))
     mutationResponse = async () => reply({ success: true, status: runningStatus() })
-    statusResponse = async () => reply({}, 504)
+    statusResponse = async () => reply({ error: 'Engine status timed out' }, 504)
     emitStatus(stoppedStatus(61000))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset cycle & resume buying' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Status request failed')
+    expect((await screen.findByRole('alert')).textContent).toContain('Engine status timed out')
     expect(screen.getByRole('alert').textContent).toContain('Showing last good data (stale)')
     expectNoRunningPanels()
     statusResponse = null
@@ -393,6 +449,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     expect(snap.probeFailed).toBe(true)
     expect(snap.probeError).toContain('HTTP 503')
     expect(snap.isStale).toBe(true)
+    expect(snap.isRunning).toBe(true)
     expect(snap.status.position.totalCostBasis).toBe(5000)
     expect(snap.status.market.lastPrice).toBe(3500)
     expect(snap.status.market.stale).toBe(true)

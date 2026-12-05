@@ -13,42 +13,62 @@ const statusRoom = (exchange, pair) => pair
 const fundKey = (exchange, pair) => JSON.stringify([exchange, pair || ''])
 const EMPTY_VIEW = Object.freeze({ status: null, loading: true, error: null, stale: false, unreachable: false, socketStatus: null })
 const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
+const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, error: null })
+const readView = entry => entry?.view ?? EMPTY_VIEW
+const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
 function createEntry(exchange, pair) {
   const listeners = new Set()
-  const entry = { listeners, view: { ...EMPTY_VIEW }, socketStatus: null }
+  const entry = { listeners, streamListeners: new Set(), view: EMPTY_VIEW, header: EMPTY_HEADER, socketStatus: null }
   entry.owner = createFundStatusOwner({
     exchange,
     pair,
     staleMs: STATUS_STALE_MS,
-    onUpdate: ({ status, probeError, isStale }) => {
+    watch: false,
+    onUpdate: ({ status, probeError, isStale, isSilent }) => {
+      const header = {
+        hasStatus: Boolean(status),
+        isRunning: status?.isRunning ?? null,
+        isDryRun: Boolean(status?.isDryRun),
+        lifecycle: status?.lifecycle?.lifecycle || 'active',
+        engineDown: Boolean(status?.engineDown),
+        error: probeError,
+      }
+      // Price ticks update dashboard data without changing the shell snapshot.
+      if (Object.keys(header).some(key => entry.header[key] !== header[key])) entry.header = header
       entry.view = {
         status,
         socketStatus: entry.socketStatus,
         loading: !status && !probeError,
         error: probeError,
         stale: isStale,
-        unreachable: Boolean(status?.engineDown || probeError),
+        unreachable: Boolean(status?.engineDown || isSilent || (!status && probeError)),
       }
       for (const listener of listeners) listener()
     },
   })
 
-  // The entry owns the socket subscription, so each push reaches the owner once
-  // and each consumer renders once, through the store notification.
-  const socket = getRealtimeClient()
-  const room = statusRoom(exchange, pair)
-  const handleStatus = (data) => {
-    if (!data?.status || data.exchange !== exchange) return
-    if (pair && data.pair && data.pair !== pair) return
-    entry.socketStatus = data.status
-    entry.owner.acceptSnapshot(data.status, undefined, { isSocket: true })
-  }
-  socket.on('regime:status', handleStatus)
-  socket.subscribe(room)
-  entry.release = () => {
-    socket.off('regime:status', handleStatus)
-    socket.unsubscribe(room)
+  // Only full-status consumers need market ticks and the silence watchdog.
+  // The shell on its own continues to follow compact state events.
+  entry.openStream = () => {
+    if (entry.closeStream) return
+    const socket = getRealtimeClient()
+    const room = statusRoom(exchange, pair)
+    const handleStatus = (data) => {
+      if (!data?.status || data.exchange !== exchange) return
+      if (pair && data.pair && data.pair !== pair) return
+      entry.socketStatus = data.status
+      entry.owner.acceptSnapshot(data.status, undefined, { isSocket: true })
+    }
+    socket.on('regime:status', handleStatus)
+    socket.subscribe(room)
+    entry.owner.setWatchdogEnabled(true)
+    entry.closeStream = () => {
+      socket.off('regime:status', handleStatus)
+      socket.unsubscribe(room)
+      entry.closeStream = null
+      entry.owner.setWatchdogEnabled(false)
+    }
   }
   return entry
 }
@@ -73,7 +93,7 @@ export function updateFundStatus(exchange, pair, patch) {
   entries.get(fundKey(exchange, pair))?.owner.updateStatus(previous => applyStatusPatch(previous, patch))
 }
 
-export function useFundStatus(exchange, pair) {
+function useFundStatusView(exchange, pair, read, stream) {
   const key = fundKey(exchange, pair)
   const entryRef = useRef(null)
   const subscribe = useCallback(listener => {
@@ -86,25 +106,41 @@ export function useFundStatus(exchange, pair) {
     }
     entryRef.current = entry
     entry.listeners.add(listener)
+    if (stream) {
+      entry.streamListeners.add(listener)
+      entry.openStream()
+    }
     return () => {
       entry.listeners.delete(listener)
+      entry.streamListeners.delete(listener)
       if (entryRef.current === entry) entryRef.current = null
       // Let a same-commit tab swap or Strict Mode replay attach before aborting.
       queueMicrotask(() => {
-        if (entry.listeners.size || entries.get(key) !== entry) return
-        entry.release()
+        if (entries.get(key) !== entry) return
+        if (!entry.streamListeners.size) entry.closeStream?.()
+        if (entry.listeners.size) return
         entry.owner.dispose()
         entries.delete(key)
       })
     }
-  }, [exchange, pair, key])
+  }, [exchange, pair, key, stream])
 
   const getSnapshot = useCallback(() =>
-    exchange ? entries.get(key)?.view ?? EMPTY_VIEW : INACTIVE_VIEW, [exchange, key])
+    exchange ? read(entries.get(key)) : stream ? INACTIVE_VIEW : EMPTY_HEADER, [exchange, key, read, stream])
   const view = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const reload = useCallback(options => {
     const entry = entries.get(key)
     if (entry && entryRef.current === entry) return entry.owner.retry(options)
   }, [key])
+  return { view, reload }
+}
+
+export function useFundStatus(exchange, pair) {
+  const { view, reload } = useFundStatusView(exchange, pair, readView, true)
   return { ...view, reload }
+}
+
+export function useFundHeaderStatus(exchange, pair) {
+  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, false)
+  return { header, reload }
 }

@@ -144,6 +144,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const status = snapshot?.status
     const hasSnapshot = Boolean(status)
     const isStale = Boolean(snapshot?.stale)
+    const probeFailed = Boolean(snapshot?.error && hasSnapshot)
     const statusUnavailable = Boolean(snapshot?.error && !hasSnapshot)
     const statusPending = !snapshot || snapshot.loading
     const pair = ex.pair || ex.productId || 'BTC-USDC'
@@ -155,9 +156,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const regime = status?.regime
     const health = status?.health
     const celestial = status?.celestial
-    const isRunning = status?.isRunning ?? false
+    const isRunning = !probeFailed && status?.isRunning === true
     const isDryRun = status?.isDryRun ?? false
-    const engineDown = Boolean(status?.engineDown)
+    const engineDown = probeFailed || Boolean(status?.engineDown)
     const lifecycle = status?.lifecycle?.lifecycle || ex.lifecycle || 'active'
 
     const lastPrice = market?.lastPrice ?? 0
@@ -194,7 +195,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const bodiesActive = celestial?.bodiesActive ?? 0
     const tierSummary = celestial?.tierSummary || ''
     const regimeMode = regime?.mode || (status?.config?.regimeMode) || null
-    const healthMode = health?.mode || 'STOPPED'
+    const healthMode = probeFailed ? 'ENGINE_DOWN' : health?.mode || 'STOPPED'
 
     const expectedCycleGain = celestial?.expectedGainAtTarget ?? 0
 
@@ -207,7 +208,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       statusUnavailable,
       statusPending,
       stale: isStale,
-      probeFailed: Boolean(snapshot?.error && hasSnapshot),
+      probeFailed,
       baseCurrency,
       quoteCurrency,
       isRunning,
