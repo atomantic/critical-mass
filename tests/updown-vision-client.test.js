@@ -110,6 +110,11 @@ describe('applyExpiry', () => {
     const dst = applyExpiry({ expiresOn: 'Mar 8, 2026 at 3:00:00 AM' }, now);
     assert.equal(dst.expiryMs, Date.UTC(2026, 2, 8, 7, 0, 0));
 
+    // Nonexistent time in the spring-forward gap (Mar 8, 2026 02:30:00 AM) is rejected
+    // rather than silently shifted to 1:30 AM EST.
+    const gap = applyExpiry({ expiresOn: 'Mar 8, 2026 at 2:30:00 AM' }, now);
+    assert.equal(gap.expiryMs, undefined);
+
     // Explicit timezone suffix is preserved verbatim.
     const explicit = applyExpiry({ expiresOn: '2026-02-28T09:00:00Z' }, now);
     assert.equal(explicit.expiryMs, Date.UTC(2026, 1, 28, 9, 0, 0));

@@ -65,11 +65,19 @@ it('preserves 8 decimals for sub-cent prices via getPriceDecimals', () => {
   expect(screen.getByText('= $0.00125925')).toBeTruthy()
 })
 
-it('labels and prefixes non-USD quote currencies in Limit Price mode without hardcoding $', () => {
-  render(<TpHarness initial={{ ...baseTp, mode: 'price' }} priceDecimals={5} quoteCurrency="EUR" />)
+it('labels and prefixes non-USD quote currencies in Limit Price and Percentage modes without hardcoding $', () => {
+  const { unmount } = render(<TpHarness initial={{ ...baseTp, mode: 'price' }} priceDecimals={5} quoteCurrency="EUR" />)
   expect(screen.getByLabelText('Limit sell price (EUR)')).toBeTruthy()
   expect(screen.getByText('EUR')).toBeTruthy()
-  expect(screen.queryByText('$')).toBeNull()
+  expect(screen.getByText('Current: 0.0859 EUR')).toBeTruthy()
+  expect(screen.getByText('Avg cost: 0.0850 EUR')).toBeTruthy()
+  expect(screen.queryByText(/\$/)).toBeNull()
+  unmount()
+
+  render(<TpHarness initial={{ ...baseTp, mode: 'pct' }} priceDecimals={5} quoteCurrency="EUR" />)
+  fireEvent.change(screen.getByLabelText('Take-profit % above avg cost'), { target: { value: '2' } })
+  expect(screen.getByText('= 0.0867 EUR')).toBeTruthy()
+  expect(screen.queryByText(/\$/)).toBeNull()
 })
 
 const positionFixture = (realizedAssetPnL) => ({

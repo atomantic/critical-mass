@@ -191,7 +191,11 @@ const newYorkWallClockToUtcMs = ({ year, month, day, hour, minute, second }) => 
     return NaN;
   }
   const first = utcGuess + (utcGuess - nyWallClockAsUtcMs(utcGuess));
-  return first + (utcGuess - nyWallClockAsUtcMs(first));
+  const resolved = first + (utcGuess - nyWallClockAsUtcMs(first));
+  // Reject nonexistent wall-clock times in the spring-forward DST gap rather
+  // than silently shifting them an hour earlier.
+  if (nyWallClockAsUtcMs(resolved) !== utcGuess) return NaN;
+  return resolved;
 };
 
 /**

@@ -117,6 +117,15 @@ export function formatPrice(value) {
   return formatUsd(value, { decimals: 5, maxDecimals: 8 })
 }
 
+// Price formatted with formatPrice's magnitude tiers, using `$` for USD-pegged
+// quotes and `<amount> <quoteCurrency>` for non-USD quote pairs.
+export function formatQuotePrice(value, quoteCurrency = 'USD') {
+  if (!Number.isFinite(value)) return '---'
+  const formatted = formatPrice(value)
+  if (isUsdQuote(quoteCurrency)) return formatted
+  return `${formatted.replace(/^(-?)\$/, '$1')} ${quoteCurrency}`
+}
+
 // Decimal count for rounding a price typed into the Set-TP editor (2/4/5/8 by
 // magnitude, matching formatPrice). This is an input precision, not a display
 // style: shown prices go through formatPrice.

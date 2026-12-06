@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { formatUsd, formatQuote, isUsdQuote, formatPrice, getPriceDecimals, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
+import { formatUsd, formatQuote, formatQuotePrice, isUsdQuote, formatPrice, getPriceDecimals, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
 
 describe('formatUsd', () => {
   it('renders placeholder for null/non-finite', () => {
@@ -80,6 +80,9 @@ describe('formatQuote / isUsdQuote', () => {
     expect(formatQuote(-12.5, 'EUR', { signed: true })).toBe('-12.50')
     expect(formatQuote(12.5, 'EUR', { signed: true })).toBe('+12.50')
     expect(formatQuote(undefined, 'EUR')).toBe('---')
+    expect(formatQuotePrice(0.0859, 'USDC')).toBe('$0.0859')
+    expect(formatQuotePrice(0.0859, 'EUR')).toBe('0.0859 EUR')
+    expect(formatQuotePrice(undefined, 'EUR')).toBe('---')
   })
 })
 

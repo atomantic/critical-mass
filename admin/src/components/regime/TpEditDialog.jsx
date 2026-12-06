@@ -1,7 +1,7 @@
 import { inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
-import { formatPrice, isUsdQuote } from '../../utils/format.mjs'
+import { formatQuotePrice, isUsdQuote } from '../../utils/format.mjs'
 
 // Set-TP-target editor for one celestial body (by % above average cost, or by
 // limit price). Bespoke rather than a ConfirmDialog: initial focus belongs on
@@ -68,7 +68,7 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
             <p className="text-gray-400 text-xs mt-1">Current: {tp.currentTpPct}%</p>
           )}
           {tp.avgPrice && tp.inputValue && !isNaN(parseFloat(tp.inputValue)) && (
-            <p className="text-gray-400 text-xs mt-0.5">= {formatPrice(Number((tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100)).toFixed(priceDecimals)))}</p>
+            <p className="text-gray-400 text-xs mt-0.5">= {formatQuotePrice(Number((tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100)).toFixed(priceDecimals)), quoteCurrency)}</p>
           )}
         </div>
       ) : (
@@ -97,13 +97,13 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
             />
           </div>
           {tp.currentPrice && (
-            <p className="text-gray-400 text-xs mt-1">Current: {formatPrice(tp.currentPrice)}</p>
+            <p className="text-gray-400 text-xs mt-1">Current: {formatQuotePrice(tp.currentPrice, quoteCurrency)}</p>
           )}
           {tp.avgPrice && tp.priceValue && !isNaN(parseFloat(tp.priceValue)) && parseFloat(tp.priceValue) > tp.avgPrice && (
             <p className="text-gray-400 text-xs mt-0.5">= {(((parseFloat(tp.priceValue) - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)}% above avg cost</p>
           )}
           {tp.avgPrice && (
-            <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatPrice(tp.avgPrice)}</p>
+            <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatQuotePrice(tp.avgPrice, quoteCurrency)}</p>
           )}
         </div>
       )}
