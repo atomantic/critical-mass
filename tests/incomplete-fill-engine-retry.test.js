@@ -34,7 +34,7 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
 const { createRegimeEngine } = require('../src/regime-engine');
-const { buildPartialFillData } = require('../src/regime-pure-helpers');
+const { normalizeOrderStatusToFillData } = require('../src/regime-pure-helpers');
 
 const TEST_PAIR = '__testincompletefillretry__';
 
@@ -215,7 +215,7 @@ describe('terminal fallback reconciles cumulative quote (#808)', () => {
       const rawStatus = { orderId, side: 'buy', status: 'FILLED', filledSize: 0.02,
         filledValue: fixture.quote, averageFilledPrice: fixture.average, totalFees: 0.06 };
       const status = fixture.shaped
-        ? buildPartialFillData(orderId, 'buy', rawStatus, { isPartialFill: false, totalFees: 0.06 })
+        ? normalizeOrderStatusToFillData(orderId, 'buy', rawStatus)
         : rawStatus;
       await handleFill(eng, status);
       const ledger = eng.getFillLedger();
@@ -247,14 +247,14 @@ describe('terminal fallback reconciles cumulative quote (#808)', () => {
   it('preserves missing quote and explicit invalid quote across status shaping', () => {
     const status = { status: 'FILLED', filledSize: 0.02, averageFilledPrice: 3000 };
     for (const absent of [undefined, null]) {
-      assert.equal(buildPartialFillData('quote-boundary', 'buy', {
+      assert.equal(normalizeOrderStatusToFillData('quote-boundary', 'buy', {
         ...status, filledValue: absent,
       }).filledValue, undefined);
     }
-    assert.equal(buildPartialFillData('quote-boundary', 'buy', {
+    assert.equal(normalizeOrderStatusToFillData('quote-boundary', 'buy', {
       ...status, filledValue: 0,
     }).filledValue, 0);
-    assert.ok(Number.isNaN(buildPartialFillData('quote-boundary', 'buy', {
+    assert.ok(Number.isNaN(normalizeOrderStatusToFillData('quote-boundary', 'buy', {
       ...status, filledValue: 'bad',
     }).filledValue));
   });

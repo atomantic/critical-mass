@@ -29,7 +29,7 @@
 
 const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
-const { buildPartialFillData } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
 
 /**
  * @typedef {object} ReconcileLoopDeps
@@ -109,7 +109,7 @@ const createReconcileLoop = ({
    * fill).
    *
    * @param {{orderId: string, price?: number, assetQty?: number, sizeUsdc?: number, placedAt?: number, ladderIndex?: number, knownFilledSize?: number}} savedEntry
-   * @param {Parameters<typeof buildPartialFillData>[2]} orderStatus - already known to be terminal (FILLED/CANCELLED/EXPIRED/FAILED)
+   * @param {Parameters<typeof normalizeOrderStatusToFillData>[2]} orderStatus - already known to be terminal (FILLED/CANCELLED/EXPIRED/FAILED)
    * @param {'entry'|'ladder_entry'} [entryType]
    * @returns {Promise<{outcome: 'filled'|'empty'|'failed', error?: Error}>}
    */
@@ -132,9 +132,7 @@ const createReconcileLoop = ({
     );
     getOrderExecutor().markSettled(savedEntry.orderId);
     try {
-      await handleOrderFill(buildPartialFillData(savedEntry.orderId, 'buy', orderStatus, {
-        status: isFullFilled ? 'FILLED' : orderStatus.status,
-        isPartialFill: !isFullFilled,
+      await handleOrderFill(normalizeOrderStatusToFillData(savedEntry.orderId, 'buy', orderStatus, {
         placedAt: savedEntry.placedAt,
         // Override with the max-of-known size computed above — orderStatus's
         // own (possibly stale) filledSize must not silently win over a
@@ -342,14 +340,7 @@ const createReconcileLoop = ({
               `${tierCfg.emoji} [${exchange}] Reconcile detected body TP ${body.tpOrderId} filled`,
               { bodyId: body.id, orderId: body.tpOrderId, orderType: 'body_tp', status: bodyStatus.status }
             );
-            const fillData = {
-              orderId: body.tpOrderId,
-              side: 'sell',
-              status: 'FILLED',
-              filledSize: parseFloat(String(bodyStatus.filledSize || 0)),
-              filledValue: parseFloat(String(bodyStatus.filledValue || 0)),
-              averageFilledPrice: parseFloat(String(bodyStatus.averageFilledPrice || 0)),
-            };
+            const fillData = normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus);
             getOrderExecutor().markSettled(body.tpOrderId);
             await handleOrderFill(fillData);
           } else if (isCancelledStatus(bodyStatus)) {
@@ -375,7 +366,7 @@ const createReconcileLoop = ({
                 }
               );
               getOrderExecutor().markSettled(body.tpOrderId);
-              await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', bodyStatus));
+              await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus));
             } else if (await confirmTpAbsent(orderId, bodyStatus.status) && body.tpOrderId === orderId) {
               logger.warn(
                 `⚠️ [${exchange}] Reconcile detected body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} ${bodyStatus.status} — clearing for re-placement`,
@@ -408,7 +399,7 @@ const createReconcileLoop = ({
                 }
               );
               getOrderExecutor().markSettled(body.tpOrderId);
-              await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', bodyStatus));
+              await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus));
             } else {
               // Keep the working TP if the body is now too small to place a replacement.
               const sized = sizeBodyTpAt(body, body.tpPrice);

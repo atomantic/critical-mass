@@ -128,15 +128,18 @@ const makeEngine = ({ bodies = [], adapter, executor } = {}) => {
 };
 
 describe('#367 offline recovery — full celestial body TP fill', () => {
-  it('routes through handleOrderFill: removes the body, credits capital, and does NOT reset the cycle while a sibling body remains', async () => {
+  it('routes through handleOrderFill: removes the body, credits capital, does not freeze/cancel, and does NOT reset the cycle while a sibling body remains', async () => {
     const filled = makeBody('filled', 50000, 0.01, 'tp-filled');
     const sibling = makeBody('sibling', 50000, 0.01, 'tp-sibling');
+    let cancelCalls = 0;
+    let getOpenOrdersCalls = 0;
 
     const eng = makeEngine({
       bodies: [filled, sibling],
       adapter: {
         // Only 'tp-filled' is gone from the book; 'tp-sibling' still rests.
-        getOpenOrders: async () => [{ orderId: 'tp-sibling' }],
+        getOpenOrders: async () => { getOpenOrdersCalls++; return [{ orderId: 'tp-sibling' }]; },
+        cancelOrder: async () => { cancelCalls++; return { success: true }; },
         getOrder: async (orderId) => (orderId === 'tp-filled'
           ? { status: 'FILLED', filledSize: 0.01, filledValue: 510, averageFilledPrice: 51000 }
           : { status: 'OPEN' }),
@@ -147,6 +150,8 @@ describe('#367 offline recovery — full celestial body TP fill', () => {
 
     const result = await eng._test.checkOfflineOrderFills();
 
+    assert.equal(cancelCalls, 0, 'offline FILLED body TP must not invoke freezePartialSellFill / cancelOrder');
+    assert.equal(getOpenOrdersCalls, 1, 'offline FILLED body TP must not re-query open orders for cancel verification');
     const pos = eng._getPositionState();
     assert.equal(pos.celestialBodies.length, 1, 'the filled body is removed, the sibling remains');
     assert.equal(pos.celestialBodies[0].id, 'sibling');
@@ -273,7 +278,7 @@ describe('#367 offline recovery — final body fills offline triggers a full cyc
 });
 
 describe('#367 offline recovery — error containment (#316)', () => {
-  it('an unconfirmed offline body-TP fill does not abort recovery of the body behind it', async () => {
+  it('an unconfirmed offline partial body-TP fill does not abort recovery of the body behind it', async () => {
     const stuck = makeBody('stuck', 50000, 0.01, 'tp-stuck');
     const later = makeBody('later', 50000, 0.01, 'tp-later');
 
@@ -282,20 +287,17 @@ describe('#367 offline recovery — error containment (#316)', () => {
       bodies: [stuck, later],
       adapter: {
         // Call 1: checkOfflineOrderFills' snapshot (neither TP open -> both offline).
-        // Call 2: cancelPartialFillOrder's cross-check for 'tp-stuck' -> fails,
+        // Call 2: cancelPartialFillOrder's cross-check for cancelled-partial 'tp-stuck' -> fails,
         //   leaving that cancellation unresolved (issue #316).
-        // Call 3: cancelPartialFillOrder's cross-check for 'tp-later' -> succeeds.
+        // Call 3: cancelPartialFillOrder's cross-check for 'tp-later' -> not needed for FILLED.
         getOpenOrders: async () => {
           getOpenOrdersCalls++;
           if (getOpenOrdersCalls === 2) throw new Error('open-order lookup unavailable');
           return [];
         },
-        getOrder: async (orderId) => ({
-          status: 'FILLED',
-          filledSize: 0.01,
-          filledValue: orderId === 'tp-stuck' ? 510 : 520,
-          averageFilledPrice: orderId === 'tp-stuck' ? 51000 : 52000,
-        }),
+        getOrder: async (orderId) => (orderId === 'tp-stuck'
+          ? { status: 'CANCELLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000 }
+          : { status: 'FILLED', filledSize: 0.01, filledValue: 520, averageFilledPrice: 52000 }),
         getOrderFills: async (orderId) => (orderId === 'tp-later' ? sellFill('tp-later', 0.01, 52000) : []),
       },
     });
@@ -306,6 +308,34 @@ describe('#367 offline recovery — error containment (#316)', () => {
     const pos = eng._getPositionState();
     assert.ok(pos.celestialBodies.some(b => b.id === 'stuck'), 'the unconfirmed body is retained for the next reconcile');
     assert.equal(pos.celestialBodies.some(b => b.id === 'later'), false, 'the body BEHIND the stuck one was still recovered');
+    assert.equal(pos.celestialBodies.length, 1);
+  });
+
+  it('a failing offline full body-TP fill does not abort recovery of the body behind it', async (t) => {
+    const clock = useVirtualClock(t);
+    const stuck = makeBody('stuck-full', 50000, 0.01, 'tp-stuck-full');
+    const later = makeBody('later-full', 50000, 0.01, 'tp-later-full');
+    let cancelCalls = 0;
+
+    const eng = makeEngine({
+      bodies: [stuck, later],
+      adapter: {
+        getOpenOrders: async () => [],
+        cancelOrder: async () => { cancelCalls++; return { success: true }; },
+        getOrder: async (orderId) => (orderId === 'tp-stuck-full'
+          // Invalid cumulative quote with empty fills forces handleOrderFill to reject.
+          ? { status: 'FILLED', filledSize: 0.01, filledValue: 0, averageFilledPrice: 51000 }
+          : { status: 'FILLED', filledSize: 0.01, filledValue: 520, averageFilledPrice: 52000 }),
+        getOrderFills: async (orderId) => (orderId === 'tp-later-full' ? sellFill('tp-later-full', 0.01, 52000) : []),
+      },
+    });
+
+    await clock.run(eng._test.checkOfflineOrderFills());
+
+    assert.equal(cancelCalls, 0, 'full FILLED body TPs must not invoke cancelOrder');
+    const pos = eng._getPositionState();
+    assert.ok(pos.celestialBodies.some(b => b.id === 'stuck-full'), 'the failed full-fill body is retained for reconcile');
+    assert.equal(pos.celestialBodies.some(b => b.id === 'later-full'), false, 'the body BEHIND it was still recovered');
     assert.equal(pos.celestialBodies.length, 1);
   });
 
