@@ -44,6 +44,12 @@ const sanitizeLink = (link) => {
 /** Text of the first `name` child ('' when absent). */
 const childText = (node, name) => text(child(node, name));
 
+/** Invalid feed dates are common; keep the item and use a safe current timestamp. */
+const normalizeDate = (value) => {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date().toISOString();
+};
+
 /** Feed description text: markup stripped, capped at 500 characters. */
 const plainDescription = (value) => {
   let result = '';
@@ -100,7 +106,7 @@ const normalizeRSSItem = (item, sourceName) => {
     title: childText(item, 'title').trim().slice(0, MAX_TITLE_LENGTH),
     description: plainDescription(childText(item, 'description') || childText(item, 'content:encoded')),
     link: sanitizeLink(childText(item, 'link')),
-    pubDate: pubDate ? new Date(pubDate).toISOString() : new Date().toISOString(),
+    pubDate: normalizeDate(pubDate),
     source: sourceName,
   };
 };
@@ -122,7 +128,7 @@ const normalizeAtomEntry = (entry, sourceName) => {
     title: childText(entry, 'title').trim().slice(0, MAX_TITLE_LENGTH),
     description: plainDescription(childText(entry, 'summary') || childText(entry, 'content')),
     link: sanitizeLink(href),
-    pubDate: pubDate ? new Date(pubDate).toISOString() : new Date().toISOString(),
+    pubDate: normalizeDate(pubDate),
     source: sourceName,
   };
 };

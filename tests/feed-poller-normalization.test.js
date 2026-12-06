@@ -13,17 +13,17 @@ const fetchXML = async (xml) => {
 };
 
 describe('feed item normalization', () => {
-  it('retains valid RSS items on either side of an invalid date', async () => {
+  it('retains RSS items with invalid dates using a current timestamp', async () => {
     const { items, warnings } = await fetchXML(`<rss><channel>
       <item><guid>a</guid><title>First</title><pubDate>2026-09-01</pubDate></item>
       <item><guid>bad</guid><title>Bad date</title><pubDate>not-a-date</pubDate></item>
       <item><guid>b</guid><title>Last</title><link>javascript:alert(1)</link></item>
     </channel></rss>`);
-    assert.deepEqual(items.map(item => item.guid), ['a', 'b']);
+    assert.deepEqual(items.map(item => item.guid), ['a', 'bad', 'b']);
     assert.equal(items[0].pubDate, '2026-09-01T00:00:00.000Z');
-    assert.equal(items[1].link, '');
-    assert.equal(warnings.length, 1);
-    assert.equal(warnings[0][1].action, 'normalize-feed-item');
+    assert.ok(Number.isFinite(Date.parse(items[1].pubDate)));
+    assert.equal(items[2].link, '');
+    assert.equal(warnings.length, 0);
   });
 
   it('normalizes Atom text constructs with attributes and numeric RSS text', async () => {
@@ -39,9 +39,11 @@ describe('feed item normalization', () => {
     assert.equal(rss.items[0].description, '456');
   });
 
-  it('skips malformed Atom dates without dropping the remaining entries', async () => {
+  it('retains Atom entries with malformed dates using a current timestamp', async () => {
     const { items } = await fetchXML('<feed><entry><id>bad</id><updated>invalid</updated></entry><entry><id>good</id><title>Valid</title></entry></feed>');
-    assert.deepEqual(items.map(item => item.guid), ['good']);
+    assert.deepEqual(items.map(item => item.guid), ['bad', 'good']);
+    assert.ok(Number.isFinite(Date.parse(items[0].pubDate)));
+    assert.ok(Number.isFinite(Date.parse(items[1].pubDate)));
   });
 
   it('fetches at most four feeds concurrently while preserving configured order', async () => {
