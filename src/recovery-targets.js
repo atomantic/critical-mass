@@ -46,16 +46,17 @@ const clampToFloor = (pick, floor) => (pick.targetPrice < floor ? { source: 'flo
 
 /** @param {{recovery: RecoveryState, levels: RecoveryLevels|null, floor: number}} p @returns {RecoveryPick} */
 const trackTarget = ({ recovery, levels, floor }) => {
-  // The "never rises" member goes first so it wins price ties.
+  // The "never rises" member goes first so it wins price ties — except when the
+  // body's own EMA has sunk below the floor and the target already sits at or
+  // below the floor, so the stale EMA label transitions cleanly to 'floor'.
+  const own = recovery.source === 'floor' ? null : levels?.[recovery.source];
+  const ownBelowFloor = isAvailable(own) && own < floor;
   /** @type {RecoveryPick[]} */
-  const candidates = [{ source: recovery.source, targetPrice: recovery.targetPrice }];
+  const candidates = [{ source: ownBelowFloor && recovery.targetPrice <= floor ? 'floor' : recovery.source, targetPrice: recovery.targetPrice }];
   if (recovery.source === 'floor') {
     candidates.push({ source: 'floor', targetPrice: floor });
-  } else {
-    const own = levels?.[recovery.source];
-    if (isAvailable(own)) {
-      candidates.push(own < floor ? { source: 'floor', targetPrice: floor } : { source: recovery.source, targetPrice: own });
-    }
+  } else if (isAvailable(own)) {
+    candidates.push(ownBelowFloor ? { source: 'floor', targetPrice: floor } : { source: recovery.source, targetPrice: own });
   }
   for (const name of RECOVERY_LEVEL_NAMES) {
     const price = levels?.[name];
@@ -123,6 +124,9 @@ const decideRecoveryAction = ({ recovery, avgPrice, restingTpPrice, lastPrice, l
   const next = trackTarget({ recovery, levels, floor });
   if (isRetargetStep(next.targetPrice, restingTpPrice, retargetPct)) {
     return { kind: 'replace', recovery: { ...recovery, source: next.source, targetPrice: next.targetPrice, updatedAt: now } };
+  }
+  if (next.source === 'floor' && recovery.source !== 'floor') {
+    return { kind: 'adopt', recovery: { ...recovery, source: 'floor', targetPrice: restingTpPrice, updatedAt: now } };
   }
   return { kind: 'none' };
 };
