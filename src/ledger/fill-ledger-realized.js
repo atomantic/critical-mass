@@ -18,7 +18,7 @@
 
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy } = require('../../shared/cycle-pairing.mjs');
+const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = require('../../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('../types').Fill} Fill
@@ -60,7 +60,10 @@ const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy } = require('
  *                            when sellOrderId is absent or has no sell fills yet,
  *                            unless the pairing redirected it onto an unannotated
  *                            sell (its quantity is then already booked on that sell)
- *   ledgerNetAsset       = Σ buy size − Σ sell size over the whole ledger
+ *   ledgerNetAsset       = Σ buy size − Σ sell size over the whole ledger,
+ *                          plus base-asset fee cashflow (a CRO/BTC fee the
+ *                          exchange took out of the fill; quote fees are not
+ *                          base and do not move this)
  *   untrackedSellQty     = Σ size of sell orders annotated `untrackedSell`
  *                          (foreign sells — manual/tooling — that closed no
  *                          cycle; issues #672/#750). Already inside
@@ -172,9 +175,16 @@ const computeRealizedFromCyclePairs = (fills) => {
   let untrackedSellQty = 0;
   for (const sell of pairing.sells.values()) if (sell.untrackedSell) untrackedSellQty += sell.size;
 
+  // A fee paid in the base asset left the account without a sell. The signed
+  // cashflow is negative. It comes out of reserves (zero-cost asset) and out
+  // of the ledger net together, so the coverage identity stays flat and the
+  // exchange balance matches. Quote-currency fees are not in this sum.
+  const baseFees = sumBaseFeeCashflow(fills.values());
+  ledgerNetAsset += baseFees;
+
   return {
     realizedPnL: roundUSDC(pairing.realizedPnL),
-    realizedAssetPnL: roundAsset(pairing.realizedAssetPnL),
+    realizedAssetPnL: roundAsset(pairing.realizedAssetPnL + baseFees),
     heldOpenAssetQty: roundAsset(heldOpenAssetQty),
     ledgerNetAsset: roundAsset(ledgerNetAsset),
     unpairedSellQty: roundAsset(pairing.unpairedSellQty),

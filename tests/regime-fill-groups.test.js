@@ -353,6 +353,29 @@ test('#2602: an annotated untrackedSell duplicate TP adds nothing to Filled Orde
   assert.equal(server.untrackedSellQty, 1);
 });
 
+test('a base-asset fee reduces reserves on the server and in Filled Orders; a quote fee does not', async () => {
+  const { deriveRegimeFillGroups } = await load();
+  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+  const { computeRealizedFromCyclePairs } = require('../src/ledger/fill-ledger-realized');
+  const { summarizeFills } = require('../shared/transactions-regime-page.mjs');
+  const feeBuy = buy('b', { size: 544, price: 0.09, quoteAmount: 48.96, feeAsset: 'CRO', netFee: -0.2176, fee: -0.2176, sellOrderId: 's' });
+  const quoteBuy = { ...feeBuy, feeAsset: 'USD' };
+  const s = sell('s', { size: 544, price: 0.1, quoteAmount: 54.4, isBodyOwned: true, bodyPnl: 1, bodyHoldbackAsset: 10 });
+  const serverFee = computeRealizedFromCyclePairs([feeBuy, s]);
+  const serverQuote = computeRealizedFromCyclePairs([quoteBuy, s]);
+  assert.equal(serverFee.realizedPnL, serverQuote.realizedPnL);
+  assert.ok(Math.abs(serverFee.realizedAssetPnL - (serverQuote.realizedAssetPnL - 0.2176)) < 1e-9);
+  assert.ok(Math.abs(serverFee.ledgerNetAsset - (serverQuote.ledgerNetAsset - 0.2176)) < 1e-9);
+  const groups = deriveRegimeFillGroups([feeBuy, s]);
+  assert.ok(Math.abs(groups.totalHoldback - serverFee.realizedAssetPnL) < 1e-9);
+  assert.equal(groups.cycleGroups[0].totalHoldback, groups.totalHoldback);
+  assert.ok(Math.abs(aggregateRegimeFills([feeBuy, s]).totalHoldback - serverFee.realizedAssetPnL) < 1e-9);
+  const summary = summarizeFills([feeBuy, s].map(f => ({
+    ...f, pnl: f.side === 'sell' ? 1 : null, holdbackAsset: f.side === 'sell' ? 10 : null,
+  })));
+  assert.ok(Math.abs(summary.totalHoldbackBtc - (10 - 0.2176)) < 1e-9);
+});
+
 test('deriveRegimeCumulativePnl derives chronological points matching totalPnl and cycle-pairing model', async () => {
   const { deriveRegimeCumulativePnl, deriveRegimeFillGroups } = await load();
 

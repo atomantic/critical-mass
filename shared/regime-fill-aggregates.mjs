@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, sumBaseFeeCashflow } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -169,7 +169,7 @@ export function aggregateRegimeFills(rows) {
     cyclesTruncated: sortedCycles.length > MAX_CYCLES, latestCycleId,
     fillCycleCount: fillCycleGroups.length, fillCycleGroups: fillCycleGroups.slice(0, MAX_CYCLES),
     fillCyclesTruncated: fillCycleGroups.length > MAX_CYCLES,
-    totalPnl: pairing.realizedPnL, totalHoldback: pairing.realizedAssetPnL,
+    totalPnl: pairing.realizedPnL, totalHoldback: pairing.realizedAssetPnL + sumBaseFeeCashflow(rows),
     pnlPoints, pnlPointsTruncated: allPoints.length > pnlPoints.length,
     detailFills: [...detail.values()], detailsTruncated: detail.size < rows.length,
     openFills, openFillsTruncated: openFillCount > MAX_OPEN_FILLS,
