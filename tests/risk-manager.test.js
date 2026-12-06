@@ -387,7 +387,7 @@ describe('risk-manager fund equity (issue #693)', () => {
     assert.equal(equity, 1000 - 300 + 20 + 3.5 * 100);
   });
 
-  it('capital base prefers explicit deposits and otherwise derives principal as max(0, maxUsdcDeployed − realizedPnL)', () => {
+  it('capital base prefers explicit deposits and otherwise derives maxUsdcDeployed − realizedPnL', () => {
     // engine-tracked deposit (kept current by updateConfig) beats the config value
     assert.equal(resolveDrawdownCapitalBase({ depositedCapital: 500 }, { depositedCapital: 800, maxUsdcDeployed: 1000 }), 500);
     assert.equal(resolveDrawdownCapitalBase({}, { depositedCapital: 800, maxUsdcDeployed: 1000 }), 800);
@@ -397,7 +397,12 @@ describe('risk-manager fund equity (issue #693)', () => {
     assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 100 }, { maxUsdcDeployed: 1000 }), 900);
     assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -200 }, { maxUsdcDeployed: 800 }), 1000);
     assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -1000 }, { maxUsdcDeployed: 0 }), 1000);
-    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 1500 }, { maxUsdcDeployed: 1000 }), 0);
+    // Profit withdrawn past principal yields a negative net base so flat equity still equals maxUsdcDeployed
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 1500 }, { maxUsdcDeployed: 1000 }), -500);
+    assert.deepEqual(
+      computeFundEquity({ realizedPnL: 1500, totalAsset: 0, totalCostBasis: 0 }, { maxUsdcDeployed: 1000 }, 100),
+      { capitalBase: -500, equity: 1000 },
+    );
     assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -100 }, {}), 0);
   });
 
@@ -465,6 +470,27 @@ describe('risk-manager fund equity (issue #693)', () => {
       100,
     );
     assert.deepEqual(loss, { capitalBase: 1000, equity: 800 });
+
+    // Profit-withdrawn fund (realizedPnL > maxUsdcDeployed, depositedCapital=0):
+    // remaining $100 bankroll losing 10% must still trip the 10% guard, and a
+    // first depleted sample with a negative net capital base must fail closed.
+    const profitWithdrawnRm = createRiskManager('coinbase', makeConfig({ maxDrawdownPercent: 10 }), 'BTC-USDC');
+    const pwPos = { realizedPnL: 1500, realizedAssetPnL: 0, totalAsset: 1, totalCostBasis: 100 };
+    const pwConfig = { maxUsdcDeployed: 100, maxDrawdownPercent: 10 };
+    const pwPeak = computeFundEquity(pwPos, pwConfig, 100);
+    assert.deepEqual(pwPeak, { capitalBase: -1400, equity: 100 });
+    profitWithdrawnRm.updateDrawdown(pwPeak.equity, pwPeak.capitalBase);
+    const pwDrop = computeFundEquity(pwPos, pwConfig, 90);
+    assert.deepEqual(pwDrop, { capitalBase: -1400, equity: 90 });
+    const pwPaused = profitWithdrawnRm.updateDrawdown(pwDrop.equity, pwDrop.capitalBase);
+    assert.equal(pwPaused.drawdownPercent, 10);
+    assert.equal(pwPaused.isPaused, true);
+
+    const firstDepletedRm = createRiskManager('coinbase', makeConfig({ maxDrawdownPercent: 10 }), 'BTC-USDC');
+    const firstDepleted = firstDepletedRm.updateDrawdown(-5, -1400);
+    assert.equal(firstDepleted.isPaused, true);
+    assert.equal(firstDepleted.drawdownPercent, 100);
+    assert.equal(firstDepleted.peakEquity, 1400);
   });
 });
 

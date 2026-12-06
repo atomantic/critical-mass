@@ -7,8 +7,9 @@
  * Order: engine-tracked positionState.depositedCapital (kept current by
  * updateConfig deposits/withdrawals and DCA conversions) > config.depositedCapital
  * (fund-creation seed / explicit operator override) > legacy originalCapital.
- * Returns 0 when nothing explicit is tracked; callers fall back to
- * Math.max(0, roundUSDC(maxUsdcDeployed − realizedPnL)).
+ * Returns 0 when nothing explicit is tracked; each caller applies its own
+ * last-resort fallback (APY: Math.max(0, maxUsdcDeployed − realizedPnL),
+ * drawdown: maxUsdcDeployed − realizedPnL).
  *
  * @param {{ depositedCapital?: number, originalCapital?: number }} [positionState]
  * @param {{ depositedCapital?: number }} [config]
