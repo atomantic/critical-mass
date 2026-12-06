@@ -34,6 +34,7 @@ const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { snapshotBody } = require('./regime-pure-helpers');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
+const { trimLadderToLimits } = require('./ladder-calculator');
 const {
   allowsMacroLadderEntries,
   checkLadderCycleAndMacro,
@@ -780,19 +781,11 @@ const createOperatorActions = ({
         message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} maxUsdcDeployed.`,
       };
     }
-    if (config.maxAssetExposure > 0) {
-      const lastPrice = getMarketState()?.lastPrice || 0;
-      const minEffectiveOrderSize = config.minOrderSizeUsdc > 0
-        ? Math.min(minOrderSize, config.minOrderSizeUsdc)
-        : minOrderSize;
-      const minRungAsset = lastPrice > 0 ? minEffectiveOrderSize / lastPrice : 0;
-      const preAssetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, minRungAsset);
-      if ((positionState.totalAsset || 0) >= config.maxAssetExposure || !preAssetCheck.allowed) {
-        return {
-          success: false,
-          message: `Asset exposure cap reached (${preAssetCheck.reason || `${positionState.totalAsset}/${config.maxAssetExposure}`}) — cannot rebuild ladder`,
-        };
-      }
+    if (config.maxAssetExposure > 0 && (positionState.totalAsset || 0) >= config.maxAssetExposure) {
+      return {
+        success: false,
+        message: `Asset exposure cap reached (${positionState.totalAsset}/${config.maxAssetExposure}) — cannot rebuild ladder`,
+      };
     }
     if (Number.isFinite(config.maxOpenOrders) && typeof getOrderExecutor().getPendingCounts === 'function') {
       const pendingCounts = getOrderExecutor().getPendingCounts();
@@ -828,6 +821,7 @@ const createOperatorActions = ({
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
     const preCancelAvailableQuote = parseFloat(String(preCancelBalance.available)) || 0;
+    let maxPreCancelQuote = null;
     if (!hasExistingLadder) {
       const preCancelBudget = Math.min(capRemaining, preCancelAvailableQuote);
       if (preCancelBudget < minOrderSize) {
@@ -841,7 +835,7 @@ const createOperatorActions = ({
       // below the minimum order size.
       const parsedTotal = preCancelBalance.total != null ? parseFloat(String(preCancelBalance.total)) : NaN;
       const parsedHold = preCancelBalance.hold != null ? parseFloat(String(preCancelBalance.hold)) : NaN;
-      const maxPreCancelQuote = Number.isFinite(parsedTotal)
+      maxPreCancelQuote = Number.isFinite(parsedTotal)
         ? Math.max(preCancelAvailableQuote, parsedTotal, Number.isFinite(parsedHold) ? preCancelAvailableQuote + parsedHold : 0)
         : null;
       if (maxPreCancelQuote !== null && maxPreCancelQuote < minOrderSize) {
@@ -863,6 +857,58 @@ const createOperatorActions = ({
     }
 
     if (settingsChanged()) return { success: false, message: changedMessage };
+
+    // Preview asset-cap and open-order-slot admission BEFORE cancelling a live
+    // resting ladder when the post-cancel budget upper bound is known and not
+    // auto-scaled, so we don't cancel a resting ladder only to reject the
+    // replacement for maxAssetExposure or maxOpenOrders (#2812).
+    if (hasExistingLadder) {
+      const m = getMarketState();
+      const previewBudget = maxPreCancelQuote !== null ? Math.min(capRemaining, maxPreCancelQuote) : null;
+      if (!config.autoAggressivenessEnabled && previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
+        const previewRaw = ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
+          atr: m.atr1m,
+          volBaseline: m.volBaseline,
+          realizedVol: m.realizedVol,
+          athDistance: m.athDistance || 0,
+          ath: m.ath || 0,
+          priceIncrement: getPriceIncrement(),
+        });
+        const previewTrimmed = trimLadderToLimits(previewRaw, {
+          maxRungs: preCancelGate.remainingRungs,
+          fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset || 0, cumulativeAsset).allowed,
+        });
+        if (previewRaw.levels.length > 0 && previewTrimmed.levels.length === 0) {
+          const assetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, previewRaw.levels[0].assetQty);
+          return {
+            success: false,
+            message: `Asset exposure cap reached (${assetCheck.reason || `maxAssetExposure=${config.maxAssetExposure}`}) — cannot rebuild ladder`,
+          };
+        }
+        if (previewTrimmed.levels.length > 0 && Number.isFinite(config.maxOpenOrders) && typeof getOrderExecutor().getPendingCounts === 'function') {
+          const pendingCounts = getOrderExecutor().getPendingCounts();
+          const nonLadderOpen = Math.max(0, (pendingCounts.total || 0) - (pendingCounts.ladderEntries || 0));
+          const requiredSlots = previewTrimmed.levels.length + 1;
+          if (nonLadderOpen + requiredSlots > config.maxOpenOrders) {
+            return {
+              success: false,
+              message: `Insufficient order slots for ladder: need ${requiredSlots}, max=${config.maxOpenOrders}, current=${nonLadderOpen}`,
+            };
+          }
+        }
+      } else if (config.maxAssetExposure > 0 && m?.lastPrice > 0) {
+        const minRungUsdc = config.autoAggressivenessEnabled && config.minOrderSizeUsdc > 0
+          ? Math.min(minOrderSize, config.minOrderSizeUsdc)
+          : minOrderSize;
+        const preAssetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, minRungUsdc / m.lastPrice);
+        if (!preAssetCheck.allowed) {
+          return {
+            success: false,
+            message: `Asset exposure cap reached (${preAssetCheck.reason || `maxAssetExposure=${config.maxAssetExposure}`}) — cannot rebuild ladder`,
+          };
+        }
+      }
+    }
 
     logger.info(`🔄 [${exchange}] Manual ladder rebuild requested, capRemaining=$${capRemaining.toFixed(2)} (allocated=$${allocatedCapital.toFixed(2)}, preCancelAvailable=$${preCancelAvailableQuote.toFixed(2)})`);
 
