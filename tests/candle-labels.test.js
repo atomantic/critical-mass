@@ -115,3 +115,34 @@ test('UpDown sync callbacks keep updating OHLC, indicators and annotations witho
   }
   assert.equal(calls, 640)
 })
+
+test('floorBucketTimestamp aligns 1w buckets and signal annotations to Monday 00:00 UTC (#2818)', async () => {
+  const { floorBucketTimestamp, syncChartData } = await syncModule
+  const { createCandleLabelCache } = await labelsModule
+  const WEEK = 604_800_000
+  const monday = Date.UTC(2026, 0, 5, 0, 0)
+  const thursday = Date.UTC(2026, 0, 8, 12, 0)
+  const friday = Date.UTC(2026, 0, 9, 18, 0)
+  const sundayEnd = Date.UTC(2026, 0, 11, 23, 59)
+  const nextMonday = Date.UTC(2026, 0, 12, 0, 0)
+
+  assert.equal(floorBucketTimestamp(monday, WEEK), monday)
+  assert.equal(floorBucketTimestamp(thursday, WEEK), monday)
+  assert.equal(floorBucketTimestamp(friday, WEEK), monday)
+  assert.equal(floorBucketTimestamp(sundayEnd, WEEK), monday)
+  assert.equal(floorBucketTimestamp(nextMonday, WEEK), nextMonday)
+  assert.equal(floorBucketTimestamp(thursday, 86_400_000), Date.UTC(2026, 0, 8, 0, 0))
+
+  // Friday signal annotation snaps onto the Monday bucket, not next Monday.
+  const bucketsRef = { current: new Map(entries([monday, nextMonday])) }
+  const signalAnnotationsRef = { current: [{ timestamp: friday, type: 'BUY', score: 42 }] }
+  const dirtyRef = { current: true }
+  const labelCacheRef = { current: createCandleLabelCache(key => String(key)) }
+  let snapshot
+  syncChartData({
+    bucketsRef, signalAnnotationsRef, labelCacheRef, dirtyRef, bucketMs: WEEK, maxBuckets: 52,
+    exchange: 'coinbase', visibilityState: 'visible', setChartData: value => { snapshot = value },
+  })
+  assert.equal(snapshot[0].signalChange?.type, 'BUY')
+  assert.equal(snapshot[1].signalChange, null)
+})

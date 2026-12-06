@@ -173,6 +173,23 @@ describe('operator-held Up contract', () => {
     assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).held.coinbaseTouched, undefined);
   });
 
+  it('upgrades a persisted ceiling touch to floor when a later floor touch occurs (#2818)', () => {
+    const held = make();
+    held.set(BUY);
+    clock = NOW + 5 * MIN;
+    candles = { '1m': [{ timestamp: NOW + MIN, low: 61_300, high: 61_850 }] };
+    held.observe();
+    assert.match(make().getStatus({ ...latest(61300), at: clock }).decision.reasons[0], /^Coinbase touched the ceiling/);
+
+    clock = NOW + 10 * MIN;
+    candles = { '1m': [{ timestamp: NOW + 6 * MIN, low: 59_750, high: 61_300 }] };
+    held.observe();
+    // Roll over all buffers after >3h: persisted floor wins over earlier ceiling.
+    candles = { '1m': [], '15m': [], '1h': [] };
+    clock = NOW + 240 * MIN;
+    assert.match(make().getStatus({ ...latest(61300), at: clock }).decision.reasons[0], /^Coinbase touched the floor/);
+  });
+
   it('observing writes only when there is something new, and nothing without a contract', () => {
     let writes = 0;
     const held = createUpDipHeld({ statePath, readJSON, writeJSON: (p, d) => { writes++; fs.writeFileSync(p, JSON.stringify(d)); }, getCandles: (tf) => indexCandles[tf] || [], getCoinbaseCandles: () => [], getHalfSpread: () => 0, clock: () => clock });

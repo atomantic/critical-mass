@@ -133,6 +133,15 @@ describe('backtest parity with up-dip-paper (#2818)', () => {
     assert.equal(f[60], null, '6-minute gap suppresses features');
   });
 
+  it('flushes higher-TF buckets immediately at bucket close in buildFeatures', () => {
+    const t0 = Date.parse('2026-06-01T00:00:00Z');
+    // 20 completed 15m buckets = 300 1m bars (indices 0..299); bar 299 closes the 20th 15m bucket.
+    const c = Array.from({ length: 301 }, (_, i) => bar(t0 + i * MIN, 64000));
+    const f = buildFeatures(c, UP_DIP_PARAMS);
+    assert.equal(f[298].vs15m, null, 'only 19 completed 15m bars before closing minute');
+    assert.equal(f[299].vs15m, 0, '20th 15m bar flushes immediately on its closing minute (index 299)');
+  });
+
   it('settles expiry inside a gap using the nearer side and drops stale ENTER/ADD while keeping EXIT', () => {
     // 1. Contract expires inside a gap: expiry is 1m after bar 1 close and 10m before bar 2 open -> uses bar 1 close.
     const cExp = [
