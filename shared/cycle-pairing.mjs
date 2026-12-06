@@ -350,6 +350,9 @@ function computeBuyOpenQty(buy, sells) {
   }
   if (buy.sellOrderId && sells.has(buy.sellOrderId)) return 0;
   if (buy.pairedSellOrderId) {
+    // An unannotated redirect booked 100% of this buy (sold share as cost,
+    // remainder as holdback) — mirror computeRealizedFromCyclePairs and close it.
+    if (!sells.get(buy.pairedSellOrderId)?.hasPnlAnnotation) return 0;
     if (buy.consumedCostFraction > 0 && buy.consumedCostFraction < 1) {
       const rem = buy.size * (1 - buy.consumedCostFraction);
       return rem > SIZE_EPSILON ? rem : 0;
