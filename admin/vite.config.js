@@ -1,5 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import gatewayListen from '../src/gateway-listen.js'
+
+const { isLoopbackHost } = gatewayListen
 
 // Default ports matching ecosystem.config.cjs
 const UI_PORT = parseInt(process.env.VITE_PORT || '5571')
@@ -13,12 +16,21 @@ export default defineConfig({
     // Allow access over the private Tailscale network (e.g. *.ts.net MagicDNS hosts)
     allowedHosts: ['localhost', '127.0.0.1', '[::1]', '.ts.net'],
     proxy: {
-      // Preserve the browser's Host and omit xfwd headers so local dev requests
-      // from http://localhost:5571 remain direct same-origin loopback traffic
-      // for fresh-install operator password enrollment.
+      // Preserve the browser's Host and omit xfwd for direct loopback peers so
+      // local fresh-install enrollment works on http://localhost:5571. Stamp
+      // x-forwarded-for for any non-loopback peer so a LAN/Tailscale client
+      // spoofing Host: localhost:5571 cannot look like a direct loopback browser.
       '/api': {
         target: `http://localhost:${API_PORT}`,
         changeOrigin: false,
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            const peer = req.socket?.remoteAddress || ''
+            if (!isLoopbackHost(peer)) {
+              proxyReq.setHeader('x-forwarded-for', peer || 'unknown')
+            }
+          })
+        },
       },
       // Realtime bus (src/realtime-bus.js). Keep the browser's Host: the
       // gateway only upgrades a page from its own origin or a configured CORS
