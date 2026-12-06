@@ -200,6 +200,27 @@ describe('flush-reversal live tracker', () => {
       : c)
     assert.equal(replayFlushSetup(series).entries.length, 0)
   })
+
+  it('resolves dailyRefClose accurately during replays crossing 00:00 UTC (#2818)', () => {
+    // Flush starts at 23:39 UTC on Day 1 (minute 2*1440 - 21) so it arms just before
+    // 00:00 UTC on Day 2 (using Day 0's close as dailyRefClose) and bounces after 00:00 UTC
+    // on Day 2 (when c1d already has Day 1's completed candle at the tail).
+    const series = buildSeries({ flushAt: 2 * 1440 - 21, total: 2 * 1440 + 60 })
+    const replay = replayFlushSetup(series)
+    assert.equal(replay.entries.length, 1)
+    const { enteredAt, entryPrice } = replay.entries[0]
+    assert.ok(enteredAt > D0 + 2 * DAY, `expected entry after UTC midnight, got ${new Date(enteredAt).toISOString()}`)
+
+    // Cold-start replay at enteredAt: c1m spans ~21:00 UTC Day 1 .. 00:xx UTC Day 2,
+    // while c1d ends with Day 1 (D0 + DAY). Pre-midnight bars must resolve Day 0 (D0).
+    const view = liveView(series, enteredAt)
+    assert.equal(view.getCandles('1d').at(-1).timestamp, D0 + DAY, 'c1d tail is already Day 1')
+    const { state, events } = createFlushSetupTracker().update(view)
+    assert.equal(state.phase, 'active')
+    assert.equal(state.enteredAt, enteredAt)
+    assert.equal(state.entryPrice, entryPrice)
+    assert.ok(events.includes('entered'))
+  })
 })
 
 describe('signal engine publishes the flush setup', () => {

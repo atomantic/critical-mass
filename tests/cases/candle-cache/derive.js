@@ -70,4 +70,27 @@ describe('seedDerivedTimeframes includes the in-progress source bucket (issue #1
     assert.equal(cur3m.timestamp, 180_000);
     assert.equal(cur3m.volume, 5_000_007, 'boundary 1m volume counted once (folding would have doubled it)');
   });
+
+  it('derives 1w candles aligned to Monday 00:00 UTC (#2818)', () => {
+    const DAY = 86_400_000;
+    const agg = createCandleAggregator();
+    const mon1 = Date.UTC(2026, 0, 5); // Monday 2026-01-05
+    const mon2 = Date.UTC(2026, 0, 12); // Monday 2026-01-12
+    const wed2 = Date.UTC(2026, 0, 14, 12, 0); // Wednesday 2026-01-14 12:00 UTC
+    // Seed 10 daily candles: Mon Jan 5 .. Wed Jan 14 (Wed Jan 14 is in-progress).
+    const days = Array.from({ length: 10 }, (_, i) => ({
+      timestamp: mon1 + i * DAY, open: 100 + i, high: 110 + i, low: 90 + i, close: 105 + i, volume: 10,
+    }));
+    agg.seedCandles('1d', days, wed2);
+    seedDerivedTimeframes(agg, wed2);
+
+    const completedWeeks = agg.getCandles('1w');
+    assert.deepEqual(completedWeeks.map(c => c.timestamp), [mon1]);
+    assert.equal(new Date(completedWeeks[0].timestamp).getUTCDay(), 1, 'completed 1w starts on Monday UTC');
+    assert.equal(completedWeeks[0].volume, 70, 'Mon..Sun = 7 daily candles');
+
+    const curWeek = agg.getCurrentCandle('1w');
+    assert.equal(curWeek.timestamp, mon2, 'in-progress 1w starts on Monday UTC');
+    assert.equal(curWeek.volume, 30, 'Mon..Wed = 3 daily candles');
+  });
 });

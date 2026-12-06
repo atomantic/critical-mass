@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCandleAggregator } = require('../src/candle-aggregator');
+const { createCandleAggregator, floorTimestamp, TIMEFRAMES } = require('../src/candle-aggregator');
 
 // issue #145 — seedCandles set buffers[tf] but never current[tf]. The seed fetch
 // includes the in-progress bucket as a partial candle in the buffer; when the
@@ -236,7 +236,7 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     timestamp: i * 60_000, open, high, low, close, volume,
   });
 
-  it('pushMinute rolls five minutes into one 5m candle', () => {
+  it('pushMinute rolls five minutes into one 5m candle immediately at bucket close (#2818)', () => {
     const agg = createCandleAggregator();
     const done = [];
     done.push(agg.pushMinute(minute(0, 10, 12, 9, 11, 1)));
@@ -244,12 +244,10 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     done.push(agg.pushMinute(minute(2, 14, 14, 8, 9, 3)));
     done.push(agg.pushMinute(minute(3, 9, 13, 7, 12, 4)));
     done.push(agg.pushMinute(minute(4, 12, 16, 11, 13, 5)));
-    // The 3m bucket [0, 180000) closes when minute 3 arrives; the 5m bucket [0, 300000)
-    // stays open until minute 5 arrives.
-    assert.deepEqual(done, [[], [], [], ['3m'], []]);
-    assert.deepEqual(agg.getCandles('5m'), []);
-
-    assert.deepEqual(agg.pushMinute(minute(5, 13, 13, 13, 13, 1)), ['5m']);
+    // The 3m bucket [0, 180000) closes immediately on minute 2; the 5m bucket [0, 300000)
+    // closes immediately on minute 4 with zero lag.
+    assert.deepEqual(done, [[], [], ['3m'], [], ['5m']]);
+    assert.equal(agg.getCurrentCandle('5m'), null, 'completed 5m bucket cleared from current');
     const [fiveM] = agg.getCandles('5m');
     assert.equal(fiveM.timestamp, 0);
     assert.equal(fiveM.open, 10, 'open from first minute');
@@ -257,7 +255,25 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     assert.equal(fiveM.low, 7, 'low across minutes');
     assert.equal(fiveM.close, 13, 'close from last minute');
     assert.equal(fiveM.volume, 15, 'volume sum 1+2+3+4+5');
+
+    // Minute 5 opens the next 5m bucket and closes the second 3m bucket [180000, 360000).
+    assert.deepEqual(agg.pushMinute(minute(5, 13, 13, 13, 13, 1)), ['3m']);
+    assert.equal(agg.getCandles('5m').length, 1, 'previous 5m candle not re-emitted');
+    assert.equal(agg.getCurrentCandle('5m').timestamp, 300_000);
     assert.deepEqual(agg.getCandles('1m').map(c => c.timestamp), [0, 60_000, 120_000, 180_000, 240_000, 300_000]);
+  });
+
+  it('processTick flushes completed higher-TF buckets immediately at bucket close without 1m lag (#2818)', () => {
+    const agg = createCandleAggregator();
+    for (let m = 0; m < 5; m++) agg.processTick(100 + m, m * 60_000, 1);
+    assert.deepEqual(agg.getCandles('5m'), []);
+    // First tick of minute 5 (300_000) finalizes 1m@240_000 and immediately emits 5m@0.
+    const completed = agg.processTick(105, 300_000, 1);
+    assert.ok(completed.includes('1m'));
+    assert.ok(completed.includes('5m'));
+    assert.deepEqual(agg.getCandles('5m').map(c => c.timestamp), [0]);
+    assert.equal(agg.getCandles('5m')[0].volume, 5);
+    assert.equal(agg.getCurrentCandle('5m'), null);
   });
 
   it('pushMinute ignores out-of-order minutes', () => {
@@ -275,18 +291,53 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     const agg = createCandleAggregator();
     agg.pushMinute(minute(0, 10, 10, 10, 10, 1));
     agg.pushMinute(minute(1, 10, 12, 10, 12, 1));
-    // minute 2 is missing: no bar is synthesised for it.
-    agg.pushMinute(minute(3, 12, 14, 12, 13, 1));
-    agg.pushMinute(minute(4, 13, 13, 9, 9, 1));
+    // minute 2 (closing minute of 3m@0) is missing: 3m@0 flushes when minute 3 starts the next 3m bucket.
+    assert.deepEqual(agg.pushMinute(minute(3, 12, 14, 12, 13, 1)), ['3m']);
+    // minute 4 is the closing minute of 5m@0, so 5m@0 flushes immediately with the four real minutes.
+    assert.deepEqual(agg.pushMinute(minute(4, 13, 13, 9, 9, 1)), ['5m']);
     assert.deepEqual(agg.getCandles('1m').map(c => c.timestamp), [0, 60_000, 180_000, 240_000]);
-
-    // First minute of the next 5m bucket closes the 0 bucket with the four real minutes.
-    assert.deepEqual(agg.pushMinute(minute(5, 9, 9, 9, 9, 1)), ['5m']);
     const [fiveM] = agg.getCandles('5m');
     assert.equal(fiveM.timestamp, 0);
     assert.equal(fiveM.volume, 4);
     assert.equal(fiveM.high, 14);
     assert.equal(fiveM.low, 9);
     assert.equal(fiveM.close, 9);
+
+    // If the closing minute of a 5m bucket (minute 9) is missing, minute 10 still flushes 5m@300_000.
+    agg.pushMinute(minute(5, 9, 11, 9, 10, 2));
+    assert.deepEqual(agg.getCandles('5m').map(c => c.timestamp), [0]);
+    const completed = agg.pushMinute(minute(10, 10, 10, 10, 10, 1));
+    assert.ok(completed.includes('5m'));
+    assert.deepEqual(agg.getCandles('5m').map(c => c.timestamp), [0, 300_000]);
+  });
+
+  it('aligns 1w buckets to Monday 00:00 UTC and flushes on Sunday 23:59 UTC (#2818)', () => {
+    const WEEK = TIMEFRAMES['1w'].intervalMs;
+    const monday = Date.UTC(2026, 0, 5, 0, 0);     // Monday 2026-01-05T00:00:00Z
+    const thursday = Date.UTC(2026, 0, 8, 12, 0);  // Thursday 2026-01-08T12:00:00Z
+    const sundayEnd = Date.UTC(2026, 0, 11, 23, 59);
+    const nextMonday = Date.UTC(2026, 0, 12, 0, 0);
+
+    assert.equal(floorTimestamp(monday, WEEK), monday);
+    assert.equal(floorTimestamp(thursday, WEEK), monday);
+    assert.equal(floorTimestamp(sundayEnd, WEEK), monday);
+    assert.equal(floorTimestamp(nextMonday, WEEK), nextMonday);
+
+    const agg = createCandleAggregator();
+    agg.pushMinute({ timestamp: thursday, open: 100, high: 120, low: 95, close: 110, volume: 3 });
+    assert.equal(agg.getCurrentCandle('1w').timestamp, monday);
+    assert.equal(agg.getCandles('1w').length, 0);
+
+    const completed = agg.pushMinute({ timestamp: sundayEnd, open: 110, high: 125, low: 105, close: 122, volume: 2 });
+    assert.ok(completed.includes('1w'), '1w completes immediately on Sunday 23:59 UTC');
+    assert.equal(agg.getCurrentCandle('1w'), null);
+    const [week] = agg.getCandles('1w');
+    assert.equal(week.timestamp, monday);
+    assert.equal(new Date(week.timestamp).getUTCDay(), 1);
+    assert.equal(week.open, 100);
+    assert.equal(week.high, 125);
+    assert.equal(week.low, 95);
+    assert.equal(week.close, 122);
+    assert.equal(week.volume, 5);
   });
 });

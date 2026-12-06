@@ -104,3 +104,43 @@ test('minScore 0 is an ungated baseline; positive minScore gates all but flush-s
   assert.equal(evaluatePolicy(c, mk('flush-setup', -20), 1, 3, { ...opts, minScore: 10 }).trades, 1)
   assert.equal(evaluatePolicy(c, mk('composite', 5), 1, 3, { ...opts, minScore: 10 }).trades, 0)
 })
+
+test('minScore only suppresses flat entries and does not force-close an open long (#2818)', () => {
+  const c = candles(5)
+  c[1].open = 100; c[1].close = 100
+  c[2].open = 105; c[2].close = 105
+  c[3].open = 120; c[3].close = 120
+  c[4].open = 120; c[4].close = 120
+  // Bar 0: BUY score 35 (>= minScore 30) opens long at bar 1 open (100).
+  // Bar 1: continuing BUY score 18 (< minScore 30, above EXIT_BUY_SCORE hysteresis) must HOLD, not force-close at 105.
+  // Bar 2: SELL closes long at bar 3 open (120).
+  const d = [
+    { timestamp: c[1].timestamp, type: 'BUY', score: 35, source: 'composite' },
+    { timestamp: c[2].timestamp, type: 'BUY', score: 18, source: 'composite' },
+    { timestamp: c[3].timestamp, type: 'SELL', score: 0, source: 'composite' },
+    { timestamp: c[4].timestamp, type: 'NEUTRAL', score: 0, source: 'composite' },
+    { timestamp: c[4].timestamp + 60000, type: 'NEUTRAL', score: 0, source: 'composite' },
+  ]
+  const res = evaluatePolicy(c, d, 1, 5, { feePerContract: 0, slippageBps: 0, minScore: 30 })
+  assert.equal(res.trades, 1)
+  assert.equal(res.exposureMinutes, 2, 'stayed long through bars 1 and 2 instead of force-exiting at bar 2')
+  // (120 - 100) * 0.01 BTC = +0.20 USD (force-closing at bar 2 open=105 would have given +0.05)
+  assert.ok(Math.abs(res.netPnlUsd - 0.2) < 1e-8, `expected 0.20, got ${res.netPnlUsd}`)
+})
+
+test('weekly aggregation aligns 1w buckets to Monday 00:00 UTC (#2818)', () => {
+  const MIN = 60_000
+  const WEEK = 604_800_000
+  const monday = Date.UTC(2026, 0, 5, 0, 0) // Monday 2026-01-05T00:00:00Z
+  assert.equal(new Date(monday).getUTCDay(), 1)
+  // Include 60 partial minutes on Sunday before Monday, a full Mon..Sun week (10080 mins), and 60 minutes on next Monday.
+  const start = monday - 60 * MIN
+  const total = 60 + 10_080 + 60
+  const series = Array.from({ length: total }, (_, i) => ({
+    timestamp: start + i * MIN, open: 100, high: 110, low: 90, close: 100, volume: 1,
+  }))
+  const weeks = aggregateComplete(series, WEEK)
+  assert.deepEqual(weeks.map(w => w.timestamp), [monday])
+  assert.equal(new Date(weeks[0].timestamp).getUTCDay(), 1, '1w bucket starts on Monday UTC')
+  assert.equal(weeks[0].volume, 10_080)
+})

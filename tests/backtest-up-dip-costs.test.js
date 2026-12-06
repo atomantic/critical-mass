@@ -6,7 +6,7 @@ const path = require('path');
 
 const { upDipPath } = require('./helpers/up-dip-path');
 const golden = require('./fixtures/up-dip-backtest-golden.json');
-const { buildFeatures, simulate, gridPicker, parseArgs, main } = require('../scripts/backtest-up-dip');
+const { buildFeatures, simulate, signalAgreement, gridPicker, parseArgs, main } = require('../scripts/backtest-up-dip');
 const { UP_DIP_PARAMS, decideUpDip } = require('../src/updown/up-dip-setup');
 const { createUpDipPaper } = require('../src/updown/up-dip-paper');
 
@@ -116,5 +116,80 @@ describe('the report', () => {
     const book = createUpDipPaper({ getCandles: () => [], getHalfSpread: () => 0, statePath: path.join(dir, 'b.json'), writeJSON: () => {}, backtestPath: path.join(dir, 'r.json') });
     assert.deepEqual([book.getStatus().backtest.spread, book.getStatus().backtest.listing], [null, null]);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('backtest parity with up-dip-paper (#2818)', () => {
+  const MIN = 60_000;
+  const EXPIRY = Date.parse('2026-06-06T08:00:00Z');
+  const CONTRACT = { floor: 63000, ceiling: 65000, range: 2000, maxPayout: 1000, expiry: EXPIRY, expiryDate: '2026-06-06' };
+  const bar = (ts, price, over = {}) => ({ timestamp: ts, open: price, high: price + 5, low: price - 5, close: price, ...over });
+
+  it('suppresses features across >5 missing minutes in buildFeatures', () => {
+    const t0 = Date.parse('2026-06-01T00:00:00Z');
+    const c = Array.from({ length: 80 }, (_, i) => bar(t0 + (i < 60 ? i : i + 6) * MIN, 64000));
+    const f = buildFeatures(c, UP_DIP_PARAMS);
+    assert.notEqual(f[59], null, 'contiguous 60m window computes features');
+    assert.equal(f[60], null, '6-minute gap suppresses features');
+  });
+
+  it('settles expiry inside a gap using the nearer side and drops stale ENTER/ADD while keeping EXIT', () => {
+    // 1. Contract expires inside a gap: expiry is 1m after bar 1 close and 10m before bar 2 open -> uses bar 1 close.
+    const cExp = [
+      bar(EXPIRY - 3 * MIN, 64000),
+      bar(EXPIRY - 2 * MIN, 64100, { close: 64200 }),
+      bar(EXPIRY + 10 * MIN, 64900), // gap spans EXPIRY
+    ];
+    const dExp = ({ position }, i) => (i === 0 && !position ? { action: 'ENTER', contract: CONTRACT } : { action: 'HOLD' });
+    const resExp = simulate(cExp, cExp.map(() => null), 0, cExp.length, UP_DIP_PARAMS, { decide: dExp, halfSpread: 0 });
+    assert.equal(resExp.cycles.length, 1);
+    assert.equal(resExp.cycles[0].reason, 'expiry');
+    assert.equal(resExp.cycles[0].closedAt, EXPIRY);
+    assert.equal(resExp.cycles[0].exitPrice, 64200);
+    assert.equal(resExp.cycles[0].uncertain, true);
+
+    // 2. Gap drops pending ENTER/ADD, keeps pending EXIT.
+    const t0 = Date.parse('2026-06-02T12:00:00Z');
+    const cGap = [bar(t0, 64000), bar(t0 + 10 * MIN, 64000)];
+    const dEnter = (_, i) => (i === 0 ? { action: 'ENTER', contract: CONTRACT } : { action: 'STAND_ASIDE' });
+    assert.equal(simulate(cGap, [null, null], 0, 2, UP_DIP_PARAMS, { decide: dEnter, halfSpread: 0 }).fills.length, 0, 'ENTER dropped across gap');
+
+    const cExit = [bar(t0, 64000), bar(t0 + MIN, 64000), bar(t0 + 11 * MIN, 64300)];
+    const dExit = ({ position }, i) => (i === 0 ? { action: 'ENTER', contract: CONTRACT } : i === 1 && position ? { action: 'EXIT' } : { action: 'HOLD' });
+    const resExit = simulate(cExit, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide: dExit, halfSpread: 0 });
+    assert.equal(resExit.cycles.length, 1);
+    assert.equal(resExit.cycles[0].reason, 'exit');
+    assert.equal(resExit.cycles[0].closedAt, t0 + 11 * MIN);
+    assert.equal(resExit.cycles[0].exitPrice, 64300);
+  });
+
+  it('enforces px + halfSpread < contract.ceiling on ADD', () => {
+    const t0 = Date.parse('2026-06-02T12:00:00Z');
+    const c = [
+      bar(t0, 64000),
+      bar(t0 + MIN, 64000),
+      bar(t0 + 2 * MIN, 64970, { high: 64980, low: 64960 }), // 64970 + 35 = 65005 >= ceiling 65000
+    ];
+    const decide = ({ position }, i) => {
+      if (i === 0) return { action: 'ENTER', contract: CONTRACT };
+      if (i === 1 && position) return { action: 'ADD', contract: CONTRACT };
+      return { action: 'HOLD' };
+    };
+    const res = simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide, halfSpread: 35 });
+    assert.deepEqual(res.fills.map(f => f.side), ['enter'], 'ADD blocked when px + halfSpread >= ceiling');
+    const resZeroSpread = simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide, halfSpread: 0 });
+    assert.deepEqual(resZeroSpread.fills.map(f => f.side), ['enter', 'add'], 'ADD allowed when px + halfSpread < ceiling');
+  });
+
+  it('passes halfSpread and pick into signalAgreement', () => {
+    const t0 = Date.parse('2026-06-02T12:00:00Z');
+    const c = [bar(t0, 64700)];
+    const f = [{ timestamp: t0, price: 64700, green1m: true, rsi1m: 45, dropPct: 0.8, vs1m: 0.01, vs5m: -0.2, vs15m: -0.3, vs1h: -0.5, vs1d: -3 }];
+    assert.equal(signalAgreement(c, f, [t0], UP_DIP_PARAMS, { halfSpread: 35 }), 1);
+    assert.equal(signalAgreement(c, f, [t0], UP_DIP_PARAMS, { halfSpread: 35, pick: () => null }), 0, 'unlisted week returns no signal agreement');
+    const seenSpread = [];
+    const trackingPick = (price, now, params) => { seenSpread.push(price); return { ...CONTRACT }; };
+    assert.equal(signalAgreement(c, f, [t0], UP_DIP_PARAMS, { halfSpread: 35, pick: trackingPick }), 1);
+    assert.equal(seenSpread.length, 1);
   });
 });

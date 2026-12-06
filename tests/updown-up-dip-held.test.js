@@ -146,6 +146,33 @@ describe('operator-held Up contract', () => {
     assert.match(make().getStatus({ ...latest(61300), at: clock }).decision.reasons[0], /^Crypto\.com index touched the floor/);
   });
 
+  it('retains CHECK_APP after >3h when Coinbase touched floor/ceiling on the opening 1m bar (#2818)', () => {
+    clock = NOW + 15_000;
+    const held = make();
+    held.set(BUY);
+    const openBarTs = Math.floor(clock / MIN) * MIN;
+    candles = { '1m': [{ timestamp: openBarTs, low: 59_790, high: 61_300 }] };
+    held.observe();
+    // Simulate >3h rollover: 1m buffer drops the opening bar, and 15m/1h ignore the opening bucket.
+    candles = { '1m': [], '15m': [], '1h': [] };
+    clock = NOW + 240 * MIN;
+    const status = make().getStatus({ ...latest(61300), at: clock });
+    assert.equal(status.decision.action, 'CHECK_APP');
+    assert.match(status.decision.reasons[0], /^Coinbase touched the floor/);
+
+    // Subsequent index touch is still observed and persisted alongside Coinbase, yielding Both after buffers clear.
+    indexCandles = { '1m': [{ timestamp: clock - MIN, low: 59_790, high: 61_300 }] };
+    held.observe();
+    indexCandles = { '1m': [] };
+    const bothStatus = make().getStatus({ ...latest(61300), at: clock });
+    assert.equal(bothStatus.decision.action, 'CHECK_APP');
+    assert.match(bothStatus.decision.reasons[0], /^Both touched the floor/);
+
+    // A new fill starts clean without old coinbaseTouched.
+    held.set(BUY);
+    assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).held.coinbaseTouched, undefined);
+  });
+
   it('observing writes only when there is something new, and nothing without a contract', () => {
     let writes = 0;
     const held = createUpDipHeld({ statePath, readJSON, writeJSON: (p, d) => { writes++; fs.writeFileSync(p, JSON.stringify(d)); }, getCandles: (tf) => indexCandles[tf] || [], getCoinbaseCandles: () => [], getHalfSpread: () => 0, clock: () => clock });
