@@ -13,7 +13,7 @@ import RetryBanner from './components/ui/RetryBanner'
 import {
   routePaths, ConfigEditor, TransactionsRegime,
   Overview, KeysConfig, NotificationsConfig, AggressivenessPresets,
-  BackupRestore, RegimeDashboard, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
+  BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import AlertBanner from './components/sentinel/AlertBanner'
@@ -36,6 +36,7 @@ const globalRoutes = [
   { path: routePaths.presets, Page: AggressivenessPresets },
   { path: routePaths.notifications, Page: NotificationsConfig },
   { path: routePaths.backups, Page: BackupRestore },
+  { path: routePaths.systems, Page: Systems },
   { path: routePaths.ai, Page: AIProviders },
   { path: routePaths.updownAnalysis, Page: ScorecardAnalysis },
   { path: routePaths.updown, Page: UpDownDashboard },

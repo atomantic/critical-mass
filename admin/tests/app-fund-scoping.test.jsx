@@ -17,6 +17,7 @@ beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true })
 vi.mock('../src/components/Overview', () => ({ default: () => <div>Overview page</div> }))
 vi.mock('../src/components/NotificationsConfig', () => ({ default: () => <div>Notifications page</div> }))
 vi.mock('../src/components/BackupRestore', () => ({ default: () => <div>Backups page</div> }))
+vi.mock('../src/components/Systems', () => ({ default: () => <div>Systems page</div> }))
 vi.mock('../src/components/RegimeDashboard', async () => {
   const { useFundStatus } = await import('../src/hooks/useFundStatus')
   function ObserveLoadedStatus({ exchange, pair }) {
@@ -75,7 +76,7 @@ const settle = async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 }
 
-for (const [path, text] of [['/', 'Overview page'], ['/backups', 'Backups page'], ['/notifications', 'Notifications page']]) {
+for (const [path, text] of [['/', 'Overview page'], ['/backups', 'Backups page'], ['/notifications', 'Notifications page'], ['/systems', 'Systems page']]) {
   it(`${path} reads no fund data and shows no fund banner or sub-nav`, async () => {
     mount(path)
     await screen.findByText(text)
@@ -88,7 +89,7 @@ for (const [path, text] of [['/', 'Overview page'], ['/backups', 'Backups page']
   })
 }
 
-for (const path of ['/', '/backups', '/notifications']) {
+for (const path of ['/', '/backups', '/notifications', '/systems']) {
   it(`${path} with zero funds configured shows no error banner`, async () => {
     exchangesPayload = { exchanges: [] }
     mount(path)
@@ -99,13 +100,6 @@ for (const path of ['/', '/backups', '/notifications']) {
     expect(screen.queryByRole('navigation', { name: 'Fund views' })).toBeNull()
   })
 }
-
-it('redirects the removed /systems showcase path back to Overview', async () => {
-  mount('/systems')
-  await screen.findByText('Overview page')
-  expect(window.location.pathname).toBe('/')
-  expect(fundReads()).toEqual([])
-})
 
 it('does not render global pages behind a pending fund request', async () => {
   // A fund read that never settles must not hold a global page.
