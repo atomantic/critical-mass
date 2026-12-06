@@ -1,8 +1,14 @@
 // @ts-check
-// Match config-schema.js quote suffixes: never match 'GUSD' before 'USD',
-// otherwise base assets ending in 'G' (e.g. PAXGUSD, OMGUSD, USDGUSD) would
-// mis-split into PAX/GUSD instead of PAXG/USD.
-const GEMINI_QUOTES = ['USDC', 'USDT', 'USD', 'EUR', 'GBP', 'SGD', 'BTC', 'ETH'];
+const GEMINI_QUOTES = ['USDC', 'USDT', 'GUSD', 'USD', 'EUR', 'GBP', 'SGD', 'BTC', 'ETH'];
+const GEMINI_QUOTE_SET = new Set(GEMINI_QUOTES);
+// Exclude GUSD from blind suffix fallback so unknown bases ending in 'G' (e.g. FOOGUSD)
+// split as FOOG/USD rather than FOO/GUSD.
+const GEMINI_FALLBACK_QUOTES = GEMINI_QUOTES.filter(q => q !== 'GUSD');
+const KNOWN_GEMINI_BASES = new Set([
+  'BTC', 'ETH', 'SOL', 'LTC', 'BCH', 'ZEC', 'LINK', 'AAVE', 'UNI', 'DOGE', 'SHIB',
+  'AVAX', 'DOT', 'MATIC', 'POL', 'XRP', 'ADA', 'ATOM', 'FIL', 'BAT', 'AMP', 'LRC',
+  'PAXG', 'OMG', 'USDG', 'BORG', 'GUSD', 'USD', 'USDC', 'USDT', 'EUR', 'GBP', 'SGD',
+]);
 
 /**
  * Convert a standard product ID to a Gemini symbol.
@@ -15,7 +21,10 @@ const toGeminiSymbol = (productId) =>
 
 /**
  * Split a Gemini symbol or delimited product ID into uppercase base and quote currencies.
- * @param {string|undefined|null} productId - e.g. 'btcusd', 'ETHUSD', 'BTC-USDC', 'ethbtc'
+ * Resolves concatenated collisions (e.g. `btcgusd` -> BTC/GUSD vs `paxgusd` -> PAXG/USD)
+ * by preferring the longest known base paired with a valid Gemini quote before falling
+ * back to non-GUSD quote suffix matching.
+ * @param {string|undefined|null} productId - e.g. 'btcusd', 'ETHUSD', 'BTC-USDC', 'btcgusd', 'paxgusd'
  * @returns {{base: string, quote: string}}
  */
 const splitGeminiSymbol = (productId) => {
@@ -29,7 +38,17 @@ const splitGeminiSymbol = (productId) => {
     const [base, quote] = trimmed.split('_');
     return { base: base || '', quote: quote || 'USD' };
   }
-  for (const quote of GEMINI_QUOTES) {
+  /** @type {{base: string, quote: string} | null} */
+  let best = null;
+  for (let i = 2; i <= trimmed.length - 2; i++) {
+    const base = trimmed.slice(0, i);
+    const quote = trimmed.slice(i);
+    if (KNOWN_GEMINI_BASES.has(base) && GEMINI_QUOTE_SET.has(quote) && (!best || base.length > best.base.length)) {
+      best = { base, quote };
+    }
+  }
+  if (best) return best;
+  for (const quote of GEMINI_FALLBACK_QUOTES) {
     if (trimmed.length > quote.length && trimmed.endsWith(quote)) {
       return { base: trimmed.slice(0, -quote.length), quote };
     }
