@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, sumBaseFeeCashflow } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, baseFeeCashflow } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -6,7 +6,7 @@ const MAX_DETAIL_FILLS = 500
 const MAX_OPEN_FILLS = 100
 const FIELDS = [
   'tradeId', 'orderId', 'timestamp', 'filledAt', 'cycleId', 'side', 'size', 'price',
-  'quoteAmount', 'fee', 'netFee', 'sellOrderId', 'bodyId', 'isBodyOwned', 'isSatellite',
+  'quoteAmount', 'fee', 'netFee', 'feeAsset', 'sellOrderId', 'bodyId', 'isBodyOwned', 'isSatellite',
   'bodyPnl', 'satellitePnl', 'bodyHoldbackAsset', 'satelliteHoldbackAsset',
   'bodyReservesSoldAsset', 'bodyCostBasis', 'satelliteCostBasis', 'duplicateTpNote',
   'untrackedSell', 'fillTimeMs',
@@ -24,7 +24,7 @@ const time = row => {
 // Runs only when createTransactionsReadView advances its ledger revision.
 // Pairing remains owned by the shared cycle rules; this projection never
 // mutates fill rows or trading state.
-export function aggregateRegimeFills(rows) {
+export function aggregateRegimeFills(rows, baseCurrency = '') {
   const pairing = pairCycleFills(rows)
   const cycles = new Map()
   const buysByKey = new Map()
@@ -32,6 +32,8 @@ export function aggregateRegimeFills(rows) {
   let buyCount = 0
   let sellCount = 0
   const buyOrderIds = new Set()
+  const feesByGroup = new Map()
+  let baseFees = 0
   for (const row of rows) {
     const id = row.cycleId || 'current'
     let cycle = cycles.get(id)
@@ -40,6 +42,13 @@ export function aggregateRegimeFills(rows) {
         totalCost: 0, totalProceeds: 0, totalPnl: 0, totalHoldback: 0,
         buyCount: 0, sellCount: 0, minTs: null, maxTs: null }
       cycles.set(id, cycle)
+    }
+    const fee = baseFeeCashflow(row, baseCurrency)
+    if (fee !== 0) {
+      baseFees += fee
+      cycle.totalHoldback += fee
+      const groupId = row.cycleId || 'unknown'
+      feesByGroup.set(groupId, (feesByGroup.get(groupId) || 0) + fee)
     }
     const ts = time(row)
     if (ts > 0) {
@@ -82,12 +91,12 @@ export function aggregateRegimeFills(rows) {
     cycle.sellCount = totals.sells
     cycle.buyCount = totals.buys
     cycle.totalPnl = totals.pnl
-    cycle.totalHoldback = totals.holdbackAsset
+    cycle.totalHoldback += totals.holdbackAsset
   }
   const fillCycleMap = new Map()
   for (const [id, totals] of groupTotals) {
     fillCycleMap.set(id, { cycleId: id, totalSize: totals.size, totalPnl: totals.pnl,
-      totalHoldback: totals.holdbackAsset, buyCount: totals.buys, sellCount: totals.sells, minTs: null, maxTs: null })
+      totalHoldback: totals.holdbackAsset + (feesByGroup.get(id) || 0), buyCount: totals.buys, sellCount: totals.sells, minTs: null, maxTs: null })
   }
   let cumulative = 0
   const allPoints = []
@@ -169,7 +178,7 @@ export function aggregateRegimeFills(rows) {
     cyclesTruncated: sortedCycles.length > MAX_CYCLES, latestCycleId,
     fillCycleCount: fillCycleGroups.length, fillCycleGroups: fillCycleGroups.slice(0, MAX_CYCLES),
     fillCyclesTruncated: fillCycleGroups.length > MAX_CYCLES,
-    totalPnl: pairing.realizedPnL, totalHoldback: pairing.realizedAssetPnL + sumBaseFeeCashflow(rows),
+    totalPnl: pairing.realizedPnL, totalHoldback: pairing.realizedAssetPnL + baseFees,
     pnlPoints, pnlPointsTruncated: allPoints.length > pnlPoints.length,
     detailFills: [...detail.values()], detailsTruncated: detail.size < rows.length,
     openFills, openFillsTruncated: openFillCount > MAX_OPEN_FILLS,

@@ -122,25 +122,25 @@ export const quoteOf = (fill) => fill.quoteAmount || (fill.size || 0) * (fill.pr
  */
 export const feeOf = (fill) => fill.netFee ?? fill.fee ?? 0;
 
-// Quote-currency fees are USD (or the quote) and stay in the cash P&L.
-// A fee denominated in the base asset is a signed cashflow of that asset:
-// Crypto.com reports the charge as a negative number. It is CRO the buy
-// never delivered, so the position's reserves and the ledger net both move
-// by it. Missing feeAsset is the historical quote default and counts as none.
-const QUOTE_FEE_ASSETS = new Set(['USD', 'USDC', 'USDT', 'EUR', 'GBP', 'SGD', 'GUSD']);
-
-/** @param {any} fill @returns {number} signed base-asset fee cashflow, 0 for a quote fee */
-export function baseFeeCashflow(fill) {
+/**
+ * Signed cashflow in the fund's actual base asset (historical Crypto.com fees
+ * are negative). Other denominations stay out of asset reserves. A legacy
+ * USDC label may be the ledger's default when the denomination was absent.
+ * @param {any} fill
+ * @param {string} [baseCurrency]
+ * @returns {number}
+ */
+export function baseFeeCashflow(fill, baseCurrency) {
   const asset = String(fill?.feeAsset || '').toUpperCase();
-  if (!asset || QUOTE_FEE_ASSETS.has(asset)) return 0;
+  if (!asset || asset === 'USDC' || asset !== baseCurrency?.toUpperCase()) return 0;
   const fee = Number(fill.netFee);
   return Number.isFinite(fee) ? fee : 0;
 }
 
-/** @param {Iterable<any>} fills @returns {number} */
-export function sumBaseFeeCashflow(fills) {
+/** @param {Iterable<any>} fills @param {string} [baseCurrency] @returns {number} */
+export function sumBaseFeeCashflow(fills, baseCurrency) {
   let sum = 0;
-  for (const fill of fills) sum += baseFeeCashflow(fill);
+  for (const fill of fills) sum += baseFeeCashflow(fill, baseCurrency);
   return sum;
 }
 

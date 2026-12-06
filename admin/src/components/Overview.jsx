@@ -1,5 +1,6 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
+import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
 import { formatUsd, formatQuote, formatPrice, formatAsset } from '../utils/format.mjs'
@@ -545,15 +546,18 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       </div>
 
       {card.celestial?.bodies?.length > 0 && (
-        // The card is a link; only the motion toggle inside takes pointer events.
-        <div className="pointer-events-none mb-3">
-          <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
-            <CelestialVisualization
-              celestial={card.celestial}
-              maxUsdcDeployed={card.maxUsdcDeployed}
-              baseCurrency={card.baseCurrency}
-            />
-          </Suspense>
+        <div className="mb-3">
+          <PanelErrorBoundary title="Celestial visualization">
+            <div className="pointer-events-none">
+              <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
+                <CelestialVisualization
+                  celestial={card.celestial}
+                  maxUsdcDeployed={card.maxUsdcDeployed}
+                  baseCurrency={card.baseCurrency}
+                />
+              </Suspense>
+            </div>
+          </PanelErrorBoundary>
         </div>
       )}
 

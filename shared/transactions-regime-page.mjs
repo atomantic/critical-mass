@@ -1,4 +1,4 @@
-import { feeOf, sumBaseFeeCashflow } from './cycle-pairing.mjs'
+import { feeOf, baseFeeCashflow } from './cycle-pairing.mjs'
 
 // Pure helpers for the regime Transactions table: sort, whole-history summary
 // and fixed-size pagination (issue #852). Kept out of the component so the
@@ -20,7 +20,7 @@ export function sortFills(fills, sortField, sortDir) {
 }
 
 /** Totals over the complete (filtered) history, independent of page. */
-export function summarizeFills(fills) {
+export function summarizeFills(fills, baseCurrency = '') {
   let totalBuyFills = 0, totalSellFills = 0, totalAssetBought = 0, totalBtcSold = 0
   let totalFees = 0, totalPnL = 0, totalHoldbackBtc = 0
   const buyOrders = new Set(), sellOrders = new Set()
@@ -37,10 +37,9 @@ export function summarizeFills(fills) {
     totalFees += feeOf(f)
     if (f.pnl !== null) totalPnL += f.pnl
     if (f.holdbackAsset !== null) totalHoldbackBtc += f.holdbackAsset
+    // Per-row holdback stays the sell's own annotation.
+    totalHoldbackBtc += baseFeeCashflow(f, baseCurrency)
   }
-  // Same base-fee cashflow the position reserves use, so this total matches
-  // the Position card. Per-row holdback stays the sell's own annotation.
-  totalHoldbackBtc += sumBaseFeeCashflow(fills)
   const totalBuys = buyOrders.size, totalSells = sellOrders.size
   return { totalBuys, totalSells, totalBuyFills, totalSellFills, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue: totalHoldbackBtc === 0 ? 0 : null }
 }

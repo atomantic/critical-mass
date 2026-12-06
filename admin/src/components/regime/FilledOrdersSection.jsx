@@ -103,7 +103,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
 
   // Historical work depends only on the selected fill snapshot, never ticker status.
   const historicalFillGroups = useMemo(() => {
-    const recent = deriveRegimeFillGroups(filteredFills)
+    const recent = deriveRegimeFillGroups(filteredFills, asset)
     if (!fillAggregates) return recent
     const summaries = showAllCycles ? fillAggregates.fillCycleGroups : fillAggregates.fillCycleGroups?.filter(c => c.cycleId === fillAggregates.latestCycleId)
     const cycleGroups = (summaries || []).map(cycle => ({
@@ -119,7 +119,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
       totalPnl: showAllCycles ? fillAggregates.totalPnl : cycleGroups.reduce((sum, cycle) => sum + cycle.totalPnl, 0),
       totalHoldback: showAllCycles ? fillAggregates.totalHoldback : cycleGroups.reduce((sum, cycle) => sum + cycle.totalHoldback, 0),
     }
-  }, [filteredFills, fillAggregates, showAllCycles])
+  }, [filteredFills, fillAggregates, showAllCycles, asset])
   const searchedFillGroups = useMemo(() => searchRegimeFillGroups(historicalFillGroups, fillSearchId), [historicalFillGroups, fillSearchId])
 
   // Derive the most recent cycle ID from filtered fills

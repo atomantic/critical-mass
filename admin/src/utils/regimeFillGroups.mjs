@@ -14,7 +14,7 @@ export function compareCycleGroupsByRecency(a, b) {
 // total here always equals the Position card's realized P&L for the same fills
 // (issue #697). Only the row decoration (aggregated buy/sell rows, the bodyId
 // display fallback for sells with no linked buys, orphan list) lives here.
-export function deriveRegimeFillGroups(filteredFills) {
+export function deriveRegimeFillGroups(filteredFills, baseCurrency = '') {
   const pairing = pairCycleFills(filteredFills)
 
   // Aggregate partial fills into display rows. Buys use the pairing key so
@@ -66,20 +66,22 @@ export function deriveRegimeFillGroups(filteredFills) {
   const orphanCandidates = Array.from(aggBuys.values())
     .filter(b => !claimedBuyKeys.has(b.pairKey))
     .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-  return { sellGroups, orphanCandidates, ...applyBaseFees(summarizeRegimeFillGroups(sellGroups), filteredFills) }
+  const baseFeeFills = filteredFills.flatMap(fill => {
+    const cashflow = baseFeeCashflow(fill, baseCurrency)
+    return cashflow === 0 ? [] : [{ fill, cashflow }]
+  })
+  return { sellGroups, orphanCandidates, baseFeeFills, ...applyBaseFees(summarizeRegimeFillGroups(sellGroups), baseFeeFills) }
 }
 
 // Base-asset fees are not holdback. They still reduce the reserves the
 // Position card shows. A fee comes off the cycle that paid it when that
 // cycle is on screen; a fee whose cycle has no sell group stays in the
 // grand total so it still matches the position.
-function applyBaseFees(summary, fills) {
+function applyBaseFees(summary, baseFeeFills) {
   const extra = new Map()
-  for (const fill of fills) {
-    const fee = baseFeeCashflow(fill)
-    if (!fee) continue
+  for (const { fill, cashflow } of baseFeeFills) {
     const cycleId = fill.cycleId || 'unknown'
-    extra.set(cycleId, (extra.get(cycleId) || 0) + fee)
+    extra.set(cycleId, (extra.get(cycleId) || 0) + cashflow)
   }
   if (extra.size === 0) return summary
   for (const entry of summary.cycleGroups) {
@@ -144,7 +146,12 @@ export function searchRegimeFillGroups(history, search) {
     group.buys.some(buy => buy.orderId?.toLowerCase().includes(query)))
   const orphanCandidates = history.orphanCandidates.filter(buy =>
     buy.orderId?.toLowerCase().includes(query))
-  return { sellGroups, orphanCandidates, ...summarizeRegimeFillGroups(sellGroups) }
+  const visibleBuys = new Set([...orphanCandidates, ...sellGroups.flatMap(group => group.buys)].map(buyPairKey))
+  const visibleSells = new Set(sellGroups.map(group => sellPairKey(group.sell)))
+  const baseFeeFills = history.baseFeeFills?.filter(({ fill }) => fill.side === 'buy'
+    ? visibleBuys.has(buyPairKey(fill))
+    : visibleSells.has(sellPairKey(fill))) || []
+  return { sellGroups, orphanCandidates, ...applyBaseFees(summarizeRegimeFillGroups(sellGroups), baseFeeFills) }
 }
 
 // Chronological order for dry-run simulated orders (fill time, else placement time).

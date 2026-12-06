@@ -45,7 +45,7 @@ const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy, sumBaseFeeCa
  *   realizedPnL          = Σ per-sell pnl, over sells not flagged `untrackedSell`
  *                          (the pairing prices a flagged sell as pnl null,
  *                          holdback 0, reservesSold 0, whatever it carries)
- *   realizedAssetPnL     = Σ holdback per sell (zero for a partly covered
+ *   realizedAssetPnL     = base-asset fee cashflow + Σ holdback per sell (zero for a partly covered
  *                          unannotated sale, otherwise its holdback annotation
  *                          or max(0, Σ paired_buy_size − sell_size))
  *                          − Σ bodyReservesSoldAsset (a stale TP that sold
@@ -83,10 +83,11 @@ const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy, sumBaseFeeCa
  *
  * Side-effect-free — safe to call on every status emit and state save.
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must
- *   yield a fresh iterator on every call (it is walked twice)
+ *   yield a fresh iterator on every call
+ * @param {string} [baseCurrency] - Fund base, used to distinguish fees in other assets
  * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenAssetQty: number, ledgerNetAsset: number, unpairedSellQty: number, untrackedSellQty: number}}
  */
-const computeRealizedFromCyclePairs = (fills) => {
+const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // Pairing and per-sell pnl/holdback come from the shared rule set the
   // dashboard's Filled Orders rows also use (issue #697), so the Position
   // card and the Filled Orders grand total can never disagree.
@@ -179,7 +180,7 @@ const computeRealizedFromCyclePairs = (fills) => {
   // cashflow is negative. It comes out of reserves (zero-cost asset) and out
   // of the ledger net together, so the coverage identity stays flat and the
   // exchange balance matches. Quote-currency fees are not in this sum.
-  const baseFees = sumBaseFeeCashflow(fills.values());
+  const baseFees = sumBaseFeeCashflow(fills.values(), baseCurrency);
   ledgerNetAsset += baseFees;
 
   return {

@@ -48,10 +48,6 @@ const createGeminiWebSocketFeed = (exchange, config) => {
   let bestBid = 0;
   let bestAsk = 0;
   let lastPrice = 0;
-  /** Last top-of-book we actually emitted, so a size-only update stays quiet. */
-  let emittedBid = 0;
-  let emittedAsk = 0;
-  let emittedPrice = 0;
 
   const subscribe = (ws) => {
     ws.send(JSON.stringify({
@@ -69,27 +65,18 @@ const createGeminiWebSocketFeed = (exchange, config) => {
     bestBid = 0;
     bestAsk = 0;
     lastPrice = 0;
-    emittedBid = 0;
-    emittedAsk = 0;
-    emittedPrice = 0;
   };
 
   /**
-   * Emit a ticker only for a real, uncrossed top of book, and only when the
-   * bid, ask, or last price changed. A missing side or a crossed book would
-   * feed bad prices into order pricing — a 0 bid divides to Infinity in entry
-   * sizing — so withhold the update until the quote is whole again.
+   * Emit each valid, uncrossed quote, including size-only updates. The engine
+   * uses tickers to track market-data freshness even when prices stay flat.
+   * A missing side or a crossed book would feed bad prices into order sizing.
    */
   const emitTicker = () => {
     if (!config.onTicker) return;
     if (!(bestBid > 0) || !(bestAsk > 0) || bestBid > bestAsk) return;
-    const price = lastPrice || bestBid;
-    if (bestBid === emittedBid && bestAsk === emittedAsk && price === emittedPrice) return;
-    emittedBid = bestBid;
-    emittedAsk = bestAsk;
-    emittedPrice = price;
     config.onTicker({
-      price,
+      price: lastPrice || bestBid,
       bid: bestBid,
       ask: bestAsk,
       volume24h: 0, // bookTicker has no 24h volume
