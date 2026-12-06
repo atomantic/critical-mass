@@ -142,6 +142,28 @@ describe('Sentinel AI reply parsing', () => {
   }
 });
 
+describe('Sentinel keyword matching uses whole terms', () => {
+  const classify = (title, keyword) => classifyByKeywords({ title, description: '', source: 'test' }, {
+    critical: [keyword], warning: [], info: [],
+  });
+
+  it('does not match embedded words and ignores empty or unknown severity entries', () => {
+    assert.equal(classify('recipient feedback award second aspirant', 'CPI'), null);
+    assert.equal(classify('recipient feedback award second aspirant', 'Iran'), null);
+    assert.equal(classify('A market update', ''), null);
+    assert.equal(classifyByKeywords({ title: 'war event', description: '', source: 'test' }, {
+      critical: [], warning: [], info: [], unknown: ['war'],
+    }), null);
+  });
+
+  it('matches whole words without changing literal regex punctuation', () => {
+    assert.deepEqual(classify('War declared', 'war'), { severity: 'critical', matchedKeywords: ['war'] });
+    assert.equal(classify('second-quarter report', 'sec'), null);
+    assert.deepEqual(classify('SEC filing', 'sec'), { severity: 'critical', matchedKeywords: ['sec'] });
+    assert.deepEqual(classify('C++ rises', 'C++'), { severity: 'critical', matchedKeywords: ['C++'] });
+  });
+});
+
 // issue #212F — the AI classification is fed attacker-influenceable RSS content and
 // must never be allowed to downgrade the keyword-derived severity, nor propagate an
 // out-of-enum value past the `=== 'critical'`/`=== 'warning'` checks that gate

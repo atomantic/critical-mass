@@ -164,7 +164,7 @@ export default function UpDownDashboard() {
       if (seededRef.current || !data?.signalHistory?.length) return
       seededRef.current = true
       const history = labelHistoryActions(data.signalHistory)
-        .filter(s => s.filled !== false && ['OPEN', 'ADD', 'CLOSE'].includes(s.action))
+        .filter(s => s.filled !== false && ['OPEN', 'CLOSE'].includes(s.action))
         .map(s => ({ timestamp: s.timestamp, type: s.action, score: s.score ?? 0 }))
       setSignalAnnotations(prev => {
         const entries = new Map([...history, ...prev].map(entry => [`${entry.timestamp}:${entry.type}`, entry]))
@@ -182,7 +182,7 @@ export default function UpDownDashboard() {
     prevSignalRef.current = eventKey
 
     const action = signal.action
-    const isFillAction = signal.filled === true && ['OPEN', 'ADD', 'CLOSE'].includes(action)
+    const isFillAction = signal.filled === true && ['OPEN', 'CLOSE'].includes(action)
     const isLegacyDirectional = !action && signal.type !== 'NEUTRAL' && signal.type !== 'NO_TRADE_ZONE'
     if (isFillAction || isLegacyDirectional) {
       setSignalAnnotations(prev => {
@@ -194,7 +194,7 @@ export default function UpDownDashboard() {
 
     if (isFillAction) setFillAnnouncement({ eventKey, action })
 
-    // Audio alert for Open / Add / Close
+    // Audio alert for Open / Close
     if (audioEnabled && isFillAction) {
       const ctx = new (window.AudioContext || window.webkitAudioContext)()
       const osc = ctx.createOscillator()
@@ -282,7 +282,7 @@ export default function UpDownDashboard() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <PageHeader
             title="UpDown BTC Perp Longs"
-            description="Open / Add / Hold / Close — 0.01 BTC perpetual contract per Open or Add"
+            description="Open / Hold / Close — single-lot 0.01 BTC perpetual contract"
             actions={
               <Link
                 to="/updown/analysis"

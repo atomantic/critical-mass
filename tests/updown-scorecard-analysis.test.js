@@ -61,6 +61,18 @@ describe('shared outcome interpretation', () => {
     }
   })
 
+  it('omits perp scratches from both the headline denominator and the hourly trend', () => {
+    const analysis = buildScorecardAnalysis([
+      outcome('win'),
+      outcome('scratch', { perpCorrect: null, compositeCorrect: false }),
+      outcome('loss', { perpCorrect: false, compositeCorrect: false }),
+    ])
+    assert.equal(analysis.summary.outcomes, 3)
+    assert.equal(analysis.summary.perpDirectionalOutcomes, 2)
+    assert.equal(analysis.summary.perpDirectionalAccuracy, 50)
+    assert.deepEqual(analysis.perpAccuracyOverTime, [{ hour: '2026-09-07T10', accuracy: 50, correct: 1, total: 2 }])
+  })
+
   it('counts exact failures and overlapping presence while retaining the order of tied rates', () => {
     const miss = { predictions: 2, correct: 0 }
     const hit = { predictions: 2, correct: 1 }
@@ -121,13 +133,14 @@ describe('shared outcome interpretation', () => {
     assert.deepEqual(analysis.catalog.timeframes, ALL_SIGNAL_TFS)
     assert.deepEqual(analysis.catalog.indicators.map(i => i.key), INDICATORS)
     assert.deepEqual(analysis.accuracyOverTime, [])
+    assert.deepEqual(analysis.perpAccuracyOverTime, [])
     assert.deepEqual(analysis.indicatorAccuracyOverTime, [])
     assert.deepEqual(analysis.weightEvolution, [])
     assert.deepEqual(analysis.failurePatterns, [])
     assert.equal(analysis.contractAnalysis, null)
     assert.equal(analysis.perpAnalysis, null)
     assert.deepEqual(analysis.summary, {
-      accuracy: null, perpDirectionalAccuracy: null, predictions: 0, outcomes: 0,
+      accuracy: null, perpDirectionalAccuracy: null, perpDirectionalOutcomes: 0, predictions: 0, outcomes: 0,
       bestIndicator: null, worstIndicator: null, bestTimeframe: null, bestWindow: null,
       perpRealizedPnl: null, perpWinRate: null, perpRounds: 0,
     })
@@ -196,7 +209,7 @@ describe('shared outcome interpretation', () => {
     assert.deepEqual(analysis.heatmap.rsi['5m'], { correct: 0, total: 3, accuracy: 0 })
     assert.deepEqual(analysis.heatmap.rsi['1m'], { correct: 0, total: 0, accuracy: null })
     assert.deepEqual(analysis.weightEvolution, [{ ts: '2026-09-07T10:00:00Z', rsi: 0.2 }])
-    assert.deepEqual(analysis.perpAnalysis, { opens: 1, adds: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
+    assert.deepEqual(analysis.perpAnalysis, { opens: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
     assert.equal(analysis.summary.perpRealizedPnl, 1)
     assert.equal(analysis.summary.bestTimeframe, '5m')
     assert.equal(analysis.summary.bestWindow, '5m')

@@ -27,7 +27,7 @@
  * @property {Pick<typeof import('./trade-events').tradeEvents, 'emitTradeEvent'>} tradeEvents
  * @property {() => import('./types').RegimePositionState} getPositionState
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
- * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
+ * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
  * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveDryRunState']} saveDryRunState
  * @property {() => void} resaveAfterSizeOptimizerDryRun
@@ -45,7 +45,7 @@ const createDryRunFillHandlers = ({
   },
   celestialHierarchy, tradeEvents,
   getPositionState,
-  resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
+  resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
   saveDryRunState, resaveAfterSizeOptimizerDryRun,
   roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
 }) => {
@@ -150,12 +150,11 @@ const createDryRunFillHandlers = ({
         bodyId: body.id, bodyTier: body.tier, isDryRun: true,
       });
 
-      // If no bodies remain, full cycle reset
-      if (positionState.celestialBodies.length === 0) {
-        positionState.cyclesCompleted += 1;
-        const actualTpPct = body.avgPrice > 0 ? ((price - body.avgPrice) / body.avgPrice) * 100 : 0;
+      const closesCycle = positionState.celestialBodies.length === 0;
+      recordBodyFillForOptimizer({ entryPrice: body.avgPrice, fillPrice: price, closesCycle });
 
-        recordCycleForOptimizer({ optimalTpPct: actualTpPct, actualTpPct });
+      if (closesCycle) {
+        positionState.cyclesCompleted += 1;
         // Capture before resetCycle() zeroes cycleBuys; run the optimizer's
         // real-balance fetch (issue #694) AFTER resetCycle() flips the
         // cycle boundary — see the live-mode call site's comment for why.

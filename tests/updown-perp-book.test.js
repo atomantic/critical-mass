@@ -4,28 +4,33 @@ const assert = require('node:assert/strict')
 const { createPerpBook } = require('../src/updown/perp-book')
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('../src/updown/perp-contract')
 const { resolveAction, signalSide, isHeldLong, labelHistoryActions } = require('../src/updown/signal-actions')
+const { createStabilityState, stabilizeSignal, MIN_ENTER_MS, MIN_EXIT_MS } = require('../src/updown/signal-stability')
 
-describe('resolveAction (Open / Add / Hold / Close)', () => {
-  it('maps BUY while flat to OPEN and BUY while long to ADD', () => {
+describe('resolveAction (Open / Hold / Close)', () => {
+  it('maps BUY while flat to OPEN and BUY while long to HOLD (single-lot)', () => {
     assert.equal(resolveAction('BUY'), 'OPEN')
     assert.equal(resolveAction('STRONG_BUY', null), 'OPEN')
-    assert.equal(resolveAction('BUY', { direction: 'up' }), 'ADD')
-    assert.equal(resolveAction('STRONG_BUY', { contracts: 2, direction: 'up' }), 'ADD')
-    assert.equal(resolveAction('BUY', true), 'ADD')
+    assert.equal(resolveAction('BUY', { direction: 'up' }), 'HOLD')
+    assert.equal(resolveAction('STRONG_BUY', { contracts: 1, direction: 'up' }), 'HOLD')
+    assert.equal(resolveAction('BUY', true), 'HOLD')
   })
 
   it('maps SELL while long to CLOSE and SELL while flat to HOLD (never short)', () => {
     assert.equal(resolveAction('SELL', { direction: 'up' }), 'CLOSE')
     assert.equal(resolveAction('STRONG_SELL', { contracts: 1 }), 'CLOSE')
+    assert.equal(resolveAction('SELL', true), 'CLOSE')
+    assert.equal(resolveAction('STRONG_SELL', true), 'CLOSE')
     assert.equal(resolveAction('SELL', null), 'HOLD')
     assert.equal(resolveAction('STRONG_SELL'), 'HOLD')
     assert.equal(resolveAction('SELL', { direction: 'down' }), 'HOLD')
   })
 
-  it('maps NEUTRAL / NO_TRADE_ZONE to CLOSE while long and HOLD while flat', () => {
+  it('maps NO_TRADE_ZONE to HOLD even while long, and NEUTRAL to CLOSE while long', () => {
     assert.equal(resolveAction('NEUTRAL'), 'HOLD')
-    assert.equal(resolveAction('NO_TRADE_ZONE', { direction: 'up', contracts: 1 }), 'CLOSE')
     assert.equal(resolveAction('NEUTRAL', { contracts: 1 }), 'CLOSE')
+    assert.equal(resolveAction('NO_TRADE_ZONE'), 'HOLD')
+    assert.equal(resolveAction('NO_TRADE_ZONE', true), 'HOLD')
+    assert.equal(resolveAction('NO_TRADE_ZONE', { direction: 'up', contracts: 1 }), 'HOLD')
     assert.equal(resolveAction(null), 'HOLD')
   })
 
@@ -67,6 +72,18 @@ describe('labelHistoryActions never prints OPEN until after CLOSE', () => {
     assert.deepEqual(labeled.map(r => r.action), ['OPEN', 'CLOSE', 'OPEN'])
   })
 
+  it('keeps NO_TRADE_ZONE as HOLD while long so a following BUY stays HOLD until SELL closes', () => {
+    const rows = [
+      { type: 'BUY', timestamp: 100 },
+      { type: 'NO_TRADE_ZONE', timestamp: 200 },
+      { type: 'BUY', timestamp: 300 },
+      { type: 'SELL', timestamp: 400 },
+      { type: 'BUY', timestamp: 500 },
+    ]
+    const labeled = labelHistoryActions(rows)
+    assert.deepEqual(labeled.map(r => r.action), ['OPEN', 'HOLD', 'HOLD', 'CLOSE', 'OPEN'])
+  })
+
   it('is order-stable when the array is newest-first', () => {
     const rows = [
       { type: 'BUY', timestamp: 300 },
@@ -90,7 +107,7 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(book.contracts(), 1)
 
     const still = book.applySignal('BUY', 101_000, 2)
-    assert.equal(still.action, 'HOLD', 'nothing is bought, so it must not read as ADD')
+    assert.equal(still.action, 'HOLD', 'single-lot book does not pyramid while already long')
     assert.equal(still.fill, null, 'continuous BUY does not add another contract')
     assert.equal(book.contracts(), 1)
 
@@ -98,6 +115,83 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(strong.action, 'HOLD')
     assert.equal(strong.fill, null, 'BUY→STRONG_BUY is the same side')
     assert.equal(book.contracts(), 1)
+  })
+
+  it('keeps an open long through NO_TRADE_ZONE and closes only on a genuine SELL/STRONG_SELL', () => {
+    const book = createPerpBook()
+    const open = book.applySignal('BUY', 100_000, 1)
+    assert.equal(open.action, 'OPEN')
+    assert.equal(book.contracts(), 1)
+
+    const ntz = book.applySignal('NO_TRADE_ZONE', 101_000, 2)
+    assert.equal(ntz.action, 'HOLD')
+    assert.equal(ntz.fill, null)
+    assert.equal(ntz.trade, null)
+    assert.equal(book.contracts(), 1)
+    assert.equal(book.isLong(), true)
+
+    // Exiting NO_TRADE_ZONE back to BUY while still long must not pyramid.
+    const buyAfterNtz = book.applySignal('BUY', 102_000, 3)
+    assert.equal(buyAfterNtz.action, 'HOLD')
+    assert.equal(buyAfterNtz.fill, null)
+    assert.equal(book.contracts(), 1)
+
+    // Re-entering NO_TRADE_ZONE still holds; a genuine SELL closes the open lot.
+    assert.equal(book.applySignal('NO_TRADE_ZONE', 103_000, 4).action, 'HOLD')
+    assert.equal(book.contracts(), 1)
+
+    const close = book.applySignal('SELL', 105_000, 5)
+    assert.equal(close.action, 'CLOSE')
+    assert.equal(close.fill.contracts, 1)
+    assert.equal(close.trade.pnl, 50)
+    assert.equal(book.contracts(), 0)
+    assert.equal(book.isLong(), false)
+  })
+
+  it('does not close on an unconfirmed SELL kiss or pending BUY transition out of NO_TRADE_ZONE', () => {
+    const book = createPerpBook()
+    let stability = createStabilityState()
+    const applyStabilized = (rawType, score, price, now) => {
+      const out = stabilizeSignal({ rawType, score, now }, stability)
+      stability = out.state
+      return { published: out.type, ...book.applySignal(out.type, price, now) }
+    }
+
+    assert.equal(applyStabilized('STRONG_BUY', 35, 100_000, 1_000).action, 'OPEN')
+    assert.equal(book.contracts(), 1)
+
+    // Enter NO_TRADE_ZONE while long → HOLD.
+    assert.equal(applyStabilized('NO_TRADE_ZONE', 20, 101_000, 6_000).action, 'HOLD')
+    assert.equal(book.contracts(), 1)
+
+    // One-cycle unconfirmed SELL kiss inside NO_TRADE_ZONE must NOT emit bridge NEUTRAL or close.
+    const sellKiss = applyStabilized('SELL', -18, 100_500, 11_000)
+    assert.equal(sellKiss.published, 'NO_TRADE_ZONE')
+    assert.equal(sellKiss.action, 'HOLD')
+    assert.equal(sellKiss.fill, null)
+    assert.equal(book.contracts(), 1)
+
+    // Zone ends while still BUY: pending BUY confirmation must stay HOLD (no close-and-reopen).
+    const pendingBuy = applyStabilized('BUY', 20, 101_500, 16_000)
+    assert.equal(pendingBuy.published, 'NO_TRADE_ZONE')
+    assert.equal(pendingBuy.action, 'HOLD')
+    assert.equal(pendingBuy.fill, null)
+    assert.equal(book.contracts(), 1)
+    const confirmedBuy = applyStabilized('BUY', 20, 102_000, 16_000 + MIN_ENTER_MS)
+    assert.equal(confirmedBuy.published, 'BUY')
+    assert.equal(confirmedBuy.action, 'HOLD')
+    assert.equal(confirmedBuy.fill, null)
+    assert.equal(book.contracts(), 1)
+
+    // Re-enter NO_TRADE_ZONE, then a persisted SELL confirms after MIN_EXIT_MS and closes.
+    assert.equal(applyStabilized('NO_TRADE_ZONE', 20, 102_000, 100_000).action, 'HOLD')
+    assert.equal(applyStabilized('SELL', -18, 101_000, 105_000).action, 'HOLD')
+    assert.equal(book.contracts(), 1)
+    const confirmedSell = applyStabilized('SELL', -19, 101_000, 105_000 + MIN_EXIT_MS)
+    assert.equal(confirmedSell.published, 'SELL')
+    assert.equal(confirmedSell.action, 'CLOSE')
+    assert.equal(confirmedSell.fill.contracts, 1)
+    assert.equal(book.contracts(), 0)
   })
 
   it('closes when BUY fades to NEUTRAL so the next BUY is a fresh OPEN', () => {
@@ -136,7 +230,6 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(close.fill.contracts, 1)
     // (120k−100k) × 0.01 = 200
     assert.equal(close.trade.pnl, 200)
-    assert.equal(close.trade.adds, 0)
     assert.equal(book.contracts(), 0)
     assert.equal(book.snapshot().realizedPnl, 200)
     assert.equal(book.snapshot().wins, 1)
@@ -174,11 +267,11 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(book.contracts(), 1)
   })
 
-  it('treats a BUY after a flat HOLD as OPEN, not ADD', () => {
+  it('treats a BUY after a flat HOLD as OPEN', () => {
     const book = createPerpBook({ open: false, lastSide: 'HOLD' })
     assert.equal(book.isLong(), false)
-    const add = book.applySignal('BUY', 100_000, 1)
-    assert.equal(add.action, 'OPEN')
+    const open = book.applySignal('BUY', 100_000, 1)
+    assert.equal(open.action, 'OPEN')
     assert.equal(book.contracts(), 1)
   })
 
@@ -198,14 +291,18 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(restored.contracts(), 1)
   })
 
-  it('replays journaled OPEN then ADD without an intervening HOLD', () => {
+  it('enforces single-lot on applyFill (OPEN while long is HOLD; legacy ADD is ignored)', () => {
     const book = createPerpBook()
-    book.applyFill('OPEN', 100_000, 1)
-    book.applyFill('ADD', 110_000, 2)
-    assert.equal(book.contracts(), 2)
-    assert.equal(book.snapshot().avgEntry, 105_000)
+    assert.equal(book.applyFill('OPEN', 100_000, 1).fill.contracts, 1)
+    const repeatOpen = book.applyFill('OPEN', 110_000, 2)
+    assert.equal(repeatOpen.action, 'HOLD')
+    assert.equal(repeatOpen.fill, null)
+    const ignoredAdd = book.applyFill(/** @type {any} */ ('ADD'), 110_000, 2)
+    assert.equal(ignoredAdd.fill, null)
+    assert.equal(book.contracts(), 1)
+    assert.equal(book.snapshot().avgEntry, 100_000)
     const close = book.applyFill('CLOSE', 120_000, 3)
-    assert.equal(close.trade.pnl, 300)
+    assert.equal(close.trade.pnl, 200)
   })
 
   it('ignores a fill when price is missing so a dead tick cannot open a $0 lot', () => {
@@ -263,17 +360,29 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(restored.serialize().contractSizeBtc, PERP_CONTRACT_SIZE_BTC)
   })
 
-  it('charges both sides on every lot and retains its entry costs through hydration', () => {
+  it('charges both sides on every lot and retains entry costs through hydration (including legacy multi-lot state)', () => {
     const costs = { feePerContract: 0.5, slippageBps: 2 }
     const book = createPerpBook({}, costs)
     book.applyFill('OPEN', 100_000, 1)
-    book.applyFill('ADD', 99_000, 2)
-    const restored = createPerpBook(book.serialize(), costs)
-    assert.equal(restored.snapshot(99_500).unrealizedPnl, -2.80)
-    const { trade } = restored.applyFill('CLOSE', 99_500, 3)
+    const restoredSingle = createPerpBook(book.serialize(), costs)
+    assert.equal(restoredSingle.snapshot(100_000).unrealizedPnl, -1.40)
+    const singleClose = restoredSingle.applyFill('CLOSE', 100_000, 2)
+    assert.equal(singleClose.trade.pnl, -1.40)
+    assert.equal(singleClose.trade.feesUsd, 1)
+
+    // Hydrating a legacy pre-single-lot book with 2 lots still settles both lots accurately.
+    const restoredLegacy = createPerpBook({
+      contractSizeBtc: PERP_CONTRACT_SIZE_BTC,
+      lots: [
+        { entryPrice: 100_000, entryTs: 1, action: 'OPEN' },
+        { entryPrice: 99_000, entryTs: 2, action: 'ADD' },
+      ],
+    }, costs)
+    assert.equal(restoredLegacy.snapshot(99_500).unrealizedPnl, -2.80)
+    const { trade } = restoredLegacy.applyFill('CLOSE', 99_500, 3)
     assert.equal(trade.pnl, -2.80)
     assert.equal(trade.feesUsd, 2)
-    assert.equal(restored.snapshot().realizedPnl, -2.80)
+    assert.equal(restoredLegacy.snapshot().realizedPnl, -2.80)
   })
 })
 

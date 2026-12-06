@@ -151,13 +151,22 @@ describe('stabilizeSignal — SELL/EXIT persistence (not 5s flicker)', () => {
     });
   });
 
-  it('normalizes NO_TRADE_ZONE to NEUTRAL while a directional signal is pending', () => {
+  it('keeps NO_TRADE_ZONE published while a directional signal is pending confirmation', () => {
     const zoned = step('NO_TRADE_ZONE', 20, createStabilityState(), T0);
-    const pending = step('BUY', 20, zoned.state, T0 + 5_000);
-    assert.deepEqual(pending, {
-      type: 'NEUTRAL',
-      state: { publishedType: 'NEUTRAL', publishedAt: T0, pendingType: 'BUY', pendingSince: T0 + 5_000 },
+    const pendingBuy = step('BUY', 20, zoned.state, T0 + 5_000);
+    assert.deepEqual(pendingBuy, {
+      type: 'NO_TRADE_ZONE',
+      state: { publishedType: 'NO_TRADE_ZONE', publishedAt: T0, pendingType: 'BUY', pendingSince: T0 + 5_000 },
     });
+    assert.equal(step('BUY', 20, pendingBuy.state, T0 + 5_000 + MIN_ENTER_MS).type, 'BUY');
+
+    const pendingSell = step('SELL', -20, zoned.state, T0 + 5_000);
+    assert.deepEqual(pendingSell, {
+      type: 'NO_TRADE_ZONE',
+      state: { publishedType: 'NO_TRADE_ZONE', publishedAt: T0, pendingType: 'SELL', pendingSince: T0 + 5_000 },
+    });
+    assert.equal(step('SELL', -20, pendingSell.state, T0 + 5_000 + MIN_EXIT_MS).type, 'SELL');
+    assert.equal(step('NEUTRAL', 0, zoned.state, T0 + 5_000).type, 'NEUTRAL');
   });
 
   it('publishes STRONG_BUY and STRONG_SELL immediately', () => {
@@ -191,6 +200,8 @@ describe('preventTickCreatedSignal', () => {
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'STRONG_BUY'), 'NEUTRAL');
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'SELL'), 'NEUTRAL');
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'STRONG_SELL'), 'NEUTRAL');
+    assert.equal(preventTickCreatedSignal('NO_TRADE_ZONE', 'NEUTRAL'), 'NO_TRADE_ZONE');
+    assert.equal(preventTickCreatedSignal('NO_TRADE_ZONE', 'BUY'), 'NO_TRADE_ZONE');
   });
 
   it('allows tick-momentum to amplify an already-directional type', () => {

@@ -42,6 +42,7 @@ const { createTpOptimizer } = require('./tp-optimizer');
 const { createSizeOptimizer } = require('./size-optimizer');
 const { validateSizingFields } = require('./regime-sizing-contract');
 const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
+const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
 const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking, valueHeldPosition } = require('./apy-calculator');
@@ -787,17 +788,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Record cycle completion for TP optimizer
-   * @param {Object} cycleData - Data about the completed cycle
+   * Record a completed body TP for the TP optimizer.
+   * @param {{entryPrice: number, fillPrice: number, closesCycle: boolean}} fill
    */
-  const recordCycleForOptimizer = (cycleData) => {
+  const recordBodyFillForOptimizer = ({ entryPrice, fillPrice, closesCycle }) => {
     if (!config.tpAutoManaged) return;
 
-    const adjustment = tpOptimizer.recordCycle({
-      optimalTpPct: cycleData.optimalTpPct || 0,
-      actualTpPct: cycleData.actualTpPct || 0,
-      completedAt: Date.now(),
+    const adjustment = tpOptimizer.recordBodyFill({
+      actualTpPct: entryPrice > 0 ? (fillPrice / entryPrice - 1) * 100 : 0,
+      closesCycle,
       volBaseline: marketState.volBaseline || 0,
+      atr5m: marketState.atr5m,
+      lastPrice: marketState.lastPrice,
     });
 
     if (adjustment) {
@@ -2358,13 +2360,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     // Cancel remaining ladder orders - check both positionState and executor tracking
     const executorLadderOrders = orderExecutor.getPendingLadderOrders ? orderExecutor.getPendingLadderOrders() : [];
     const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0) || executorLadderOrders.length > 0;
-    let remainingLadderTracked = 0;
+    let cancelResult = null;
     if (positionState.ladderActive || hasTrackedLadder) {
       preSweepTradeIds = preSweepTradeIds || new Set(closingCycleFills().map(f => f.tradeId));
-      const cancelResult = orderExecutor.cancelAllLadderOrders ? await orderExecutor.cancelAllLadderOrders() : { cancelled: 0, remainingTracked: 0 };
+      cancelResult = orderExecutor.cancelAllLadderOrders ? await orderExecutor.cancelAllLadderOrders() : { cancelled: 0, remainingTracked: 0 };
       const cancelled = cancelResult?.cancelled || 0;
       const partialFills = cancelResult?.partialFills || 0;
-      remainingLadderTracked = cancelResult?.remainingTracked || 0;
       if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} unfilled ladder orders${partialFills > 0 ? ` (${partialFills} partially filled during the cancel and were booked)` : ''}`);
       // Two resets that both timed out on the ladder lock can overlap here;
       // only the first to finish its sweep turns the cycle over (#766).
@@ -2378,30 +2379,14 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       }
     }
 
-    // Reset ladder state — retain any rung still tracked by the executor
-    // (cancel failed or filled during cancel) or carrying an unbooked known
-    // partial so nothing is silently dropped (#2810).
-    const remainingLadderOrders = orderExecutor.getPendingLadderOrders ? orderExecutor.getPendingLadderOrders() : [];
-    const remainingLadderIds = new Set(remainingLadderOrders.map(o => o.orderId));
-    if (positionState.pendingLadderOrders?.length > 0) {
-      positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(
-        (o) => remainingLadderIds.has(o.orderId) || (o.knownFilledSize || 0) > 0
-      );
-    } else {
-      positionState.pendingLadderOrders = [];
-    }
-    const hasRemainingLadder = remainingLadderTracked > 0
-      || remainingLadderOrders.length > 0
-      || positionState.pendingLadderOrders.length > 0;
-    if (!hasRemainingLadder) {
-      positionState.ladderActive = false;
-      positionState.ladderPlacedAt = null;
-      positionState.ladderLowerBound = 0;
-    } else {
-      positionState.ladderActive = true;
+    // Reset ladder state — sync from executor tracking and retain any rung that
+    // failed to cancel, filled during cancel, or carries an unbooked known
+    // partial so nothing is silently dropped (#2810, #2812).
+    const ladderSync = syncLadderStateAfterCancel(positionState, orderExecutor, cancelResult);
+    if (ladderSync.hasRemaining) {
       logger.warn(
-        `⚠️ [${exchange}] Cycle reset retained ${Math.max(remainingLadderTracked, remainingLadderOrders.length, positionState.pendingLadderOrders.length)} uncancelled/unbooked ladder order(s)`,
-        { remainingTracked: remainingLadderTracked, orderIds: remainingLadderOrders.map(o => o.orderId) }
+        `⚠️ [${exchange}] Cycle reset retained ${ladderSync.retainedCount} uncancelled/unbooked ladder order(s)`,
+        { remainingTracked: ladderSync.remainingTracked, orderIds: ladderSync.remainingOrders.map(o => o.orderId) }
       );
     }
 
@@ -2555,7 +2540,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       core,
       celestialHierarchy, tradeEvents,
       getPositionState: () => positionState,
-      resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
+      resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
       saveDryRunState, resaveAfterSizeOptimizerDryRun,
       roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
     });
@@ -2933,7 +2918,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     callbacks,
     recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
     isBodyTpSellOrder, bookTpCancelExecution,
-    recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
+    recordBodyFillForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
     resetCycle, getState,
   });
 
@@ -3148,11 +3133,14 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const abandonLadderPlacedAcrossReset = async (generationAtStart, label) => {
     if (cycleResetGeneration === generationAtStart) return false;
     logger.warn(`⚠️ [${exchange}] ${label}: a cycle reset ran while the ladder was being placed (its ladder-lock wait timed out) — cancelling the ladder just placed`);
-    await orderExecutor.cancelAllLadderOrders();
-    positionState.ladderActive = false;
-    positionState.ladderPlacedAt = null;
-    positionState.ladderLowerBound = 0;
-    positionState.pendingLadderOrders = [];
+    const cancelResult = await orderExecutor.cancelAllLadderOrders();
+    const ladderSync = syncLadderStateAfterCancel(positionState, orderExecutor, cancelResult);
+    if (ladderSync.hasRemaining) {
+      logger.warn(`⚠️ [${exchange}] ${label}: abandoning ladder across reset retained ${ladderSync.retainedCount} uncancelled/unbooked ladder order(s)`, {
+        remainingTracked: ladderSync.remainingTracked,
+        orderIds: ladderSync.remainingOrders.map(o => o.orderId),
+      });
+    }
     saveLiveState();
     return true;
   };
@@ -3225,6 +3213,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     core,
     callbacks,
     riskManager, ladderCalculator,
+    getMacroRegime: () => macroRegime,
     dustWaitLoggedQty, tpPlacementInFlight,
     getIsRunning: () => isRunning,
     getMarketState: () => marketState,

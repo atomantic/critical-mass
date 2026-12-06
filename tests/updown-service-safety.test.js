@@ -350,6 +350,7 @@ describe('UpDown cycle momentum characterization', () => {
     { name: 'held DOWN exit bypasses closed trend gate and no-trade zone', input: { type: 'BUY', score: 30, trendGate: { open: false }, noTradeZone: true }, position: { direction: 'down', entryPrice: 100, contracts: 1 }, prices: [100, 101, 102], score: 37.5, type: 'STRONG_BUY' },
     { name: 'held UP exit survives no-trade zone', input: { type: 'SELL', score: -30, noTradeZone: true }, position: { direction: 'up', entryPrice: 100, contracts: 1 }, prices: [102, 101, 100], score: -37.5, type: 'STRONG_SELL' },
     { name: 'no-trade zone remains excluded without a held exit', input: { type: 'NO_TRADE_ZONE', score: 14.5, noTradeZone: true }, prices: [100, 101, 102], score: 15, type: 'NO_TRADE_ZONE' },
+    { name: 'post-zone NO_TRADE_ZONE bridge is not downgraded to NEUTRAL by live ticks', input: { type: 'NO_TRADE_ZONE', score: 14.5, noTradeZone: false }, prices: [100, 101, 102], score: 15, type: 'NO_TRADE_ZONE' },
     { name: 'maximum engine confidence is preserved', input: { type: 'STRONG_BUY', score: 60, confidence: 1 }, prices: [100, 101, 102], score: 75, type: 'STRONG_BUY' },
     // Long window rises while the last ten prices fall: magnitude > 0, direction neutral.
     { name: 'neutral direction preserves confidence without boosting', input: { type: 'BUY', score: 25, confidence: 0.77 }, prices: [100, 120, 119, 118, 117, 116, 115, 114, 113, 112, 111], score: 25, type: 'BUY' },
@@ -479,6 +480,40 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(service.getStatus().signalHistory.map(r => [r.type, r.action]), [['BUY', 'OPEN'], ['NEUTRAL', 'CLOSE'], ['BUY', 'OPEN']])
     assert.equal(service.getStatus().perp.contracts, 1)
     assert.equal(calls.find(c => c.name === 'recordPerpFill').payload.action, 'OPEN')
+  })
+
+  it('NO_TRADE_ZONE keeps an open perp long alive and exposes it for SELL exits', async t => {
+    const { service, cycle } = await cycleHarness(t)
+    cycle({ type: 'BUY', score: 30 })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const ntz = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(ntz.find(c => c.name === 'compute').payload.position, { direction: 'up' })
+    assert.equal(ntz.find(c => c.name === 'updown:indicators').payload.action, 'HOLD')
+    assert.equal(ntz.find(c => c.name === 'updown:signal').payload.filled, false)
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const exit = cycle({ type: 'SELL', score: -30, noTradeZone: true })
+    assert.equal(exit.find(c => c.name === 'recordPerpFill').payload.action, 'CLOSE')
+    assert.equal(service.getStatus().perp.contracts, 0)
+  })
+
+  it('requests both exit sides when perpBook is long while a manual DOWN position is saved', async t => {
+    const downPos = { direction: 'down', entryPrice: 100, contracts: 1 }
+    const { service, cycle } = await cycleHarness(t, { saved: { position: downPos } })
+    cycle({ type: 'BUY', score: 30 })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const ntz = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(ntz.find(c => c.name === 'compute').payload.position, { direction: 'both' })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const exit = cycle({ type: 'SELL', score: -30, noTradeZone: true })
+    assert.equal(exit.find(c => c.name === 'recordPerpFill').payload.action, 'CLOSE')
+    assert.equal(service.getStatus().perp.contracts, 0)
+
+    const afterClose = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(afterClose.find(c => c.name === 'compute').payload.position, downPos)
   })
 
   it('NO_TRADE_ZONE does not break consecutive-type history debounce', async t => {

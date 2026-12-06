@@ -79,6 +79,7 @@ const preventTickCreatedSignal = (typeBefore, typeAfter) => {
   const afterDir = isBuy(typeAfter) ? 'buy' : isSell(typeAfter) ? 'sell' : 'none'
   if (beforeDir === 'none' && afterDir !== 'none') return typeBefore || 'NEUTRAL'
   if (beforeDir !== afterDir) return typeBefore
+  if (typeBefore === 'NO_TRADE_ZONE' && afterDir === 'none') return 'NO_TRADE_ZONE'
   return typeAfter
 }
 
@@ -159,11 +160,12 @@ const transitionFromSellState = (rawType, score, now, state, publish) => {
  * @returns {StabilityResult}
  */
 const transitionFromNeutralState = (rawType, now, state, publish) => {
+  const bridge = state.publishedType === 'NO_TRADE_ZONE' ? 'NO_TRADE_ZONE' : 'NEUTRAL'
   if (isBuy(rawType)) {
-    return confirmPending('BUY', MIN_ENTER_MS, state, now, publish, 'NEUTRAL')
+    return confirmPending('BUY', MIN_ENTER_MS, state, now, publish, bridge)
   }
   if (isSell(rawType)) {
-    return confirmPending('SELL', MIN_EXIT_MS, state, now, publish, 'NEUTRAL')
+    return confirmPending('SELL', MIN_EXIT_MS, state, now, publish, bridge)
   }
 
   return {

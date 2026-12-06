@@ -2,6 +2,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { EventEmitter } = require('node:events');
 const protocol = require('../src/ipc/ipc-protocol');
 const { apps } = require('../ecosystem.config.cjs');
@@ -97,13 +98,18 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   };
   let finishFund;
   const fundStarted = new Promise((resolve) => { finishFund = resolve; });
-  const pageRows = Array.from({ length: 250 }, (_, i) => ({ tradeId: `t${i}`, orderId: `o${i}`, timestamp: i + 1, side: 'buy', size: 0.01, price: 10, quoteAmount: 0.1 }));
+  let pageRows = Array.from({ length: 250 }, (_, i) => ({ tradeId: `t${i}`, orderId: `o${i}`, timestamp: i + 1, side: 'buy', size: 0.01, price: 10, quoteAmount: 0.1 }));
+  const ledgerPath = path.join(os.tmpdir(), `critical-mass-engine-ledger-${process.pid}-${Math.random()}.json`);
+  fs.writeFileSync(ledgerPath, 'initial-ledger');
   let ledgerCreations = 0;
+  let ledgerLoads = 0;
   const makePageLedger = () => {
     ledgerCreations++;
     const view = createTransactionsReadView(() => pageRows, () => `instance-${ledgerCreations}`);
-    return { load: () => {}, getAllFills: () => pageRows,
+    const ledger = { load: () => { ledgerLoads++; }, getAllFills: () => pageRows,
       getFillPage: query => view.query(query), getFillAggregates: () => view.aggregates() };
+    ledger.load(); // createFillLedger loads synchronously before returning.
+    return ledger;
   };
   const makeRunningReadView = createTransactionsReadView(() => pageRows, () => 'running');
   const dependencies = {
@@ -127,7 +133,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       startMarketDataService: async () => {},
     },
     '../src/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
-    '../src/fill-ledger': { createFillLedger: makePageLedger },
+    '../src/fill-ledger': { createFillLedger: makePageLedger, getFillLedgerPath: () => ledgerPath },
     '../src/manual-trade-import': {},
     '../src/ipc/ipc-server': { createIPCServer: (port, name, options) => { Object.assign(ipcOptions, options); return ipc; } },
     '../src/ipc/realtime-proxy': { createRealtimeProxy, forwardTradeEvents: () => {} },
@@ -160,7 +166,11 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   // Each run loads a fresh engine-main bound to this harness's fakes; the
   // module itself starts nothing until runEngine is called.
   const run = () => requireWithFakes(engineMainPath, dependencies).runEngine({ proc: processMock });
-  return { hooks, runningFlags, ipc, ipcOptions, createIPCServer, servers, logs, calls, send, finishFund, exits, run, getLedgerCreations: () => ledgerCreations };
+  hooks.addPersistedFill = () => {
+    pageRows = [...pageRows, { tradeId: `t${pageRows.length}`, orderId: 'stopped-order', timestamp: pageRows.length + 1, side: 'buy', size: 0.01, price: 10, quoteAmount: 0.1 }];
+    fs.appendFileSync(ledgerPath, '-new-fill');
+  };
+  return { hooks, runningFlags, ipc, ipcOptions, createIPCServer, servers, logs, calls, send, finishFund, exits, run, ledgerPath, getLedgerCreations: () => ledgerCreations, getLedgerLoads: () => ledgerLoads };
 };
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -477,8 +487,9 @@ describe('engine-main module load', () => {
 
 describe('engine regime:fills paging', () => {
   for (const stopped of [false, true]) {
-    it(`returns bounded consecutive pages with stable revision when ${stopped ? 'stopped' : 'running'}`, async () => {
+    it(`returns bounded consecutive pages with stable revision when ${stopped ? 'stopped' : 'running'}`, async (t) => {
       const h = createHarness('coinbase', false, stopped);
+      t.after(() => fs.rmSync(h.ledgerPath, { force: true }));
       const done = h.run();
       h.servers[0].emit('listening');
       await settle();
@@ -498,12 +509,26 @@ describe('engine regime:fills paging', () => {
       assert.equal(second.fills.length, 100);
       assert.equal(second.fills.some(row => first.fills.some(other => row.tradeId === other.tradeId)), false);
       assert.equal(h.getLedgerCreations(), stopped ? 1 : 0);
+      assert.equal(h.getLedgerLoads(), stopped ? 1 : 0);
+      if (stopped) {
+        h.hooks.addPersistedFill();
+        const refreshed = await read({ paged: true });
+        assert.equal(refreshed.fills.length, 100);
+        assert.equal(refreshed.pageInfo.total, 251);
+        assert.equal(h.getLedgerCreations(), 2);
+        assert.equal(h.getLedgerLoads(), 2);
+        const refreshedAggregateFrames = h.send('request', 'regime:fills:cycles');
+        await settle();
+        const refreshedAggregates = refreshedAggregateFrames[0].payload;
+        assert.equal(refreshedAggregates.fillCount, 251);
+        assert.equal(h.getLedgerCreations(), 2);
+      }
       const oversized = await read({ paged: true, pageSize: 1000 });
       assert.equal(oversized.fills.length, 100);
       const options = await read({ paged: true, cycleOptionsPaged: true, cycleLimit: 1, cycleSearch: 'cycle' });
       assert.ok(options.cycleIds.length <= 1);
       assert.equal(options.cycleOptionsInfo.limit, 1);
-      assert.equal(options.revision, first.revision);
+      assert.equal(options.revision, stopped ? 'instance-2' : first.revision);
       const unpaged = await read({});
       assert.equal(unpaged.statusCode, 400);
       assert.equal(unpaged.error, 'paged=true required');
@@ -512,12 +537,12 @@ describe('engine regime:fills paging', () => {
       await settle();
       const aggregate = aggregateFrames[0].payload;
       assert.equal(aggregate.running, !stopped);
-      assert.equal(aggregate.fillCount, 250);
-      assert.equal(aggregate.buyCount, 250);
+      assert.equal(aggregate.fillCount, stopped ? 251 : 250);
+      assert.equal(aggregate.buyCount, stopped ? 251 : 250);
       assert.equal(aggregate.sellCount, 0);
-      assert.equal(aggregate.cycles[0].entryCount, 250);
+      assert.equal(aggregate.cycles[0].entryCount, stopped ? 251 : 250);
       assert.equal(aggregate.detailFills.length <= 500, true);
-      assert.equal(aggregate.revision, first.revision);
+      assert.equal(aggregate.revision, stopped ? 'instance-2' : first.revision);
       h.ipc.stop();
     });
   }

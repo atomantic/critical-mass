@@ -59,6 +59,17 @@ describe('Sentinel feed normalization parity (issue #1175)', () => {
 });
 
 describe('Sentinel feed malformed documents (issue #1175)', () => {
+  it('keeps RSS and Atom items with invalid published dates using a current timestamp', async () => {
+    for (const xml of [
+      '<rss><channel><item><guid>rss</guid><pubDate>not a date</pubDate></item></channel></rss>',
+      '<feed><entry><id>atom</id><updated>not a date</updated></entry></feed>',
+    ]) {
+      const outcome = await fetchOutcome(xml);
+      assert.equal(outcome.items.length, 1);
+      assert.equal(outcome.items[0].pubDate, NOW);
+    }
+  });
+
   it('keeps complete items of a truncated feed and drops the item cut off mid-way', async () => {
     for (const tail of ['<item><title>Trading ha', '<item><guid>cut</guid><tit', '<item><title><![CDATA[Trading']) {
       const outcome = await fetchOutcome(`<rss><channel><item><guid>a</guid><title>Kept</title></item>${tail}`);

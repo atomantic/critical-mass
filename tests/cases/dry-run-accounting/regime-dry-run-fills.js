@@ -31,7 +31,7 @@ const makeHarness = () => {
     tradeEvents: { emitTradeEvent: (...a) => events.push(a) },
     getPositionState: () => positionState,
     resetCycle: async () => { calls.push(['reset']); positionState.cycleBuys = 0; return {}; },
-    recordCycleForOptimizer: () => calls.push(['optimizer']),
+    recordBodyFillForOptimizer: (fill) => calls.push(['optimizer', fill]),
     recordCycleForSizeOptimizer: async () => { calls.push(['sizeOptimizer']); },
     saveDryRunState: () => calls.push(['save']),
     resaveAfterSizeOptimizerDryRun: () => calls.push(['resave']),
@@ -69,6 +69,26 @@ describe('regime dry-run fill handlers', () => {
     assert.ok(h.calls.some(c => c[0] === 'reset'));
     assert.ok(h.events.some(e => e[0] === 'body_tp_filled'));
     assert.equal(h.calls.at(-1)[0], 'save');
+  });
+
+  it('records each completed body TP with its cycle-close flag', async () => {
+    const h = makeHarness();
+    await h.handlers.onBuyFill('b1', 1, 100, 100);
+    const state = h.getState();
+    const first = state.celestialBodies[0];
+    state.celestialBodies.push({ ...first, id: 'b2', tpOrderId: 'tp-b2' });
+
+    await h.handlers.onSellFill(first.tpOrderId, 0.5, 101, 50.5, 5);
+    assert.equal(state.cyclesCompleted, 0);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'optimizer'), [
+      ['optimizer', { entryPrice: 100, fillPrice: 101, closesCycle: false }],
+    ]);
+    await h.handlers.onSellFill('tp-b2', 0.5, 102, 51, 6);
+    assert.equal(state.cyclesCompleted, 1);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'optimizer').at(-1), [
+      'optimizer', { entryPrice: 100, fillPrice: 102, closesCycle: true },
+    ]);
+    assert.equal(h.calls.filter(c => c[0] === 'sizeOptimizer').length, 1);
   });
 
   it('onSellFill for a sell no body owns closes no cycle and grows no capital (live untracked rule)', async () => {

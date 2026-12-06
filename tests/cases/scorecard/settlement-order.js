@@ -15,7 +15,7 @@ const missingDir = path.join(os.tmpdir(), 'scorecard-settlement-order-missing-di
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 describe('scorecard settlement order and rolling tallies (#2525)', () => {
-  it('keeps a contract prediction a skewed knockout tick predates instead of dropping it', async (t) => {
+  it('settles the whole pending bucket at the first knockout despite slight timestamp skew', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-05-01T12:00:00.000Z') })
     const records = []
     const contract = { target: 110, stop: 90, range: 20, direction: 'up', expiry: Date.now() + HOUR }
@@ -32,24 +32,21 @@ describe('scorecard settlement order and rolling tallies (#2525)', () => {
     await settle()
     const [p1, p2] = records.filter(r => r.type === 'prediction')
 
-    // The exchange clock lags ours: this knockout tick is stamped between the two
-    // predictions, so it closes p1's position but predates p2.
-    scorecard.observePrice(89, Date.parse(p2.ts) - 1)
-    await settle()
-    let outcomes = records.filter(r => r.window === 'contract')
-    assert.deepEqual(outcomes.map(o => o.predictionId), [p1.id], 'only the prediction the tick postdates settles')
-
+    // The exchange clock stamps the first touch just before the second prediction.
+    const touchTs = Date.parse(p2.ts) - 1
+    scorecard.observePrice(89, touchTs)
+    scorecard.observePrice(105, touchTs + 2)
     t.mock.timers.tick(HOUR)
     scorecard.observePrice(106, contract.expiry)
     await settle()
-    outcomes = records.filter(r => r.window === 'contract')
-    assert.deepEqual(outcomes.map(o => o.predictionId), [p1.id, p2.id], 'p2 is still pending and settles at expiry')
-    assert.equal(outcomes[1].exitPrice, 106)
+    const outcomes = records.filter(r => r.window === 'contract')
+    assert.deepEqual(outcomes.map(o => o.predictionId), [p1.id, p2.id])
+    assert.deepEqual(outcomes.map(o => [o.contractExitReason, o.exitPrice]), [['stop', 89], ['stop', 89]])
     assert.equal(records.filter(r => r.type === 'expired').length, 0)
     assert.equal(scorecard.getMetrics().contractAware.total, 2)
   })
 
-  it('journals one knockout when a skewed bucket settles across two touching ticks', async (t) => {
+  it('ignores later bound touches after closing the listing', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-05-01T12:00:00.000Z') })
     const records = []
     const contract = { target: 110, stop: 90, range: 20, direction: 'up', expiry: Date.now() + HOUR }
@@ -83,7 +80,7 @@ describe('scorecard settlement order and rolling tallies (#2525)', () => {
     })
     // A's 1h window never settled before shutdown; B's sample price backfills it.
     const a = prediction('a', now - 3 * HOUR, 100)
-    const b = prediction('b', now - 2 * HOUR + 5_000, 105)
+    const b = { ...prediction('b', now - 2 * HOUR + 5_000, 105), signalType: 'STRONG_BUY' }
     const windows = [MIN, 5 * MIN, 15 * MIN, HOUR]
     const live = (p, windowMs, exitPrice) =>
       buildOutcomeRecord(p, windowMs, exitPrice, { ts: new Date(Date.parse(p.ts) + windowMs).toISOString() })
@@ -99,9 +96,51 @@ describe('scorecard settlement order and rolling tallies (#2525)', () => {
 
     const metrics = scorecard.getMetrics()
     assert.equal(metrics.totalEvaluated, 8, 'A’s 1h window was backfilled')
-    const newest = live(b, HOUR, 104)
-    assert.equal(metrics.lastPrediction.ts, newest.ts, 'the newest settlement, not the backfill, is last')
+    assert.deepEqual(metrics.lastPrediction, { ts: b.ts, price: b.price, direction: 'up', signalType: 'STRONG_BUY' })
+    assert.equal(metrics.byTimeframe['3m'], undefined)
     assert.equal(metrics.overall.streak, -4, 'the streak counts B’s four losses, newest first')
+  })
+
+  it('keeps adaptive weights fixed between half-hour updates and resumes the recorded blend', async (t) => {
+    const now = Date.parse('2026-05-01T12:00:00.000Z')
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now })
+    const dir = tempDir(t, 'scorecard-stable-weights-')
+    const records = []
+    let price = 100
+    const scorecard = createScorecard({
+      io, lastPriceFn: () => price, scorecardDir: dir, journalWriter: record => { records.push(record) },
+    })
+    t.after(() => scorecard.stop())
+    await scorecard.start(() => null)
+    const prediction = {
+      type: 'BUY', score: 30,
+      timeframes: { '1m': { score: 30, scores: { rsi: 30, macd: -30 } } },
+    }
+    scorecard.recordPrediction(prediction, 'signal_change')
+    price += 1
+    t.mock.timers.tick(MIN)
+    const first = scorecard.getMetrics().adaptiveWeights
+    for (let i = 0; i < 29; i++) {
+      scorecard.recordPrediction(prediction, 'signal_change')
+      price += 1
+      t.mock.timers.tick(MIN)
+    }
+    await settle()
+    assert.deepEqual(scorecard.getMetrics().adaptiveWeights, first)
+    assert.equal(records.filter(r => r.type === 'weights').length, 1)
+
+    scorecard.recordPrediction(prediction, 'signal_change')
+    price += 1
+    t.mock.timers.tick(MIN)
+    await settle()
+    const updated = scorecard.getMetrics().adaptiveWeights
+    assert.notDeepEqual(updated, first)
+    assert.equal(records.filter(r => r.type === 'weights').length, 2)
+    scorecard.stop()
+
+    await fs.writeFile(path.join(dir, '2026-05-01.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n')
+    await scorecard.start(() => null)
+    assert.deepEqual(scorecard.getMetrics().adaptiveWeights, updated)
   })
 
   it('ages per-hour tallies out of the rolling window without a restart', async (t) => {

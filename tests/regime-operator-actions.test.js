@@ -48,7 +48,7 @@ const make = (overrides = {}) => {
   };
   const deps = {
     exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', baseCurrency: 'BTC',
-    fundLabel: 'coinbase/BTC-USD', config: { entryMode: /** @type {const} */ ('ladder'), maxUsdcDeployed: 500, baseSizeUsdc: 50 },
+    fundLabel: 'coinbase/BTC-USD', config: { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, entryMode: /** @type {const} */ ('ladder'), maxUsdcDeployed: 500, baseSizeUsdc: 50 },
     logger: noopLogger, callbacks: {},
     positionState,
     fillLedger: {}, riskManager: {}, ladderCalculator: {}, engineLocks,
@@ -59,6 +59,8 @@ const make = (overrides = {}) => {
       getAccountBalance: (currency) => live.adapter.getAccountBalance?.(currency) ?? assert.fail('unexpected balance read'),
     }),
     getOrderExecutor: () => ({
+      getPendingCounts: () => live.orderExecutor.getPendingCounts?.() ?? { entries: 0, ladderEntries: 0, bodies: 0, total: 0 },
+      getPendingLadderOrders: () => live.orderExecutor.getPendingLadderOrders?.() ?? [],
       cancelBodyTpOrder: (bodyId, orderId) => live.orderExecutor.cancelBodyTpOrder?.(bodyId, orderId) ?? assert.fail('unexpected TP cancel'),
       cancelAllLadderOrders: () => live.orderExecutor.cancelAllLadderOrders?.() ?? assert.fail('unexpected ladder cancel'),
       placeLadderOrders: (levels, admission) => live.orderExecutor.placeLadderOrders?.(levels, admission) ?? assert.fail('unexpected ladder placement'),

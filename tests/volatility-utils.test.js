@@ -542,6 +542,16 @@ describe('calculateMomentum', () => {
     assert.equal(result.direction, 'neutral');
     assert.equal(result.magnitude, 0);
   });
+
+  it('returns neutral when either return is exactly zero', () => {
+    const flatCurrent = [100, 100, 100, 100, 100, 100].map(value => mkCandle(value, value, value, value));
+    const flatShort = [100, 101, 102, 103, 104, 104].map(value => mkCandle(value, value, value, value));
+    const flatLong = [101, 100, 100, 100, 100, 101].map(value => mkCandle(value, value, value, value));
+
+    for (const candles of [flatCurrent, flatShort, flatLong]) {
+      assert.deepEqual(calculateMomentum(candles), { magnitude: 0, direction: 'neutral' });
+    }
+  });
 });
 
 // ============================================================================

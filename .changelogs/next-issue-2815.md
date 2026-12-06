@@ -1,0 +1,1 @@
+- The take-profit optimizer now learns from volatility at every completed body sale and supports TP limits above 5%.

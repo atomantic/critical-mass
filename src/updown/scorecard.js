@@ -16,7 +16,9 @@ const { UPDOWN_DATA_DIR } = require('../paths')
 const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
-const { buyCost, settlementProceeds } = require('./app-order-history')
+const { settlementProceeds } = require('./app-order-history')
+const { entryCost } = require('./app-pricing')
+const { DEFAULT_HALF_SPREAD } = require('./app-quotes')
 const {
   getDirection,
   evaluateDirection,
@@ -52,7 +54,8 @@ const CONTRACT_BUFFER_SIZE = 2000
 const SCORECARD_RETENTION_DAYS = 30
 const EMIT_THROTTLE_MS = 5_000
 const DEDUP_WINDOW_MS = 55_000
-const WEIGHT_LOG_THROTTLE_MS = 300_000
+const WEIGHT_UPDATE_INTERVAL_MS = 30 * 60_000
+const MAX_KNOCKOUT_CLOCK_SKEW_MS = 5_000
 const EVAL_RETRY_MS = 5_000
 // How long start() lets an append from before a stop() land before it hydrates.
 // Bounded so a stalled write cannot hold startup (or a refused switch's restart).
@@ -145,7 +148,7 @@ const scorecardDirection = (result) => {
   if (result?.trendGate?.open === false) {
     return getDirection(result?.score) === 'down' ? 'down' : 'neutral'
   }
-  // Vol-lowered BUY (score 12–15) still printed OPEN/ADD on the banner.
+  // Vol-lowered BUY (score 12–15) still printed OPEN on the banner.
   if (result?.type === 'BUY' || result?.type === 'STRONG_BUY') return 'up'
   if (result?.type) {
     // Any other published type (SELL, NEUTRAL, NO_TRADE_ZONE) is not an UP call.
@@ -251,7 +254,7 @@ const buildContractOutcomeRecord = (prediction, exitPrice, opts = {}) => {
   const settlementTs = Date.parse(opts.ts ?? new Date().toISOString())
   if (!Number.isFinite(expiry) || !Number.isFinite(predictionTs) ||
       expiry <= predictionTs || !Number.isFinite(settlementTs) ||
-      (opts.knockout ? settlementTs <= predictionTs || settlementTs >= expiry
+      (opts.knockout ? settlementTs < predictionTs - MAX_KNOCKOUT_CLOCK_SKEW_MS || settlementTs >= expiry
         || contractTouch(prediction.contract, exitPrice) !== opts.knockout
         : settlementTs < expiry)) {
     return null
@@ -282,7 +285,7 @@ const buildContractOutcomeRecord = (prediction, exitPrice, opts = {}) => {
 
 /**
  * Evaluate the net payout at the first knockout mark or at expiry.
- * @param {{target: number, stop: number, direction: string}} contractSnapshot
+ * @param {{target: number, stop: number, direction: string, range?: number, halfSpread?: number}} contractSnapshot
  * @param {number} exitPrice
  * @param {number} entryPrice
  * @returns {'win' | 'loss' | null}
@@ -290,12 +293,16 @@ const buildContractOutcomeRecord = (prediction, exitPrice, opts = {}) => {
 const evaluateContractOutcome = (contractSnapshot, exitPrice, entryPrice) => {
   if (!validContractEntry(contractSnapshot, entryPrice) ||
       !Number.isFinite(exitPrice) || exitPrice <= 0) return null
-  const { target, stop, direction } = contractSnapshot
+  const { target, stop, direction, range, halfSpread } = contractSnapshot
   const floor = Math.min(target, stop)
   const ceiling = Math.max(target, stop)
   const priceForPayout = (price) => direction === 'up' ? price : floor + ceiling - price
   const terms = { floor, ceiling }
-  const cost = buyCost(priceForPayout(entryPrice), terms)
+  const listingWidth = ceiling - floor
+  const spread = Number.isFinite(halfSpread) && halfSpread >= 0
+    ? halfSpread
+    : DEFAULT_HALF_SPREAD[range] ?? DEFAULT_HALF_SPREAD[listingWidth] ?? listingWidth * DEFAULT_HALF_SPREAD[2000] / 2000
+  const cost = entryCost(priceForPayout(entryPrice), terms, spread)
   const proceeds = settlementProceeds(priceForPayout(exitPrice), terms)
   return proceeds > cost ? 'win' : 'loss'
 }
@@ -500,7 +507,7 @@ const classifyUnsettledContracts = (entries, prices, settled, knockouts, now) =>
     if (settled.has(prediction.id)) continue
     const touch = knockouts.get(key)
     if (touch) {
-      if (ts < touch.ts) {
+      if (ts <= touch.ts + MAX_KNOCKOUT_CLOCK_SKEW_MS) {
         elapsed.push({ prediction, targetTs, settlementTs: touch.ts, exitPrice: touch.price, knockout: touch.knockout })
       }
       continue
@@ -582,6 +589,9 @@ const isScoredOutcome = (o) => !o.trainingOnly && o.compositeDirection !== 'down
 const pendingContractEntry = ({ id, ts, price, compositeScore, compositeDirection, contract }) =>
   ({ id, ts, price, compositeScore, compositeDirection, contract })
 
+const predictionSummary = ({ ts, price, compositeDirection, signalType }) =>
+  ({ ts, price, direction: compositeDirection, signalType: signalType ?? null })
+
 /**
  * Create a scorecard instance
  * @param {Object} opts
@@ -598,9 +608,10 @@ const pendingContractEntry = ({ id, ts, price, compositeScore, compositeDirectio
  * @param {string | (() => string | null)} [opts.priceSource] - Venue the scorecard runs on (or a getter for it). Every
  *   journal record is stamped with it, and hydration skips records from another venue. Defaults to 'coinbase'.
  * @param {() => boolean} [opts.isSubstituteLatest] - True while the newest 1m bar is a stand-in; flags predictions and perp fills
+ * @param {(range: number) => number|undefined} [opts.getContractHalfSpread]
  * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: () => void, resetHistory: () => void}}
  */
-const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, appendSettleWaitMs = APPEND_SETTLE_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
+const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, appendSettleWaitMs = APPEND_SETTLE_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
   const useDefaultWriter = !journalWriter
   const writeJournal = journalWriter || ((record) =>
     appendScorecardRecord(scorecardDir, getJournalPath(scorecardDir), record))
@@ -637,7 +648,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   let lastSampleTs = 0
   // Monotonic clock: throttles real emit cost, independent of the (mockable) wall clock.
   let lastEmitTs = -Infinity
-  let lastWeightLogTs = 0
+  let lastWeightUpdateTs = -Infinity
+  let lastPrediction = null
   let totalPredictions = 0
   let totalSkipped = 0
   /** @type {Record<string, number>} */
@@ -719,6 +731,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       range: contractSnapshot.range ?? null,
       direction: contractSnapshot.direction ?? null,
       expiry: contractSnapshot.expiry ?? null,
+      halfSpread: getContractHalfSpread?.(contractSnapshot.range) ?? null,
     } : null
 
     return {
@@ -839,10 +852,15 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   }
 
   const settleContracts = (predictions, exitPrice, opts, marker) => {
-    const outcomes = predictions.map(prediction => buildContractOutcomeRecord(prediction, exitPrice, opts)).filter(Boolean)
-    if (outcomes.length === 0) return
-    persistBatch(marker ? [marker, ...outcomes] : outcomes)
-    recordOutcomesAndEmit(outcomes)
+    const outcomes = []
+    const records = marker ? [marker] : []
+    for (const prediction of predictions) {
+      const outcome = buildContractOutcomeRecord(prediction, exitPrice, opts)
+      if (outcome) outcomes.push(outcome)
+      records.push(outcome ?? buildExpiredRecord(prediction, 'contract'))
+    }
+    persistBatch(records)
+    if (outcomes.length > 0) recordOutcomesAndEmit(outcomes)
   }
 
   /**
@@ -923,23 +941,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       if (ts > expiry + MAX_EVAL_LAG_MS) continue
       const knockout = ts < expiry ? contractTouch(contract, price) : null
       if (ts < expiry && !knockout) continue
-      // The tick is stamped by the exchange clock and predictions by ours, so a
-      // tick can predate a prediction already in the bucket. That prediction
-      // stays pending for a later tick or the expiry timer, which reads this array.
-      const eligible = []
-      const remaining = []
-      for (const p of predictions) (Date.parse(p.ts) < ts ? eligible : remaining).push(p)
-      if (eligible.length === 0) continue
-      // Journal a listing's knockout once, even when its bucket settles across ticks.
-      const marker = knockout && !knockedOutContracts.has(key) ? knockoutRecord(contract, ts, price) : null
+      // Exchange timestamps can lag the wall clock. A first touch closes the
+      // listing for all queued predictions, even if the next tick rebounds.
+      if (knockout && !predictions.some(p => Date.parse(p.ts) <= ts + MAX_KNOCKOUT_CLOCK_SKEW_MS)) continue
+      const marker = knockout ? knockoutRecord(contract, ts, price) : null
       if (knockout) knockedOutContracts.set(key, expiry)
-      if (remaining.length === 0) {
-        cancel()
-        pendingContracts.delete(key)
-      } else {
-        predictions.splice(0, predictions.length, ...remaining)
-      }
-      settleContracts(eligible, price, { ts: new Date(ts).toISOString(), knockout }, marker)
+      cancel()
+      pendingContracts.delete(key)
+      settleContracts(predictions, price, { ts: new Date(ts).toISOString(), knockout }, marker)
     }
   }
 
@@ -951,6 +960,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
   const recordPrediction = (result, trigger) => {
     const prediction = buildPrediction(result, trigger)
     if (!prediction) return
+    lastPrediction = predictionSummary(prediction)
 
     // Track de-duplication: a recorded signal_change must push lastSampleTs
     // forward UNCONDITIONALLY so the interval sampler (which skips when
@@ -1021,19 +1031,19 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     return byIndicator
   }
 
-  /** Advance the adaptive model exactly once for a changed training set. */
-  const updateAdaptiveWeights = (alpha = 0.15, persist = true) => {
+  /** Blend once per interval using the outcomes accumulated since the last update. */
+  const updateAdaptiveWeights = (persist = true) => {
+    const now = Date.now()
+    if (now - lastWeightUpdateTs < WEIGHT_UPDATE_INTERVAL_MS) return
     const byIndicator = trainingMetricsFromCounts(trainingCounts)
-    adaptiveWeights = computeAdaptiveWeights(byIndicator, BASE_WEIGHTS, adaptiveWeights, alpha)
-
-    const weightNow = Date.now()
-    if (persist && weightNow - lastWeightLogTs >= WEIGHT_LOG_THROTTLE_MS) {
-      lastWeightLogTs = weightNow
+    adaptiveWeights = computeAdaptiveWeights(byIndicator, BASE_WEIGHTS, adaptiveWeights)
+    lastWeightUpdateTs = now
+    if (persist) {
       persistRecord({
         type: 'weights',
-        ts: new Date().toISOString(),
+        ts: new Date(now).toISOString(),
         weights: { ...adaptiveWeights },
-        byIndicator: { ...byIndicator },
+        byIndicator,
       })
     }
   }
@@ -1078,7 +1088,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
   const computeTimeframeMetrics = (scoredOutcomes) => {
     const byTimeframe = {}
-    for (const tf of ALL_TFS) {
+    for (const tf of Object.keys(WINDOW_MS)) {
       let tfTotal = 0
       let tfCorrect = 0
       for (const o of scoredOutcomes) {
@@ -1145,12 +1155,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         byIndicator: computeIndicatorMetrics(scored),
         byHour: hourTallyAccuracy(mergedHourTally()),
         contractAware: computeContractMetrics(contractOutcomes),
-        lastPrediction: scored.length > 0 ? {
-          ts: scored[scored.length - 1].ts,
-          price: scored[scored.length - 1].entryPrice,
-          direction: scored[scored.length - 1].compositeDirection,
-          signalType: scored[scored.length - 1].compositeDirection,
-        } : null,
       }
     }
     const outcomeMetrics = cachedOutcomeMetrics
@@ -1171,14 +1175,14 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
       contractAware: outcomeMetrics.contractAware,
       adaptiveWeights,
       journal: { ...journal },
-      lastPrediction: outcomeMetrics.lastPrediction,
+      lastPrediction,
       perp,
       timestamp: new Date().toISOString(),
     }
   }
 
   /**
-   * Persist a paper-trade fill (Open/Add/Close) to the JSONL journal.
+   * Persist a paper-trade fill (Open/Close) to the JSONL journal.
    * @param {Object} record
    */
   const recordPerpFill = (record) => {
@@ -1202,6 +1206,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
         clearOutcomes()
         totalPredictions = 0
         totalSkipped = 0
+        lastPrediction = null
+        lastWeightUpdateTs = -Infinity
         adaptiveWeights = { ...BASE_WEIGHTS }
       }
       return recoveryRecords
@@ -1317,7 +1323,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     }
 
     // Backfilled outcomes settled before journal records loaded after them. The
-    // streak, lastPrediction and the ring's eviction all read array order.
+    // streak and ring eviction both read array order.
     sortBySettlement(outcomeBuffer)
     sortBySettlement(contractOutcomes)
     trimOutcomeBuffer()
@@ -1326,12 +1332,23 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
 
     totalPredictions = predictions
     totalSkipped = skipped
-    adaptiveWeights = { ...BASE_WEIGHTS }
-    if (outcomeBuffer.length > 0) {
-      // Rebuild one deterministic snapshot from the retained training window.
-      // Metric-read frequency must never affect the deployed weights.
-      updateAdaptiveWeights(1, false)
+    lastPrediction = null
+    let latestPredictionTs = -Infinity
+    for (const { prediction, ts } of recoveryJournal.predictions) {
+      if (ts < latestPredictionTs) continue
+      latestPredictionTs = ts
+      lastPrediction = predictionSummary(prediction)
     }
+
+    // Resume the recorded blend so restarting does not jump to the target weights.
+    const weightSnapshot = allRecords.reduce((latest, record) => {
+      if (record.type !== 'weights' || !INDICATORS.every(ind => Number.isFinite(record.weights?.[ind]) && record.weights[ind] > 0)) return latest
+      const ts = Date.parse(record.ts)
+      return ts <= now && ts >= (latest?.ts ?? -Infinity) ? { ts, weights: record.weights } : latest
+    }, null)
+    adaptiveWeights = weightSnapshot?.weights ?? { ...BASE_WEIGHTS }
+    lastWeightUpdateTs = weightSnapshot?.ts ?? -Infinity
+    if (!weightSnapshot && outcomeBuffer.length > 0) updateAdaptiveWeights(false)
 
     // Paper book lives in updown-state.json. Do not rebuild it from the
     // scorecard journal — a 0-lot reset would otherwise come back as a
@@ -1485,6 +1502,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, recentTicksFn = () => []
     clearOutcomes()
     totalPredictions = 0
     totalSkipped = 0
+    lastPrediction = null
+    lastWeightUpdateTs = -Infinity
     lastSampleTs = 0
     lastEmitTs = -Infinity
     adaptiveWeights = { ...BASE_WEIGHTS }

@@ -80,15 +80,17 @@ describe('applyUpOnlyGate', () => {
   it('does not swallow a BUY that is the exit for a held DOWN position when the gate is closed', () => {
     assert.equal(applyUpOnlyGate('BUY', false, { direction: 'down' }), 'BUY');
     assert.equal(applyUpOnlyGate('STRONG_BUY', false, { direction: 'down' }), 'STRONG_BUY');
+    assert.equal(applyUpOnlyGate('BUY', false, { direction: 'both' }), 'BUY');
+    assert.equal(applyUpOnlyGate('STRONG_BUY', false, { direction: 'both' }), 'STRONG_BUY');
   });
 });
 
-describe('resolveActionLabel (perp long Open/Add/Hold/Close)', () => {
-  it('labels BUY as OPEN when flat and ADD when a long is held', () => {
+describe('resolveActionLabel (single-lot perp long Open/Hold/Close)', () => {
+  it('labels BUY as OPEN when flat and HOLD when a long is held', () => {
     assert.equal(resolveActionLabel('BUY'), 'OPEN');
     assert.equal(resolveActionLabel('STRONG_BUY'), 'OPEN');
-    assert.equal(resolveActionLabel('BUY', { direction: 'up' }), 'ADD');
-    assert.equal(resolveActionLabel('STRONG_BUY', { contracts: 1 }), 'ADD');
+    assert.equal(resolveActionLabel('BUY', { direction: 'up' }), 'HOLD');
+    assert.equal(resolveActionLabel('STRONG_BUY', { contracts: 1 }), 'HOLD');
   });
 
   it('labels SELL as CLOSE when a long is held', () => {
@@ -102,9 +104,10 @@ describe('resolveActionLabel (perp long Open/Add/Hold/Close)', () => {
     assert.equal(resolveActionLabel('SELL', { direction: 'down' }), 'HOLD');
   });
 
-  it('keeps HOLD for non-directional types', () => {
+  it('keeps HOLD for non-directional types and NO_TRADE_ZONE even while long', () => {
     assert.equal(resolveActionLabel('NEUTRAL'), 'HOLD');
     assert.equal(resolveActionLabel('NO_TRADE_ZONE'), 'HOLD');
+    assert.equal(resolveActionLabel('NO_TRADE_ZONE', { direction: 'up', contracts: 1 }), 'HOLD');
   });
 });
 

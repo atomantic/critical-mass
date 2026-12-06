@@ -18,7 +18,7 @@ const makeItem = (guid, { source = 'test', matching = false } = {}) => ({
   pubDate: new Date().toISOString(),
 });
 
-const makeService = ({ items, saved = null }) => {
+const makeService = ({ items, saved = null, classifyByAI = undefined, aiEnabled = false }) => {
   const writes = [];
   const broadcasts = [];
   const service = createSentinelService({ to: () => ({ emit: (event, data) => broadcasts.push({ event, data }) }) }, {
@@ -30,9 +30,10 @@ const makeService = ({ items, saved = null }) => {
       pollIntervalMs: 60_000,
       feeds: [{ name: 'test', url: 'https://example.com/feed' }],
       keywords: { critical: ['halt'], warning: [], info: [] },
-      aiClassification: { enabled: false },
+      aiClassification: { enabled: aiEnabled },
     }),
     fetchAllFeeds: async () => items,
+    ...(classifyByAI ? { classifyByAI } : {}),
   });
   return { service, writes, broadcasts };
 };
@@ -73,6 +74,38 @@ describe('Sentinel alert field bounds', () => {
 });
 
 describe('Sentinel seen-state resource bounds', () => {
+  it('limits concurrent AI classification to three items', async () => {
+    let active = 0;
+    let peak = 0;
+    const items = Array.from({ length: 8 }, (_, i) => makeItem(`ai-${i}`, { matching: true }));
+    const fixture = makeService({
+      items,
+      aiEnabled: true,
+      classifyByAI: async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active--;
+        return null;
+      },
+    });
+    await fixture.service.forcePoll();
+    assert.equal(peak, 3);
+  });
+
+  it('persists a quiet-period GUID addition so a restart does not re-alert it', async () => {
+    const item = makeItem('quiet-week-item');
+    const first = makeService({ items: [item] });
+    await first.service.forcePoll();
+    assert.equal(first.service.getAlerts().length, 0);
+    const persisted = first.writes.at(-1);
+    assert.ok(persisted.seenGuids['quiet-week-item']);
+
+    const resumed = makeService({ items: [{ ...item, title: 'Trading halt announced' }], saved: persisted });
+    await resumed.service.forcePoll();
+    assert.equal(resumed.service.getAlerts().length, 0);
+  });
+
   it('truncates an oversized GUID key and still deduplicates it', async () => {
     const oversizedGuid = 'g'.repeat(100_000);
     const item = makeItem(oversizedGuid, { matching: true });

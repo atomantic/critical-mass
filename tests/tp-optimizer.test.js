@@ -12,6 +12,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createTpOptimizer } = require('../src/tp-optimizer');
+const { createRegimeEngine } = require('../src/regime-engine');
 
 // ============================================================================
 // Helpers
@@ -19,7 +20,7 @@ const { createTpOptimizer } = require('../src/tp-optimizer');
 
 /**
  * Baseline config mirroring src/tp-optimizer.js's defaults. `tpAutoManaged`
- * is off by default so recordCycle()'s internal evaluate() never fires
+ * is off by default so recordBodyFill()'s internal evaluate() never fires
  * mid-loop while feeding synthetic data — clamp behavior is asserted via the
  * exposed `_calculateAdjustment` test hook instead, so it isn't entangled
  * with the (separately tested) evaluation-trigger/sample-size gating.
@@ -38,14 +39,16 @@ const makeOptimizer = (overrides = {}) =>
   createTpOptimizer('test-exchange', { ...defaultConfig(), ...overrides }, {}, 'BTC-USDC');
 
 /**
- * Feed `count` completed cycles all reporting the same optimalTpPct, driven
+ * Feed `count` completed cycles with the same ATR-implied excursion, driven
  * by explicit increasing completedAt timestamps (no real sleeping).
  */
-const feedCycles = (optimizer, optimalTpPct, count, startMs = 1_700_000_000_000) => {
+const feedCycles = (optimizer, impliedTpPct, count, startMs = 1_700_000_000_000) => {
   for (let i = 0; i < count; i++) {
-    optimizer.recordCycle({
-      optimalTpPct,
-      actualTpPct: optimalTpPct,
+    optimizer.recordBodyFill({
+      atr5m: impliedTpPct,
+      lastPrice: 800,
+      actualTpPct: 1,
+      closesCycle: true,
       completedAt: startMs + i * 60_000,
       volBaseline: 0,
     });
@@ -234,13 +237,13 @@ describe('tp-optimizer refuses to propose an adjustment', () => {
 // tpAutoManaged master switch
 // ============================================================================
 describe('tp-optimizer tpAutoManaged off-switch', () => {
-  it('evaluate()/evaluateVol()/recordCycle() only ever propose an adjustment when tpAutoManaged is true', () => {
-    const cycleData = { optimalTpPct: 4.9, actualTpPct: 4.9, completedAt: 1_700_000_000_000, volBaseline: 0 };
+  it('evaluate()/evaluateVol()/recordBodyFill() only ever propose an adjustment when tpAutoManaged is true', () => {
+    const cycleData = { atr5m: 4.9, lastPrice: 800, actualTpPct: 2, closesCycle: true, volBaseline: 0 };
     const enabled = makeOptimizer({ tpAutoManaged: true, tpMinSampleSize: 1, tpEvaluationCycles: 1 });
     const disabled = makeOptimizer({ tpAutoManaged: false, tpMinSampleSize: 1, tpEvaluationCycles: 1 });
 
-    assert.notEqual(enabled.recordCycle(cycleData), null, 'tpAutoManaged:true must be able to produce an adjustment');
-    assert.equal(disabled.recordCycle(cycleData), null, 'tpAutoManaged:false must never write an adjustment');
+    assert.notEqual(enabled.recordBodyFill(cycleData), null, 'tpAutoManaged:true must be able to produce an adjustment');
+    assert.equal(disabled.recordBodyFill(cycleData), null, 'tpAutoManaged:false must never write an adjustment');
     assert.equal(disabled.evaluate(), null);
     assert.equal(disabled.evaluateVol(), null);
   });
@@ -307,5 +310,123 @@ describe('tp-optimizer exportState / importState round trip', () => {
     optimizer.importState(makeOptimizer().exportState());
 
     assert.equal(optimizer.getStatus().histogramShapeMismatch, false);
+  });
+});
+
+describe('TP optimizer completed-body and market evidence', () => {
+  it('records an intermediate live body and does not double count a repeated sell notification', async (t) => {
+    const pair = '__test2815__';
+    const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    t.after(() => engine._test.clearTimers());
+    const orderId = 'first-tp';
+    Object.assign(engine._getConfig(), { tpAutoManaged: true });
+    Object.assign(engine._getMarketState(), { atr5m: 250, lastPrice: 50000, volBaseline: 1 });
+    Object.assign(engine._getPositionState(), {
+      celestialBodies: [orderId, 'second-tp'].map(tpOrderId => ({
+        id: tpOrderId, tier: 'satellite', assetQty: 0.01, costBasis: 500, avgPrice: 50000,
+        tpOrderId, tpPrice: 51000, assetOnOrder: 0.009, sourceOrderIds: [], buyOrders: [],
+      })),
+      totalAsset: 0.02, totalCostBasis: 1000, avgCostBasis: 50000, cycleBuys: 2,
+    });
+    engine._test.setRunning(true);
+    engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+    engine._test.setAdapter({
+      getOrderFills: async () => [{
+        tradeId: 'first-sale', orderId, side: 'sell', price: '51000', size: '0.009',
+        totalCommission: '0', rebate: '0', tradeTime: new Date().toISOString(),
+      }],
+    });
+    engine._test.setOrderExecutor({
+      ...engine._test.getOrderExecutor(),
+      removeBodyTracking() {},
+      handleOrderFill() {},
+    });
+
+    await engine._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
+    await engine._test.handleOrderFill({ orderId, side: 'sell', isPartialFill: false });
+
+    const { tpOptimizer } = engine.getStatus();
+    assert.equal(engine._getPositionState().cyclesCompleted, 0);
+    assert.equal(engine._getPositionState().celestialBodies.length, 1);
+    assert.equal(tpOptimizer.sampleCount, 1);
+    assert.ok(tpOptimizer.percentiles.p50 > 3.9 && tpOptimizer.percentiles.p50 < 4.3);
+  });
+
+  it('learns above 5% from recent and compressed samples, including across a range change', () => {
+    const config = defaultConfig();
+    const optimizer = createTpOptimizer('test-exchange', config, {}, 'BTC-USDC');
+    const recordVol = atr5m => optimizer.recordVolatilitySample({ atr5m, lastPrice: 800, realizedVol: 1, volBaseline: 1 });
+    for (let i = 0; i < 52; i++) recordVol(4);
+    assert.equal(optimizer.exportState().volHistogram.at(-1).max, 5);
+
+    config.tpAbsoluteMax = 10;
+    for (let i = 0; i < 60; i++) recordVol(8);
+    feedCycles(optimizer, 8, 55);
+    const state = optimizer.exportState();
+    assert.equal(state.histogram.at(-1).max, 10);
+    assert.equal(state.volHistogram.at(-1).max, 10);
+    assert.equal(state.histogram.find(b => b.min === 8).count, 5);
+    assert.equal(state.volHistogram.find(b => b.min === 8).count, 10);
+    assert.equal(state.volHistogram.reduce((sum, b) => sum + b.count, 0), 62);
+    assert.ok(optimizer.getStatus().percentiles.p50 > 7.5);
+    assert.ok(optimizer._calculateAdjustment().tpMaxPercent > 5);
+
+    const restored = makeOptimizer({ tpAbsoluteMax: 10 });
+    restored.importState(state);
+    assert.deepEqual(restored.getStatus().percentiles, optimizer.getStatus().percentiles);
+    const restoredNarrow = makeOptimizer();
+    restoredNarrow.importState(state);
+    assert.equal(restoredNarrow.exportState().histogram.at(-1).count, 5);
+    assert.ok(restoredNarrow.getStatus().percentiles.p75 <= 5);
+  });
+
+  it('converges on stable market evidence when live adjustments feed back into achieved TP', () => {
+    const config = {
+      ...defaultConfig(), tpAutoManaged: true, tpMinSampleSize: 1, tpEvaluationCycles: 1,
+      tpMaxChangePercent: 25, tpMinPercent: 2.0, tpMaxPercent: 4.0,
+    };
+    const optimizer = createTpOptimizer('test-exchange', config, {}, 'BTC-USDC');
+
+    for (let i = 0; i < 120; i++) {
+      const adjustment = optimizer.recordBodyFill({
+        actualTpPct: config.tpMinPercent, closesCycle: i % 2 === 0, volBaseline: 1,
+        atr5m: 2.1, lastPrice: 800,
+      });
+      if (adjustment) Object.assign(config, adjustment);
+    }
+
+    assert.equal(config.tpMinPercent, 1.65);
+    assert.equal(config.tpMaxPercent, 2.625);
+    assert.ok(optimizer.getStatus().percentiles.p50 > 2);
+    assert.deepEqual(optimizer.exportState().recentCycles.slice(-2).map(fill => fill.closesCycle), [true, false]);
+    assert.equal(optimizer._calculateAdjustment(), null);
+  });
+
+  it('retains legacy fill observations and volatility history without restoring achieved TP as evidence', () => {
+    const optimizer = makeOptimizer();
+    const legacy = optimizer.exportState();
+    delete legacy.cycleSampleVersion;
+    legacy.recentCycles = [{ optimalTpPct: 0.1, actualTpPct: 0.1, completedAt: 123, volBaseline: 0 }];
+    Object.assign(legacy.histogram[0], { count: 100, weight: 100 });
+    Object.assign(legacy.volHistogram[16], { count: 2, weight: 2 });
+    legacy.stats.totalSampleCount = 101;
+    optimizer.importState(legacy);
+
+    assert.equal(optimizer.getStatus().sampleCount, 101);
+    assert.ok(optimizer.getStatus().percentiles.p25 > 4);
+    const migrated = optimizer.exportState();
+    assert.equal(migrated.recentCycles[0].actualTpPct, 0.1);
+    assert.equal(migrated.recentCycles[0].closesCycle, true);
+    assert.equal(migrated.recentCycles[0].impliedTpPct, undefined);
+    assert.equal(migrated.histogram[0].weight, 0);
+    assert.equal(migrated.volHistogram[16].weight, 2);
+  });
+
+  it('records fills without market data without using their achieved TP for recommendations', () => {
+    const optimizer = makeOptimizer();
+    optimizer.recordBodyFill({ actualTpPct: 0.2, closesCycle: false, volBaseline: 0, atr5m: 0, lastPrice: 800 });
+
+    assert.equal(optimizer.getStatus().sampleCount, 1);
+    assert.equal(optimizer._calculateAdjustment(), null);
   });
 });

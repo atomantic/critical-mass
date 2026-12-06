@@ -83,17 +83,24 @@ describe('signal-actions — unified UpDown action resolution', () => {
       assert.equal(resolveAction('BUY', false), 'OPEN')
     })
 
-    it('resolves BUY when long to ADD', () => {
-      assert.equal(resolveAction('BUY', true), 'ADD')
-      assert.equal(resolveAction('BUY', { contracts: 1, direction: 'up' }), 'ADD')
+    it('resolves BUY when long to HOLD (single-lot)', () => {
+      assert.equal(resolveAction('BUY', true), 'HOLD')
+      assert.equal(resolveAction('BUY', { contracts: 1, direction: 'up' }), 'HOLD')
     })
 
     it('resolves STRONG_BUY when flat to OPEN', () => {
       assert.equal(resolveAction('STRONG_BUY', null), 'OPEN')
     })
 
-    it('resolves STRONG_BUY when long to ADD', () => {
-      assert.equal(resolveAction('STRONG_BUY', true), 'ADD')
+    it('resolves STRONG_BUY when long to HOLD (single-lot)', () => {
+      assert.equal(resolveAction('STRONG_BUY', true), 'HOLD')
+    })
+
+    it('resolves NO_TRADE_ZONE to HOLD whether flat or long', () => {
+      assert.equal(resolveAction('NO_TRADE_ZONE', null), 'HOLD')
+      assert.equal(resolveAction('NO_TRADE_ZONE', false), 'HOLD')
+      assert.equal(resolveAction('NO_TRADE_ZONE', true), 'HOLD')
+      assert.equal(resolveAction('NO_TRADE_ZONE', { contracts: 1, direction: 'up' }), 'HOLD')
     })
 
     it('resolves SELL, STRONG_SELL, NEUTRAL when long to CLOSE', () => {
@@ -127,22 +134,22 @@ describe('signal-actions — unified UpDown action resolution', () => {
 
     it('passes through already-resolved action strings', () => {
       assert.equal(resolveActionLabel('OPEN', null), 'OPEN')
-      assert.equal(resolveActionLabel('ADD', null), 'ADD')
       assert.equal(resolveActionLabel('HOLD', null), 'HOLD')
       assert.equal(resolveActionLabel('CLOSE', null), 'CLOSE')
     })
 
     it('passes through already-resolved action strings regardless of held state', () => {
       assert.equal(resolveActionLabel('OPEN', true), 'OPEN')
-      assert.equal(resolveActionLabel('ADD', false), 'ADD')
       assert.equal(resolveActionLabel('HOLD', true), 'HOLD')
       assert.equal(resolveActionLabel('CLOSE', { direction: 'up' }), 'CLOSE')
     })
 
     it('resolves signal types via resolveAction', () => {
       assert.equal(resolveActionLabel('BUY', null), 'OPEN')
-      assert.equal(resolveActionLabel('BUY', true), 'ADD')
+      assert.equal(resolveActionLabel('BUY', true), 'HOLD')
+      assert.equal(resolveActionLabel('NO_TRADE_ZONE', true), 'HOLD')
       assert.equal(resolveActionLabel('SELL', true), 'CLOSE')
+      assert.equal(resolveActionLabel('STRONG_SELL', true), 'CLOSE')
       assert.equal(resolveActionLabel('NEUTRAL', false), 'HOLD')
     })
   })
@@ -206,13 +213,13 @@ describe('signal-actions — unified UpDown action resolution', () => {
     it('infers type from existing action field', () => {
       const result = labelHistoryActions([
         { action: 'OPEN', timestamp: 1000 }, // infers BUY
-        { action: 'ADD', timestamp: 2000 }, // infers BUY
+        { action: 'ADD', timestamp: 2000 }, // legacy ADD while long → HOLD
         { action: 'CLOSE', timestamp: 3000 }, // infers SELL
         { action: 'HOLD', timestamp: 4000 }, // infers NEUTRAL
       ])
       // After first OPEN (BUY), we're long
       assert.equal(result[0].action, 'OPEN')
-      assert.equal(result[1].action, 'ADD')
+      assert.equal(result[1].action, 'HOLD')
       // After CLOSE (SELL), we're flat
       assert.equal(result[2].action, 'CLOSE')
       // HOLD (NEUTRAL) when flat stays HOLD

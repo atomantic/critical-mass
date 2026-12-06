@@ -285,13 +285,17 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     const { api, config } = make();
     config.tpMinPercent = 0.1;
     config.tpMaxPercent = 15;
-    const b = body('buy-1', 0.02, 50_000);
+    // Unmerged satellite with 0.1% buy fee baked into costBasis ($1,001) but not avgPrice ($50,000).
+    const b = celestialHierarchy.createNewBody(
+      { totalSize: 0.02, totalValue: 1000, totalFees: 1, avgPrice: 50_000 }, 'buy-1'
+    );
 
     const plan = api.planBodyTp(b);
 
-    // 0.2% round-trip fees plus $0.01 on a $1,000 cost basis, grossed up for 50% holdback.
+    // 0.1% actual buy fee + 0.1% sell fee + $0.01 on $1,000 notional, grossed up for 50% holdback.
     assert.ok('sellQty' in plan);
-    assert.equal(plan.tpPrice, 50_201);
+    assert.ok(plan.tpPrice > 50_200 && plan.tpPrice <= 50_210, `expected round-trip fee floor near 50206, got ${plan.tpPrice}`);
+    assert.ok(plan.sellQty * plan.tpPrice * (1 - config.feeRate) - b.costBasis >= 0.01);
     assert.ok(plan.holdbackQty >= 0.00000001);
   });
 
@@ -542,5 +546,149 @@ describe('recovery targets in planBodyTp', () => {
     assert.equal('recovery' in target, false, 'no recovery target with the setting off');
     assert.ok(Math.abs(target.manualTpPct - 3) < 1e-9, `manualTpPct ${target.manualTpPct}: the sell stays where it was placed`);
     assert.equal(h.api.planBodyTp(target).tpPrice, 103, 'a later re-place keeps that price');
+  });
+});
+
+describe('planBodyTp feeFloorPct and fullQtyFallback rescue (#2813)', () => {
+  it('merged bodies use buyFeeGap=0 instead of double-counting buy fees, while clearing $0.01 net P&L', () => {
+    const { api, config } = make();
+    config.feeRate = 0.006;
+    config.holdbackRatio = 0.7;
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 15;
+
+    // Two unmerged buys at $50,000 with 0.6% buy fee ($30 each) merged into a Planet (holdbackScale=1.10 -> h=0.77).
+    const a = celestialHierarchy.createNewBody({ totalSize: 0.1, totalValue: 5000, totalFees: 30, avgPrice: 50_000 }, 'buy-a');
+    const b = celestialHierarchy.createNewBody({ totalSize: 0.1, totalValue: 5000, totalFees: 30, avgPrice: 50_000 }, 'buy-b');
+    const merged = celestialHierarchy.mergeBodies(a, b, 100_000); // 10.06% of capital -> planet
+    assert.equal(merged.tier, 'planet');
+    assert.equal(merged.avgPrice, merged.costBasis / merged.assetQty);
+
+    const plan = api.planBodyTp(merged);
+    assert.ok('sellQty' in plan);
+
+    // Single-side sell-fee floor at h=0.77 is ~2.625% (~$51,620), whereas the old double-counted
+    // 2*feeRatePerSide floor was 5.218% (~$52,924).
+    const effHoldback = Math.min(config.holdbackRatio * celestialHierarchy.getTierConfig(merged.tier).holdbackScale, 0.95);
+    const oldDoubleFeeFloorPrice = merged.avgPrice * (1 + ((2 * config.feeRate) + (0.01 / merged.costBasis)) / (1 - effHoldback));
+    assert.ok(plan.tpPrice < oldDoubleFeeFloorPrice - 1000, `expected merged TP ${plan.tpPrice} well below double-fee floor ${oldDoubleFeeFloorPrice}`);
+    assert.ok(plan.sellQty * plan.tpPrice * (1 - config.feeRate) - merged.costBasis >= 0.01);
+  });
+
+  it('merged body with high holdback (0.95) and 1% fee clears $0.01 without exhausting bumps', () => {
+    const { api, config } = make();
+    config.feeRate = 0.01;
+    config.holdbackRatio = 0.95;
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 30;
+
+    const a = celestialHierarchy.createNewBody({ totalSize: 1, totalValue: 50_000, totalFees: 500, avgPrice: 50_000 }, 'buy-a');
+    const b = celestialHierarchy.createNewBody({ totalSize: 1, totalValue: 50_000, totalFees: 500, avgPrice: 50_000 }, 'buy-b');
+    const merged = celestialHierarchy.mergeBodies(a, b, 500_000);
+
+    const plan = api.planBodyTp(merged);
+    assert.ok('sellQty' in plan);
+    assert.ok(plan.sellQty * plan.tpPrice * (1 - config.feeRate) - merged.costBasis >= 0.01);
+  });
+
+  it('unmerged bodies cover actual buy fees (even when higher than config.feeRate) + sell fee + $0.01', () => {
+    const { api, config } = make();
+    config.feeRate = 0.004;
+    config.holdbackRatio = 0.5;
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 15;
+
+    // Unmerged satellite that paid 0.6% taker buy fee while config sell fee is 0.4%.
+    const takerBuy = celestialHierarchy.createNewBody(
+      { totalSize: 0.02, totalValue: 1000, totalFees: 6, avgPrice: 50_000 }, 'buy-taker'
+    );
+    const takerPlan = api.planBodyTp(takerBuy);
+    assert.ok('sellQty' in takerPlan);
+    // Required floor covers 0.6% actual buy fee + 0.4% sell fee + $0.01 over (1-0.004)*(1-0.5) => ~2.01% (~$51,005).
+    assert.ok(takerPlan.tpPrice >= 51_000, `expected taker buy fee covered (>=51000), got ${takerPlan.tpPrice}`);
+    assert.ok(takerPlan.sellQty * takerPlan.tpPrice * (1 - config.feeRate) - takerBuy.costBasis >= 0.01);
+
+    // Unmerged satellite with 0 buy fees only needs to cover 0.4% sell fee + $0.01 => ~0.805% (~$50,403).
+    const zeroBuyFee = celestialHierarchy.createNewBody(
+      { totalSize: 0.02, totalValue: 1000, totalFees: 0, avgPrice: 50_000 }, 'buy-zero-fee'
+    );
+    const zeroPlan = api.planBodyTp(zeroBuyFee);
+    assert.ok('sellQty' in zeroPlan);
+    assert.ok(zeroPlan.tpPrice < 50_500, `expected zero-buy-fee TP < 50500, got ${zeroPlan.tpPrice}`);
+    assert.ok(zeroPlan.sellQty * zeroPlan.tpPrice * (1 - config.feeRate) - zeroBuyFee.costBasis >= 0.01);
+  });
+
+  it('Recovery Targets floorPlan on a stranded merged planet uses buyFeeGap=0 instead of double-counting buy fees', () => {
+    const levels = { ema200h: 52_000, ema20d: 53_000, ema50d: 55_000, asOf: 1 };
+    const { api, config, live } = make({
+      getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => levels }),
+    });
+    config.feeRate = 0.006;
+    config.holdbackRatio = 0.7;
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 15;
+    config.recoveryTargetsEnabled = true;
+    config.recoveryStrandedPct = 10;
+    live.marketState.lastPrice = 42_000;
+
+    const a = celestialHierarchy.createNewBody({ totalSize: 0.1, totalValue: 5000, totalFees: 30, avgPrice: 50_000 }, 'buy-a');
+    const b = celestialHierarchy.createNewBody({ totalSize: 0.1, totalValue: 5000, totalFees: 30, avgPrice: 50_000 }, 'buy-b');
+    const planet = celestialHierarchy.mergeBodies(a, b, 100_000);
+    assert.equal(planet.tier, 'planet');
+
+    // Old double-counted floor was ~$52,924 (above ema200h=$52,000, forcing source='floor');
+    // new single-side floor is ~$51,620 (below ema200h=$52,000), so recovery picks ema200h.
+    const plan = api.planBodyTp(planet);
+    assert.ok('sellQty' in plan);
+    assert.equal(plan.tpPrice, 52_000);
+    assert.equal(plan.recovery?.source, 'ema200h');
+    assert.ok(plan.sellQty * plan.tpPrice * (1 - config.feeRate) - planet.costBasis >= 0.01);
+  });
+
+  it('rescues a small body qualifying for fullQtyFallback from negative_pnl and places full qty', async () => {
+    const { api, calls, config, positionState, positionSizer, live } = make();
+    config.feeRate = 0.004;
+    config.holdbackRatio = 0.9;
+    config.tpMinPercent = 1;
+    config.tpMaxPercent = 2;
+    live.productDetails = { baseMinSize: '0.001', baseIncrement: '0.00000001' };
+
+    const small = celestialHierarchy.createNewBody(
+      { totalSize: 0.001, totalValue: 50, totalFees: 0.05, avgPrice: 50_000 }, 'buy-small'
+    );
+    positionState.celestialBodies = [small];
+
+    // Pre-fallback holdback sell qty at capped 2% ($51,000) would lose money (< $0.01).
+    const rawAtCap = positionSizer.calculateTakeProfitSize(small.assetQty, small.avgPrice, 51_000, 1);
+    assert.ok(rawAtCap.sellQty < 0.001, 'holdback pushes raw sellQty below baseMinSize');
+    assert.ok(rawAtCap.sellQty * 51_000 * (1 - config.feeRate) - small.costBasis < 0.01, 'pre-fallback sellQty is negative_pnl');
+
+    // planBodyTp must evaluate sizeBodyTpAt() before rejecting so fullQtyFallback rescues it.
+    const plan = api.planBodyTp(small);
+    assert.ok('sellQty' in plan);
+    assert.equal(plan.sellQty, 0.001);
+    assert.equal(plan.holdbackQty, 0);
+    assert.ok(plan.fullQtyFallback, 'expected fullQtyFallback metadata');
+    assert.ok(plan.sellQty * plan.tpPrice * (1 - config.feeRate) - small.costBasis >= 0.01);
+
+    assert.equal(await api.placeBodyTp(small), true);
+    assert.deepEqual(calls[0].slice(0, 3), ['placeBodyTpOrder', 0.001, plan.tpPrice]);
+  });
+
+  it('skips with full_qty_negative_pnl when even fullQtyFallback cannot clear $0.01', () => {
+    const { api, config, live } = make();
+    config.feeRate = 0.004;
+    config.holdbackRatio = 0.9;
+    config.tpMinPercent = 0.1;
+    config.tpMaxPercent = 0.1;
+    live.productDetails = { baseMinSize: '0.001', baseIncrement: '0.00000001' };
+
+    const small = celestialHierarchy.createNewBody(
+      { totalSize: 0.001, totalValue: 50, totalFees: 0.2, avgPrice: 50_000 }, 'buy-unprofitable'
+    );
+    const plan = api.planBodyTp(small);
+    assert.equal(plan.skip, 'full_qty_negative_pnl');
+    assert.equal(plan.fullQty, 0.001);
+    assert.ok(plan.fullPnl < 0.01);
   });
 });

@@ -1,0 +1,769 @@
+// @ts-check
+//
+// Issue #2812:
+// 1. rebuildLadderLocked() must not deadlock when resting ladder rungs hold
+//    100% of exchange quote balance, and must always re-read post-cancel quote
+//    without clamping down to the pre-cancel available snapshot.
+// 2. rebuildLadderLocked() must enforce maxCycleBuys, maxAssetExposure,
+//    maxOpenOrders, and allowsMacroEntries() identically to evaluateLadderEntry()
+//    through the shared planAdmittedLadder() helper.
+// 3. rebuildLadderLocked(), cancelLadderLocked(), resetCycleLocked(), and
+//    abandonLadderPlacedAcrossReset() must sync positionState.pendingLadderOrders
+//    from orderExecutor.getPendingLadderOrders() when cancelAllLadderOrders()
+//    leaves remainingTracked > 0, persisting retained rungs and never placing a
+//    replacement ladder on top of live uncancelled rungs.
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { createIsolatedDataDir } = require('./test-data-dir');
+const isolated = createIsolatedDataDir('cm-ladder-rebuild-safety');
+
+const configUtils = require('../src/config-utils');
+const origUpdateConfig = configUtils.updateRegimeConfig;
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
+
+const { createRegimeEngine } = require('../src/regime-engine');
+const { createOrderExecutor } = require('../src/order-executor');
+const { loadRegimeState } = require('../src/regime-state-store');
+
+const engines = [];
+const executors = [];
+let seq = 0;
+const nextPair = (tag) => `__test2812_${tag}_${++seq}__`;
+
+after(() => {
+  for (const exec of executors) exec.clearTimers();
+  for (const eng of engines) eng._test.clearTimers();
+  configUtils.updateRegimeConfig = origUpdateConfig;
+  isolated.cleanup();
+});
+
+const makeEngine = ({
+  tag = 'eng',
+  configPatch = {},
+  adapter = {},
+  executor = null,
+  macroMult = null,
+} = {}) => {
+  const pair = nextPair(tag);
+  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
+  engines.push(eng);
+  Object.assign(eng._getConfig(), {
+    entryMode: 'ladder',
+    ladderAutoSwitch: false,
+    autoAggressivenessEnabled: false,
+    maxUsdcDeployed: 1000,
+    depositedCapital: 1000,
+    baseSizeUsdc: 50,
+    minOrderSizeUsdc: 5,
+    maxCycleBuys: 20,
+    maxAssetExposure: 0,
+    maxOpenOrders: 50,
+    cycleResetHours: 0,
+    ladderSizeMode: 'fibonacci',
+    ladderMaxAthDropPct: 80,
+    ...configPatch,
+  });
+  Object.assign(eng._getMarketState(), {
+    lastPrice: 100,
+    bid: 99.99,
+    ask: 100.01,
+    atr1m: 0.5,
+    volBaseline: 0.01,
+    realizedVol: 0.01,
+    ath: 120,
+  });
+  Object.assign(eng._test.getHealth(), { mode: 'ACTIVE', reason: null });
+  if (macroMult) {
+    eng._test.setMacroRegime({
+      getState: () => ({}),
+      getMultipliers: () => (typeof macroMult === 'function' ? macroMult() : macroMult),
+    });
+  }
+  const fullAdapter = {
+    getAccountBalance: async () => ({ available: 1000, hold: 0, total: 1000 }),
+    getOrder: async (orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+    cancelOrder: async () => ({ success: true }),
+    placeLimitBuy: async () => ({ success: true, orderId: `buy-${++seq}` }),
+    getOrderFills: async () => [],
+    getProductIncrements: async () => null,
+    loadCredentials: () => ({}),
+    ...adapter,
+  };
+  eng._test.setAdapter(fullAdapter);
+  if (executor) {
+    eng._test.setOrderExecutor(executor);
+  }
+  eng._test.setRunning(true);
+  eng.getFillLedger().startNewCycle();
+  return { eng, pair, adapter: fullAdapter };
+};
+
+const attachRealExecutor = (eng, pair, adapter) => {
+  const exec = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'BTC-USDC', {
+    getRecordedSizeForOrder: (id) => eng.getFillLedger().getRecordedSizeForOrder(id),
+    onFillDetected: (orderId, status) => eng._test.handlePolledFill(orderId, status),
+    onEntryCancelled: (orderId, info) => eng._test.handleEntryCancelled(orderId, info),
+  }, pair);
+  executors.push(exec);
+  eng._test.setOrderExecutor(exec);
+  return exec;
+};
+
+const seedRestingRungs = (eng, exec, rungs) => {
+  const pos = eng._getPositionState();
+  pos.ladderActive = true;
+  pos.ladderPlacedAt = Date.now() - 5000;
+  pos.ladderLowerBound = Math.min(...rungs.map((r) => r.price));
+  pos.pendingLadderOrders = rungs.map((r) => ({ ...r }));
+  for (const r of rungs) {
+    exec.restorePendingOrder(r.orderId, {
+      type: 'ladder_entry',
+      price: r.price,
+      size: r.assetQty,
+      sizeUsdc: r.sizeUsdc,
+      ladderIndex: r.ladderIndex,
+      placedAt: r.placedAt || Date.now() - 5000,
+    });
+  }
+};
+
+describe('rebuildLadderLocked — pre-cancel balance deadlock & post-cancel quote (#2812)', () => {
+  it('succeeds when resting rungs hold 100% of exchange quote balance (available=0, hold=1000)', async () => {
+    let heldQuote = 1000;
+    let availableQuote = 0;
+    const placedBuys = [];
+    const cancelledIds = [];
+
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'held100',
+      adapter: {
+        getAccountBalance: async () => ({ available: availableQuote, hold: heldQuote, total: availableQuote + heldQuote }),
+        cancelOrder: async (orderId) => {
+          cancelledIds.push(orderId);
+          // Exchange releases held quote back into available as orders cancel
+          heldQuote = Math.max(0, heldQuote - 500);
+          availableQuote += 500;
+          return { success: true };
+        },
+        getOrder: async (orderId) => ({
+          orderId,
+          status: cancelledIds.includes(orderId) ? 'CANCELLED' : 'OPEN',
+          filledSize: 0,
+          side: 'BUY',
+        }),
+        placeLimitBuy: async (_product, size, price) => {
+          const orderId = `rebuilt-${placedBuys.length}`;
+          placedBuys.push({ orderId, size, price, notional: size * price });
+          return { success: true, orderId };
+        },
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: 'old-0', price: 95, assetQty: 5.26, sizeUsdc: 500, ladderIndex: 0 },
+      { orderId: 'old-1', price: 85, assetQty: 5.88, sizeUsdc: 500, ladderIndex: 1 },
+    ]);
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.deepEqual(cancelledIds.sort(), ['old-0', 'old-1']);
+    assert.ok(placedBuys.length > 0, 'replacement ladder was placed');
+    const totalPlaced = placedBuys.reduce((s, o) => s + o.notional, 0);
+    assert.ok(totalPlaced > 900 && totalPlaced <= 1000 + 1, `expected ~$1000 deployed from released quote, got $${totalPlaced.toFixed(2)}`);
+    assert.equal(eng._getPositionState().ladderActive, true);
+    assert.deepEqual(
+      eng._getPositionState().pendingLadderOrders.map((o) => o.orderId),
+      placedBuys.map((o) => o.orderId),
+    );
+  });
+
+  it('succeeds when adapter only reports { available: 0 } pre-cancel and { available: 1000 } post-cancel', async () => {
+    let calls = 0;
+    const placed = [];
+    const { eng } = makeEngine({
+      tag: 'minimal_bal',
+      adapter: {
+        getAccountBalance: async () => ({ available: String(++calls === 1 ? 0 : 1000) }),
+      },
+      executor: {
+        getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
+        getPendingLadderOrders: () => [],
+        cancelAllLadderOrders: async () => ({ cancelled: 2, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] }),
+        placeLadderOrders: async (levels) => {
+          placed.push(...levels);
+          return { orders: levels.map((l, i) => ({ orderId: `new-${i}`, ...l })), failedCount: 0 };
+        },
+      },
+    });
+    eng._getPositionState().ladderActive = true;
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(calls, 2, 're-read balance after cancel');
+    const total = placed.reduce((s, l) => s + l.sizeUsdc, 0);
+    assert.ok(total > 950 && total <= 1000 + 1e-6, `expected full post-cancel $1000, got $${total.toFixed(2)}`);
+  });
+
+  it('refuses before cancelling if maxUsdcDeployed - allocatedCapital < baseSizeUsdc', async () => {
+    let cancelCalls = 0;
+    const { eng } = makeEngine({
+      tag: 'cap_exhausted',
+      configPatch: { maxUsdcDeployed: 1000, baseSizeUsdc: 50 },
+      executor: {
+        getPendingCounts: () => ({ total: 2, entries: 0, ladderEntries: 2, bodies: 0 }),
+        getPendingLadderOrders: () => [{ orderId: 'old-0', price: 95, size: 1, sizeUsdc: 95, ladderIndex: 0 }],
+        cancelAllLadderOrders: async () => {
+          cancelCalls++;
+          return { cancelled: 1, remainingTracked: 0 };
+        },
+        placeLadderOrders: async () => assert.fail('must not place'),
+      },
+    });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    pos.totalCostBasis = 980;
+    pos.pendingLadderOrders = [{ orderId: 'old-0', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 0 }];
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /below min order size/);
+    assert.equal(cancelCalls, 0, 'existing ladder must not be cancelled when deployed cap is already exhausted');
+    assert.equal(pos.ladderActive, true);
+  });
+
+  it('refuses before cancelling if exchange explicitly reports total=0, available=0, hold=0', async () => {
+    let cancelCalls = 0;
+    const { eng } = makeEngine({
+      tag: 'total_zero',
+      adapter: {
+        getAccountBalance: async () => ({ available: 0, hold: 0, total: 0 }),
+      },
+      executor: {
+        getPendingCounts: () => ({ total: 1, entries: 0, ladderEntries: 1, bodies: 0 }),
+        getPendingLadderOrders: () => [{ orderId: 'old-0', price: 95, size: 1, sizeUsdc: 95, ladderIndex: 0 }],
+        cancelAllLadderOrders: async () => {
+          cancelCalls++;
+          return { cancelled: 1, remainingTracked: 0 };
+        },
+      },
+    });
+    eng._getPositionState().ladderActive = true;
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /below min order size/);
+    assert.equal(cancelCalls, 0);
+  });
+
+  it('aborts safely and persists cleared state when post-cancel balance fetch fails after 100%-held cancel', async () => {
+    let calls = 0;
+    let placeCalls = 0;
+    const { eng, pair } = makeEngine({
+      tag: 'post_bal_fail',
+      adapter: {
+        getAccountBalance: async () => {
+          if (++calls === 1) return { available: 0, hold: 1000, total: 1000 };
+          throw new Error('exchange timeout');
+        },
+      },
+      executor: {
+        getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
+        getPendingLadderOrders: () => [],
+        cancelAllLadderOrders: async () => ({ cancelled: 2, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] }),
+        placeLadderOrders: async () => {
+          placeCalls++;
+          return { orders: [], failedCount: 0 };
+        },
+      },
+    });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    pos.pendingLadderOrders = [{ orderId: 'old-0', price: 95, assetQty: 5, sizeUsdc: 500, ladderIndex: 0 }];
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /post-cancel account balance/i);
+    assert.equal(placeCalls, 0);
+    assert.equal(pos.ladderActive, false);
+    assert.deepEqual(pos.pendingLadderOrders, []);
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.equal(persisted?.position?.ladderActive, false);
+    assert.deepEqual(persisted?.position?.pendingLadderOrders, []);
+  });
+});
+
+describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadderEntry (#2812)', () => {
+  const makeCapEngine = ({ configPatch = {}, macroMult = null, pendingTotal = 0 } = {}) => {
+    const placed = [];
+    let cancelCalls = 0;
+    const ctx = makeEngine({
+      tag: 'caps',
+      configPatch,
+      macroMult,
+      executor: {
+        getPendingCounts: () => ({ total: pendingTotal, entries: 0, ladderEntries: 0, bodies: pendingTotal }),
+        getPendingLadderOrders: () => [],
+        cancelAllLadderOrders: async () => {
+          cancelCalls++;
+          return { cancelled: 1, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] };
+        },
+        placeLadderOrders: async (levels) => {
+          placed.push(levels);
+          return { orders: levels.map((l, i) => ({ orderId: `r-${placed.length}-${i}`, ...l })), failedCount: 0 };
+        },
+      },
+    });
+    return { ...ctx, placed, getCancelCalls: () => cancelCalls };
+  };
+
+  it('enforces maxCycleBuys: refuses before cancelling when at limit, and trims identically to evaluateLadderEntry when below limit', async () => {
+    // At limit -> refused before cancel
+    const blocked = makeCapEngine({ configPatch: { maxCycleBuys: 3 } });
+    blocked.eng._getPositionState().cycleBuys = 3;
+    blocked.eng._getPositionState().ladderActive = true;
+    const blockedRes = await blocked.eng.rebuildLadder();
+    assert.equal(blockedRes.success, false);
+    assert.match(blockedRes.message, /Cycle buys limit reached/);
+    assert.equal(blocked.getCancelCalls(), 0, 'must not cancel resting ladder when cycleBuys is already at limit');
+    assert.equal(blocked.placed.length, 0);
+
+    // Partially used (2 of 4 -> 2 rungs allowed): compare evaluateLadderEntry vs rebuildLadder
+    const autoCtx = makeCapEngine({ configPatch: { maxCycleBuys: 4 } });
+    autoCtx.eng._getPositionState().cycleBuys = 2;
+    await autoCtx.eng._test.evaluateLadderEntry();
+
+    const rebuildCtx = makeCapEngine({ configPatch: { maxCycleBuys: 4 } });
+    rebuildCtx.eng._getPositionState().cycleBuys = 2;
+    const rebuildRes = await rebuildCtx.eng.rebuildLadder();
+    assert.equal(rebuildRes.success, true, rebuildRes.message);
+
+    assert.equal(autoCtx.placed.length, 1);
+    assert.equal(rebuildCtx.placed.length, 1);
+    assert.equal(rebuildCtx.placed[0].length, 2);
+    assert.deepEqual(rebuildCtx.placed[0], autoCtx.placed[0], 'rebuild and automatic entry produce identical trimmed rungs');
+  });
+
+  it('enforces maxAssetExposure: trims identically to evaluateLadderEntry and refuses when cap blocks all rungs', async () => {
+    // Partial room: at price ~$100 and budget $1000, top rungs are ~0.5+ BTC each; cap at 2.0 with 0.5 held -> <= 1.5 BTC new
+    const autoCtx = makeCapEngine({ configPatch: { maxAssetExposure: 2.0 } });
+    autoCtx.eng._getPositionState().totalAsset = 0.5;
+    await autoCtx.eng._test.evaluateLadderEntry();
+
+    const rebuildCtx = makeCapEngine({ configPatch: { maxAssetExposure: 2.0 } });
+    rebuildCtx.eng._getPositionState().totalAsset = 0.5;
+    const res = await rebuildCtx.eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+
+    assert.equal(autoCtx.placed.length, 1);
+    assert.equal(rebuildCtx.placed.length, 1);
+    assert.deepEqual(rebuildCtx.placed[0], autoCtx.placed[0]);
+    const addedAsset = rebuildCtx.placed[0].reduce((s, l) => s + l.assetQty, 0);
+    assert.ok(0.5 + addedAsset <= 2.0 + 1e-9, `totalAsset + ladder (${0.5 + addedAsset}) must not exceed maxAssetExposure 2.0`);
+
+    // Already at cap -> refused before cancelling
+    const fullCtx = makeCapEngine({ configPatch: { maxAssetExposure: 2.0 } });
+    fullCtx.eng._getPositionState().totalAsset = 2.0;
+    fullCtx.eng._getPositionState().ladderActive = true;
+    const fullRes = await fullCtx.eng.rebuildLadder();
+    assert.equal(fullRes.success, false);
+    assert.match(fullRes.message, /Asset exposure cap reached/);
+    assert.equal(fullCtx.getCancelCalls(), 0);
+    assert.equal(fullCtx.placed.length, 0);
+
+    // First rung breaches cap even though minOrderSizeUsdc/lastPrice would fit -> refused before cancelling
+    const tightCtx = makeCapEngine({ configPatch: { maxAssetExposure: 0.4, baseSizeUsdc: 50, minOrderSizeUsdc: 5 } });
+    tightCtx.eng._getPositionState().totalAsset = 0;
+    tightCtx.eng._getPositionState().ladderActive = true;
+    const tightRes = await tightCtx.eng.rebuildLadder();
+    assert.equal(tightRes.success, false);
+    assert.match(tightRes.message, /Asset exposure cap reached/);
+    assert.equal(tightCtx.getCancelCalls(), 0, 'refuses before cancelling when previewed first rung cannot fit maxAssetExposure');
+    assert.equal(tightCtx.placed.length, 0);
+  });
+
+  it('enforces maxOpenOrders identically to evaluateLadderEntry and refuses before cancel when previewed ladder exceeds open order slots', async () => {
+    // Budget $1000 produces multiple rungs; maxOpenOrders=3 with 2 already open cannot fit >=2 rungs + 1 TP slot
+    const autoCtx = makeCapEngine({ configPatch: { maxOpenOrders: 3 }, pendingTotal: 2 });
+    await autoCtx.eng._test.evaluateLadderEntry();
+    assert.equal(autoCtx.placed.length, 0, 'evaluateLadderEntry rejects when open orders exceed maxOpenOrders');
+
+    const rebuildCtx = makeCapEngine({ configPatch: { maxOpenOrders: 3 }, pendingTotal: 2 });
+    const res = await rebuildCtx.eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /Insufficient order slots/);
+    assert.equal(rebuildCtx.placed.length, 0, 'rebuildLadder rejects identically when open orders exceed maxOpenOrders');
+
+    // Non-ladder orders leave >= 2 slots (2 + 2 <= 5) yet fewer than previewed ladder + TP -> refused BEFORE cancelling
+    const preCancelSlotCtx = makeCapEngine({ configPatch: { maxOpenOrders: 5 }, pendingTotal: 2 });
+    preCancelSlotCtx.eng._getPositionState().ladderActive = true;
+    const preSlotRes = await preCancelSlotCtx.eng.rebuildLadder();
+    assert.equal(preSlotRes.success, false);
+    assert.match(preSlotRes.message, /Insufficient order slots/);
+    assert.equal(preCancelSlotCtx.getCancelCalls(), 0, 'does not cancel resting ladder when previewed replacement exceeds maxOpenOrders');
+  });
+
+  it('enforces allowsMacroEntries(): refuses before cancel when sizeMult=0 and halts if macro flips to 0 mid-rebuild', async () => {
+    let sizeMult = 0;
+    const paused = makeCapEngine({ macroMult: () => ({ sizeMult, tpMult: 1, offsetMult: 1 }) });
+    paused.eng._getPositionState().ladderActive = true;
+    const pausedRes = await paused.eng.rebuildLadder();
+    assert.equal(pausedRes.success, false);
+    assert.match(pausedRes.message, /Macro regime has paused/);
+    assert.equal(paused.getCancelCalls(), 0, 'must not cancel resting ladder when macro already pauses entries');
+    assert.equal(paused.placed.length, 0);
+
+    // Macro flips to 0 during cancelAllLadderOrders
+    sizeMult = 1;
+    const placedMid = [];
+    const { eng } = makeEngine({
+      tag: 'macro_flip',
+      macroMult: () => ({ sizeMult, tpMult: 1, offsetMult: 1 }),
+      executor: {
+        getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
+        getPendingLadderOrders: () => [],
+        cancelAllLadderOrders: async () => {
+          sizeMult = 0;
+          return { cancelled: 2, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] };
+        },
+        placeLadderOrders: async (levels) => {
+          placedMid.push(...levels);
+          return { orders: [], failedCount: 0 };
+        },
+      },
+    });
+    eng._getPositionState().ladderActive = true;
+    const flipRes = await eng.rebuildLadder();
+    assert.equal(flipRes.success, false);
+    assert.match(flipRes.message, /macro regime paused|Entry admission closed/i);
+    assert.equal(placedMid.length, 0);
+  });
+
+  it('accounts for unbooked cancel-time fills against maxCycleBuys and maxAssetExposure', async () => {
+    // maxCycleBuys=1, cycleBuys=0, 1 rung fills completely during cancel -> 0 rungs remaining
+    const placed = [];
+    const { eng } = makeEngine({
+      tag: 'unbooked_cap',
+      configPatch: { maxCycleBuys: 1 },
+      executor: {
+        getPendingCounts: () => ({ total: 1, entries: 0, ladderEntries: 1, bodies: 0 }),
+        getPendingLadderOrders: () => [{ orderId: 'rung-filled', price: 100, size: 1, sizeUsdc: 100, ladderIndex: 0 }],
+        cancelAllLadderOrders: async () => ({
+          cancelled: 1,
+          remainingTracked: 1,
+          partialFills: 0,
+          partialFillOrderIds: [],
+          partialFillsCost: 0,
+          unbookedFills: [{ orderId: 'rung-filled', filledSize: 1, unitCost: 100, cost: 100 }],
+        }),
+        placeLadderOrders: async (levels) => {
+          placed.push(...levels);
+          return { orders: [], failedCount: 0 };
+        },
+      },
+    });
+    eng._getPositionState().ladderActive = true;
+    eng._getPositionState().pendingLadderOrders = [{ orderId: 'rung-filled', price: 100, assetQty: 1, sizeUsdc: 100, ladderIndex: 0 }];
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /Cycle buys limit reached/);
+    assert.equal(placed.length, 0);
+    // The unbooked filled rung remains tracked for polling to process
+    assert.deepEqual(eng._getPositionState().pendingLadderOrders.map((o) => o.orderId), ['rung-filled']);
+  });
+});
+
+describe('partial cancel failure retention (remainingTracked > 0) (#2812)', () => {
+  it('rebuildLadder() retains uncancelled rungs in pendingLadderOrders (and on disk) and refuses to place a replacement ladder', async () => {
+    const stuckId = 'rung-stuck-1';
+    let placeBuyCalls = 0;
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'rebuild_partial_fail',
+      adapter: {
+        getAccountBalance: async () => ({ available: 1000, hold: 100, total: 1100 }),
+        cancelOrder: async (orderId) => (
+          orderId === stuckId
+            ? { success: false, error: 'exchange timeout' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === stuckId
+            ? { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+        placeLimitBuy: async () => {
+          placeBuyCalls++;
+          return { success: true, orderId: `unexpected-${placeBuyCalls}` };
+        },
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: 'rung-ok-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: stuckId, price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1 },
+      { orderId: 'rung-ok-2', price: 92, assetQty: 1, sizeUsdc: 92, ladderIndex: 2 },
+    ]);
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /Failed to cancel 1 existing ladder order/);
+    assert.equal(placeBuyCalls, 0, 'must never place a replacement ladder on top of live uncancelled rungs');
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true, 'ladderActive remains true while an uncancelled rung is live');
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [stuckId]);
+    assert.equal(pos.ladderLowerBound, 95);
+
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.equal(persisted?.position?.ladderActive, true);
+    assert.deepEqual(persisted?.position?.pendingLadderOrders?.map((o) => o.orderId), [stuckId]);
+  });
+
+  it('cancelLadder() retains uncancelled rungs in pendingLadderOrders (and on disk) and keeps ladder mode', async () => {
+    const stuckId = 'rung-stuck-cancel';
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'cancel_partial_fail',
+      adapter: {
+        cancelOrder: async (orderId) => (
+          orderId === stuckId
+            ? { success: false, error: 'network error' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === stuckId
+            ? { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: 'rung-c-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: stuckId, price: 94, assetQty: 1, sizeUsdc: 94, ladderIndex: 1 },
+    ]);
+
+    const res = await eng.cancelLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /1 order\(s\) failed to cancel/);
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true);
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [stuckId]);
+    assert.equal(eng._getConfig().entryMode, 'ladder', 'does not claim switched to reactive while a rung is still live');
+
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.equal(persisted?.position?.ladderActive, true);
+    assert.deepEqual(persisted?.position?.pendingLadderOrders?.map((o) => o.orderId), [stuckId]);
+  });
+
+  it('resetCycle() syncs uncancelled rungs from orderExecutor.getPendingLadderOrders() even if positionState.pendingLadderOrders was stale/empty', async () => {
+    const stuckId = 'rung-stuck-reset';
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'reset_partial_fail',
+      adapter: {
+        cancelOrder: async (orderId) => (
+          orderId === stuckId
+            ? { success: false, error: 'rate limit' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === stuckId
+            ? { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    // Track in executor only (positionState.pendingLadderOrders deliberately empty to test sync-from-executor)
+    exec.restorePendingOrder('rung-r-0', { type: 'ladder_entry', price: 98, size: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: Date.now() });
+    exec.restorePendingOrder(stuckId, { type: 'ladder_entry', price: 93, size: 1, sizeUsdc: 93, ladderIndex: 1, placedAt: Date.now() });
+    eng._getPositionState().ladderActive = true;
+    eng._getPositionState().pendingLadderOrders = [];
+
+    await eng._test.resetCycle();
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true);
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [stuckId]);
+    assert.equal(pos.pendingLadderOrders[0].price, 93);
+    assert.equal(pos.pendingLadderOrders[0].assetQty, 1);
+  });
+
+  it('rebuildLadder() retains a cancel-time completely-filled unbooked rung alongside newly placed rungs', async () => {
+    const filledId = 'rung-filled-during-cancel';
+    const placedIds = [];
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'unbooked_retained',
+      adapter: {
+        getAccountBalance: async () => ({ available: 900, hold: 0, total: 900 }),
+        cancelOrder: async (orderId) => (
+          orderId === filledId
+            ? { success: false, error: 'already filled' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => {
+          if (orderId === filledId) {
+            return { orderId, status: 'FILLED', filledSize: 1, filledValue: 98, averageFilledPrice: 98, totalFees: 0, side: 'BUY' };
+          }
+          if (placedIds.includes(orderId)) {
+            return { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' };
+          }
+          return { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' };
+        },
+        placeLimitBuy: async () => {
+          const id = `fresh-${placedIds.length}`;
+          placedIds.push(id);
+          return { success: true, orderId: id };
+        },
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: filledId, price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: 'rung-cancel-ok', price: 94, assetQty: 1, sizeUsdc: 94, ladderIndex: 1 },
+    ]);
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.ok(placedIds.length > 0, 'new ladder was placed with remaining budget');
+    const trackedIds = eng._getPositionState().pendingLadderOrders.map((o) => o.orderId);
+    assert.ok(trackedIds.includes(filledId), 'unbooked filled rung stays tracked for polling');
+    for (const id of placedIds) {
+      assert.ok(trackedIds.includes(id), `new rung ${id} is tracked`);
+    }
+  });
+
+  it('cancelLadder() clears ladderActive when only an unbooked cancel-time fill remains so switching to reactive never respawns a ladder', async () => {
+    const filledId = 'rung-filled-on-cancel-switch';
+    let placeLadderCalls = 0;
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'cancel_unbooked_reactive',
+      adapter: {
+        cancelOrder: async (orderId) => (
+          orderId === filledId
+            ? { success: false, error: 'already filled' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === filledId
+            ? { orderId, status: 'FILLED', filledSize: 1, filledValue: 98, averageFilledPrice: 98, totalFees: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+        placeLimitBuy: async () => {
+          placeLadderCalls++;
+          return { success: true, orderId: `unexpected-ladder-${placeLadderCalls}` };
+        },
+        placeLimitSell: async () => ({ success: true, orderId: 'tp-for-filled-rung' }),
+        getOrderFills: async (orderId) => (orderId === filledId
+          ? [{ tradeId: 't-filled-1', orderId: filledId, side: 'buy', price: '98', size: '1', totalCommission: '0', rebate: '0', liquidityIndicator: 'MAKER', tradeTime: new Date().toISOString() }]
+          : []),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: filledId, price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: 'rung-cancel-clean', price: 94, assetQty: 1, sizeUsdc: 94, ladderIndex: 1 },
+    ]);
+
+    const res = await eng.cancelLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(eng._getConfig().entryMode, 'reactive');
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, false, 'ladderActive clears once no open rungs remain');
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [filledId], 'filled rung stays tracked until booked');
+
+    // Simulate polling discovering and booking the filled rung
+    await eng._test.handleOrderFill({
+      orderId: filledId,
+      side: 'buy',
+      status: 'FILLED',
+      filledSize: 1,
+      filledValue: 98,
+      averageFilledPrice: 98,
+      totalFees: 0,
+    });
+    assert.deepEqual(pos.pendingLadderOrders, []);
+    assert.ok(pos.totalAsset > 0);
+    assert.equal(pos.ladderActive, false);
+
+    // Next entry tick must stay reactive (not spawn a new ladder because of stale ladderActive=true)
+    eng._getConfig().minIntervalMs = 60_000;
+    eng._getConfig().maxIntervalMs = 60_000;
+    pos.lastEntryTime = Date.now();
+    await eng._test.evaluateEntryTrigger();
+    assert.equal(placeLadderCalls, 0, 'no ghost ladder placed after switching to reactive mode');
+  });
+
+  it('rebuildLadder() preserves a knownFilledSize partial row alongside newly placed rungs', async () => {
+    const partialId = 'rung-known-partial';
+    const { eng, pair } = makeEngine({
+      tag: 'rebuild_known_partial',
+      executor: {
+        getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
+        getPendingLadderOrders: () => [],
+        cancelAllLadderOrders: async () => ({
+          cancelled: 1,
+          remainingTracked: 0,
+          partialFills: 1,
+          partialFillOrderIds: [partialId],
+          partialFillsCost: 50,
+          partialFillReservations: [{ orderId: partialId, filledSize: 0.5, unitCost: 100 }],
+          unbookedFills: [],
+        }),
+        placeLadderOrders: async (levels) => ({
+          orders: levels.map((l, i) => ({ orderId: `new-after-partial-${i}`, ...l })),
+          failedCount: 0,
+        }),
+      },
+    });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    // Executor dropped tracking during cancel, while booking failed/deferred leaving knownFilledSize > 0
+    pos.pendingLadderOrders = [
+      { orderId: partialId, price: 100, assetQty: 1, sizeUsdc: 100, ladderIndex: 0, knownFilledSize: 0.5 },
+    ];
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.ok(
+      pos.pendingLadderOrders.some((o) => o.orderId === partialId && o.knownFilledSize === 0.5),
+      'knownFilledSize partial row must survive replacement ladder placement'
+    );
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.ok(
+      persisted?.position?.pendingLadderOrders?.some((o) => o.orderId === partialId && o.knownFilledSize === 0.5),
+      'knownFilledSize partial row must remain persisted on disk'
+    );
+  });
+
+  it('resetCycle() keeps ladderActive=true when an unbooked cancel-time fill remains tracked', async () => {
+    const filledId = 'rung-filled-reset';
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'reset_unbooked_active',
+      adapter: {
+        cancelOrder: async (orderId) => (
+          orderId === filledId
+            ? { success: false, error: 'already filled' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === filledId
+            ? { orderId, status: 'FILLED', filledSize: 1, filledValue: 98, averageFilledPrice: 98, totalFees: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: filledId, price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: 'rung-reset-clean', price: 94, assetQty: 1, sizeUsdc: 94, ladderIndex: 1 },
+    ]);
+
+    await eng._test.resetCycle();
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true, 'ladderActive remains true while an unbooked ladder fill is still tracked in ladder mode');
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [filledId]);
+  });
+});

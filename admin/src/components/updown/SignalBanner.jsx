@@ -1,33 +1,29 @@
 import { formatUsd, formatDuration } from '../../utils/format.mjs'
 import { useMemo } from 'react'
-import { TrendingUp, TrendingDown, Minus, Plus, CircleDot, Clock } from '../icons'
+import { TrendingUp, TrendingDown, Minus, CircleDot, Clock } from '../icons'
 import { getActionLabel } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 const BANNER_COLORS = {
   OPEN: 'bg-green-900/40 border-green-600/50',
-  ADD: 'bg-teal-900/40 border-teal-600/50',
   HOLD: 'bg-gray-800 border-gray-600/40',
   CLOSE: 'bg-red-900/40 border-red-600/50',
 }
 
 const LABEL_COLORS = {
   OPEN: 'text-green-300',
-  ADD: 'text-teal-300',
   HOLD: 'text-gray-400',
   CLOSE: 'text-red-300',
 }
 
 const CONFIDENCE_BAR_COLORS = {
   OPEN: 'bg-green-500',
-  ADD: 'bg-teal-500',
   HOLD: 'bg-gray-500',
   CLOSE: 'bg-red-500',
 }
 
 const SIGNAL_ICONS = {
   OPEN: CircleDot,
-  ADD: Plus,
   HOLD: Minus,
   CLOSE: TrendingDown,
 }

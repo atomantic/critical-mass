@@ -22,7 +22,7 @@ const HEALTHY = {
 };
 const SLIPPED = { ...HEALTHY, BTCCAD: { bids: [[67_100, 0.5]], asks: [[67_200, 0.5], [134_500, 5]] } };
 
-const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null, beforeFetchBook = null } = {}) => {
+const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null, beforeFetchBook = null, now = Date.now } = {}) => {
   let books = HEALTHY;
   let fail = false;
   const source = {
@@ -32,7 +32,7 @@ const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePu
     parity: [],
     listMarkets: async () => markets,
     fetchBook: async (symbol) => {
-      await beforeFetchBook?.();
+      await beforeFetchBook?.(symbol);
       if (fail) throw new Error('down');
       return books[symbol];
     },
@@ -60,6 +60,7 @@ const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePu
     getArbitrageConfig: () => config,
     sources: usePublicSources ? undefined : { kraken: source },
     sleep: async () => {},
+    now,
     fetchReferenceFx: async () => fx || {},
   });
   return {
@@ -154,6 +155,49 @@ describe('arbitrage service episodes', () => {
     assert.ok(closed.closedAt);
     assert.ok(closed.peak.profitUsd >= closed.current.profitUsd);
     assert.ok(capture.events.some((e) => e.type === 'arbitrage_closed'));
+  });
+
+  it('alerts at the configured minimum when a smaller size would make more profit', async () => {
+    const { service, setBooks } = makeService({
+      configOverrides: { confirmPolls: 1, minAlertNotionalUsd: 750 },
+    });
+    setBooks({
+      ...HEALTHY,
+      BTCCAD: { bids: [[67_100, 0.005]], asks: [[67_200, 0.005], [145_000, 5]] },
+    });
+    await service.forcePoll();
+
+    const route = service.getSnapshot().venues.kraken.analysis.routes.find((r) => r.id === 'BTCCAD>BTCUSD');
+    assert.ok(route.best.notionalUsd < 750);
+    assert.equal(route.alertBest.notionalUsd, 750);
+    assert.ok(route.best.profitUsd > route.alertBest.profitUsd);
+    const [alert] = service.getAlerts({ status: 'open' });
+    assert.equal(alert.current.routeId, route.id);
+    assert.equal(alert.current.notionalUsd, 750);
+    assert.equal(alert.current.profitUsd, route.alertBest.profitUsd);
+  });
+
+  it('fetches FX first and rejects an otherwise profitable route when its FX book is too far from its BTC books', async () => {
+    const requests = [];
+    let time = Date.UTC(2026, 0, 1);
+    let fxToBtcDelay = 5001;
+    const { service, setBooks } = makeService({
+      configOverrides: { confirmPolls: 1 },
+      now: () => time,
+      beforeFetchBook: (symbol) => {
+        requests.push(symbol);
+        if (symbol === 'BTCCAD') time += fxToBtcDelay;
+      },
+    });
+    setBooks(SLIPPED);
+    await service.forcePoll();
+    assert.deepEqual(requests, ['USDCAD', 'BTCCAD', 'BTCUSD']);
+    assert.equal(service.getSnapshot().venues.kraken.analysis.routes.length, 0);
+    assert.equal(service.getAlerts().length, 0);
+
+    fxToBtcDelay = 5000;
+    await service.forcePoll();
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
   });
 
   it('runs one queued follow-up after an in-flight poll', async () => {
@@ -255,7 +299,7 @@ describe('arbitrage service episodes', () => {
   });
 
   describe('gateway restart', () => {
-    const restart = async (t, { condition }) => {
+    const restart = async (t, { condition, closeAfterPolls = 2 }) => {
       capture = captureTradeEvents();
       const first = makeService();
       t.after(() => first.service.stop());
@@ -269,12 +313,11 @@ describe('arbitrage service episodes', () => {
       const state = first.writes.at(-1).state;
       assert.equal(state.alerts[0].status, 'open');
 
-      const second = makeService({ savedState: state });
+      const second = makeService({ savedState: state, configOverrides: { closeAfterPolls } });
       t.after(() => second.service.stop());
       second.service.start();
       second.setBooks(condition ? SLIPPED : HEALTHY);
-      await second.service.forcePoll();
-      await second.service.forcePoll();
+      for (let poll = 0; poll < closeAfterPolls; poll++) await second.service.forcePoll();
       return { id: state.alerts[0].id, second };
     };
 
@@ -293,6 +336,13 @@ describe('arbitrage service episodes', () => {
       assert.equal(alerts[0].id, id);
       assert.equal(alerts[0].status, 'closed');
       assert.notEqual(alerts[0].closeReason, 'monitor stopped');
+      assert.deepEqual(capture.events.map(({ type }) => type), ['arbitrage_opportunity', 'arbitrage_closed']);
+    });
+
+    it('closes a restored episode on the first miss when configured for one poll', async (t) => {
+      const { id, second } = await restart(t, { condition: false, closeAfterPolls: 1 });
+      const [closed] = second.service.getAlerts({ status: 'closed' });
+      assert.equal(closed.id, id);
       assert.deepEqual(capture.events.map(({ type }) => type), ['arbitrage_opportunity', 'arbitrage_closed']);
     });
 

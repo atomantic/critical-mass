@@ -451,17 +451,18 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
     assert.ok(total <= 700 + 1e-6, `must fit the $700 left after the $300 fill, got $${total.toFixed(2)}`);
   });
 
-  it('is not starved when the fill was paid from the resting-order hold', async () => {
+  it('uses the full post-cancel available quote when the cancel releases resting-order holds (#2812)', async () => {
     // Pre-cancel $1000 already excluded the ladder's hold; the cancel released
-    // the rest of it. Subtracting $300 from the snapshot would wrongly shrink it.
+    // the rest of it ($1400 post-cancel). Do not subtract $300 again and do not
+    // clamp down to the stale pre-cancel $1000 snapshot.
     const { eng, placed } = setupLadderEngine({ balances: [1000, 1400], maxUsdc: 100000, rungs: RUNG_300 });
 
     const res = await eng.rebuildLadder();
 
     assert.equal(res.success, true, res.message);
     const total = placedTotal(placed);
-    assert.ok(total > 700 + 1e-6, `the hold-paid fill must not come off the snapshot again, got $${total.toFixed(2)}`);
-    assert.ok(total <= 1000 + 1e-6, `capped at the pre-cancel snapshot — released holds are not newly counted, got $${total.toFixed(2)}`);
+    assert.ok(total > 1000 + 1e-6, `released holds must be available to the rebuilt ladder, got $${total.toFixed(2)}`);
+    assert.ok(total <= 1400 + 1e-6, `must fit the $1400 post-cancel available quote, got $${total.toFixed(2)}`);
   });
 
   it('falls back to subtracting the spend when the re-read fails', async () => {
@@ -474,15 +475,17 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
     assert.ok(total > 0 && total <= 700 + 1e-6, `conservative fallback, got $${total.toFixed(2)}`);
   });
 
-  it('does not re-read the balance when nothing filled during the cancel', async () => {
-    const { eng, balanceCalls } = setupLadderEngine({
-      balances: [1000],
+  it('always re-reads the balance after cancelling an active ladder even when nothing filled (#2812)', async () => {
+    const { eng, placed, balanceCalls } = setupLadderEngine({
+      balances: [200, 1000],
       maxUsdc: 100000,
       cancel: async () => ({ cancelled: 3, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] }),
     });
     const res = await eng.rebuildLadder();
     assert.equal(res.success, true, res.message);
-    assert.equal(balanceCalls(), 1);
+    assert.equal(balanceCalls(), 2, 're-reads balance post-cancel to pick up released holds');
+    const total = placedTotal(placed);
+    assert.ok(total > 200 + 1e-6 && total <= 1000 + 1e-6, `rebuilt ladder uses post-cancel $1000, got $${total.toFixed(2)}`);
   });
 
   it('aborts gracefully when the fill leaves less than a min order of cash', async () => {

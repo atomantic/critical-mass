@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createLadderCalculator, applyAutoLadderSizing } = require('../src/ladder-calculator');
+const { createLadderCalculator, applyAutoLadderSizing, trimLadderToLimits } = require('../src/ladder-calculator');
 
 // Helpers
 const defaultConfig = () => ({
@@ -282,6 +282,7 @@ describe('buildLadder', () => {
     const lc = calc();
     const result = lc.buildLadder(100000, 0, defaultContext());
     assert.equal(result.levels.length, 0);
+    assert.equal(result.totalBudget, 0);
   });
 
   it('returns empty levels when price is below ATH floor', () => {
@@ -290,19 +291,19 @@ describe('buildLadder', () => {
     const result = lc.buildLadder(20000, 1000, defaultContext({ ath: 110000 }));
     assert.equal(result.levels.length, 0);
     assert.equal(result.lowerBound, 0);
+    assert.equal(result.totalBudget, 0);
   });
 
-  it('lowerBound matches expected ATH-based floor', () => {
+  it('lowerBound tracks the deepest surviving rung from the ATH-based ladder', () => {
     const lc = calc({ ladderMaxAthDropPct: 80 });
     const result = lc.buildLadder(100000, 5000, defaultContext({ ath: 110000 }));
-    assert.equal(result.lowerBound, 22000);
+    assert.equal(result.lowerBound, result.levels.at(-1).price);
   });
 
-  it('lowerBoundPct reflects distance from current price to floor', () => {
+  it('lowerBoundPct tracks the deepest surviving rung distance', () => {
     const lc = calc({ ladderMaxAthDropPct: 80 });
     const result = lc.buildLadder(100000, 5000, defaultContext({ ath: 110000 }));
-    // lowerBoundPct = (100000 - 22000) / 100000 * 100 = 78%
-    assert.equal(result.lowerBoundPct, 78);
+    assert.equal(result.lowerBoundPct, result.levels.at(-1).distancePct);
   });
 
   it('uses currentPrice as reference when ATH is zero', () => {
@@ -320,7 +321,22 @@ describe('buildLadder', () => {
     for (const level of result.levels) {
       assert.ok(level.sizeUsdc >= 100, `sizeUsdc ${level.sizeUsdc} should be >= 100`);
     }
+    assert.equal(result.totalBudget, Math.round(result.levels.reduce((sum, level) => sum + level.sizeUsdc, 0) * 100) / 100);
+    assert.equal(result.lowerBound, result.levels.at(-1).price);
+    assert.equal(result.lowerBoundPct, result.levels.at(-1).distancePct);
   });
+
+  for (const sizeMode of ['linear', 'sqrt']) {
+    it(`${sizeMode} sizing caps top rungs at min size and reports final bounds`, () => {
+      const lc = calc({ ladderSizeMode: sizeMode, baseSizeUsdc: 35, minOrderSizeUsdc: 10 });
+      const result = lc.buildLadder(100000, 1000, defaultContext());
+      assert.ok(result.levels.length >= 2);
+      assert.ok(result.levels.every(level => level.sizeUsdc >= 10));
+      assert.equal(result.totalBudget, Math.round(result.levels.reduce((sum, level) => sum + level.sizeUsdc, 0) * 100) / 100);
+      assert.equal(result.lowerBound, result.levels.at(-1).price);
+      assert.equal(result.lowerBoundPct, result.levels.at(-1).distancePct);
+    });
+  }
 
   it('each level has correct distancePct from current price', () => {
     const lc = calc();
@@ -349,6 +365,7 @@ describe('buildLadder', () => {
     const lc = calc({ kFactor: 100 });
     const result = lc.buildLadder(100000, 1000, defaultContext({ atr: 50000 }));
     assert.equal(result.levels.length, 0);
+    assert.equal(result.totalBudget, 0);
   });
 
   it('non-fibonacci sizeMode uses fixed level count based on budget/baseSizeUsdc', () => {
@@ -508,6 +525,16 @@ describe('auto-aggressiveness ladder allocation (#1783)', () => {
     const result = size(baseline([100, 100]), { budget: 154, minSize: 5 });
     assert.deepEqual(result.levels.map(l => l.sizeUsdc), [150]);
     assert.equal(result.totalBudget, 150);
+    assert.equal(result.lowerBound, result.levels.at(-1).price);
+    assert.equal(result.lowerBoundPct, result.levels.at(-1).distancePct);
+  });
+
+  it('recomputes bounds when risk limits trim the bottom of a ladder', () => {
+    const ladder = baseline([20, 30, 40]);
+    const result = trimLadderToLimits(ladder, { maxRungs: 2, fitsAssetCap: () => true });
+    assert.equal(result.totalBudget, 50);
+    assert.equal(result.lowerBound, result.levels.at(-1).price);
+    assert.equal(result.lowerBoundPct, result.levels.at(-1).distancePct);
   });
 
   it('caps against both the quote balance and held/unbooked capital, in cents', () => {
