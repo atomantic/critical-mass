@@ -1,1 +1,0 @@
-- Removed the duplicate Open Orders table from Transactions; the ledger, summary, and manual trade tools remain available there.

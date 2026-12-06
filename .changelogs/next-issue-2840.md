@@ -1,1 +1,0 @@
-- Fixed cycle fill pairing and Filled Orders / Open Orders accounting when a buy order is closed across multiple partial sells (`consumedBy`), preserving realized P&L, holdback, distinct per-cycle buy counts, and open visibility for partially-consumed buys and earlier-cycle unlinked dust body buys (#2840).

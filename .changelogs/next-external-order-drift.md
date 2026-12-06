@@ -1,1 +1,0 @@
-- The missing-fill warning now skips an order whose ledger size already covers the exchange, and an order recorded as outside the fund, so synthetic coverage and known manual trades no longer keep the fund banner up.

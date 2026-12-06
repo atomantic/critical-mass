@@ -1,1 +1,0 @@
-- Gemini fills wait for trade fees before booking, so realized profit and deployment capital reflect the actual cost of each trade.

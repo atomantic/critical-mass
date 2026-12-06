@@ -1,1 +1,0 @@
-- Fixed `node index.js debug` and `node index.js exchanges` to inspect and list all configured funds on multi-fund exchanges instead of only the first fund (#2828).

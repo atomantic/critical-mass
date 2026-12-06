@@ -1,1 +1,0 @@
-- Keep fund controls and open-order actions available from the last known engine status when a status request fails, and show the specific error with a retry.

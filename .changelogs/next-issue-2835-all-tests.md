@@ -1,1 +1,0 @@
-- Typecheck every opted-in backend test and test helper, including nested suites, so fixture and production contracts are checked together.

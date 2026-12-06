@@ -1,1 +1,0 @@
-- Organized backend modules under domain subdirectories (`src/regime/`, `src/ledger/`, `src/backup/`, `src/config/`, `src/engine/`, `src/gateway/`, `src/storage/`, `src/dca-legacy/`) and separated offline UpDown analysis modules into `src/updown/offline/` with no runtime behavior changes (#2829).

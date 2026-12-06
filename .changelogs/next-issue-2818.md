@@ -1,3 +1,0 @@
-- Fixed UpDown live candle aggregation to emit completed higher-timeframe candles immediately at bucket close and align weekly (`1w`) candles to Monday 00:00 UTC.
-- Fixed operator-held Up-dip contracts to persist Coinbase knock-out touches across 3-hour candle rollovers and restarts, and fixed flush-reversal replays crossing UTC midnight.
-- Aligned UpDown walk-forward validation (`minScore` entry gating) and the Up-dip backtest (gap/expiry settlement, `ADD` ceiling bounds, and signal agreement options) with live execution.

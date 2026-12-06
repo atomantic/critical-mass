@@ -1,1 +1,0 @@
-- Fix drawdown protection and APY for funds without a recorded deposit by removing credited trading profits from the starting principal.

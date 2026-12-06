@@ -1,1 +1,0 @@
-- The Gemini price socket now follows the top of book instead of the full order book, so Gemini no longer drops the connection and the fund no longer flips into safe mode on each drop.

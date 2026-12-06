@@ -1,1 +1,0 @@
-- Keep position and open order controls available when a dashboard panel fails, and show the error in the affected panel.

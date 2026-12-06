@@ -1,1 +1,0 @@
-- Label fund Logs as the shared exchange engine stream and clarify that it includes every pair on the exchange.

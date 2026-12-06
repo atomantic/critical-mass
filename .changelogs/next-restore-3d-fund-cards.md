@@ -1,1 +1,0 @@
-- Restored the 3D celestial scenes on the Overview fund cards and on the `/systems` Body Types cards, which had been flat 2D drawings.

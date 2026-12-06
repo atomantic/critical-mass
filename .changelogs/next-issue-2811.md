@@ -1,1 +1,0 @@
-- Fixed take-profit order sizing on markets with coarse size increments so orders are floored to the exchange increment during planning, P&L floor validation uses the actual exchange-placed size, 100% fills book their retained holdback without being misclassified as partial fills, and adopted orphan take-profit orders stay stable during reconciliation.
