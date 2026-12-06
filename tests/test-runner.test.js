@@ -324,8 +324,8 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     assert.equal(args[8], '--test-name-pattern=foo', 'Node options must precede test file paths');
     assert.ok(args.some((arg) => arg === `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`));
     assert.ok(!defaultChildArgs(['--test-reporter=spec']).some((arg) => arg.includes('quiet-reporter')));
-    const onDisk = fs.readdirSync(path.join(REPO_ROOT, 'tests')).filter((n) => n.endsWith('.test.js'));
-    assert.equal(args.filter((a) => a.endsWith('.test.js')).length, onDisk.length);
+    const explicit = parseSelection([path.join(REPO_ROOT, 'tests')]);
+    assert.deepEqual(args.filter((a) => a.endsWith('.test.js')), explicit.files);
     assert.equal(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts.test, 'node scripts/test.js');
   });
 
@@ -416,7 +416,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     const { control, ownedRoots, parent, spawned } = setup(t);
     const repo = path.join(control, 'option-repo');
     fs.mkdirSync(path.join(repo, 'scripts/lib'), { recursive: true });
-    fs.mkdirSync(path.join(repo, 'tests'));
+    fs.mkdirSync(path.join(repo, 'tests/nested'), { recursive: true });
     for (const file of ['scripts/test.js', 'scripts/check-install.js']) {
       fs.copyFileSync(path.join(REPO_ROOT, file), path.join(repo, file));
     }
@@ -426,7 +426,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     fs.writeFileSync(path.join(repo, 'tests/quiet-console.js'), '');
     fs.copyFileSync(path.join(REPO_ROOT, 'tests/isolated-data-root.js'), path.join(repo, 'tests/isolated-data-root.js'));
     fs.writeFileSync(path.join(repo, 'tests/skip-fsync.js'), '');
-    fs.writeFileSync(path.join(repo, 'tests/selection.test.js'), `
+    fs.writeFileSync(path.join(repo, 'tests/nested/selection.test.js'), `
       const { test } = require('node:test');
       test('chosen', () => {
         // Concurrent test files must not share a data root.

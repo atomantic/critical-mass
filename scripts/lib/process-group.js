@@ -2,6 +2,16 @@
 // closes. Closed stdio does not prove that unref'ed descendants have stopped.
 const { setTimeout: delay } = require('node:timers/promises');
 
+/** Send a signal to an owned POSIX group, tolerating a concurrent exit. */
+function signalProcessGroup(pid, signal) {
+  if (!pid) return;
+  try {
+    process.kill(-pid, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+
 async function stopProcessGroup(pid) {
   if (!pid) return;
   try {
@@ -25,4 +35,4 @@ async function stopProcessGroup(pid) {
   }
 }
 
-module.exports = { stopProcessGroup };
+module.exports = { signalProcessGroup, stopProcessGroup };

@@ -399,11 +399,13 @@ npm run cli:debug
 
 ```bash
 npm run pm2:start      # Start
-npm run pm2:logs       # View logs
+npm run pm2:logs       # View gateway logs
 npm run pm2:status     # Check status
 npm run pm2:restart    # Restart
 npm run pm2:stop       # Stop
 ```
+
+Use `pm2 logs` to view the gateway and all exchange engine logs together.
 
 Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Check `UPGRADE.md` and `.changelogs/` for any version-specific operator actions before upgrading.
 
