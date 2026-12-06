@@ -212,8 +212,9 @@ const createEntryEvaluator = ({
     // Skip if in insufficient funds cooldown
     if (Date.now() < insufficientFundsCooldownUntil) return;
 
-    // Skip if ladder already active with pending orders
-    if (positionState.ladderActive && positionState.pendingLadderOrders.length > 0) {
+    // Skip if any ladder orders are still pending (live rungs or unbooked
+    // cancel-time fills awaiting polling).
+    if (positionState.pendingLadderOrders.length > 0) {
       return;
     }
 
@@ -246,10 +247,11 @@ const createEntryEvaluator = ({
     // re-evaluates — rather than queue: taken without waiting, so held for the
     // whole placement and a sweep requested meanwhile runs after it.
     await engineLocks.withEntryLock(() => engineLocks.withLadderLock(async () => {
-      // A reactive bid already resting would stack its cost on top of this
-      // ladder (reactive entries take the entry lock too, so under it this
-      // count is stable).
-      if (getOrderExecutor().getPendingCounts().entries > 0) return;
+      // A reactive bid or unbooked ladder rung already tracked would stack its
+      // cost on top of this ladder (reactive entries take the entry lock too,
+      // so under it these counts are stable).
+      const preCounts = getOrderExecutor().getPendingCounts();
+      if (preCounts.entries > 0 || preCounts.ladderEntries > 0) return;
 
       // Cycle-buys cap, as in reactive mode: each rung that fills is a cycle
       // buy, so the ladder may not plan more rungs than the cap leaves room for.

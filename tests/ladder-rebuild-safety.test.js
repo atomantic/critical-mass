@@ -622,4 +622,66 @@ describe('partial cancel failure retention (remainingTracked > 0) (#2812)', () =
       assert.ok(trackedIds.includes(id), `new rung ${id} is tracked`);
     }
   });
+
+  it('cancelLadder() clears ladderActive when only an unbooked cancel-time fill remains so switching to reactive never respawns a ladder', async () => {
+    const filledId = 'rung-filled-on-cancel-switch';
+    let placeLadderCalls = 0;
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'cancel_unbooked_reactive',
+      adapter: {
+        cancelOrder: async (orderId) => (
+          orderId === filledId
+            ? { success: false, error: 'already filled' }
+            : { success: true }
+        ),
+        getOrder: async (orderId) => (
+          orderId === filledId
+            ? { orderId, status: 'FILLED', filledSize: 1, filledValue: 98, averageFilledPrice: 98, totalFees: 0, side: 'BUY' }
+            : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+        ),
+        placeLimitBuy: async () => {
+          placeLadderCalls++;
+          return { success: true, orderId: `unexpected-ladder-${placeLadderCalls}` };
+        },
+        placeLimitSell: async () => ({ success: true, orderId: 'tp-for-filled-rung' }),
+        getOrderFills: async (orderId) => (orderId === filledId
+          ? [{ tradeId: 't-filled-1', orderId: filledId, side: 'buy', price: '98', size: '1', totalCommission: '0', rebate: '0', liquidityIndicator: 'MAKER', tradeTime: new Date().toISOString() }]
+          : []),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [
+      { orderId: filledId, price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 },
+      { orderId: 'rung-cancel-clean', price: 94, assetQty: 1, sizeUsdc: 94, ladderIndex: 1 },
+    ]);
+
+    const res = await eng.cancelLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(eng._getConfig().entryMode, 'reactive');
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, false, 'ladderActive clears once no open rungs remain');
+    assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [filledId], 'filled rung stays tracked until booked');
+
+    // Simulate polling discovering and booking the filled rung
+    await eng._test.handleOrderFill({
+      orderId: filledId,
+      side: 'buy',
+      status: 'FILLED',
+      filledSize: 1,
+      filledValue: 98,
+      averageFilledPrice: 98,
+      totalFees: 0,
+    });
+    assert.deepEqual(pos.pendingLadderOrders, []);
+    assert.ok(pos.totalAsset > 0);
+    assert.equal(pos.ladderActive, false);
+
+    // Next entry tick must stay reactive (not spawn a new ladder because of stale ladderActive=true)
+    eng._getConfig().minIntervalMs = 60_000;
+    eng._getConfig().maxIntervalMs = 60_000;
+    pos.lastEntryTime = Date.now();
+    await eng._test.evaluateEntryTrigger();
+    assert.equal(placeLadderCalls, 0, 'no ghost ladder placed after switching to reactive mode');
+  });
 });
