@@ -110,18 +110,35 @@ describe('scheduled backup maintenance windows', () => {
     const client = ipc(); const base = client.request;
     client.request = (channel, payload) => { events.push(`${channel}:${payload?.active ?? ''}`); return base(channel, payload); };
     const writer = { name: 'synthetic', stop: () => events.push('stop:writer'), resume: () => events.push('resume:writer') };
-    let lockDuringFinalize = false;
+    const probeGuard = (method, reqPath) => {
+      let admitted = false;
+      let status = null;
+      maintenance.maintenanceGuard({ method, path: reqPath }, { status: (code) => { status = code; return { json() {} }; } }, () => { admitted = true; });
+      return { admitted, status };
+    };
+    let snapStop, finalizeStop, finalizeCancel, finalizeDelete, lockDuringFinalize;
     const result = await run({
       exchangeIPCMap: { coinbase: client },
       gatewayWriters: [writer],
-      create: () => { events.push('snapshot'); return { success: true, snapshot: { id: 1 } }; },
+      create: () => {
+        snapStop = probeGuard('POST', '/coinbase/regime/stop');
+        events.push('snapshot');
+        return { success: true, snapshot: { id: 1 } };
+      },
       finalize: async (snapped) => {
         lockDuringFinalize = maintenance.isMaintenanceActive();
+        finalizeStop = probeGuard('POST', '/coinbase/regime/stop');
+        finalizeCancel = probeGuard('POST', '/coinbase/regime/cancel-ladder');
+        finalizeDelete = probeGuard('DELETE', '/backups/backup-old.zip');
         events.push(`finalize:${snapped.snapshot.id}`);
         return { success: true, filename: 'backup-1.zip', sizeBytes: 123 };
       },
     });
     assert.deepEqual(result, { success: true, filename: 'backup-1.zip', sizeBytes: 123 });
+    assert.deepEqual(snapStop, { admitted: false, status: 503 }, 'mutations stay blocked during snapshot');
+    assert.deepEqual(finalizeStop, { admitted: true, status: null }, 'emergency stop is admitted during finalize after engines resume');
+    assert.deepEqual(finalizeCancel, { admitted: true, status: null }, 'cancel-ladder is admitted during finalize after engines resume');
+    assert.deepEqual(finalizeDelete, { admitted: false, status: 503 }, 'backup deletion stays blocked during finalize/pruning');
     assert.equal(lockDuringFinalize, true, 'outer lock stays held during finalize to serialize overlapping backups/restores');
     assert.equal(maintenance.isMaintenanceActive(), false);
     assert.deepEqual(events, [

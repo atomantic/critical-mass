@@ -13,7 +13,7 @@
  * IPC — see `src/restore-coordinator.js`.
  */
 
-/** @type {{reason: string, startedAt: number} | null} */
+/** @type {{reason: string, startedAt: number, guardWrites: boolean} | null} */
 let activeLock = null;
 
 /**
@@ -27,6 +27,8 @@ const LOCK_OWNER_POST_PATHS = [
   /^\/backups\/fund-state\/[^/]+\/[^/]+\/[^/]+\/restore\/?$/,
 ];
 
+const BACKUP_DELETE_PATH = /^\/backups\/[^/]+\/?$/i;
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /**
@@ -38,8 +40,20 @@ const beginMaintenance = (reason) => {
   if (activeLock) {
     return { acquired: false, heldBy: activeLock.reason, sinceMs: Date.now() - activeLock.startedAt };
   }
-  activeLock = { reason, startedAt: Date.now() };
+  activeLock = { reason, startedAt: Date.now(), guardWrites: true };
   return { acquired: true };
+};
+
+/**
+ * Release the HTTP write fence while keeping the exclusive maintenance lock
+ * held. Used once a backup finishes snapshotting live files and resumes
+ * engines/writers, so operator actions (e.g. emergency stop or cancel-ladder)
+ * are not blocked during archive validation and retention pruning while
+ * concurrent backups, restores, and backup deletions stay serialized.
+ * @returns {void}
+ */
+const releaseWriteFence = () => {
+  if (activeLock) activeLock.guardWrites = false;
 };
 
 /**
@@ -70,6 +84,7 @@ const maintenanceGuard = (req, res, next) => {
   if (!activeLock) return next();
   if (!MUTATING_METHODS.has(req.method)) return next();
   if (req.method === 'POST' && LOCK_OWNER_POST_PATHS.some((pattern) => pattern.test(req.path || ''))) return next();
+  if (!activeLock.guardWrites && !(req.method === 'DELETE' && BACKUP_DELETE_PATH.test(req.path || ''))) return next();
   res.status(503).json({
     success: false,
     code: 'maintenance-in-progress',
@@ -81,6 +96,7 @@ const maintenanceGuard = (req, res, next) => {
 
 module.exports = {
   beginMaintenance,
+  releaseWriteFence,
   endMaintenance,
   isMaintenanceActive,
   maintenanceGuard,

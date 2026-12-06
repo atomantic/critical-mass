@@ -1,5 +1,5 @@
 // @ts-check
-const { beginMaintenance, endMaintenance } = require('./restore-maintenance');
+const { beginMaintenance, releaseWriteFence, endMaintenance } = require('./restore-maintenance');
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
 const { ENGINE_MAINTENANCE_TTL_MS, DEFAULT_STOP_TIMEOUT_MS, DEFAULT_DRAIN_TIMEOUT_MS } = require('./restore-coordinator');
 const { getConfiguredExchanges } = require('./config-utils');
@@ -73,6 +73,7 @@ const performBackup = async ({
       }
     }
     if (result?.success === true && typeof finalize === 'function') {
+      releaseWriteFence();
       try {
         result = await finalize(result);
         if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup finalization returned no success acknowledgement' };

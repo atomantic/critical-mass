@@ -47,8 +47,10 @@ module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;
   // Both restore paths archive the live data after draining the affected writers, before
   // replacing it, so a wrong restore can be undone from the Backups page.
+  // Include telemetry here because restoring an older archive can overwrite btc-feed/
+  // or updown/archive/, and engines are already stopped for the restore.
   // Not pruned here: the next scheduled backup applies the retention count.
-  const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup());
+  const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup({ includeTelemetry: true }));
   const stageArchive = deps.stageRestore || stageRestore;
   const applyArchive = deps.applyStaged || applyStaged;
 

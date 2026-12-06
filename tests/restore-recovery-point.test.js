@@ -51,4 +51,29 @@ describe('pre-restore recovery archive', () => {
     assert.equal((await restoreBackup(body.recoveryPoint, { paths, logger })).success, true);
     assert.equal(generation(), 'newer', 'restoring the recovery archive undoes the restore');
   });
+
+  it('routes default pre-restore recovery point preserves btc-feed and updown/archive when undone', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const { createFakeApp, invoke } = require('./helpers/route-harness');
+    const seen = [];
+    const registerSettingsRoutes = loadWithFakes('routes/settings-routes', {
+      'backup-service': (actual) => ({
+        ...actual,
+        createBackup: async (options) => { seen.push(options); return { success: true, filename: 'backup-rec.zip', sizeBytes: 10 }; },
+      }),
+      'restore-coordinator': () => ({
+        performRestore: async ({ createRecoveryPoint }) => {
+          await createRecoveryPoint();
+          return { status: 200, body: { success: true } };
+        },
+      }),
+      'config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => [] }),
+      logger: () => ({ createContextLogger: () => logger }),
+    });
+    const app = createFakeApp();
+    registerSettingsRoutes(app, { notifier: {}, exchangeIPCMap: {}, rescheduleBackupTimer() {}, runBackup: async () => ({ success: true }) });
+    const res = await invoke(app, 'POST /api/backups/:filename/restore', { params: { filename: 'backup-old.zip' }, body: {} });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(seen, [{ includeTelemetry: true }]);
+  });
 });
