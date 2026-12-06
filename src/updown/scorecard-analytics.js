@@ -384,7 +384,6 @@ const buildWindowAndContractStats = (outcomes, predictionById, perpFills) => {
   const perpRealized = closedRounds.reduce((s, f) => s + f.normalizedPnl, 0);
   const perpAnalysis = perpFills.length > 0 ? {
     opens: perpFills.filter(f => f.action === 'OPEN').length,
-    adds: perpFills.filter(f => f.action === 'ADD').length,
     closes: closedRounds.length,
     wins: perpWins.length,
     losses: perpLosses.length,

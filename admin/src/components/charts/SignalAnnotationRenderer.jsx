@@ -11,7 +11,6 @@ const MARKER_COLORS = {
   STRONG_BUY: '#10b981',
   BUY: '#10b981',
   OPEN: '#10b981',
-  ADD: '#14b8a6',
   STRONG_SELL: '#ef4444',
   SELL: '#ef4444',
   CLOSE: '#ef4444',
@@ -21,7 +20,6 @@ const MARKER_LABELS = {
   STRONG_BUY: 'OPEN',
   BUY: 'OPEN',
   OPEN: 'OPEN',
-  ADD: 'ADD',
   STRONG_SELL: 'CLOSE',
   SELL: 'CLOSE',
   CLOSE: 'CLOSE',
@@ -42,10 +40,10 @@ const SignalAnnotationRenderer = ({ data }) => {
     if (!Number.isFinite(x)) continue
 
     const { type } = d.signalChange
-    const isBuy = type === 'BUY' || type === 'STRONG_BUY' || type === 'OPEN' || type === 'ADD'
+    const isBuy = type === 'BUY' || type === 'STRONG_BUY' || type === 'OPEN'
     const isSell = type === 'SELL' || type === 'STRONG_SELL' || type === 'CLOSE'
 
-    // Only render Open/Add/Close markers — skip HOLD
+    // Only render Open/Close markers — skip HOLD
     if (!isBuy && !isSell) continue
 
     const color = MARKER_COLORS[type]

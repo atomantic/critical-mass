@@ -55,7 +55,7 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
   expect(screen.getByRole('link', { name: /Analysis/ }).getAttribute('href')).toBe('/updown/analysis')
 })
 
-it('announces only new fills, including successive ADDs, with audio disabled', async () => {
+it('announces only new fills, including successive same-action fills, with audio disabled', async () => {
   let resolveStatus
   mockApi([
     'GET /api/updown/config',
@@ -69,7 +69,7 @@ it('announces only new fills, including successive ADDs, with audio disabled', a
   const region = container.querySelector('[aria-live="polite"][aria-atomic="true"]')
   expect(region.textContent).toBe('')
   const emit = (action, timestamp, filled = true) => {
-    socket.signal = { type: 'BUY', action, timestamp, filled }
+    socket.signal = { type: action === 'CLOSE' ? 'SELL' : 'BUY', action, timestamp, filled }
     rerender(dashboard())
   }
   emit('OPEN', 100)
@@ -77,18 +77,18 @@ it('announces only new fills, including successive ADDs, with audio disabled', a
   resolveStatus(Response.json({ running: true, priceSource: 'coinbase', latestSignal: { action: 'CLOSE', filled: true } }))
   await screen.findByRole('link', { name: 'Analysis' })
   expect(container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(region)
-  emit('ADD', 200, false)
+  emit('OPEN', 200, false)
   expect(region.textContent).toBe('UpDown paper fill: OPEN')
-  emit('ADD', 200)
-  const firstAdd = region.firstChild
-  expect(firstAdd.textContent).toBe('UpDown paper fill: ADD')
-  emit('ADD', 300)
-  expect(region.firstChild).not.toBe(firstAdd)
-  const secondAdd = region.firstChild
-  emit('ADD', 300)
-  expect(region.firstChild).toBe(secondAdd)
-  emit('CLOSE', 400)
-  expect(region.textContent).toBe('UpDown paper fill: CLOSE')
+  emit('CLOSE', 200)
+  const firstClose = region.firstChild
+  expect(firstClose.textContent).toBe('UpDown paper fill: CLOSE')
+  emit('CLOSE', 300)
+  expect(region.firstChild).not.toBe(firstClose)
+  const secondClose = region.firstChild
+  emit('CLOSE', 300)
+  expect(region.firstChild).toBe(secondClose)
+  emit('OPEN', 400)
+  expect(region.textContent).toBe('UpDown paper fill: OPEN')
 })
 
 it('SignalBanner shows the action and strength label for a live signal', async () => {
@@ -100,7 +100,7 @@ it('SignalBanner shows the action and strength label for a live signal', async (
   expect(screen.getByText('Best: 5m')).toBeTruthy()
 })
 
-it('annotates and plays audio for consecutive ADD fills once per event', async () => {
+it('annotates and plays audio for consecutive fills once per event', async () => {
   mockApi([
     'GET /api/updown/config',
     'GET /api/updown/status',
@@ -115,11 +115,11 @@ it('annotates and plays audio for consecutive ADD fills once per event', async (
   const { rerender } = render(dashboard())
   await screen.findByRole('link', { name: 'Analysis' })
   fireEvent.click(screen.getByRole('button', { name: /enable audio/i }))
-  for (const timestamp of [100, 200, 200]) {
-    socket.signal = { type: 'BUY', action: 'ADD', filled: true, timestamp }
+  for (const [action, timestamp] of [['OPEN', 100], ['CLOSE', 200], ['CLOSE', 200]]) {
+    socket.signal = { type: action === 'CLOSE' ? 'SELL' : 'BUY', action, filled: true, timestamp }
     rerender(dashboard())
   }
-  expect(screen.getByLabelText('Chart annotations').textContent).toBe('ADD:100,ADD:200')
+  expect(screen.getByLabelText('Chart annotations').textContent).toBe('OPEN:100,CLOSE:200')
   expect(start).toHaveBeenCalledTimes(2)
 })
 

@@ -148,7 +148,7 @@ const scorecardDirection = (result) => {
   if (result?.trendGate?.open === false) {
     return getDirection(result?.score) === 'down' ? 'down' : 'neutral'
   }
-  // Vol-lowered BUY (score 12–15) still printed OPEN/ADD on the banner.
+  // Vol-lowered BUY (score 12–15) still printed OPEN on the banner.
   if (result?.type === 'BUY' || result?.type === 'STRONG_BUY') return 'up'
   if (result?.type) {
     // Any other published type (SELL, NEUTRAL, NO_TRADE_ZONE) is not an UP call.
@@ -1182,7 +1182,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   }
 
   /**
-   * Persist a paper-trade fill (Open/Add/Close) to the JSONL journal.
+   * Persist a paper-trade fill (Open/Close) to the JSONL journal.
    * @param {Object} record
    */
   const recordPerpFill = (record) => {

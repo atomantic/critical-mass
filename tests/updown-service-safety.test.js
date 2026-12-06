@@ -478,6 +478,22 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.equal(calls.find(c => c.name === 'recordPerpFill').payload.action, 'OPEN')
   })
 
+  it('NO_TRADE_ZONE keeps an open perp long alive and exposes it for SELL exits', async t => {
+    const { service, cycle } = await cycleHarness(t)
+    cycle({ type: 'BUY', score: 30 })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const ntz = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(ntz.find(c => c.name === 'compute').payload.position, { direction: 'up' })
+    assert.equal(ntz.find(c => c.name === 'updown:indicators').payload.action, 'HOLD')
+    assert.equal(ntz.find(c => c.name === 'updown:signal').payload.filled, false)
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const exit = cycle({ type: 'SELL', score: -30, noTradeZone: true })
+    assert.equal(exit.find(c => c.name === 'recordPerpFill').payload.action, 'CLOSE')
+    assert.equal(service.getStatus().perp.contracts, 0)
+  })
+
   it('NO_TRADE_ZONE does not break consecutive-type history debounce', async t => {
     const { service, cycle } = await cycleHarness(t)
     cycle()

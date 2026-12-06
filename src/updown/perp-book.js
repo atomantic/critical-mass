@@ -1,11 +1,10 @@
 // @ts-check
 /**
- * Simulated 0.01-BTC-per-contract perpetual-long book.
+ * Simulated single-lot 0.01-BTC perpetual-long book (OPEN / HOLD / CLOSE).
  *
- * Every OPEN or ADD buys one 0.01 BTC contract. CLOSE sells the entire book.
- * Same-side repeats (BUY staying BUY, or BUY→STRONG_BUY) do not
- * pyramid — a new fill requires a side change (Hold→Buy while already long
- * is ADD; Buy→Sell is CLOSE).
+ * OPEN buys one 0.01 BTC contract when flat. While long, BUY/STRONG_BUY and
+ * NO_TRADE_ZONE are HOLD (no pyramiding; keep the open contract through the
+ * no-trade zone). SELL/STRONG_SELL or NEUTRAL is CLOSE and flattens the book.
  *
  * P&L includes adverse execution slippage and a USD fee per contract per side
  * when configured. Open P&L estimates the net proceeds of flattening at the mark.
@@ -129,40 +128,36 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
   }
 
   /**
-   * The action for a published type given this book. A same-side repeat fills
-   * nothing, so it is HOLD rather than the OPEN/ADD it would otherwise read as.
+   * The action for a published type given this book.
    * @param {string} type
-   * @returns {'OPEN'|'ADD'|'HOLD'|'CLOSE'}
+   * @returns {'OPEN'|'HOLD'|'CLOSE'}
    */
-  const actionFor = (type) => {
-    const action = resolveAction(type, isLong())
-    return action !== 'CLOSE' && signalSide(type) === lastSide ? 'HOLD' : action
-  }
+  const actionFor = (type) => resolveAction(type, isLong())
 
   /**
-   * Apply a published engine type at `price`. Same-side repeats do not fill.
+   * Apply a published engine type at `price`. Single-lot: BUY while already
+   * long is HOLD (no fill); NO_TRADE_ZONE while long is HOLD (keeps the open
+   * contract until a genuine SELL/STRONG_SELL or post-zone NEUTRAL closes it).
    * @param {string} type - BUY / STRONG_BUY / NEUTRAL / SELL / STRONG_SELL / NO_TRADE_ZONE
    * @param {number} price
    * @param {number} [ts]
-   * @returns {{action: 'OPEN'|'ADD'|'HOLD'|'CLOSE', fill: Object|null, trade: Object|null}}
+   * @returns {{action: 'OPEN'|'HOLD'|'CLOSE', fill: Object|null, trade: Object|null}}
    */
   const applySignal = (type, price, ts = Date.now()) => {
     const action = actionFor(type)
-    // CLOSE must flatten even if lastSide is already HOLD (BUY faded to NEUTRAL).
-    if (action === 'CLOSE') return applyFill(action, price, ts)
-    if (signalSide(type) === lastSide) {
+    if (action === 'HOLD') {
+      if (signalSide(type) === 'HOLD') lastSide = 'HOLD'
       return { action, fill: null, trade: null }
     }
     return applyFill(action, price, ts)
   }
 
   /**
-   * Replay a journaled fill. Unlike applySignal this does not skip same-side
-   * repeats — JSONL only records actual fills, so OPEN then ADD must both land
-   * even with no intervening HOLD row.
-   * @param {'OPEN'|'ADD'|'HOLD'|'CLOSE'} action
+   * Apply a single-lot paper fill (`OPEN` / `HOLD` / `CLOSE`).
+   * @param {'OPEN'|'HOLD'|'CLOSE'} action
    * @param {number} price
    * @param {number} [ts]
+   * @returns {{action: 'OPEN'|'HOLD'|'CLOSE', fill: Object|null, trade: Object|null}}
    */
   const applyFill = (action, price, ts = Date.now()) => {
     if (action === 'HOLD') {
@@ -191,7 +186,6 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
         pnl,
         openedAt: lots[0].entryTs,
         closedAt: ts,
-        adds: n - 1,
         contractSizeBtc: PERP_CONTRACT_SIZE_BTC,
         btcSize: round8(n * PERP_CONTRACT_SIZE_BTC),
       }
@@ -209,7 +203,8 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
     if (!Number.isFinite(price) || price <= 0) {
       return { action, fill: null, trade: null }
     }
-    if (action === 'OPEN' || action === 'ADD') {
+    if (action === 'OPEN') {
+      if (isLong()) return { action: 'HOLD', fill: null, trade: null }
       lastSide = 'BUY'
       open = true
       const executionPrice = executionAt(price, 1)
