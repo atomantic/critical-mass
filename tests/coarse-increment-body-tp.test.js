@@ -415,6 +415,85 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
     assert.equal(adopted.tracked, true);
     assert.equal(exec.getPendingOrdersList().find((o) => o.orderId === 'tp-intent-adopt')?.size, 50);
   });
+
+  it('cancels when adapter-floored limitPrice breaks $0.01 floor, marks unresolved cancels with needsTpReprice, and avoids zeroed marker on filled cancel', async () => {
+    const pair = nextPair();
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    // Planned 50 @ $10.20 clears $0.01 (+$0.49), but coarse quoteIncrement=1 floors limitPrice to $10 (-$9.50).
+    eng.updateConfig({ tpMinPercent: 2, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+    eng._test.setRunning(true);
+    eng._test.setProductDetails({ baseMinSize: '1', baseIncrement: '1', quoteIncrement: '0.01' });
+
+    const cancelled = [];
+    let getOrderOutcome = () => ({ status: 'CANCELLED', filledSize: 0 });
+    const adapter = {
+      name: 'coinbase',
+      getOpenOrders: async () => [],
+      placeLimitSell: async (_productId, baseAmount, _price, opts) => ({
+        success: true,
+        orderId: `tp-quote-${cancelled.length + 1}`,
+        clientOrderId: opts.clientOrderId,
+        status: 'OPEN',
+        baseSize: baseAmount,
+        limitPrice: 10,
+      }),
+      cancelOrder: async (orderId) => { cancelled.push(orderId); return { success: true }; },
+      getOrder: async () => getOrderOutcome(),
+    };
+    eng._test.setAdapter(adapter);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    executors.push(exec);
+    eng._test.setOrderExecutor(exec);
+
+    const pos = eng._getPositionState();
+    const body = makeBody({ id: 'b-quote-floor', assetQty: 50.9, avgPrice: 10, costBasis: 509 });
+    pos.celestialBodies = [body];
+    pos.totalAsset = 50.9;
+    pos.totalCostBasis = 509;
+
+    // 1. Clean cancel clears tpOrderId and needsTpReprice.
+    await eng._test.placeTakeProfitOrder();
+    assert.deepEqual(cancelled, ['tp-quote-1']);
+    assert.equal(body.tpOrderId, null);
+    assert.equal(body.needsTpReprice, undefined);
+
+    // 2. Unresolved cancel keeps tpOrderId, stores placed limitPrice, and sets needsTpReprice=true.
+    eng._test.setOrderExecutor({
+      placeBodyTpOrder: async (qty, _price, _bodyId, _avg, opts) => {
+        const accepted = { orderId: 'tp-unresolved-1', baseSize: qty, limitPrice: 10 };
+        if (opts?.onAccepted) await opts.onAccepted(accepted);
+        return { success: true, ...accepted };
+      },
+      cancelBodyTpOrder: async () => ({ cancelled: false, filled: false, filledSize: 0 }),
+      getPendingCounts: () => ({ total: 1 }),
+    });
+    await eng._test.placeTakeProfitOrder();
+    assert.equal(body.tpOrderId, 'tp-unresolved-1');
+    assert.equal(body.tpPrice, 10);
+    assert.equal(body.needsTpReprice, true, 'unresolved underwater cancel sets needsTpReprice so reconcile retries');
+    const persisted = loadFundRegimeState('coinbase', pair)?.position?.celestialBodies?.find((b) => b.id === 'b-quote-floor');
+    assert.equal(persisted?.needsTpReprice, true);
+
+    // 3. Filled cancel retains ownership without writing a zeroed pendingTpCancelExecution marker.
+    body.tpOrderId = null;
+    body.tpPrice = 0;
+    body.assetOnOrder = 0;
+    delete body.needsTpReprice;
+    eng._test.setOrderExecutor({
+      placeBodyTpOrder: async (qty, _price, _bodyId, _avg, opts) => {
+        const accepted = { orderId: 'tp-filled-cancel-1', baseSize: qty, limitPrice: 10 };
+        if (opts?.onAccepted) await opts.onAccepted(accepted);
+        return { success: true, ...accepted };
+      },
+      cancelBodyTpOrder: async () => ({ cancelled: false, filled: true, filledSize: 50 }),
+      getPendingCounts: () => ({ total: 1 }),
+    });
+    await eng._test.placeTakeProfitOrder();
+    assert.equal(body.tpOrderId, 'tp-filled-cancel-1');
+    assert.equal(body.pendingTpCancelExecution, undefined, 'filled outcome does not write a zeroed cancel-execution marker');
+    assert.equal(body.needsTpReprice, undefined);
+  });
 });
 
 describe('coarse baseIncrement 100% TP fill classification, holdback booking, and orphan reconcile (#2811)', () => {

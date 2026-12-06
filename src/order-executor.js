@@ -917,8 +917,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {number} tpPrice - Take-profit price
    * @param {string} bodyId - Celestial body ID
    * @param {number} [_avgBuyPrice] - Dry-run executor only; positional parity
-   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number}) => void|Promise<void>)|null}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
-   * @returns {Promise<{success: boolean, orderId?: string, baseSize?: number, errorMessage?: string}>}
+   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
+   * @returns {Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string}>}
    */
   const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, _avgBuyPrice, { onAccepted = null } = {}) => {
     const release = await acquireBodyTpMutex(bodyId);
@@ -952,26 +952,33 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         const baseSize = hasAdapterBaseSize
           ? roundAsset(adapterBaseSize)
           : (reconciledWithoutSize ? undefined : roundedQty);
+        const adapterLimitPrice = 'limitPrice' in result ? result.limitPrice : undefined;
+        const hasAdapterLimitPrice = Number.isFinite(adapterLimitPrice) && adapterLimitPrice > 0;
+        const reconciledWithoutPrice = 'reconciled' in result && result.reconciled === true && !hasAdapterLimitPrice;
+        const limitPrice = hasAdapterLimitPrice
+          ? adapterLimitPrice
+          : (reconciledWithoutPrice ? undefined : roundedPrice);
         const trackedSize = baseSize ?? roundedQty;
-        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${trackedSize} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`, {
+        const trackedPrice = limitPrice ?? roundedPrice;
+        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${trackedSize} ${baseCurrency} @ ${fmtPrice(trackedPrice)} (body=${bodyId.slice(-8)})`, {
           bodyId,
           orderId: result.orderId,
           orderType: 'body_tp',
           assetQty: trackedSize,
           baseCurrency,
-          price: roundedPrice,
+          price: trackedPrice,
         });
         orderState.trackBodyTp(bodyId, {
           tpOrderId: result.orderId,
           assetQty: trackedSize,
-          tpPrice: roundedPrice,
+          tpPrice: trackedPrice,
         });
 
         pendingOrders.set(result.orderId, {
           type: 'body_tp',
-          price: roundedPrice,
+          price: trackedPrice,
           size: trackedSize,
-          sizeUsdc: trackedSize * roundedPrice,
+          sizeUsdc: trackedSize * trackedPrice,
           placedAt: Date.now(),
         });
 
@@ -979,6 +986,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           success: true,
           orderId: result.orderId,
           ...(baseSize === undefined ? {} : { baseSize }),
+          ...(limitPrice === undefined ? {} : { limitPrice }),
         };
       }
 
