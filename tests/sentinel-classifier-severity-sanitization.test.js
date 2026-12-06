@@ -51,11 +51,11 @@ describe('Sentinel AI reply parsing', () => {
     assert.equal(result?.severity, 'warning');
   });
 
-  for (const [name, options, reason] of [
+  for (const [name, options, reason] of /** @type {const} */ ([
     ['missing provider file', { beforeRead: () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); } }, 'No enabled API provider is configured'],
     ['missing provider', { providersContent: '{"providers":{}}' }, 'No enabled API provider is configured'],
     ['invalid provider', { providersContent: '{"providers":{"active":{"enabled":true,"type":"api","endpoint":"bad"}}}' }, 'Provider endpoint must be a valid URL'],
-  ]) {
+  ])) {
     it(`warns once per poll for a ${name}`, async () => {
       const warnings = [];
       const { classifier, dispatchCount } = loadClassifier({

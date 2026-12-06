@@ -198,7 +198,7 @@ const scoreVWAP = (price, vwap, atr, trendBias = 'neutral') => {
 
 /**
  * Score momentum acceleration (-100 to +100)
- * @param {{roc3: number, roc10: number, acceleration: string, magnitude: number, direction: string}} momentum
+ * @param {{acceleration: string, magnitude: number, direction: string}|null} momentum
  * @param {number|null} rsi - RSI value for context; null when insufficient data (issue #212B —
  *   must not be treated as 0, which would coerce truthy in `rsi < 35` and read as oversold)
  * @returns {number}
@@ -808,7 +808,7 @@ const applyMacroTrendDampener = (compositeScore, trendFilter, weeklyTrend) => {
  * @param {{getCandles: (tf: string) => Array}} candleAggregator
  * @param {number} lastPivotDayTs - Previously cached pivot day timestamp
  * @param {PivotLevels|null} cachedPivots - Previously cached pivot levels
- * @returns {{compositeScore: number, pivotPoints: object|null, cachedPivots: PivotLevels|null, lastPivotDayTs: number}}
+ * @returns {{compositeScore: number, pivotPoints: ReturnType<typeof computePivotDampening>|null, cachedPivots: PivotLevels|null, lastPivotDayTs: number}}
  */
 const applyDailyPivotDampener = (compositeScore, candles1d, candleAggregator, lastPivotDayTs, cachedPivots) => {
   let pivotPoints = null;

@@ -109,7 +109,7 @@ const validateTradeDescription = (body) => {
  * exceeded instead of buffering an unbounded amount of attacker-controlled
  * data into memory (issue #215-B: unbounded body read -> memory-exhaustion
  * DoS on the process that also runs the trade scheduler).
- * @param {import('http').IncomingMessage} req
+ * @param {AsyncIterable<Buffer|Uint8Array> & Pick<import('http').IncomingMessage, 'headers'>} req
  * @param {number} maxBytes
  * @returns {Promise<Buffer>}
  */
@@ -158,7 +158,7 @@ const parseExpiryToMs = (value) => {
 };
 
 /**
- * @param {import('express').Express} app
+ * @param {import('./route-utils').RouteRegistrar} app
  * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
 const registerUpdownRoutes = (app, deps) => {

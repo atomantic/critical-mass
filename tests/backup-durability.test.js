@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** Observe actual fsync/rename calls while still performing the real I/O. */
-const observePublication = (fail = () => false) => {
+const observePublication = (fail = (_file) => false) => {
   const descriptors = new Map();
   const events = [];
   const open = fs.openSync, close = fs.closeSync, sync = fs.fsyncSync, rename = fs.renameSync;

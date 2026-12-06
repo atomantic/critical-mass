@@ -1,4 +1,6 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, mock, afterEach, after } = require('node:test');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
@@ -9,6 +11,7 @@ const isolatedData = createIsolatedDataDir('cm-order-executor-test');
 after(() => isolatedData.cleanup());
 const assert = require('node:assert/strict');
 
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createOrderExecutor } = require('../src/order-executor');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/health-monitor');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
@@ -22,7 +25,7 @@ const path = require('node:path');
 // by these tests is filled in; everything else defaults harmlessly.
 const baseConfig = () => ({
   orderStaleMs: 60_000,
-  cancelRateLimitMs: 0,
+  entryOffsetBps: 10,
 });
 
 /**
@@ -42,7 +45,7 @@ describe('partial fill callback ownership', () => {
     for (const failure of ['incomplete', 'rejection', 'throw']) {
       let calls = 0;
       const adapter = makeAdapter({ status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.01 });
-      const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {
+      const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
         onFillDetected: () => {
           if (++calls > 1) return;
           if (failure === 'incomplete') return Promise.resolve(false);
@@ -70,7 +73,7 @@ describe('partial fill callback ownership', () => {
     let calls = 0;
     let status = { status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.01 };
     const adapter = { getOrder: async () => status };
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
       onFillDetected: () => ++calls === 1 ? olderBooking : Promise.resolve(),
     });
     exec.restorePendingOrder('partial-overlap', { type: 'entry', placedAt: Date.now() });
@@ -91,7 +94,7 @@ describe('partial fill callback ownership', () => {
     let status = { status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.01 };
     const fills = [];
     const cancellations = [];
-    const exec = createOrderExecutor('coinbase', baseConfig(), { getOrder: async () => status }, 'BTC-USDC', {
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({ getOrder: async () => status }), 'BTC-USDC', {
       onFillDetected: (_id, fill) => { fills.push(fill); return Promise.resolve(false); },
       onEntryCancelled: (_id, info) => cancellations.push(info),
     });
@@ -122,7 +125,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     process.on('unhandledRejection', onUnhandled);
     try {
       const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0.05, completionPercentage: 50, side: 'SELL' });
-      const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+      const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
         onFillDetected: () => Promise.reject(new Error('boom')),
       });
       exec.restorePendingOrder('order-throw', {
@@ -143,7 +146,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     // catch-up call, those fills are silently dropped from the ledger.
     const captured = [];
     const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0.05, completionPercentage: 50, side: 'SELL' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-abc', {
@@ -168,7 +171,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     // The engine gates healthMonitor.recordOrderUpdate() on result.polled so a
     // dead order-status REST path can't masquerade as a live order feed.
     const okAdapter = makeAdapter({ status: 'OPEN', filledSize: 0, completionPercentage: 0, side: 'SELL' });
-    const okExec = createOrderExecutor('gemini', baseConfig(), okAdapter, 'ETH-USD', {});
+    const okExec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(okAdapter), 'ETH-USD', {});
     okExec.restorePendingOrder('o1', { type: 'body_tp', price: 2400, size: 0.1, sizeUsdc: 240, placedAt: Date.now() });
     const okResult = await okExec.checkPendingOrderFills();
     assert.equal(okResult.polled, 1, 'a successful getOrder counts as a poll');
@@ -181,13 +184,13 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
       placeLimitSell: async () => { throw new Error('nope'); },
       getOrderFills: async () => [],
     };
-    const deadExec = createOrderExecutor('gemini', baseConfig(), deadAdapter, 'ETH-USD', {});
+    const deadExec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(deadAdapter), 'ETH-USD', {});
     deadExec.restorePendingOrder('o2', { type: 'body_tp', price: 2400, size: 0.1, sizeUsdc: 240, placedAt: Date.now() });
     const deadResult = await deadExec.checkPendingOrderFills();
     assert.equal(deadResult.polled, 0, 'a fully-failing order feed must report zero successful polls');
 
     // No pending orders → zero round-trips → polled=0
-    const emptyExec = createOrderExecutor('gemini', baseConfig(), okAdapter, 'ETH-USD', {});
+    const emptyExec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(okAdapter), 'ETH-USD', {});
     const emptyResult = await emptyExec.checkPendingOrderFills();
     assert.equal(emptyResult.polled, 0, 'no pending orders means no liveness signal');
   });
@@ -198,7 +201,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     // processing.
     const captured = [];
     const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0, completionPercentage: 0, side: 'SELL' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-empty', {
@@ -231,7 +234,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
           : { status: 'CANCELLED', filledSize: 0, completionPercentage: 0, side: 'SELL' };
       },
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-tracker', {
@@ -263,7 +266,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
   it('routes partial fills through onFillDetected before clearing (entry/BUY order)', async () => {
     const captured = [];
     const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0.04, completionPercentage: 40, side: 'BUY' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-stale', {
@@ -286,7 +289,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
   it('skips onFillDetected when filledSize is zero (entry/BUY order)', async () => {
     const captured = [];
     const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0, completionPercentage: 0, side: 'BUY' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-clean', {
@@ -314,7 +317,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     // revisited by this loop, since none of the three branches matched.
     const captured = [];
     const adapter = makeAdapter({ status: 'EXPIRED', filledSize: 0.02, completionPercentage: 20, side: 'BUY' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     exec.restorePendingOrder('order-expired', {
@@ -342,7 +345,7 @@ describe('checkPendingOrderFills — CANCELLED with partial fills', () => {
     // fill with nothing left to rediscover it.
     const entryCancelledCalls = [];
     const adapter = makeAdapter({ status: 'CANCELLED', filledSize: 0.03, completionPercentage: 30, side: 'BUY' });
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: () => {},
       onEntryCancelled: (orderId, info) => entryCancelledCalls.push({ orderId, filledSize: info?.filledSize }),
     });
@@ -374,7 +377,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'FILLED', completionPercentage: 100, filledSize: 0.1, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     restoreEntry(exec, 'entry-filled');
@@ -397,7 +400,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'OPEN', completionPercentage: 0, filledSize: 0, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     restoreEntry(exec, 'entry-open');
@@ -416,7 +419,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'EXPIRED', completionPercentage: 20, filledSize: 0.02, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -444,7 +447,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
           return observed ? { status: observed, filledSize: 0 } : null;
         },
       };
-      const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+      const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
         onFillDetected: (id, status) => captured.push([id, status.filledSize]),
       });
       restoreEntry(exec, 'eventual-cancel');
@@ -465,7 +468,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
         cancelOrder: async () => ({ success: false }),
         getOrder: async () => ({ status: 'FILLED', filledSize: 0.1, side: 'BUY' }),
       };
-      const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+      const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
         onFillDetected: async (id) => {
           await new Promise(setImmediate);
           if (id === 'first') throw new Error('failed booking');
@@ -493,7 +496,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => ({ success: true }),
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0.004, filledValue: 9.2, averageFilledPrice: 2300, totalFees: 0.01, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -520,7 +523,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => ({ success: true }),
       getOrder: async () => ({ status: 'FILLED', completionPercentage: 100, filledSize: 0.1, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -553,7 +556,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
         : { status: 'CANCELLED', filledSize: 0, side: 'BUY' },
     };
     const captured = [];
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
 
@@ -582,7 +585,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async () => { throw new Error('network blip'); },
       getOrder: async () => ({ status: 'FILLED', completionPercentage: 100, filledSize: 0.1, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     restoreEntry(exec, 'entry-threw');
@@ -603,7 +606,7 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
       cancelOrder: async (orderId) => { cancelledIds.push(orderId); return { success: true }; },
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     const placedAt = Date.now();
     exec.restorePendingOrder('e-1', { type: 'entry', price: 100, size: 1, sizeUsdc: 100, placedAt });
     exec.restorePendingOrder('l-1', { type: 'ladder_entry', price: 99, size: 1, sizeUsdc: 99, placedAt });
@@ -619,7 +622,7 @@ describe('getPendingCounts — ladder_entry visibility (issue #107 M5)', () => {
   const adapter = makeAdapter({ status: 'OPEN' });
 
   it('counts ladder_entry orders separately from entry orders', () => {
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     exec.restorePendingOrder('e-1', { type: 'entry', price: 100, size: 1, sizeUsdc: 100, placedAt: Date.now() });
     exec.restorePendingOrder('l-1', { type: 'ladder_entry', price: 99, size: 1, sizeUsdc: 99, placedAt: Date.now() });
     exec.restorePendingOrder('l-2', { type: 'ladder_entry', price: 98, size: 1, sizeUsdc: 98, placedAt: Date.now() });
@@ -633,7 +636,7 @@ describe('getPendingCounts — ladder_entry visibility (issue #107 M5)', () => {
   });
 
   it('reports zero ladderEntries when only reactive entries rest', () => {
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     exec.restorePendingOrder('e-1', { type: 'entry', price: 100, size: 1, sizeUsdc: 100, placedAt: Date.now() });
     const counts = exec.getPendingCounts();
     assert.equal(counts.entries, 1);
@@ -655,7 +658,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
 
   it('cancelBodyTpOrder surfaces the partial sold qty on a cancelled-with-partials TP', async () => {
     const adapter = makeCancelAdapter({ status: 'CANCELLED', filledSize: 0.003, side: 'SELL' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     exec.restoreBodyTpOrder('body-1', 'tp-1', 0.01, 51000);
 
     const result = await exec.cancelBodyTpOrder('body-1', 'tp-1');
@@ -675,7 +678,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
       const clock = useVirtualClock(t);
       const captured = [];
       const adapter = makeCancelAdapter({ status, filledSize: 0.003, filledValue: 153, averageFilledPrice: 51000, totalFees: 0.02, side: 'SELL' });
-      const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {
+      const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
         onFillDetected: (id) => captured.push(id),
       });
       exec.restoreBodyTpOrder('body-shape', 'tp-shape', 0.01, 51000);
@@ -692,7 +695,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
 
   it('cancelBodyTpOrder reports filledSize 0 on a clean cancel (guard is specific)', async () => {
     const adapter = makeCancelAdapter({ status: 'CANCELLED', filledSize: 0, side: 'SELL' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     exec.restoreBodyTpOrder('body-2', 'tp-2', 0.01, 51000);
 
     const result = await exec.cancelBodyTpOrder('body-2', 'tp-2');
@@ -704,11 +707,12 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
   it('keeps a polled attached partial visible to a cancel that outlives body tracking', async () => {
     const started = Promise.withResolvers();
     const finish = Promise.withResolvers();
+    /** @type {import('./helpers/exchange-adapter-fixture').OrderEvidence} */
     let status = { status: 'PARTIALLY_FILLED', filledSize: 0.004, side: 'sell' };
-    const exec = createOrderExecutor('gemini', baseConfig(), {
-      cancelOrder: () => { started.resolve(); return finish.promise; },
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: () => { started.resolve(undefined); return finish.promise; },
       getOrder: async () => status,
-    }, 'ETH-USD', { isAttachedBodyTp: () => true });
+    }), 'ETH-USD', { isAttachedBodyTp: () => true });
     exec.restoreBodyTpOrder('body', 'tp', 0.02, 2400);
     const cancel = exec.cancelBodyTpOrder('body', 'tp');
     await started.promise;
@@ -724,7 +728,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
     let attached = true;
     const fills = [];
     const status = { status: 'PARTIALLY_FILLED', filledSize: 0.004, side: 'sell' };
-    const exec = createOrderExecutor('gemini', baseConfig(), { getOrder: async () => status }, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({ getOrder: async () => status }), 'ETH-USD', {
       isAttachedBodyTp: () => attached,
       onFillDetected: (id, fill) => fills.push([id, fill.filledSize]),
     });
@@ -756,7 +760,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
       placeLimitSell: async () => { throw new Error('nope'); },
       getOrderFills: async () => [],
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {});
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {});
     exec.restoreBodyTpOrder('body-3', 'tp-3', 0.02, 2400);
 
     await exec.checkPendingOrderFills(); // seeds partialFillTracker via the partial poll
@@ -767,15 +771,14 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
   });
 
   const withImmediateTimeouts = async (run) => {
-    const originalSetTimeout = global.setTimeout;
-    global.setTimeout = (callback) => {
+    const timer = mock.method(global, 'setTimeout', (callback) => {
       queueMicrotask(callback);
       return 0;
-    };
+    });
     try {
       return await run();
     } finally {
-      global.setTimeout = originalSetTimeout;
+      timer.mock.restore();
     }
   };
 
@@ -799,7 +802,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
               };
             },
           };
-          const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+          const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
           exec.restoreBodyTpOrder('body-terminal', 'tp-terminal', 0.01, 51000);
 
           assert.deepEqual(await exec.cancelBodyTpOrder('body-terminal'), {
@@ -830,7 +833,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
               return { status, filledSize: 0, side: 'SELL' };
             },
           };
-          const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+          const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
           exec.restoreBodyTpOrder('body-zero', 'tp-zero', 0.01, 51000);
 
           assert.deepEqual(await exec.cancelBodyTpOrder('body-zero'), {
@@ -854,7 +857,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
           cancelOrder: async () => ({ success: acknowledged }),
           getOrder: async () => ({ status: 'EXPIRED', completionPercentage: 100, filledSize: 0.01, side: 'SELL' }),
         };
-        const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+        const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
         exec.restoreBodyTpOrder('body-filled', 'tp-filled', 0.01, 51000);
 
         assert.deepEqual(await exec.cancelBodyTpOrder('body-filled'), {
@@ -874,7 +877,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
           cancelOrder: async () => ({ success: acknowledged }),
           getOrder: async () => ({ status: 'PENDING_CANCEL', filledSize: 0, side: 'SELL' }),
         };
-        const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+        const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
         exec.restoreBodyTpOrder('body-live', 'tp-live', 0.01, 51000);
 
         assert.deepEqual(await exec.cancelBodyTpOrder('body-live'), {
@@ -904,7 +907,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
             return statusResult.value;
           },
         };
-        const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+        const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
         exec.restoreBodyTpOrder('body-unknown', 'tp-unknown', 0.01, 51000);
 
         assert.deepEqual(await exec.cancelBodyTpOrder('body-unknown'), {
@@ -920,10 +923,10 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
 
   it('agrees with polling when the same zero-fill EXPIRED order is already off-book', async () => {
     const status = { status: 'EXPIRED', filledSize: 0, completionPercentage: 0, side: 'SELL' };
-    const cancelExec = createOrderExecutor('coinbase', baseConfig(), {
+    const cancelExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({
       cancelOrder: async () => ({ success: true }),
       getOrder: async () => status,
-    }, 'BTC-USDC', {});
+    }), 'BTC-USDC', {});
     cancelExec.restoreBodyTpOrder('body-agreement', 'tp-agreement', 0.01, 51000);
     assert.deepEqual(await withImmediateTimeouts(() => cancelExec.cancelBodyTpOrder('body-agreement')), {
       cancelled: true,
@@ -934,7 +937,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
       totalFees: undefined,
     });
 
-    const pollExec = createOrderExecutor('coinbase', baseConfig(), { getOrder: async () => status }, 'BTC-USDC', {});
+    const pollExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({ getOrder: async () => status }), 'BTC-USDC', {});
     pollExec.restorePendingOrder('tp-agreement', { type: 'body_tp', price: 51000, size: 0.01, sizeUsdc: 510, placedAt: Date.now() });
     const polled = await pollExec.checkPendingOrderFills();
     assert.equal(polled.cancelled, 1);
@@ -952,7 +955,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     entryOffsetBps: 10,
     entryMaxRetries: 3,
     orderStaleMs: 30000,
-    cancelRateLimitMs: 0,
+
     maxOpenOrders: 20,
     ...over,
   });
@@ -965,7 +968,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       findOrderByClientOrderId: async () => ({ orderId: 'real-entry-1', status: 'OPEN' }),
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }), // immediate-cancel verify check
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const result = await clock.run(exec.placeEntryBid(1000, 100_000, 100_010));
 
@@ -980,11 +983,11 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     let placements = 0;
     let staleChecks = 0;
     let replacementExpired = false;
-    const exec = createOrderExecutor('gemini', configFor(), {
+    const exec = createOrderExecutor('gemini', configFor(), exchangeAdapterFixture({
       placeLimitBuy: async () => ({ success: true, orderId: `bid-${++placements}` }),
       getOrder: async id => ({ status: id === 'bid-1' || replacementExpired ? 'EXPIRED' : 'OPEN', filledSize: 0 }),
       getBidAsk: async () => ({ bid: 100, ask: 101 }),
-    }, 'TEST-USD', {
+    }), 'TEST-USD', {
       withStaleCheckFence: async run => { staleChecks++; await run(); },
       onEntryCancelled: id => cancelled.push(id),
     });
@@ -1004,10 +1007,10 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     let placed = 0;
     let verifyingPlacement = true;
     const captured = [];
-    const exec = createOrderExecutor('gemini', configFor(), {
+    const exec = createOrderExecutor('gemini', configFor(), exchangeAdapterFixture({
       placeLimitBuy: async () => ({ success: true, orderId: `rung-${++placed}` }),
       getOrder: async id => ({ status: 'EXPIRED', side: 'buy', filledSize: id === 'rung-2' && verifyingPlacement ? 0.001 : 0 }),
-    }, 'TEST-USD', { onFillDetected: (id, status) => captured.push([id, status.filledSize]) });
+    }), 'TEST-USD', { onFillDetected: (id, status) => captured.push([id, status.filledSize]) });
     const levels = [0, 1].map(index => ({ index, price: 100 - index, sizeUsdc: 10, assetQty: 0.1 }));
     const result = await clock.run(exec.placeLadderOrders(levels));
     assert.equal(result.failedCount, 1);
@@ -1021,7 +1024,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
   it('placeEntryBid rejects an invalid bid/ask before touching the exchange (#1336)', async () => {
     let placeCalls = 0;
     const adapter = { placeLimitBuy: async () => { placeCalls++; return { orderId: 'x' }; } };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     for (const [bid, ask] of [[0, 0], [100, 0], [0, 100], [NaN, 100], [101, 100]]) {
       const result = await exec.placeEntryBid(1000, bid, ask);
       assert.equal(result.success, false);
@@ -1036,7 +1039,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       placeLimitSell: async () => { placeCalls++; throw unknownError('coid-body-1'); },
       findOrderByClientOrderId: async () => ({ orderId: 'real-body-1', status: 'OPEN' }),
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const handedOff = [];
     const result = await exec.placeBodyTpOrder(0.01, 55000, 'body-x', undefined, {
@@ -1056,7 +1059,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       findOrderByClientOrderId: async () => ({ orderId: 'real-ladder-1', status: 'OPEN' }),
       getOrder: async () => ({ status: 'OPEN' }), // ladder's own immediate-cancel verify check
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const { orders, failedCount } = await exec.placeLadderOrders([
       { index: 0, price: 90000, sizeUsdc: 900, assetQty: 0.01 },
@@ -1075,7 +1078,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       placeLimitSell: async () => { placeCalls++; throw unknownError('coid-tp-2'); },
       findOrderByClientOrderId: async () => null, // never landed on the exchange
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const result = await clock.run(exec.placeBodyTpOrder(0.01, 105000, 'body-x'));
 
@@ -1114,8 +1117,8 @@ describe('scheduleStaleOrderTimeout — per-order adaptive stale timeout (issue 
       entryOffsetBps: 10,
       entryMaxRetries: 3,
       orderStaleMs: 60_000, // unused — staleMs is passed per-call below
-      cancelRateLimitMs: 0,
-    }, adapter, 'ZZZ-TEST-678-adaptive', {});
+
+    }, exchangeAdapterFixture(adapter), 'ZZZ-TEST-678-adaptive', {});
 
     // A deep bid with a long per-order timeout — must NOT go stale within
     // this test's window. staleMs must exceed placeEntryBid's own fixed
@@ -1178,8 +1181,8 @@ describe('scheduleStaleOrderTimeout — refused cancel during stale check (issue
       entryOffsetBps: 10,
       entryMaxRetries: 3,
       orderStaleMs: 60_000, // unused — staleMs is passed per-call below
-      cancelRateLimitMs: 0,
-    }, adapter, 'ZZZ-TEST-674', {
+
+    }, exchangeAdapterFixture(adapter), 'ZZZ-TEST-674', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -1223,8 +1226,8 @@ describe('scheduleStaleOrderTimeout — refused cancel during stale check (issue
       entryOffsetBps: 10,
       entryMaxRetries: 3,
       orderStaleMs: 60_000,
-      cancelRateLimitMs: 0,
-    }, adapter, 'ZZZ-TEST-674-3', {
+
+    }, exchangeAdapterFixture(adapter), 'ZZZ-TEST-674-3', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -1269,8 +1272,8 @@ describe('scheduleStaleOrderTimeout — refused cancel during stale check (issue
       entryOffsetBps: 10,
       entryMaxRetries: 3,
       orderStaleMs: 60_000,
-      cancelRateLimitMs: 0,
-    }, adapter, 'ZZZ-TEST-678-tracker', {
+
+    }, exchangeAdapterFixture(adapter), 'ZZZ-TEST-678-tracker', {
       onFillDetected: (orderId2, status) => captured.push({ orderId: orderId2, status }),
     });
 
@@ -1299,7 +1302,7 @@ describe('scheduleStaleOrderTimeout — refused cancel during stale check (issue
     // with filledSize 0 — if the tracker leaked the 0.05 from step 1, this
     // would incorrectly report a partial fill.
     exec.restorePendingOrder(orderId, { type: 'entry', price: 2300, size: 0.1, sizeUsdc: 230, placedAt: Date.now() });
-    adapter.getOrder = async () => ({ status: 'CANCELLED', filledSize: 0, side: 'BUY' });
+    adapter.getOrder = async () => ({ status: 'CANCELLED', filledSize: 0, completionPercentage: 0, side: 'BUY' });
     await exec.checkPendingOrderFills();
 
     assert.equal(captured.length, 2, 'no stale partialFillTracker leak — the clean cancel must not fire onFillDetected a third time');
@@ -1330,7 +1333,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000, totalFees: 0.01, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       onEntryCancelled: (orderId) => entryCancelled.push(orderId),
     });
@@ -1357,7 +1360,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     restoreLadder(exec, 'ladder-clean');
@@ -1385,7 +1388,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000, totalFees: 0.01, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: async () => {
         await new Promise(r => setTimeout(r, 50));
         onFillDetectedResolved = true;
@@ -1407,7 +1410,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'FILLED', filledSize: 0.01, filledValue: 510, averageFilledPrice: 51000, totalFees: 0.5, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: (orderId, status) => captured.push({ orderId, status }),
     });
     restoreLadder(exec, 'ladder-full');
@@ -1435,7 +1438,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'PARTIALLY_FILLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000, totalFees: 0, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', { onFillDetected: async () => {} });
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', { onFillDetected: async () => {} });
     restoreLadder(exec, 'ladder-prorate');
     await exec.checkPendingOrderFills();
     adapter.getOrder = async () => ({ status: 'CANCELLED', filledSize: 0.006, filledValue: 306, averageFilledPrice: 51000, totalFees: 0.6, side: 'BUY' });
@@ -1457,7 +1460,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => status,
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       getRecordedSizeForOrder: () => recordedSize,
       onFillDetected: (_orderId, fillStatus) => {
         if (fillStatus.status === 'PARTIALLY_FILLED') {
@@ -1487,7 +1490,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'PARTIALLY_FILLED', filledSize: 0.004, filledValue: 200, averageFilledPrice: 50000, totalFees: 0, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', { onFillDetected: async () => {} });
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', { onFillDetected: async () => {} });
     restoreLadder(exec, 'ladder-cheap-first'); // limit 51000
     await exec.checkPendingOrderFills();
     adapter.getOrder = async () => ({ status: 'FILLED', filledSize: 0.006, filledValue: 302, averageFilledPrice: 50333.33, totalFees: 0, side: 'BUY' });
@@ -1515,7 +1518,7 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
       cancelOrder: async () => ({ success: false }),
       getOrder: async () => ({ status: 'CANCELLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000, totalFees: 0.01, side: 'BUY' }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'ETH-USD', {
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       onFillDetected: async () => {
         // Sample pendingOrders state from INSIDE the callback — this runs
         // while cancelAllLadderOrders' await is still pending.
@@ -1536,7 +1539,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
     entryOffsetBps: 10,
     entryMaxRetries: 3,
     orderStaleMs: 30000,
-    cancelRateLimitMs: 0,
+
     maxOpenOrders: 20,
   });
   const tick = () => new Promise((r) => setImmediate(r));
@@ -1544,7 +1547,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
   it('placeEntryBid submits nothing when admission is already closed', async () => {
     let placeCalls = 0;
     const adapter = { placeLimitBuy: async () => { placeCalls++; return { success: true, orderId: 'x' }; } };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const result = await exec.placeEntryBid(1000, 100_000, 100_010, 0, null, null, { isAdmitted: () => false });
 
@@ -1562,7 +1565,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
       placeLimitBuy: async () => { placeCalls++; return { success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY' }; },
       getBidAsk: () => prices.promise,
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const pending = exec.placeEntryBid(1000, 100_000, 100_010, 0, null, null, { isAdmitted: () => admitted });
     await tick();
@@ -1583,7 +1586,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
       placeLimitBuy: () => placed.promise,
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const pending = exec.placeEntryBid(1000, 100_000, 100_010, 0, null, null, { isAdmitted: () => admitted });
     await tick();
@@ -1608,7 +1611,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
       },
       getOrder: async () => ({ status: 'OPEN' }),
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const result = await exec.placeLadderOrders([
       { index: 0, price: 99_000, sizeUsdc: 100, assetQty: 0.001 },
@@ -1630,7 +1633,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
       placeLimitBuy: async () => { placeCalls++; return { success: true, orderId: `o-${placeCalls}` }; },
       getOrder: async () => ({ status: 'OPEN' }),
     };
-    const exec = createOrderExecutor('coinbase', configFor(), adapter, 'BTC-USDC');
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     const result = await exec.placeLadderOrders([
       { index: 0, price: 99_000, sizeUsdc: 100, assetQty: 0.001 },
       { index: 1, price: 98_000, sizeUsdc: 100, assetQty: 0.001 },
@@ -1669,7 +1672,7 @@ describe('stale-timeout cancel of restored and partially filled entry bids', () 
   it('arms the REMAINING stale window for a restored entry and cancels it when it elapses', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
     const adapter = makeStaleAdapter({ status: 'OPEN', filledSize: 0, completionPercentage: 0, side: 'BUY' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
 
     restoreEntry(exec, 'restored-1', 50_000); // 60s window, 50s already elapsed → 10s left
 
@@ -1687,7 +1690,7 @@ describe('stale-timeout cancel of restored and partially filled entry bids', () 
   it('arms the remainder of the entry\'s saved adaptive staleMs, not the global window, for a restored entry', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
     const adapter = makeStaleAdapter({ status: 'OPEN', filledSize: 0, completionPercentage: 0, side: 'BUY' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
 
     // 300s adaptive window with 50s elapsed: 250s left, well past the 60s global window.
     exec.restorePendingOrder('restored-deep', {
@@ -1711,7 +1714,7 @@ describe('stale-timeout cancel of restored and partially filled entry bids', () 
   it('gives an already-overdue restored entry a short grace period instead of cancelling instantly', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
     const adapter = makeStaleAdapter({ status: 'OPEN', filledSize: 0, completionPercentage: 0, side: 'BUY' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
 
     restoreEntry(exec, 'restored-overdue', 3 * 60 * 60_000);
 
@@ -1728,7 +1731,7 @@ describe('stale-timeout cancel of restored and partially filled entry bids', () 
   it('does not postpone the timer when the same entry is restored again (reconcile re-arm)', async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
     const adapter = makeStaleAdapter({ status: 'OPEN', filledSize: 0, completionPercentage: 0, side: 'BUY' });
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
 
     restoreEntry(exec, 'restored-twice', 50_000);
     mock.timers.tick(6_000);
@@ -1748,7 +1751,7 @@ describe('stale-timeout cancel of restored and partially filled entry bids', () 
       mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
       const adapter = makeStaleAdapter(resting, { status: 'CANCELLED', filledSize: 0.04, completionPercentage: 40, side: 'BUY' });
       const captured = [];
-      const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {
+      const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
         onFillDetected: (orderId, status) => captured.push({ orderId, status }),
       });
 
@@ -1780,7 +1783,7 @@ describe('getOrder lookup failures are logged, not swallowed', () => {
         cancelOrder: async () => { throw new Error('should not cancel'); },
         getOrderFills: async () => [],
       };
-      const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+      const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
       exec.restorePendingOrder('lookup-fail-1', { type: 'entry', price: 30000, size: 0.1, sizeUsdc: 3000, placedAt: Date.now() });
       exec.restorePendingOrder('lookup-fail-2', { type: 'entry', price: 30000, size: 0.1, sizeUsdc: 3000, placedAt: Date.now() });
 
@@ -1813,7 +1816,7 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
     entryOffsetBps: 10,
     entryMaxRetries: 3,
     orderStaleMs: 30000,
-    cancelRateLimitMs: 0,
+
     maxOpenOrders: 20,
     ...over,
   });
@@ -1851,7 +1854,7 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
     const clock = useVirtualClock(t); // entry bid's fixed post-place verify delay
     const PAIR = nextPair();
     const { sent, adapter } = recordingAdapter(PAIR, (side, _o, n) => ({ success: true, orderId: `${side}-${n}` }));
-    const exec = createOrderExecutor(EXCHANGE, configFor(), adapter, 'BTC-USDC', {}, PAIR);
+    const exec = createOrderExecutor(EXCHANGE, configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC', {}, PAIR);
 
     await clock.run(exec.placeEntryBid(1000, 100_000, 100_010));
     await exec.placeBodyTpOrder(0.01, 106_000, 'body-a');
@@ -1871,7 +1874,7 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
       lookups.push(clientOrderId);
       return { orderId: 'real-body-tp', status: 'OPEN', filledSize: 0 };
     };
-    const exec = createOrderExecutor(EXCHANGE, configFor(), adapter, 'BTC-USDC', {}, PAIR);
+    const exec = createOrderExecutor(EXCHANGE, configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC', {}, PAIR);
 
     const result = await exec.placeBodyTpOrder(0.01, 106_000, 'body-b');
 
@@ -1887,7 +1890,7 @@ describe('order-executor placements carry a fund-scoped client order id', () => 
     const { sent, adapter } = recordingAdapter(PAIR, (_side, _o, n) => (n === 1
       ? { success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY' }
       : { success: true, orderId: 'entry-2' }));
-    const exec = createOrderExecutor(EXCHANGE, configFor(), adapter, 'BTC-USDC', {}, PAIR);
+    const exec = createOrderExecutor(EXCHANGE, configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC', {}, PAIR);
 
     const result = await clock.run(exec.placeEntryBid(1000, 100_000, 100_010));
 
@@ -1907,7 +1910,7 @@ describe('safeCancelOrder is exposed for untracked orders (startup orphan cancel
       cancelOrder: async () => ({ success: true }),
       getOrder: async () => (++polls < 3 ? { status: 'OPEN', filledSize: 0 } : { status: 'CANCELLED', filledSize: 0.002, side: 'SELL' }),
     };
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     assert.equal(typeof exec.safeCancelOrder, 'function');
     const result = await clock.run(exec.safeCancelOrder('orphan-1'));
     assert.equal(result.cancelled, true);
@@ -1919,7 +1922,7 @@ describe('safeCancelOrder is exposed for untracked orders (startup orphan cancel
   it('reports unresolved when the order never reaches a terminal status', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = { cancelOrder: async () => ({ success: true }), getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) };
-    const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
     assert.deepEqual(await clock.run(exec.safeCancelOrder('orphan-2')), { cancelled: false, filled: false, filledSize: 0 });
   });
 });
@@ -1944,7 +1947,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
         };
       },
     };
-    const exec = createOrderExecutor('cryptocom', baseConfig(), adapter, 'BTC-USD', {});
+    const exec = createOrderExecutor('cryptocom', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
     const result = await exec.safeCancelOrder('filled-order-1');
     assert.deepEqual(result, {
       cancelled: false,
@@ -1971,7 +1974,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
         totalFees: 1.0,
       }),
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'BTC-USD', {});
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
     const result = await exec.safeCancelOrder('cancelled-order-1');
     assert.deepEqual(result, {
       cancelled: true,
@@ -2000,7 +2003,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
           : { status: 'CANCELLED', filledSize: 0 };
       },
     };
-    const exec = createOrderExecutor('gemini', baseConfig(), retryingAdapter, 'BTC-USD', {});
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(retryingAdapter), 'BTC-USD', {});
     const okResult = await clock.run(exec.safeCancelOrder('transient-ok'));
     assert.equal(okResult.cancelled, true);
     assert.equal(okResult.filled, false);
@@ -2015,7 +2018,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
       },
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     };
-    const exec2 = createOrderExecutor('cryptocom', baseConfig(), failingAdapter, 'BTC-USD', {});
+    const exec2 = createOrderExecutor('cryptocom', baseConfig(), exchangeAdapterFixture(failingAdapter), 'BTC-USD', {});
     const failResult = await clock.run(exec2.safeCancelOrder('transient-fail'));
     assert.deepEqual(failResult, { cancelled: false, filled: false, filledSize: 0 });
     assert.equal(exhaustedCalls, 3, 'initial attempt + maxAckRetries (2)');
@@ -2032,7 +2035,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
     for (const authErr of authErrors) {
       let getOrderCalls = 0;
       let cancelCalls = 0;
-      const healthMonitor = createHealthMonitor('cryptocom', {});
+      const healthMonitor = createHealthMonitor('cryptocom', REGIME_DEFAULTS);
       const rawAdapter = {
         cancelOrder: async () => { cancelCalls++; throw authErr; },
         getOrder: async () => { getOrderCalls++; return { status: 'FILLED', filledSize: 0.01 }; },
@@ -2072,7 +2075,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
         return { status: 'CANCELLED', side: 'BUY', filledSize: 0 };
       },
     };
-    const exec = createOrderExecutor('cryptocom', baseConfig(), adapter, 'BTC-USD', {});
+    const exec = createOrderExecutor('cryptocom', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
     exec.restorePendingOrder('rung-filled', { type: 'ladder_entry', price: 90000, size: 0.01, sizeUsdc: 900, placedAt: Date.now() });
     exec.restorePendingOrder('rung-cancelled', { type: 'ladder_entry', price: 88000, size: 0.01, sizeUsdc: 880, placedAt: Date.now() });
 
@@ -2086,10 +2089,10 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
 
     let authCancelCalls = 0;
     const authErr = Object.assign(new Error('Crypto.com API error: IP_ILLEGAL (code: 40103)'), { code: 40103 });
-    const authExec = createOrderExecutor('cryptocom', baseConfig(), {
+    const authExec = createOrderExecutor('cryptocom', baseConfig(), exchangeAdapterFixture({
       cancelOrder: async () => { authCancelCalls++; throw authErr; },
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
-    }, 'BTC-USD', {});
+    }), 'BTC-USD', {});
     authExec.restorePendingOrder('rung-1', { type: 'ladder_entry', price: 90000, size: 0.01, sizeUsdc: 900, placedAt: Date.now() });
     authExec.restorePendingOrder('rung-2', { type: 'ladder_entry', price: 88000, size: 0.01, sizeUsdc: 880, placedAt: Date.now() });
 
@@ -2109,8 +2112,8 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
       const cryptocomExec = createOrderExecutor('cryptocom', baseConfig(), cryptocom, 'BTC-USD', {});
       let cryptoCancelAttempt = 0;
 
-      global.fetch = async (_url, opts) => {
-        const req = JSON.parse(opts.body);
+      global.fetch = fetchFixture(async (_url, opts) => {
+        const req = parseFixtureJson(opts.body);
         if (req.method === 'private/cancel-order') {
           if (req.params.order_id === 'c-filled') {
             return { ok: false, status: 500, statusText: 'Internal Server Error', text: async () => JSON.stringify({ code: 316, message: 'NO_ACTIVE_ORDER' }) };
@@ -2141,7 +2144,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
           };
         }
         throw new Error(`unexpected cryptocom method ${req.method}`);
-      };
+      });
 
       const cFilled = await clock.run(cryptocomExec.safeCancelOrder('c-filled'));
       assert.deepEqual(cFilled, { cancelled: false, filled: true, filledSize: 0.02, filledValue: 1900, averageFilledPrice: 95000, totalFees: 3.8 });
@@ -2158,7 +2161,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
       const geminiExec = createOrderExecutor('gemini', baseConfig(), gemini, 'BTC-USD', {});
       let geminiCancelAttempt = 0;
 
-      global.fetch = async (url, opts) => {
+      global.fetch = fetchFixture(async (url, opts) => {
         const endpoint = new URL(url).pathname;
         const payload = JSON.parse(Buffer.from(opts.headers['X-GEMINI-PAYLOAD'], 'base64').toString());
         if (endpoint === '/v1/order/cancel') {
@@ -2191,7 +2194,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
           };
         }
         throw new Error(`unexpected gemini endpoint ${endpoint}`);
-      };
+      });
 
       const gFilled = await clock.run(geminiExec.safeCancelOrder('g-filled'));
       assert.deepEqual(gFilled, { cancelled: false, filled: true, filledSize: 0.01, filledValue: 960, averageFilledPrice: 96000, totalFees: 0 });

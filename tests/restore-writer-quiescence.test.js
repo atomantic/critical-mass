@@ -496,10 +496,7 @@ describe('settings route is wired to the quiescence gate', () => {
     let mtime = 0;
     mock.method(fs, 'statSync', (p) => {
       if (p === BASE_CONFIG_FILE) return { mtimeMs: ++mtime };
-      const err = new Error(`ENOENT: ${p}`);
-      // @ts-expect-error test fixture
-      err.code = 'ENOENT';
-      throw err;
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' });
     });
 
     let handler;
@@ -514,7 +511,7 @@ describe('settings route is wired to the quiescence gate', () => {
     const stageRestore = realPreflight
       ? undefined
       : async (filename, { logger, ...options }) => { preflightCalls.push({ filename, options }); return { ok: true, handle: { discard() {} } }; };
-    registerSettingsRoutes(app, { exchangeIPCMap: { coinbase: ipc }, rescheduleBackupTimer: () => {}, createRecoveryPoint, stageRestore, applyStaged: () => ({success: false, error: 'apply failed'}), ...extraDeps });
+    registerSettingsRoutes(app, { notifier: {}, runBackup: () => assert.fail('unexpected backup'), exchangeIPCMap: { coinbase: ipc }, rescheduleBackupTimer: () => {}, createRecoveryPoint, stageRestore, applyStaged: () => ({success: false, error: 'apply failed'}), ...extraDeps });
     return async (body = {}) => {
       const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
       await handler({ params: { filename: 'backup-2026-01-01.zip' }, body }, res);
@@ -557,7 +554,7 @@ describe('settings route is wired to the quiescence gate', () => {
       reload: () => order.push(`${name}:reload`),
       start: () => order.push(`${name}:start`),
     });
-    const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(upDipLifecycle({ upDipPaper: book('paper', false), upDipShadow: book('shadow', true) }).writers) } });
+    const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(upDipLifecycle({ upDipPaper: book('paper', false), upDipShadow: book('shadow', true), cryptocomCandles: null }).writers) } });
     await invoke();
     assert.deepEqual(order, ['paper:stop', 'shadow:stop', 'shadow:reload', 'shadow:start', 'paper:reload']);
   });
@@ -922,10 +919,10 @@ describe('engine-side maintenance window', () => {
 
   afterEach(() => engineMaintenance.setEngineMaintenance({ active: false }));
 
-  for (const [kind, setHeld] of [
+  for (const [kind, setHeld] of /** @type {const} */ ([
     ['restore quiescing', engineMaintenance.setEngineRestoreQuiescing],
     ['backup writer pause', engineMaintenance.setEngineBackupPaused],
-  ]) {
+  ])) {
     it(`returns 503 for status while held by ${kind}`, (t) => {
       setHeld(true);
       t.after(() => setHeld(false));
@@ -959,7 +956,7 @@ describe('engine-side maintenance window', () => {
     backup: ['engine:maintenance', 'engine:backup-pause', 'engine:backup-resume'],
   })[kind];
 
-  for (const kind of ['restore', 'backup']) {
+  for (const kind of /** @type {const} */ (['restore', 'backup'])) {
     // Reasons deliberately carry NO legacy prefix: only `kind` may drive policy.
     for (const reason of ['Operator maintenance', 'Restore from backup-1.zip', 'backup ' + kind, 'restore x']) {
       it(`kind "${kind}" gates channels independent of reason text (${reason})`, () => {
@@ -1069,8 +1066,10 @@ describe('engine IPC server enforces the maintenance window', () => {
     // this test indefinitely (#738). Matches the reserve-then-release
     // convention already used in tests/engine-trade-event-bridge.test.js.
     const reservation = net.createServer();
-    await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
-    const port = reservation.address().port;
+    await new Promise((resolve) => reservation.listen(0, '127.0.0.1', () => resolve(undefined)));
+    const address = reservation.address();
+    assert.ok(address && typeof address === 'object');
+    const port = address.port;
     await new Promise((resolve) => reservation.close(resolve));
 
     const server = createIPCServer(port, 'test-engine');
@@ -1184,7 +1183,7 @@ describe('release review restore failure boundaries', () => {
     process.env.EXCHANGE_NAME = 'coinbase';
     assert.equal(refuseDuringMaintenance('regime:start', 'coinbase'), null);
     assert.equal(refuseDuringMaintenance('regime:start', 'gemini').code, 'restore-incomplete-recovery');
-    const startup = (exchange) => guardIncompleteRestore({ dataDir: DATA_DIR, exchange, processLabel: exchange, logger: silentLogger, exit: assert.fail });
+    const startup = (exchange) => guardIncompleteRestore({ dataDir: DATA_DIR, exchange, processLabel: exchange, logger: silentLogger, exit: () => assert.fail('unexpected startup exit') });
     assert.equal(startup('coinbase').blocked, false);
     assert.equal(fs.existsSync(live), true, 'unaffected engine leaves foreign rollback for its owner');
     process.env.EXCHANGE_NAME = 'gemini';

@@ -13,10 +13,18 @@
  */
 
 /**
+ * @typedef {Pick<import('./regime-engine-context').RegimeEngineCore,
+ *   'exchange'|'pair'|'baseCurrency'|'logger'|'getPriceIncrement'|'placeBodyTp'> & {
+ *   config: Pick<import('./types').RegimeStrategyConfig, 'maxUsdcDeployed'|'maxCelestialBodies'|'maxOpenOrders'|'mergeProximityScale'>,
+ *   getOrderExecutor: () => Pick<import('./types').OrderExecutor, 'getPendingCounts'|'cancelBodyTpOrder'|'removeBodyTracking'>
+ * }} DryRunFillCore
+ */
+
+/**
  * @typedef {object} DryRunFillHandlerDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {DryRunFillCore} core
  * @property {typeof import('./celestial-hierarchy')} celestialHierarchy
- * @property {typeof import('./trade-events').tradeEvents} tradeEvents
+ * @property {Pick<typeof import('./trade-events').tradeEvents, 'emitTradeEvent'>} tradeEvents
  * @property {() => import('./types').RegimePositionState} getPositionState
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer

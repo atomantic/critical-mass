@@ -44,8 +44,10 @@ const seedPassword = (file, password = PASSWORD) => {
 
 const listen = async (app) => {
   const server = http.createServer(app);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const { port } = address;
   return { server, baseUrl: `http://127.0.0.1:${port}` };
 };
 
@@ -68,7 +70,7 @@ const withNodeEnv = async (value, run) => {
 // fixed by #530, feeding the same error middleware server.js registers.
 const buildThrowingApp = (buildError, { authenticated = true } = {}) => {
   const app = express();
-  if (authenticated) app.use((req, res, next) => { req.operator = { role: 'operator' }; next(); });
+  if (authenticated) app.use((req, res, next) => { Object.assign(req, { operator: { role: 'operator' } }); next(); });
   app.get('/api/boom', asyncRoute(async () => {
     throw buildError();
   }));
@@ -260,7 +262,7 @@ describe('API error response contract', () => {
   const pair = '?pair=BTC-USDC';
   const invalidRegime = { atrPeriod: 'yes', kFactor: 'fast' };
 
-  for (const [moduleName, method, route, expectedStatus, requestBody] of [
+  for (const [moduleName, method, route, expectedStatus, requestBody] of /** @type {const} */ ([
     ['ai-routes', 'POST', '/api/providers', 400, {}],
     ['arbitrage-routes', 'PUT', '/api/arbitrage/config', 400, { enabled: 'yes', quoteCurrencies: [] }],
     ['btc-feed-routes', 'GET', '/api/btc-feed/seconds?seconds=0', 400],
@@ -270,7 +272,7 @@ describe('API error response contract', () => {
     ['settings-routes', 'PUT', '/api/notifications/config', 400, { enabled: 'yes', rateLimitMs: 'fast' }],
     ['settings-routes', 'PUT', '/api/backups/config', 400, { enabled: 'yes', maxBackups: -1 }],
     ['updown-routes', 'PUT', '/api/updown/position', 400, {}],
-  ]) {
+  ])) {
     it(`${moduleName} returns an error envelope for ${method} ${route}`, async () => {
       await withRoutes(moduleName, deps, async (baseUrl) => {
         const res = await fetch(baseUrl + route, {
@@ -379,19 +381,19 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
     // `req.body` is genuinely `undefined` for both shapes below — no
     // `body: {}` harness default can stand in for them (that is what let this
     // whole class of 500 ship unnoticed).
-    const bodylessRequests = [
+    const bodylessRequests = /** @type {const} */ ([
       ['no body at all', {}],
       ['a non-JSON Content-Type', { headers: { 'Content-Type': 'text/plain' }, body: 'not json' }],
-    ];
+    ]);
 
     /** Endpoints whose own required-field check should now produce its documented 400. */
-    const documented400 = [
+    const documented400 = /** @type {const} */ ([
       ['keys-routes', {}, 'PUT', '/api/coinbase/keys', /required/i],
       ['exchange-routes', exchangeDeps, 'PUT', '/api/coinbase/config?pair=BTC-USDC', /must be an object/i],
       ['regime-routes', {}, 'POST', '/api/coinbase/regime/dismiss-fills?pair=BTC-USDC', /orderIds/i],
       ['updown-routes', updownDeps, 'PUT', '/api/updown/position', /required/i],
       ['updown-routes', updownDeps, 'POST', '/api/updown/trades', /required/i],
-    ];
+    ]);
 
     for (const [moduleName, deps, method, route, pattern] of documented400) {
       for (const [shape, init] of bodylessRequests) {
@@ -409,9 +411,9 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
      * This one has no documented 400 for an empty body. What must never
      * happen is the TypeError-driven 500.
      */
-    const neverFivexx = [
+    const neverFivexx = /** @type {const} */ ([
       ['updown-routes', updownDeps, 'PUT', '/api/updown/contract'],
-    ];
+    ]);
 
     for (const [moduleName, deps, method, route] of neverFivexx) {
       for (const [shape, init] of bodylessRequests) {
@@ -429,8 +431,8 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
 
 it('lets the removed backup config GET reach the API 404 handler', async () => {
   const app = express();
-  require('../src/routes/settings-routes')(app, {});
-  require('../src/routes/exchange-routes')(app, {});
+  require('../src/routes/settings-routes')(app, { exchangeIPCMap: {}, notifier: {}, rescheduleBackupTimer: () => {}, runBackup: () => assert.fail('unexpected backup') });
+  require('../src/routes/exchange-routes')(app, { exchangeIPCMap: {} });
   app.all('/api/*splat', (req, res) => res.status(404).json({ success: false, error: 'Not found' }));
 
   const { server, baseUrl } = await listen(app);

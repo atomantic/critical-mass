@@ -283,7 +283,7 @@ const isPostOnlyRejection = (errorOrMessage) => {
  * terminal status. A null/undefined/non-array listing (e.g. getOpenOrders
  * failed) is treated as inconclusive by the caller, never as "gone".
  *
- * @param {Array<{orderId?: string}>|null|undefined} openOrders - getOpenOrders result
+ * @param {unknown} openOrders - getOpenOrders result
  * @param {string} orderId
  * @returns {boolean}
  */
@@ -292,7 +292,7 @@ const isOrderStillOpen = (openOrders, orderId) =>
 
 /**
  * Only a complete open-orders listing can establish that an order is absent.
- * @param {Array<{orderId?: string}>|null|undefined} openOrders
+ * @param {unknown} openOrders - An incomplete or malformed listing is inconclusive
  * @param {string} orderId
  * @returns {boolean}
  */

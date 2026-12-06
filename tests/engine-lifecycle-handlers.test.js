@@ -47,6 +47,12 @@ const createFakeRegistry = () => {
  * its own start/stop calls into the shared `calls` log (tagged with the
  * fund they belong to) so tests can assert ordering against the
  * market-data-service calls the handlers also make.
+ * @param {Array<object>} calls
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {{startResult?: {success: boolean, error?: string, autoClosed?: boolean},
+ *   stopResult?: {error?: string}, stopThrows?: Error|null,
+ *   status?: {mode?: string, isRunning?: boolean}}} [options]
  */
 const createFakeEngine = (calls, exchange, pair, { startResult = { success: true }, stopResult = {}, stopThrows = null, status = { mode: 'RUNNING' } } = {}) => ({
   start: async () => {
@@ -320,6 +326,7 @@ describe('engine-lifecycle-handlers', () => {
 
     it('uses the latest dry-run setting after the standalone consumer drains', async () => {
       let dryRun = false;
+      /** @type {PromiseWithResolvers<void>} */
       const fenceStarted = Promise.withResolvers();
       const fenceCompleted = Promise.withResolvers();
       const h = createHarness({
@@ -439,10 +446,10 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 1);
     });
 
-    for (const [label, makeStopBehavior] of [
+    for (const [label, makeStopBehavior] of /** @type {const} */ ([
       ['engine.stop() rejects', () => ({ stopThrows: new Error('flush failed') })],
       ['engine.stop() resolves with {error}', () => ({ stopResult: { error: 'flush failed' } })],
-    ]) {
+    ])) {
       it(`on ${label}: returns failure, retains ownership, starts no second writer, and does not persist false`, async () => {
         const h = createHarness();
         h.regimeEngines.set(fundKey(EXCHANGE, PAIR_A), createFakeEngine(h.calls, EXCHANGE, PAIR_A, makeStopBehavior()));
@@ -648,9 +655,16 @@ const retryHarness = (overrides = {}) => {
   const timers = new Map();
   let timerId = 0;
   const h = createHarness({ setTimer: (run, delay) => { const id = ++timerId; timers.set(id, { run, delay }); return id; }, clearTimer: id => timers.delete(id), isPaused: () => false, ...overrides });
-  h.timers = timers;
-  h.fire = async () => { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.run(); await settle(); };
-  return h;
+  return {
+    ...h,
+    timers,
+    async fire() {
+      const [id, timer] = timers.entries().next().value;
+      timers.delete(id);
+      timer.run();
+      await settle();
+    },
+  };
 };
 
 describe('automatic fund startup supervision', () => {

@@ -7,7 +7,7 @@ const path = require('node:path');
 const fundPaths = require('../src/fund-paths');
 const configUtils = require('../src/config-utils');
 const originalUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const { createRegimeEngine } = require('../src/regime-engine');
 configUtils.updateRegimeConfig = originalUpdate;
 const placementIntents = require('../src/placement-intent-storage');
@@ -26,7 +26,7 @@ beforeEach(() => {
     findOrderByClientOrderId: async () => ({ orderId: 'adopted', status: 'OPEN' }),
     getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
   };
-  executor = createOrderExecutor('coinbase', {}, adapter, PAIR, {}, PAIR);
+  executor = createOrderExecutor('coinbase', { entryOffsetBps: 10, orderStaleMs: 30_000 }, adapter, PAIR, {}, PAIR);
   engine._test.setAdapter(adapter);
   engine._test.setOrderExecutor(executor);
 });
@@ -117,13 +117,13 @@ describe('regime operator placement adoption', () => {
     seedBody();
     const id = makeIntent('body_tp', { bodyId: 'body-1' });
     const originalRename = fs.renameSync;
-    mock.method(fs, 'renameSync', (from, to) => {
+    const rename = mock.method(fs, 'renameSync', (from, to) => {
       if (String(to).endsWith('regime-state.json')) throw new Error('disk failure');
       return originalRename(from, to);
     });
     await assert.rejects(engine.reconcilePlacementIntent(id, 'adopt'), /disk failure/);
     assert.equal(placementIntents.getBlockingPlacementIntents('coinbase', PAIR).length, 1);
-    fs.renameSync.mock.restore();
+    rename.mock.restore();
     assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, true);
     assert.equal(diskPosition().celestialBodies[0].tpOrderId, 'adopted');
     assert.equal(executor.getPendingCounts().total, 1);
@@ -184,7 +184,7 @@ describe('automatic placement recovery from exchange evidence', () => {
     const intent = placementIntents.recordPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108 });
     return ageIntent(intent.id, { instanceId: 'a-process-that-died' });
   };
-  const withExchange = ({ openOrders = [], fills, order = null } = {}) => {
+  const withExchange = ({ openOrders = [], fills = undefined, order = null } = {}) => {
     adapter.getOpenOrders = async () => openOrders;
     // A larger unrelated trade proves the exchange has indexed a fill since the open-order read.
     adapter.getReconciliationFills = async () => fills ?? [{ tradeId: 'recent', orderId: 'other', side: 'sell', price: 120, size: 10, timestamp: Date.now() }];
@@ -265,12 +265,12 @@ describe('automatic placement recovery from exchange evidence', () => {
     strandedEntry();
     withExchange();
     const originalRename = fs.renameSync;
-    mock.method(fs, 'renameSync', (from, to) => {
+    const rename = mock.method(fs, 'renameSync', (from, to) => {
       if (String(to).endsWith('regime-state.json')) throw new Error('disk failure');
       return originalRename(from, to);
     });
     await engine._test.reconcilePendingPlacements();
-    fs.renameSync.mock.restore();
+    rename.mock.restore();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
   });
 

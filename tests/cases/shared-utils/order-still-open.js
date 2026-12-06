@@ -44,7 +44,6 @@ describe('isOrderConfirmedAbsent', () => {
     assert.equal(isOrderConfirmedAbsent(truncated, orderId), false);
     assert.equal(isOrderConfirmedAbsent(null, orderId), false);
     assert.equal(isOrderConfirmedAbsent(undefined, orderId), false);
-    // @ts-expect-error The exchange may return a malformed payload.
     assert.equal(isOrderConfirmedAbsent({ orders: [] }, orderId), false);
     assert.equal(isOrderConfirmedAbsent([{ orderId }], orderId), false);
     assert.equal(isOrderConfirmedAbsent([{ orderId: 'other-tp' }], orderId), true);

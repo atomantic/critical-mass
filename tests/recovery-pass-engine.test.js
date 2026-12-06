@@ -17,7 +17,7 @@ const isolatedData = createIsolatedDataDir('cm-recovery-pass-test');
 // Keep the suite away from the operator's shared fund config.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createPositionSizer } = require('../src/position-sizer');
@@ -286,7 +286,7 @@ describe('auto-collapse through the real engine locks', () => {
     assert.equal(result.collapsed, null);
     assert.deepEqual(cancels, []);
     assert.equal(small.tpOrderId, 'tp-small');
-    assert.ok(small.manualTpPct > 0, 'turning recovery off hands the sell back unchanged');
+    assert.ok('manualTpPct' in small && typeof small.manualTpPct === 'number' && small.manualTpPct > 0, 'turning recovery off hands the sell back unchanged');
   });
 
   it('a reconcile tick merges a same-source group into its largest body, smallest first', async () => {
@@ -375,7 +375,7 @@ describe('the setting turned off or the engine stopped mid-pass', () => {
     assert.deepEqual(cancels, [['first', 'tp-first']]);
     assert.equal(second.tpOrderId, 'tp-second');
     assert.equal('recovery' in second, false);
-    assert.equal(second.manualTpPct, undefined);
+    assert.equal(Reflect.get(second, 'manualTpPct'), undefined);
     // first's sell was already cancelled: it is re-placed, at markup now that the setting is off.
     assert.ok(first.tpOrderId, 'a cancelled sell is always re-placed');
     assert.match(first.tpOrderId, /^tp-new-/);

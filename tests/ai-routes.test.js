@@ -37,6 +37,7 @@ describe('owned AI provider routes', () => {
   let provider, gateway, dataDir, base;
   let providerFetch;
 
+  /** @param {string} route @param {{method?: string, body?: unknown}} [options] */
   const api = async (route, { method = 'GET', body } = {}) => {
     const response = await fetch(`${base}${route}`, {
       method,
@@ -70,7 +71,7 @@ describe('owned AI provider routes', () => {
     app.use(express.json());
     const providers = createProviderStore({ dataDir, fetchImpl: (...args) => (providerFetch || fetch)(...args) });
     mountAiRoutes(app, { providers });
-    require('../src/routes/updown-routes')(app, { DATA_DIR: dataDir, providers, updownService: {} });
+    require('../src/updown').registerFeatureRoutes(app, { DATA_DIR: dataDir, providers, updownService: {}, writeJSON: () => {} });
     app.use(errorMiddleware);
     gateway = await listen(app);
     base = gateway.origin;
@@ -110,6 +111,8 @@ describe('owned AI provider routes', () => {
     for (const { read, endpoint, file, marker } of failures) {
       const message = `${file}: invalid JSON (ERR_INVALID_JSON)`;
       assert.throws(read, (error) => {
+        assert.ok(error instanceof Error);
+        assert.ok('code' in error);
         assert.equal(error.code, 'ERR_INVALID_JSON');
         assert.equal(error.message, message);
         assert.ok(!error.stack.includes(marker));
@@ -213,6 +216,7 @@ describe('owned AI provider routes', () => {
   });
 
   it('rejects CLI providers and malformed, non-HTTP or credentialed endpoints', async () => {
+    /** @type {Array<[object, RegExp]>} */
     const cases = [
       [{ ...apiProvider(), type: 'cli', command: 'sh' }, /CLI providers are not supported/],
       [apiProvider({ endpoint: 'file:///fixture' }), /must use http or https/],

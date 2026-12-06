@@ -263,7 +263,7 @@ describe('Regime transition - CAUTION to TREND (confirmed)', () => {
     const det = createRegimeDetector('test', createTestConfig());
     const rising = createMarketState({ lastPrice: 100300, momentum: { magnitude: 200, direction: 'up' } });
     const falling = { ...rising, momentum: { magnitude: 150, direction: 'down' } };
-    assert.equal(det.classify(createMarketState({ momentum: rising.momentum })), 'CAUTION');
+    assert.equal(det.classify(createMarketState({ momentum: { magnitude: 200, direction: 'up' } })), 'CAUTION');
     assert.equal(det.getState().lastMomentumMag, 20);
     assert.equal(det.classify(rising), 'CAUTION');
     assert.equal(det.classify(rising), 'CAUTION');
@@ -523,12 +523,12 @@ describe('Edge cases', () => {
   // 8 bps from VWAP against a 10 bps threshold: only the 1.4x amplification
   // (11.2 bps) reaches CAUTION, so each case fails if the imbalance sign flips.
   // Positive imbalance = taker buying.
-  for (const [name, lastPrice, tradeImbalance, expected] of [
+  for (const [name, lastPrice, tradeImbalance, expected] of /** @type {const} */ ([
     ['taker buying amplifies an up move', 100080, 0.8, 'CAUTION'],
     ['taker selling does not amplify an up move', 100080, -0.8, 'HARVEST'],
     ['taker selling amplifies a down move', 99920, -0.8, 'CAUTION'],
     ['taker buying does not amplify a down move', 99920, 0.8, 'HARVEST'],
-  ]) {
+  ])) {
     it(name, () => {
       const det = createRegimeDetector('test', createTestConfig({ momentumMult: 1.0 }));
       const mode = det.classify(createMarketState({

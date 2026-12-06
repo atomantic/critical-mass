@@ -134,9 +134,9 @@ describe('health monitor treats unpersistable state as a health condition', () =
     assert.equal(monitor.getState().mode, 'ACTIVE', 'recovers once the disk accepts writes again');
   });
 
-  for (const [mode, halt] of [
+  for (const [mode, halt] of /** @type {const} */ ([
     ['AUTH_DENIED', (monitor) => monitor.recordAuthDenied('ip_not_allowlisted')],
-  ]) {
+  ])) {
     it(`keeps a ${mode} engine halted through a save-failure run instead of resuming when saves recover`, () => {
       const safeReasons = [];
       const monitor = createHealthMonitor('coinbase', createTestConfig({ safeRecoveryMs: 0 }), {
@@ -216,15 +216,12 @@ describe('regime engine survives persistence failures', () => {
 
   /** Make every write under the test fund's dir fail like a full disk. */
   const breakDisk = () => {
-    mock.method(fs, 'openSync', (file, ...rest) => {
+    mock.method(fs, 'openSync', /** @type {(...args: Parameters<typeof realOpenSync>) => ReturnType<typeof realOpenSync>} */ ((file, ...rest) => {
       if (String(file).includes(TEST_PAIR) && String(file).endsWith('.tmp')) {
-        const err = new Error(`ENOSPC: no space left on device, open '${file}'`);
-        // @ts-ignore — mirror the shape fs throws with
-        err.code = 'ENOSPC';
-        throw err;
+        throw Object.assign(new Error(`ENOSPC: no space left on device, open '${file}'`), { code: 'ENOSPC' });
       }
       return realOpenSync(file, ...rest);
-    });
+    }));
   };
 
   beforeEach(() => {

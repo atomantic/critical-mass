@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -26,12 +27,12 @@ let originalFetch;
  */
 const installFetchMock = (handler) => {
   const calls = [];
-  global.fetch = async (url) => {
+  global.fetch = fetchFixture(async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
     const body = handler(parsed, calls);
     return { ok: true, status: 200, statusText: 'OK', json: async () => body };
-  };
+  });
   return { calls };
 };
 
@@ -89,7 +90,7 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
 
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
-      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+      { status: 'network', message: /missing or repeated cursor/ },
     );
     assert.equal(calls.length, 2, 'should stop once the cursor repeats');
   });
@@ -105,7 +106,7 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
 
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
-      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+      { status: 'network', message: /missing or repeated cursor/ },
     );
     assert.equal(calls.length, 3);
   });
@@ -116,7 +117,7 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
       installFetchMock(() => body);
       await assert.rejects(
         () => adapter.getAccountBalance('BTC'),
-        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/accounts' && /expected accounts array/.test(error.message),
+        { status: 'network', endpoint: 'GET /api/v3/brokerage/accounts', message: /expected accounts array/ },
       );
     }
   });
@@ -126,7 +127,7 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
     installFetchMock(() => ({ accounts: [], has_next: true }));
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
-      (error) => error.status === 'network' && /missing or repeated cursor/.test(error.message),
+      { status: 'network', message: /missing or repeated cursor/ },
     );
   });
 
@@ -135,7 +136,7 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
     const { calls } = installFetchMock((_url, allCalls) => ({ accounts: [], cursor: `page-${allCalls.length}`, has_next: true }));
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
-      (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/accounts' && /exceeded 1000-page limit/.test(error.message),
+      { status: 'network', endpoint: 'GET /api/v3/brokerage/accounts', message: /exceeded 1000-page limit/ },
     );
     assert.equal(calls.length, 1000);
   });

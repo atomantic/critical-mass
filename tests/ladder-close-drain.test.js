@@ -9,6 +9,7 @@
 // 2. handleEntryCancelled() must prune zero-fill cancelled ladder_entry orders
 //    from positionState.pendingLadderOrders immediately while preserving the
 //    knownFilledSize > 0 guard.
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
@@ -16,7 +17,7 @@ const isolated = createIsolatedDataDir('cm-ladder-close-drain');
 
 const configUtils = require('../src/config-utils');
 const oldUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const feedModule = require('../src/websocket-feed');
 const oldFeed = feedModule.createWebSocketFeed;
@@ -513,6 +514,9 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     state.position.totalAsset = 0.5;
     state.position.celestialBodies = [{
       id: 'body-restart-1',
+      createdAt: now - 60_000,
+      lastMergedAt: now - 60_000,
+      mergeCount: 0,
       tier: 'planet',
       assetQty: 0.5,
       assetOnOrder: 0.5,
@@ -792,7 +796,7 @@ describe('handleEntryCancelled() immediately clears empty-cancelled ladder rungs
       maxCycleBuys: 100,
       maxOpenOrders: 50,
     });
-    const exec = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'BTC-USDC', {
+    const exec = createOrderExecutor('coinbase', eng._getConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
       onFillDetected: (orderId, status) => eng._test.handlePolledFill(orderId, status),
       onEntryCancelled: (orderId, info) => eng._test.handleEntryCancelled(orderId, info),
     }, pair);

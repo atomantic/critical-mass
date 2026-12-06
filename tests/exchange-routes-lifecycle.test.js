@@ -134,7 +134,7 @@ const writeRunningFlag = (exchange, pair) => {
   realFs.writeFileSync(path.join(dir, 'regime-engine-running.json'), JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
 };
 
-const setup = (ipcRequest = () => Promise.resolve({ success: true }), ipcConnected = true) => {
+const setup = (ipcRequest = (_op, _payload) => Promise.resolve({ success: true }), ipcConnected = true) => {
   const fsMocks = setupFsMocks(BASE_CONFIG);
   const app = createFakeApp();
   const ipc = { request: ipcRequest };
@@ -167,11 +167,11 @@ describe('fund lifecycle routes', () => {
   });
 
   describe('exchange engine connectivity in fund lists', () => {
-    for (const [name, connected, expectedDown, expectedRunning] of [
+    for (const [name, connected, expectedDown, expectedRunning] of /** @type {const} */ ([
       ['connected engine with auto-resume enabled', true, false, true],
       ['disconnected engine with auto-resume enabled', false, true, false],
       ['IPC client without connectivity reporting', null, false, true],
-    ]) {
+    ])) {
       it(`reports exchange fund status for a ${name}`, async () => {
         const { app } = setup(undefined, connected);
         writeRunningFlag('coinbase', 'BTC-USDC');
@@ -245,7 +245,7 @@ describe('fund lifecycle routes', () => {
 
       assert.throws(
         () => configUtils.addFund('coinbase', 'DIRECT-USD'),
-        (error) => error.code === 'FUND_STATE_EXISTS' && /Move or archive that directory/.test(error.message),
+        { code: 'FUND_STATE_EXISTS', message: /Move or archive that directory/ },
       );
       assert.ok(!fsMocks.user(), 'direct refusal must not write config');
     });

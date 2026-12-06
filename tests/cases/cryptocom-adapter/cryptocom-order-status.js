@@ -1,6 +1,7 @@
 // @ts-check
 // Regression coverage for issue #682: Crypto.com EXPIRED orders must
 // normalize to a terminal status, not fall through to UNKNOWN.
+const { fetchFixture } = require('../../helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,13 +26,13 @@ afterEach(() => {
 });
 
 const stubGetOrderDetail = (orderPayload) => {
-  global.fetch = async () => ({
+  global.fetch = fetchFixture(async () => ({
     ok: true,
     text: async () => JSON.stringify({
       code: 0,
       result: { order_info: orderPayload },
     }),
-  });
+  }));
 };
 
 describe('Crypto.com order status normalization (issue #682)', () => {

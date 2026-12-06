@@ -253,7 +253,7 @@ describe('dry-run drops the retired legacy take-profit state (#2577)', () => {
   it('loads an old save with the legacy keys and writes none of them back', () => {
     const exec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {}, 'BTC-USD');
     exec.setPriceIncrement(0.01);
-    exec.importState({
+    const legacy = {
       pendingOrders: [
         { orderId: 'old-tp', type: 'take_profit', side: 'sell', price: 110_000, size: 0.01, status: 'open' },
         { orderId: 'old-entry', type: 'entry', side: 'buy', price: 90_000, size: 0.01, status: 'open' },
@@ -265,7 +265,8 @@ describe('dry-run drops the retired legacy take-profit state (#2577)', () => {
       currentCycleTracking: { entryPrice: 90_000, entryTime: 1, maxPrice: 95_000, maxPriceTime: 2, minPrice: 89_000, cycleQty: 0.01 },
       cycleAnalytics: [{ optimalTpPct: 1, actualTpPct: 1 }],
       simulatedRealizedPnL: 12,
-    });
+    };
+    exec.importState(legacy);
     exec.checkTpFills(200_000);
 
     assert.equal(exec.getPendingCounts().total, 1, 'only the entry order survives');

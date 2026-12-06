@@ -46,12 +46,12 @@ const pick = (object, path) => path.reduce((value, name) => value[name], object)
 
 describe('createSection read-time validation', () => {
   const minimumLeaves = { notifications: 8, backup: 6, sentinel: 5, arbitrage: 21 };
-  for (const [key, declaration] of [
+  for (const [key, declaration] of /** @type {const} */ ([
     ['notifications', sections.notifications],
     ['backup', sections.backup],
     ['sentinel', sections.sentinel],
     ['arbitrage', sections.arbitrage],
-  ]) {
+  ])) {
     const leaves = invalidLeaves(declaration.defaults, declaration.schema);
 
     it(`${key}: covers every numeric and boolean leaf`, () => {

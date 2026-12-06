@@ -677,7 +677,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @param {string|undefined} productId
    * @param {number} startTimestampMs
    * @param {import('../../types').ReconciliationScanOptions} [options]
-   * @returns {Promise<import('../../types').ReconciliationFill[]>}
+   * @returns {Promise<import('../../types').ReconciliationFill[] & {incomplete?: boolean}>}
    */
   adapter.getReconciliationFills = async (productId, startTimestampMs, { signal, maxPages = RECONCILIATION_MAX_PAGES } = {}) => {
     const normalizedProductId = productId || 'BTC-USDC';

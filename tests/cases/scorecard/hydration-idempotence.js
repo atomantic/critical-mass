@@ -16,7 +16,7 @@ describe('scorecard restart hydration', () => {
     }
     const outcome = buildOutcomeRecord(prediction, 60_000, 101, { ts: '2026-08-30T10:01:00.000Z' })
     const file = path.join(dir, '2026-08-30.jsonl')
-    await fs.writeFile(file, [prediction, outcome].map(JSON.stringify).join('\n') + '\n')
+    await fs.writeFile(file, [prediction, outcome].map((record) => JSON.stringify(record)).join('\n') + '\n')
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) }, lastPriceFn: () => 101,
       journalWriter: () => Promise.resolve(), scorecardDir: dir,
@@ -49,7 +49,7 @@ describe('scorecard restart hydration', () => {
       ts: new Date(Date.parse(prediction.ts) + windowMs).toISOString(),
     }))
     const rows = [prediction, ...outcomes, outcomes[0]] // duplicate 1m row
-    await fs.writeFile(path.join(dir, '2026-08-30.jsonl'), rows.map(JSON.stringify).join('\n') + '\n')
+    await fs.writeFile(path.join(dir, '2026-08-30.jsonl'), rows.map((record) => JSON.stringify(record)).join('\n') + '\n')
 
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },

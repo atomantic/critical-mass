@@ -1,4 +1,6 @@
 // @ts-check
+const hierarchy = require('../src/celestial-hierarchy');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 //
 // Issue #1398: a body take-profit that partially filled while the engine was
 // down is still resting at boot. Its rows can reach the ledger without a
@@ -66,12 +68,12 @@ const setup = () => {
   const repair = () => repairHistoricalFillAnnotations({
     fillLedger: ledger,
     positionState: position,
-    config: {},
-    logger: { info: () => {}, warn: () => {} },
+    config: REGIME_DEFAULTS,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
     baseCurrency: 'BTC',
     priceIncrement: 0.01,
     exchange: 'coinbase',
-    celestialHierarchy: { findMergeTarget: () => null },
+    celestialHierarchy: { ...hierarchy, findMergeTarget: () => null },
     calculateDynamicTpPercent: () => 1,
     roundPrice: (p) => p,
     roundAsset: (q) => Math.round(q * 1e8) / 1e8,

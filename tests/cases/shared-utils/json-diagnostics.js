@@ -12,7 +12,7 @@ describe('readJSON credential diagnostics', () => {
         mock.method(fs, 'existsSync', () => true);
         mock.method(fs, 'readFileSync', () => malformed);
         const output = [];
-        for (const channel of ['log', 'warn', 'error']) mock.method(console, channel, (...args) => output.push(args.join(' ')));
+        for (const channel of /** @type {const} */ (['log', 'warn', 'error'])) mock.method(console, channel, (...args) => output.push(args.join(' ')));
         const fallback = { defaults: true };
         assert.equal(readJSON(`/synthetic/${file}`, fallback), fallback);
         assert.equal(output.length, 1);

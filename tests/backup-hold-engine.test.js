@@ -28,7 +28,7 @@ const isolatedData = createIsolatedDataDir('cm-backup-hold-engine');
 // The size optimizer persists through config.json; keep the fixture out of it.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { registerEngineBackupHandlers } = require('../src/engine-backup-window');
@@ -120,10 +120,10 @@ const fingerprint = (dir) => {
 };
 
 describe('in-place backup hold with a real regime engine (#1945)', () => {
-  for (const [route, deliver] of [
+  for (const [route, deliver] of /** @type {const} */ ([
     ['WebSocket', (eng, orderId) => eng._test.handleWsOrderUpdate(fillEvent(orderId))],
     ['poll', (eng, orderId) => eng._test.handlePolledFill(orderId, fillEvent(orderId))],
-  ]) {
+  ])) {
     it(`a ${route} fill that arrives mid-pause parks, the pause confirms without waiting out the drain, and books once after resume`, async () => {
       const firstTp = deferred();
       const first = `${route}-inflight`;
@@ -218,7 +218,7 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
     await settle();
     await h.eng.stop();
     assert.equal(h.eng.isBackupHeld(), false);
-    await assert.rejects(parked, (err) => err.code === 'FILL_GATE_CLOSED', 'the parked fill is refused and recovered on the next start');
+    await assert.rejects(parked, { code: 'FILL_GATE_CLOSED' }, 'the parked fill is refused and recovered on the next start');
     assert.equal((await h.resume()).success, true);
   });
   it('a recovered-row growth chain pending when a backup starts parks at the fence instead of stalling the drain (#1959)', async () => {

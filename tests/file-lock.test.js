@@ -81,14 +81,14 @@ it('a stale reclaimer cannot retire a successor that published after its observa
   // contender reclaim and publish first.
   const readdir = fs.readdirSync;
   let successor = null;
-  t.mock.method(fs, 'readdirSync', (...args) => {
+  t.mock.method(fs, 'readdirSync', /** @type {(...args: Parameters<typeof readdir>) => ReturnType<typeof readdir>} */ ((...args) => {
     const names = readdir(...args);
     if (!successor && String(args[0]) === lock && names.length) {
       t.mock.restoreAll();
       successor = tryLock(lock, { metadata: { purpose: 'successor' } });
     }
     return names;
-  });
+  }));
 
   assert.equal(tryLock(lock), null);
   assert.ok(successor);

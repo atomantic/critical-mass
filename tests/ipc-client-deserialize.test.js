@@ -66,7 +66,7 @@ describe('IPC client malformed-frame handling', () => {
   });
 
   it('still delivers a well-formed event after a malformed one', () => {
-    /** @type {object[]} */
+    /** @type {Array<{channel?: string}>} */
     const events = [];
     const { sock } = openClient({ onEvent: (msg) => { events.push(msg); } });
     sock.receive('garbage');
@@ -117,23 +117,23 @@ describe('IPC client failure codes', () => {
   it('tags a request while disconnected as transport', async () => {
     FakeWebSocket.instances = [];
     const client = createIPCClient('ws://127.0.0.1:5573', 'test');
-    await assert.rejects(client.request('regime:status', {}, 'coinbase'), (err) => err.code === IPC_ERROR_CODE.TRANSPORT);
+    await assert.rejects(client.request('regime:status', {}, 'coinbase'), (err) => err instanceof Error && 'code' in err && err.code === IPC_ERROR_CODE.TRANSPORT);
   });
 
   it('tags an engine error reply as handler', async () => {
     const { client, sock } = openClient();
     const pending = client.request('regime:status', {}, 'coinbase');
-    const sent = JSON.parse(sock.sent[sock.sent.length - 1]);
+    const sent = JSON.parse(String(sock.sent[sock.sent.length - 1]));
     sock.receive(serialize(createMessage(MSG_TYPE.RESPONSE, 'regime:status', null, { id: sent.id, error: 'handler blew up' })));
-    await assert.rejects(pending, (err) => err.code === IPC_ERROR_CODE.HANDLER && err.message === 'handler blew up');
+    await assert.rejects(pending, (err) => err instanceof Error && 'code' in err && err.code === IPC_ERROR_CODE.HANDLER && err.message === 'handler blew up');
   });
 
   it('tags a deadline miss as timeout and a closed socket as transport', async () => {
     const { client, sock } = openClient();
     const timedOut = client.request('regime:status', {}, 'coinbase', 5);
-    await assert.rejects(timedOut, (err) => err.code === IPC_ERROR_CODE.TIMEOUT);
+    await assert.rejects(timedOut, (err) => err instanceof Error && 'code' in err && err.code === IPC_ERROR_CODE.TIMEOUT);
     const closing = client.request('regime:status', {}, 'coinbase', 5000);
     sock.peerClose();
-    await assert.rejects(closing, (err) => err.code === IPC_ERROR_CODE.TRANSPORT);
+    await assert.rejects(closing, (err) => err instanceof Error && 'code' in err && err.code === IPC_ERROR_CODE.TRANSPORT);
   });
 });

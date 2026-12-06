@@ -78,7 +78,7 @@ const getEngineMaintenance = () => {
 /**
  * Open or close the maintenance window.
  *
- * @param {{active?: boolean, kind?: MaintenanceKind, reason?: string, ttlMs?: number}} [payload] - Control payload from the gateway
+ * @param {{active?: boolean, kind?: string, reason?: string, ttlMs?: number}} [payload] - Control payload from the gateway
  * @returns {{success: true, maintenance: MaintenanceWindow | null}} Acknowledgement
  */
 const setEngineMaintenance = (payload = {}) => {

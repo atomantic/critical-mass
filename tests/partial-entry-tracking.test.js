@@ -13,6 +13,7 @@
 //
 // Disk safety: throwaway pair '__testpartial__' lives under a disposable temp
 // root that is removed in after().
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -27,7 +28,7 @@ const isolatedData = createIsolatedDataDir('cm-partial-entry-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // sync-fills destructures getAdapter at load; stub before anything requires it.
 const adapters = require('../src/adapters');
@@ -111,7 +112,7 @@ describe('partially-filled entry orders stay tracked', () => {
     };
     const eng = makeEngine(adapter);
     const callbacks = [];
-    const executor = createOrderExecutor('coinbase', eng._getConfig(), adapter, TEST_PAIR, {
+    const executor = createOrderExecutor('coinbase', eng._getConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {
       onFillDetected: (id, orderStatus) => {
         const booking = eng._test.handlePolledFill(id, orderStatus);
         callbacks.push(booking);
@@ -170,7 +171,7 @@ describe('partially-filled entry orders stay tracked', () => {
         };
         const eng = makeEngine(adapter);
         const callbacks = [];
-        const executor = createOrderExecutor('coinbase', eng._getConfig(), adapter, TEST_PAIR, {
+        const executor = createOrderExecutor('coinbase', eng._getConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {
           onFillDetected: (id, status) => {
             callbacks.push(eng._test.handlePolledFill(id, status));
           },

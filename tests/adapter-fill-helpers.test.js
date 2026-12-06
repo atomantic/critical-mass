@@ -68,11 +68,7 @@ describe('collectOrderFillsWithRetry', () => {
         fetchMatching: async () => { scans++; return [{ size: 0.25 }]; },
         sleep: noSleep,
       }),
-      (err) => {
-        assert.equal(err.incompleteFills, true);
-        assert.equal(err.message, '[gemini] getOrderFills: fills incomplete for ord-9: 0.25 of 1');
-        return true;
-      },
+      { incompleteFills: true, message: '[gemini] getOrderFills: fills incomplete for ord-9: 0.25 of 1' },
     );
     assert.equal(scans, 3);
   });

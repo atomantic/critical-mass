@@ -53,7 +53,7 @@ describe('shared outcome interpretation', () => {
     assert.equal(resolvePerpCorrect(outcome('legacy-loss', { compositeCorrect: false, priceChangeBps: -100 })), false)
     assert.equal(resolvePerpCorrect(outcome('unscored', { compositeCorrect: null })), null)
     assert.equal(resolvePerpCorrect(outcome('missing', { priceChangeBps: undefined })), null)
-    for (const [window, floor] of [['1m', 5], ['5m', 10], ['15m', 20], ['1h', 40], ['legacy', 10]]) {
+    for (const [window, floor] of /** @type {const} */ ([['1m', 5], ['5m', 10], ['15m', 20], ['1h', 40], ['legacy', 10]])) {
       for (const sign of [-1, 1]) {
         assert.equal(resolvePerpCorrect(outcome('scratch', { window, priceChangeBps: floor * sign })), null)
         assert.equal(resolvePerpCorrect(outcome('scored', { window, priceChangeBps: (floor + 1) * sign })), true)
@@ -175,6 +175,7 @@ describe('shared outcome interpretation', () => {
   })
 
   it('preserves raw trends, failure patterns, exact heatmaps, weights, and 0.01-BTC paper P&L', () => {
+    /** @type {object[]} */
     const rows = [1, 2, 3].map(i => outcome('p' + i, {
       compositeCorrect: false, perpCorrect: false,
       indicatorResults: { rsi: { predictions: 2, correct: 0 }, macd: { predictions: 1, correct: 0 } },

@@ -19,7 +19,7 @@ const listen = () => new Promise((resolve) => {
   server.listen(0, '127.0.0.1', () => resolve(server));
 });
 const run = (args, env) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [script, ...args], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  const child = spawn(process.execPath, [script, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });

@@ -87,8 +87,9 @@ const backupConversionFiles = (exchange, pair) => {
 
 /**
  * Categorize DCA orders into pending (open sells), filled (completed), and consolidated
- * @param {import('./types').TrackedOrder[]} orders
- * @returns {{ pending: import('./types').TrackedOrder[], filled: import('./types').TrackedOrder[], skipped: number }}
+ * @template {{status?: string, consolidatedInto?: string}} T
+ * @param {T[]} orders
+ * @returns {{ pending: T[], filled: T[], skipped: number }}
  */
 const categorizeOrders = (orders) => {
   const pending = [];

@@ -16,7 +16,7 @@ const { getStateFile, saveState } = fundStateStorage;
 
 /**
  * Create initial state structure
- * @param {ExchangeConfig} config - Configuration object
+ * @param {Pick<ExchangeConfig, 'totalAllocation'>} config - Configuration object
  * @returns {BotState} Initial state
  */
 const createInitialState = (config) => ({
@@ -105,7 +105,7 @@ const migrateState = (state) => {
 
 /**
  * Load state from file
- * @param {ExchangeConfig|null} [config] - Configuration for initial state if file doesn't exist
+ * @param {Pick<ExchangeConfig, 'totalAllocation'>|null} [config] - Configuration for initial state if file doesn't exist
  * @param {string} [exchange] - Exchange name (default: coinbase)
  * @param {string} [pair] - Fund pair (default: the exchange's default fund)
  * @returns {BotState} Current state

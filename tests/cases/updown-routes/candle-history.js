@@ -6,7 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const registerUpdownRoutes = require('../../../src/routes/updown-routes');
+const registerUpdownRoutes = require('../../../src/updown').registerFeatureRoutes;
 const { createUpDownService } = require('../../../src/updown/updown-service');
 const { createPriceSources } = require('../../../src/updown/price-source');
 const { TIMEFRAME_KEYS } = require('../../../src/candle-aggregator');
@@ -54,7 +54,7 @@ const routesFor = ({ selected, saved = null }) => {
     getPriceSource: () => selected,
   });
   const app = createFakeApp();
-  registerUpdownRoutes(app, { updownService, readJSON: () => null, writeJSON: () => {}, DATA_DIR: '/tmp/updown-candle-history' });
+  registerUpdownRoutes(app, { updownService, providers: {}, writeJSON: () => {}, DATA_DIR: '/tmp/updown-candle-history' });
   return app;
 };
 

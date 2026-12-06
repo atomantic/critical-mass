@@ -1,4 +1,5 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 //
 // Regression tests for issue #2808:
 // - Single canonical `normalizeOrderStatusToFillData` preserves `totalFees`
@@ -13,6 +14,7 @@
 // - Offline `FILLED` (and completionPercentage=100) body TPs recovered on
 //   startup run with `isPartialFill: false` and never invoke
 //   `freezePartialSellFill` / `cancelOrder`.
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,7 +26,7 @@ const isolatedData = createIsolatedDataDir('cm-fill-data-normalization-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createOrderExecutor } = require('../src/order-executor');
@@ -185,7 +187,7 @@ describe('Crypto.com unknown-fee fail-closed guard (#2808)', () => {
 
       await assert.rejects(
         clock.run(eng._test.handleOrderFill(status)),
-        err => /Trade fees unconfirmed/.test(err.message) && err.incompleteFills === true,
+        { message: /Trade fees unconfirmed/, incompleteFills: true },
       );
       assert.equal(eng.getFillLedger().getFillsForOrder(status.orderId).length, 0);
       assert.equal(eng._getPositionState().celestialBodies.length, 0);
@@ -469,15 +471,15 @@ describe('Adapter and executor omit-fee preservation (#2808)', () => {
       create_time: Date.now() - 2000,
       update_time: Date.now() - 1000,
     };
-    global.fetch = async (_url, options) => {
-      const req = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const req = parseFixtureJson(options.body);
       let result;
       if (req.method === 'private/get-open-orders') result = { data: [] };
       else if (req.method === 'private/get-order-detail') result = { order_info: orderInfo };
       else if (req.method === 'private/get-trades') result = { data: [] };
       else throw new Error(`Unexpected method ${req.method}`);
       return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
-    };
+    });
     try {
       const adapter = createCryptocomAdapter(keysPath);
       const omitted = await clock.run(adapter.getOrder('cdc-real-tp'));
@@ -509,7 +511,7 @@ describe('Adapter and executor omit-fee preservation (#2808)', () => {
         status: 'CANCELLED', side: 'SELL', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000,
       }),
     };
-    const exec = createOrderExecutor('cryptocom', { maxPositionSize: 1000, feeRate: 0.001 }, adapter, 'BTC-USDT', {});
+    const exec = createOrderExecutor('cryptocom', { entryOffsetBps: 10, orderStaleMs: 30_000 }, exchangeAdapterFixture(adapter), 'BTC-USDT', {});
     exec.restoreBodyTpOrder('body-omit-fee', 'tp-omit-fee', 0.01, 51000);
 
     const result = await clock.run(exec.cancelBodyTpOrder('body-omit-fee'));

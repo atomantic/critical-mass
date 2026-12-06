@@ -8,7 +8,7 @@ const isolated = createIsolatedDataDir('cm-auto-ladder');
 const configUtils = require('../src/config-utils');
 const oldGetConfig = configUtils.getRegimeConfig;
 const oldUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 configUtils.getRegimeConfig = (...args) => ({ ...oldGetConfig(...args), macroEnabled: true });
 const macroModule = require('../src/macro-regime');
 const oldMacro = macroModule.createMacroRegime;

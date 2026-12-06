@@ -34,7 +34,7 @@ const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 const originalGetConfiguredFunds = configUtils.getConfiguredFunds;
 const originalLoadConfig = configUtils.loadConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 let STUBBED_FUNDS = [];
 configUtils.getConfiguredFunds = () => STUBBED_FUNDS;
 // recordCycleForSizeOptimizer resolves each candidate's EFFECTIVE traded
@@ -65,7 +65,7 @@ configUtils.loadConfig = () => {
     const override = PRODUCT_ID_OVERRIDES[pair];
     exchanges[fundExchange].pairs[pair] = override === NO_PRODUCT_ID ? {} : { productId: override || pair };
   }
-  return { exchanges, global: {} };
+  return { exchanges, global: { schedulerInterval: 30_000 } };
 };
 
 const { createRegimeEngine } = require('../src/regime-engine');

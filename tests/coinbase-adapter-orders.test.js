@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -29,12 +30,12 @@ let originalFetch;
  */
 const installFetchMock = (handler) => {
   const calls = [];
-  global.fetch = async (url) => {
+  global.fetch = fetchFixture(async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
     const body = handler(parsed, calls); // may throw
     return { ok: true, status: 200, statusText: 'OK', json: async () => body };
-  };
+  });
   return { calls };
 };
 
@@ -63,7 +64,7 @@ const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
  */
 const installStallingBodyFetchMock = (shape = {}) => {
   const calls = [];
-  global.fetch = async (url, options) => {
+  global.fetch = fetchFixture(async (url, options) => {
     calls.push(new URL(url));
     const signal = options.signal;
     const stall = () => new Promise((_resolve, reject) => {
@@ -77,7 +78,7 @@ const installStallingBodyFetchMock = (shape = {}) => {
       statusText: shape.statusText || 'OK',
       json: stall,
     };
-  };
+  });
   return { calls };
 };
 
@@ -124,11 +125,11 @@ it('sends the supplied limit-buy client order id and generates one when omitted'
   const adapter = createCoinbaseAdapter(keysPath);
   adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
   const sentIds = [];
-  global.fetch = async (url, options) => {
+  global.fetch = fetchFixture(async (url, options) => {
     assert.equal(new URL(url).pathname, '/api/v3/brokerage/orders');
-    sentIds.push(JSON.parse(options.body).client_order_id);
+    sentIds.push(parseFixtureJson(options.body).client_order_id);
     return { ok: true, status: 200, json: async () => ({ success: true, order_id: 'buy-1' }) };
-  };
+  });
 
   const suppliedId = '4a9948a3-ed57-4aa3-be38-f15fd5dd4266';
   const supplied = await adapter.placeLimitBuy('BTC-USDC', 1, 100, { clientOrderId: suppliedId });
@@ -169,7 +170,7 @@ describe('coinbase order-placement network-error handling (issue #199)', () => {
     await assert.rejects(
       () => adapter.placeLimitBuy('BTC-USDC', 0.001, 50000, { clientOrderId: 'caller-id-1058' }),
       // The caller-supplied id is the one sent and the one to reconcile by (issue #1058).
-      (err) => err.status === 'unknown' && err.unknownOutcome === true && err.clientOrderId === 'caller-id-1058'
+      { status: 'unknown', unknownOutcome: true, clientOrderId: 'caller-id-1058' }
     );
     assert.equal(orderPosts, 1, 'order POST must be attempted exactly once');
   });
@@ -180,7 +181,7 @@ describe('coinbase order-placement network-error handling (issue #199)', () => {
 
     await assert.rejects(
       () => adapter.cancelOrder('ORDER-1'),
-      (err) => err.status === 'network' && err.unknownOutcome === undefined
+      (err) => err instanceof Error && 'status' in err && err.status === 'network' && ('unknownOutcome' in err ? err.unknownOutcome : undefined) === undefined
     );
     assert.equal(calls.length, 1, 'cancel POST must not be blind-retried');
   });
@@ -189,11 +190,11 @@ describe('coinbase order-placement network-error handling (issue #199)', () => {
     const clock = useVirtualClock(t); // GET retry backoff runs on virtual time
     const adapter = createCoinbaseAdapter(keysPath);
     let attempts = 0;
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       attempts++;
       if (attempts === 1) throw networkError();
       return { ok: true, status: 200, statusText: 'OK', json: async () => ({ price: '50000' }) };
-    };
+    });
 
     const price = await clock.run(adapter.getCurrentPrice('BTC-USDC'));
     assert.equal(price, 50000);
@@ -220,12 +221,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
 
     const pending = assert.rejects(
       () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
-      (err) => {
-        assert.equal(err.status, 'unknown');
-        assert.equal(err.unknownOutcome, true);
-        assert.match(err.message, /undecodable response/);
-        return true;
-      }
+      { status: 'unknown', unknownOutcome: true, message: /undecodable response/ }
     );
 
     await flushMicrotasks();
@@ -245,8 +241,8 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     });
     adapter.getCurrentPrice = async () => 50000;
     let sentClientOrderId = null;
-    global.fetch = async (url, options) => {
-      sentClientOrderId = JSON.parse(options.body).client_order_id;
+    global.fetch = fetchFixture(async (url, options) => {
+      sentClientOrderId = parseFixtureJson(options.body).client_order_id;
       const signal = options.signal;
       return {
         ok: true, status: 200, statusText: 'OK',
@@ -256,11 +252,11 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
           else signal.addEventListener('abort', onAbort, { once: true });
         }),
       };
-    };
+    });
 
     const pending = assert.rejects(
       () => adapter.placeLimitSell('BTC-USDC', 0.001, 50000),
-      (err) => err.unknownOutcome === true && err.clientOrderId === sentClientOrderId
+      (err) => err instanceof Error && 'unknownOutcome' in err && 'clientOrderId' in err && err.unknownOutcome === true && err.clientOrderId === sentClientOrderId
     );
 
     await flushMicrotasks(); // let the stubbed getProductIncrements() resolve first
@@ -276,7 +272,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
 
     const pending = assert.rejects(
       () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
-      (err) => err.status === 400 && err.unknownOutcome === undefined
+      (err) => err instanceof Error && 'status' in err && err.status === 400 && ('unknownOutcome' in err ? err.unknownOutcome : undefined) === undefined
     );
 
     await flushMicrotasks();
@@ -288,7 +284,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const adapter = createCoinbaseAdapter(keysPath);
     let attempts = 0;
-    global.fetch = async (url, options) => {
+    global.fetch = fetchFixture(async (url, options) => {
       attempts++;
       if (attempts === 1) {
         const signal = options.signal;
@@ -302,7 +298,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
         };
       }
       return { ok: true, status: 200, statusText: 'OK', json: async () => ({ price: '50000' }) };
-    };
+    });
 
     const pending = (async () => {
       const price = await adapter.getCurrentPrice('BTC-USDC');
@@ -331,7 +327,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
     });
     adapter.getCurrentPrice = async () => 50000;
     let orderPosts = 0;
-    global.fetch = async (url, options) => {
+    global.fetch = fetchFixture(async (url, options) => {
       const parsed = new URL(url);
       if (parsed.pathname === '/api/v3/brokerage/orders') {
         orderPosts++;
@@ -346,7 +342,7 @@ describe('coinbase response-body boundary within timeout (issue #428)', () => {
         };
       }
       throw new Error(`unexpected endpoint ${parsed.pathname}`);
-    };
+    });
 
     const pending = assert.rejects(() => adapter.placeLimitBuy('BTC-USDC', 0.001, 50000));
     await flushMicrotasks(); // let the stubbed getProductIncrements() resolve first
@@ -364,7 +360,7 @@ describe('coinbase getOrder response validation', () => {
       installFetchMock(() => body);
       await assert.rejects(
         () => adapter.getOrder('order-123'),
-        (error) => error.status === 'network' && error.endpoint === 'GET /api/v3/brokerage/orders/historical/order-123' && /malformed/.test(error.message),
+        { status: 'network', endpoint: 'GET /api/v3/brokerage/orders/historical/order-123', message: /malformed/ },
       );
     }
   });

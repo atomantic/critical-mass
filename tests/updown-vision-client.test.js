@@ -27,6 +27,7 @@ const makeLogger = () => {
 
 const okResponse = (content) => Response.json({ choices: [{ message: { content } }] });
 
+/** @param {{fetchImpl?: (url: string, options: RequestInit) => Response|Promise<Response>}} [options] */
 const makeClient = ({ fetchImpl } = {}) => {
   const fetchCalls = [];
   const providers = createProviderStore({
@@ -238,6 +239,7 @@ describe('createVisionClient.analyzeScreenshot', () => {
   it('treats a missing message content as an unparseable empty reply', async () => {
     const { client } = makeClient({ fetchImpl: () => Response.json({}) });
     const result = await client.analyzeScreenshot(baseArgs(makeLogger()));
+    assert.equal(result.ok, false);
     assert.equal(result.status, 422);
     assert.equal(result.raw, '');
   });

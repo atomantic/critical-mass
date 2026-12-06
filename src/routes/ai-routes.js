@@ -13,7 +13,7 @@ const { redactSecrets } = require('../ai-security');
 const { asyncRoute } = require('./route-utils');
 
 /**
- * @param {import('express').Express} app
+ * @param {import('./route-utils').RouteRegistrar} app
  * @param {{ providers: ReturnType<typeof import('../ai/provider-store').createProviderStore> }} sharedDeps
  */
 module.exports = (app, { providers }) => {

@@ -18,7 +18,9 @@ const setup = () => {
   const app = createFakeApp();
   registerSentinelRoutes(app, {
     sentinelService: {
+      getAlerts: () => [], dismissAlert: () => false, clearAlerts: () => 0,
       getStatus: () => ({}),
+      forcePoll: async () => {},
       applyConfig: () => { applied = true; },
     },
     getSentinelConfig: () => ({ feeds: [] }),
@@ -95,7 +97,7 @@ describe('GET /api/sentinel/status response structure (issue #456)', () => {
   it('returns config at top level with enabled=true fixture (regression check for Dashboard toggle)', async () => {
     const app = createFakeApp();
     registerSentinelRoutes(app, {
-      sentinelService: { getStatus: () => ({ running: true, pollCount: 5 }) },
+      sentinelService: { getStatus: () => ({ running: true, pollCount: 5 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => 0, applyConfig: async () => {} },
       getSentinelConfig: () => ({ enabled: true, feeds: [] }),
       updateSentinelConfig: () => {},
     });
@@ -110,7 +112,7 @@ describe('GET /api/sentinel/status response structure (issue #456)', () => {
   it('returns config at top level with enabled=false fixture (regression check for Dashboard toggle)', async () => {
     const app = createFakeApp();
     registerSentinelRoutes(app, {
-      sentinelService: { getStatus: () => ({ running: false, pollCount: 0 }) },
+      sentinelService: { getStatus: () => ({ running: false, pollCount: 0 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => 0, applyConfig: async () => {} },
       getSentinelConfig: () => ({ enabled: false, feeds: [] }),
       updateSentinelConfig: () => {},
     });
@@ -136,7 +138,7 @@ describe('PUT /api/sentinel/config lifecycle', () => {
     const app = createFakeApp();
     registerSentinelRoutes(app, {
       // Config saves are delegated to the service; the route cannot call start or stop.
-      sentinelService: { applyConfig: service.applyConfig },
+      sentinelService: { ...service, applyConfig: service.applyConfig },
       getSentinelConfig: () => config,
       updateSentinelConfig: (updates) => { config = { ...config, ...updates }; },
     });

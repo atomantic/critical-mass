@@ -778,7 +778,7 @@ describe('applyMarketMetrics', () => {
     const state3 = { ...initial };
     assert.equal(applyMarketMetrics(state3, null, candles5m), false);
     assert.equal(applyMarketMetrics(state3, candles1m, undefined), false);
-    assert.equal(applyMarketMetrics(state3, 'not an array', candles5m), false);
+    assert.equal(Reflect.apply(applyMarketMetrics, undefined, [state3, 'not an array', candles5m]), false);
     assert.deepEqual(state3, initial, 'state must not be mutated on non-array candle inputs');
 
     // Invalid marketState

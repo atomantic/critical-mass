@@ -37,7 +37,8 @@ const createInitialRegimeState = () => ({
 /**
  * Create regime detector instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig} config - Configuration
+ * @param {Pick<RegimeStrategyConfig, 'volExpansionMult'|'volContractionMult'|'momentumMult'|
+ *   'trendConfirmationPeriods'|'harvestScale'|'cautionScale'|'trendScale'>} config - Configuration
  * @param {Object} [callbacks] - Event callbacks
  * @param {Function} [callbacks.onTransition] - Called on regime transition
  * @param {string} [productId] - Trading pair ID

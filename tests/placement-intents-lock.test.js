@@ -44,6 +44,7 @@ for (let i = 0; i < Number(process.env.COUNT); i++) {
 }
 `;
 
+/** @returns {Promise<void>} */
 const runChild = (label, count) => new Promise((resolve, reject) => {
   const child = spawn(process.execPath, ['-e', CHILD], {
     env: { ...process.env, REPO_ROOT, TMP_ROOT: tmpRoot, EXCHANGE, PAIR, LABEL: label, COUNT: String(count) },

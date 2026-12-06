@@ -43,7 +43,6 @@ describe('parseFeedXml element tree', () => {
 
   it('returns a null root and safe helper results for empty or non-XML input', () => {
     for (const input of ['', 'not xml at all', '   ', undefined, null, 42]) {
-      // @ts-ignore deliberately passing non-strings
       assert.equal(parseFeedXml(input).root, null);
     }
     assert.equal(child(null, 'channel'), null);
@@ -211,7 +210,7 @@ describe('parseFeedXml hostile and malformed input', () => {
     assert.equal(parsed.limitExceeded, 'attributes');
     assert.equal(parsed.root.children.length, 5_000, 'two retained attributes per child fill the 10,000-attribute budget');
 
-    for (const [label, ms] of [['stray end tags', strayMs], ['dense text', denseMs], ['attributes', floodMs]]) {
+    for (const [label, ms] of /** @type {const} */ ([['stray end tags', strayMs], ['dense text', denseMs], ['attributes', floodMs]])) {
       assert.ok(ms < 2000, `${label} took ${ms.toFixed(0)}ms`);
     }
   });

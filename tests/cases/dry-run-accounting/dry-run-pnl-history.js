@@ -90,7 +90,7 @@ describe('#213E getAverageEntryPrice averages the retained buy fills', () => {
   it('includes ladder entry fills', async () => {
     const exec = createDryRunExecutor('coinbase', baseConfig(), marketState(), {}, 'BTC-USD');
     exec.setPriceIncrement(0.01);
-    const res = await exec.placeLadderOrders([{ price: 100_000, assetQty: 0.01 }]);
+    const res = await exec.placeLadderOrders([{ index: 0, price: 100_000, assetQty: 0.01, sizeUsdc: 1000 }]);
     assert.equal(res.failedCount, 0);
     exec.checkEntryFills(100_000);
     assert.equal(exec.getFilledOrders().length, 1);

@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-sigusr1-reload-inflight-test');
 // Neutralize BEFORE regime-engine is required (it destructures at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
@@ -206,10 +206,10 @@ describe('SIGUSR1 reload during an in-flight fill booking (issue #1407)', () => 
     assert.equal(ledger.isDirty(), true, 'the dirty flag still forces the next persist to write');
   });
 
-  for (const [label, setBusy] of [
+  for (const [label, setBusy] of /** @type {const} */ ([
     ['a merge or reconcile', (eng) => eng._test.setMergeInProgress(true)],
     ['an in-flight fill', (eng) => eng._test.setFillInProgress(1)],
-  ]) {
+  ])) {
     it(`defers while ${label} holds the position`, async () => {
       const { eng } = makeEngine({});
       seedBody(eng);

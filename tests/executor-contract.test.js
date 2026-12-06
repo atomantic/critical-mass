@@ -1,4 +1,5 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -11,7 +12,7 @@ const isolatedData = createIsolatedDataDir('cm-executor-contract-test');
 // Neutralize updateRegimeConfig before requiring regime-engine to avoid writing data/config.json
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const logger = require('../src/logger');
 const { REQUIRED_EXECUTOR_METHODS, validateExecutor } = require('../src/executor-contract');
@@ -55,14 +56,18 @@ const baseConfig = (overrides = {}) => ({
   ...overrides,
 });
 
-const makeMockAdapter = (overrides = {}) => ({
+/**
+ * @template {import('./helpers/exchange-adapter-fixture').AdapterFixture} T
+ * @param {T} [overrides]
+ */
+const makeMockAdapter = (overrides) => ({
   name: 'coinbase',
   placeOrder: async () => ({ orderId: 'mock-order-1' }),
   cancelOrder: async () => ({ success: true }),
   getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
   getOrderFills: async () => [],
   getPositions: async () => [],
-  getAccountBalance: async () => ({ available: '10000', total: '10000' }),
+  getAccountBalance: async () => ({ available: 10000, hold: 0, total: 10000 }),
   getProductIncrements: async () => ({
     baseMinSize: '0.0001',
     baseIncrement: '0.0001',
@@ -107,10 +112,10 @@ describe('Order Executor Contract - Interface Parity', () => {
   for (const { bid, ask, offsetBps, effectiveOffsetBps, increment = 0.01, expected } of entryFixtures) {
     it(`places matching entry bids for ${bid}/${ask} at ${effectiveOffsetBps ?? offsetBps} bps with a ${increment} tick`, async (t) => {
       const clock = useVirtualClock(t);
-      const placeLimitBuy = mock.fn(async () => ({ success: true, orderId: 'live-entry-1' }));
+      const placeLimitBuy = mock.fn(async (_pair, _size, _price) => ({ success: true, orderId: 'live-entry-1' }));
       const adapter = makeMockAdapter({ placeLimitBuy });
       const config = baseConfig({ entryOffsetBps: offsetBps });
-      const live = createOrderExecutor('coinbase', config, adapter, TEST_PAIR);
+      const live = createOrderExecutor('coinbase', config, exchangeAdapterFixture(adapter), TEST_PAIR);
       const dry = createDryRunExecutor('coinbase', config, { lastPrice: bid, regime: 'NEUTRAL' }, {}, TEST_PAIR);
       t.after(() => live.clearTimers());
       live.setPriceIncrement(increment);
@@ -130,7 +135,7 @@ describe('Order Executor Contract - Interface Parity', () => {
 
   it('test-only accessors live under _test, not on the executor contract (issue #1611)', () => {
     const adapter = makeMockAdapter();
-    const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
 
     for (const method of ['getBodyByTpOrderId']) {
@@ -143,21 +148,21 @@ describe('Order Executor Contract - Interface Parity', () => {
   });
 
   it('neither executor has a legacy single take-profit (#2576, #2577)', () => {
-    const liveExec = createOrderExecutor('coinbase', baseConfig(), makeMockAdapter(), TEST_PAIR, {}, TEST_PAIR);
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(makeMockAdapter()), TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
     for (const method of ['placeTakeProfitOrder', 'cancelTpOrder', 'isTrackedTpOrder']) {
       assert.ok(!REQUIRED_EXECUTOR_METHODS.includes(method), `${method} should not be contract-required`);
       assert.equal(liveExec[method], undefined, `Live executor still exposes ${method}`);
       assert.equal(dryRunExec[method], undefined, `Dry-run executor still exposes ${method}`);
     }
-    assert.equal(liveExec._test.getActiveTpOrderId, undefined);
-    assert.equal(dryRunExec._test.getActiveTpOrderId, undefined);
-    assert.equal(dryRunExec.getOptimalTpAnalytics, undefined);
+    assert.equal(Reflect.get(liveExec._test, 'getActiveTpOrderId'), undefined);
+    assert.equal(Reflect.get(dryRunExec._test, 'getActiveTpOrderId'), undefined);
+    assert.equal(Reflect.get(dryRunExec, 'getOptimalTpAnalytics'), undefined);
   });
 
   it('both live and dry-run executors implement every required contract method', () => {
     const adapter = makeMockAdapter();
-    const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
 
     // Neither should throw validation errors
@@ -181,7 +186,7 @@ describe('Order Executor Contract - Interface Parity', () => {
 
   it('both executors return identical pendingCounts key sets', () => {
     const adapter = makeMockAdapter();
-    const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
 
     const expectedKeys = ['bodies', 'entries', 'ladderEntries', 'total'];
@@ -201,13 +206,13 @@ describe('Order Executor Contract - Interface Parity', () => {
 
   it('isLadderOrder classifies ladder, entry, TP, unknown and settled ids identically on both executors', async (t) => {
     const clock = useVirtualClock(t); // the live executor's post-place verify delays run on virtual time
+    let buyCalls = 1;
     const adapter = makeMockAdapter({
-      placeLimitBuy: async () => ({ success: true, orderId: `live-buy-${adapter.placeLimitBuy.calls++}` }),
+      placeLimitBuy: async () => ({ success: true, orderId: `live-buy-${buyCalls++}` }),
       placeLimitSell: async () => ({ success: true, orderId: 'live-tp-1' }),
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     });
-    adapter.placeLimitBuy.calls = 1;
-    const liveExec = createOrderExecutor('coinbase', baseConfig(), adapter, TEST_PAIR, {}, TEST_PAIR);
+    const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {}, TEST_PAIR);
     const dryRunExec = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
     engines.push({ _test: { clearTimers: () => { liveExec.clearTimers(); dryRunExec.clearTimers(); } } });
 
@@ -251,6 +256,7 @@ describe('Order Executor Contract - Interface Parity', () => {
     assert.throws(
       () => validateExecutor({}, 'custom-exec'),
       (err) => {
+        assert.ok(err instanceof Error);
         assert.ok(err.message.includes("Executor 'custom-exec' missing required methods:"));
         assert.ok(err.message.includes('placeLadderOrders'));
         assert.ok(err.message.includes('placeEntryBid'));
@@ -269,6 +275,7 @@ describe('Order Executor Contract - Interface Parity', () => {
     assert.throws(
       () => validateExecutor(partial, 'partial-exec'),
       (err) => {
+        assert.ok(err instanceof Error);
         assert.ok(err.message.includes('placeLadderOrders'));
         assert.ok(err.message.includes('cancelAllLadderOrders'));
         assert.ok(!err.message.includes('placeEntryBid'));
@@ -443,7 +450,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
 describe('Order Executor Contract - Order state policies', () => {
   const makeExecutor = (mode) => {
     const exec = mode === 'live'
-      ? createOrderExecutor('coinbase', baseConfig(), makeMockAdapter(), TEST_PAIR, {}, TEST_PAIR)
+      ? createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(makeMockAdapter()), TEST_PAIR, {}, TEST_PAIR)
       : createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
     engines.push({ _test: { clearTimers: exec.clearTimers } });
     return exec;
@@ -543,7 +550,7 @@ describe('Order Executor Contract - Order state policies', () => {
     exec.handleOrderFill(entry.orderId);
     exec.handleOrderFill(tp.orderId);
     exec.handleOrderFill('body-tp-a');
-    exec.markSettled('offline-tp', 'body_tp');
+    exec.markSettled('offline-tp');
     assert.equal(exec.getPendingCounts().total, 3);
     assert.equal(exec.getFilledOrders().length, 0);
     const state = exec.exportState();

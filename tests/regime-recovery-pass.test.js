@@ -6,6 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { getTierConfig } = require('../src/celestial-hierarchy');
 const { createRecoveryPass } = require('../src/regime-recovery-pass');
 const { tradeEvents } = require('../src/trade-events');
 const { deferred } = require('./helpers/deferred');
@@ -13,13 +14,20 @@ const { deferred } = require('./helpers/deferred');
 const LEVELS = { ema200h: 56500, ema20d: 58700, ema50d: 66400, asOf: 1 };
 const NO_LEVELS = { ema200h: null, ema20d: null, ema50d: null, asOf: null };
 
-/** A recovery state tracked since 900_000. */
+/** A recovery state tracked since 900_000.
+ * @param {Partial<import('../src/recovery-targets').RecoveryState>} [over]
+ * @returns {import('../src/recovery-targets').RecoveryState}
+ */
 const rec = (over = {}) => ({ source: 'ema200h', targetPrice: 56500, strandedAt: 900_000, updatedAt: 900_000, ...over });
 
-/** An auto body with a resting TP `tp-<id>`. */
+/** An auto body with a resting TP `tp-<id>`.
+ * @param {string} id
+ * @param {Partial<import('../src/celestial-hierarchy').CelestialBody> & {avgPrice: number, tpPrice: number}} opts
+ * @returns {import('../src/celestial-hierarchy').CelestialBody}
+ */
 const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
   id, tier: 'planet', avgPrice, costBasis, assetQty: costBasis / avgPrice,
-  tpOrderId: `tp-${id}`, tpPrice, assetOnOrder: 0, ...rest,
+  tpOrderId: `tp-${id}`, tpPrice, assetOnOrder: 0, createdAt: 0, lastMergedAt: 0, mergeCount: 0, sourceOrderIds: [], buyOrders: [], ...rest,
 });
 
 /**
@@ -28,6 +36,15 @@ const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
  * `over.locks` patch the config, the core and the engine locks; any other key
  * of `over` replaces a pass dependency.
  */
+/**
+ * @typedef {Record<string, unknown> & {
+ *   config?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore['config']>,
+ *   core?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore>,
+ *   locks?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore['engineLocks']>
+ * }} RecoveryFixtureOverrides
+ */
+/** @param {{bodies?: import('../src/celestial-hierarchy').CelestialBody[], levels?: typeof LEVELS,
+ * lastPrice?: number, floors?: Record<string, number>, over?: RecoveryFixtureOverrides}} [options] */
 const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, over = {} } = {}) => {
   const { config: configOver, core: coreOver, locks: locksOver, ...depsOver } = over;
   const clock = { t: 1_000_000 };
@@ -42,13 +59,16 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
     getAdapter: () => ({ getOrder: async (id) => { calls.getOrder.push(id); return { filledSize: 0 }; } }),
     lookupOrNull: (_label, _subject, lookup) => lookup,
     saveLiveState: () => { calls.saves++; },
-    cancelBodyTpForReplace: async (b, context) => { calls.cancel.push([b.id, context]); return 'cancelled'; },
+    cancelBodyTpForReplace: async (b, context) => { calls.cancel.push([b.id, context]); return /** @type {const} */ ('cancelled'); },
     placeBodyTp: async (b) => { calls.place.push(b.id); return true; },
     ...coreOver,
   };
   const pass = createRecoveryPass({
     core,
-    planBodyTp: (b) => ({ tpPrice: floors[b.id] }),
+    planBodyTp: (b) => ({
+      tpPrice: floors[b.id], sellQty: b.assetQty, holdbackQty: 0, finalTpPct: 0,
+      tierCfg: getTierConfig(b.tier), fullQtyFallback: null,
+    }),
     getMacroRegime: () => ({ getRecoveryLevels: () => levels }),
     getMarketState: () => ({ lastPrice }),
     tpPlacementInFlight: new Set(),
@@ -81,7 +101,7 @@ const makeGoingInactive = (stop, { over, ...opts }) => {
     over: {
       ...depsOver,
       getIsRunning: () => running,
-      core: { logger: { info: () => {}, warn: (m) => warnings.push(m), error: () => {} }, ...coreOver },
+      core: { logger: { info: () => {}, warn: (m) => warnings.push(m) }, ...coreOver },
     },
   });
   return { ...harness, warnings };
@@ -127,15 +147,15 @@ describe('re-place phase', () => {
   });
 
   it('lowers a tracked target past the step, never below the floor', async () => {
-    for (const [ema200h, expected] of [
+    for (const [ema200h, expected] of /** @type {const} */ ([
       [55000, rec({ targetPrice: 55000, updatedAt: 1_000_000 })],
       [50000, rec({ source: 'floor', targetPrice: 51600, updatedAt: 1_000_000 })],
-    ]) {
+    ])) {
       const planet = body('planet', { avgPrice: 51405, tpPrice: 56500, recovery: rec() });
       const atCancel = [];
       const { runRecoveryPass, calls } = make({
         bodies: [planet], levels: { ...LEVELS, ema200h }, floors: { planet: 51600 },
-        over: { core: { cancelBodyTpForReplace: async (b) => { atCancel.push(structuredClone(b.recovery)); return 'cancelled'; } } },
+        over: { core: { cancelBodyTpForReplace: async (b) => { atCancel.push(structuredClone(b.recovery)); return /** @type {const} */ ('cancelled'); } } },
       });
 
       const result = await runRecoveryPass();
@@ -161,7 +181,7 @@ describe('re-place phase', () => {
   });
 
   it('re-places only after a clean cancel', async () => {
-    for (const outcome of ['filled', 'unresolved', 'booked', 'booking_failed']) {
+    for (const outcome of /** @type {const} */ (['filled', 'unresolved', 'booked', 'booking_failed'])) {
       const planet = body('planet', { avgPrice: 51405, tpPrice: 56500, recovery: rec() });
       const { runRecoveryPass, calls } = make({
         bodies: [planet], levels: { ...LEVELS, ema200h: 55000 }, floors: { planet: 51600 },
@@ -255,7 +275,7 @@ describe('re-place phase', () => {
             cancelBodyTpForReplace: async (b, context) => {
               cancels.push([b.id, context]);
               goInactive();
-              return 'cancelled';
+              return /** @type {const} */ ('cancelled');
             },
           },
         }),
@@ -274,6 +294,7 @@ describe('re-place phase', () => {
 
 describe('guards', () => {
   // In the order the pass checks them.
+  /** @type {[string, {over?: RecoveryFixtureOverrides, lastPrice?: number, levels?: typeof LEVELS}][]} */
   const GUARDS = [
     ['disabled', { over: { config: { recoveryTargetsEnabled: false } } }],
     ['dry-run', { over: { core: { isDryRun: true } } }],
@@ -308,13 +329,15 @@ describe('guards', () => {
   });
 
   it('checks its guards in order', async () => {
+    /** @param {{config?: object, core?: object, locks?: object}} [a]
+     * @param {{config?: object, core?: object, locks?: object}} [b] */
     const mergeOver = (a = {}, b = {}) => ({
       ...a, ...b,
       config: { ...a.config, ...b.config }, core: { ...a.core, ...b.core }, locks: { ...a.locks, ...b.locks },
     });
     for (let i = 0; i < GUARDS.length; i++) {
       // Trip this guard and every later one: this one must win.
-      const tripped = GUARDS.slice(i).reduce((acc, [, opts]) => ({ ...acc, ...opts, over: mergeOver(acc.over, opts.over) }), {});
+      const tripped = GUARDS.slice(i).reduce((acc, [, opts]) => ({ ...acc, ...opts, over: mergeOver(acc.over, opts.over) }), /** @type {{over?: RecoveryFixtureOverrides}} */ ({}));
       const { runRecoveryPass } = make({ ...workload(), ...tripped });
       assert.equal((await runRecoveryPass()).skipped, GUARDS[i][0]);
     }
@@ -331,7 +354,7 @@ describe('guards', () => {
     const satellite = body('satellite', { avgPrice: 49675, tpPrice: 50900 });
     const { runRecoveryPass } = make({
       bodies: [satellite], floors: { satellite: 49900 },
-      over: { core: { cancelBodyTpForReplace: async () => { cancels++; await gate.promise; return 'cancelled'; } } },
+      over: { core: { cancelBodyTpForReplace: async () => { cancels++; await gate.promise; return /** @type {const} */ ('cancelled'); } } },
     });
 
     const first = runRecoveryPass();
@@ -411,7 +434,7 @@ describe('collapse phase', () => {
       async () => { throw new Error('x'); },
     ]) {
       let merges = 0;
-      const harness = make({ bodies: group(), floors, over: { manualMergeBody: (...args) => { merges++; return manualMergeBody(...args); } } });
+      const harness = make({ bodies: group(), floors, over: { manualMergeBody: () => { merges++; return manualMergeBody(); } } });
 
       assert.equal((await harness.runRecoveryPass()).collapsed, null);
       assert.equal(merges, 1, 'the group stops at the first failure');
@@ -448,7 +471,7 @@ describe('collapse phase', () => {
       bodies, floors: { ...floors, satellite: 49900 },
       over: {
         locks: { isMutatingPosition: () => fills > 0 },
-        core: { cancelBodyTpForReplace: async () => { fills++; return 'cancelled'; } },
+        core: { cancelBodyTpForReplace: async () => { fills++; return /** @type {const} */ ('cancelled'); } },
       },
     });
 
@@ -483,7 +506,7 @@ describe('collapse phase', () => {
       const harness = makeGoingInactive(stop, {
         bodies: [...group(), body('satellite', { avgPrice: 49675, tpPrice: 50900 })],
         floors: { ...floors, satellite: 49900 },
-        over: (goInactive) => ({ core: { cancelBodyTpForReplace: async () => { goInactive(); return 'cancelled'; } } }),
+        over: (goInactive) => ({ core: { cancelBodyTpForReplace: async () => { goInactive(); return /** @type {const} */ ('cancelled'); } } }),
       });
 
       const result = await harness.runRecoveryPass();
@@ -560,7 +583,7 @@ describe('collapse phase', () => {
     const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
       bodies, floors,
       over: {
-        core: { logger: { info: () => {}, warn: (m) => warnings.push(m), error: () => {} } },
+        core: { logger: { info: () => {}, warn: (m) => warnings.push(m) } },
         manualMergeBody: async (id, { targetId, label }) => {
           calls.merge.push([id, { targetId, label }]);
           setManualTarget(target);

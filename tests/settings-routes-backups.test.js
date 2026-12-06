@@ -56,8 +56,7 @@ const setupFsMocks = (base) => {
     if (filePath === USER_CONFIG_FILE && writtenData !== null) return { mtimeMs: ++mtime };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime };
     if (filePath === BACKUPS_DIR) return { mode: 0o700 };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
+    const err = Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
     throw err;
   });
   mock.method(fs, 'writeFileSync', (filePath, data) => {
@@ -86,6 +85,7 @@ describe('PUT /api/backups/config', () => {
     let rescheduleCalls = 0;
     const app = createFakeApp();
     registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
       notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
       exchangeIPCMap: {},
       rescheduleBackupTimer: () => { rescheduleCalls++; },
@@ -168,6 +168,7 @@ describe('PUT /api/backups/config', () => {
     setupFsMocks({ ...BASE_CONFIG, global: { backup: { ...BASE_CONFIG.global.backup, maxBackups: 60 } } });
     const app = createFakeApp();
     registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
       notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
       exchangeIPCMap: {},
       rescheduleBackupTimer: () => {},

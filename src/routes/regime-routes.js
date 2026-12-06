@@ -113,7 +113,7 @@ const ladderSettingsPayload = (input) => {
 };
 
 /**
- * @param {import('express').Express} app
+ * @param {Pick<import('./route-utils').RouteRegistrar, 'get'|'post'>} app
  * @param {{exchangeIPCMap: Object}} deps
  */
 module.exports = (app, deps) => {

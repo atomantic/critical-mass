@@ -179,8 +179,8 @@ const MACRO_STALE_MIN_MS = 6 * 3600 * 1000;
 /**
  * Create macro regime instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig} config - Regime config (mutable reference, updated by engine)
- * @param {ExchangeAdapter} adapter - Exchange adapter for fetching candles
+ * @param {Partial<RegimeStrategyConfig>} config - Mutable regime configuration; omitted macro settings use their defaults
+ * @param {Pick<ExchangeAdapter, 'getCandles'>} adapter - Exchange candle reader
  * @param {string} productId - Trading pair ID (e.g., 'BTC-USDC')
  * @returns {Object} Macro regime instance
  */

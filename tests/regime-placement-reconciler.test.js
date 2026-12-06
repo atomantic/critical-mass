@@ -3,14 +3,14 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createPlacementReconciler } = require('../src/regime-placement-reconciler');
 
-const build = (overrides = {}) => createPlacementReconciler({
+const build = () => createPlacementReconciler({
   core: {
     exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', isDryRun: true,
-    getOrderExecutor: () => ({}), getAdapter: () => ({}),
+    getOrderExecutor: () => assert.fail('unexpected executor access'),
+    getAdapter: () => assert.fail('unexpected adapter access'),
     fillLedger: {}, logger: { info() {}, warn() {}, error() {} }, saveLiveState() {},
-    ...overrides,
   },
-  getPositionState: () => ({}),
+  getPositionState: () => require('../src/regime-state-store').createInitialRegimePositionState(),
 });
 
 describe('createPlacementReconciler', () => {
@@ -29,7 +29,7 @@ describe('createPlacementReconciler', () => {
 
   it('rejects unknown operator actions before touching any state', async () => {
     const r = build();
-    const res = await r.reconcilePlacementIntent('x', 'bogus');
+    const res = await Reflect.apply(r.reconcilePlacementIntent, undefined, ['x', 'bogus']);
     assert.equal(res.success, false);
     assert.match(res.error, /Unknown reconcile action 'bogus'/);
   });

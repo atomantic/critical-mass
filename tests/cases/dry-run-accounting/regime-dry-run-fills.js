@@ -1,4 +1,5 @@
 // @ts-check
+const { createInitialRegimePositionState } = require('../../../src/regime-state-store');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const celestialHierarchy = require('../../../src/celestial-hierarchy');
@@ -10,25 +11,26 @@ const makeHarness = () => {
   const events = [];
   const config = { maxUsdcDeployed: 1000, maxCelestialBodies: 10, maxOpenOrders: 50 };
   let positionState = {
+    ...createInitialRegimePositionState(),
     celestialBodies: [], cycleBuys: 0, cyclesCompleted: 0, pendingLadderOrders: [], ladderActive: true,
   };
   const orderExecutor = {
-    getPendingCounts: () => ({ total: 0 }),
-    cancelBodyTpOrder: async (...a) => { calls.push(['cancel', ...a]); return { cancelled: true }; },
+    getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
+    cancelBodyTpOrder: async (...a) => { calls.push(['cancel', ...a]); return { cancelled: true, filled: false }; },
     removeBodyTracking: (id) => calls.push(['removeTracking', id]),
   };
   const handlers = createDryRunFillHandlers({
     core: {
       exchange: 'test', pair: 'X-USD', baseCurrency: 'X', config,
-      logger: { info() {}, warn() {} },
+      logger: { info() {}, warn() {}, error() {} },
       getOrderExecutor: () => orderExecutor,
       getPriceIncrement: () => 0.01,
-      placeBodyTp: async (body) => { calls.push(['placeTp', body.id]); body.tpOrderId = `tp-${body.id}`; },
+      placeBodyTp: async (body) => { calls.push(['placeTp', body.id]); body.tpOrderId = `tp-${body.id}`; return true; },
     },
     celestialHierarchy,
     tradeEvents: { emitTradeEvent: (...a) => events.push(a) },
     getPositionState: () => positionState,
-    resetCycle: async () => { calls.push(['reset']); positionState.cycleBuys = 0; },
+    resetCycle: async () => { calls.push(['reset']); positionState.cycleBuys = 0; return {}; },
     recordCycleForOptimizer: () => calls.push(['optimizer']),
     recordCycleForSizeOptimizer: async () => { calls.push(['sizeOptimizer']); },
     saveDryRunState: () => calls.push(['save']),

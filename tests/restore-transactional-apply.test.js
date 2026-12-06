@@ -55,11 +55,11 @@ const traceStorage = () => {
   const close = fs.closeSync;
   const sync = fs.fsyncSync;
   const remove = fs.rmSync;
-  mock.method(fs, 'openSync', (file, ...args) => {
+  mock.method(fs, 'openSync', /** @type {(...args: Parameters<typeof open>) => ReturnType<typeof open>} */ ((file, ...args) => {
     const fd = open(file, ...args);
     descriptors.set(fd, String(file));
     return fd;
-  });
+  }));
   mock.method(fs, 'closeSync', (fd) => {
     descriptors.delete(fd);
     return close(fd);
@@ -974,10 +974,10 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
 
   it('removes the staging directory when a step after extraction throws', async () => {
     const realWriteFileSync = fs.writeFileSync;
-    mock.method(fs, 'writeFileSync', (target, ...rest) => {
+    mock.method(fs, 'writeFileSync', /** @type {(...args: Parameters<typeof realWriteFileSync>) => ReturnType<typeof realWriteFileSync>} */ ((target, ...rest) => {
       if (String(target).includes(`${path.sep}.restore-temp-`)) throw new Error('ENOSPC: injected staging write failure');
       return realWriteFileSync(target, ...rest);
-    });
+    }));
 
     const result = await restoreBackup(filename, { paths: install });
 

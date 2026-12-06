@@ -157,10 +157,12 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
   const remedy = (orderId) => 'Manual remedy: drain the gateway, stop the engine, correct each candidate body\'s assetQty/costBasis for the executed quantity, '
     + `remove orders["${orderId}"] from position.orphanGate (positionState.orphanGate) in regime-state.json, then restart (see UPGRADE.md, "Orphan Gate: Releasing an Entry by Hand").`;
 
+  /** @typedef {{status: string, filledSize?: number, completionPercentage?: number}} OrphanOrderEvidence */
+
   /**
    * Re-check every gated order. Never throws per entry.
    * @param {Object} args
-   * @param {(orderId: string) => Promise<import('./types').OrderDetails|null>} args.getOrder - Raw lookup: throws on failure, not-found included
+   * @param {(orderId: string) => Promise<OrphanOrderEvidence|null>} args.getOrder - Raw lookup: throws on failure, not-found included
    * @param {() => Promise<Array<{orderId: string}>>} args.getOpenOrders - A listing marked `incomplete` proves nothing absent
    * @param {(orderId: string) => Promise<{cancelled?: boolean, filled?: boolean, filledSize?: number}>} [args.cancel] - Confirmed cancel (safeCancelOrder); omitted, cancels are not retried
    * @param {(orderId: string) => boolean} [args.isTracked] - Whether the fund now tracks the order as one of its TPs
@@ -213,7 +215,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         if (!(entry.maxExecuted > 0) && !entry.filledWithoutSize) remove(orderId, 'the fund now tracks it as a TP');
         continue;
       }
-      /** @type {import('./types').OrderDetails|null} */
+      /** @type {OrphanOrderEvidence|null} */
       let status = null;
       try {
         status = await getOrder(orderId);

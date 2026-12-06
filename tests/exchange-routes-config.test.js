@@ -63,9 +63,7 @@ const setupFsMocks = (base, legacyState = null) => {
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === USER_CONFIG_FILE && userData !== null) return { mtimeMs: ++mtime, mode: 0o600 };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime, mode: 0o600 };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
-    throw err;
+    throw Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
   });
   mock.method(fs, 'writeFileSync', (filePath, data) => {
     if (filePath === USER_CONFIG_FILE || String(filePath).startsWith(USER_CONFIG_FILE + '.')) {
@@ -111,7 +109,9 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
 
   it('persists the dryRun change and never writes dead keys from the request', async () => {
     const clean = structuredClone(BASE_CONFIG);
-    clean.exchanges.coinbase.pairs['BTC-USDC'].regime = { enabled: true, baseSizeUsdc: 50 };
+    const stored = clean.exchanges.coinbase.pairs['BTC-USDC'];
+    const { enabled, baseSizeUsdc } = stored.regime;
+    Object.assign(stored, { regime: { enabled, baseSizeUsdc } });
     const { app, fsMocks } = setup(clean);
     const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
     const deadKeys = BASE_CONFIG.exchanges.coinbase.pairs['BTC-USDC'].regime;
@@ -192,7 +192,7 @@ describe('PUT /api/:exchange/config keeps engine-credited capital (#1395)', () =
     const { saved, ipcCalls } = await saveStaleDraft((draft) => { draft.regime.baseSizeUsdc = 75; });
     assert.equal(saved.maxUsdcDeployed, 1012.5);
     assert.equal(saved.baseSizeUsdc, 75);
-    assert.equal(saved.enabled, true, 'untouched stored regime keys survive the merge');
+    assert.equal(Reflect.get(saved, 'enabled'), true, 'untouched stored regime keys survive the merge');
     assert.equal(ipcCalls.length, 1);
     assert.deepEqual(ipcCalls[0].updates, { baseSizeUsdc: 75 });
   });
@@ -269,10 +269,10 @@ describe('PUT /api/:exchange/config rejects out-of-range nested regime values', 
     assert.equal(after.body.regime.baseSizeUsdc, 75, 'valid regime field must persist');
   });
 
-  for (const [label, regime] of [
+  for (const [label, regime] of /** @type {const} */ ([
     ['base 1250 / cap 22500', { baseSizeUsdc: 1250, maxUsdcDeployed: 22500 }],
     ['base 90 / cap 900', { baseSizeUsdc: 90, maxUsdcDeployed: 900 }],
-  ]) {
+  ])) {
     it('saves a full config carrying optimizer output (' + label + ')', async () => {
       const { app } = setup();
       const got = await invoke(app, 'GET /api/:exchange/config', reqFor({}));
@@ -355,7 +355,7 @@ const MULTI_EXCHANGE_CONFIG = {
 describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
   afterEach(() => mock.restoreAll());
 
-  const setup = (geminiRequest = () => Promise.resolve({ success: true })) => {
+  const setup = (geminiRequest = (_op, _payload) => Promise.resolve({ success: true })) => {
     const fsMocks = setupFsMocks(MULTI_EXCHANGE_CONFIG);
     const app = createFakeApp();
     registerExchangeRoutes(app, {
@@ -493,6 +493,9 @@ describe('PUT /api/:exchange/config protects legacy Simple DCA settings (#2717)'
 describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () => {
   afterEach(() => mock.restoreAll());
 
+  /** @param {unknown} body
+   * @param {Error|{success: boolean, applied?: boolean, message?: string, error?: string}} [ipcResult]
+   */
   const runSave = async (body, ipcResult = { success: true }) => {
     const fsMocks = setupFsMocks(BASE_CONFIG);
     const calls = [];
@@ -514,7 +517,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     return { res, saved, written, calls };
   };
 
-  for (const [label, body, expectedPayload, check] of [
+  for (const [label, body, expectedPayload, check] of /** @type {const} */ ([
     ['{dryRun}', { dryRun: false }, { dryRun: false }, (saved) => assert.equal(saved.dryRun, false)],
     ['{productId} quote-only change', { productId: 'BTC-USD' }, { productId: 'BTC-USD' },
       (saved) => assert.equal(saved.productId, 'BTC-USD')],
@@ -533,7 +536,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     ['every field with an unknown regime key', { dryRun: false, productId: 'BTC-USD', regime: { enabled: true, baseSizeUsdc: 25, obsoleteThreshold: 999 } },
       { dryRun: false, productId: 'BTC-USD', baseSizeUsdc: 25 },
       (saved) => { assert.equal(saved.regime.obsoleteThreshold, undefined); assert.equal(saved.regime.baseSizeUsdc, 25); }],
-  ]) {
+  ])) {
     it(`persists ${label} before sending the same engine payload`, async () => {
       const result = await runSave(body);
       assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
@@ -591,11 +594,11 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     assert.match(result.res.body.error, /macroAccumulationThreshold must be less than macroMarkupThreshold/);
   });
 
-  for (const [label, ipcResult, pattern] of [
+  for (const [label, ipcResult, pattern] of /** @type {const} */ ([
     ['rejects', { success: false, message: 'Engine unavailable' }, /Engine unavailable/],
     ['is offline', new Error('engine offline'), /engine offline/],
     ['does not apply', { success: true, applied: false, error: 'not applied' }, /not applied/],
-  ]) {
+  ])) {
     it(`answers 503 persisted-but-not-applied when the engine ${label}`, async () => {
       const result = await runSave({ dryRun: false, productId: 'BTC-USD', regime: { baseSizeUsdc: 25 } }, ipcResult);
       assert.equal(result.res.statusCode, 503);

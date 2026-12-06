@@ -15,7 +15,9 @@ const isTransientStartError = (error) => {
 const createFundStartSupervisor = ({
   startAttempt, fundKey, resolvePair, regimeEngines, saveRegimeRunningFlag, logger,
   beforeStop = (/** @type {string} */ _fundKey) => {}, beforeCancelAll = () => {},
-  isPaused = () => refuseDuringMaintenance('regime:start'), setTimer = setTimeout, clearTimer = clearTimeout,
+  isPaused = () => refuseDuringMaintenance('regime:start'),
+  setTimer = /** @type {(callback: () => void, delay: number) => NodeJS.Timeout} */ (setTimeout),
+  clearTimer = clearTimeout,
 }) => {
   const entries = new Map();
   const stopping = new Map();

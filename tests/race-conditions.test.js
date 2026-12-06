@@ -1,4 +1,5 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, beforeEach, afterEach, after } = require('node:test');
 const { createIsolatedDataDir } = require('./test-data-dir');
 
@@ -185,7 +186,7 @@ describe('Race 1: per-body TP placements stay serialized under a slow exchange',
         return { success: true, orderId: id };
       },
     };
-    const executor = createOrderExecutor('test', { orderStaleMs: 30000, cancelRateLimitMs: 0, maxOpenOrders: 20 }, adapter, 'BTC-USDC');
+    const executor = createOrderExecutor('test', { orderStaleMs: 30000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), 'BTC-USDC');
     await clock.run(Promise.all([
       executor.placeBodyTpOrder(0.01, 100000, 'body-1'),
       executor.placeBodyTpOrder(0.01, 101000, 'body-1'),
@@ -270,8 +271,8 @@ describe('Race 2: Atomic writes and version locking', () => {
     }
 
     // Save twice
-    const position = { totalBTC: 0.1, totalCostBasis: 10000, celestialBodies: [] };
-    const regime = { mode: 'HARVEST', since: Date.now() };
+    const position = { ...require('../src/regime-state-store').createInitialRegimePositionState(), totalAsset: 0.1, totalCostBasis: 10000, celestialBodies: [] };
+    const regime = require('../src/regime-state-store').createInitialRegimeState();
 
     try {
       saveRegimeState(position, regime, testExchange);

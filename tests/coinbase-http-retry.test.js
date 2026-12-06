@@ -72,7 +72,7 @@ describe('coinbase GET 429/5xx retry', () => {
 
   it('uses exponential backoff and gives up after 3 attempts on 503', async () => {
     const { adapter, calls, sleeps } = setup([res(503, { message: 'down' })]);
-    await assert.rejects(() => getPrice(adapter), (err) => err.status === 503);
+    await assert.rejects(() => getPrice(adapter), { status: 503 });
     assert.equal(calls.length, 3);
     assert.deepEqual(sleeps, [1000, 2000]);
   });
@@ -85,7 +85,7 @@ describe('coinbase GET 429/5xx retry', () => {
 
   it('does not retry other client errors', async () => {
     const { adapter, calls } = setup([res(404)]);
-    await assert.rejects(() => getPrice(adapter), (err) => err.status === 404);
+    await assert.rejects(() => getPrice(adapter), { status: 404 });
     assert.equal(calls.length, 1);
   });
 
@@ -130,6 +130,9 @@ describe('coinbase transport failures', () => {
     const failure = fetchFailure('ECONNRESET');
     const { adapter, calls, sleeps } = setup([failure]);
     await assert.rejects(() => getPrice(adapter), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
+      assert.ok('endpoint' in err);
       assert.equal(err.status, 'network');
       assert.equal(err.endpoint, 'GET /api/v3/brokerage/accounts?limit=250');
       assert.equal(err.cause, failure);
@@ -144,6 +147,9 @@ describe('coinbase transport failures', () => {
     const { adapter, calls, sleeps } = setup([fetchFailure('ECONNRESET')]);
     adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
     await assert.rejects(() => adapter.placeLimitBuy('BTC-USDC', 0.2, 100), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('clientOrderId' in err);
+      assert.ok('status' in err);
       const { client_order_id: clientOrderId } = JSON.parse(calls[0].opts.body);
       assert.ok(clientOrderId);
       assert.equal(err.clientOrderId, clientOrderId);

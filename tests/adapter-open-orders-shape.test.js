@@ -7,6 +7,7 @@
 //
 // All three adapters must now report `size` as the REMAINING unfilled base
 // quantity, plus `originalSize` (what the order was placed for) and `price`.
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -46,7 +47,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
     try {
       const adapter = createCoinbaseAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -63,7 +64,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
             },
           }],
         }),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USDC');
       assert.equal(orders.length, 1);
@@ -86,7 +87,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
     try {
       const adapter = createCoinbaseAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -101,7 +102,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
             order_configuration: {}, // ...but no recognized shape, so originalSize falls back to 0
           }],
         }),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USDC');
       assert.equal(orders.length, 1);
@@ -122,7 +123,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
     try {
       const adapter = createCoinbaseAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -139,7 +140,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
             },
           }],
         }),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USDC');
       assert.equal(orders.length, 1);
@@ -155,7 +156,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createGeminiAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -170,7 +171,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
           price: String(PRICE),
           timestampms: 1750000000000,
         }]),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -188,7 +189,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createGeminiAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -202,7 +203,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
           price: String(PRICE),
           timestampms: 1750000000000,
         }]),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -217,7 +218,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createGeminiAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -228,7 +229,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
           is_live: true,
           timestampms: 1750000000000,
         }]),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -244,7 +245,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createGeminiAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -259,7 +260,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
           price: String(PRICE),
           timestampms: 1750000000000,
         }]),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -275,7 +276,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createCryptocomAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         text: async () => JSON.stringify({
           code: 0,
@@ -291,7 +292,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
             }],
           },
         }),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -309,7 +310,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = createCryptocomAdapter(keysPath);
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: true,
         text: async () => JSON.stringify({
           code: 0,
@@ -325,7 +326,7 @@ describe('adapter getOpenOrders() shape parity (issue #684)', () => {
             }],
           },
         }),
-      });
+      }));
 
       const orders = await adapter.getOpenOrders('BTC-USD');
       assert.equal(orders.length, 1);
@@ -353,7 +354,7 @@ describe('adapters report the order\'s clientOrderId', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
     try {
       const adapter = createCoinbaseAdapter(keysPath);
-      global.fetch = async () => ({ ok: true, status: 200, statusText: 'OK', json: async () => response });
+      global.fetch = fetchFixture(async () => ({ ok: true, status: 200, statusText: 'OK', json: async () => response }));
       await run(adapter);
     } finally {
       fs.rmSync(keysPath, { force: true });
@@ -364,7 +365,7 @@ describe('adapters report the order\'s clientOrderId', () => {
     fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'test-api-key-123', apiSecret: 'test-api-secret-456' }));
     try {
       const adapter = create(keysPath);
-      global.fetch = async () => ({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(response) });
+      global.fetch = fetchFixture(async () => ({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(response) }));
       await run(adapter);
     } finally {
       fs.rmSync(keysPath, { force: true });

@@ -9,7 +9,7 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-entry-sizing');
 const configUtils = require('../src/config-utils');
 const oldUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const feedModule = require('../src/websocket-feed');
 const oldFeed = feedModule.createWebSocketFeed;
 feedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
@@ -41,6 +41,10 @@ after(async () => {
 });
 
 let seq = 0;
+/**
+ * @param {{balance?: number, place?: (...args: Parameters<import('../src/types').OrderExecutor['placeEntryBid']>) => ReturnType<import('../src/types').OrderExecutor['placeEntryBid']> | Awaited<ReturnType<import('../src/types').OrderExecutor['placeEntryBid']>>,
+ *   config?: Partial<import('../src/types').RegimeStrategyConfig>, momentum?: string}} [options]
+ */
 const makeEngine = async ({ balance = 1_000_000, place, config: overrides = {}, momentum } = {}) => {
   const eng = createRegimeEngine('coinbase', `__test1233_${seq++}__`, { dryRun: true, productId: 'BTC-USDC' }, {});
   engines.push(eng);
@@ -55,10 +59,12 @@ const makeEngine = async ({ balance = 1_000_000, place, config: overrides = {}, 
   });
   assert.equal((await eng.start()).success, true);
   const executor = eng._test.getOrderExecutor();
-  executor.placeEntryBid = async (...args) => {
+  /** @type {import('../src/types').OrderExecutor['placeEntryBid']} */
+  const placeEntryBid = async (...args) => {
     calls.push(args);
     return place ? place(...args) : { success: false, errorMessage: 'other' };
   };
+  executor.placeEntryBid = placeEntryBid;
   Object.assign(eng._getConfig(), {
     entryMode: 'reactive',
     ladderAutoSwitch: false,

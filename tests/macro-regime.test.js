@@ -1,4 +1,5 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -44,6 +45,8 @@ const createMockAdapter = ({ hourlyCandles = [], dailyCandles = [] } = {}) => ({
 
 /**
  * Build a default config with sensible test defaults
+ * @param {Partial<import('../src/types').RegimeStrategyConfig>} [overrides]
+ * @returns {Partial<import('../src/types').RegimeStrategyConfig>}
  */
 const defaultConfig = (overrides = {}) => ({
   macroHysteresis: 5,
@@ -409,7 +412,7 @@ describe('createMacroRegime: stale mode', () => {
       hourlyCandles: generateCandles(200, 100000, 0),
       dailyCandles: generateCandles(25, 100000, 0),
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     regime.restoreState({ mode: 'DECLINE', score: -70, lastUpdate: Date.now() - 48 * HOUR });
     assert.equal(regime.getMultipliers().sizeMult, 1.0);
     assert.equal(regime.getState().stale, true);
@@ -429,7 +432,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: generateCandles(30, 100000),
       dailyCandles: generateCandles(25, 100000),
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     // Mode should remain RANGING (no update performed)
     assert.equal(regime.getMode(), 'RANGING');
@@ -441,7 +444,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: generateCandles(60, 100000),
       dailyCandles: generateCandles(10, 100000),
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     assert.equal(regime.getMode(), 'RANGING');
     assert.equal(regime.getState().lastUpdate, 0);
@@ -452,7 +455,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: null,
       dailyCandles: null,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     assert.equal(regime.getMode(), 'RANGING');
   });
@@ -464,7 +467,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: generateCandles(200, 100000),
       dailyCandles: generateCandles(25, 100000),
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
 
     const state = regime.getState();
@@ -485,7 +488,7 @@ describe('createMacroRegime: update()', () => {
         return generateCandles(hours - 1, 90000, 50);
       },
     };
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     const state = regime.getState();
     assert.ok(state.emas.h200 > 0);
@@ -499,7 +502,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: generateCandles(250, 100000),
       dailyCandles: generateCandles(25, 100000),
     });
-    const regime = createMacroRegime('test', config, adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update(99900);
     assert.equal(regime.getMode(), 'ACCUMULATION');
     await regime.update(100100);
@@ -516,7 +519,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: hourly,
       dailyCandles: daily,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     const state = regime.getState();
     assert.ok(state.score > 0, `uptrend score should be positive, got ${state.score}`);
@@ -534,7 +537,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: hourly,
       dailyCandles: daily,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     const state = regime.getState();
     assert.ok(state.score < 0, `downtrend score should be negative, got ${state.score}`);
@@ -548,7 +551,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: hourly,
       dailyCandles: daily,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     // Provide a very high current price (10% above flat EMAs)
     await regime.update(110000);
     const state = regime.getState();
@@ -563,7 +566,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: hourly,
       dailyCandles: daily,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     // Slope is now computed statelessly from the daily series within each
     // update (not snapshotted across updates), so flat data => slope ~0 on
@@ -591,7 +594,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: hourly,
       dailyCandles: daily,
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
 
     // Reconstruct the prev-day EMA the update uses and prove it is a real,
@@ -614,7 +617,7 @@ describe('createMacroRegime: update()', () => {
       hourlyCandles: generateCandles(60, 100000),
       dailyCandles: generateCandles(25, 100000),
     });
-    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC');
+    const regime = createMacroRegime('test', defaultConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
     await regime.update();
     const state = regime.getState();
     assert.equal(state.emas.h200, 0);
@@ -646,7 +649,7 @@ describe('createMacroRegime: start/stop', () => {
       },
     };
     const config = { ...defaultConfig(), macroUpdateIntervalMs: 50, longTermBiasEnabled: false };
-    regime = createMacroRegime('test', config, adapter, 'BTC-USDC');
+    regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'BTC-USDC');
     regime.start();
 
     // Let the initial update settle before advancing the mocked interval.
@@ -677,7 +680,7 @@ describe('createMacroRegime: start/stop', () => {
       },
     };
     const config = { ...defaultConfig(), macroUpdateIntervalMs: 50, longTermBiasEnabled: false };
-    regime = createMacroRegime('test', config, adapter, 'BTC-USDC');
+    regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'BTC-USDC');
     const before = regime.getState();
 
     assert.doesNotThrow(() => regime.stop());
@@ -750,7 +753,7 @@ describe('long-term bias hot-reload', () => {
       macroEnabled: true, macroUpdateIntervalMs: 1_000_000, autoAggressivenessEnabled: true,
       longTermBiasEnabled: false, longTermLookbackDays: 60, longTermUpdateIntervalMs: 60_000,
     });
-    const regime = createMacroRegime('test', config, adapter, 'HOT-RELOAD-USDC');
+    const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'HOT-RELOAD-USDC');
     t.after(() => regime.stop());
     regime.start();
     const settle = () => new Promise(resolve => setImmediate(resolve));

@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-buy-merge-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
@@ -90,7 +90,7 @@ const makeBody = (id, avgPrice, qty, tpOrderId) => ({
   sourceOrderIds: [`seed-${id}`],
 });
 
-const makeEngine = ({ bodies, adapter, executor }) => {
+const makeEngine = ({ bodies, adapter, executor = {} }) => {
   engineSeq++;
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);
@@ -641,6 +641,7 @@ it('closes the last body cycle when its TP fills after a rejected buy-merge canc
 });
 
 describe('untracked sell with no bodies — no body owns it, so it never closes a cycle (issues #672, #2576)', () => {
+  /** @param {{orderId?: string, executor?: object}} [options] */
   const makeCoreEngine = ({ orderId, executor } = {}) => {
     const acknowledged = [];
     const eng = makeEngine({

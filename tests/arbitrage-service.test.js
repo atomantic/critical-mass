@@ -85,7 +85,8 @@ const configEndpoint = (service, config) => {
   }, {
     arbitrageService: service,
     getArbitrageConfig: () => config,
-    updateArbitrageConfig: ({ venues, ...updates }) => {
+    updateArbitrageConfig: (value) => {
+      const { venues, ...updates } = /** @type {{venues?: Record<string, object>}} */ (value);
       Object.assign(config, updates);
       for (const [id, patch] of Object.entries(venues || {})) Object.assign(config.venues[id], patch);
     },
@@ -162,7 +163,7 @@ describe('arbitrage service episodes', () => {
     const { service } = makeService({
       beforeFetchBook: async () => {
         if (++bookReads !== 1) return;
-        bookStarted.resolve();
+        bookStarted.resolve(undefined);
         await releaseBook.promise;
       },
     });
@@ -173,7 +174,7 @@ describe('arbitrage service episodes', () => {
       assert.equal(service.forcePoll(), followUp, 'overlapping requests share the queued poll');
       assert.equal(bookReads, 1, 'the queue waits for the active poll');
     } finally {
-      releaseBook.resolve();
+      releaseBook.resolve(undefined);
       await Promise.all([first, followUp]);
     }
     assert.equal(service.getStatus().pollCount, 2);
@@ -328,7 +329,7 @@ describe('arbitrage service episodes', () => {
       if (pathname === '/v1/symbols') {
         symbolRequests++;
         if (symbolRequests === 3) {
-          oldRequestStarted.resolve();
+          oldRequestStarted.resolve(undefined);
           await releaseOldRequest.promise;
         }
         return Response.json(['btcusd', 'btcgusd']);
@@ -366,11 +367,11 @@ describe('arbitrage service episodes', () => {
       await update({ quoteCurrencies: ['USD', 'GUSD'] });
       const replacement = service.forcePoll();
       assert.equal(symbolRequests, 3, 'the replacement waits for the old poll');
-      releaseOldRequest.resolve();
+      releaseOldRequest.resolve(undefined);
       await replacement;
       assert.deepEqual(pairs(), ['BTC/GUSD', 'BTC/USD']);
     } finally {
-      releaseOldRequest.resolve();
+      releaseOldRequest.resolve(undefined);
       await oldPoll;
     }
     await service.forcePoll();

@@ -56,8 +56,21 @@ const CAP_ALERT_LABELS = {
 };
 
 /**
+ * @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore
+ * @typedef {Pick<import('./types').OrderExecutor, 'getPendingCounts'|'placeEntryBid'|'placeLadderOrders'>} EntryExecutor
+ * @typedef {Pick<EngineCore, 'exchange'|'productId'|'isDryRun'|'config'|'logger'|'positionState'|
+ *   'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'fillLedger'> & {
+ *   getAdapter: () => {getAccountBalance: (currency: string) => Promise<{available: number}>},
+ *   getOrderExecutor: () => EntryExecutor,
+ *   positionSizer: Pick<EngineCore['positionSizer'], 'calculateBTCQuantity'> & {
+ *     calculateEntrySize: (...args: Parameters<EngineCore['positionSizer']['calculateEntrySize']>) => {sizeUsdc: number}
+ *   }
+ * }} EntryCore
+ */
+
+/**
  * @typedef {object} EntryEvaluatorDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {EntryCore} core
  * @property {Pick<import('./types').ExchangeConfig, 'minOrderSize'>} exchangeConfig
  * @property {{pair: string}} fundEventData
  * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor

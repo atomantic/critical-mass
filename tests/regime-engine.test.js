@@ -9,7 +9,7 @@ const isolatedData = createIsolatedDataDir('cm-regime-engine-test');
 // away from the operator's shared configuration as well as its fund data.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 after(() => {
   configUtils.updateRegimeConfig = originalUpdateRegimeConfig;
   isolatedData.cleanup();
@@ -173,7 +173,7 @@ describe('shouldSkipBuyRecommit (issue #131 — advancing-partial guard, codex P
 
   it('preserves strict numeric-zero semantics in the compatibility wrapper', () => {
     for (const count of [-1, 1, 2, NaN, undefined, null, false, '0']) {
-      assert.equal(shouldSkipBuyRecommit(count, committed, 'buy-x'), false);
+      assert.equal(Reflect.apply(shouldSkipBuyRecommit, undefined, [count, committed, 'buy-x']), false);
     }
   });
 
@@ -810,10 +810,10 @@ describe('extendBody (issue #726)', () => {
     assert.ok(Math.abs(pos.celestialBodies[0].assetQty - 0.006) < 1e-9);
   });
 
-  for (const [name, cancelResult, message] of [
+  for (const [name, cancelResult, message] of /** @type {const} */ ([
     ['filled', { cancelled: false, filled: true, filledSize: 0.004 }, /filled/],
     ['unresolved', { cancelled: false, filled: false, filledSize: 0 }, /unresolved/],
-  ]) {
+  ])) {
     it(`fails without growing the body when the existing TP's cancel is ${name}`, async () => {
       const { engine, placed } = makeExtendEngine({ cancelResult });
       const pos = engine._getPositionState();

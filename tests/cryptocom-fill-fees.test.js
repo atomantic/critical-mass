@@ -1,6 +1,7 @@
 // @ts-check
 // Real adapter -> manual importer -> disk-backed ledger, with synthetic HTTP
 // responses and disposable storage only. Historical ledger rows are not repaired.
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -40,7 +41,7 @@ const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
     side: 'BUY', traded_price: '100', traded_quantity: '1',
     create_time: now - 1000, fee_instrument_name: 'USDT', ...fields,
   };
-  global.fetch = async (url, options) => {
+  global.fetch = fetchFixture(async (url, options) => {
     let result;
     if (options.method === 'GET') {
       const ticker = new URL(url);
@@ -49,7 +50,7 @@ const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
       const price = quotePrice();
       result = { data: price === undefined ? [] : [{ i: 'CRO_USDT', a: price }] };
     } else {
-      const request = JSON.parse(options.body);
+      const request = parseFixtureJson(options.body);
       if (request.method === 'private/get-order-detail') {
         result = { order_info: {
           order_id: 'buy-1', instrument_name: 'BTC_USDT', side: 'BUY',
@@ -61,7 +62,7 @@ const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
       }
     }
     return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
-  };
+  });
   const keysPath = path.join(tempDir, 'keys.json');
   fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
   const adapter = createCryptocomAdapter(keysPath);
@@ -151,10 +152,20 @@ describe('Crypto.com non-quote fees (#2793)', () => {
     const { createFillHandler } = require('../src/regime-fill-handler');
     const { handleOrderFill } = createFillHandler({
       core: {
+        productId: 'BTC_USDT', baseCurrency: 'BTC', fundLabel: 'Cryptocom BTC_USDT',
+        positionState: require('../src/regime-state-store').createInitialRegimePositionState(),
+        getOrderExecutor: () => assert.fail('unexpected executor access'),
+        saveLiveState: () => assert.fail('unexpected state save'),
         exchange: 'cryptocom', logger, fillLedger: ledger, getAdapter: () => adapter,
-        engineLocks: { withFillGate: run => run() },
+        engineLocks: { withFillGate: async run => run() },
       },
-      fencedWrite: (_label, run) => run(),
+      fencedWrite: async (_label, run) => run(),
+      FillValidationError: require('../src/fill-ledger').FillValidationError,
+      isBodyTpSellOrder: () => false,
+      handleBuyOrderFill: async () => assert.fail('unexpected buy booking'),
+      handleSellOrderFill: async () => assert.fail('unexpected sell booking'),
+      completeMergeSnapshot: () => assert.fail('unexpected merge'),
+      completedMergeTpOrders: require('../src/ttl-store').createTtlStore(1000),
     });
     const priceUnavailable = { incompleteFills: true, feePriceUnavailable: true };
     await assert.rejects(clock.run(adapter.getOrderFills('buy-1')), priceUnavailable);

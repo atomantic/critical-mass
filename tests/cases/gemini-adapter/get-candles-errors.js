@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('../../helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createGeminiAdapter } = require('../../../src/adapters/gemini/api');
@@ -16,12 +17,12 @@ afterEach(() => {
 });
 
 const reply = (body, status = 200) => {
-  global.fetch = async () => ({
+  global.fetch = fetchFixture(async () => ({
     ok: status >= 200 && status < 300,
     status,
     statusText: status === 503 ? 'Service Unavailable' : 'OK',
     json: async () => body,
-  });
+  }));
 };
 
 describe('Gemini getCandles failure handling (#2220)', () => {
@@ -46,20 +47,11 @@ describe('Gemini getCandles failure handling (#2220)', () => {
 
   it('propagates transport errors with the public network status and endpoint', async () => {
     global.fetch = async () => { throw new Error('connection reset'); };
-    await assert.rejects(adapter.getCandles('BTC-USDC', 0, 1, 'ONE_MINUTE'), (err) => {
-      assert.equal(err.status, 'network');
-      assert.equal(err.endpoint, '/v2/candles/btcusd/1m');
-      return true;
-    });
+    await assert.rejects(adapter.getCandles('BTC-USDC', 0, 1, 'ONE_MINUTE'), { status: 'network', endpoint: '/v2/candles/btcusd/1m' });
   });
 
   it('rejects a non-array success payload as an endpoint network error', async () => {
     reply({ candles: [] });
-    await assert.rejects(adapter.getCandles('BTC-USDC', 0, 1, 'ONE_MINUTE'), (err) => {
-      assert.equal(err.status, 'network');
-      assert.equal(err.endpoint, '/v2/candles/btcusd/1m');
-      assert.match(err.message, /Unexpected response format/);
-      return true;
-    });
+    await assert.rejects(adapter.getCandles('BTC-USDC', 0, 1, 'ONE_MINUTE'), { status: 'network', endpoint: '/v2/candles/btcusd/1m', message: /Unexpected response format/ });
   });
 });

@@ -26,6 +26,9 @@ const validProvider = {
 
 const responseWithContent = content => Response.json({ choices: [{ message: { content } }] });
 
+/** @param {string} dataDir
+ * @param {{provider?: typeof validProvider|null, fetchImpl?: (...args: Parameters<typeof fetch>) => Response|Promise<Response>, appQuotes?: {record: Function, check: Function}}} [options]
+ */
 const registerRoute = (dataDir, {
   provider = validProvider,
   fetchImpl = async () => responseWithContent('{"screenType":"select","direction":"Up"}'),
@@ -36,7 +39,7 @@ const registerRoute = (dataDir, {
     updownService: {},
     candleCache: { getAllCandles: () => [] },
     DATA_DIR: dataDir,
-    providers: { ...createProviderStore({ dataDir, fetchImpl }), get: (id) => id === 'vision' ? provider : null },
+    providers: { ...createProviderStore({ dataDir, fetchImpl: async (url, options) => fetchImpl(url, options) }), get: (id) => id === 'vision' ? provider : null },
     ...overrides,
   });
   return app.handlers['POST /api/updown/screenshot'];

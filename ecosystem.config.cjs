@@ -2,6 +2,7 @@ require('./src/runtime-env').loadRuntimeEnv();
 
 const exchanges = require('./src/exchanges');
 
+/** @type {{API: number, UI: number} & Partial<Record<`${string}_IPC`, number>>} */
 const PORTS = {
   API: 5570, // Express API server + static admin UI (gateway)
   UI: 5571, // Vite dev server (admin UI development)

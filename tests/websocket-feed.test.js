@@ -97,11 +97,11 @@ describe('coinbase user-channel recovery (#1382)', () => {
   it('retries the user subscription after a JWT signing failure and reports degraded meanwhile', (t) => {
     const realSign = jwt.signJwt;
     let calls = 0;
-    t.mock.method(jwt, 'signJwt', (...args) => {
+    t.mock.method(jwt, 'signJwt', /** @type {(...args: Parameters<typeof realSign>) => ReturnType<typeof realSign>} */ ((...args) => {
       calls++;
       if (calls === 1) throw new Error('signer unavailable');
       return realSign(...args);
-    });
+    }));
     const feed = openUserFeed(t);
     assert.equal(feed.getStatus().userChannel, 'degraded', 'not subscribed before connect');
     feed.connect();

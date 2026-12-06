@@ -5,9 +5,10 @@ const { createLadderCalculator, applyAutoLadderSizing } = require('../src/ladder
 
 // Helpers
 const defaultConfig = () => ({
+  ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS,
   ladderMaxAthDropPct: 80,
-  ladderSpacingMode: 'sqrt',
-  ladderSizeMode: 'fibonacci',
+  ladderSpacingMode: /** @type {const} */ ('sqrt'),
+  ladderSizeMode: /** @type {const} */ ('fibonacci'),
   ladderMinSpacingPct: 0.5,
   baseSizeUsdc: 50,
   minOrderSizeUsdc: 5,

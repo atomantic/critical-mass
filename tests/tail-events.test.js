@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { createTailEventsMonitor } = require('../src/tail-events');
 
 const cfg = (over = {}) => ({
+  ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS,
   maxSpreadBps: 100,
   spreadPauseMs: 60000,
   minDepthUsdc: 0,

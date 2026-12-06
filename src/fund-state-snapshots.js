@@ -398,7 +398,7 @@ const pruneFundStateBackups = (maxBackups, { paths: pathOverrides } = {}) => {
  * separate rolling snapshot. These snapshots live under data/backups, so
  * deleting a fund directory cannot delete its recovery point.
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, now?: Date, maxBackups?: number}} [options]
- * @returns {{success: boolean, snapshotId?: string, createdAt?: string, funds?: Array<Object>, files?: number, sizeBytes?: number, pruned?: number, remaining?: number, error?: string}}
+ * @returns {{success: boolean, snapshotId?: string, createdAt?: string, funds?: Array<Object>, files?: number, sizeBytes?: number, pruned?: number, remaining?: number, error?: string, code?: string}}
  */
 const createFundStateBackup = ({ paths: pathOverrides, now = new Date(), maxBackups } = {}) => {
   const paths = resolvePaths(pathOverrides);

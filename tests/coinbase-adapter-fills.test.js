@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -33,12 +34,12 @@ const installFetchMock = (handlerOrFills) => {
   const handler = typeof handlerOrFills === 'function'
     ? handlerOrFills
     : () => ({ fills: handlerOrFills, cursor: '' });
-  global.fetch = async (url) => {
+  global.fetch = fetchFixture(async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
     const body = handler(parsed, calls);
     return { ok: true, status: 200, statusText: 'OK', json: async () => body };
-  };
+  });
   return { calls };
 };
 
@@ -153,11 +154,7 @@ describe('coinbase getOrderFills pagination', () => {
 
     await assert.rejects(
       async () => adapter.getOrderFills('ORDER-1'),
-      (err) => {
-        assert.equal(err.incompleteFills, true);
-        assert.match(err.message, /repeated cursor STUCK/);
-        return true;
-      }
+      { incompleteFills: true, message: /repeated cursor STUCK/ }
     );
 
     // First page (no cursor) → STUCK, second page (cursor=STUCK) repeats STUCK → rejects.
@@ -189,33 +186,25 @@ describe('coinbase getOrderFills pagination', () => {
 
     await assert.rejects(
       async () => adapter.getOrderFills('ORDER-1'),
-      (err) => {
-        assert.equal(err.incompleteFills, true);
-        assert.match(err.message, /repeated cursor CUR_A/);
-        return true;
-      }
+      { incompleteFills: true, message: /repeated cursor CUR_A/ }
     );
     assert.equal(calls.length, 3, 'should reject on the third page when CUR_A repeats');
   });
 
-  const malformedPages = [
+  const malformedPages = /** @type {const} */ ([
     ['missing fills', () => ({ has_next: false })],
     ['non-array fills', () => ({ fills: 'invalid', has_next: false })],
     ['invalid fill element', () => ({ fills: [null], has_next: false })],
     ['invalid has_next flag', () => ({ fills: [makeFill(1, 0.1)], has_next: 'false' })],
     ['null response', () => null],
-  ];
+  ]);
   for (const [name, badPage] of malformedPages) {
     it(`rejects with incompleteFills on a malformed page (${name})`, async () => {
       const adapter = createCoinbaseAdapter(keysPath);
       installFetchMock(() => badPage());
       await assert.rejects(
         async () => adapter.getOrderFills('ORDER-1'),
-        (err) => {
-          assert.equal(err.incompleteFills, true);
-          assert.match(err.message, /malformed fills page/);
-          return true;
-        }
+        { incompleteFills: true, message: /malformed fills page/ }
       );
     });
   }
@@ -230,16 +219,12 @@ describe('coinbase getOrderFills pagination', () => {
 
     await assert.rejects(
       async () => adapter.getOrderFills('ORDER-1'),
-      (err) => {
-        assert.equal(err.incompleteFills, true);
-        assert.match(err.message, /exceeded 64-page budget/);
-        return true;
-      }
+      { incompleteFills: true, message: /exceeded 64-page budget/ }
     );
     assert.equal(calls.length, 64, 'must attempt exactly 64 pages before rejecting');
   });
 
-  const unfindableContinuations = [
+  const unfindableContinuations = /** @type {const} */ ([
     ['missing cursor', () => ({ fills: [makeFill(1, 0.1)], has_next: true })],
     ['blank cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: '   ', has_next: true })],
     ['empty cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: '', has_next: true })],
@@ -247,18 +232,14 @@ describe('coinbase getOrderFills pagination', () => {
     ['missing both has_next and cursor', () => ({ fills: [makeFill(1, 0.1)] })],
     ['missing has_next with null cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: null })],
     ['missing has_next with non-string cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: 12345 })],
-  ];
+  ]);
   for (const [name, badContinuation] of unfindableContinuations) {
     it(`rejects with incompleteFills when has_next is true without usable continuation (${name})`, async () => {
       const adapter = createCoinbaseAdapter(keysPath);
       installFetchMock(() => badContinuation());
       await assert.rejects(
         async () => adapter.getOrderFills('ORDER-1'),
-        (err) => {
-          assert.equal(err.incompleteFills, true);
-          assert.match(err.message, /missing continuation cursor/);
-          return true;
-        }
+        { incompleteFills: true, message: /missing continuation cursor/ }
       );
     });
   }
@@ -351,9 +332,9 @@ describe('coinbase getOrderFills pagination', () => {
       ? { fills: [sell], has_next: false }
       : { fills: [sell], cursor: 'PAGE2', has_next: true });
     const buys = [];
-    adapter.placeLimitBuy = async (_product, size) => {
+    adapter.placeLimitBuy = async (_product, size, limitPrice) => {
       buys.push(size);
-      return { success: true, orderId: 'RECOVERY' };
+      return { success: true, orderId: 'RECOVERY', clientOrderId: 'RECOVERY-CLIENT', status: 'OPEN', baseSize: size, limitPrice };
     };
     await withManualImporter(adapter, {}, async ({ importer, ledger, store }) => {
       const result = await importer.importSell({ sellOrderId: 'ORDER-1', recoveryBuyPrice: 49000 });
@@ -547,7 +528,7 @@ describe('coinbase fee and rebate normalization (#2841)', () => {
 
     await assert.rejects(
       () => adapter.getOrderFills('ORDER-1'),
-      (err) => err.incompleteFills === true && /missing continuation cursor/.test(err.message),
+      { incompleteFills: true, message: /missing continuation cursor/ },
     );
   });
 });

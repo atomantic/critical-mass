@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -553,8 +554,7 @@ describe('Adapter instrumentation', () => {
     };
     const wrapped = instrumentAdapterForHealth(adapter, monitor);
 
-    const err = new Error('Rate limit exceeded');
-    err.status = 429;
+    const err = Object.assign(new Error('Rate limit exceeded'), { status: 429 });
     adapter.getCandles = () => Promise.reject(err);
     const wrappedWithError = instrumentAdapterForHealth(adapter, monitor);
 
@@ -578,8 +578,7 @@ describe('Adapter instrumentation', () => {
     const adapter = {
       getOrderFills: () => Promise.resolve([]),
     };
-    const err = new Error('Unauthorized');
-    err.status = 401;
+    const err = Object.assign(new Error('Unauthorized'), { status: 401 });
     adapter.getOrderFills = () => Promise.reject(err);
     const wrapped = instrumentAdapterForHealth(adapter, monitor);
 
@@ -682,7 +681,7 @@ describe('instrumentAdapterForHealth + Gemini REST throttle (issue #680)', () =>
     // instantly. Any latency recorded below therefore comes ONLY from
     // Gemini's own client-side throttle spacing (REST_MIN_INTERVAL_MS), not
     // from simulated network time.
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') {
         const body = JSON.stringify({
@@ -698,7 +697,7 @@ describe('instrumentAdapterForHealth + Gemini REST throttle (issue #680)', () =>
         return { ok: true, status: 200, statusText: 'OK', text: async () => body };
       }
       throw new Error(`unexpected endpoint in test stub: ${endpoint}`);
-    };
+    });
   });
 
   afterEach(() => {
@@ -750,7 +749,7 @@ describe('instrumentAdapterForHealth + Gemini REST throttle (issue #680)', () =>
     // A private read backs off at least a second after its first 429.
     // This wait, like time in the throttle queue, is excluded from exchange latency.
     let calls = 0;
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const endpoint = new URL(url).pathname;
       if (endpoint !== '/v1/order/status') throw new Error(`unexpected endpoint in test stub: ${endpoint}`);
       calls += 1;
@@ -768,7 +767,7 @@ describe('instrumentAdapterForHealth + Gemini REST throttle (issue #680)', () =>
         timestampms: Date.now(),
       });
       return { ok: true, status: 200, statusText: 'OK', text: async () => body };
-    };
+    });
 
     const adapter = createGeminiAdapter(keysPath);
     const wrapped = instrumentAdapterForHealth(adapter, monitor);

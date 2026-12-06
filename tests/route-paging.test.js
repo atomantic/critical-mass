@@ -24,7 +24,7 @@ describe('GET /api/sentinel/alerts paging', () => {
     const all = [1, 2, 3, 4, 5].map((id) => ({ id }));
     registerSentinelRoutes(
       { get: (p, fn) => { handlers[p] = fn; }, post() {}, put() {}, patch() {}, delete() {} },
-      { sentinelService: { getAlerts: () => all }, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
+      { sentinelService: { getAlerts: () => all, getStatus: () => ({}), forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => 0, applyConfig: () => {} }, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
     );
     return handlers['/api/sentinel/alerts'];
   };

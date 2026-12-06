@@ -19,7 +19,7 @@ const isTailscaleIpv4 = (addr) => {
   return o[0] === 100 && o[1] >= 64 && o[1] <= 127
 }
 
-/** @param {NodeJS.Dict<os.NetworkInterfaceInfo[]>} [nets] */
+/** @param {NodeJS.Dict<Array<Pick<os.NetworkInterfaceInfo, 'address'|'family'|'internal'>>>} [nets] */
 const tailscaleIpv4s = (nets = os.networkInterfaces()) => {
   const out = []
   for (const addrs of Object.values(nets || {})) {

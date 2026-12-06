@@ -122,11 +122,13 @@ const writeUserConfigFile = (value, file = getUserConfigFile()) => {
   atomicWriteSync(file, JSON.stringify(value, null, 2));
 };
 
+/** @typedef {{exchanges?: Record<string, Partial<ExchangeConfig>>, global?: Partial<GlobalConfig>, regime?: Partial<RegimeStrategyConfig>}} StoredConfigInput */
+
 /**
  * Write `config` to data/config.json as the complete configuration. The
  * caller MUST already hold the config write lock (`withConfigWriteLock`) —
  * see `saveConfig`/`mutateConfig`.
- * @param {MultiExchangeConfig} config - Full configuration to save
+ * @param {StoredConfigInput} config - Full configuration to save
  * @returns {void}
  */
 const writeConfigLocked = (config) => {
@@ -154,7 +156,7 @@ const writeConfigLocked = (config) => {
  * Only the write is serialized: `config` was read before the lock, so a key
  * another process wrote in between is reverted. Read-modify-write callers
  * must use `mutateConfig` instead (issue #1396).
- * @param {MultiExchangeConfig} config - Full configuration to save
+ * @param {StoredConfigInput} config - Full configuration to save
  * @returns {void}
  */
 const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => {
@@ -302,7 +304,7 @@ const requireFundPair = (exchange, pair) => {
  *
  * @param {string} exchange
  * @param {string} [pair] - Pair name; defaults to the exchange's default pair
- * @returns {ExchangeConfig} Fund configuration with defaults applied
+ * @returns {ExchangeConfig & Partial<Pick<GlobalConfig, 'schedulerInterval'|'simpleDcaEnabled'>>} Fund configuration with defaults applied
  */
 const getFundConfig = (exchange, pair) => {
   const config = loadConfig();
@@ -592,7 +594,7 @@ const setExchangeEnabled = (exchange, enabled) => updateExchangeConfig(exchange,
 
 /**
  * Get global configuration
- * @returns {GlobalConfig} Global configuration
+ * @returns {GlobalConfig & typeof GLOBAL_DEFAULTS} Global configuration
  */
 const getGlobalConfig = () => {
   const config = loadConfig();

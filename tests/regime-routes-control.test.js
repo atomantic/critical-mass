@@ -63,9 +63,7 @@ const setupFsMocks = (base) => {
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === USER_CONFIG_FILE && writtenData !== null) return { mtimeMs: ++mtime };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
-    throw err;
+    throw Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
   });
   mock.method(fs, 'writeFileSync', (filePath, data) => {
     if (filePath === USER_CONFIG_FILE || String(filePath).startsWith(USER_CONFIG_FILE + '.')) {
@@ -147,10 +145,10 @@ describe('GET /api/:exchange/regime/status', () => {
     assert.match(res.body.error, /ECONNREFUSED/);
   });
 
-  for (const [name, error] of [
+  for (const [name, error] of /** @type {const} */ ([
     ['typed', Object.assign(new Error('deadline exceeded'), { code: 'timeout' })],
     ['legacy', new Error('request timeout')],
-  ]) {
+  ])) {
     it(`returns 503 without synthesizing offline status on a ${name} timeout`, async () => {
       const statusMock = mock.method(regimeStatusModule, 'buildStoppedRegimeStatus', () => ({ isRunning: false }));
       const app = setupApp(() => Promise.reject(error));
@@ -317,11 +315,11 @@ describe('POST /api/:exchange/regime/reopen', () => {
 describe('Body TP and roll-up routes', () => {
   afterEach(() => mock.restoreAll());
 
-  for (const [action, input] of [
+  for (const [action, input] of /** @type {const} */ ([
     ['rollup-body', {}],
     ['set-body-tp', { tpPct: 12.5 }],
     ['set-body-tp', { limitPrice: 0.045 }],
-  ]) {
+  ])) {
     it(`rejects missing, non-string and blank body IDs on ${action} without calling IPC`, async () => {
       const app = setupApp(() => assert.fail('invalid body ID reached IPC'));
 
@@ -684,6 +682,7 @@ describe('manual-trade write payloads', () => {
   const buy = { buyOrderId: 'buy-1' };
   const pair = { ...buy, ...sell };
   const dismiss = { orderIds: ['order-1'] };
+  /** @type {Array<[string, object]>} */
   const endpoints = [
     ['manual-trade', sell],
     ['manual-trade-buy', buy],
@@ -735,7 +734,7 @@ describe('manual-trade write payloads', () => {
       forwarded.push({ op, payload, exchange, fundPair });
       return Promise.resolve({ success: true });
     });
-    const cases = [
+    const cases = /** @type {const} */ ([
       ['manual-trade', { sellOrderId: ' sell-1 ', recoveryBuyPrice: ' 9.5e4 ', createBody: false },
         { ...sell, recoveryBuyPrice: 95000 }],
       ['manual-trade', { ...sell, existingBuyOrderId: ' buy-1 ', recoveryBuyPrice: null },
@@ -745,7 +744,7 @@ describe('manual-trade write payloads', () => {
         { ...buy, note: 'a'.repeat(500), createBody: true }],
       ['manual-trade-pair', { ...sell, buyOrderId: ' buy-1 ', recoveryBuyPrice: 95000 }, pair],
       ['dismiss-fills', { orderIds: [' order-1 '], ...sell }, dismiss],
-    ];
+    ]);
     for (const [endpoint, input, payload] of cases) {
       const res = await post(app, endpoint, { ...input, extra: true });
       assert.equal(res.statusCode, 200);
@@ -791,7 +790,7 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/resume', () => {
     const handlers = new Map();
     const result = { success: true, trade: { id: 't-1' } };
     const resumeBodyImport = mock.fn(async () => result);
-    const createManualTradeImporter = mock.fn(() => ({
+    const createManualTradeImporter = mock.fn((_options) => ({
       resumeBodyImport,
       recoverPendingBodyIntents: () => assert.fail('must not resume another body import'),
       recoverPendingRecoveryIntents: () => assert.fail('must not reconcile unrelated buys'),
@@ -817,8 +816,11 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/resume', () => {
     assert.deepEqual(res.body, result);
     assert.deepEqual(resumeBodyImport.mock.calls.map((call) => call.arguments), [[{ tradeId: 't-1' }]]);
     assert.equal(createManualTradeImporter.mock.callCount(), 1);
-    assert.equal(createManualTradeImporter.mock.calls[0].arguments[0].exchange, 'cryptocom');
-    assert.equal(createManualTradeImporter.mock.calls[0].arguments[0].pair, 'CRO_USD');
+    const [created] = createManualTradeImporter.mock.calls;
+    assert.ok(created);
+    const [options] = created.arguments;
+    assert.equal(options.exchange, 'cryptocom');
+    assert.equal(options.pair, 'CRO_USD');
   });
 });
 
@@ -1182,7 +1184,7 @@ describe('GET /regime/preview-ladder', () => {
   });
 
   it('forwards only validated draft settings and rejects an out-of-range preview', async () => {
-    const request = mock.fn(async () => ({ success: true }));
+    const request = mock.fn(async (_channel, _payload) => ({ success: true }));
     const app = setupApp(request);
     const route = 'GET /api/:exchange/regime/preview-ladder';
     const req = reqFor({});

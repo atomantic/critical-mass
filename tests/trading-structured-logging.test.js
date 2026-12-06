@@ -1,4 +1,5 @@
 // @ts-check
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -70,7 +71,7 @@ describe('core trading module structured logging', () => {
     };
 
     const { result, lines } = await captureLogs(() => placeWithUnknownReconcile(
-      adapter,
+      exchangeAdapterFixture(adapter),
       'BTC-USDC',
       async () => { throw unknownError('coid-1'); },
       [],
@@ -110,7 +111,7 @@ describe('core trading module structured logging', () => {
     const adapter = { name: 'gemini', findOrderByClientOrderId: async () => null };
 
     const { result, lines } = await captureLogs(() => placeWithUnknownReconcile(
-      adapter,
+      exchangeAdapterFixture(adapter),
       'ETHUSD',
       async () => { throw unknownError(null); },
       [],
@@ -142,7 +143,7 @@ describe('core trading module structured logging', () => {
     };
 
     const { result, lines } = await captureLogs(() => placeWithUnknownReconcile(
-      adapter,
+      exchangeAdapterFixture(adapter),
       'CRO_USD',
       async () => { throw unknownError('coid-3'); },
       [],

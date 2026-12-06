@@ -12,6 +12,7 @@ const { createEntryEvaluator, CAP_ALERT_LABELS } = require('../src/regime-entry'
 const { createEngineLocks } = require('../src/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/risk-manager');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime-pure-helpers');
 
@@ -61,8 +62,8 @@ const make = (overrides = {}) => {
   const positionState = createInitialRegimePositionState();
   const live = {
     adapter: { getAccountBalance: async (currency) => { calls.push(['getAccountBalance', currency]); return { available: 1000 }; } },
-    orderExecutor: {
-      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, total: 0 }),
+    orderExecutor: /** @type {import('../src/regime-entry').EntryExecutor} */ ({
+      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
       placeEntryBid: async (...args) => {
         calls.push(['placeEntryBid', ...args.slice(0, 6)]);
         return { success: true, orderId: 'entry-1', price: 99.9, assetQty: 0.1 };
@@ -71,8 +72,9 @@ const make = (overrides = {}) => {
         calls.push(['placeLadderOrders', levels.length]);
         return { orders: levels.map((level, i) => ({ orderId: `rung-${i}`, ...level })), failedCount: 0 };
       },
-    },
-    marketState: { lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null },
+    }),
+    marketState: { spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null },
     priceIncrement: 0.01,
     cycleResetGeneration: 0,
     flashCancelSweep: null,
@@ -87,11 +89,13 @@ const make = (overrides = {}) => {
   const deps = {
     exchange: 'coinbase', productId: 'BTC-USD', isDryRun: false,
     config: {
-      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      ...REGIME_DEFAULTS,
+      entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
     },
-    exchangeConfig: {}, logger, fundEventData: { pair: 'BTC-USD' },
+    exchangeConfig: { minOrderSize: 0 }, logger, fundEventData: { pair: 'BTC-USD' },
     positionState, engineLocks,
+    fillLedger: { getCurrentCycleId: () => null, getCurrentCycleAllBuysCount: () => 0 },
     healthMonitor: { canPlaceEntry: () => ({ allowed: true }) },
     tailEvents: { canPlaceEntry: () => ({ allowed: true }) },
     regimeDetector: { allowsEntries: () => true, getMode: () => 'HARVEST' },
@@ -128,7 +132,7 @@ const make = (overrides = {}) => {
     getAllocatedCapital: () => 0,
     buildLadderFromMarket: (marketState, budget, priceIncrement) => {
       calls.push(['buildLadderFromMarket', marketState.lastPrice, budget, priceIncrement]);
-      return { levels: [{ price: 99, sizeUsdc: 50 }, { price: 98, sizeUsdc: 50 }], lowerBound: 98, lowerBoundPct: 2, totalBudget: 100 };
+      return { levels: [{ index: 0, price: 99, sizeUsdc: 50, assetQty: 50 / 99, distancePct: 1 }, { index: 1, price: 98, sizeUsdc: 50, assetQty: 50 / 98, distancePct: 2 }], lowerBound: 98, lowerBoundPct: 2, totalBudget: 100, athDistance: 0 };
     },
     abandonLadderPlacedAcrossReset: async (generation, label) => { calls.push(['abandonLadderPlacedAcrossReset', generation, label]); return false; },
     saveLiveState: () => { calls.push('saveLiveState'); },
@@ -207,7 +211,8 @@ describe('createEntryEvaluator (issue #1980)', () => {
     const seen = [];
     live.adapter = { getAccountBalance: async () => { seen.push('swapped-adapter'); return { available: 1000 }; } };
     live.orderExecutor = {
-      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, total: 0 }),
+      ...live.orderExecutor,
+      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
       placeEntryBid: async (sizeUsdc, bid) => { seen.push(['swapped-executor', bid]); return { success: false, notAdmitted: true }; },
     };
     live.marketState = { ...live.marketState, bid: 50, ask: 51, lastPrice: 50.5 };
@@ -263,7 +268,8 @@ describe('createEntryEvaluator (issue #1980)', () => {
   it('an insufficient-funds rejection arms a cooldown that holds the next evaluation', async () => {
     const { api, calls, live } = make();
     live.orderExecutor = {
-      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, total: 0 }),
+      ...live.orderExecutor,
+      getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
       placeEntryBid: async () => { calls.push('placeEntryBid'); return { success: false, errorMessage: 'INSUFFICIENT_FUND' }; },
     };
     await api.evaluateEntryTrigger();
@@ -375,7 +381,7 @@ describe('reactive entry budget clamp (issue #2520)', () => {
   const realRisk = (config) => createRiskManager('coinbase', config, 'BTC-USD');
   const makeReal = (positionPatch, sizerSize, macroMult = 1.3) => {
     const config = {
-      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 5, maxOpenOrders: 50,
       maxCycleBuys: 20, maxAssetExposure: 0,
     };
@@ -421,6 +427,7 @@ describe('ladder entry risk caps (issue #2520)', () => {
   const fourRungs = () => ({ levels: [0, 1, 2, 3].map(rung), lowerBound: 96, lowerBoundPct: 4, totalBudget: 400 });
   const makeLadder = (configPatch = {}, overrides = {}) => {
     const config = {
+      ...REGIME_DEFAULTS,
       entryMode: 'ladder', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
       maxCycleBuys: 20, maxAssetExposure: 0, cycleResetHours: 0, ...configPatch,
@@ -442,7 +449,7 @@ describe('ladder entry risk caps (issue #2520)', () => {
 
   it('skips while a reactive entry order is pending', async () => {
     const { api, calls, live } = makeLadder();
-    live.orderExecutor.getPendingCounts = () => ({ entries: 1, ladderEntries: 0, total: 1 });
+    live.orderExecutor.getPendingCounts = () => ({ entries: 1, ladderEntries: 0, bodies: 0, total: 1 });
     await api.evaluateLadderEntry();
     assert.equal(placedRungs(calls), undefined);
     assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'getAccountBalance'));
@@ -526,7 +533,7 @@ describe('reactive cycleBuys auto-reset guard while blocked (issue #2837)', () =
     const HOUR_MS = 60 * 60 * 1000;
     t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
     const config = {
-      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
       maxCycleBuys: 3, cycleResetHours: 1, maxAssetExposure: 0, maxDrawdownPercent: 10, drawdownResetHours: 0,
     };

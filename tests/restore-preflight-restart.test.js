@@ -320,6 +320,7 @@ describe('restoring one fund', () => {
       if (pattern === '/api/backups/fund-state/:snapshotId/:exchange/:pair/restore') route = handler;
     } };
     registerSettingsRoutes(app, {
+      notifier: {}, runBackup: () => assert.fail('unexpected backup'), rescheduleBackupTimer: () => {},
       exchangeIPCMap: {
         coinbase: recordingIPC('coinbase', ['ETH-USDC', 'BTC-USDC', 'SOL-USDC'], calls, { startResult(pair) {
           assert.equal(maintenance.isMaintenanceActive(), true);
@@ -792,6 +793,7 @@ describe('full restore stages and validates before quiescence', () => {
     const dest = makeInstall('dest-prefixed-refusals', BASE);
     const backups = path.join(dest.dataDir, 'backups');
     fs.mkdirSync(backups);
+    /** @type {Array<[string, Array<{name: string, content: string}>, string]>} */
     const cases = [
       ['backup-prefixed-intents.zip', [
         { name: './coinbase/placement-intents.json', content: JSON.stringify({ intents: [] }) },
@@ -845,7 +847,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(report.compatible, true);
     assert.deepEqual(await checkStaging(filename, options), { ok: true });
     const restored = await restoreBackup(filename, options);
-    assert.equal(restored.success, true, restored.error);
+    assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
     assert.equal(restored.legacy, false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), state);
 
@@ -979,7 +981,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal((await inspectBackup(created.filename, { paths: dest.paths })).compatible, true);
     assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
     const restored = await restoreBackup(created.filename, { paths: dest.paths });
-    assert.equal(restored.success, true, restored.error);
+    assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
     assert.equal(fs.readFileSync(path.join(dest.dataDir, 'note.txt'), 'utf8'), 'plain');
     assert.equal(fs.readFileSync(path.join(dest.dataDir, '\uFEFFnote.txt'), 'utf8'), 'leading BOM');
   });
@@ -1000,7 +1002,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal((await inspectBackup(filename, options)).compatible, true);
     assert.deepEqual(await checkStaging(filename, options), { ok: true });
     const restored = await restoreBackup(filename, options);
-    assert.equal(restored.success, true, restored.error);
+    assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
   });
 
@@ -1016,7 +1018,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal((await inspectBackup(filename, options)).legacy, true);
     assert.deepEqual(await checkStaging(filename, options), { ok: true });
     const restored = await restoreBackup(filename, options);
-    assert.equal(restored.success, true, restored.error);
+    assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'state.json'), 'utf8')), { orders: [] });
   });
 
@@ -1089,11 +1091,11 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(fs.existsSync(path.join(dest.dataDir, 'other.txt')), false);
   });
 
-  for (const [code, change] of [
+  for (const [code, change] of /** @type {const} */ ([
     ['dca-import-pending', (install) => writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', require('../src/dca-conversion-transaction').JOURNAL_FILENAME), {})],
     ['fund-removal-unacknowledged', (install) => writeJson(path.join(install.dataDir, 'config.json'), DEST_BASE)],
     ['destination-config-changed', (install) => writeJson(path.join(install.dataDir, 'config.json'), {global: {logLevel: 'debug'}})],
-  ]) {
+  ])) {
     it(`preserves destination changes when a draining writer causes ${code}`, async () => {
       const source = makeInstall('source', BASE);
       writeJson(path.join(source.dataDir, 'note.json'), {archived: true});
@@ -1209,7 +1211,7 @@ describe('full restore stages and validates before quiescence', () => {
       assert.equal(prepared.ok, true);
       writeJson(intentsPath(dest), intentsDoc(intent('intent-live-unresolved', 'unresolved')));
       const restored = applyStaged(prepared.handle);
-      assert.equal(restored.success, true, restored.error);
+      assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
       const ids = JSON.parse(fs.readFileSync(intentsPath(dest), 'utf8')).intents.map((row) => row.id).sort();
       assert.deepEqual(ids, ['intent-archived', 'intent-live-unresolved']);
     });
@@ -1224,7 +1226,7 @@ describe('full restore stages and validates before quiescence', () => {
       transfer(source, dest, created.filename);
 
       const restored = await restoreBackup(created.filename, { paths: dest.paths });
-      assert.equal(restored.success, true, restored.error);
+      assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
       assert.deepEqual(JSON.parse(fs.readFileSync(intentsPath(dest), 'utf8')).intents, [intent('intent-live-unresolved', 'unresolved')]);
     });
 
@@ -1304,7 +1306,7 @@ describe('full restore stages and validates before quiescence', () => {
     transfer(source, dest, created.filename);
     assert.deepEqual(await checkStaging(created.filename, { paths: dest.paths }), { ok: true });
     const restored = await restoreBackup(created.filename, { paths: dest.paths });
-    assert.equal(restored.success, true, restored.error);
+    assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), 'utf8')), legacyRows);
   });
 

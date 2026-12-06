@@ -217,7 +217,13 @@ describe('scorecard.resetHistory', () => {
   })
 })
 
-/** A service over real temp files: state, scorecard, trades and quotes. */
+/**
+ * A service over real temp files: state, scorecard, trades and quotes.
+ * @param {import('node:test').TestContext} t
+ * @param {{setting?: string, state?: object, cryptocomCandles?: ReturnType<typeof candle>[],
+ *   isMaintenanceActive?: () => boolean, journalDrainMs?: number,
+ *   writeState?: typeof writeJSON, upDipBooks?: object}} [options]
+ */
 const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, writeState = writeJSON, upDipBooks = {} } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
@@ -367,7 +373,7 @@ describe('switchPriceSource', () => {
     t.after(async () => { finishAppend(); await append })
     const before = readTree(h.scorecardDir)
 
-    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code === 'UPDOWN_SWITCH_BUSY' && /journal writes/.test(err.message))
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), { code: 'UPDOWN_SWITCH_BUSY', message: /journal writes/ })
 
     assert.deepEqual(readTree(h.scorecardDir), before, 'nothing archived or cleared')
     assert.equal(fs.existsSync(path.join(h.DATA_DIR, 'updown', 'archive')), false)
@@ -387,7 +393,7 @@ describe('switchPriceSource', () => {
     const h = harness(t, { state: coinbaseState, isMaintenanceActive: () => maintenance })
     await h.service.start()
     const before = readTree(h.scorecardDir)
-    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code === 'UPDOWN_MAINTENANCE' && /backup or restore/.test(err.message))
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), { code: 'UPDOWN_MAINTENANCE', message: /backup or restore/ })
     assert.deepEqual(readTree(h.scorecardDir), before, 'nothing archived')
     assert.equal(fs.existsSync(path.join(h.DATA_DIR, 'updown', 'archive')), false)
     assert.equal(h.setting(), 'coinbase')
@@ -478,8 +484,8 @@ describe('switchPriceSource', () => {
   it('refuses the same source and an unknown one', async t => {
     const h = harness(t, { state: coinbaseState })
     await h.service.start()
-    await assert.rejects(h.service.switchPriceSource('coinbase'), (err) => err.code === 'UPDOWN_SAME_SOURCE')
-    await assert.rejects(h.service.switchPriceSource('kraken'), (err) => err.code === 'UPDOWN_UNKNOWN_SOURCE')
+    await assert.rejects(h.service.switchPriceSource('coinbase'), { code: 'UPDOWN_SAME_SOURCE' })
+    await assert.rejects(h.service.switchPriceSource('kraken'), { code: 'UPDOWN_UNKNOWN_SOURCE' })
     assert.equal(fs.existsSync(path.join(h.DATA_DIR, 'updown', 'archive')), false)
     assert.equal(h.service.getStatus().running, true)
   })
@@ -488,8 +494,8 @@ describe('switchPriceSource', () => {
     const h = harness(t, { state: coinbaseState })
     await h.service.start()
     const switching = h.service.switchPriceSource('cryptocom')
-    await assert.rejects(h.service.start(), (err) => err.code === 'UPDOWN_SWITCH_BUSY')
-    await assert.rejects(h.service.switchPriceSource('cryptocom'), (err) => err.code === 'UPDOWN_SWITCH_BUSY')
+    await assert.rejects(h.service.start(), { code: 'UPDOWN_SWITCH_BUSY' })
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), { code: 'UPDOWN_SWITCH_BUSY' })
     await switching
     assert.equal(h.service.getStatus().running, true)
     assert.equal(h.service.getStatus().priceSource, 'cryptocom')
@@ -504,7 +510,7 @@ describe('switchPriceSource', () => {
       () => h.service.setPosition({ entryPrice: 1, contracts: 1, direction: 'up' }),
       () => h.service.clearPosition(),
     ]) {
-      assert.throws(edit, (err) => err.code === 'UPDOWN_HELD' && /paused/.test(err.message))
+      assert.throws(edit, { code: 'UPDOWN_HELD', message: /paused/ })
     }
   })
 
@@ -567,9 +573,9 @@ describe('resetPaperBook', () => {
   it('refuses an unknown book and one that is not running', async t => {
     const h = harness(t, { state: coinbaseState })
     await h.service.start()
-    assert.throws(() => h.service.resetPaperBook('spot'), (err) => err.code === 'UPDOWN_UNKNOWN_BOOK')
-    assert.throws(() => h.service.resetPaperBook(undefined), (err) => err.code === 'UPDOWN_UNKNOWN_BOOK')
-    assert.throws(() => h.service.resetPaperBook('main'), (err) => err.code === 'UPDOWN_BOOK_UNAVAILABLE')
+    assert.throws(() => h.service.resetPaperBook('spot'), { code: 'UPDOWN_UNKNOWN_BOOK' })
+    assert.throws(() => h.service.resetPaperBook(undefined), { code: 'UPDOWN_UNKNOWN_BOOK' })
+    assert.throws(() => h.service.resetPaperBook('main'), { code: 'UPDOWN_BOOK_UNAVAILABLE' })
   })
 
   it('writes nothing under a backup or restore', async t => {
@@ -579,7 +585,7 @@ describe('resetPaperBook', () => {
     await h.service.start()
     const before = fs.readFileSync(h.statePath, 'utf8')
     for (const book of ['perp', 'main']) {
-      assert.throws(() => h.service.resetPaperBook(book), (err) => err.code === 'UPDOWN_MAINTENANCE', book)
+      assert.throws(() => h.service.resetPaperBook(book), { code: 'UPDOWN_MAINTENANCE' }, book)
     }
     assert.equal(resets, 0)
     assert.deepEqual(archives(h), [])
@@ -596,7 +602,7 @@ describe('resetPaperBook', () => {
     assert.equal(h.service.getStatus().pauseReason, 'source-mismatch')
     const before = fs.readFileSync(h.statePath, 'utf8')
     for (const book of ['perp', 'main']) {
-      assert.throws(() => h.service.resetPaperBook(book), (err) => err.code === 'UPDOWN_HELD', book)
+      assert.throws(() => h.service.resetPaperBook(book), { code: 'UPDOWN_HELD' }, book)
     }
     assert.equal(resets, 0)
     assert.deepEqual(archives(h), [])
@@ -618,7 +624,7 @@ describe('UpDown config routes', () => {
     const DATA_DIR = tempDir(t)
     const handlers = {}
     const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h }
-    require('../src/routes/updown-routes')({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
+    require('../src/updown').registerFeatureRoutes({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
       updownService: service, candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR, io: { to: () => ({ emit: () => {} }) },
     })
@@ -657,7 +663,7 @@ describe('UpDown config routes', () => {
     assert.equal(ok.statusCode, 200)
     assert.deepEqual(ok.body, { success: true, priceSource: 'cryptocom', archiveDir: '/data/updown/archive/x', summary: { from: 'coinbase', to: 'cryptocom' } })
 
-    for (const [code, status] of [['UPDOWN_SAME_SOURCE', 409], ['UPDOWN_SWITCH_BUSY', 409], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409], ['UPDOWN_UNKNOWN_SOURCE', 400]]) {
+    for (const [code, status] of /** @type {const} */ ([['UPDOWN_SAME_SOURCE', 409], ['UPDOWN_SWITCH_BUSY', 409], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409], ['UPDOWN_UNKNOWN_SOURCE', 400]])) {
       failure = tagged(`refused ${code}`, code)
       const res = await put({ priceSource: 'cryptocom' })
       assert.equal(res.statusCode, status, code)
@@ -686,11 +692,11 @@ describe('UpDown config routes', () => {
   it('held contract and position edits answer 409 with the message', async t => {
     const held = () => { throw tagged('UpDown is paused (source-mismatch): ...', 'UPDOWN_HELD') }
     const { call } = setup(t, { setContract: held, setPosition: held, clearPosition: held })
-    for (const [key, body] of [
+    for (const [key, body] of /** @type {const} */ ([
       ['PUT /api/updown/contract', { target: 100, stop: 90, direction: 'up' }],
       ['PUT /api/updown/position', { entryPrice: 100, contracts: 1, direction: 'up' }],
       ['DELETE /api/updown/position', undefined],
-    ]) {
+    ])) {
       const res = await call(key, body)
       assert.equal(res.statusCode, 409, key)
       assert.deepEqual(res.body, { success: false, error: 'UpDown is paused (source-mismatch): ...' })
@@ -708,7 +714,7 @@ describe('UpDown config routes', () => {
     const ok = await call('POST /api/updown/paper/reset', { book: 'perp' })
     assert.equal(ok.statusCode, 200)
     assert.deepEqual(ok.body, { success: true, archivePath: '/data/updown/archive/perp-x.json', summary: { book: 'perp' } })
-    for (const [code, status] of [['UPDOWN_UNKNOWN_BOOK', 400], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409]]) {
+    for (const [code, status] of /** @type {const} */ ([['UPDOWN_UNKNOWN_BOOK', 400], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409]])) {
       failure = tagged('refused', code)
       const res = await call('POST /api/updown/paper/reset', { book: 'main' })
       assert.equal(res.statusCode, status, code)

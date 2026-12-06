@@ -34,7 +34,7 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm test -- tests/<file>.test.js` — run one test file (supports `--test-name-pattern="..."`)
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`; splits tests across `vmThreads` and `forks` in `admin/vitest.config.js`)
 - `npm run lint:admin` — ESLint on `admin/` (`--max-warnings 0`; enforces custom AST rules in `admin/eslint.config.js` banning `setInterval` network reads, raw `<button>`, literal regime fallbacks, `toFixed(8)`, etc.)
-- `npm run typecheck` — runs TypeScript on application and script sources, then runs `strictNullChecks` on financial modules, shared modules and their imports via `tsconfig.strict.json`. The financial and runner test suites opt into checking through `tsconfig.tests.json`. All checks must exit 0 without adding diagnostic suppression comments.
+- `npm run typecheck` — runs TypeScript on application and script sources, then runs `strictNullChecks` on financial modules, shared modules and their imports via `tsconfig.strict.json`. `tsconfig.tests.json` covers backend test files and helpers that opt in with `// @ts-check`. All checks must exit 0 without adding diagnostic suppression comments.
 - `npm run build` — build production admin UI to `admin/dist`
 - `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`)
 - **CI required checks:** `main` ruleset requires `backend-tests` and `admin` from `.github/workflows/ci.yml`. `.github/workflows/docker-check.yml` is packaging-path-filtered and optional.

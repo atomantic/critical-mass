@@ -16,6 +16,8 @@ const { tradeEvents } = require('../trade-events');
  * Bridge process-local engine events into the gateway's IPC transport. Held
  * while no gateway is connected, so fills and alerts from an engine boot or a
  * gateway restart still reach the notifier once it reconnects.
+ * @param {{broadcast: (channel: string, event: unknown, options: {hold: boolean}) => unknown}} ipcServer
+ * @param {Pick<import('node:events').EventEmitter, 'on'|'removeListener'>} [emitter]
  */
 const forwardTradeEvents = (ipcServer, emitter = tradeEvents) => {
   const listener = (event) => ipcServer.broadcast('trade:event', event, { hold: true });

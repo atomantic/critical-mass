@@ -17,6 +17,7 @@
  *
  * All exchange traffic is stubbed; no live API is contacted.
  */
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -158,7 +159,7 @@ for (const c of cases) {
 
       await assert.rejects(
         () => adapter.placeLimitBuy(c.pair, 0.019, 100),
-        (err) => err.status === 'unknown' && err.unknownOutcome === true && err.clientOrderId === placements[0]
+        (err) => err instanceof Error && 'status' in err && 'unknownOutcome' in err && 'clientOrderId' in err && err.status === 'unknown' && err.unknownOutcome === true && err.clientOrderId === placements[0]
       );
       assert.equal(placements.length, 1);
     });
@@ -171,6 +172,10 @@ for (const c of cases) {
       await assert.rejects(
         () => adapter.placeLimitSell(c.pair, 0.019, 100),
         (err) => {
+          assert.ok(err instanceof Error);
+          assert.ok('status' in err);
+          assert.ok('unknownOutcome' in err);
+          assert.ok('clientOrderId' in err);
           assert.equal(err.status, 'unknown');
           assert.equal(err.unknownOutcome, true);
           assert.equal(err.clientOrderId, placements[0]);
@@ -186,7 +191,7 @@ for (const c of cases) {
 
       await assert.rejects(
         () => c.nonPlacement(adapter),
-        (err) => err.status === 'network' && err.unknownOutcome === undefined
+        (err) => err instanceof Error && 'status' in err && err.status === 'network' && ('unknownOutcome' in err ? err.unknownOutcome : undefined) === undefined
       );
     });
 
@@ -253,6 +258,7 @@ for (const c of cases) {
       );
 
       assert.equal(result.success, true);
+      assert.ok('reconciled' in result);
       assert.equal(result.reconciled, true);
       assert.equal(result.orderId, c.expectedOrderId);
       assert.equal(placements.length, 1, 'the order must never be submitted twice');
@@ -276,6 +282,7 @@ for (const c of cases) {
       const result = await placeWithUnknownReconcile(adapter, c.pair,
         () => adapter.placeLimitBuy(c.pair, 0.019, 100), []);
       assert.equal(result.success, true);
+      assert.ok('reconciled' in result);
       assert.equal(result.reconciled, true);
       assert.equal(result.orderId, '55501');
       assert.equal(placements.length, 1);
@@ -330,11 +337,12 @@ describe('cryptocom definitive rejection stays an ordinary failure (issue #427)'
   it('does not convert a non-zero response code into an unknown outcome', async () => {
     const adapter = createCryptocomAdapter(keysPath);
     stubProduct(adapter);
-    global.fetch = async () => textResponse(JSON.stringify({ code: 213, message: 'INVALID_PRICE' }));
+    global.fetch = fetchFixture(async () => textResponse(JSON.stringify({ code: 213, message: 'INVALID_PRICE' })));
 
     await assert.rejects(
       () => adapter.placeLimitBuy('BTC-USD', 0.019, 100),
-      (err) => err.unknownOutcome === undefined && /INVALID_PRICE/.test(err.message)
+      (err) => err instanceof Error &&
+        (!('unknownOutcome' in err) || err.unknownOutcome === undefined) && /INVALID_PRICE/.test(err.message)
     );
   });
 });
@@ -370,18 +378,18 @@ describe('Crypto.com ambiguous terminal execution quantity keeps durable intent 
         const adapter = createCryptocomAdapter(keysPath);
         stubProduct(adapter);
         let placements = 0;
-        global.fetch = async (url, options = {}) => {
-          const method = JSON.parse(options.body).method;
+        global.fetch = fetchFixture(async (url, options = {}) => {
+          const method = parseFixtureJson(options.body).method;
           if (method === 'private/create-order') {
             placements++;
             throw new Error('socket hang up');
           }
           if (method === 'private/get-order-detail') {
-            const clientOrderId = JSON.parse(options.body).params.client_oid;
+            const clientOrderId = parseFixtureJson(options.body).params.client_oid;
             return makeLookup(clientOrderId, fields);
           }
           throw new Error(`unexpected request ${url}`);
-        };
+        });
         const opts = { retryDelaysMs: [], intent: { exchange, pair, action: 'entry_bid', side: 'buy', price: 100, size: 0.019 } };
         const first = await placeWithUnknownReconcile(adapter, pair,
           () => adapter.placeLimitBuy(pair, 0.019, 100), opts);
@@ -404,24 +412,24 @@ describe('Crypto.com ambiguous terminal execution quantity keeps durable intent 
 
   it('supports compatibility quantity only when canonical is absent and preserves explicit zero', async () => {
     const adapter = createCryptocomAdapter(keysPath);
-    global.fetch = async (_url, options = {}) => {
-      const clientOrderId = JSON.parse(options.body).params.client_oid;
+    global.fetch = fetchFixture(async (_url, options = {}) => {
+      const clientOrderId = parseFixtureJson(options.body).params.client_oid;
       return makeLookup(clientOrderId, { filled_quantity: '0' });
-    };
+    });
     assert.equal((await adapter.findOrderByClientOrderId('coid-zero', pair)).filledSize, 0);
 
-    global.fetch = async (_url, options = {}) => {
-      const clientOrderId = JSON.parse(options.body).params.client_oid;
+    global.fetch = fetchFixture(async (_url, options = {}) => {
+      const clientOrderId = parseFixtureJson(options.body).params.client_oid;
       return makeLookup(clientOrderId, { filled_quantity: '0.01' });
-    };
+    });
     const found = await adapter.findOrderByClientOrderId('coid-partial', pair);
     assert.equal(found.filledSize, 0.01);
     assert.equal(found.status, 'CANCELLED');
 
-    global.fetch = async (_url, options = {}) => {
-      const clientOrderId = JSON.parse(options.body).params.client_oid;
+    global.fetch = fetchFixture(async (_url, options = {}) => {
+      const clientOrderId = parseFixtureJson(options.body).params.client_oid;
       return makeLookup(clientOrderId, { cumulative_quantity: '', filled_quantity: '0.01' });
-    };
+    });
     await assert.rejects(() => adapter.findOrderByClientOrderId('coid-canonical-invalid', pair), /invalid cumulative_quantity/);
   });
 
@@ -436,17 +444,17 @@ describe('Crypto.com ambiguous terminal execution quantity keeps durable intent 
         const adapter = createCryptocomAdapter(keysPath);
         stubProduct(adapter);
         let placements = 0;
-        global.fetch = async (url, options = {}) => {
-          const method = JSON.parse(options.body).method;
+        global.fetch = fetchFixture(async (url, options = {}) => {
+          const method = parseFixtureJson(options.body).method;
           if (method === 'private/create-order') {
             placements++;
             throw new Error('socket hang up');
           }
           if (method === 'private/get-order-detail') {
-            return makeLookup(JSON.parse(options.body).params.client_oid, fields);
+            return makeLookup(parseFixtureJson(options.body).params.client_oid, fields);
           }
           throw new Error(`unexpected request ${url}`);
-        };
+        });
         let adopted = 0;
         const result = await placeWithUnknownReconcile(adapter, pair,
           () => adapter.placeLimitBuy(pair, 0.019, 100), {

@@ -19,6 +19,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {(at: string, save: boolean) => void} finishPoll
  */
 /**
+ * @template {object} [StatusDetails=object]
  * @typedef {object} MonitorOptions
  * @property {string} name
  * @property {string} room
@@ -29,7 +30,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {(file: string, fallback: null) => any} readJSON
  * @property {(file: string, data: object) => void} writeJSON
  * @property {boolean} [queueWhileActive] - Queue overlap within the same lifecycle.
- * @property {(config: MonitorConfig, alerts: Alert[]) => object} getStatusDetails
+ * @property {(config: MonitorConfig, alerts: Alert[]) => StatusDetails} getStatusDetails
  * @property {(alerts: Alert[], filter: Record<string, unknown>) => Alert[]} selectAlerts
  * @property {(alert: Alert) => boolean} [retainOnClear]
  * @property {(alerts: Alert[], config: MonitorConfig) => Alert[]} trimAlerts
@@ -41,7 +42,10 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {(context: AlertContext) => void} [onConfigChange]
  */
 
-/** @param {MonitorOptions} options */
+/**
+ * @template {object} StatusDetails
+ * @param {MonitorOptions<StatusDetails>} options
+ */
 const createPollMonitor = ({
   name, room, io, getConfig, runPoll, stateFile, readJSON, writeJSON,
   queueWhileActive = false, getStatusDetails, selectAlerts, trimAlerts,

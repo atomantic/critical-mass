@@ -37,7 +37,8 @@ const { isAuthDeniedError } = require('./health-monitor');
 /**
  * Create order executor instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig} config - Configuration
+ * @param {Pick<RegimeStrategyConfig, 'orderStaleMs'|'entryOffsetBps'> &
+ *   Partial<Pick<RegimeStrategyConfig, 'entryMaxRetries'|'maxIntervalMs'>>} config - Configuration
  * @param {ExchangeAdapter} adapter - Exchange adapter
  * @param {string} productId - Product to trade
  * @param {Object} [callbacks] - Event callbacks

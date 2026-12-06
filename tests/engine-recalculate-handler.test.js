@@ -80,7 +80,11 @@ const createFakeLedger = (calls, pair, fixture = {}) => {
 };
 
 /** Fake running regime engine. `recalculateAndRefresh` presence is what the
- * handler uses to decide the live-vs-stopped branch. */
+ * handler uses to decide the live-vs-stopped branch.
+ * @param {Array<object>} calls
+ * @param {string} pair
+ * @param {{ledgerFixture?: object, recalculateResult?: object, position?: ReturnType<typeof makeStaleFixture>}} [options]
+ */
 const createFakeEngine = (calls, pair, { ledgerFixture = {}, recalculateResult, position = makeStaleFixture() } = {}) => {
   const ledger = createFakeLedger(calls, pair, ledgerFixture);
   return {
@@ -368,7 +372,7 @@ describe('engine-recalculate-handler', () => {
     it('does not fabricate celestialState for legacy state that has none', async () => {
       const h = createHarness();
       const staleFixture = makeStaleFixture();
-      delete staleFixture.celestialState; // legacy state predates celestialState
+      Reflect.deleteProperty(staleFixture, 'celestialState'); // legacy state predates celestialState
       assert.equal('celestialState' in staleFixture, false);
       h.regimeStateByFund.set(fundKey(EXCHANGE, PAIR_A), { position: staleFixture, regime: {} });
 

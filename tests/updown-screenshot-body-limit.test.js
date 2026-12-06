@@ -38,7 +38,7 @@ describe('readBodyWithLimit (issue #215-B)', () => {
     });
     await assert.rejects(
       () => readBodyWithLimit(req, 100),
-      (err) => { assert.equal(err.status, 413); return true; }
+      { status: 413 }
     );
     assert.equal(req.pulledChunks, 0, 'should not have consumed the stream once Content-Length already exceeded the cap');
   });
@@ -51,7 +51,7 @@ describe('readBodyWithLimit (issue #215-B)', () => {
     const req = makeFakeReq({ headers: {}, chunks: [chunk, chunk, chunk, chunk, chunk] });
     await assert.rejects(
       () => readBodyWithLimit(req, 100),
-      (err) => { assert.equal(err.status, 413); return true; }
+      { status: 413 }
     );
     assert.equal(req.pulledChunks, 3, 'should stop pulling chunks as soon as the cap is exceeded');
   });

@@ -79,8 +79,9 @@ export const resolveActionLabel = (type, held = null) => {
  * Relabel a chronological-or-not history of engine types as Open/Add/Hold/Close
  * using a virtual long/flat book. A BUY after OPEN (no CLOSE yet) is HOLD: the book
  * buys nothing on a same-side repeat. An entry that records only `action: 'ADD'` keeps it.
- * @param {Array<{type?: string, action?: string, timestamp?: number, filled?: boolean}>} entries
- * @returns {Array<Object>} new array, original objects not mutated
+ * @template {{type?: string, action?: string, timestamp?: number, filled?: boolean}} Entry
+ * @param {Entry[]|null} entries
+ * @returns {Array<Omit<Entry, 'action'> & {action: string|undefined}>} new array, original objects not mutated
  */
 export const labelHistoryActions = (entries) => {
   if (!Array.isArray(entries) || entries.length === 0) return []

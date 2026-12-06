@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -86,11 +87,11 @@ describe('public getCurrentPrice retries', () => {
   for (const [name, spec] of Object.entries(ADAPTERS)) {
     for (const [failName, failure] of Object.entries(FAILURES)) {
       it(`${name}: ${failName}`, async () => {
-        global.fetch = async (url) => {
+        global.fetch = fetchFixture(async (url) => {
           calls.push(String(url));
           if (calls.length === 1) return failure.fail();
           return spec.ok();
-        };
+        });
         assert.equal(await spec.create().getCurrentPrice(spec.productId), spec.price);
         assert.equal(calls.length, 2);
         assert.deepEqual(sleeps, [failure.delay]);
@@ -116,7 +117,7 @@ describe('public read failure modes', () => {
   }
 
   it('gemini: retries are bounded and the last HTTP error is thrown', async () => {
-    global.fetch = async () => { calls.push('x'); return response(502, {}); };
+    global.fetch = fetchFixture(async () => { calls.push('x'); return response(502, {}); });
     await assert.rejects(
       () => ADAPTERS.gemini.create().getCurrentPrice('ETH-USD'),
       { message: 'Gemini API 502: Bad Gateway', status: 502, endpoint: '/v1/pubticker/ethusd' },
@@ -127,7 +128,7 @@ describe('public read failure modes', () => {
 
   for (const code of [42901, 10006]) {
     it(`cryptocom: persistent envelope code ${code} is retried then rejects with status 429`, async () => {
-      global.fetch = async () => { calls.push('x'); return response(200, { code, message: 'rate limited' }); };
+      global.fetch = fetchFixture(async () => { calls.push('x'); return response(200, { code, message: 'rate limited' }); });
       await assert.rejects(
         () => ADAPTERS.cryptocom.create().getCurrentPrice('BTC-USDT'),
         { status: 429, code, endpoint: 'public/get-tickers' },
@@ -138,7 +139,7 @@ describe('public read failure modes', () => {
   }
 
   it('cryptocom: a malformed envelope keeps the public-request wording', async () => {
-    global.fetch = async () => response(200, [1]);
+    global.fetch = fetchFixture(async () => response(200, [1]));
     await assert.rejects(
       () => ADAPTERS.cryptocom.create().getCurrentPrice('BTC-USDT'),
       { message: 'Crypto.com public request failed for public/get-tickers: Malformed response envelope', status: 'network' },
@@ -146,7 +147,7 @@ describe('public read failure modes', () => {
   });
 
   it('gemini public reads never wait on the private throttle', async () => {
-    global.fetch = async () => response(200, { last: '1' });
+    global.fetch = fetchFixture(async () => response(200, { last: '1' }));
     const gemini = ADAPTERS.gemini.create();
     await Promise.all([1, 2, 3, 4, 5].map(() => gemini.getCurrentPrice('ETH-USD')));
     assert.deepEqual(sleeps, []);

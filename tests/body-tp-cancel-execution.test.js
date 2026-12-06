@@ -21,7 +21,7 @@ const isolatedData = createIsolatedDataDir('cm-tp-cancel-exec-test');
 // required (it destructures updateRegimeConfig at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // start() connects a REAL websocket feed — stub it BEFORE regime-engine is
 // required (it destructures createWebSocketFeed at load).
@@ -79,7 +79,7 @@ const makeBody = (tpOrderId) => ({
 });
 
 /**
- * @param {{cancelResult: Object, adapter?: Object}} opts
+ * @param {{cancelResult: Object, adapter?: Object, executor?: Object, productDetails?: typeof PRODUCT_DETAILS, pair?: string}} opts
  */
 const makeEngine = ({ cancelResult, adapter = {}, executor = {}, productDetails = PRODUCT_DETAILS, pair = TEST_PAIR }) => {
   const placed = [];
@@ -202,10 +202,10 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assert.equal(placed.length, 0, 'no replacement TP over un-booked asset');
   });
 
-  for (const [name, cancelResult, message] of [
+  for (const [name, cancelResult, message] of /** @type {const} */ ([
     ['filled', { cancelled: false, filled: true, filledSize: 0.005 }, /already filled/],
     ['unresolved', { cancelled: false, filled: false, filledSize: 0 }, /cancel failed/],
-  ]) {
+  ])) {
     it(`setBodyTpPercent leaves the TP untouched when the cancel is ${name}`, async () => {
       const { eng, placed } = makeEngine({ cancelResult });
       const result = await eng.setBodyTpPercent('b1', 2);
@@ -732,14 +732,14 @@ describe('#744 merge-snapshot stale-TP cancel books an execution during the canc
 });
 
 describe('#744 reconcile classifies a full planned-size execution as a completed TP', () => {
-  for (const [label, first, frozen] of [
+  for (const [label, first, frozen] of /** @type {const} */ ([
     ['CANCELLED status with no completionPercentage',
       { status: 'CANCELLED', filledSize: 0.005, filledValue: 252.5, averageFilledPrice: 50500 },
       { status: 'CANCELLED', filledSize: 0.005, filledValue: 252.5, averageFilledPrice: 50500 }],
     ['OPEN status within 1% of the planned size',
       { status: 'OPEN', filledSize: 0.00496, filledValue: 250.48, averageFilledPrice: 50500 },
       { status: 'CANCELLED', filledSize: 0.00496, filledValue: 250.48, averageFilledPrice: 50500 }],
-  ]) {
+  ])) {
     it(`closes the body and books the holdback as reserves (${label})`, async () => {
       const pair = `__test744rec_${first.status}__`;
       let reads = 0;

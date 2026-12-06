@@ -31,7 +31,7 @@ const isolatedData = createIsolatedDataDir('cm-incomplete-fill-retry-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { normalizeOrderStatusToFillData } = require('../src/regime-pure-helpers');
@@ -281,7 +281,7 @@ describe('terminal fallback reconciles cumulative quote (#808)', () => {
       const before = JSON.stringify(eng._getPositionState().celestialBodies);
       await assert.rejects(handleFill(eng, { orderId, side: 'buy', status: 'FILLED',
         filledSize: 0.02, filledValue: value, averageFilledPrice: 3000 }),
-      error => error.incompleteFills === true);
+      { incompleteFills: true });
       assert.equal(eng.getFillLedger().getFillsForOrder(orderId).length, 1);
       assert.equal(JSON.stringify(eng._getPositionState().celestialBodies), before);
       // A corrected status can recover the same pending execution.

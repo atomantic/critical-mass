@@ -58,7 +58,7 @@ const exchangeLogger = (exchange, pair, route) => createContextLogger({
 });
 
 /**
- * @param {import('express').Express} app
+ * @param {import('./route-utils').RouteRegistrar} app
  * @param {{exchangeIPCMap: Object}} deps
  */
 module.exports = (app, deps) => {

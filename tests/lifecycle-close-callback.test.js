@@ -15,7 +15,7 @@ const isolatedData = createIsolatedDataDir('cm-lifecycle-close-callback-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;

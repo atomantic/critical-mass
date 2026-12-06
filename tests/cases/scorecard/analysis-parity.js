@@ -20,13 +20,25 @@ it('live hydration and the registered historical endpoint agree on mixed-version
     { ...base, predictionId: 'legacy-win', compositeCorrect: true, priceChangeBps: 100 },
     { ...base, predictionId: 'current-loss', compositeCorrect: false, priceChangeBps: -100, perpCorrect: false },
   ]
-  fs.writeFileSync(path.join(journalDir, date + '.jsonl'), rows.map(JSON.stringify).join('\n') + '\n{torn')
+  fs.writeFileSync(path.join(journalDir, date + '.jsonl'), rows.map((record) => JSON.stringify(record)).join('\n') + '\n{torn')
   fs.writeFileSync(path.join(journalDir, '2000-01-01.jsonl'), JSON.stringify({ ...rows[0], predictionId: 'outside-range' }))
 
   // Evaluate the real registration module with only its storage root redirected.
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
-  registerRoutes(app, { updownService: {}, DATA_DIR: dir, readScorecardAnalysis: createScorecardJournalReader(journalDir) })
+  const providers = {
+    list: () => ({ providers: [], activeProvider: null }),
+    get: () => null,
+    chat: async () => assert.fail('unexpected chat'),
+  }
+  const tradeLog = require('../../../src/updown/trade-log').createTradeLog({
+    path: path.join(dir, 'trades.json'), writeJSON: () => {},
+  })
+  const visionClient = require('../../../src/updown/vision-client').createVisionClient({ providers })
+  registerRoutes(app, {
+    updownService: {}, DATA_DIR: dir, tradeLog, visionClient, providers,
+    readScorecardAnalysis: createScorecardJournalReader(journalDir),
+  })
   assert.equal(registerRoutes.buildIndicatorTimeframeHeatmap, analytics.buildIndicatorTimeframeHeatmap)
   const legacyExports = require('../../../src/updown/scorecard')
   for (const name of ['getDirection', 'evaluateDirection', 'dedupeScorecardRecords', 'WINDOW_MS']) {

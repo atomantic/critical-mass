@@ -259,7 +259,7 @@ describe('daily candle revision recovery', () => {
     store.loadFromDisk();
     return store.getCandles();
   };
-  beforeEach((t) => {
+  beforeEach(/** @param {import('node:test').TestContext} t */ (t) => {
     cleanup();
     t.mock.method(Date, 'now', () => NOW);
   });
@@ -267,6 +267,7 @@ describe('daily candle revision recovery', () => {
 
   it('refreshes current-day OHLCV, persists revisions, and corrects the depression score', async () => {
     const { computeDepressionScore } = require('../src/depression-score');
+    /** @type {Array<Partial<import('../src/types').Candle>|null>} */
     let response = history(60);
     const store = createLongTermCandleStore(TEST_EXCHANGE, { getCandles: async () => response }, TEST_PRODUCT, { lookbackDays: 60 });
     await store.refresh();

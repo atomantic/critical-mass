@@ -36,7 +36,7 @@ const PLACEMENT_EVIDENCE_INTERVAL_MS = 5 * 60_000;
 
 /**
  * @typedef {object} PlacementReconcilerDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {Pick<import('./regime-engine-context').RegimeEngineCore, 'exchange'|'pair'|'productId'|'isDryRun'|'getOrderExecutor'|'getAdapter'|'fillLedger'|'logger'|'saveLiveState'>} core
  * @property {() => import('./types').RegimePositionState} getPositionState
  */
 

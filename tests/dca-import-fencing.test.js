@@ -40,7 +40,7 @@ const createFakeRegistry = () => {
  * Register the real regime IPC handlers with fake collaborators that log
  * every side effect, in order, into `calls`.
  */
-const createHarness = ({ fence = async () => ({ drained: true }), start = async () => ({ success: true }), isStartInFlight = () => false, isDcaImportPending = () => false, convertingFunds = new Set(), regimeEngines = new Map() } = {}) => {
+const createHarness = ({ fence = async (_exchange, _pair, _timeout) => ({ drained: true }), start = async (_exchange, _pair) => ({ success: true }), isStartInFlight = () => Boolean(false), isDcaImportPending = () => Boolean(false), convertingFunds = new Set(), regimeEngines = new Map() } = {}) => {
   const calls = [];
   const fenceTimeouts = [];
   const registry = createFakeRegistry();

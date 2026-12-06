@@ -98,7 +98,7 @@ describe('IPC process-only upgrade boundary', () => {
       const originHeader = origin === 'same-origin' ? url.replace('ws:', 'http:') : origin;
       assert.equal(await rawUpgrade(url, { Origin: originHeader }), 401);
       // The production client class, told to send an Origin, is refused the same way.
-      const browser = new WebSocket(url, { headers: { Origin: originHeader } });
+      const browser = /** @type {WebSocket} */ (Reflect.construct(WebSocket, [url, { headers: { Origin: originHeader } }]));
       onCleanup(() => browser.close());
       let opened = false;
       const messages = [];
@@ -390,7 +390,9 @@ describe('fund targeting from the stop route to the engine lifecycle callback', 
     const server = http.createServer(app);
     await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)));
     onCleanup(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve(undefined))));
-    const base = `http://127.0.0.1:${server.address().port}/api/${EXCHANGE}/regime/stop`;
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = `http://127.0.0.1:${address.port}/api/${EXCHANGE}/regime/stop`;
     return async (query = {}) => {
       const response = await fetch(`${base}?${new URLSearchParams(query)}`, { method: 'POST' });
       return { statusCode: response.status, body: await response.json() };

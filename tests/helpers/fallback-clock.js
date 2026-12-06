@@ -34,6 +34,20 @@ const advanceClock = async (ms) => {
 // A few rounds so a stub that needs more than one macrotask hop to reach its
 // next timer (or to finish after one) is not mistaken for a pending wait.
 const SETTLE_ROUNDS = 5;
+/**
+ * @typedef {Object} RunOptions
+ * @property {number[]} [waits] Fallback waits the operation must block on,
+ *   in order (default one 2,000ms fallback). Each is advanced to exactly
+ *   wait-1 (asserting the operation is still pending), then the final 1ms.
+ * @property {boolean} [optional] The operation may settle before a wait is
+ *   reached (used when only some inputs reach the fallback).
+ * @property {() => number} [observe] A monotonically increasing counter of
+ *   the re-read the fallback performs (e.g. getOrderFills calls). Asserted
+ *   unchanged before each virtual deadline and increased after it.
+ * @property {() => void} [beforeAdvance] Runs before each advance (for
+ *   fixtures that re-arm stubs between the first read and the retry).
+ */
+
 
 /**
  * Install per-test setTimeout mocking and guaranteed teardown. Call at file or
@@ -63,18 +77,9 @@ const installFallbackClock = ({ cleanup = () => {} } = {}) => {
     }
   });
 
-  /**
-   * @typedef {Object} RunOptions
-   * @property {number[]} [waits] Fallback waits the operation must block on,
-   *   in order (default one 2,000ms fallback). Each is advanced to exactly
-   *   wait-1 (asserting the operation is still pending), then the final 1ms.
-   * @property {boolean} [optional] The operation may settle before a wait is
-   *   reached (used when only some inputs reach the fallback).
-   * @property {() => number} [observe] A monotonically increasing counter of
-   *   the re-read the fallback performs (e.g. getOrderFills calls). Asserted
-   *   unchanged before each virtual deadline and increased after it.
-   * @property {() => void} [beforeAdvance] Runs before each advance (for
-   *   fixtures that re-arm stubs between the first read and the retry).
+  /** @template T
+   * @param {() => Promise<T>} operation
+   * @param {RunOptions} [options]
    */
   const run = async (operation, { waits = [FILL_FALLBACK_MS], optional = false, observe, beforeAdvance = () => {} } = {}) => {
     let settled = false;

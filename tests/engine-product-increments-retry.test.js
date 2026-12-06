@@ -8,7 +8,7 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-product-increments-retry');
 const configUtils = require('../src/config-utils');
 const oldUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const feedModule = require('../src/websocket-feed');
 const oldFeed = feedModule.createWebSocketFeed;
 feedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });

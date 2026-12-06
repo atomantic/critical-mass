@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture, parseFixtureJson } = require('../../helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,13 +36,13 @@ describe('Crypto.com shared limit-order placement', () => {
     const adapter = createCryptocomAdapter(keysPath);
     stubProduct(adapter);
     const params = [];
-    global.fetch = async (url, options) => {
-      params.push(JSON.parse(options.body).params);
+    global.fetch = fetchFixture(async (url, options) => {
+      params.push(parseFixtureJson(options.body).params);
       return {
         ok: true,
         text: async () => JSON.stringify({ code: 0, result: { order_id: '12345678901234567' } }),
       };
-    };
+    });
 
     const buy = await adapter.placeLimitBuy('BTC-USD', 0.0199, 100.019, { clientOrderId: 'caller-id-1058' });
     const sell = await adapter.placeLimitSell('BTC-USD', 0.0199, 100.019, { postOnly: false });
@@ -62,7 +63,7 @@ describe('Crypto.com shared limit-order placement', () => {
   it('keeps a non-object placement acknowledgement reconcilable by client order ID', async () => {
     const adapter = createCryptocomAdapter(keysPath);
     stubProduct(adapter);
-    global.fetch = async () => ({ ok: true, text: async () => 'null' });
+    global.fetch = fetchFixture(async () => ({ ok: true, text: async () => 'null' }));
 
     const clientOrderId = 'placement-2320';
     await assert.rejects(
@@ -100,12 +101,12 @@ describe('Crypto.com cancelOrder refusal contract (issue #2809)', () => {
     ];
 
     for (const c of cases) {
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: c.ok,
         status: c.status,
         statusText: c.statusText,
         text: async () => JSON.stringify(c.body),
-      });
+      }));
       const result = await adapter.cancelOrder('order-123');
       assert.deepEqual(result, { success: false }, `expected { success: false } for ${JSON.stringify(c.body)} (HTTP ${c.status})`);
     }
@@ -125,12 +126,12 @@ describe('Crypto.com cancelOrder refusal contract (issue #2809)', () => {
     ];
 
     for (const r of rejections) {
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: r.ok,
         status: r.status,
         statusText: r.statusText,
         text: async () => JSON.stringify(r.body),
-      });
+      }));
       await assert.rejects(() => adapter.cancelOrder('order-123'), r.match);
     }
 
