@@ -1,0 +1,23 @@
+{
+  "extends": "./jsconfig.json",
+  "compilerOptions": {
+    "checkJs": false
+  },
+  "include": [
+    "tests/apy-calculator.test.js",
+    "tests/buy-fill-correction.test.js",
+    "tests/celestial-hierarchy.test.js",
+    "tests/capital-adjustment.test.js",
+    "tests/deposited-capital.test.js",
+    "tests/fill-ledger*.test.js",
+    "tests/recovery-targets.test.js",
+    "tests/regime-aggregate-baseline.test.js",
+    "tests/regime-status*.test.js",
+    "tests/regime-tp-placement.test.js",
+    "tests/risk-manager.test.js",
+    "tests/runtime-env.test.js",
+    "tests/sell-fill-correction.test.js",
+    "tests/test-runner.test.js",
+    "tests/transactions-regime*.test.js"
+  ]
+}

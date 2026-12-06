@@ -15,6 +15,9 @@ const { createInitialRegimePositionState } = require('../src/regime-state-store'
 const celestialHierarchy = require('../src/celestial-hierarchy');
 const { roundPrice } = require('../src/volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('../src/timing-constants');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
+
+/** @typedef {import('../src/regime-tp-placement').TpPlacementExecutor} TpPlacementExecutor */
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
@@ -24,9 +27,11 @@ const body = (orderId, qty, price) => celestialHierarchy.createNewBody(
 
 const make = (overrides = {}) => {
   const calls = [];
-  const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5 };
+  const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5 };
   const positionState = createInitialRegimePositionState();
   const positionSizer = createPositionSizer('coinbase', config);
+  /** @type {{orderExecutor: TpPlacementExecutor, marketState: {recentSwing: number, lastPrice: number},
+   *   priceIncrement: number, productDetails: Pick<import('../src/types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null}} */
   const live = {
     orderExecutor: {
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
@@ -34,7 +39,7 @@ const make = (overrides = {}) => {
         if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-1' });
         return { success: true, orderId: 'tp-1' };
       },
-      markSettled: (orderId) => { calls.push(['markSettled', orderId]); },
+      cancelBodyTpOrder: async () => { throw new Error('Unexpected TP cancellation'); },
     },
     marketState: { recentSwing: 0, lastPrice: 100 },
     priceIncrement: 0.01,
@@ -47,7 +52,7 @@ const make = (overrides = {}) => {
       annotateFillsByOrderIds: (ids, annotation) => { calls.push(['annotateFillsByOrderIds', [...ids], annotation]); },
       getCurrentCycleFills: () => [],
     },
-    regimeDetector: { getMode: () => 'HARVEST' },
+    regimeDetector: { getMode: () => /** @type {const} */ ('HARVEST') },
     getMacroRegime: () => null,
     positionSizer,
     tpPlacementInFlight: new Set(), dustWaitLoggedQty: new Map(),
@@ -135,6 +140,7 @@ describe('createTpPlacement (issue #1980)', () => {
     const seen = [];
     const { api, calls, positionState, live } = make({ isDryRun: true });
     live.orderExecutor = {
+      ...live.orderExecutor,
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => { seen.push(opts.onAccepted); return { success: true, orderId: 'tp-dry' }; },
     };
     const b = body('buy-1', 0.4, 100);
@@ -153,7 +159,7 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.equal(await api.placeBodyTp(b), false);
     assert.deepEqual(calls, []);
     deps.tpPlacementInFlight.delete(b.id);
-    live.orderExecutor = { placeBodyTpOrder: async () => { throw new Error('exchange down'); } };
+    live.orderExecutor.placeBodyTpOrder = async () => { throw new Error('exchange down'); };
     assert.equal(await api.placeBodyTp(b), false);
     assert.equal(b.tpOrderId, null);
     assert.equal(deps.tpPlacementInFlight.size, 0);
@@ -187,6 +193,7 @@ describe('createTpPlacement (issue #1980)', () => {
     const { api, positionState, live } = make();
     let attempts = 0;
     live.orderExecutor = {
+      ...live.orderExecutor,
       placeBodyTpOrder: async () => {
         attempts += 1;
         return attempts === 1 ? { success: false, errorMessage: 'rejected' } : { success: true, orderId: 'tp-2' };
@@ -218,7 +225,10 @@ describe('createTpPlacement (issue #1980)', () => {
   it('with no bodies it places no sell, even with asset no body owns in the position (#2576)', async () => {
     const { api, calls, positionState, live } = make();
     let placements = 0;
-    live.orderExecutor = new Proxy({}, { get: () => () => { placements += 1; } });
+    live.orderExecutor = {
+      placeBodyTpOrder: async () => { placements += 1; throw new Error('Unexpected TP placement'); },
+      cancelBodyTpOrder: async () => { placements += 1; throw new Error('Unexpected TP cancellation'); },
+    };
     positionState.celestialBodies = [];
     positionState.totalAsset = 0.4;
     positionState.totalCostBasis = 40;
@@ -247,10 +257,10 @@ describe('createTpPlacement (issue #1980)', () => {
 // (planBodyTp for the planned price, sizeBodyTpAt for the size at the order's
 // own price), so both must agree exactly with what placeBodyTp places.
 describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
-  const cases = [
+  const cases = /** @type {const} */ ([
     ['holdback split', 0.4, null],
     ['sub-minimum full-body fallback', 0.29, { baseMinSize: '0.29', baseIncrement: '0.01' }],
-  ];
+  ]);
   for (const [label, qty, productDetails] of cases) {
     it(`${label}: the plan is the placement, and planning has no side effects`, async () => {
       const { api, calls, positionState, live } = make();
@@ -259,10 +269,12 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
       positionState.celestialBodies = [b];
 
       const plan = api.planBodyTp(b);
-      assert.equal(plan.skip, undefined);
+      assert.ok('sellQty' in plan);
       assert.deepEqual(calls, [], 'planning places, saves and links nothing');
       assert.equal(b.tpOrderId, null);
-      assert.deepEqual(api.sizeBodyTpAt(b, plan.tpPrice).sellQty, plan.sellQty);
+      const size = api.sizeBodyTpAt(b, plan.tpPrice);
+      assert.ok('sellQty' in size);
+      assert.deepEqual(size.sellQty, plan.sellQty);
 
       assert.equal(await api.placeBodyTp(b), true);
       assert.deepEqual(calls[0].slice(0, 3), ['placeBodyTpOrder', plan.sellQty, plan.tpPrice]);
@@ -278,7 +290,7 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     const plan = api.planBodyTp(b);
 
     // 0.2% round-trip fees plus $0.01 on a $1,000 cost basis, grossed up for 50% holdback.
-    assert.equal(plan.skip, undefined);
+    assert.ok('sellQty' in plan);
     assert.equal(plan.tpPrice, 50_201);
     assert.ok(plan.holdbackQty >= 0.00000001);
   });
@@ -290,7 +302,7 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
 
     const plan = api.planBodyTp(b);
 
-    assert.equal(plan.skip, undefined);
+    assert.ok('sellQty' in plan);
     assert.equal(plan.tpPrice, 50_500);
   });
 
@@ -316,10 +328,10 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
 });
 
 describe('a body detached while its TP placement was in flight (review round 1)', () => {
-  for (const [label, outcome, level] of [
+  for (const [label, outcome, level] of /** @type {const} */ ([
     ['cancelled cleanly', { cancelled: true, filled: false, filledSize: 0 }, 'info'],
     ['unresolved', { cancelled: false, filled: false, filledSize: 0 }, 'warn'],
-  ]) {
+  ])) {
     it(`never takes the accepted order; the order is cancelled as an orphan (${label})`, async () => {
       const logs = [];
       const logger = { info: (m) => logs.push(['info', m]), warn: (m) => logs.push(['warn', m]), error: (m) => logs.push(['error', m]), debug() {} };
@@ -328,6 +340,7 @@ describe('a body detached while its TP placement was in flight (review round 1)'
       positionState.celestialBodies = [b];
       const cancels = [];
       live.orderExecutor = {
+        ...live.orderExecutor,
         placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
           positionState.celestialBodies = []; // merged away / closed while the POST was in flight
           if (opts.onAccepted) await opts.onAccepted({ orderId: 'tp-late' });
@@ -362,6 +375,7 @@ describe('a body detached while its TP placement was in flight (review round 1)'
     const other = body('buy-2', 0.4, 100);
     positionState.celestialBodies = [b, other];
     live.orderExecutor = {
+      ...live.orderExecutor,
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
         positionState.celestialBodies = [other];
         if (opts.onAccepted) await opts.onAccepted({ orderId: 'tp-late' });
@@ -384,6 +398,7 @@ describe('a body detached while its TP placement was in flight (review round 1)'
     const b = body('buy-1', 0.4, 100);
     positionState.celestialBodies = [b];
     live.orderExecutor = {
+      ...live.orderExecutor,
       placeBodyTpOrder: async () => { positionState.celestialBodies = []; return { success: true, orderId: 'tp-late' }; },
       cancelBodyTpOrder: async () => ({ cancelled: true, filled: false, filledSize: 0 }),
     };
@@ -395,9 +410,16 @@ describe('a body detached while its TP placement was in flight (review round 1)'
 describe('recovery targets in planBodyTp', () => {
   const LEVELS = { ema200h: 103, ema20d: 104, ema50d: 120, asOf: 1 };
   // A neutral macro TP multiplier, as with no macro: calculateDynamicTpPercent reads it.
-  const withLevels = (levels = LEVELS) => ({ getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => levels }) });
-  const body = (over = {}) => ({ id: 'body-r', tier: 'satellite', assetQty: 1, costBasis: 100, avgPrice: 100,
-    tpOrderId: null, tpPrice: 0, assetOnOrder: 0, buyOrders: [], sourceOrderIds: [], ...over });
+  /** @param {Omit<import('../src/recovery-targets').RecoveryLevels, 'asOf'> & {asOf?: number}} [levels] */
+  const withLevels = (levels = LEVELS) => ({ getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => ({ asOf: 1, ...levels }) }) });
+  /** @param {Partial<import('../src/celestial-hierarchy').CelestialBody>} [over] */
+  const body = (over = {}) => ({
+    ...celestialHierarchy.createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy-r'),
+    id: 'body-r', buyOrders: [], sourceOrderIds: [], ...over,
+  });
+  /** @param {Partial<import('../src/recovery-targets').RecoveryState>} [over]
+   * @returns {import('../src/recovery-targets').RecoveryState}
+   */
   const rec = (over = {}) => ({ source: 'ema20d', targetPrice: 112, strandedAt: 1, updatedAt: 1, ...over });
   const on = (h) => { h.config.recoveryTargetsEnabled = true; h.config.recoveryStrandedPct = 10; h.live.marketState.lastPrice = 85; return h; };
 

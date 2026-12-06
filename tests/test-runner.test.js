@@ -159,6 +159,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
 
     /** Start the runner; resolves handles for output, readiness and exit. */
     function startRunner(args, overrides = {}) {
+      /** @type {NodeJS.ProcessEnv} */
       const env = {
         ...process.env, TMPDIR: parent, TMP: parent, TEMP: parent,
         CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '', ...overrides,
@@ -230,7 +231,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
     });
   }
 
-  for (const signal of ['SIGINT', 'SIGTERM']) {
+  for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM'])) {
     it(`${signal}: waits for the owned child to stop before removing its root`, async (t) => {
       const { control, parent, spawned, start } = setup(t);
       const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -459,6 +460,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
       });
       test('unselected', () => { throw new Error('filter was ignored'); });
     `);
+    /** @type {NodeJS.ProcessEnv} */
     const env = { ...process.env, TMPDIR: parent, TMP: parent, TEMP: parent };
     // This fixture represents a shell invocation, not a nested test worker.
     delete env.NODE_TEST_CONTEXT;

@@ -31,7 +31,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     fundPaths.getExchangeDataDir = exchange => path.join(root, exchange);
     config = { ...originalConfig(EXCHANGE, PAIR), maxUsdcDeployed: 1000 };
     configUtils.getRegimeConfig = () => ({ ...config });
-    configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; };
+    configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; return configUtils.loadConfig(); };
   });
   afterEach(() => {
     fs.renameSync = originalRename;
@@ -45,7 +45,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     const ledger = createLedger();
     const cycleId = ledger.startNewCycle();
     ledger.ingestFill({ ...real('synthetic-buy-1', 1, 100), syntheticCoverage: { orderId: 'buy' } });
-    const body = createNewBody({ totalSize: 1, costBasis: 100, avgPrice: 100 }, 'buy');
+    const body = createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy');
     body.id = 'body';
     body.tpOrderId = 'tp';
     body.tpPrice = 110;
@@ -63,8 +63,9 @@ describe('terminal buy economic reconciliation (#836)', () => {
     }
     ledger.annotateFillsByOrderId('buy', { bodyId: 'body', isBodyOwned: true });
     ledger.persist();
-    regimeStateStore.saveRegimeState({ celestialBodies: closed ? [] : [body], totalAsset: body.assetQty,
-      totalCostBasis: body.costBasis, activeCycleId: cycleId, cyclesCompleted: closed ? 1 : 0 }, {}, EXCHANGE, null, null, PAIR);
+    regimeStateStore.saveRegimeState({ ...regimeStateStore.createInitialRegimePositionState(),
+      celestialBodies: closed ? [] : [body], totalAsset: body.assetQty,
+      totalCostBasis: body.costBasis, activeCycleId: cycleId, cyclesCompleted: closed ? 1 : 0 }, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
     return { ledger, cycleId };
   };
 
@@ -321,7 +322,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     let { ledger } = seed();
     const saved = position();
     saved.celestialBodies = [];
-    regimeStateStore.saveRegimeState(saved, {}, EXCHANGE, null, null, PAIR);
+    regimeStateStore.saveRegimeState(saved, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });
     ledger = createLedger();
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });

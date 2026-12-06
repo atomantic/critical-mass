@@ -4,10 +4,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createPositionSizer } = require('../src/position-sizer');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { getTierConfig, TIERS } = require('../src/celestial-hierarchy');
 const { buildPendingOrderFinancials } = require('../src/regime-engine-status');
 const { TIER_HOLDBACK_SCALE } = require('../shared/celestial-tiers.mjs');
 
+/**
+ * @param {Object} order
+ * @param {Object|null} body
+ * @param {{holdbackRatio?: number, feeRate?: number, avgCost?: number}} [options]
+ */
 const estimate = (order, body, { holdbackRatio = 0.5, feeRate, avgCost } = {}) => {
   const position = {
     celestialBodies: body ? [{ ...body, tpOrderId: order.orderId }] : [],
@@ -18,7 +24,7 @@ const estimate = (order, body, { holdbackRatio = 0.5, feeRate, avgCost } = {}) =
 };
 
 test('body TP: estHoldback matches the engine holdbackQty for a scaled (planet) tier', () => {
-  const config = { holdbackRatio: 0.5 };
+  const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5 };
   const sizer = createPositionSizer('test-exchange', config);
   const tierCfg = getTierConfig('planet');
 
@@ -39,7 +45,7 @@ test('body TP: estHoldback matches the engine holdbackQty for a scaled (planet) 
 });
 
 test('body TP: a naive 0.5 (untiered) ratio understates holdback vs. the real planet-tier holdback', () => {
-  const config = { holdbackRatio: 0.5 };
+  const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5 };
   const sizer = createPositionSizer('test-exchange', config);
   const tierCfg = getTierConfig('planet'); // holdbackScale 1.10
 
@@ -83,7 +89,7 @@ test('estPnl uses the configured feeRatePerSide, not a hard-coded 6 bps guess', 
 });
 
 test('non-body (legacy/core) TP falls back to the ratio formula with tier scale 1.0, matching the untiered engine call', () => {
-  const config = { holdbackRatio: 0.5 };
+  const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5 };
   const sizer = createPositionSizer('test-exchange', config);
 
   const totalAsset = 0.8;

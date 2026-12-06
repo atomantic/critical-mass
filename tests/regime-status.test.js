@@ -20,7 +20,10 @@ const { buildStoppedRegimeStatus } = require('../src/regime-status');
 // Unit tests: dependency-injected config/regimeState/fillLedger (no disk I/O)
 // ---------------------------------------------------------------------------
 
-/** Minimal fake fill ledger — override getDerivedRealizedPnL/getAllFills per test. */
+/**
+ * Minimal fake fill ledger with optional booked P&L and trades.
+ * @param {{derived?: {realizedPnL: number, realizedAssetPnL: number}, fills?: {price: number, timestamp: number}[]}} [options]
+ */
 const makeFakeLedger = ({ derived, fills = [] } = {}) => ({
   getDerivedRealizedPnL: () => derived || {
     realizedPnL: 0,
@@ -321,7 +324,7 @@ describe('buildStoppedRegimeStatus — disk-backed (requireExistingState + real 
       realizedPnL: -1, // stale — the real fill ledger below says otherwise
       realizedAssetPnL: -1,
     };
-    regimeStateStore.saveRegimeState(position, { mode: 'harvest' }, 'coinbase', null, null, 'BTC-USD');
+    regimeStateStore.saveRegimeState(position, regimeStateStore.createInitialRegimeState(), 'coinbase', null, null, 'BTC-USD');
 
     const { createFillLedger } = fillLedgerModule;
     const ledger = createFillLedger('coinbase', 'BTC-USD', 'BTC-USD');

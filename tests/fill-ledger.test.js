@@ -3060,7 +3060,7 @@ describe('Fill Ledger', () => {
     });
     it('plans both reconciliation modes without changing a frozen reported execution', () => {
       const plans = [];
-      for (const [mode, size] of [['replace', 0.02], ['preserve', 0.03]]) {
+      for (const [mode, size] of /** @type {const} */ ([['replace', 0.02], ['preserve', 0.03]])) {
         const ledger = createTestLedger(mode);
         ledger.ingestFill({ ...synthetic(), orderId: 'covered', tradeId: 'synthetic-covered-0.02',
           syntheticCoverage: { orderId: 'covered' } });
