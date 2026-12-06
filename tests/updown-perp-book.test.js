@@ -4,6 +4,7 @@ const assert = require('node:assert/strict')
 const { createPerpBook } = require('../src/updown/perp-book')
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('../src/updown/perp-contract')
 const { resolveAction, signalSide, isHeldLong, labelHistoryActions } = require('../src/updown/signal-actions')
+const { createStabilityState, stabilizeSignal, MIN_ENTER_MS, MIN_EXIT_MS } = require('../src/updown/signal-stability')
 
 describe('resolveAction (Open / Hold / Close)', () => {
   it('maps BUY while flat to OPEN and BUY while long to HOLD (single-lot)', () => {
@@ -145,6 +146,52 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
     assert.equal(close.trade.pnl, 50)
     assert.equal(book.contracts(), 0)
     assert.equal(book.isLong(), false)
+  })
+
+  it('does not close on an unconfirmed SELL kiss or pending BUY transition out of NO_TRADE_ZONE', () => {
+    const book = createPerpBook()
+    let stability = createStabilityState()
+    const applyStabilized = (rawType, score, price, now) => {
+      const out = stabilizeSignal({ rawType, score, now }, stability)
+      stability = out.state
+      return { published: out.type, ...book.applySignal(out.type, price, now) }
+    }
+
+    assert.equal(applyStabilized('STRONG_BUY', 35, 100_000, 1_000).action, 'OPEN')
+    assert.equal(book.contracts(), 1)
+
+    // Enter NO_TRADE_ZONE while long → HOLD.
+    assert.equal(applyStabilized('NO_TRADE_ZONE', 20, 101_000, 6_000).action, 'HOLD')
+    assert.equal(book.contracts(), 1)
+
+    // One-cycle unconfirmed SELL kiss inside NO_TRADE_ZONE must NOT emit bridge NEUTRAL or close.
+    const sellKiss = applyStabilized('SELL', -18, 100_500, 11_000)
+    assert.equal(sellKiss.published, 'NO_TRADE_ZONE')
+    assert.equal(sellKiss.action, 'HOLD')
+    assert.equal(sellKiss.fill, null)
+    assert.equal(book.contracts(), 1)
+
+    // Zone ends while still BUY: pending BUY confirmation must stay HOLD (no close-and-reopen).
+    const pendingBuy = applyStabilized('BUY', 20, 101_500, 16_000)
+    assert.equal(pendingBuy.published, 'NO_TRADE_ZONE')
+    assert.equal(pendingBuy.action, 'HOLD')
+    assert.equal(pendingBuy.fill, null)
+    assert.equal(book.contracts(), 1)
+    const confirmedBuy = applyStabilized('BUY', 20, 102_000, 16_000 + MIN_ENTER_MS)
+    assert.equal(confirmedBuy.published, 'BUY')
+    assert.equal(confirmedBuy.action, 'HOLD')
+    assert.equal(confirmedBuy.fill, null)
+    assert.equal(book.contracts(), 1)
+
+    // Re-enter NO_TRADE_ZONE, then a persisted SELL confirms after MIN_EXIT_MS and closes.
+    assert.equal(applyStabilized('NO_TRADE_ZONE', 20, 102_000, 100_000).action, 'HOLD')
+    assert.equal(applyStabilized('SELL', -18, 101_000, 105_000).action, 'HOLD')
+    assert.equal(book.contracts(), 1)
+    const confirmedSell = applyStabilized('SELL', -19, 101_000, 105_000 + MIN_EXIT_MS)
+    assert.equal(confirmedSell.published, 'SELL')
+    assert.equal(confirmedSell.action, 'CLOSE')
+    assert.equal(confirmedSell.fill.contracts, 1)
+    assert.equal(book.contracts(), 0)
   })
 
   it('closes when BUY fades to NEUTRAL so the next BUY is a fresh OPEN', () => {
