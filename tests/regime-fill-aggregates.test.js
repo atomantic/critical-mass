@@ -188,3 +188,34 @@ test('one TP order filled in three partials counts as one sell order and three f
   assert.equal(agg.sellCount, 3);
   assert.equal(agg.buyOrderCount, 1);
 });
+
+test('#2840: multi-sell consumedBy buyCount and openFills maintain aggregate/UI parity', async () => {
+  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const rows = [
+    { tradeId: 'b1', orderId: 'B1', side: 'buy', cycleId: 'cycle-1', timestamp: 1000,
+      size: 1, price: 100, quoteAmount: 100, netFee: 0, sellOrderId: 'S2', isBodyOwned: true, bodyId: 'body-2',
+      consumedBy: { S1: 0.4, S2: 0.6 } },
+    { tradeId: 's1', orderId: 'S1', side: 'sell', cycleId: 'cycle-1', timestamp: 2000,
+      size: 0.4, price: 120, quoteAmount: 48, netFee: 0, isBodyOwned: true, bodyId: 'body-1' },
+    { tradeId: 's2', orderId: 'S2', side: 'sell', cycleId: 'cycle-1', timestamp: 3000,
+      size: 0.6, price: 130, quoteAmount: 78, netFee: 0, isBodyOwned: true, bodyId: 'body-2' },
+    { tradeId: 'b-dust', orderId: 'B-dust', side: 'buy', cycleId: 'cycle-1', timestamp: 1500,
+      size: 0.002, price: 100, quoteAmount: 0.2, netFee: 0, isBodyOwned: true, bodyId: 'dust-body' },
+    { tradeId: 'b-part', orderId: 'B-part', side: 'buy', cycleId: 'cycle-1', timestamp: 1600,
+      size: 1, price: 100, quoteAmount: 100, netFee: 0, sellOrderId: 'S-resting', isBodyOwned: true, bodyId: 'body-3',
+      consumedBy: { S3: 0.3 } },
+    { tradeId: 's3', orderId: 'S3', side: 'sell', cycleId: 'cycle-2', timestamp: 4000,
+      size: 0.3, price: 110, quoteAmount: 33, netFee: 0, isBodyOwned: true, bodyId: 'body-3' },
+  ];
+  const agg = aggregateRegimeFills(rows);
+  const full = deriveRegimeFillGroups(rows);
+
+  assert.equal(agg.totalPnl, full.totalPnl);
+  assert.equal(agg.totalHoldback, full.totalHoldback);
+  assert.deepEqual(
+    agg.fillCycleGroups.map(c => [c.cycleId, c.buyCount, c.sellCount, c.totalPnl]),
+    full.cycleGroups.map(c => [c.cycleId, c.buyCount, c.sells.length, c.totalPnl]),
+  );
+  assert.equal(agg.fillCycleGroups.find(c => c.cycleId === 'cycle-1')?.buyCount, 1);
+  assert.deepEqual(agg.openFills.map(r => r.orderId).sort(), ['B-dust', 'B-part']);
+});

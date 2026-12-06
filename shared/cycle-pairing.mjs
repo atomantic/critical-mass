@@ -16,11 +16,13 @@
  *   - Buys aggregate per orderId; a buy with NO orderId (legacy/manual row) is
  *     keyed by its own tradeId so distinct rows never collapse together (#108).
  *   - Sells aggregate per orderId.
- *   - A buy pairs with the sell its `sellOrderId` names when that sell has
- *     fills. A `sellOrderId` naming a sell with NO fills (a TP that was
- *     re-placed under a new id) is redirected through `bodyId` to the latest
- *     filled sell of the same body; the bodyId is learned from any buy sharing
- *     that orphaned sellOrderId when the buy itself carries none.
+ *   - A buy whose `consumedBy` carries explicit sell entries links to EVERY
+ *     known sell in `consumedBy` using each sell's `consumedQty / buy.size`
+ *     share. Legacy buys without explicit `consumedBy` sell entries pair with
+ *     the sell their `sellOrderId` names when that sell has fills (or redirect
+ *     an orphaned `sellOrderId` through `bodyId` to the latest filled sell of
+ *     the same body, learning `bodyId` from any sibling buy sharing that
+ *     orphaned `sellOrderId`).
  *   - Per-sell pnl: the bodyPnl/satellitePnl annotation, taken ONCE per
  *     orderId (it is written identically to every partial row). Otherwise
  *     match net proceeds and linked buy cost on the quantity both cover.
@@ -59,6 +61,9 @@ export const compareCycleIds = (a, b) => {
 
 export const SIZE_EPSILON = 0.00000001;
 
+/** Key used by sealLegacyClosedBuys for pre-#607 consumption without a sellOrderId. */
+export const LEGACY_CONSUMPTION_KEY = '__legacy__';
+
 /**
  * Aggregation key for a buy fill: its orderId, or its tradeId when it has none.
  * @param {{orderId?: string|null, tradeId?: string|null}} fill
@@ -93,6 +98,14 @@ export const mergeConsumedBy = (current, incoming) => {
   }
   return merged;
 };
+
+/**
+ * Total base quantity recorded in a buy's `consumedBy` map.
+ * @param {Object<string, number>|null|undefined} consumedBy
+ * @returns {number}
+ */
+export const sumConsumedBy = (consumedBy) => Object.values(consumedBy || {})
+  .reduce((sum, qty) => sum + (Number.isFinite(qty) && qty > 0 ? qty : 0), 0);
 
 /**
  * Quote value of a fill. Ledger fills always carry quoteAmount; UI payloads
@@ -138,8 +151,12 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * @property {number} cost
  * @property {string|null} sellOrderId - first non-empty stamp across rows
  * @property {string|null} bodyId
+ * @property {boolean} isBodyOwned - true when any row belongs to a celestial body or satellite
+ * @property {number} consumedCostFraction - latest non-null legacy partial-consumption fraction
  * @property {Object<string, number>|null} consumedBy - sellOrderId → qty consumed (#607), unioned across rows
- * @property {string|null} pairedSellOrderId - the filled sell it pairs with, or null
+ * @property {string|null} pairedSellOrderId - primary filled sell it pairs with, or null
+ * @property {string[]} pairedSellOrderIds - all filled sells it pairs with (multi-sell consumedBy)
+ * @property {number} openQty - base quantity still unconsumed / open
  *
  * @typedef {Object} PairedSell
  * @property {string} orderId
@@ -227,12 +244,16 @@ function mergeSellAnnotations(previous, next) {
 }
 
 function consumedByOf(fill) {
-  return fill.consumedBy && typeof fill.consumedBy === 'object' ? { ...fill.consumedBy } : null;
+  if (!fill.consumedBy || typeof fill.consumedBy !== 'object') return null;
+  const cleaned = mergeConsumedBy(null, fill.consumedBy);
+  return Object.keys(cleaned).length > 0 ? cleaned : null;
 }
 
 function mergeBuyMetadata(buy, fill) {
   if (fill.sellOrderId && !buy.sellOrderId) buy.sellOrderId = fill.sellOrderId;
   if (fill.bodyId && !buy.bodyId) buy.bodyId = fill.bodyId;
+  if (isBodyOwnedFill(fill)) buy.isBodyOwned = true;
+  if (fill.consumedCostFraction != null) buy.consumedCostFraction = fill.consumedCostFraction;
   const consumedBy = consumedByOf(fill);
   if (consumedBy) buy.consumedBy = mergeConsumedBy(buy.consumedBy, consumedBy);
 }
@@ -255,8 +276,12 @@ function aggregateBuys(fills) {
         cost: buyFillCost(f),
         sellOrderId: f.sellOrderId || null,
         bodyId: f.bodyId || null,
+        isBodyOwned: isBodyOwnedFill(f),
+        consumedCostFraction: f.consumedCostFraction ?? 0,
         consumedBy: consumedByOf(f),
         pairedSellOrderId: null,
+        pairedSellOrderIds: [],
+        openQty: 0,
       });
     }
   }
@@ -309,28 +334,75 @@ function redirectOrphanSellIds(buys, sells) {
   return { latestSellByBodyId, bodyIdByOrphanSellId };
 }
 
+function linkBuyToSell(buy, sell, share) {
+  buy.pairedSellOrderIds.push(sell.orderId);
+  sell.buyKeys.push(buy.key);
+  sell.linkedSize += buy.size * share;
+  sell.linkedCost += buy.cost * share;
+}
+
+function computeBuyOpenQty(buy, sells) {
+  if (buy.consumedBy && Object.keys(buy.consumedBy).length > 0) {
+    const consumed = Math.min(sumConsumedBy(buy.consumedBy), buy.size);
+    if (!(consumed > 0)) return Math.max(0, buy.size);
+    const rem = buy.size - consumed;
+    return rem > SIZE_EPSILON ? rem : 0;
+  }
+  if (buy.sellOrderId && sells.has(buy.sellOrderId)) return 0;
+  if (buy.pairedSellOrderId) {
+    if (buy.consumedCostFraction > 0 && buy.consumedCostFraction < 1) {
+      const rem = buy.size * (1 - buy.consumedCostFraction);
+      return rem > SIZE_EPSILON ? rem : 0;
+    }
+    return 0;
+  }
+  const ccf = buy.consumedCostFraction > 0 ? Math.min(buy.consumedCostFraction, 1) : 0;
+  if (ccf === 0) return Math.max(0, buy.size);
+  const rem = buy.size * (1 - ccf);
+  return rem > SIZE_EPSILON ? rem : 0;
+}
+
 function linkBuysToSells(buys, sells, redirects) {
   for (const buy of buys.values()) {
-    const sid = buy.sellOrderId;
-    if (!sid) continue;
-    let target = sells.has(sid) ? sid : null;
-    if (!target) {
-      const bodyId = buy.bodyId || redirects.bodyIdByOrphanSellId.get(sid);
-      target = (bodyId && redirects.latestSellByBodyId.get(bodyId)?.orderId) || null;
+    const entries = buy.consumedBy ? Object.entries(buy.consumedBy) : [];
+    const hasExplicitSellKey = entries.some(([sellId]) => sellId !== LEGACY_CONSUMPTION_KEY);
+    if (hasExplicitSellKey) {
+      // Quantity-aware multi-sell linkage (#607/#2840): link the buy to every
+      // known sell recorded in consumedBy using that sell's exact share so
+      // earlier partial sells retain their linkage after re-stamping sellOrderId.
+      if (buy.size > 0) {
+        for (const [sellId, consumedQty] of entries) {
+          if (sellId === LEGACY_CONSUMPTION_KEY || !sells.has(sellId)) continue;
+          if (!(Number.isFinite(consumedQty) && consumedQty > 0)) continue;
+          const share = Math.min(consumedQty, buy.size) / buy.size;
+          linkBuyToSell(buy, /** @type {any} */ (sells.get(sellId)), share);
+        }
+      }
+      if (buy.pairedSellOrderIds.length > 0) {
+        buy.pairedSellOrderId = buy.sellOrderId && buy.pairedSellOrderIds.includes(buy.sellOrderId)
+          ? buy.sellOrderId
+          : buy.pairedSellOrderIds[buy.pairedSellOrderIds.length - 1];
+      }
+    } else {
+      const legacyQty = buy.consumedBy?.[LEGACY_CONSUMPTION_KEY];
+      const legacyZero = legacyQty !== undefined && !(Number.isFinite(legacyQty) && legacyQty > 0);
+      const sid = !legacyZero ? buy.sellOrderId : null;
+      if (sid) {
+        let target = sells.has(sid) ? sid : null;
+        if (!target) {
+          const bodyId = buy.bodyId || redirects.bodyIdByOrphanSellId.get(sid);
+          target = (bodyId && redirects.latestSellByBodyId.get(bodyId)?.orderId) || null;
+        }
+        if (target) {
+          const share = Number.isFinite(legacyQty)
+            ? (buy.size > 0 ? Math.min(Math.max(/** @type {number} */ (legacyQty), 0), buy.size) / buy.size : 0)
+            : 1;
+          linkBuyToSell(buy, /** @type {any} */ (sells.get(target)), share);
+          buy.pairedSellOrderId = target;
+        }
+      }
     }
-    if (!target) continue;
-    const sell = /** @type {any} */ (sells.get(target));
-    buy.pairedSellOrderId = target;
-    sell.buyKeys.push(buy.key);
-    // When the sell recorded what it consumed from this order (#607), only
-    // that share is linked: a partly-sold order's unsold remainder is still
-    // held open and must not read as this sell's holdback or cost.
-    const consumedQty = buy.consumedBy ? buy.consumedBy[target] : undefined;
-    const share = Number.isFinite(consumedQty) && buy.size > 0
-      ? Math.min(Math.max(/** @type {number} */ (consumedQty), 0), buy.size) / buy.size
-      : 1;
-    sell.linkedSize += buy.size * share;
-    sell.linkedCost += buy.cost * share;
+    buy.openQty = computeBuyOpenQty(buy, sells);
   }
 }
 
@@ -446,15 +518,21 @@ export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.se
   const buyKeys = displayBuyKeysBySell(pairing);
   /** @type {Map<string, CycleSellTotals>} */
   const totals = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const seenBuyKeysByCycle = new Map();
   for (const sell of sells) {
     const cycleId = cycleOf(firstRowBySell.get(sell.orderId) || {});
     let cycle = totals.get(cycleId);
-    if (!cycle) {
+    let seenBuyKeys = seenBuyKeysByCycle.get(cycleId);
+    if (!cycle || !seenBuyKeys) {
       cycle = { cycleId, sells: 0, buys: 0, size: 0, pnl: 0, holdbackAsset: 0 };
+      seenBuyKeys = new Set();
       totals.set(cycleId, cycle);
+      seenBuyKeysByCycle.set(cycleId, seenBuyKeys);
     }
     cycle.sells++;
-    cycle.buys += (buyKeys.get(sell.orderId) || []).length;
+    for (const buyKey of buyKeys.get(sell.orderId) || []) seenBuyKeys.add(buyKey);
+    cycle.buys = seenBuyKeys.size;
     cycle.size += sell.size;
     cycle.pnl += sell.pnl || 0;
     cycle.holdbackAsset += sell.holdback - sell.reservesSold;

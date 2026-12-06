@@ -71,17 +71,23 @@ export function deriveRegimeFillGroups(filteredFills) {
 
 function summarizeRegimeFillGroups(sellGroups) {
   const cycleMap = new Map()
+  const seenBuyKeysByCycle = new Map()
   sellGroups.forEach(group => {
     const cid = group.sell.cycleId || 'unknown'
-    if (!cycleMap.has(cid)) cycleMap.set(cid, { cycleId: cid, sells: [], totalSize: 0, totalPnl: 0, totalHoldback: 0, buyCount: 0, minTs: Infinity, maxTs: 0 })
+    if (!cycleMap.has(cid)) {
+      cycleMap.set(cid, { cycleId: cid, sells: [], totalSize: 0, totalPnl: 0, totalHoldback: 0, buyCount: 0, minTs: Infinity, maxTs: 0 })
+      seenBuyKeysByCycle.set(cid, new Set())
+    }
     const entry = cycleMap.get(cid)
+    const seenBuyKeys = seenBuyKeysByCycle.get(cid)
     entry.sells.push(group)
     entry.totalSize += group.sell.size || 0
     entry.totalPnl += group.sell.pnl || 0
     // Sum live per-sell realized holdback, net of reserves a stale TP sold
     // beyond its body (#770) — the same net the server's realizedAssetPnL uses.
     entry.totalHoldback += (group.sell.holdback || 0) - (group.sell.reservesSold || 0)
-    entry.buyCount += group.buys.length
+    group.buys.forEach(b => seenBuyKeys.add(b.pairKey ?? buyPairKey(b)))
+    entry.buyCount = seenBuyKeys.size
     const sellTs = group.sell.timestamp || group.sell.filledAt || 0
     if (sellTs > 0) { entry.minTs = Math.min(entry.minTs, sellTs); entry.maxTs = Math.max(entry.maxTs, sellTs) }
     group.buys.forEach(b => {

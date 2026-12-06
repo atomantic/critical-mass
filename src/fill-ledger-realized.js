@@ -18,19 +18,11 @@
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { pairCycleFills, buyPairKey, mergeConsumedBy } = require('../shared/cycle-pairing.mjs');
+const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy } = require('../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('./types').Fill} Fill
  */
-
-/**
- * Total base quantity recorded in a buy's `consumedBy` map.
- * @param {Object<string, number>} consumedBy
- * @returns {number}
- */
-const sumConsumedBy = (consumedBy) => Object.values(consumedBy)
-  .reduce((sum, qty) => sum + (Number.isFinite(qty) && qty > 0 ? qty : 0), 0);
 
 /**
  * Source-of-truth derivation: walk the ledger by buy↔sell pairing and sum

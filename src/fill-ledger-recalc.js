@@ -19,7 +19,7 @@
  */
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
-const { isBodyOwnedFill, pairCycleFills, sumPairedSellsByCycle } = require('../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, pairCycleFills, sumPairedSellsByCycle, LEGACY_CONSUMPTION_KEY } = require('../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('./types').Fill} Fill
@@ -28,10 +28,8 @@ const { isBodyOwnedFill, pairCycleFills, sumPairedSellsByCycle } = require('../s
 /**
  * `consumedBy` key for consumption that sells recorded before per-order
  * consumption tracking existed (issue #607) had already taken from a buy.
- * Defined here because orphan linkage skips it; `fill-ledger.js` imports and
- * re-exports it.
+ * Imported from `shared/cycle-pairing.mjs` and re-exported here (and by `fill-ledger.js`).
  */
-const LEGACY_CONSUMPTION_KEY = '__legacy__';
 
 /**
  * Sell-ratio completion threshold: a cycle is completed when total sells cover
