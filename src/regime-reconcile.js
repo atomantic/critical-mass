@@ -405,7 +405,8 @@ const createReconcileLoop = ({
               const sized = sizeBodyTpAt(body, body.tpPrice);
               if ('dust' in sized || !(sized.sellQty > 0)) return;
               const { sellQty } = sized;
-              if (body.needsTpReprice || Math.abs(sellQty - body.assetOnOrder) > 0.00000001) {
+              const sizeStale = sized.incrementApplied !== false && Math.abs(sellQty - body.assetOnOrder) > 0.00000001;
+              if (body.needsTpReprice || sizeStale) {
                 logger.warn(`⚠️ [${exchange}] Reconcile: body ${body.id.slice(-8)} TP stale (onOrder=${body.assetOnOrder}, expected=${sellQty}) — cancelling for re-place`);
                 const outcome = await cancelBodyTpForReplace(body, 'Reconcile stale-size');
                 if (outcome === 'cancelled') {
