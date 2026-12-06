@@ -258,4 +258,18 @@ test('#2840: partially consumed buy keeps openQty while remainder sell is restin
   assert.deepStrictEqual(legacy.sells.get('S-other')?.buyKeys, []);
   assert.equal(legacy.buys.get('B-live')?.pairedSellOrderId, null);
   assert.equal(legacy.buys.get('B-live')?.openQty, 1);
+
+  // Legacy consumedCostFraction redirect: closed when redirected onto an unannotated sell
+  // (remainder already booked as holdback), open when redirected onto an annotated partial TP.
+  const redirUnannotated = pairCycleFills([
+    buy('B-unann', { size: 2, quoteAmount: 200, sellOrderId: 'S-resting', bodyId: 'body-u', consumedCostFraction: 0.5 }),
+    sell('S-u', { size: 1, quoteAmount: 110, bodyId: 'body-u' }),
+  ]);
+  assert.equal(redirUnannotated.buys.get('B-unann')?.openQty, 0);
+
+  const redirAnnotated = pairCycleFills([
+    buy('B-ann', { size: 2, quoteAmount: 200, sellOrderId: 'S-resting', bodyId: 'body-a', consumedCostFraction: 0.5 }),
+    sell('S-a', { size: 1, quoteAmount: 110, bodyId: 'body-a', bodyPnl: 10, bodyHoldbackAsset: 0 }),
+  ]);
+  assert.equal(redirAnnotated.buys.get('B-ann')?.openQty, 1);
 });
