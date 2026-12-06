@@ -760,4 +760,76 @@ describe('handleEntryCancelled() immediately clears empty-cancelled ladder rungs
       'cancelled ladder rung must be pruned immediately without waiting for orphan sweep'
     );
   });
+
+  it('keeps DRAINING and retains an uncancelled rung across resetCycle(), then clears ladderActive when polling sees it cancel', async () => {
+    const pair = '__test2810_r3_reset_retain__';
+    let rungCancelled = false;
+    let closedCallbackFired = 0;
+    const adapter = {
+      cancelOrder: async () => ({ success: false, error: 'exchange refused' }),
+      getOrder: async (orderId) => (
+        rungCancelled
+          ? { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+          : { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+      ),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {
+      onLifecycleClosed: async () => { closedCallbackFired++; },
+    });
+    engines.push(eng);
+    Object.assign(eng._getConfig(), {
+      entryMode: 'ladder',
+      ladderAutoSwitch: false,
+      maxUsdcDeployed: 2000,
+      depositedCapital: 2000,
+      baseSizeUsdc: 50,
+      maxAssetExposure: 0,
+      maxCycleBuys: 100,
+      maxOpenOrders: 50,
+    });
+    const exec = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'BTC-USDC', {
+      onFillDetected: (orderId, status) => eng._test.handlePolledFill(orderId, status),
+      onEntryCancelled: (orderId, info) => eng._test.handleEntryCancelled(orderId, info),
+    }, pair);
+    executors.push(exec);
+    eng._test.setAdapter(adapter);
+    eng._test.setOrderExecutor(exec);
+    eng._test.setRunning(true);
+
+    const now = Date.now();
+    seedLadderAndBodyTp(eng, exec, [
+      { orderId: 'rung-stuck-reset', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 0, placedAt: now },
+    ]);
+    eng._getPositionState().lifecycle = LIFECYCLE.DRAINING;
+
+    // Cycle resets while rung-stuck-reset still refuses to cancel: must retain
+    // the rung, keep ladderActive=true, and stay DRAINING (not CLOSED).
+    await eng._test.resetCycle();
+    await new Promise((r) => setImmediate(r));
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.lifecycle, LIFECYCLE.DRAINING, 'must not transition to CLOSED while an uncancelled rung remains');
+    assert.equal(closedCallbackFired, 0, 'onLifecycleClosed must not fire while an uncancelled rung remains');
+    assert.deepEqual(pos.pendingLadderOrders.map(o => o.orderId), ['rung-stuck-reset']);
+    assert.equal(pos.ladderActive, true);
+
+    // Later, polling observes the rung cancelled with 0 fill: pendingLadderOrders
+    // empties AND ladderActive clears to false (persisted) so closeDrainedEmptyPosition succeeds.
+    rungCancelled = true;
+    await exec.checkPendingOrderFills();
+    await new Promise((r) => setImmediate(r));
+
+    assert.deepEqual(pos.pendingLadderOrders, []);
+    assert.equal(pos.ladderActive, false, 'clearing the last rung on a draining fund must clear ladderActive');
+    assert.equal(pos.ladderPlacedAt, null);
+    assert.equal(pos.ladderLowerBound, 0);
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.equal(persisted?.position?.ladderActive, false);
+    assert.deepEqual(persisted?.position?.pendingLadderOrders, []);
+  });
 });

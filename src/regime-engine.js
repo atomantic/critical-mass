@@ -433,7 +433,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter(e => e.orderId !== orderId);
     }
     if (positionState.pendingLadderOrders?.length > 0) {
+      const before = positionState.pendingLadderOrders.length;
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);
+      const removed = positionState.pendingLadderOrders.length < before;
+      const isDrainingOrClosed = Boolean(positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE);
+      if (removed && positionState.pendingLadderOrders.length === 0
+        && (orderExecutor.getPendingCounts?.().ladderEntries || 0) === 0
+        && (isDrainingOrClosed || !(positionState.totalAsset > 0))) {
+        positionState.ladderActive = false;
+        positionState.ladderPlacedAt = null;
+        positionState.ladderLowerBound = 0;
+        if (!isDryRun) saveLiveStateGuarded('entry-cancelled');
+      }
     }
   };
 
@@ -2347,9 +2358,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     // Cancel remaining ladder orders - check both positionState and executor tracking
     const executorLadderOrders = orderExecutor.getPendingLadderOrders ? orderExecutor.getPendingLadderOrders() : [];
     const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0) || executorLadderOrders.length > 0;
+    let remainingLadderTracked = 0;
     if (positionState.ladderActive || hasTrackedLadder) {
       preSweepTradeIds = preSweepTradeIds || new Set(closingCycleFills().map(f => f.tradeId));
-      const { cancelled, partialFills = 0 } = orderExecutor.cancelAllLadderOrders ? await orderExecutor.cancelAllLadderOrders() : { cancelled: 0 };
+      const cancelResult = orderExecutor.cancelAllLadderOrders ? await orderExecutor.cancelAllLadderOrders() : { cancelled: 0, remainingTracked: 0 };
+      const cancelled = cancelResult?.cancelled || 0;
+      const partialFills = cancelResult?.partialFills || 0;
+      remainingLadderTracked = cancelResult?.remainingTracked || 0;
       if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} unfilled ladder orders${partialFills > 0 ? ` (${partialFills} partially filled during the cancel and were booked)` : ''}`);
       // Two resets that both timed out on the ladder lock can overlap here;
       // only the first to finish its sweep turns the cycle over (#766).
@@ -2363,11 +2378,32 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       }
     }
 
-    // Reset ladder state
-    positionState.ladderActive = false;
-    positionState.ladderPlacedAt = null;
-    positionState.ladderLowerBound = 0;
-    positionState.pendingLadderOrders = [];
+    // Reset ladder state — retain any rung still tracked by the executor
+    // (cancel failed or filled during cancel) or carrying an unbooked known
+    // partial so nothing is silently dropped (#2810).
+    const remainingLadderOrders = orderExecutor.getPendingLadderOrders ? orderExecutor.getPendingLadderOrders() : [];
+    const remainingLadderIds = new Set(remainingLadderOrders.map(o => o.orderId));
+    if (positionState.pendingLadderOrders?.length > 0) {
+      positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(
+        (o) => remainingLadderIds.has(o.orderId) || (o.knownFilledSize || 0) > 0
+      );
+    } else {
+      positionState.pendingLadderOrders = [];
+    }
+    const hasRemainingLadder = remainingLadderTracked > 0
+      || remainingLadderOrders.length > 0
+      || positionState.pendingLadderOrders.length > 0;
+    if (!hasRemainingLadder) {
+      positionState.ladderActive = false;
+      positionState.ladderPlacedAt = null;
+      positionState.ladderLowerBound = 0;
+    } else {
+      positionState.ladderActive = true;
+      logger.warn(
+        `⚠️ [${exchange}] Cycle reset retained ${Math.max(remainingLadderTracked, remainingLadderOrders.length, positionState.pendingLadderOrders.length)} uncancelled/unbooked ladder order(s)`,
+        { remainingTracked: remainingLadderTracked, orderIds: remainingLadderOrders.map(o => o.orderId) }
+      );
+    }
 
     // Reset cycle counters and entry tracking
     positionState.cycleBuys = 0;
@@ -2458,20 +2494,32 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       cycleId: positionState.activeCycleId,
     });
 
-    // If the fund is draining, this cycle's TP fill is the trigger to close.
-    // Defer the engine stop to next tick so the current call stack
-    // (saveLiveState, fillLedger.persist, etc.) finishes cleanly first.
+    // If the fund is draining, this cycle's TP fill is the trigger to close —
+    // unless uncancelled buy orders or open bodies still remain (#2810). Defer
+    // the engine stop to next tick so the current call stack (saveLiveState,
+    // fillLedger.persist, etc.) finishes cleanly first.
     if (positionState.lifecycle === LIFECYCLE.DRAINING) {
-      positionState.lifecycle = LIFECYCLE.CLOSED;
-      positionState.lifecycleChangedAt = Date.now();
-      positionState.lifecycleClosedCycle = positionState.cyclesCompleted;
-      logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
-      tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
-        ...fundEventData,
-        cyclesCompleted: positionState.cyclesCompleted,
-        reason: positionState.lifecycleReason,
-      });
-      scheduleLifecycleClosed();
+      if (hasPendingBuyOrders() || bodies.length > 0) {
+        logger.warn(
+          `⚠️ [${exchange}] Fund cycle drained, but resting buy orders or open bodies still remain — keeping lifecycle DRAINING instead of closing`,
+          {
+            openBodies: bodies.length,
+            pendingLadderOrders: positionState.pendingLadderOrders?.length || 0,
+            pendingEntryOrders: positionState.pendingEntryOrders?.length || 0,
+          }
+        );
+      } else {
+        positionState.lifecycle = LIFECYCLE.CLOSED;
+        positionState.lifecycleChangedAt = Date.now();
+        positionState.lifecycleClosedCycle = positionState.cyclesCompleted;
+        logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
+        tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
+          ...fundEventData,
+          cyclesCompleted: positionState.cyclesCompleted,
+          reason: positionState.lifecycleReason,
+        });
+        scheduleLifecycleClosed();
+      }
     }
     return { turnedOver: true };
   };
