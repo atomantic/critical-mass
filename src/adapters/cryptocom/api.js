@@ -578,6 +578,9 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const avgPrice = parseFloat(order.avg_price || order.filled_price || 0);
     const filledValue = parseFloat(order.cumulative_value || 0) || filledQuantity * avgPrice;
 
+    const rawFee = [order.cumulative_fee, order.fee, order.total_fee]
+      .find((value) => value != null && String(value).trim() !== '');
+
     return {
       orderId: (order.order_id || fallbackId).toString(),
       productId: order.instrument_name || '',
@@ -587,7 +590,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       filledValue,
       averageFilledPrice: avgPrice,
       completionPercentage: originalQuantity > 0 ? (filledQuantity / originalQuantity) * 100 : 0,
-      totalFees: parseFloat(order.cumulative_fee || order.fee || order.total_fee || 0),
+      totalFees: rawFee == null ? undefined : parseFloat(String(rawFee)),
       createdTime: order.create_time
         ? new Date(order.create_time).toISOString()
         : new Date().toISOString(),

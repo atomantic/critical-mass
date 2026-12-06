@@ -236,7 +236,9 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       filledSize,
       filledValue: parseFloat(status?.filledValue) || 0,
       averageFilledPrice: parseFloat(status?.averageFilledPrice) || 0,
-      totalFees: parseFloat(status?.totalFees) || 0,
+      totalFees: status?.totalFees == null || String(status.totalFees).trim() === ''
+        ? undefined
+        : parseFloat(String(status.totalFees)),
     });
 
     for (let attempt = 0; attempt <= maxAckRetries; attempt++) {
@@ -642,7 +644,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
               filledSize: result.filledSize || 0,
               filledValue: result.filledValue || 0,
               averageFilledPrice: result.averageFilledPrice || 0,
-              totalFees: result.totalFees || 0,
+              totalFees: result.totalFees,
             };
             if (result.filled) {
               logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} filled during stale-timeout cancel`, {
@@ -1015,7 +1017,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           filledSize: result.filledSize || 0,
           filledValue: result.filledValue || 0,
           averageFilledPrice: result.averageFilledPrice || 0,
-          totalFees: result.totalFees || 0,
+          totalFees: result.totalFees,
         };
       }
       if (result.filled) {
@@ -1337,7 +1339,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
             filledSize: result.filledSize,
             filledValue: result.filledValue || 0,
             averageFilledPrice: result.averageFilledPrice || 0,
-            totalFees: result.totalFees || 0,
+            totalFees: result.totalFees,
           }, 'Ladder cancel');
           partialFills++;
           partialFillOrderIds.push(orderId);
