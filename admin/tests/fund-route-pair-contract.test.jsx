@@ -112,7 +112,6 @@ it.each([
   ['/', 'Funds'],
   ['/notifications', 'Telegram Notifications'],
   ['/backups', 'Backups'],
-  ['/systems', 'Celestial Body Showcase'],
   ['/ai', 'AI Providers'],
   ['/updown/analysis', 'Scorecard Analysis'],
   ['/updown', 'UpDown BTC Perp Longs'],

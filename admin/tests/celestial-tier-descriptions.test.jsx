@@ -1,19 +1,12 @@
 import React from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
-import Systems from '../src/components/Systems'
 import { CelestialHierarchyCard } from '../src/components/config/RegimeConfigCards'
-import { TIERS, formatTierCapitalRange, formatTierPctRange, formatTierTooltip } from '../../shared/celestial-tiers.mjs'
+import { TIERS, formatTierCapitalRange, formatTierTooltip } from '../../shared/celestial-tiers.mjs'
 
 // Issue #869: every admin surface that describes a celestial tier derives its
 // wording from the shared tier table rather than a local copy.
-vi.mock('@react-three/fiber', () => ({
-  Canvas: () => null,
-  useThree: () => ({ camera: {} }),
-  useFrame: () => {},
-}))
-vi.mock('../src/components/celestial/CelestialScene', () => ({ default: () => null }))
 
 it('Open Orders tier badge tooltip comes from the shared tier table', () => {
   const nebula = TIERS.find(t => t.name === 'nebula')
@@ -27,14 +20,6 @@ it('Open Orders tier badge tooltip comes from the shared tier table', () => {
   // The badge is found by the shared tooltip text; a locally hard-coded copy would not match.
   expect(screen.getByTitle(formatTierTooltip(nebula))).toBeTruthy()
   expect(formatTierTooltip(nebula)).toMatch(/Nebula.*40-50%/)
-})
-
-it('Systems tier cards show the shared percentage range for each tier', () => {
-  render(<Systems />)
-  for (const tier of TIERS) {
-    if (!['black_hole', 'galaxy', 'nebula', 'hypergiant', 'sun', 'planet', 'moon', 'asteroid', 'satellite'].includes(tier.name)) continue
-    expect(screen.getAllByText(formatTierPctRange(tier)).length).toBeGreaterThan(0)
-  }
 })
 
 it('the config hierarchy card lists each tier with its shared capital range for the deployment cap', () => {

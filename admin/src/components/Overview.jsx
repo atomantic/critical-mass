@@ -359,11 +359,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           + Add Fund
         </Button>
       } />
-      <Link to="/presets" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
+      <Link to="/presets" className="mb-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
         Global Aggressiveness Presets
-      </Link>
-      <Link to="/systems" className="mb-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
-        Celestial visualization showcase
       </Link>
 
       {fundsError && (

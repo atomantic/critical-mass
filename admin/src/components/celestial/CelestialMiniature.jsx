@@ -2,10 +2,9 @@ import { memo, useMemo } from 'react'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from '../../../../shared/celestial-tiers.mjs'
 import { plural } from '../../utils/plural.mjs'
 
-// Static 2D stand-in for the 3D celestial scene. Pages that list many systems
-// (Overview fund cards, Systems tier cards) use it so they open zero WebGL
-// contexts (Overview also never downloads the Three.js chunk); interactive 3D lives on
-// RegimeDashboard and the single Systems showcase canvas.
+// Static 2D SVG diagram of a fund's celestial hierarchy. Overview fund cards,
+// PositionCard, and the default RegimeDashboard view use it so initial loads
+// open zero WebGL contexts and download zero Three.js code.
 
 const VIEW_W = 160
 const VIEW_H = 100
@@ -20,34 +19,9 @@ const TIER_RADIUS = {
 
 const tierLabel = (tier) => tier.replace('_', ' ')
 
-/** One tier's glyph: a glowing disc (with a ring for black holes/planets). */
-export const TierGlyph = memo(({ tier, size = 96, className }) => {
-  const color = TIER_COLORS[tier] ?? '#9ca3af'
-  const r = (TIER_RADIUS[tier] ?? 4) * 3.2
-  return (
-    <svg
-      role="img" aria-label={`${tierLabel(tier)} body preview`} viewBox="-50 -50 100 100"
-      width={size} height={size} className={className}
-    >
-      <defs>
-        <radialGradient id={`glyph-${tier}`}>
-          <stop offset="0%" stopColor="#fff" stopOpacity={tier === 'black_hole' ? 0 : 0.9} />
-          <stop offset="55%" stopColor={tier === 'black_hole' ? '#000' : color} />
-          <stop offset="100%" stopColor={color} stopOpacity="0.15" />
-        </radialGradient>
-      </defs>
-      <circle r={r * 1.45} fill={color} opacity="0.12" />
-      <circle r={r} fill={`url(#glyph-${tier})`} stroke={tier === 'black_hole' ? color : 'none'} strokeWidth="2" />
-      {(tier === 'planet' || tier === 'galaxy' || tier === 'black_hole') && (
-        <ellipse rx={r * 1.8} ry={r * 0.5} fill="none" stroke={color} strokeOpacity="0.6" strokeWidth="1.5" transform="rotate(-20)" />
-      )}
-    </svg>
-  )
-})
-
-const CelestialMiniature = ({ celestial }) => {
+const CelestialMiniature = ({ celestial, incomingCount = 0, showLegend = true }) => {
   const bodies = celestial?.bodies
-  const { counts, rings, label } = useMemo(() => {
+  const { counts, rings, incomingRing, label } = useMemo(() => {
     const list = bodies ?? []
     const counts = {}
     for (const body of list) counts[body.tier] = (counts[body.tier] || 0) + 1
@@ -63,24 +37,57 @@ const CelestialMiniature = ({ celestial }) => {
       })
       return { tier, rx, ry, dots }
     })
+    let incomingRing = null
+    if (incomingCount > 0) {
+      const rx = CX - 8
+      const ry = rx * 0.55
+      const visible = Math.min(incomingCount, 12)
+      const dots = Array.from({ length: visible }, (_, i) => {
+        const angle = (i / visible) * Math.PI * 2 + 0.4
+        return { x: CX + rx * Math.cos(angle), y: CY + ry * Math.sin(angle) }
+      })
+      incomingRing = { rx, ry, dots }
+    }
     const parts = present.map(tier => `${counts[tier]} ${tierLabel(tier)}`)
-    return { counts, rings, label: `Celestial system: ${parts.join(', ')}` }
-  }, [bodies])
+    if (incomingCount > 0) parts.push(plural(incomingCount, 'incoming buy order'))
+    const summary = parts.length > 0
+      ? parts.join(', ')
+      : list.length > 0 ? plural(list.length, 'body', 'bodies') : 'no bodies yet'
+    return { counts, rings, incomingRing, label: `Celestial system: ${summary}` }
+  }, [bodies, incomingCount])
+
+  const svg = (
+    <svg
+      role="img"
+      aria-label={label}
+      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+      className={showLegend ? 'w-full' : 'w-full h-full block'}
+      style={showLegend ? { aspectRatio: '16/10' } : undefined}
+    >
+      {rings.map(({ tier, rx, ry }) => rx > 0 && (
+        <ellipse key={`ring-${tier}`} cx={CX} cy={CY} rx={rx} ry={ry} fill="none" stroke={TIER_COLORS[tier]} strokeOpacity="0.25" strokeWidth="0.5" />
+      ))}
+      {incomingRing && (
+        <ellipse cx={CX} cy={CY} rx={incomingRing.rx} ry={incomingRing.ry} fill="none" stroke="#9ca3af" strokeOpacity="0.3" strokeWidth="0.5" strokeDasharray="2 2" />
+      )}
+      {rings.map(({ tier, dots }) => dots.map((dot, i) => (
+        <g key={`${tier}-${i}`}>
+          <circle cx={dot.x} cy={dot.y} r={(TIER_RADIUS[tier] ?? 3) * 1.6} fill={TIER_COLORS[tier]} opacity="0.15" />
+          <circle cx={dot.x} cy={dot.y} r={TIER_RADIUS[tier] ?? 3} fill={TIER_COLORS[tier]} stroke={tier === 'black_hole' ? '#fff' : 'none'} strokeWidth="0.5" />
+        </g>
+      )))}
+      {incomingRing?.dots.map((dot, i) => (
+        <circle key={`incoming-${i}`} cx={dot.x} cy={dot.y} r={2} fill="none" stroke="#9ca3af" strokeWidth="0.75" />
+      ))}
+    </svg>
+  )
+
+  if (!showLegend) return svg
 
   const total = bodies?.length ?? 0
   return (
     <div className="rounded-sm bg-gray-900 p-2">
-      <svg role="img" aria-label={label} viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} className="w-full" style={{ aspectRatio: '16/10' }}>
-        {rings.map(({ tier, rx, ry }) => rx > 0 && (
-          <ellipse key={`ring-${tier}`} cx={CX} cy={CY} rx={rx} ry={ry} fill="none" stroke={TIER_COLORS[tier]} strokeOpacity="0.25" strokeWidth="0.5" />
-        ))}
-        {rings.map(({ tier, dots }) => dots.map((dot, i) => (
-          <g key={`${tier}-${i}`}>
-            <circle cx={dot.x} cy={dot.y} r={(TIER_RADIUS[tier] ?? 3) * 1.6} fill={TIER_COLORS[tier]} opacity="0.15" />
-            <circle cx={dot.x} cy={dot.y} r={TIER_RADIUS[tier] ?? 3} fill={TIER_COLORS[tier]} stroke={tier === 'black_hole' ? '#fff' : 'none'} strokeWidth="0.5" />
-          </g>
-        )))}
-      </svg>
+      {svg}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-400">
         <span className="text-cyan-400 font-mono">{plural(total, 'body', 'bodies')}</span>
         {TIER_ORDER.filter(tier => counts[tier]).map(tier => (

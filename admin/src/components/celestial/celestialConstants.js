@@ -183,16 +183,3 @@ export const bodyPropsEqual = (prev, next) =>
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
   prev.baseCurrency === next.baseCurrency
-
-// Tier descriptions for the showcase page
-export const TIER_DESCRIPTIONS = {
-  satellite:  'Smallest positions. Man-made objects orbiting at the edge of the system.',
-  asteroid:   'Small rocky bodies. Natural formations just beginning to accrete mass.',
-  moon:       'Rocky natural satellites with cratered surfaces. Growing in gravitational pull.',
-  planet:     'Mid-tier bodies with atmospheres. Merged planets develop Saturn-like rings.',
-  sun:        'Stellar bodies with solar corona and flares. Significant capital concentration.',
-  hypergiant: 'Massive stellar bodies with gas bands. Among the largest individual positions.',
-  nebula:     'Vast clouds of luminous gas and dust. Transitional structures bridging stars and galaxies.',
-  galaxy:     'Spiral arm particle systems. Enormous capital structures with billions of stars.',
-  black_hole: 'The gravitational center of the system. Maximum capital concentration.',
-}
