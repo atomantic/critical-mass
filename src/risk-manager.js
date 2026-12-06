@@ -198,10 +198,11 @@ const createRiskManager = (exchange, config, productId) => {
     // resume buying. Only genuine recovery (< half of maxDrawdownPercent) or
     // manual forceResume() clears it.
     if (Number.isFinite(currentEquity) && currentEquity <= 0) {
-      if (peakEquity !== null) {
+      const peakBefore = peakEquity;
+      if (peakBefore !== null && peakBefore > 0) {
         applyCapitalBaseChange(capitalBase);
-      }
-      if ((peakEquity === null || peakEquity <= 0) && Number.isFinite(capitalBase) && capitalBase !== 0) {
+        if (!(peakEquity > 0)) peakEquity = peakBefore;
+      } else if (Number.isFinite(capitalBase) && capitalBase !== 0) {
         peakEquity = Math.abs(capitalBase);
         lastCapitalBase = capitalBase;
       }
