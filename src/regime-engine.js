@@ -34,7 +34,7 @@ const { createTailEventsMonitor } = require('./tail-events');
 const { createWebSocketFeed } = require('./websocket-feed');
 const { createRegimeDetector } = require('./regime-detector');
 const { createPositionSizer } = require('./position-sizer');
-const { createRiskManager, computeFundEquity } = require('./risk-manager');
+const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('./risk-manager');
 const { createOrderExecutor } = require('./order-executor');
 const { createDryRunExecutor } = require('./dry-run-executor');
 const { validateExecutor } = require('./executor-contract');
@@ -44,7 +44,6 @@ const { validateSizingFields } = require('./regime-sizing-contract');
 const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
-const { resolveDepositedCapital } = require('./deposited-capital');
 const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking, valueHeldPosition } = require('./apy-calculator');
 const { tradeEvents } = require('./trade-events');
 const dryRunState = require('./dry-run-state');
@@ -2718,7 +2717,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (updates.maxUsdcDeployed !== undefined && updates.maxUsdcDeployed !== config.maxUsdcDeployed && updates.depositedCapital === undefined) {
       const capitalChange = updates.maxUsdcDeployed - config.maxUsdcDeployed;
       if (capitalChange !== 0) {
-        const prevDeposited = resolveDepositedCapital(positionState, config) || config.maxUsdcDeployed;
+        const prevDeposited = resolveDrawdownCapitalBase(positionState, config);
         // Withdrawals floor at 0
         positionState.depositedCapital = roundUSDC(Math.max(0, prevDeposited + capitalChange));
         if (capitalChange > 0) {
