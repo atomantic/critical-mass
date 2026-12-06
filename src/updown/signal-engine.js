@@ -1052,7 +1052,13 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
       stabilityState = { publishedType: 'BUY', publishedAt: flushState.enteredAt ?? now, pendingType: null, pendingSince: 0 };
     } else if (
       flushEvents.includes('exited') &&
-      (isBuyType(type) || (type === 'NO_TRADE_ZONE' && (heldPosition?.direction === 'up' || heldPosition?.direction === 'both')))
+      (isBuyType(type) || (
+        type === 'NO_TRADE_ZONE' &&
+        (heldPosition?.direction === 'up' || heldPosition?.direction === 'both') &&
+        Number.isFinite(contractExpiry) &&
+        Number.isFinite(flushState.lastEntryAt) &&
+        flushState.lastEntryAt < /** @type {number} */ (contractExpiry) - NO_TRADE_ZONE_MS
+      ))
     ) {
       // Take the bounce: the setup's exit closes the long even if the
       // composite would keep holding it or NO_TRADE_ZONE is masking it.
