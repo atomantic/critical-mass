@@ -20,6 +20,7 @@ const path = require('path');
 
 const fundPaths = require('../src/fund-paths');
 const realized = require('../src/fill-ledger-realized');
+const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
 
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 /** @type {string} */
@@ -155,5 +156,69 @@ describe('fill-ledger-realized (issue #1613)', () => {
       assert.equal(name in ledgerModule, false, `${name} should be imported from fill-ledger-recalc`);
     }
     assert.ok(ledgerModule.LEGACY_CONSUMPTION_KEY, 'LEGACY_CONSUMPTION_KEY stays exported for its production callers');
+  });
+
+  it('#2840: multi-sell consumedBy preserves P&L, holdback, and openFills across partial and final sells', () => {
+    // Stage 1: S1 closed 0.4 (0.38 sold + 0.02 holdback) and B1 was re-linked to resting S2.
+    const partialRows = [
+      fill('b1', 'buy', 'B1', 1, 100, 1000, {
+        netFee: 0, fee: 0, sellOrderId: 'S2', isBodyOwned: true, bodyId: 'body-2',
+        cycleId: 'cycle-1', consumedBy: { S1: 0.4 },
+      }),
+      fill('s1', 'sell', 'S1', 0.38, 120, 2000, {
+        netFee: 0, fee: 0, isBodyOwned: true, bodyId: 'body-1', cycleId: 'cycle-1',
+      }),
+    ];
+    const partialDerived = realized.computeRealizedFromCyclePairs(toMap(partialRows));
+    assert.equal(partialDerived.realizedPnL, 7.6);
+    assert.equal(partialDerived.realizedAssetPnL, 0.02);
+    assert.equal(partialDerived.heldOpenAssetQty, 0.6);
+    assert.equal(partialDerived.unpairedSellQty, 0);
+    assert.equal(partialDerived.ledgerNetAsset, 0.62);
+
+    const partialAgg = aggregateRegimeFills(partialRows);
+    assert.deepStrictEqual(partialAgg.openFills.map(r => r.orderId), ['B1'],
+      'while S2 is unfilled, B1 open 0.6 remainder stays visible in openFills');
+
+    // Stage 2: S2 fills (0.57 sold + 0.03 holdback), closing the remaining 0.6 of B1.
+    const closedRows = [
+      fill('b1', 'buy', 'B1', 1, 100, 1000, {
+        netFee: 0, fee: 0, sellOrderId: 'S2', isBodyOwned: true, bodyId: 'body-2',
+        cycleId: 'cycle-1', consumedBy: { S1: 0.4, S2: 0.6 },
+      }),
+      fill('s1', 'sell', 'S1', 0.38, 120, 2000, {
+        netFee: 0, fee: 0, isBodyOwned: true, bodyId: 'body-1', cycleId: 'cycle-1',
+      }),
+      fill('s2', 'sell', 'S2', 0.57, 130, 3000, {
+        netFee: 0, fee: 0, isBodyOwned: true, bodyId: 'body-2', cycleId: 'cycle-1',
+      }),
+    ];
+    const closedDerived = realized.computeRealizedFromCyclePairs(toMap(closedRows));
+    assert.equal(closedDerived.realizedPnL, 24.7);
+    assert.equal(closedDerived.realizedAssetPnL, 0.05);
+    assert.equal(closedDerived.heldOpenAssetQty, 0);
+    assert.equal(closedDerived.unpairedSellQty, 0);
+    assert.equal(closedDerived.ledgerNetAsset, 0.05);
+
+    const closedAgg = aggregateRegimeFills(closedRows);
+    assert.deepStrictEqual(closedAgg.openFills, [], 'fully consumed buy is removed from openFills');
+    assert.equal(closedAgg.fillCycleGroups[0].buyCount, 1, 'split buy is not double-counted in cycle buyCount');
+  });
+
+  it('#2840: unlinked isBodyOwnedFill dust buys from earlier cycles stay in openFills while legacy core buys are filtered', () => {
+    const rows = [
+      // Earlier-cycle dust body buys with no sellOrderId (owned via isBodyOwned, bodyId, or isSatellite).
+      fill('dust-body', 'buy', 'B-dust-1', 0.001, 100, 1000, { cycleId: 'cycle-1', isBodyOwned: true }),
+      fill('dust-id', 'buy', 'B-dust-2', 0.001, 100, 1100, { cycleId: 'cycle-1', bodyId: 'body-dust' }),
+      fill('dust-sat', 'buy', 'B-dust-3', 0.001, 100, 1200, { cycleId: 'cycle-1', isSatellite: true }),
+      // Earlier-cycle unlinked legacy core buy — must remain excluded from openFills.
+      fill('old-core', 'buy', 'B-core-old', 0.5, 100, 1300, { cycleId: 'cycle-1' }),
+      // Live cycle core sell + later core buy.
+      fill('core-sell', 'sell', 'S-core-2', 0.5, 110, 2000, { cycleId: 'cycle-2' }),
+      fill('live-core', 'buy', 'B-core-live', 0.2, 105, 3000, { cycleId: 'cycle-2' }),
+    ];
+    const agg = aggregateRegimeFills(rows);
+    const openBuyIds = agg.openFills.filter(r => r.side === 'buy').map(r => r.orderId).sort();
+    assert.deepStrictEqual(openBuyIds, ['B-core-live', 'B-dust-1', 'B-dust-2', 'B-dust-3']);
   });
 });

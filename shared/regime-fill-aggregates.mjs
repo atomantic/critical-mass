@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -145,15 +145,17 @@ export function aggregateRegimeFills(rows) {
   const liveCycleId = [...cycles.keys()].filter(id => liveCycleNumber(id) >= 0)
     .sort((a, b) => liveCycleNumber(b) - liveCycleNumber(a))[0] || null
   const latestCoreSell = rows.reduce((latest, row) =>
-    row.side === 'sell' && !row.isBodyOwned && !row.isSatellite &&
+    row.side === 'sell' && !isBodyOwnedFill(row) &&
     (!liveCycleId || !row.cycleId || row.cycleId === liveCycleId) && time(row) >= time(latest || {})
       ? row : latest, null)
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]
     if (row.side !== 'buy') continue
     const key = buyPairKey(row)
-    if (pairing.buys.get(key)?.pairedSellOrderId) continue
-    if (!row.sellOrderId && ((liveCycleId && row.cycleId && row.cycleId !== liveCycleId) || time(row) <= time(latestCoreSell || {}))) continue
+    const pairedBuy = pairing.buys.get(key)
+    if (!pairedBuy || !(pairedBuy.openQty > 0)) continue
+    if (!isBodyOwnedFill(row) && !pairedBuy.isBodyOwned && !row.sellOrderId && !pairedBuy.sellOrderId &&
+      ((liveCycleId && row.cycleId && row.cycleId !== liveCycleId) || time(row) <= time(latestCoreSell || {}))) continue
     openFillCount++
     if (openFills.length < MAX_OPEN_FILLS) {
       openFills.push(project(row))

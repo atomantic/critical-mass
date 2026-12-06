@@ -182,3 +182,80 @@ test('#2603: sumPairedSellsByCycle books each sell in its first fill\'s cycle an
   assert.ok(Math.abs(sum('holdbackAsset') - pairing.realizedAssetPnL) < 1e-12);
   assert.deepStrictEqual(displayBuyKeysBySell(pairing).get('s1'), ['b1', 'b2']);
 });
+
+test('#2840: multi-sell consumedBy links every sell by its exact share and counts distinct buys per cycle', () => {
+  const { sumPairedSellsByCycle, displayBuyKeysBySell } = require(MODULE);
+  const rows = [
+    // B1 was partly sold by S1 (body-1, 0.4 consumed: 0.38 sold + 0.02 holdback),
+    // then merged into body-2 and closed by S2 (0.6 consumed: 0.57 sold + 0.03 holdback).
+    buy('B1', {
+      size: 1, quoteAmount: 100, sellOrderId: 'S2', bodyId: 'body-2', isBodyOwned: true,
+      cycleId: 'cycle-1', consumedBy: { S1: 0.4, S2: 0.6 },
+    }),
+    sell('S1', { size: 0.38, quoteAmount: 45.6, bodyId: 'body-1', isBodyOwned: true, cycleId: 'cycle-1', timestamp: 2 }),
+    sell('S2', { size: 0.57, quoteAmount: 74.1, bodyId: 'body-2', isBodyOwned: true, cycleId: 'cycle-1', timestamp: 4 }),
+  ];
+  const p = pairCycleFills(rows);
+  const s1 = p.sells.get('S1');
+  const s2 = p.sells.get('S2');
+  const b1 = p.buys.get('B1');
+
+  assert.deepStrictEqual(s1?.buyKeys, ['B1']);
+  assert.deepStrictEqual(s2?.buyKeys, ['B1']);
+  assert.ok(Math.abs((s1?.linkedSize ?? 0) - 0.4) < 1e-12);
+  assert.ok(Math.abs((s1?.linkedCost ?? 0) - 40) < 1e-12);
+  assert.ok(Math.abs((s2?.linkedSize ?? 0) - 0.6) < 1e-12);
+  assert.ok(Math.abs((s2?.linkedCost ?? 0) - 60) < 1e-12);
+  // S1: 45.6 - 40 * (0.38 / 0.4) = 7.6, holdback 0.02
+  // S2: 74.1 - 60 * (0.57 / 0.6) = 17.1, holdback 0.03
+  assert.ok(Math.abs((s1?.pnl ?? 0) - 7.6) < 1e-12);
+  assert.ok(Math.abs((s1?.holdback ?? 0) - 0.02) < 1e-12);
+  assert.ok(Math.abs((s2?.pnl ?? 0) - 17.1) < 1e-12);
+  assert.ok(Math.abs((s2?.holdback ?? 0) - 0.03) < 1e-12);
+  assert.equal(p.unpairedSellQty, 0);
+  assert.ok(Math.abs(p.realizedPnL - 24.7) < 1e-12);
+  assert.ok(Math.abs(p.realizedAssetPnL - 0.05) < 1e-12);
+
+  assert.deepStrictEqual(b1?.pairedSellOrderIds, ['S1', 'S2']);
+  assert.equal(b1?.pairedSellOrderId, 'S2');
+  assert.equal(b1?.openQty, 0);
+
+  const bySell = displayBuyKeysBySell(p);
+  assert.deepStrictEqual(bySell.get('S1'), ['B1']);
+  assert.deepStrictEqual(bySell.get('S2'), ['B1']);
+
+  const sameCycleTotals = sumPairedSellsByCycle(p, rows, row => row.cycleId);
+  assert.equal(sameCycleTotals.get('cycle-1')?.sells, 2);
+  assert.equal(sameCycleTotals.get('cycle-1')?.buys, 1, 'split buy is counted once in the cycle, not doubled');
+
+  // When S1 and S2 fall in different cycles, each cycle counts B1 once.
+  const crossCycleRows = rows.map(r => (r.orderId === 'S2' ? { ...r, cycleId: 'cycle-2' } : r));
+  const crossCycleTotals = sumPairedSellsByCycle(pairCycleFills(crossCycleRows), crossCycleRows, row => row.cycleId);
+  assert.equal(crossCycleTotals.get('cycle-1')?.buys, 1);
+  assert.equal(crossCycleTotals.get('cycle-2')?.buys, 1);
+});
+
+test('#2840: partially consumed buy keeps openQty while remainder sell is resting, and __legacy__ zero stays unlinked', () => {
+  const resting = pairCycleFills([
+    buy('B1', { size: 1, quoteAmount: 100, sellOrderId: 'S2', bodyId: 'body-2', isBodyOwned: true, consumedBy: { S1: 0.4 } }),
+    sell('S1', { size: 0.4, quoteAmount: 48, bodyId: 'body-1', isBodyOwned: true }),
+  ]);
+  assert.deepStrictEqual(resting.sells.get('S1')?.buyKeys, ['B1']);
+  assert.ok(Math.abs((resting.sells.get('S1')?.pnl ?? 0) - 8) < 1e-12);
+  assert.equal(resting.unpairedSellQty, 0);
+  assert.equal(resting.buys.get('B1')?.pairedSellOrderId, 'S1');
+  assert.ok(Math.abs((resting.buys.get('B1')?.openQty ?? 0) - 0.6) < 1e-12);
+
+  // Pre-#607 legacy seal: positive __legacy__ links via sellOrderId with its exact share; zero __legacy__ does not link.
+  const legacy = pairCycleFills([
+    buy('B-part', { size: 1, quoteAmount: 100, sellOrderId: 'S-old', consumedBy: { __legacy__: 0.4 } }),
+    sell('S-old', { size: 0.4, quoteAmount: 48 }),
+    buy('B-live', { size: 1, quoteAmount: 100, sellOrderId: 'S-other', consumedBy: { __legacy__: 0 } }),
+    sell('S-other', { size: 0.5, quoteAmount: 60 }),
+  ]);
+  assert.ok(Math.abs((legacy.sells.get('S-old')?.pnl ?? 0) - 8) < 1e-12);
+  assert.ok(Math.abs((legacy.buys.get('B-part')?.openQty ?? 0) - 0.6) < 1e-12);
+  assert.deepStrictEqual(legacy.sells.get('S-other')?.buyKeys, []);
+  assert.equal(legacy.buys.get('B-live')?.pairedSellOrderId, null);
+  assert.equal(legacy.buys.get('B-live')?.openQty, 1);
+});
