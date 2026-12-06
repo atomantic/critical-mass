@@ -35,9 +35,9 @@ const legacySnapshotFileFor = (userConfigFile) => path.join(path.dirname(userCon
 const _statSig = (file) => {
   try {
     const st = fs.statSync(file);
-    return `${st.mtimeMs}:${st.size ?? 0}:${st.ino ?? 0}`;
+    return `${st.mtimeMs}:${st.size ?? 0}:${st.ctimeMs ?? 0}:${st.ino ?? 0}`;
   } catch {
-    return '0:0:0';
+    return '0:0:0:0';
   }
 };
 

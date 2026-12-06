@@ -1077,20 +1077,25 @@ describe('setFundEnabled', () => {
 // ============================================================================
 
 describe('mutateConfig', () => {
-  afterEach(() => mock.restoreAll());
+  let statOverride = null;
+  let wrappedStat = null;
+  afterEach(() => { statOverride = null; wrappedStat = null; mock.restoreAll(); });
 
   // Another process rewrites config.json after this process cached it, and the
-  // mtime does not move (same tick). The write must re-read under the lock.
-  // The mtime is pinned to a whole second on both sides: restoring a
-  // sub-millisecond mtime through utimesSync is lossy on some filesystems.
-  const PINNED_MTIME_S = 1700000000;
+  // filesystem reports an identical stat signature (coarse timestamp tick).
+  // The write must still re-read fresh under the lock.
   const writeBehindCache = (contents) => {
     const file = path.join(pathsModule.DATA_DIR, 'config.json');
-    realFs.utimesSync(file, PINNED_MTIME_S, PINNED_MTIME_S);
+    statOverride = null;
     const cached = loadConfig();
+    const pinnedStat = realFs.statSync(file);
     realFs.writeFileSync(file, typeof contents === 'string' ? contents : JSON.stringify(contents));
-    realFs.utimesSync(file, PINNED_MTIME_S, PINNED_MTIME_S);
-    assert.equal(realFs.statSync(file).mtimeMs, PINNED_MTIME_S * 1000, 'fixture must keep the cached mtime');
+    statOverride = { file, stat: pinnedStat };
+    if (fs.statSync !== wrappedStat) {
+      const prevStat = fs.statSync;
+      mock.method(fs, 'statSync', (p, ...rest) => (statOverride && p === statOverride.file ? statOverride.stat : prevStat(p, ...rest)));
+      wrappedStat = fs.statSync;
+    }
     return cached;
   };
 
