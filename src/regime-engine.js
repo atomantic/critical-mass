@@ -787,17 +787,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Record cycle completion for TP optimizer
-   * @param {Object} cycleData - Data about the completed cycle
+   * Record a completed body TP for the TP optimizer.
+   * @param {{entryPrice: number, fillPrice: number, closesCycle: boolean}} fill
    */
-  const recordCycleForOptimizer = (cycleData) => {
+  const recordBodyFillForOptimizer = ({ entryPrice, fillPrice, closesCycle }) => {
     if (!config.tpAutoManaged) return;
 
-    const adjustment = tpOptimizer.recordCycle({
-      optimalTpPct: cycleData.optimalTpPct || 0,
-      actualTpPct: cycleData.actualTpPct || 0,
-      completedAt: Date.now(),
+    const adjustment = tpOptimizer.recordBodyFill({
+      actualTpPct: entryPrice > 0 ? (fillPrice / entryPrice - 1) * 100 : 0,
+      closesCycle,
       volBaseline: marketState.volBaseline || 0,
+      atr5m: marketState.atr5m,
+      lastPrice: marketState.lastPrice,
     });
 
     if (adjustment) {
@@ -2555,7 +2556,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       core,
       celestialHierarchy, tradeEvents,
       getPositionState: () => positionState,
-      resetCycle, recordCycleForOptimizer, recordCycleForSizeOptimizer,
+      resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
       saveDryRunState, resaveAfterSizeOptimizerDryRun,
       roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
     });
@@ -2933,7 +2934,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     callbacks,
     recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
     isBodyTpSellOrder, bookTpCancelExecution,
-    recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
+    recordBodyFillForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
     resetCycle, getState,
   });
 
