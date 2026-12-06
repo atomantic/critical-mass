@@ -1,0 +1,2 @@
+- Removed the unused `/systems` celestial showcase page and its link from the Overview page.
+- Replaced the default 3D WebGL celestial scene on the fund dashboard with the lightweight 2D SVG miniature (and added the SVG hierarchy preview to `PositionCard`), gating the Three.js 3D view behind an opt-in **3D View** toggle so zero Three.js code or WebGL loops run until requested.

@@ -2,6 +2,7 @@ import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import CapitalAdjust from './CapitalAdjust'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
+import CelestialMiniature from '../celestial/CelestialMiniature'
 
 function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, addToast }) {
   const projectionReady = apy.projectionReady ?? apy.elapsedDays >= 1
@@ -98,6 +99,11 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             <span className="text-gray-400">Celestial Bodies</span>
             <span className="text-cyan-400 font-mono">{celestial.bodiesActive || 0} active / {celestial.bodiesCompleted || 0} completed</span>
           </div>
+          {celestial.bodies?.length > 0 && (
+            <div className="mt-2">
+              <CelestialMiniature celestial={celestial} />
+            </div>
+          )}
         </div>
       )}
 

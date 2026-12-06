@@ -5,7 +5,7 @@ import Card from './ui/Card'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
-import React, { useState, useMemo, lazy, Suspense } from 'react'
+import React, { useState, useMemo } from 'react'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
 import { FundReturnsContext } from './regime/FundReturnsContext'
 import EmptyRegimeState from './regime/EmptyRegimeState'
@@ -44,8 +44,8 @@ import LiveStatusBar from './regime/LiveStatusBar'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
+import CelestialVisualization from './celestial/CelestialVisualization'
 
-const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
 const EMPTY_FILLS = []
 
@@ -293,17 +293,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
               {/* Celestial chart */}
               <div className="space-y-4">
-                {/* 3D Celestial Visualization */}
+                {/* Celestial Visualization (2D SVG by default; opt-in 3D WebGL) */}
                 {status?.celestial && (
                   <PanelErrorBoundary title="Celestial visualization">
-                    <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
-                      <CelestialVisualization
-                        celestial={status.celestial}
-                        pendingOrders={pendingOrdersList}
-                        maxUsdcDeployed={config?.maxUsdcDeployed}
-                        baseCurrency={asset}
-                      />
-                    </Suspense>
+                    <CelestialVisualization
+                      celestial={status.celestial}
+                      pendingOrders={pendingOrdersList}
+                      maxUsdcDeployed={config?.maxUsdcDeployed}
+                      baseCurrency={asset}
+                    />
                   </PanelErrorBoundary>
                 )}
 

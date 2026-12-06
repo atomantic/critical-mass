@@ -102,13 +102,13 @@ function Fixture() {
     <div id="btc"><BTCPriceChart exchange="coinbase" historyUrl="/api/updown/candles"
       defaultInterval="1m" defaultRange="3h"
       overlays={['atomoku']} signalAnnotations={annotations} /></div>
-    <CelestialVisualization celestial={celestial} maxUsdcDeployed={10000} />
+    <CelestialVisualization celestial={celestial} maxUsdcDeployed={10000} default3d />
     {/* Overview-card (379px) and 390px-viewport (326px) previews of the tier-valid system. */}
-    <div id="celestial-five-desktop" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} /></div>
-    <div id="celestial-five-mobile" style={{ width: 326 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} /></div>
-    <div id="celestial-single" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES.slice(0, 1))} maxUsdcDeployed={10000} /></div>
-    <div id="celestial-siblings" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(SAME_TIER_BODIES)} maxUsdcDeployed={10000} /></div>
-    <div id="celestial-empty" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf([])} maxUsdcDeployed={10000} /></div>
+    <div id="celestial-five-desktop" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} default3d /></div>
+    <div id="celestial-five-mobile" style={{ width: 326 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} default3d /></div>
+    <div id="celestial-single" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES.slice(0, 1))} maxUsdcDeployed={10000} default3d /></div>
+    <div id="celestial-siblings" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(SAME_TIER_BODIES)} maxUsdcDeployed={10000} default3d /></div>
+    <div id="celestial-empty" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf([])} maxUsdcDeployed={10000} default3d /></div>
   </div>
 }
 const root = createRoot(document.getElementById('root'))

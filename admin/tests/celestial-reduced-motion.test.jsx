@@ -51,17 +51,20 @@ beforeEach(() => {
 })
 afterEach(() => { delete window.matchMedia })
 
-it('defaults to paused, demand-driven rendering when the OS prefers reduced motion', async () => {
+it('defaults to paused, demand-driven rendering in 3D View when the OS prefers reduced motion', async () => {
   osReduced = true
   render(<CelestialVisualization celestial={celestial} />)
+  expect(screen.queryByRole('button', { name: /Pause/i })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '3D View' }))
   const toggle = screen.getByRole('button', { name: 'Paused' })
   expect(toggle.getAttribute('aria-pressed')).toBe('true')
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('demand')
   expect(fiber.scene.at(-1)).toBe(true)
 })
 
-it('animates by default and lets the operator pause, persisting the explicit choice over the OS preference', async () => {
+it('animates in 3D View by default and lets the operator pause, persisting the explicit choice over the OS preference', async () => {
   render(<CelestialVisualization celestial={celestial} />)
+  fireEvent.click(screen.getByRole('button', { name: '3D View' }))
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
   const toggle = screen.getByRole('button', { name: 'Pause motion' })
   expect(toggle.getAttribute('aria-pressed')).toBe('false')
@@ -77,21 +80,28 @@ it('animates by default and lets the operator pause, persisting the explicit cho
   window.localStorage.setItem('celestial-motion-paused', 'false')
   osReduced = true
   render(<CelestialVisualization celestial={celestial} />)
+  fireEvent.click(screen.getByRole('button', { name: '3D View' }))
   expect(screen.getByRole('button', { name: 'Pause motion' }).getAttribute('aria-pressed')).toBe('false')
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
 })
 
-it('names the real canvas element from the tier and order counts', async () => {
+it('names both the default 2D SVG and the opt-in 3D canvas element from the tier and order counts', async () => {
   render(<CelestialVisualization celestial={celestial} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
+  const svg = screen.getByRole('img', { name: /^Celestial system:/ })
+  expect(svg.tagName.toLowerCase()).toBe('svg')
+  expect(svg.getAttribute('aria-label')).toBe('Celestial system: 1 sun, 2 planet, 1 incoming buy order')
+
+  fireEvent.click(screen.getByRole('button', { name: '3D View' }))
   const canvas = await screen.findByRole('img', { name: /^Celestial system:/ })
   expect(canvas.tagName).toBe('CANVAS')
   expect(canvas.getAttribute('aria-label')).toBe('Celestial system: 1 sun, 2 planet, 1 incoming buy order')
 })
 
-it('does not use window.confirm or alert when toggling', () => {
+it('does not use window.confirm or alert when toggling 3D View or motion', () => {
   const confirm = vi.spyOn(window, 'confirm').mockImplementation(() => true)
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
   render(<CelestialVisualization celestial={celestial} />)
+  fireEvent.click(screen.getByRole('button', { name: '3D View' }))
   fireEvent.click(screen.getByRole('button', { name: 'Pause motion' }))
   expect(confirm).not.toHaveBeenCalled()
   expect(alert).not.toHaveBeenCalled()
