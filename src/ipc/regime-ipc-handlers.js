@@ -12,8 +12,11 @@
  * (ipc-protocol.js) so the gateway and engine sides cannot drift.
  */
 
+const fs = require('fs');
 const configUtils = require('../config-utils');
 const dryRunState = require('../dry-run-state');
+const regimeStateStore = require('../regime-state-store');
+const { roundUSDC } = require('../volatility-utils');
 const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-conversion-transaction');
@@ -36,7 +39,11 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore,
     invalidateStandaloneLedger, unaccountedFillsJobs,
     getFundConfig, getMarketDataService, getChartData, getAdapter,
-    loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
+    loadRegimeStateSafe = regimeStateStore.loadRegimeStateSafe,
+    loadFundRegimeState,
+    saveFundRegimeState = regimeStateStore.saveFundRegimeState,
+    hasRegimeStateFile = (ex, p) => fs.existsSync(regimeStateStore.getRegimeStateFile(ex, p)),
+    closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     fenceMarketDataService, startMarketDataService,
@@ -226,10 +233,93 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   onRunningEngine(IPC_CHANNELS.REGIME_CLEAR_BODY_TP, (engine, payload) => engine.clearBodyManualTp(payload.bodyId));
 
+  /**
+   * Persist an explicit `depositedCapital` edit for a stopped fund into its
+   * persisted state file so stopped status/APY and the next engine start see
+   * the operator's edit instead of the stale state value (#2838).
+   * @param {string} exchange
+   * @param {string} resolvedPair
+   * @param {Record<string, any>} payload
+   * @returns {{ success: boolean, applied: boolean, error?: string }}
+   */
+  const persistStoppedDepositedCapital = (exchange, resolvedPair, payload) => {
+    const raw = Number(payload.depositedCapital);
+    if (!Number.isFinite(raw) || raw < 0) {
+      return { success: false, applied: false, error: 'depositedCapital must be a non-negative finite number' };
+    }
+    if (isStartInFlight?.(exchange, resolvedPair)) {
+      return { success: false, applied: false, error: 'Regime engine is starting — retry config update once startup completes' };
+    }
+    const nextDeposited = raw > 0 ? roundUSDC(raw) : 0;
+    const dryRun = isDryRunFund(exchange, resolvedPair);
+    const label = fundLabel ? fundLabel(exchange, resolvedPair) : `${exchange}/${resolvedPair}`;
+
+    try {
+      if (dryRun) {
+        const peeked = dryRunState.peekState(exchange, resolvedPair);
+        if (peeked?.isDryRun && peeked?.position) {
+          const hasMaxOverride = Boolean(peeked.configOverrides)
+            && Object.hasOwn(payload, 'maxUsdcDeployed')
+            && Number.isFinite(Number(payload.maxUsdcDeployed));
+          const nextMax = hasMaxOverride ? Number(payload.maxUsdcDeployed) : undefined;
+          const maxChanged = hasMaxOverride && peeked.configOverrides.maxUsdcDeployed !== nextMax;
+          if (peeked.position.depositedCapital !== nextDeposited || Number(peeked.position.originalCapital) > 0 || maxChanged) {
+            const nextPosition = { ...peeked.position, depositedCapital: nextDeposited, originalCapital: 0 };
+            const nextOverrides = maxChanged
+              ? { ...peeked.configOverrides, maxUsdcDeployed: nextMax }
+              : peeked.configOverrides;
+            dryRunState.forceSave(exchange, { ...peeked, position: nextPosition, configOverrides: nextOverrides }, resolvedPair);
+            logger?.(exchange, resolvedPair)?.info(
+              `💵 [${label}] Stopped dry-run deposited capital set to ${nextDeposited > 0 ? `$${nextDeposited.toFixed(2)}` : 'auto-derive'}`
+            );
+          }
+        }
+        return { success: true, applied: true };
+      }
+
+      const key = fundKey(exchange, resolvedPair);
+      if (convertingFunds?.has(key) || isDcaImportPending(exchange, resolvedPair)) {
+        return { success: false, applied: false, error: 'A DCA import is active or pending recovery — retry once it finishes' };
+      }
+      if (!hasRegimeStateFile(exchange, resolvedPair)) {
+        return { success: true, applied: true };
+      }
+      const { state: saved, error: stateError } = loadRegimeStateSafe(exchange, resolvedPair);
+      if (stateError) {
+        logger?.(exchange, resolvedPair)?.error(
+          `❌ [${label}] Cannot persist stopped depositedCapital — ${stateError}`,
+          { action: 'regime:update-config', error: stateError }
+        );
+        return { success: false, applied: false, error: stateError };
+      }
+      if (saved?.position
+        && (saved.position.depositedCapital !== nextDeposited || Number(saved.position.originalCapital) > 0)) {
+        saved.position.depositedCapital = nextDeposited;
+        saved.position.originalCapital = 0;
+        saveFundRegimeState(exchange, resolvedPair, saved);
+        logger?.(exchange, resolvedPair)?.info(
+          `💵 [${label}] Stopped fund deposited capital set to ${nextDeposited > 0 ? `$${nextDeposited.toFixed(2)}` : 'auto-derive'}`
+        );
+      }
+      return { success: true, applied: true };
+    } catch (err) {
+      logger?.(exchange, resolvedPair)?.error(
+        `❌ [${label}] Failed to persist stopped depositedCapital: ${err.message}`,
+        { action: 'regime:update-config', error: err.message }
+      );
+      return { success: false, applied: false, error: err.message };
+    }
+  };
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
-    if (!engine) return { success: true, applied: true };
+    if (!engine) {
+      if (payload && Object.hasOwn(payload, 'depositedCapital') && payload.depositedCapital !== undefined) {
+        return persistStoppedDepositedCapital(exchange, resolvedPair, payload);
+      }
+      return { success: true, applied: true };
+    }
 
     // dryRun selects the executor when the engine is constructed, so the gateway
     // refuses a Dry Run change while the fund is flagged running. A loaded engine

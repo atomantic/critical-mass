@@ -178,7 +178,21 @@ describe('calculateApyMetrics', () => {
     assert.equal(result.depositedCapital, 7500);
   });
 
-  it('falls back to positionState.originalCapital when depositedCapital is 0', () => {
+  it('falls back to legacy positionState.originalCapital only when depositedCapital is absent', () => {
+    const pos = basePositionState();
+    delete pos.depositedCapital;
+    pos.engineStartTime = Date.now() - MS_PER_DAY;
+    pos.realizedPnL = 10;
+    pos.initialCapital = 10000;
+    pos.originalCapital = 9000;
+
+    const config = { maxUsdcDeployed: 10000 };
+
+    const result = calculateApyMetrics(pos, config, baseMarketState());
+    assert.equal(result.depositedCapital, 9000);
+  });
+
+  it('auto-derives when depositedCapital is explicitly 0 instead of falling back to stale originalCapital (#2838)', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - MS_PER_DAY;
     pos.realizedPnL = 10;
@@ -190,7 +204,7 @@ describe('calculateApyMetrics', () => {
     config.depositedCapital = 0;
 
     const result = calculateApyMetrics(pos, config, baseMarketState());
-    assert.equal(result.depositedCapital, 9000);
+    assert.equal(result.depositedCapital, 9990);
   });
 
   it('derives depositedCapital from maxUsdcDeployed - realizedPnL when all fallbacks are 0', () => {
@@ -787,18 +801,41 @@ describe('initializeApyTracking', () => {
     assert.equal(pos.initialCapital, 12000);
   });
 
-  it('preserves originalCapital on backfill when already set', () => {
+  it('preserves legacy originalCapital on backfill when depositedCapital is absent', () => {
     const pos = basePositionState();
+    delete pos.depositedCapital;
     pos.originalCapital = 9500;
 
-    const config = baseConfig();
-    config.maxUsdcDeployed = 10000;
+    const config = { maxUsdcDeployed: 10000 };
 
     const orderTime = Date.now() - 10 * MS_PER_DAY;
     initializeApyTracking(pos, config, 'test-exchange', () => [{ placedAt: orderTime }]);
 
     assert.equal(pos.originalCapital, 9500, 'Should preserve existing originalCapital on backfill');
     assert.equal(pos.depositedCapital, 9500);
+  });
+
+  it('ignores stale originalCapital on backfill when depositedCapital is explicitly 0 (#2838)', () => {
+    const pos = basePositionState();
+    pos.depositedCapital = 0;
+    pos.originalCapital = 7000;
+    pos.realizedPnL = 500;
+
+    const config = baseConfig();
+    config.maxUsdcDeployed = 10000;
+    config.depositedCapital = 0;
+
+    const orderTime = Date.now() - 10 * MS_PER_DAY;
+    initializeApyTracking(pos, config, 'test-exchange', () => [{ placedAt: orderTime }]);
+
+    assert.equal(pos.depositedCapital, 9500); // auto-derived: 10000 - 500, not stale 7000
+
+    const houseMoney = basePositionState();
+    houseMoney.depositedCapital = 0;
+    houseMoney.originalCapital = 1000;
+    houseMoney.realizedPnL = 1500;
+    initializeApyTracking(houseMoney, { maxUsdcDeployed: 1500, depositedCapital: 0 }, 'test-exchange', () => []);
+    assert.equal(houseMoney.depositedCapital, 0);
   });
 });
 
