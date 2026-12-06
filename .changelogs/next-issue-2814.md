@@ -1,0 +1,1 @@
+- Treat flat price momentum as neutral and preserve non-Fibonacci ladder rungs and bounds after minimum-size and risk-limit filtering.

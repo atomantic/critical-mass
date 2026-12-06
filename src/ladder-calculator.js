@@ -16,6 +16,15 @@
 const { roundAsset, roundPrice, roundUSDC } = require('./volatility-utils');
 const { getFibonacciMultiplier } = require('./fibonacci-utils');
 
+/** @param {LadderResult} ladder */
+const summarizeFinalLevels = (ladder) => {
+  const totalBudget = roundUSDC(ladder.levels.reduce((sum, level) => sum + level.sizeUsdc, 0));
+  const lastLevel = ladder.levels.at(-1);
+  return lastLevel
+    ? { ...ladder, totalBudget, lowerBound: lastLevel.price, lowerBoundPct: lastLevel.distancePct }
+    : { ...ladder, totalBudget };
+};
+
 /**
  * Size baseline rungs in price order, counting earlier commitments as deployed
  * for the governor. Boosts consume budget sooner; reductions leave cash free.
@@ -45,7 +54,7 @@ const applyAutoLadderSizing = (ladder, options) => {
     levels.push({ ...level, index: levels.length, sizeUsdc, assetQty: roundAsset(sizeUsdc / level.price) });
     committedCents += sizeCents;
   }
-  return { ...ladder, levels, totalBudget: committedCents / 100 };
+  return summarizeFinalLevels({ ...ladder, levels, totalBudget: committedCents / 100 });
 };
 
 /**
@@ -53,10 +62,9 @@ const applyAutoLadderSizing = (ladder, options) => {
  * closest-to-price first and are kept in that order, stopping at the first
  * rung that would break a limit: at most `maxRungs` rungs, and every kept
  * prefix must satisfy `fitsAssetCap(Σ assetQty)`.
- * @template {{levels: {assetQty: number, sizeUsdc: number}[], totalBudget: number}} T
- * @param {T} ladder
+ * @param {LadderResult} ladder
  * @param {{maxRungs: number, fitsAssetCap: (cumulativeAsset: number) => boolean}} limits
- * @returns {T} the ladder itself when nothing is trimmed
+ * @returns {LadderResult} the ladder itself when nothing is trimmed
  */
 const trimLadderToLimits = (ladder, { maxRungs, fitsAssetCap }) => {
   const levels = [];
@@ -68,7 +76,7 @@ const trimLadderToLimits = (ladder, { maxRungs, fitsAssetCap }) => {
     levels.push(level);
   }
   if (levels.length === ladder.levels.length) return ladder;
-  return { ...ladder, levels, totalBudget: roundUSDC(levels.reduce((sum, level) => sum + level.sizeUsdc, 0)) };
+  return summarizeFinalLevels({ ...ladder, levels });
 };
 
 /**
@@ -291,7 +299,7 @@ const createLadderCalculator = (exchange, config) => {
     const lowerBound = calculateLowerBound(currentPrice, ath, maxAthDropPct, increment);
     if (lowerBound === null) {
       // Price already at or below floor — no ladder to build
-      return { lowerBound: 0, lowerBoundPct: 0, totalBudget, levels: [], athDistance: context.athDistance || 0 };
+      return summarizeFinalLevels({ lowerBound: 0, lowerBoundPct: 0, totalBudget, levels: [], athDistance: context.athDistance || 0 });
     }
 
     // Compute first order offset adaptively: same as reactive mode's volatility trigger
@@ -306,7 +314,7 @@ const createLadderCalculator = (exchange, config) => {
 
     // Ensure topPrice is above floor
     if (topPrice <= lowerBound) {
-      return { lowerBound, lowerBoundPct: roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100), totalBudget, levels: [], athDistance: context.athDistance || 0 };
+      return summarizeFinalLevels({ lowerBound, lowerBoundPct: roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100), totalBudget, levels: [], athDistance: context.athDistance || 0 });
     }
 
     // Dynamic level count for fibonacci mode; fixed fallback for others
@@ -316,10 +324,21 @@ const createLadderCalculator = (exchange, config) => {
     } else {
       numLevels = Math.max(2, Math.floor(totalBudget / baseSizeUsdc));
       numLevels = Math.min(numLevels, 30);
+      if (sizeMode === 'linear' || sizeMode === 'sqrt') {
+        const minSize = config.minOrderSizeUsdc || 5;
+        const smallestRungSize = (count) => {
+          let weightTotal = 0;
+          for (let i = 0; i < count; i++) {
+            weightTotal += sizeMode === 'linear' ? i + 1 : Math.sqrt(i + 1);
+          }
+          return roundUSDC(totalBudget / weightTotal);
+        };
+        while (numLevels >= 2 && smallestRungSize(numLevels) < minSize) numLevels--;
+      }
     }
 
     if (numLevels === 0) {
-      return { lowerBound, lowerBoundPct: roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100), totalBudget, levels: [], athDistance: context.athDistance || 0 };
+      return summarizeFinalLevels({ lowerBound, lowerBoundPct: roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100), totalBudget, levels: [], athDistance: context.athDistance || 0 });
     }
 
     // Generate price levels from topPrice to floor
@@ -348,15 +367,13 @@ const createLadderCalculator = (exchange, config) => {
       });
     }
 
-    const lowerBoundPct = roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100);
-
-    return {
+    return summarizeFinalLevels({
       lowerBound,
-      lowerBoundPct,
+      lowerBoundPct: roundUSDC(((currentPrice - lowerBound) / currentPrice) * 100),
       totalBudget,
       levels,
       athDistance: context.athDistance || 0,
-    };
+    });
   };
 
   /**
