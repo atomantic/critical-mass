@@ -25,7 +25,8 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
-const { createFillLedger } = require('../src/fill-ledger');
+const fs = require('node:fs');
+const { createFillLedger, getFillLedgerPath } = require('../src/fill-ledger');
 
 const engines = [];
 after(() => {
@@ -154,6 +155,11 @@ describe('fill ledger writes per order are independent of row/tranche count', ()
     assert.equal(reloaded.getFillsForOrder(TP_ORDER_ID).length, 12, 'every execution row reached disk');
     const linked = reloaded.getAllFills().filter(f => f.side === 'buy' && f.sellOrderId === TP_ORDER_ID);
     assert.equal(linked.length, 5, 'every source buy link reached disk');
+
+    // Fill ledger persists compact JSON (no pretty-print indentation/newlines) while staying valid JSON array.
+    const raw = fs.readFileSync(getFillLedgerPath('coinbase', pair), 'utf8');
+    assert.equal(raw.includes('\n'), false, 'fill-ledger.json should be persisted as compact JSON');
+    assert.equal(Array.isArray(JSON.parse(raw)), true);
   });
 
   it('live fill ingest surfaces the ingest error when the flush also fails', async () => {

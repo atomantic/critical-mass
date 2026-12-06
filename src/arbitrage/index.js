@@ -1,7 +1,7 @@
 // @ts-check
 
 const { createArbitrageService } = require('./arbitrage-service');
-const { getArbitrageConfig, updateArbitrageConfig } = require('../config-utils');
+const { getArbitrageConfig, updateArbitrageConfigAsync } = require('../config-utils');
 const { monitorLifecycle } = require('../monitor-feature');
 const registerRoutes = require('../routes/arbitrage-routes');
 
@@ -11,7 +11,7 @@ const createFeature = ({ io, readJSON, writeJSON, DATA_DIR }) => {
   return {
     name: 'arbitrage',
     room: 'arbitrage',
-    routes: (app) => registerRoutes(app, { arbitrageService: service, getArbitrageConfig, updateArbitrageConfig }),
+    routes: (app) => registerRoutes(app, { arbitrageService: service, getArbitrageConfig, updateArbitrageConfig: updateArbitrageConfigAsync }),
     ...monitorLifecycle('Arbitrage', service),
     health: () => null,
   };

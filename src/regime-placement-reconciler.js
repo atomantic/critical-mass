@@ -18,7 +18,7 @@ const {
   getBlockingPlacementIntents,
   describePlacementIntents,
   isBlockingPlacementIntent,
-  resolvePlacementIntent,
+  resolvePlacementIntentAsync,
 } = require('./placement-intent-storage');
 const { isCancelledStatus, isFilledStatus, isOpenStatus, hasOrderExecution } = require('./order-status');
 const { findPlacementOnExchange } = require('./placement-evidence');
@@ -175,16 +175,19 @@ const createPlacementReconciler = ({
     // otherwise stays blocking for the operator, like any unknown action.
   ]));
 
+  /** Intents currently committing adoption/removal so concurrent operator requests cannot interleave across async lock waits. */
+  const committingIntentIds = new Set();
+
   /** Remove an intent and drop every engine-side cache of it. */
-  const releasePlacementIntent = (intentId) => {
-    const removed = resolvePlacementIntent(exchange, pair, intentId);
+  const releasePlacementIntent = async (intentId) => {
+    const removed = await resolvePlacementIntentAsync(exchange, pair, intentId);
     placementEvidenceCheckedAt.delete(intentId);
     placementIntentCache = { at: 0, intents: [] };
     return removed;
   };
 
-  const discardPlacementIntent = (intentId, intent) => {
-    const removed = releasePlacementIntent(intentId);
+  const discardPlacementIntent = async (intentId, intent) => {
+    const removed = await releasePlacementIntent(intentId);
     if (!removed) return { success: false, error: `Placement intent ${intentId} was already resolved` };
     logger.warn(`🧹 [${exchange}] Operator discarded placement intent ${intentId} (${intent.action ?? 'order'}) — placements resume`, {
       intentId,
@@ -284,8 +287,8 @@ const createPlacementReconciler = ({
     return adoptFoundPlacement(intentId, intent, lookup.found, { automatic: true });
   };
 
-  const clearUnfilledTerminalIntent = (intentId) => ({
-    success: Boolean(releasePlacementIntent(intentId)),
+  const clearUnfilledTerminalIntent = async (intentId) => ({
+    success: Boolean(await releasePlacementIntent(intentId)),
     message: 'Exchange confirmed an unfilled terminal order; placements may resume',
   });
 
@@ -335,7 +338,7 @@ const createPlacementReconciler = ({
         saveLiveState();
         fillLedger.persist();
       }
-      const removed = releasePlacementIntent(intentId);
+      const removed = await releasePlacementIntent(intentId);
       logger.warn(`🧹 [${exchange}] Cleared placement intent ${intentId} (${intent.action ?? 'order'}) — no matching open order or untracked fill on the exchange; placements resume`, {
         intentId,
         action: intent.action ?? null,
@@ -368,14 +371,14 @@ const createPlacementReconciler = ({
    * @param {Object} intent
    * @param {Object} found - Exchange order (OrderDetails shape)
    * @param {{automatic: boolean}} origin - Recovery loop vs operator request (log wording only)
-   * @returns {{success: boolean, message?: string, error?: string, adoptedOrderId?: string}}
+   * @returns {Promise<{success: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
-  const adoptFoundPlacement = (intentId, intent, found, { automatic }) => {
-    // Recheck after the lookup await. From here through persistence and removal
-    // there are no awaits, so concurrent operator requests cannot interleave.
+  const adoptFoundPlacement = async (intentId, intent, found, { automatic }) => {
+    // Recheck after the lookup await and guard against concurrent adoption of
+    // the same intent while waiting on the async intent-file lock.
     // Keep the intent until tracking reaches disk: a failed write must leave
     // placements blocked and allow this adoption to be retried.
-    if (!describePlacementIntents(exchange, pair).some(i => i.id === intentId)) {
+    if (committingIntentIds.has(intentId) || !describePlacementIntents(exchange, pair).some(i => i.id === intentId)) {
       return { success: false, error: `Placement intent ${intentId} was already resolved` };
     }
 
@@ -385,22 +388,27 @@ const createPlacementReconciler = ({
     if (!found.orderId) return { success: false, error: 'Exchange lookup returned no order id; the placement intent remains unresolved' };
     const adopt = placementAdopters.get(intent.action);
     if (!adopt) return { success: false, error: 'No position owner exists for this placement; the intent remains unresolved' };
-    const adopted = adopt(intent, found);
-    if (adopted.success === false) return adopted;
-    if (!isDryRun) {
-      saveLiveState();
-      fillLedger.persist();
-    }
-    releasePlacementIntent(intentId);
+    committingIntentIds.add(intentId);
+    try {
+      const adopted = adopt(intent, found);
+      if (adopted.success === false) return adopted;
+      if (!isDryRun) {
+        saveLiveState();
+        fillLedger.persist();
+      }
+      await releasePlacementIntent(intentId);
 
-    logger.info(`ℹ️ ✅ [${exchange}] ${automatic ? 'Automatically adopted' : 'Operator adopted'} exchange order ${found.orderId} for placement intent ${intentId} (${intent.action ?? 'order'})`, {
-      intentId,
-      orderId: found.orderId,
-      clientOrderId: intent.clientOrderId ?? null,
-      action: intent.action ?? null,
-      tracked: adopted.tracked,
-    });
-    return { success: true, adoptedOrderId: found.orderId, message: adopted.message };
+      logger.info(`ℹ️ ✅ [${exchange}] ${automatic ? 'Automatically adopted' : 'Operator adopted'} exchange order ${found.orderId} for placement intent ${intentId} (${intent.action ?? 'order'})`, {
+        intentId,
+        orderId: found.orderId,
+        clientOrderId: intent.clientOrderId ?? null,
+        action: intent.action ?? null,
+        tracked: adopted.tracked,
+      });
+      return { success: true, adoptedOrderId: found.orderId, message: adopted.message };
+    } finally {
+      committingIntentIds.delete(intentId);
+    }
   };
 
   // Run under the periodic reconciliation lock, before polling fills or TP

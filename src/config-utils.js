@@ -18,7 +18,7 @@ const { atomicWriteSync } = require('./durable-write');
 const path = require('path');
 const pathsModule = require('./paths');
 const fundPaths = require('./fund-paths');
-const { acquireLock, readLockOwner } = require('./file-lock');
+const { acquireLock, acquireLockAsync, readLockOwner } = require('./file-lock');
 const { createContextLogger } = require('./logger');
 const { shouldAutoResumeRegime } = require('./shared-utils');
 const configReader = require('./config-reader');
@@ -106,6 +106,11 @@ const CONFIG_LOCK_DIR = '.config-write.lock';
 // A lock left by a crashed writer is reclaimed once the OS reports its PID gone,
 // so a killed save never wedges later config writes (#2532). A live owner is
 // never displaced; the bounded wait fails closed if it does not finish.
+const configLockBusyError = (lockPath) => {
+  const owner = readLockOwner(lockPath);
+  return new Error(`Config write lock busy: ${CONFIG_LOCK_DIR} (${owner ? `owner pid ${owner.pid}` : 'no recognized owner'}); see UPGRADE.md`);
+};
+
 /**
  * @template T
  * @param {string} dataDir
@@ -120,11 +125,28 @@ const withConfigWriteLock = (dataDir, action, timeoutMs = 5000) => {
     pollMs: 20,
     onReclaim: (pid) => configLogger.warn(`Reclaimed config write lock ${lockPath} from dead pid ${pid}`),
   });
-  if (!release) {
-    const owner = readLockOwner(lockPath);
-    throw new Error(`Config write lock busy: ${CONFIG_LOCK_DIR} (${owner ? `owner pid ${owner.pid}` : 'no recognized owner'}); see UPGRADE.md`);
-  }
+  if (!release) throw configLockBusyError(lockPath);
   try { return action(); } finally { release(); }
+};
+
+/**
+ * Async counterpart of `withConfigWriteLock` that waits via `acquireLockAsync`
+ * without blocking the Node.js event loop.
+ * @template T
+ * @param {string} dataDir
+ * @param {() => T | Promise<T>} action
+ * @param {number} [timeoutMs]
+ * @returns {Promise<T>}
+ */
+const withConfigWriteLockAsync = async (dataDir, action, timeoutMs = 5000) => {
+  const lockPath = path.join(dataDir, CONFIG_LOCK_DIR);
+  const release = await acquireLockAsync(lockPath, {
+    waitMs: timeoutMs,
+    pollMs: 20,
+    onReclaim: (pid) => configLogger.warn(`Reclaimed config write lock ${lockPath} from dead pid ${pid}`),
+  });
+  if (!release) throw configLockBusyError(lockPath);
+  try { return await action(); } finally { release(); }
 };
 
 /**
@@ -225,6 +247,19 @@ const getExchangePairs = (block) => {
  * @returns {MultiExchangeConfig} The configuration as written
  */
 const mutateConfig = (mutator) => withConfigWriteLock(pathsModule.DATA_DIR, () => {
+  const config = configReader.loadConfig({ fresh: true });
+  mutator(config);
+  writeConfigLocked(config);
+  return config;
+});
+
+/**
+ * Async counterpart of `mutateConfig` for HTTP routes and async services:
+ * waits for the config write lock without blocking the event loop.
+ * @param {(config: MultiExchangeConfig) => void} mutator - Edits `config` in place
+ * @returns {Promise<MultiExchangeConfig>} The configuration as written
+ */
+const mutateConfigAsync = (mutator) => withConfigWriteLockAsync(pathsModule.DATA_DIR, () => {
   const config = configReader.loadConfig({ fresh: true });
   mutator(config);
   writeConfigLocked(config);
@@ -404,18 +439,12 @@ const getConfiguredExchanges = () => {
 };
 
 /**
- * Load → seed/normalize → mutate a single fund block → save. The shared write
- * topology behind `updateFundConfig` and `updateRegimeConfig` (issue #689), so
- * the `isNew` / seed-DEFAULTS / legacy-flat handling cannot diverge.
- *
  * @param {string} exchange
- * @param {string} pair - Pair name
- * @param {(fundBlock: Object, isNewExchange: boolean) => Object} mutator -
- *   Receives the current fund block (DEFAULTS-seeded when the exchange entry
- *   is brand-new) and returns its full replacement.
- * @returns {MultiExchangeConfig} Updated full configuration
+ * @param {string} pair
+ * @param {(fundBlock: Object, isNewExchange: boolean) => Object} mutator
+ * @returns {(config: MultiExchangeConfig) => void}
  */
-const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
+const applyFundBlockMutation = (exchange, pair, mutator) => (config) => {
   if (!config.exchanges) config.exchanges = {};
 
   // Seed DEFAULTS for brand-new exchange entries (preserves legacy behavior:
@@ -439,7 +468,29 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
     normalized.pairs[pair] = mutator(fundBlock, isNew);
     config.exchanges[exchange] = normalized;
   }
-});
+};
+
+/**
+ * Load → seed/normalize → mutate a single fund block → save. The shared write
+ * topology behind `updateFundConfig` and `updateRegimeConfig` (issue #689), so
+ * the `isNew` / seed-DEFAULTS / legacy-flat handling cannot diverge.
+ *
+ * @param {string} exchange
+ * @param {string} pair - Pair name
+ * @param {(fundBlock: Object, isNewExchange: boolean) => Object} mutator -
+ *   Receives the current fund block (DEFAULTS-seeded when the exchange entry
+ *   is brand-new) and returns its full replacement.
+ * @returns {MultiExchangeConfig} Updated full configuration
+ */
+const mutateFundBlock = (exchange, pair, mutator) => mutateConfig(applyFundBlockMutation(exchange, pair, mutator));
+/**
+ * Async counterpart of `mutateFundBlock`.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {(fundBlock: Object, isNewExchange: boolean) => Object} mutator
+ * @returns {Promise<MultiExchangeConfig>}
+ */
+const mutateFundBlockAsync = (exchange, pair, mutator) => mutateConfigAsync(applyFundBlockMutation(exchange, pair, mutator));
 
 const PRODUCT_ID_REQUIRED = 'productId must be a non-empty string';
 
@@ -462,16 +513,7 @@ const checkFundProduct = (exchange, pair, productId) => {
   return [`productId "${productId}" (${incomingBase}) does not match fund ${exchange}/${pair} (${pairBase}); a fund's traded asset must match its pair`];
 };
 
-/**
- * Update fund-level configuration for a specific (exchange, pair).
- * Auto-converts the exchange's block from legacy flat → nested if needed.
- *
- * @param {string} exchange
- * @param {string} pair - Pair name
- * @param {Partial<ExchangeConfig>} updates - Fund-level config updates
- * @returns {MultiExchangeConfig} Updated full configuration
- */
-const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, pair, (block, isNew) => {
+const applyFundConfigUpdate = (exchange, pair, updates) => (block, isNew) => {
   const hasProductId = Object.hasOwn(updates, 'productId') && updates.productId !== undefined;
   if (hasProductId) {
     // Only existing funds have a traded asset to protect (#685); a new block
@@ -485,19 +527,36 @@ const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, 
   // take-profit credited maxUsdcDeployed or correction metadata (#1395).
   if (updates.regime) return { ...block, ...updates, regime: { ...(block.regime || {}), ...updates.regime } };
   return { ...block, ...updates };
-});
+};
 
 /**
- * Add a new fund (exchange + pair). The exchange must already exist (i.e.
- * an adapter is configured for it). Refuses to overwrite an existing fund.
+ * Update fund-level configuration for a specific (exchange, pair).
+ * Auto-converts the exchange's block from legacy flat → nested if needed.
  *
  * @param {string} exchange
- * @param {string} pair
- * @param {Partial<ExchangeConfig>} initialConfig - Initial fund config (productId, dryRun, regime, etc.)
+ * @param {string} pair - Pair name
+ * @param {Partial<ExchangeConfig>} updates - Fund-level config updates
  * @returns {MultiExchangeConfig} Updated full configuration
- * @throws {Error} If the exchange is unknown or the fund already exists
  */
-const addFund = (exchange, pair, initialConfig = {}) => {
+const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, pair, applyFundConfigUpdate(exchange, pair, updates));
+
+/**
+ * Async counterpart of `updateFundConfig` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Partial<ExchangeConfig>} updates
+ * @returns {Promise<MultiExchangeConfig>}
+ */
+const updateFundConfigAsync = (exchange, pair, updates) => mutateFundBlockAsync(exchange, pair, applyFundConfigUpdate(exchange, pair, updates));
+
+/**
+ * Validate inputs and build the initial fund block for `addFund` / `addFundAsync`.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Partial<ExchangeConfig>} [initialConfig]
+ * @returns {Partial<ExchangeConfig>}
+ */
+const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
   if (!exchange || typeof exchange !== 'string') {
     throw new Error('exchange is required');
   }
@@ -535,26 +594,37 @@ const addFund = (exchange, pair, initialConfig = {}) => {
   }
 
   // Build the new fund block
-  const fundBlock = {
+  return {
     dryRun: true,           // safer default
     productId: pair,        // pair IS the productId
     ...initialConfig,
   };
-
-  return updateFundConfig(exchange, pair, fundBlock);
 };
 
 /**
- * Remove a fund (exchange + pair). Refuses to remove the last remaining fund
- * on an exchange — at least one fund must remain. Use this only after the
- * fund has been closed (lifecycle = closed) and its on-disk state archived
- * elsewhere; this function only mutates config, not state files.
+ * Add a new fund (exchange + pair). The exchange must already exist (i.e.
+ * an adapter is configured for it). Refuses to overwrite an existing fund.
  *
  * @param {string} exchange
  * @param {string} pair
+ * @param {Partial<ExchangeConfig>} initialConfig - Initial fund config (productId, dryRun, regime, etc.)
  * @returns {MultiExchangeConfig} Updated full configuration
+ * @throws {Error} If the exchange is unknown or the fund already exists
  */
-const removeFund = (exchange, pair) => mutateConfig((config) => {
+const addFund = (exchange, pair, initialConfig = {}) =>
+  updateFundConfig(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
+
+/**
+ * Async counterpart of `addFund` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Partial<ExchangeConfig>} [initialConfig]
+ * @returns {Promise<MultiExchangeConfig>}
+ */
+const addFundAsync = async (exchange, pair, initialConfig = {}) =>
+  updateFundConfigAsync(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
+
+const applyRemoveFund = (exchange, pair) => (config) => {
   const block = config.exchanges?.[exchange];
   if (!block) {
     throw Object.assign(new Error(`Exchange ${exchange} not found`), { code: 'FUND_NOT_FOUND' });
@@ -573,7 +643,27 @@ const removeFund = (exchange, pair) => mutateConfig((config) => {
 
   delete normalized.pairs[pair];
   config.exchanges[exchange] = normalized;
-});
+};
+
+/**
+ * Remove a fund (exchange + pair). Refuses to remove the last remaining fund
+ * on an exchange — at least one fund must remain. Use this only after the
+ * fund has been closed (lifecycle = closed) and its on-disk state archived
+ * elsewhere; this function only mutates config, not state files.
+ *
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {MultiExchangeConfig} Updated full configuration
+ */
+const removeFund = (exchange, pair) => mutateConfig(applyRemoveFund(exchange, pair));
+
+/**
+ * Async counterpart of `removeFund` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {Promise<MultiExchangeConfig>}
+ */
+const removeFundAsync = (exchange, pair) => mutateConfigAsync(applyRemoveFund(exchange, pair));
 
 /**
  * Guard shared by every explicit-pair fund writer (issue #689): a caller that
@@ -668,25 +758,25 @@ const updateRegimeConfig = (exchange, pair, updates) => {
   }));
 };
 
-// Settings share fund writes' lock and fresh read through mutateConfig,
+// Settings share fund writes' lock and fresh read through mutateConfig / mutateConfigAsync,
 // while reads use the cached read-only view without cloning the whole config.
-const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
+const { getNotificationConfig, updateNotificationConfig, updateNotificationConfigAsync } = createNotificationSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
 });
-const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressivenessSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, configLogger, validateRegimeConfig,
+const { getAggressivenessPresets, updateAggressivenessPresets, updateAggressivenessPresetsAsync } = createAggressivenessSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, configLogger, validateRegimeConfig,
 });
-const { getBackupConfig, updateBackupConfig } = createBackupSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
+const { getBackupConfig, updateBackupConfig, updateBackupConfigAsync } = createBackupSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
 });
-const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
+const { getSentinelConfig, updateSentinelConfig, updateSentinelConfigAsync } = createSentinelSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
 });
-const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig,
+const { getUpDownConfig, setUpDownPriceSource, setUpDownPriceSourceAsync } = createUpDownSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync,
 });
-const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
+const { getArbitrageConfig, updateArbitrageConfig, updateArbitrageConfigAsync } = createArbitrageSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
 });
 
 /**
@@ -734,11 +824,13 @@ module.exports = {
   initializeConfig,
   CONFIG_LOCK_DIR,
   withConfigWriteLock,
+  withConfigWriteLockAsync,
   toStoredConfig,
   BACKUP_INTERVAL_BOUNDS,
   loadConfig,
   saveConfig,
   mutateConfig,
+  mutateConfigAsync,
   loadRawConfig,
   invalidateConfigCache,
   _resetConfigCacheForTests,
@@ -761,35 +853,44 @@ module.exports = {
   getFundConfig,
   isDryRunFund,
   updateFundConfig,
+  updateFundConfigAsync,
   addFund,
+  addFundAsync,
   removeFund,
+  removeFundAsync,
   // Regime strategy
   getRegimeConfig,
   updateRegimeConfig,
   // Notifications
   getNotificationConfig,
   updateNotificationConfig,
+  updateNotificationConfigAsync,
   // Aggressiveness presets
   getAggressivenessPresets,
   updateAggressivenessPresets,
+  updateAggressivenessPresetsAsync,
   DEFAULT_AGGRESSIVENESS_PRESETS,
   // Backups
   getBackupConfig,
   updateBackupConfig,
+  updateBackupConfigAsync,
   // UpDown
   getUpDownConfig,
   setUpDownPriceSource,
+  setUpDownPriceSourceAsync,
   UPDOWN_PRICE_SOURCES,
   UPDOWN_DEFAULTS,
   // Sentinel
   getSentinelConfig,
   updateSentinelConfig,
+  updateSentinelConfigAsync,
   SENTINEL_DEFAULTS,
   SENTINEL_POLL_INTERVAL_BOUNDS,
   SENTINEL_MAX_ALERTS_BOUNDS,
   // Cross-pair arbitrage monitor
   getArbitrageConfig,
   updateArbitrageConfig,
+  updateArbitrageConfigAsync,
   ARBITRAGE_DEFAULTS,
   DEFAULTS,
   GLOBAL_DEFAULTS,

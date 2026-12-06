@@ -5,7 +5,7 @@
  * regime validation, disk writes and the IPC apply.
  */
 const {
-  getRegimeConfig, getFundConfig, updateFundConfig, checkFundProduct,
+  getRegimeConfig, getFundConfig, updateFundConfigAsync, checkFundProduct,
 } = require('../config-utils');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
@@ -77,7 +77,7 @@ const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
   const { fundUpdates, regimeUpdates, engineUpdates } = prepared;
   const updates = { ...fundUpdates };
   if (Object.keys(regimeUpdates).length) updates.regime = regimeUpdates;
-  if (Object.keys(updates).length) updateFundConfig(exchange, pair, updates);
+  if (Object.keys(updates).length) await updateFundConfigAsync(exchange, pair, updates);
   if (Object.keys(engineUpdates).length) {
     try {
       const result = await ipc.request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, engineUpdates, exchange, pair);

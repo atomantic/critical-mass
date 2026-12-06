@@ -10,7 +10,7 @@
 const { validateConfigUpdate } = require('../schema-validate');
 const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { buildClientConfig } = require('./config-update');
-const { resolvePlacementIntent } = require('../placement-intent-storage');
+const { resolvePlacementIntentAsync } = require('../placement-intent-storage');
 const { buildStoppedRegimeStatus } = require('../regime-status');
 const { createContextLogger } = require('../logger');
 const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
@@ -264,7 +264,7 @@ module.exports = (app, deps) => {
       // An explicit engine refusal or a timeout on a connected socket does
       // not establish an offline engine; never bypass its intent ownership.
       if (action === 'discard' && disconnected) {
-        const removed = resolvePlacementIntent(exchange, pair, intentId);
+        const removed = await resolvePlacementIntentAsync(exchange, pair, intentId);
         if (removed) {
           regimeLogger(exchange, pair, '/api/:exchange/regime/reconcile-placement-intent').warn(
             `⚠️ 🧹 [${exchange}/${pair}] Operator discarded placement intent ${intentId} with the engine down`,

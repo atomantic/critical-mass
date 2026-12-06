@@ -6,7 +6,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { resolveFundDataDir } = require('./fund-paths');
 const { atomicWriteSync } = require('./durable-write');
-const { acquireLock } = require('./file-lock');
+const { acquireLock, acquireLockAsync } = require('./file-lock');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('./placement-intent-document');
 
 // ============================================================================
@@ -162,10 +162,16 @@ const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
 // The intents file is shared by the gateway and engine processes, and each
 // mutation is load -> change -> atomic rewrite (with an fsync). Without a lock
 // two processes interleaving in that window lose one writer's change. The lock
-// is an owner directory beside the file (a dead owner is reclaimed); waiting is
-// a synchronous sleep because every caller of the mutators is synchronous.
+// is an owner directory beside the file (a dead owner is reclaimed); async
+// callers use `withPlacementIntentsLockAsync` so contention never freezes the
+// event loop with `Atomics.wait()`.
 const INTENT_LOCK_TIMEOUT_MS = 10_000;
 const INTENT_LOCK_POLL_MS = 5;
+
+const releaseIntentsLockSafe = (lock, release) => {
+  // The write already committed: a failed release must not report it as failed.
+  try { release(); } catch (error) { console.warn(`Could not release placement intents lock ${lock}: ${error.message}`); }
+};
 
 /**
  * @template T
@@ -177,10 +183,45 @@ const withPlacementIntentsLock = (file, fn) => {
   const lock = `${file}.lock`;
   const release = acquireLock(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
-  try { return fn(); } finally {
-    // The write already committed: a failed release must not report it as failed.
-    try { release(); } catch (error) { console.warn(`Could not release placement intents lock ${lock}: ${error.message}`); }
-  }
+  try { return fn(); } finally { releaseIntentsLockSafe(lock, release); }
+};
+
+/**
+ * Async counterpart of `withPlacementIntentsLock` using non-blocking backoff.
+ * @template T
+ * @param {string} file
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+const withPlacementIntentsLockAsync = async (file, fn) => {
+  const lock = `${file}.lock`;
+  const release = await acquireLockAsync(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
+  if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
+  try { return await fn(); } finally { releaseIntentsLockSafe(lock, release); }
+};
+
+/**
+ * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('./types').DcaSellCoverage}} descriptor
+ */
+const buildPlacementIntentRecord = (descriptor) => {
+  const { exchange = 'coinbase', pair, ...rest } = descriptor ?? {};
+  const now = Date.now();
+  return {
+    exchange,
+    pair,
+    intent: {
+      clientOrderId: null,
+      reason: null,
+      ...rest,
+      id: randomUUID(),
+      instanceId: PROCESS_INSTANCE_ID,
+      status: PLACEMENT_INTENT_STATUS.DISPATCHING,
+      exchange,
+      pair: pair ?? null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
 };
 
 /**
@@ -193,26 +234,36 @@ const withPlacementIntentsLock = (file, fn) => {
  * @returns {Object} The persisted intent (carries the generated `id`)
  */
 const recordPlacementIntent = (descriptor) => {
-  const { exchange = 'coinbase', pair, ...rest } = descriptor ?? {};
-  const now = Date.now();
-  const intent = {
-    clientOrderId: null,
-    reason: null,
-    ...rest,
-    id: randomUUID(),
-    instanceId: PROCESS_INSTANCE_ID,
-    status: PLACEMENT_INTENT_STATUS.DISPATCHING,
-    exchange,
-    pair: pair ?? null,
-    createdAt: now,
-    updatedAt: now,
-  };
-
+  const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
   const file = getPlacementIntentsFile(exchange, pair);
   withPlacementIntentsLock(file, () => {
     savePlacementIntents([...loadPlacementIntentsFresh(file), intent], exchange, pair);
   });
   return intent;
+};
+
+/**
+ * Async counterpart of `recordPlacementIntent` using `acquireLockAsync`.
+ * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('./types').DcaSellCoverage}} descriptor
+ * @returns {Promise<Object>}
+ */
+const recordPlacementIntentAsync = async (descriptor) => {
+  const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
+  const file = getPlacementIntentsFile(exchange, pair);
+  await withPlacementIntentsLockAsync(file, () => {
+    savePlacementIntents([...loadPlacementIntentsFresh(file), intent], exchange, pair);
+  });
+  return intent;
+};
+
+const applyIntentPatchLocked = (file, exchange, pair, intentId, patch) => {
+  const intents = loadPlacementIntentsFresh(file);
+  const index = intents.findIndex(i => i?.id === intentId);
+  if (index === -1) return null;
+
+  const updated = intents.map((intent, i) => (i === index ? { ...intent, ...patch, updatedAt: Date.now() } : intent));
+  savePlacementIntents(updated, exchange, pair);
+  return updated[index];
 };
 
 /**
@@ -225,16 +276,29 @@ const recordPlacementIntent = (descriptor) => {
  */
 const updatePlacementIntent = (exchange, pair, intentId, patch) => {
   const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLock(file, () => {
-    const intents = loadPlacementIntentsFresh(file);
-    const index = intents.findIndex(i => i?.id === intentId);
-    if (index === -1) return null;
-
-    const updated = intents.map((intent, i) => (i === index ? { ...intent, ...patch, updatedAt: Date.now() } : intent));
-    savePlacementIntents(updated, exchange, pair);
-    return updated[index];
-  });
+  return withPlacementIntentsLock(file, () => applyIntentPatchLocked(file, exchange, pair, intentId, patch));
 };
+
+/**
+ * Async counterpart of `updatePlacementIntent` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {string} intentId
+ * @param {Object} patch
+ * @returns {Promise<Object|null>}
+ */
+const updatePlacementIntentAsync = (exchange, pair, intentId, patch) => {
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLockAsync(file, () => applyIntentPatchLocked(file, exchange, pair, intentId, patch));
+};
+
+const buildUnresolvedPatch = (details = {}) => ({
+  status: PLACEMENT_INTENT_STATUS.UNRESOLVED,
+  clientOrderId: details.clientOrderId ?? null,
+  reason: details.reason ?? null,
+  ...(details.orderId ? { orderId: details.orderId } : {}),
+  ...(Number.isFinite(details.baseSize) && details.baseSize > 0 ? { baseSize: details.baseSize } : {}),
+});
 
 /**
  * Mark a dispatched intent as unresolved — the outcome was ambiguous and
@@ -248,13 +312,18 @@ const updatePlacementIntent = (exchange, pair, intentId, patch) => {
  * @returns {Object|null} Updated intent, or null when it no longer exists
  */
 const markPlacementIntentUnresolved = (exchange, pair, intentId, details = {}) =>
-  updatePlacementIntent(exchange, pair, intentId, {
-    status: PLACEMENT_INTENT_STATUS.UNRESOLVED,
-    clientOrderId: details.clientOrderId ?? null,
-    reason: details.reason ?? null,
-    ...(details.orderId ? { orderId: details.orderId } : {}),
-    ...(Number.isFinite(details.baseSize) && details.baseSize > 0 ? { baseSize: details.baseSize } : {}),
-  });
+  updatePlacementIntent(exchange, pair, intentId, buildUnresolvedPatch(details));
+
+/**
+ * Async counterpart of `markPlacementIntentUnresolved` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {string} intentId
+ * @param {{clientOrderId?: string|null, reason?: string|null, orderId?: string|null, baseSize?: number}} [details]
+ * @returns {Promise<Object|null>}
+ */
+const markPlacementIntentUnresolvedAsync = (exchange, pair, intentId, details = {}) =>
+  updatePlacementIntentAsync(exchange, pair, intentId, buildUnresolvedPatch(details));
 
 /**
  * Intent ids this process must treat as blocking even though their row may
@@ -278,6 +347,16 @@ const retainPlacementIntentInProcess = (intentId) => {
   if (intentId) retainedIntentIds.add(intentId);
 };
 
+const applyResolveIntentLocked = (file, exchange, pair, intentId) => {
+  const intents = loadPlacementIntentsFresh(file);
+  const removed = intents.find(i => i?.id === intentId);
+  if (!removed) return null;
+
+  savePlacementIntents(intents.filter(i => i?.id !== intentId), exchange, pair);
+  retainedIntentIds.delete(intentId);
+  return removed;
+};
+
 /**
  * Remove an intent whose outcome is now definitively known.
  *
@@ -291,15 +370,19 @@ const retainPlacementIntentInProcess = (intentId) => {
  */
 const resolvePlacementIntent = (exchange, pair, intentId) => {
   const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLock(file, () => {
-    const intents = loadPlacementIntentsFresh(file);
-    const removed = intents.find(i => i?.id === intentId);
-    if (!removed) return null;
+  return withPlacementIntentsLock(file, () => applyResolveIntentLocked(file, exchange, pair, intentId));
+};
 
-    savePlacementIntents(intents.filter(i => i?.id !== intentId), exchange, pair);
-    retainedIntentIds.delete(intentId);
-    return removed;
-  });
+/**
+ * Async counterpart of `resolvePlacementIntent` using `acquireLockAsync`.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {string} intentId
+ * @returns {Promise<Object|null>}
+ */
+const resolvePlacementIntentAsync = (exchange, pair, intentId) => {
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLockAsync(file, () => applyResolveIntentLocked(file, exchange, pair, intentId));
 };
 
 /**
@@ -447,10 +530,14 @@ module.exports = {
   invalidatePlacementIntentsCache,
   savePlacementIntents,
   recordPlacementIntent,
+  recordPlacementIntentAsync,
   updatePlacementIntent,
+  updatePlacementIntentAsync,
   markPlacementIntentUnresolved,
+  markPlacementIntentUnresolvedAsync,
   retainPlacementIntentInProcess,
   resolvePlacementIntent,
+  resolvePlacementIntentAsync,
   deferPlacementIntentRemoval,
   isBlockingPlacementIntent,
   getBlockingPlacementIntents,

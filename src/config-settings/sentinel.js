@@ -21,8 +21,8 @@ const SENTINEL_CONFIG_SCHEMA = sentinel.schema;
  * @param {Parameters<typeof createSection>[1]} deps
  */
 const createSentinelSettings = (deps) => {
-  const { get, update } = createSection({ key: 'sentinel', ...sentinel }, deps);
-  return { getSentinelConfig: get, updateSentinelConfig: update };
+  const { get, update, updateAsync } = createSection({ key: 'sentinel', ...sentinel }, deps);
+  return { getSentinelConfig: get, updateSentinelConfig: update, updateSentinelConfigAsync: updateAsync };
 };
 
 module.exports = { createSentinelSettings, SENTINEL_DEFAULTS, SENTINEL_POLL_INTERVAL_BOUNDS, SENTINEL_MAX_ALERTS_BOUNDS, SENTINEL_CONFIG_SCHEMA };

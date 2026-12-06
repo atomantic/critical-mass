@@ -119,7 +119,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {string} deps.DATA_DIR - Data directory path
  * @param {{get: (name: string) => import('./price-source').PriceSource | undefined}} deps.priceSources - price-source.js
  * @param {() => string | null} deps.getPriceSource - selected source name; throws (with the reason) or returns null when the setting is unreadable
- * @param {(name: string) => void} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSource)
+ * @param {(name: string) => void | Promise<void>} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSourceAsync)
  * @param {() => Record<string, any>} [deps.upDipBooks] - the Up-dip paper books by name (`main`, `shadow`), read at reset time
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
@@ -971,7 +971,7 @@ const createUpDownService = (io, deps) => {
           if (!drained) throw codedError('Scorecard journal writes are still running; try the switch again', 'UPDOWN_SWITCH_BUSY');
           archived = await archiveAndReset({ from, to, DATA_DIR, state: paperSections(), scorecardDir, now: Date.now() });
         }
-        setPriceSource(to);
+        await setPriceSource(to);
       } catch (err) {
         updownLogger.error(`❌ 📊 UpDown price source switch failed from=${from} to=${to} err=${err.message}`, { action: 'switch-source', from, to, error: err.message, code: err.code });
         if (wasRunning) await restart();

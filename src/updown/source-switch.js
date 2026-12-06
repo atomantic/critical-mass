@@ -11,9 +11,9 @@
  */
 const fs = require('fs')
 const path = require('path')
+const readline = require('readline')
 const { atomicWriteSync } = require('../durable-write')
-const { parseJsonlRecords } = require('./scorecard-maintenance')
-const { tallyHistory, dedupeScorecardRecords, recordSource } = require('./scorecard')
+const { recordSource } = require('./scorecard')
 
 const ARCHIVE_PREFIX = 'source-'
 const SUMMARY_FILE = 'summary.json'
@@ -26,16 +26,83 @@ const archiveRoot = (DATA_DIR) => path.join(DATA_DIR, 'updown', 'archive')
 const writeExclusive = (file, data) => atomicWriteSync(file, data, { exclusive: true })
 
 /**
- * Every parsed record in the directory's day files.
- * @param {string} scorecardDir
- * @returns {Array<Object>}
+ * Streaming tally over one venue's scorecard journal, matching `tallyHistory` +
+ * `dedupeScorecardRecords` semantics (UP calls only, deduped by semantic key,
+ * training-only and down rows excluded) without holding full record objects in RAM.
+ * @param {string} from
  */
-const readJournal = (scorecardDir) => {
-  const records = []
-  for (const file of fs.readdirSync(scorecardDir).filter(f => f.endsWith('.jsonl')).sort()) {
-    for (const record of parseJsonlRecords(fs.readFileSync(path.join(scorecardDir, file), 'utf8'))) records.push(record)
+const createJournalSummarizer = (from) => {
+  /** @type {Set<string>} */
+  const seen = new Set()
+  let predictions = 0
+  let outcomes = 0
+  const byWindow = new Map(HIT_RATE_WINDOWS.map((window) => [window, { settled: 0, hits: 0 }]))
+
+  /** @param {any} record */
+  const observe = (record) => {
+    if (!record || typeof record !== 'object' || recordSource(record) !== from) return
+    let key = null
+    if (record.type === 'prediction' && record.id) key = `prediction:${record.id}`
+    else if (record.type === 'outcome' && record.predictionId && record.window) {
+      key = `outcome:${record.predictionId}:${record.window}`
+    }
+    if (key) {
+      if (seen.has(key)) return
+      seen.add(key)
+    }
+    if (record.type === 'prediction') {
+      if (record.compositeDirection === 'up') predictions++
+      return
+    }
+    if (record.type === 'outcome'
+      && !record.trainingOnly
+      && record.compositeDirection !== 'down'
+      && (record.compositeCorrect != null || (record.window === 'contract' && record.contractOutcome != null))) {
+      outcomes++
+      const bucket = byWindow.get(record.window)
+      if (bucket && record.compositeCorrect != null) {
+        bucket.settled++
+        if (record.compositeCorrect === true) bucket.hits++
+      }
+    }
   }
-  return records
+
+  const finish = () => ({
+    predictions,
+    outcomes,
+    hitRate: Object.fromEntries(HIT_RATE_WINDOWS.map((window) => {
+      const bucket = /** @type {{settled: number, hits: number}} */ (byWindow.get(window))
+      return [window, bucket.settled > 0 ? Math.round(bucket.hits / bucket.settled * 10000) / 100 : null]
+    })),
+  })
+
+  return { observe, finish }
+}
+
+/**
+ * Stream every `.jsonl` day file in `scorecardDir` line-by-line into the
+ * summarizer so source switches never buffer full historical journals in RAM.
+ * @param {string} scorecardDir
+ * @param {string} from
+ * @returns {Promise<{predictions: number, outcomes: number, hitRate: Record<string, number | null>}>}
+ */
+const summarizeScorecardDir = async (scorecardDir, from) => {
+  const summarizer = createJournalSummarizer(from)
+  const files = fs.readdirSync(scorecardDir).filter(f => f.endsWith('.jsonl')).sort()
+  for (const file of files) {
+    const stream = fs.createReadStream(path.join(scorecardDir, file), { encoding: 'utf8' })
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity })
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue
+        try { summarizer.observe(JSON.parse(line)) } catch { /* skip a torn line */ }
+      }
+    } finally {
+      rl.close()
+      stream.destroy()
+    }
+  }
+  return summarizer.finish()
 }
 
 /**
@@ -45,14 +112,9 @@ const readJournal = (scorecardDir) => {
  * @param {string} from
  */
 const summarizeJournal = (records, from) => {
-  const tally = tallyHistory(dedupeScorecardRecords(records.filter(r => r && typeof r === 'object' && recordSource(r) === from)))
-  const scored = tally.outcomes.filter(o => !o.trainingOnly && o.compositeDirection !== 'down')
-  const hitRate = Object.fromEntries(HIT_RATE_WINDOWS.map((window) => {
-    const settled = scored.filter(o => o.window === window && o.compositeCorrect != null)
-    const hits = settled.filter(o => o.compositeCorrect === true).length
-    return [window, settled.length > 0 ? Math.round(hits / settled.length * 10000) / 100 : null]
-  }))
-  return { predictions: tally.totalPredictions, outcomes: scored.length, hitRate }
+  const summarizer = createJournalSummarizer(from)
+  for (const record of records) summarizer.observe(record)
+  return summarizer.finish()
 }
 
 /**
@@ -79,7 +141,7 @@ const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, w
     from,
     to,
     archivedAt: now,
-    ...summarizeJournal(readJournal(scorecardDir), from),
+    ...(await summarizeScorecardDir(scorecardDir, from)),
     perpRealizedPnl: Math.round((Number(state.perpBook?.realizedPnl) || 0) * 100) / 100,
   }
 

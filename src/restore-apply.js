@@ -39,7 +39,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
-const { acquireLock } = require('./file-lock');
+const { acquireLock, acquireLockAsync } = require('./file-lock');
 const { DATA_DIR } = require('./paths');
 const { fsyncDir } = require('./fsync-dir');
 const { atomicWriteSync, fsyncFile } = require('./durable-write');
@@ -128,22 +128,41 @@ const attempt = (fn) => {
  * ESRCH is the only proof of death, and live or reused PIDs never expire with
  * time. Candidates use the restore bookkeeping prefix so archives skip them.
  */
+const restoreOwnershipOptions = (dataDir, waitMs) => ({
+  waitMs,
+  pollMs: OWNER_POLL_MS,
+  now: () => performance.now(),
+  candidatePrefix: path.join(dataDir, OWNER_PREFIX),
+  invalidOwner: () => new Error('Unrecognized restore ownership identity'),
+});
+
 /**
  * @param {string} dataDir
  * @param {number} waitMs
  * @returns {{ok: true, release: () => void, error?: undefined} | {ok: false, release?: undefined, error: string}}
  */
 const acquireRestoreOwnership = (dataDir, waitMs) => {
-  const acquired = attempt(() => acquireLock(path.join(dataDir, OWNER_DIR), {
-    waitMs,
-    pollMs: OWNER_POLL_MS,
-    now: () => performance.now(),
-    candidatePrefix: path.join(dataDir, OWNER_PREFIX),
-    invalidOwner: () => new Error('Unrecognized restore ownership identity'),
-  }));
+  const acquired = attempt(() => acquireLock(path.join(dataDir, OWNER_DIR), restoreOwnershipOptions(dataDir, waitMs)));
   if (!acquired.ok) return { ok: false, error: acquired.error.message };
   if (!acquired.value) return { ok: false, error: `Restore ownership is busy after ${waitMs}ms; retry after the current owner exits` };
   return { ok: true, release: acquired.value };
+};
+
+/**
+ * Async counterpart of `acquireRestoreOwnership` that waits via `acquireLockAsync`
+ * without blocking the Node.js event loop.
+ * @param {string} dataDir
+ * @param {number} waitMs
+ * @returns {Promise<{ok: true, release: () => void, error?: undefined} | {ok: false, release?: undefined, error: string}>}
+ */
+const acquireRestoreOwnershipAsync = async (dataDir, waitMs) => {
+  try {
+    const release = await acquireLockAsync(path.join(dataDir, OWNER_DIR), restoreOwnershipOptions(dataDir, waitMs));
+    if (!release) return { ok: false, error: `Restore ownership is busy after ${waitMs}ms; retry after the current owner exits` };
+    return { ok: true, release };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 };
 
 /**
@@ -155,6 +174,23 @@ const acquireRestoreOwnership = (dataDir, waitMs) => {
  */
 const withRestoreOwnership = (dataDir, waitMs, operation) => {
   const owner = acquireRestoreOwnership(dataDir, waitMs);
+  if (owner.ok === false) return owner;
+  const result = attempt(operation);
+  const released = attempt(owner.release);
+  if (!released.ok) return { ok: false, error: `Could not release restore ownership: ${released.error.message}` };
+  if (!result.ok) return { ok: false, error: `Restore operation could not establish coherent state: ${result.error.message}` };
+  return result;
+};
+
+/**
+ * Async counterpart of `withRestoreOwnership`.
+ * @param {string} dataDir
+ * @param {number} waitMs
+ * @param {() => unknown} operation
+ * @returns {Promise<OwnedResult>}
+ */
+const withRestoreOwnershipAsync = async (dataDir, waitMs, operation) => {
+  const owner = await acquireRestoreOwnershipAsync(dataDir, waitMs);
   if (owner.ok === false) return owner;
   const result = attempt(operation);
   const released = attempt(owner.release);
@@ -672,6 +708,12 @@ const applyStagedFiles = (params) => {
   return result.ok ? result.value : { success: false, code: 'restore-ownership-unavailable', error: result.error, rolledBack: false };
 };
 
+/** Async counterpart of `applyStagedFiles` that acquires restore ownership without blocking the event loop. */
+const applyStagedFilesAsync = async (params) => {
+  const result = await withRestoreOwnershipAsync(params.dataDir, params.ownershipWaitMs ?? OWNER_WAIT_MS, () => applyStagedFilesOwned(params));
+  return result.ok ? result.value : { success: false, code: 'restore-ownership-unavailable', error: result.error, rolledBack: false };
+};
+
 // A directory's own mtime only moves when a direct child is added or removed,
 // so a restore still writing into nested entries looks idle; take the newest
 // mtime anywhere in the tree.
@@ -824,6 +866,7 @@ const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, owne
 
 module.exports = {
   applyStagedFiles,
+  applyStagedFilesAsync,
   recoverIncompleteRestore,
   isRestoreBookkeeping,
   RESTORE_BOOKKEEPING_PREFIXES,

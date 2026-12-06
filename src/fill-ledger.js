@@ -552,7 +552,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       .sort((a, b) => a.timestamp - b.timestamp)
       .map(fill => ((fill.formatVersion ?? 0) >= LEDGER_FORMAT_VERSION ? fill : { ...fill, formatVersion: LEDGER_FORMAT_VERSION }));
 
-    atomicWriteSync(filePath, JSON.stringify(fillsArray, null, 2));
+    atomicWriteSync(filePath, JSON.stringify(fillsArray));
     dirtySinceLastPersist = false;
     writeCount += 1;
   };

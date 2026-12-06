@@ -13,8 +13,8 @@ const {
   getConfiguredFunds,
   resolveConfiguredPair,
   getRegimeConfig,
-  addFund,
-  removeFund,
+  addFundAsync,
+  removeFundAsync,
   checkFundProduct,
   getFundStateConflict,
   getBaseCurrency,
@@ -27,7 +27,7 @@ const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config-validator');
 const { EXCHANGE_CONFIG_SCHEMA } = require('../config-settings/exchange');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { fundRoute, createIPCResolver, sendValidationErrors } = require('./route-utils');
+const { asyncRoute, fundRoute, createIPCResolver, sendValidationErrors } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -260,7 +260,7 @@ module.exports = (app, deps) => {
         });
       }
       initialConfig.regime = sanitizedRegime;
-      addFund(exchange, pair, initialConfig);
+      await addFundAsync(exchange, pair, initialConfig);
       exchangeLogger(exchange, pair, '/api/:exchange/funds').info(`ℹ️ 🆕 [${exchange}/${pair}] Fund created (productId=${resolvedProductId}, dryRun=${initialConfig.dryRun})`, {
         action: 'create-fund',
         productId: resolvedProductId,
@@ -282,7 +282,7 @@ module.exports = (app, deps) => {
   // Remove a fund. Refuses unless the fund is closed (lifecycle === 'closed')
   // and the engine is not running. Does NOT delete on-disk state files —
   // the directory must be moved or archived before this pair can be re-added.
-  app.delete('/api/:exchange/funds/:pair', (req, res) => {
+  app.delete('/api/:exchange/funds/:pair', asyncRoute(async (req, res) => {
     const { exchange } = req.params;
     const resolved = resolveConfiguredPair(exchange, req.params.pair);
     if (resolved.error) {
@@ -316,7 +316,7 @@ module.exports = (app, deps) => {
       });
     }
     try {
-      removeFund(exchange, pair);
+      await removeFundAsync(exchange, pair);
     } catch (err) {
       const status = err.code === 'FUND_LAST_REMAINING' ? 409 : err.code === 'FUND_NOT_FOUND' ? 404 : null;
       if (!status) throw err;
@@ -329,7 +329,7 @@ module.exports = (app, deps) => {
       pair,
       note: `On-disk state at data/${exchange}/${pair}/ was not deleted. Re-adding ${exchange}/${pair} is refused until that directory is moved or archived.`,
     });
-  });
+  }));
 
   // Get config for an exchange/fund
   app.get('/api/:exchange/config', fundRoute((req, res) => {

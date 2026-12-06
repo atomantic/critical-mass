@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
-  EMPTY_LOCK_GRACE_MS, tryLock, acquireLock, readLockOwner, waitForLock, sweepLocksAtColdStart,
+  EMPTY_LOCK_GRACE_MS, tryLock, acquireLock, acquireLockAsync, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
 } = require('../src/file-lock');
 
 const fixture = (t) => {
@@ -188,4 +188,81 @@ it('bounds synchronous polling by the remaining wait time', () => {
 
   assert.equal(result, null);
   assert.deepEqual(intervals, [5, 3]);
+});
+
+it('acquireLockAsync waits without blocking the event loop so timers fire and release the lock', async (t) => {
+  const lock = fixture(t);
+  const release = tryLock(lock);
+  assert.ok(release);
+
+  let timerRan = false;
+  setTimeout(() => {
+    timerRan = true;
+    release();
+  }, 15);
+
+  const next = await acquireLockAsync(lock, { waitMs: 500, pollMs: 5 });
+  assert.equal(timerRan, true, 'event-loop timer must fire while acquireLockAsync is waiting');
+  assert.ok(next);
+  next();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+it('acquireLockAsync returns null after waitMs while a live owner holds the lock', async (t) => {
+  const lock = fixture(t);
+  const release = tryLock(lock);
+  assert.ok(release);
+  assert.equal(await acquireLockAsync(lock, { waitMs: 30, pollMs: 5 }), null);
+  release();
+});
+
+it('waitForLockAsync backs off exponentially bounded by maxPollMs and remaining wait time', async () => {
+  let now = 0;
+  const intervals = [];
+  const result = await waitForLockAsync(() => null, {
+    waitMs: 50,
+    pollMs: 5,
+    maxPollMs: 15,
+    now: () => now,
+    sleep: async (ms) => { intervals.push(ms); now += ms; },
+  });
+
+  assert.equal(result, null);
+  assert.deepEqual(intervals, [5, 10, 15, 15, 5]);
+});
+
+it('withConfigWriteLockAsync and applyStagedFilesAsync wait without blocking the event loop', async (t) => {
+  const { withConfigWriteLockAsync, CONFIG_LOCK_DIR } = require('../src/config-utils');
+  const { applyStagedFilesAsync, OWNER_DIR, OWNER_PREFIX } = require('../src/restore-apply');
+
+  const dataDir = fixture(t);
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  // Config write lock contention: event-loop timer releases the lock while waiting.
+  const releaseConfig = tryLock(path.join(dataDir, CONFIG_LOCK_DIR));
+  assert.ok(releaseConfig);
+  let configTimerFired = false;
+  setTimeout(() => {
+    configTimerFired = true;
+    releaseConfig();
+  }, 15);
+  const configResult = await withConfigWriteLockAsync(dataDir, () => 'updated', 500);
+  assert.equal(configTimerFired, true);
+  assert.equal(configResult, 'updated');
+
+  // Restore ownership contention: event-loop timer releases ownership while applyStagedFilesAsync waits.
+  const stageDir = path.join(dataDir, '.restore-temp-test');
+  fs.mkdirSync(stageDir, { recursive: true });
+  fs.writeFileSync(path.join(stageDir, 'restored.txt'), 'hello');
+  const releaseRestore = tryLock(path.join(dataDir, OWNER_DIR), { candidatePrefix: path.join(dataDir, OWNER_PREFIX) });
+  assert.ok(releaseRestore);
+  let restoreTimerFired = false;
+  setTimeout(() => {
+    restoreTimerFired = true;
+    releaseRestore();
+  }, 15);
+  const applied = await applyStagedFilesAsync({ dataDir, stageDir, ownershipWaitMs: 500 });
+  assert.equal(restoreTimerFired, true);
+  assert.equal(applied.success, true);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'restored.txt'), 'utf8'), 'hello');
 });

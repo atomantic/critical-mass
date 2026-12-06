@@ -12,7 +12,7 @@ const { ARBITRAGE_CONFIG_SCHEMA } = require('../config-settings/arbitrage');
 
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app
- * @param {{arbitrageService: ReturnType<typeof import('../arbitrage/arbitrage-service').createArbitrageService>, getArbitrageConfig: () => {enabled?: boolean}, updateArbitrageConfig: (value: object) => void}} deps
+ * @param {{arbitrageService: ReturnType<typeof import('../arbitrage/arbitrage-service').createArbitrageService>, getArbitrageConfig: () => {enabled?: boolean}, updateArbitrageConfig: (value: object) => unknown}} deps
  */
 module.exports = (app, { arbitrageService, getArbitrageConfig, updateArbitrageConfig }) => {
   registerMonitorRoutes(app, '/api/arbitrage', arbitrageService, {

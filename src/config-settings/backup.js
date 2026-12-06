@@ -17,8 +17,8 @@ const BACKUP_CONFIG_SCHEMA = backup.schema;
  * @param {Parameters<typeof createSection>[1]} deps
  */
 const createBackupSettings = (deps) => {
-  const { get, update } = createSection({ key: 'backup', ...backup }, deps);
-  return { getBackupConfig: get, updateBackupConfig: update };
+  const { get, update, updateAsync } = createSection({ key: 'backup', ...backup }, deps);
+  return { getBackupConfig: get, updateBackupConfig: update, updateBackupConfigAsync: updateAsync };
 };
 
 module.exports = { createBackupSettings, BACKUP_DEFAULTS, BACKUP_INTERVAL_BOUNDS, BACKUP_CONFIG_SCHEMA };

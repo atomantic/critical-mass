@@ -14,9 +14,9 @@ const UPDOWN_CONFIG_SCHEMA = {
 };
 
 /**
- * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any }} deps
+ * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, mutateConfigAsync?: (mutator: (config: any) => void) => Promise<any> }} deps
  */
-const createUpDownSettings = ({ loadConfig, mutateConfig }) => {
+const createUpDownSettings = ({ loadConfig, mutateConfig, mutateConfigAsync }) => {
   /**
    * A missing block or key means the default. A present but invalid value
    * yields `priceSource: null` plus an error, never the default, so callers
@@ -34,18 +34,29 @@ const createUpDownSettings = ({ loadConfig, mutateConfig }) => {
     return { priceSource: null, error: `Invalid global.updown.priceSource ${JSON.stringify(stored)}; expected one of ${UPDOWN_PRICE_SOURCES.join(', ')}` };
   };
 
-  /** @param {string} name */
-  const setUpDownPriceSource = (name) => {
+  const applyPriceSource = (name) => {
     if (!UPDOWN_PRICE_SOURCES.includes(name)) {
       throw new Error(`Unknown UpDown price source ${JSON.stringify(name)}; expected one of ${UPDOWN_PRICE_SOURCES.join(', ')}`);
     }
-    mutateConfig((config) => {
+    return (config) => {
       config.global = config.global || {};
       config.global.updown = { ...(isPlainObject(config.global.updown) ? config.global.updown : {}), priceSource: name };
-    });
+    };
   };
 
-  return { getUpDownConfig, setUpDownPriceSource };
+  /** @param {string} name */
+  const setUpDownPriceSource = (name) => {
+    mutateConfig(applyPriceSource(name));
+  };
+
+  /** @param {string} name */
+  const setUpDownPriceSourceAsync = async (name) => {
+    const mutator = applyPriceSource(name);
+    if (mutateConfigAsync) await mutateConfigAsync(mutator);
+    else mutateConfig(mutator);
+  };
+
+  return { getUpDownConfig, setUpDownPriceSource, setUpDownPriceSourceAsync };
 };
 
 module.exports = { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS, UPDOWN_CONFIG_SCHEMA };
