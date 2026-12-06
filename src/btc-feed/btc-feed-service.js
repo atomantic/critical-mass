@@ -31,6 +31,9 @@ const TRADE_OUTAGE_KEEP_MS = 3_600_000;
 const SECOND_MS = 1000;
 /** A Crypto.com trade older than this on arrival (a replayed snapshot row) is not a live price. */
 const STALE_TRADE_MS = 2_000;
+/** Reject Crypto.com trades timestamped farther ahead of the local clock than this. */
+const MAX_FUTURE_MS = 5_000;
+const FUTURE_TRADE_WARN_MS = 60_000;
 const PRUNE_INTERVAL_MS = 86_400_000;
 
 /**
@@ -63,6 +66,7 @@ const createBtcFeedService = (io, {
   let lastTradeAt = null;
   /** Exchange time of the newest trade seen: a frame can list trades newest first, so later rows can be older. */
   let newestTradeTimestamp = -Infinity;
+  let futureTradeWarnedAt = -Infinity;
   /** Spans the trade source was not connected, newest last; `to` is null while still down. */
   const tradeOutages = [{ from: -Infinity, to: /** @type {number | null} */ (null) }];
   let connectedAt = 0;
@@ -152,15 +156,29 @@ const createBtcFeedService = (io, {
   };
 
   const handleCryptoTrade = (trade) => {
+    const at = now();
+    if (!Number.isFinite(trade.timestamp) || trade.timestamp - at > MAX_FUTURE_MS) {
+      if (at - futureTradeWarnedAt >= FUTURE_TRADE_WARN_MS) {
+        futureTradeWarnedAt = at;
+        const skewMs = Number.isFinite(trade.timestamp) ? trade.timestamp - at : null;
+        logger.warn(
+          skewMs !== null
+            ? `⚠️ [btc-feed] Dropped future-timestamped Crypto.com trade (${skewMs}ms ahead of local clock)`
+            : `⚠️ [btc-feed] Dropped Crypto.com trade with invalid timestamp (${trade.timestamp})`,
+          { timestamp: trade.timestamp, now: at, skewMs }
+        );
+      }
+      return;
+    }
     // The snapshot replayed on every (re)connect repeats trades already seen and old
     // ones: neither is a live price, keeps the watchdog quiet, or proves coverage.
     // Frames list trades newest first, so of several in one millisecond the first
     // handled is the newest; a later row at that time is older or a replay.
     const newer = trade.timestamp > newestTradeTimestamp;
     if (newer) newestTradeTimestamp = trade.timestamp;
-    if (newer && now() - trade.timestamp <= STALE_TRADE_MS) {
+    if (newer && at - trade.timestamp <= STALE_TRADE_MS) {
       lastTradePrice = trade.price;
-      lastTradeAt = now();
+      lastTradeAt = at;
       noteAccepted('btcUsd', trade.price);
       closeTradeOutage();
     }
@@ -235,11 +253,11 @@ const createBtcFeedService = (io, {
     openSeconds.set(t, slot);
   };
 
-  /** Write every second that is fully past, oldest first; the timer may fire late without moving a value. */
-  const flushSeconds = () => {
+  /** Write every second that is fully past (or all open seconds on stop), oldest first; the timer may fire late without moving a value. */
+  const flushSeconds = (flushAll = false) => {
     const at = now();
     for (const slot of [...openSeconds.values()].sort((x, y) => x.t - y.t)) {
-      if (slot.t + SECOND_MS > at) break;
+      if (!flushAll && slot.t + SECOND_MS > at) break;
       openSeconds.delete(slot.t);
       try {
         seconds.record(slot);
@@ -260,7 +278,7 @@ const createBtcFeedService = (io, {
     timers = [
       setInterval(emitChanges, EMIT_INTERVAL_MS),
       setInterval(() => { for (const source of sources) source.check(); }, WATCHDOG_INTERVAL_MS),
-      setInterval(flushSeconds, SECOND_MS),
+      setInterval(() => flushSeconds(), SECOND_MS),
       setInterval(prune, PRUNE_INTERVAL_MS),
     ];
     prune();
@@ -273,6 +291,7 @@ const createBtcFeedService = (io, {
     for (const timer of timers) clearInterval(timer);
     timers = [];
     for (const source of sources) source.close();
+    flushSeconds(true);
   };
 
   /** @param {number} seconds */
@@ -284,7 +303,7 @@ const createBtcFeedService = (io, {
     return () => { indexSubscribers.delete(fn); };
   };
 
-  /** Crypto.com BTC_USD trades as they arrive, unfiltered. @returns {() => void} unsubscribe */
+  /** Crypto.com BTC_USD trades as they arrive (excluding invalid or future-timestamped trades). @returns {() => void} unsubscribe */
   const subscribeTrades = (fn) => {
     tradeSubscribers.add(fn);
     return () => { tradeSubscribers.delete(fn); };
