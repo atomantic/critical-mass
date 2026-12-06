@@ -18,6 +18,7 @@ const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 const { createIncrementsCache } = require('../increments-cache');
+const { isAuthDeniedError } = require('../../health-monitor');
 
 const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
 
@@ -531,12 +532,34 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   };
 
   /**
+   * Non-auth order-state refusals from `/v1/order/cancel` (order not found,
+   * already filled/cancelled, or no longer live). Resolve `{ success: false }`
+   * per the CancelResult contract; auth denials, rate limits, maintenance,
+   * server errors, and transport errors still reject.
+   * @param {any} err
+   * @returns {boolean}
+   */
+  const isCancelOrderStateRefusal = (err) => {
+    if (!err || isAuthDeniedError(err) || err.status === 429 || err.status === 'network') return false;
+    if (err.orderNotFound) return true;
+    const reason = String(err.responseData?.reason || '');
+    const message = String(err.responseData?.message || err.message || '');
+    return /order[_\s-]*(?:not[_\s-]*(?:found|live|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed))/i.test(`${reason} ${message}`);
+  };
+
+  /**
    * Cancel an order
    * @param {string} orderId - Order ID (kept as string to preserve precision for large IDs)
    * @returns {Promise<CancelResult>} Cancel result
    */
   adapter.cancelOrder = async (orderId) => {
-    const result = await makeRestRequest('/v1/order/cancel', { order_id: orderId });
+    let result;
+    try {
+      result = await makeRestRequest('/v1/order/cancel', { order_id: orderId });
+    } catch (err) {
+      if (isCancelOrderStateRefusal(err)) return { success: false };
+      throw err;
+    }
 
     return {
       success: result.is_cancelled === true,

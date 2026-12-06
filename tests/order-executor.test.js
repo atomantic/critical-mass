@@ -10,7 +10,13 @@ after(() => isolatedData.cleanup());
 const assert = require('node:assert/strict');
 
 const { createOrderExecutor } = require('../src/order-executor');
+const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/health-monitor');
+const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
+const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { deferred } = require('./helpers/deferred');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 // Minimal config and adapter scaffolding. Only the surface area exercised
 // by these tests is filled in; everything else defaults harmlessly.
@@ -1915,5 +1921,290 @@ describe('safeCancelOrder is exposed for untracked orders (startup orphan cancel
     const adapter = { cancelOrder: async () => ({ success: true }), getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) };
     const exec = createOrderExecutor('coinbase', baseConfig(), adapter, 'BTC-USDC', {});
     assert.deepEqual(await clock.run(exec.safeCancelOrder('orphan-2')), { cancelled: false, filled: false, filledSize: 0 });
+  });
+});
+
+describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', () => {
+  it('queries getOrder and returns filled details when cancelOrder() rejects on an already-filled order', async () => {
+    let cancelCalls = 0;
+    let getOrderCalls = 0;
+    const adapter = {
+      cancelOrder: async () => {
+        cancelCalls++;
+        throw Object.assign(new Error('Crypto.com API error: NO_ACTIVE_ORDER (code: 316)'), { code: 316 });
+      },
+      getOrder: async () => {
+        getOrderCalls++;
+        return {
+          status: 'FILLED',
+          filledSize: 0.015,
+          filledValue: 1500,
+          averageFilledPrice: 100000,
+          totalFees: 3.75,
+        };
+      },
+    };
+    const exec = createOrderExecutor('cryptocom', baseConfig(), adapter, 'BTC-USD', {});
+    const result = await exec.safeCancelOrder('filled-order-1');
+    assert.deepEqual(result, {
+      cancelled: false,
+      filled: true,
+      filledSize: 0.015,
+      filledValue: 1500,
+      averageFilledPrice: 100000,
+      totalFees: 3.75,
+    });
+    assert.equal(cancelCalls, 1, 'stops immediately once getOrder confirms FILLED');
+    assert.equal(getOrderCalls, 1);
+  });
+
+  it('returns cancelled with fill details when cancelOrder() rejects on an already-cancelled order', async () => {
+    const adapter = {
+      cancelOrder: async () => {
+        throw Object.assign(new Error('Gemini API 400: Bad Request (OrderNotFound)'), { status: 400 });
+      },
+      getOrder: async () => ({
+        status: 'CANCELLED',
+        filledSize: 0.004,
+        filledValue: 400,
+        averageFilledPrice: 100000,
+        totalFees: 1.0,
+      }),
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), adapter, 'BTC-USD', {});
+    const result = await exec.safeCancelOrder('cancelled-order-1');
+    assert.deepEqual(result, {
+      cancelled: true,
+      filled: false,
+      filledSize: 0.004,
+      filledValue: 400,
+      averageFilledPrice: 100000,
+      totalFees: 1.0,
+    });
+  });
+
+  it('retries boundedly on transient cancelOrder() rejections while order stays OPEN, then succeeds or returns unresolved', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancelCalls = 0;
+    let getOrderCalls = 0;
+    const retryingAdapter = {
+      cancelOrder: async () => {
+        cancelCalls++;
+        if (cancelCalls < 2) throw Object.assign(new Error('Gemini API 503: Service Unavailable'), { status: 503 });
+        return { success: true };
+      },
+      getOrder: async () => {
+        getOrderCalls++;
+        return cancelCalls < 2
+          ? { status: 'OPEN', filledSize: 0 }
+          : { status: 'CANCELLED', filledSize: 0 };
+      },
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), retryingAdapter, 'BTC-USD', {});
+    const okResult = await clock.run(exec.safeCancelOrder('transient-ok'));
+    assert.equal(okResult.cancelled, true);
+    assert.equal(okResult.filled, false);
+    assert.equal(cancelCalls, 2);
+    assert.equal(getOrderCalls, 2);
+
+    let exhaustedCalls = 0;
+    const failingAdapter = {
+      cancelOrder: async () => {
+        exhaustedCalls++;
+        throw Object.assign(new Error('Crypto.com API 503: Service Unavailable'), { status: 503 });
+      },
+      getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
+    };
+    const exec2 = createOrderExecutor('cryptocom', baseConfig(), failingAdapter, 'BTC-USD', {});
+    const failResult = await clock.run(exec2.safeCancelOrder('transient-fail'));
+    assert.deepEqual(failResult, { cancelled: false, filled: false, filledSize: 0 });
+    assert.equal(exhaustedCalls, 3, 'initial attempt + maxAckRetries (2)');
+  });
+
+  it('propagates auth-denied errors immediately and preserves AUTH_DENIED latching', async () => {
+    const authErrors = [
+      Object.assign(new Error('Crypto.com API error: IP_ILLEGAL (code: 40103)'), { code: 40103, responseData: { code: 40103 } }),
+      Object.assign(new Error('Crypto.com API error: UNAUTHORIZED (code: 40101)'), { code: 40101, responseData: { code: 40101 } }),
+      Object.assign(new Error('Gemini API 401: Unauthorized'), { status: 401 }),
+      Object.assign(new Error('Gemini API 403: Forbidden'), { status: 403 }),
+    ];
+
+    for (const authErr of authErrors) {
+      let getOrderCalls = 0;
+      let cancelCalls = 0;
+      const healthMonitor = createHealthMonitor('cryptocom', {});
+      const rawAdapter = {
+        cancelOrder: async () => { cancelCalls++; throw authErr; },
+        getOrder: async () => { getOrderCalls++; return { status: 'FILLED', filledSize: 0.01 }; },
+      };
+      const instrumented = instrumentAdapterForHealth(rawAdapter, healthMonitor);
+      const exec = createOrderExecutor('cryptocom', baseConfig(), instrumented, 'BTC-USD', {});
+
+      await assert.rejects(() => exec.safeCancelOrder('auth-denied-order'), (err) => err === authErr);
+      assert.equal(cancelCalls, 1, 'must not retry on auth denial');
+      assert.equal(getOrderCalls, 0, 'must not fall through to getOrder on auth denial');
+      assert.equal(healthMonitor.getState().mode, 'AUTH_DENIED', 'health monitor must latch AUTH_DENIED');
+    }
+  });
+
+  it('cancelAllLadderOrders records filled rungs in unbookedFills when cancelOrder() rejects and propagates auth denial', async () => {
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        if (orderId === 'rung-filled') {
+          throw Object.assign(new Error('Crypto.com API error: NO_ACTIVE_ORDER (code: 316)'), { code: 316 });
+        }
+        if (orderId === 'rung-cancelled') {
+          throw Object.assign(new Error('Gemini API 400: Bad Request (OrderNotFound)'), { status: 400 });
+        }
+        return { success: true };
+      },
+      getOrder: async (orderId) => {
+        if (orderId === 'rung-filled') {
+          return {
+            status: 'FILLED',
+            side: 'BUY',
+            filledSize: 0.01,
+            filledValue: 900,
+            averageFilledPrice: 90000,
+            totalFees: 2.25,
+          };
+        }
+        return { status: 'CANCELLED', side: 'BUY', filledSize: 0 };
+      },
+    };
+    const exec = createOrderExecutor('cryptocom', baseConfig(), adapter, 'BTC-USD', {});
+    exec.restorePendingOrder('rung-filled', { type: 'ladder_entry', price: 90000, size: 0.01, sizeUsdc: 900, placedAt: Date.now() });
+    exec.restorePendingOrder('rung-cancelled', { type: 'ladder_entry', price: 88000, size: 0.01, sizeUsdc: 880, placedAt: Date.now() });
+
+    const sweep = await exec.cancelAllLadderOrders();
+    assert.equal(sweep.cancelled, 1);
+    assert.equal(sweep.remainingTracked, 1, 'filled rung stays tracked for polling');
+    assert.equal(sweep.unbookedFills.length, 1);
+    assert.equal(sweep.unbookedFills[0].orderId, 'rung-filled');
+    assert.equal(sweep.unbookedFills[0].filledSize, 0.01);
+    assert.equal(sweep.unbookedFills[0].cost, 902.25);
+
+    let authCancelCalls = 0;
+    const authErr = Object.assign(new Error('Crypto.com API error: IP_ILLEGAL (code: 40103)'), { code: 40103 });
+    const authExec = createOrderExecutor('cryptocom', baseConfig(), {
+      cancelOrder: async () => { authCancelCalls++; throw authErr; },
+      getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
+    }, 'BTC-USD', {});
+    authExec.restorePendingOrder('rung-1', { type: 'ladder_entry', price: 90000, size: 0.01, sizeUsdc: 900, placedAt: Date.now() });
+    authExec.restorePendingOrder('rung-2', { type: 'ladder_entry', price: 88000, size: 0.01, sizeUsdc: 880, placedAt: Date.now() });
+
+    await assert.rejects(() => authExec.cancelAllLadderOrders(), (err) => err === authErr);
+    assert.equal(authCancelCalls, 1, 'stops hammering remaining ladder rungs on auth denial');
+  });
+
+  it('recovers filled, cancelled, and transient cancel rejections end-to-end through real Crypto.com and Gemini adapters', async (t) => {
+    const clock = useVirtualClock(t);
+    const originalFetch = global.fetch;
+    const tmpKeys = path.join(os.tmpdir(), `order-exec-cancel-keys-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+    fs.writeFileSync(tmpKeys, JSON.stringify({ apiKey: 'test-key', apiSecret: 'test-secret' }));
+
+    try {
+      // 1. Crypto.com: already-filled (code 316), already-cancelled (40401), transient 503 then fill
+      const cryptocom = createCryptocomAdapter(tmpKeys);
+      const cryptocomExec = createOrderExecutor('cryptocom', baseConfig(), cryptocom, 'BTC-USD', {});
+      let cryptoCancelAttempt = 0;
+
+      global.fetch = async (_url, opts) => {
+        const req = JSON.parse(opts.body);
+        if (req.method === 'private/cancel-order') {
+          if (req.params.order_id === 'c-filled') {
+            return { ok: false, status: 500, statusText: 'Internal Server Error', text: async () => JSON.stringify({ code: 316, message: 'NO_ACTIVE_ORDER' }) };
+          }
+          if (req.params.order_id === 'c-cancelled') {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ code: 40401, message: 'NOT_FOUND' }) };
+          }
+          cryptoCancelAttempt++;
+          return { ok: false, status: 503, statusText: 'Service Unavailable', text: async () => JSON.stringify({ message: 'temporarily unavailable' }) };
+        }
+        if (req.method === 'private/get-order-detail') {
+          if (req.params.order_id === 'c-filled') {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ code: 0, result: { order_info: { order_id: 'c-filled', status: 'FILLED', quantity: '0.02', cumulative_quantity: '0.02', avg_price: '95000', cumulative_value: '1900', cumulative_fee: '3.8' } } }) };
+          }
+          if (req.params.order_id === 'c-cancelled') {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ code: 0, result: { order_info: { order_id: 'c-cancelled', status: 'CANCELED', quantity: '0.02', cumulative_quantity: '0', avg_price: '0', cumulative_value: '0', cumulative_fee: '0' } } }) };
+          }
+          return {
+            ok: true, status: 200, statusText: 'OK',
+            text: async () => JSON.stringify({
+              code: 0,
+              result: {
+                order_info: cryptoCancelAttempt < 2
+                  ? { order_id: 'c-transient', status: 'ACTIVE', quantity: '0.02', cumulative_quantity: '0' }
+                  : { order_id: 'c-transient', status: 'FILLED', quantity: '0.02', cumulative_quantity: '0.02', avg_price: '94000', cumulative_value: '1880', cumulative_fee: '2' },
+              },
+            }),
+          };
+        }
+        throw new Error(`unexpected cryptocom method ${req.method}`);
+      };
+
+      const cFilled = await clock.run(cryptocomExec.safeCancelOrder('c-filled'));
+      assert.deepEqual(cFilled, { cancelled: false, filled: true, filledSize: 0.02, filledValue: 1900, averageFilledPrice: 95000, totalFees: 3.8 });
+
+      const cCancelled = await clock.run(cryptocomExec.safeCancelOrder('c-cancelled'));
+      assert.deepEqual(cCancelled, { cancelled: true, filled: false, filledSize: 0, filledValue: 0, averageFilledPrice: 0, totalFees: 0 });
+
+      const cTransient = await clock.run(cryptocomExec.safeCancelOrder('c-transient'));
+      assert.deepEqual(cTransient, { cancelled: false, filled: true, filledSize: 0.02, filledValue: 1880, averageFilledPrice: 94000, totalFees: 2 });
+      assert.equal(cryptoCancelAttempt, 2);
+
+      // 2. Gemini: already-filled (OrderNotFound HTTP 400), already-cancelled (OrderAlreadyCancelled), transient Maintenance then cancel
+      const gemini = createGeminiAdapter(tmpKeys);
+      const geminiExec = createOrderExecutor('gemini', baseConfig(), gemini, 'BTC-USD', {});
+      let geminiCancelAttempt = 0;
+
+      global.fetch = async (url, opts) => {
+        const endpoint = new URL(url).pathname;
+        const payload = JSON.parse(Buffer.from(opts.headers['X-GEMINI-PAYLOAD'], 'base64').toString());
+        if (endpoint === '/v1/order/cancel') {
+          if (payload.order_id === 'g-filled') {
+            return { ok: false, status: 400, statusText: 'Bad Request', text: async () => JSON.stringify({ result: 'error', reason: 'OrderNotFound', message: 'Order g-filled could not be found' }) };
+          }
+          if (payload.order_id === 'g-cancelled') {
+            return { ok: false, status: 400, statusText: 'Bad Request', text: async () => JSON.stringify({ result: 'error', reason: 'OrderAlreadyCancelled', message: 'Order is already cancelled' }) };
+          }
+          geminiCancelAttempt++;
+          if (geminiCancelAttempt === 1) {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ result: 'error', reason: 'Maintenance', message: 'Try again later' }) };
+          }
+          return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ order_id: 'g-transient', is_cancelled: true }) };
+        }
+        if (endpoint === '/v1/order/status') {
+          if (payload.order_id === 'g-filled') {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ order_id: 'g-filled', symbol: 'btcusd', side: 'sell', is_live: false, is_cancelled: false, original_amount: '0.01', executed_amount: '0.01', avg_execution_price: '96000', timestampms: 1750000000000 }) };
+          }
+          if (payload.order_id === 'g-cancelled') {
+            return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ order_id: 'g-cancelled', symbol: 'btcusd', side: 'sell', is_live: false, is_cancelled: true, original_amount: '0.01', executed_amount: '0.003', avg_execution_price: '96000', timestampms: 1750000000000 }) };
+          }
+          return {
+            ok: true, status: 200, statusText: 'OK',
+            text: async () => JSON.stringify(
+              geminiCancelAttempt < 2
+                ? { order_id: 'g-transient', symbol: 'btcusd', side: 'sell', is_live: true, is_cancelled: false, original_amount: '0.01', executed_amount: '0', avg_execution_price: '0', timestampms: 1750000000000 }
+                : { order_id: 'g-transient', symbol: 'btcusd', side: 'sell', is_live: false, is_cancelled: true, original_amount: '0.01', executed_amount: '0', avg_execution_price: '0', timestampms: 1750000000000 },
+            ),
+          };
+        }
+        throw new Error(`unexpected gemini endpoint ${endpoint}`);
+      };
+
+      const gFilled = await clock.run(geminiExec.safeCancelOrder('g-filled'));
+      assert.deepEqual(gFilled, { cancelled: false, filled: true, filledSize: 0.01, filledValue: 960, averageFilledPrice: 96000, totalFees: 0 });
+
+      const gCancelled = await clock.run(geminiExec.safeCancelOrder('g-cancelled'));
+      assert.deepEqual(gCancelled, { cancelled: true, filled: false, filledSize: 0.003, filledValue: 288, averageFilledPrice: 96000, totalFees: 0 });
+
+      const gTransient = await clock.run(geminiExec.safeCancelOrder('g-transient'));
+      assert.deepEqual(gTransient, { cancelled: true, filled: false, filledSize: 0, filledValue: 0, averageFilledPrice: 0, totalFees: 0 });
+      assert.equal(geminiCancelAttempt, 2);
+    } finally {
+      global.fetch = originalFetch;
+      fs.rmSync(tmpKeys, { force: true });
+    }
   });
 });

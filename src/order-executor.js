@@ -19,6 +19,7 @@ const { createContextLogger } = require('./logger');
 const { createExecutorOrderState } = require('./executor-order-state');
 const { computeEntryBid } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
+const { isAuthDeniedError } = require('./health-monitor');
 
 /**
  * @typedef {import('./types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -240,9 +241,21 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     });
 
     for (let attempt = 0; attempt <= maxAckRetries; attempt++) {
-      const result = await adapter.cancelOrder(orderId);
+      let result;
+      try {
+        result = await adapter.cancelOrder(orderId);
+      } catch (err) {
+        if (isAuthDeniedError(err)) throw err;
+        logger.warn(`⚠️ [${exchange}] Cancel request threw for ${orderId.slice(0, 8)}: ${err?.message || err} — checking order status`, {
+          orderId,
+          attempt: attempt + 1,
+          maxAttempts: maxAckRetries + 1,
+          error: err?.message || String(err),
+        });
+        result = { success: false };
+      }
 
-      if (!result.success) {
+      if (!result?.success) {
         // Cancel call rejected — check terminal state before deciding to retry
         const status = await lookupOrderOrNull(orderId, 'cancel-rejected check');
         if (isFilledStatus(status)) {
@@ -1312,7 +1325,10 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       .filter(([, order]) => order.type === 'ladder_entry');
 
     for (const [orderId, order] of ladderOrders) {
-      const result = await safeCancelOrder(orderId).catch(() => null);
+      const result = await safeCancelOrder(orderId).catch((err) => {
+        if (isAuthDeniedError(err)) throw err;
+        return null;
+      });
       if (result?.cancelled) {
         if (result.filledSize > 0) {
           const cost = newFillCost(orderId, order, result);
