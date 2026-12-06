@@ -95,7 +95,9 @@ describe('recovery-buy sidecars (#1893)', () => {
 
   it('rejects malformed JSON, null/scalar containers and unreadable rows', () => {
     for (const bad of ['{not json', 'null', '7', '"x"', '[]', '{"trades":{}}', '{"trades":"x"}', '{"trades":[null]}',
-      '{"trades":[1]}', '{"trades":[[]]}', '{"dismissedFillOrderIds":"x"}', '']) {
+      '{"trades":[1]}', '{"trades":[[]]}', '{"dismissedFillOrderIds":"x"}',
+      '{"externalOrders":"x"}', '{"externalOrders":[null]}', '{"externalOrders":[{}]}',
+      '{"externalOrders":[{"orderId":1}]}', '{"externalOrders":[{"orderId":"   "}]}', '']) {
       const result = check(manualPath, bad);
       assert.equal(result.ok, false, `manual ${bad}`);
     }
@@ -111,6 +113,7 @@ describe('recovery-buy sidecars (#1893)', () => {
       { trades: [], dismissedFillOrderIds: [] },
       { trades: null },
       { trades: [{ id: 'mt-1', buyOrderId: 'b', status: 'buy_pending', futureField: { a: 1 } }], dismissedFillOrderIds: ['o'], extra: true },
+      { externalOrders: [{ orderId: 'outside-1', note: 'manual buy', recordedAt: 1, clientOrderId: 'c', exchangeSize: 1, ledgerSize: 0.1 }] },
       { trades: [{ id: 'legacy', sellOrderId: 's' }] },
     ];
     for (const good of goodManual) assert.deepEqual(check(manualPath, good), { ok: true });
@@ -122,6 +125,8 @@ describe('recovery-buy sidecars (#1893)', () => {
   it('exposes pure checks with reasons', () => {
     assert.match(findInvalidManualTradesReason(null), /null/);
     assert.equal(findInvalidManualTradesReason({}), null);
+    assert.match(findInvalidManualTradesReason({ externalOrders: [{}] }), /orderId/);
+    assert.equal(findInvalidManualTradesReason({ externalOrders: [] }), null);
     assert.match(findInvalidCorrectiveBuysReason({}), /not an array/);
     assert.equal(findInvalidCorrectiveBuysReason([]), null);
   });

@@ -2090,7 +2090,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * Each unaccounted order is classified own / foreign / unknown (see
    * fill-drift-classifier.js): the fund's own missed fills are published under
    * `fillDrift.own` and logged at warn; foreign activity stays at info.
-   * Dismissed Manual Trades orders are excluded. Still read-only.
+   * Dismissed Manual Trades orders, orders recorded as outside this fund, and
+   * orders whose ledger size already covers the exchange size are excluded.
+   * Still read-only.
    *
    * It also checks the second, independent way asset can go missing: the ledger
    * can be complete while the POSITION MODEL still fails to represent what the
