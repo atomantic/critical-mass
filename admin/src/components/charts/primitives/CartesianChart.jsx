@@ -81,11 +81,91 @@ function resolveSeries(series, data) {
   })
 }
 
+// Hover and keyboard state live here. The static SVG elements are created by
+// Plot and retain their identity through cursor updates.
+function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sampleCount, axesLayer, children }) {
+  const [active, setActive] = useState(null)
+  const { plot, x, layers, categoryOf } = geometry
+  const index = active?.index
+
+  const onMouseMove = (event) => {
+    if (!sampleCount) return
+    const [px, py] = localPoint(event)
+    const step = x.step()
+    const i = step ? Math.round(px / step) : 0
+    setActive({ index: Math.max(0, Math.min(sampleCount - 1, i)), y: plot.y + py })
+  }
+
+  // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples.
+  const onKeyDown = (event) => {
+    const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!delta || !sampleCount) return
+    event.preventDefault()
+    setActive((prev) => {
+      const from = prev?.index ?? (delta > 0 ? -1 : sampleCount)
+      return { index: Math.max(0, Math.min(sampleCount - 1, from + delta)), y: plot.y + plot.height / 2 }
+    })
+  }
+  const svgAccessibility = tooltip ? {
+    role: 'application',
+    tabIndex: 0,
+    'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples`,
+    onKeyDown,
+    onBlur: () => setActive(null),
+  } : {
+    role: ariaLabel ? 'img' : undefined,
+    'aria-label': ariaLabel,
+    'aria-hidden': ariaLabel ? undefined : true,
+  }
+
+  const payload = index == null ? [] : sortBy(layers
+    .filter((s) => s.values[index] != null)
+    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[index], color: seriesColor(s) })), 'name')
+  const activeX = index == null ? 0 : x(index)
+
+  return (
+    <>
+      <svg width={width} height={svgHeight} className="cartesian-chart" {...svgAccessibility}>
+        {axesLayer}
+        {index != null && <line className="cursor" x1={activeX} x2={activeX} y1={plot.y} y2={plot.y + plot.height} stroke="#ccc" />}
+        {children}
+        {index != null && layers.filter((s) => s.values[index] != null).map((s) => (
+          <circle key={s.dataKey} className="active-dot" cx={activeX} cy={s.scale(s.upper[index])} r={4} fill={seriesColor(s)} stroke="#fff" strokeWidth={2} />
+        ))}
+        {tooltip && (
+          <rect
+            className="overlay"
+            x={plot.x}
+            y={plot.y}
+            width={plot.width}
+            height={plot.height}
+            fill="none"
+            pointerEvents="all"
+            onMouseMove={onMouseMove}
+            onMouseLeave={() => setActive(null)}
+          />
+        )}
+      </svg>
+      {tooltip && (
+        // Always mounted so the live region announces each newly inspected sample.
+        <div
+          className="pointer-events-none absolute left-0 top-0 z-10"
+          aria-live="polite"
+          style={index == null ? undefined : {
+            transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
+          }}
+        >
+          {index != null && <TooltipContent active label={categoryOf(index)} payload={payload} {...tooltip} />}
+        </div>
+      )}
+    </>
+  )
+}
+
 function Plot({
   width, height, data, margin: marginOverride, xAxis = {}, yAxes = [{}], series = [],
   referenceLines = [], grid, tooltip, legend, underlay, overlay, ariaLabel,
 }) {
-  const [active, setActive] = useState(null)
   const clipId = svgId('plot-clip', useId())
   const plotClip = `url(#${clipId})`
   const [legendRef, legendSize] = useElementSize()
@@ -158,98 +238,66 @@ function Plot({
     return { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize, categoryOf }
   }, [width, svgHeight, data, margin.top, margin.right, margin.bottom, margin.left, xAxis, yAxes, series])
 
-  const { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize, categoryOf } = geometry
+  const { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize } = geometry
   const context = useMemo(() => ({ plot, x, y }), [plot, x, y])
-  const index = active?.index
-
-  const onMouseMove = (event) => {
-    if (!data.length) return
-    const [px, py] = localPoint(event)
-    const step = x.step()
-    const i = step ? Math.round(px / step) : 0
-    setActive({ index: Math.max(0, Math.min(data.length - 1, i)), y: plot.y + py })
-  }
-
-  // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples.
-  const onKeyDown = (event) => {
-    const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    if (!delta || !data.length) return
-    event.preventDefault()
-    setActive((prev) => {
-      const from = prev?.index ?? (delta > 0 ? -1 : data.length)
-      return { index: Math.max(0, Math.min(data.length - 1, from + delta)), y: plot.y + plot.height / 2 }
-    })
-  }
-  const svgAccessibility = tooltip ? {
-    role: 'application',
-    tabIndex: 0,
-    'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples`,
-    onKeyDown,
-    onBlur: () => setActive(null),
-  } : {
-    role: ariaLabel ? 'img' : undefined,
-    'aria-label': ariaLabel,
-    'aria-hidden': ariaLabel ? undefined : true,
-  }
-
-  const payload = index == null ? [] : sortBy(layers
-    .filter((s) => s.values[index] != null)
-    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[index], color: seriesColor(s) })), 'name')
-  const activeX = index == null ? 0 : x(index)
-
-  return (
-    <ChartContext.Provider value={context}>
-      <svg width={width} height={svgHeight} className="cartesian-chart" {...svgAccessibility}>
-        {grid && (
-          <Grid
-            x={plot.x}
-            y={plot.y}
-            width={plot.width}
-            height={plot.height}
-            rows={yTicks(grid.yAxisId).map(y(grid.yAxisId))}
-            columns={xTicks.map(x)}
-            stroke={grid.stroke}
-            strokeDasharray={grid.strokeDasharray}
-          />
-        )}
-        {!xAxis.hide && (
+  const axesLayer = (
+    <>
+      {grid && (
+        <Grid
+          x={plot.x}
+          y={plot.y}
+          width={plot.width}
+          height={plot.height}
+          rows={yTicks(grid.yAxisId).map(y(grid.yAxisId))}
+          columns={xTicks.map(x)}
+          stroke={grid.stroke}
+          strokeDasharray={grid.strokeDasharray}
+        />
+      )}
+      {!xAxis.hide && (
+        <Axis
+          orient="bottom"
+          transform={`translate(0,${plot.y + plot.height})`}
+          scale={x}
+          ticks={xTicks}
+          format={(i) => labels[i]}
+          labelDx={xLabelDx}
+          stroke={xAxis.stroke ?? AXIS_STROKE}
+          textFill={xAxis.tick?.fill ?? xAxis.stroke ?? AXIS_STROKE}
+          fontSize={xFontSize}
+          tickSizeOuter={0}
+          tickPadding={2}
+          offset={0}
+        />
+      )}
+      {axes.filter((axis) => !axis.hide).map((axis) => {
+        const scale = y(axis.id)
+        const right = axis.orientation === 'right'
+        const stroke = axis.stroke ?? AXIS_STROKE
+        return (
           <Axis
-            orient="bottom"
-            transform={`translate(0,${plot.y + plot.height})`}
-            scale={x}
-            ticks={xTicks}
-            format={(i) => labels[i]}
-            labelDx={xLabelDx}
-            stroke={xAxis.stroke ?? AXIS_STROKE}
-            textFill={xAxis.tick?.fill ?? xAxis.stroke ?? AXIS_STROKE}
-            fontSize={xFontSize}
+            key={axis.id}
+            orient={right ? 'right' : 'left'}
+            transform={`translate(${right ? plot.x + plot.width : plot.x},0)`}
+            scale={scale}
+            ticks={yTicks(axis.id)}
+            format={axis.tickFormatter ?? String}
+            stroke={stroke}
+            textFill={axis.tick?.fill ?? stroke}
+            fontSize={axis.tick?.fontSize ?? FONT_SIZE}
             tickSizeOuter={0}
             tickPadding={2}
             offset={0}
           />
-        )}
-        {axes.filter((axis) => !axis.hide).map((axis) => {
-          const scale = y(axis.id)
-          const right = axis.orientation === 'right'
-          const stroke = axis.stroke ?? AXIS_STROKE
-          return (
-            <Axis
-              key={axis.id}
-              orient={right ? 'right' : 'left'}
-              transform={`translate(${right ? plot.x + plot.width : plot.x},0)`}
-              scale={scale}
-              ticks={yTicks(axis.id)}
-              format={axis.tickFormatter ?? String}
-              stroke={stroke}
-              textFill={axis.tick?.fill ?? stroke}
-              fontSize={axis.tick?.fontSize ?? FONT_SIZE}
-              tickSizeOuter={0}
-              tickPadding={2}
-              offset={0}
-            />
-          )
-        })}
-        {index != null && <line className="cursor" x1={activeX} x2={activeX} y1={plot.y} y2={plot.y + plot.height} stroke="#ccc" />}
+        )
+      })}
+    </>
+  )
+
+  return (
+    <ChartContext.Provider value={context}>
+      <InteractiveSvg width={width} svgHeight={svgHeight} ariaLabel={ariaLabel}
+        tooltip={tooltip} geometry={geometry} sampleCount={data.length} axesLayer={axesLayer}>
         <ClipRect id={clipId} x={plot.x} y={plot.y} width={plot.width} height={plot.height} />
         <g clipPath={clips() ? plotClip : undefined}>{underlay}</g>
         {layers.map((s) => (
@@ -260,35 +308,7 @@ function Plot({
         ))}
         {referenceLines.map((line, i) => <ReferenceLine key={i} {...line} />)}
         {overlay}
-        {index != null && layers.filter((s) => s.values[index] != null).map((s) => (
-          <circle key={s.dataKey} className="active-dot" cx={activeX} cy={s.scale(s.upper[index])} r={4} fill={seriesColor(s)} stroke="#fff" strokeWidth={2} />
-        ))}
-        {tooltip && (
-          <rect
-            className="overlay"
-            x={plot.x}
-            y={plot.y}
-            width={plot.width}
-            height={plot.height}
-            fill="none"
-            pointerEvents="all"
-            onMouseMove={onMouseMove}
-            onMouseLeave={() => setActive(null)}
-          />
-        )}
-      </svg>
-      {tooltip && (
-        // Always mounted so the live region announces each newly inspected sample.
-        <div
-          className="pointer-events-none absolute left-0 top-0 z-10"
-          aria-live="polite"
-          style={index == null ? undefined : {
-            transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
-          }}
-        >
-          {index != null && <TooltipContent active label={categoryOf(index)} payload={payload} {...tooltip} />}
-        </div>
-      )}
+      </InteractiveSvg>
       {legend && (
         <div ref={legendRef} className="chart-legend-box">
           <Legend

@@ -105,6 +105,25 @@ describe('CartesianChart', () => {
     expect(label()).toBeUndefined()
   })
 
+  it('moves the hover cursor without rendering the candle layer again', () => {
+    stubBox(400, 200)
+    const Candles = vi.fn(() => <rect data-testid="candle" />)
+    const tickFormatter = vi.fn(String)
+    const { container } = render(<CartesianChart data={[{ v: 1 }, { v: 2 }]} height={200}
+      tooltip={{}} series={[{ dataKey: 'v' }]} xAxis={{ tickFormatter }} underlay={<Candles />} />)
+    const initialRenders = Candles.mock.calls.length
+    const initialAxisRenders = tickFormatter.mock.calls.length
+    const overlay = container.querySelector('rect.overlay')
+    fireEvent.mouseMove(overlay, { clientX: 0, clientY: 10 })
+    const firstX = container.querySelector('line.cursor').getAttribute('x1')
+    expect(tooltipRows(container)[0]).toContain('1')
+    fireEvent.mouseMove(overlay, { clientX: 330, clientY: 15 })
+    expect(container.querySelector('line.cursor').getAttribute('x1')).not.toBe(firstX)
+    expect(tooltipRows(container)[0]).toContain('2')
+    expect(Candles).toHaveBeenCalledTimes(initialRenders)
+    expect(tickFormatter).toHaveBeenCalledTimes(initialAxisRenders)
+  })
+
   it('gives a wrapped legend its measured height', () => {
     stubBox(300, 200, 48)
     const { container } = render(<CartesianChart data={[{ v: 1 }, { v: 2 }]} height={200} legend series={[{ dataKey: 'v' }]} />)
@@ -143,9 +162,11 @@ describe('BTCPriceChart', () => {
 
   it('exposes a distinct accessible name for each UpDown timeframe chart', () => {
     render(<PriceChart />)
-    const names = screen.getAllByRole('application').map(chart => chart.getAttribute('aria-label'))
-    const timeframes = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d', '1W']
-    expect(names).toEqual(timeframes.map(tf => `BTC ${tf} price chart: use the left and right arrow keys to inspect samples`))
+    const names = () => screen.getAllByRole('application').map(chart => chart.getAttribute('aria-label'))
+    const label = tf => `BTC ${tf} price chart: use the left and right arrow keys to inspect samples`
+    expect(names()).toEqual(['1m', '5m'].map(label))
+    fireEvent.click(screen.getByRole('button', { name: '1w' }))
+    expect(names()).toEqual(['1m', '1W'].map(label))
   })
 
   it('renders price ticks, a positioned reference line and a hovered-index tooltip', () => {

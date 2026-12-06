@@ -28,6 +28,18 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers() })
 
+it('keeps the initial read through the cold WebSocket handshake', async () => {
+  socket.close()
+  socket = fakeRealtime({ shared: true, autoConnect: false })
+  renderHook(() => useBtcSeconds(300))
+  await act(async () => socket.latest().accept())
+  expect(api.calls).toHaveLength(1)
+  expect(api.calls[0].signal.aborted).toBe(false)
+
+  await act(async () => socket.reconnect())
+  expect(api.calls).toHaveLength(2)
+})
+
 it('reads the window, then applies updates by second', async () => {
   const { result } = renderHook(() => useBtcSeconds(300))
   expect(api.calls[0].url).toBe('/api/btc-feed/seconds?seconds=300')

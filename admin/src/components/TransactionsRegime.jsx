@@ -10,7 +10,7 @@ import ManualTrades from './manual-trades/ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
-import { useFundStatus } from '../hooks/useFundStatus'
+import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
@@ -20,7 +20,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [fillsError, setFillsError] = useState(null)
-  const { status, unreachable, reload } = useFundStatus(exchange, pair)
+  const { header, reload } = useFundHeaderStatus(exchange, pair, { watch: true })
+  const unreachable = header.engineDown || header.statusSilent || (!header.hasStatus && Boolean(header.error))
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
@@ -90,7 +91,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     onRefresh: fetchData,
   })
 
-  const isDryRun = status?.isDryRun
   const baseCurrency = getBaseCurrency(productId || pair)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
@@ -100,6 +100,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     else { setSortField(field); setSortDir('desc') }
   }
 
+  const status = header.hasStatus ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } } : null
   const statusBanner = <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (loading) {
     return (
@@ -116,7 +117,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     <div className="space-y-4">
       {fillsError && <RetryBanner variant="inline" tone="warning" message={fillsError} onRetry={() => fetchData()} size="xs" />}
       {statusBanner}
-      {isDryRun && (
+      {header.isDryRun && (
         <div className="bg-purple-900/30 border border-purple-700/50 rounded-lg p-3 text-sm text-purple-400">
           Viewing dry-run simulated transactions
         </div>

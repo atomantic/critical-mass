@@ -202,7 +202,7 @@ function AppContent() {
         <AlertBanner />
 
         {/* Funds that still hold unconverted Simple DCA records */}
-        <LegacyDcaBanner fundKey={`${currentExchange}/${currentPair}`} />
+        <LegacyDcaBanner />
 
         <FundLifecycleDialogs
           currentExchange={currentExchange}

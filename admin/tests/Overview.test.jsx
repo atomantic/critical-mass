@@ -350,21 +350,42 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     expect(screen.queryByText('Running')).toBeNull()
   })
 
+  it('publishes staggered ticks together and keeps the latest snapshot for each fund', async () => {
+    vi.useFakeTimers()
+    replyToApi.mockImplementation(async url =>
+      Response.json({ status: url.includes('/coinbase/') ? status(100, 7) : status(900, 90) }))
+    renderOverview()
+    await act(async () => {})
+    act(() => pushStatus(status(101, 7)))
+    await act(async () => vi.advanceTimersByTimeAsync(400))
+    act(() => pushStatus(status(901, 90), 'gemini', 'ETH-USDC'))
+    act(() => pushStatus(status(102, 7)))
+    expect(screen.getByText('$100.00 cost')).toBeTruthy()
+    expect(screen.getByText('$900.00 cost')).toBeTruthy()
+    await act(async () => vi.advanceTimersByTimeAsync(600))
+    expect(screen.getByText('$102.00 cost')).toBeTruthy()
+    expect(screen.getByText('$901.00 cost')).toBeTruthy()
+  })
+
   it('allows a newer HTTP status to replace an earlier socket snapshot', async () => {
+    vi.useFakeTimers()
     const funds = [exchangeList[0]]
     replyToApi.mockResolvedValue(Response.json({ status: status(100, 7) }))
     render(<Overview funds={funds} fundsLoaded />)
-    await screen.findByText('Running')
+    await act(async () => {})
+    expect(screen.getByText('Running')).toBeTruthy()
     act(() => pushStatus(status(101, 7)))
-    expect(screen.getByText('$101.00 cost')).toBeTruthy()
+    expect(screen.queryByText('$101.00 cost')).toBeNull()
 
     replyToApi.mockResolvedValue(Response.json({ status: { ...status(102, 7), isRunning: false } }))
     await act(async () => {
       socket.reconnect()
       socket.reconnect()
     })
-    expect(await screen.findByText('Stopped')).toBeTruthy()
+    expect(screen.getByText('Stopped')).toBeTruthy()
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(screen.getByText('$102.00 cost')).toBeTruthy()
+    expect(screen.queryByText('$101.00 cost')).toBeNull()
   })
 
   it('replaces running-only fields when transitioning to stopped', async () => {

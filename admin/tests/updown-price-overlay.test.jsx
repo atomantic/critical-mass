@@ -81,16 +81,23 @@ describe('PriceChart overlay toggle', () => {
     const toggle = screen.getByRole('button', { name: 'Show Coinbase' })
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
     const charts = latestCharts()
-    expect(charts).toHaveLength(11)
+    expect(charts).toHaveLength(2)
     for (const props of charts) expect(props.overlay).toMatchObject({ label: 'Coinbase' })
 
-    // The other venue's live tick reaches the forming bucket.
-    act(() => emit({ price: 90_000, timestamp: Date.now(), priceSource: 'cryptocom', overlay: { source: 'coinbase', price: 89_994.4, at: Date.now() } }))
-    for (const props of latestCharts()) expect(props.overlay.livePrice).toBe(89_994.4)
+    // The other venue's live tick reaches the forming bucket without changing chart headers.
+    const firstAt = Date.now()
+    act(() => emit({ price: 90_000, timestamp: Date.now(), priceSource: 'cryptocom', overlay: { source: 'coinbase', price: 89_994.4, at: firstAt } }))
+    latestCharts().forEach((props, i) => {
+      expect(props.overlay.livePrice).toBe(89_994.4)
+      expect(props.headerLabel).toBe(charts[i].headerLabel)
+    })
 
     fireEvent.click(toggle)
     for (const props of latestCharts()) expect(props.overlay).toBeUndefined()
     expect(storage.values.get('updown.showOverlay')).toBe('false')
+    const renders = captured.charts.length
+    act(() => emit({ overlay: { source: 'coinbase', price: 89_995, at: firstAt + 5000 } }))
+    expect(captured.charts).toHaveLength(renders)
 
     unmountRendered()
     captured.charts = []
