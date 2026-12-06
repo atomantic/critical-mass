@@ -127,8 +127,8 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    * @param {number} currentBid - Current best bid
    * @param {number} currentAsk - Current best ask
    * @param {number} [retryCount=0] - Current retry attempt (unused in dry-run, for API compatibility)
-   * @param {number} [effectiveOffsetBps] - Optional dynamic offset (defaults to config.entryOffsetBps)
-   * @param {number} [staleMs] - Optional per-order adaptive stale timeout (matches live executor)
+   * @param {number|null} [effectiveOffsetBps] - Optional dynamic offset (defaults to config.entryOffsetBps)
+   * @param {number|null} [staleMs] - Optional per-order adaptive stale timeout (matches live executor)
    * @param {Object} [options]
    * @param {() => boolean} [options.isAdmitted] - Entry admission (matches live executor, #1009)
    * @returns {Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>}
@@ -334,7 +334,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     const buyFills = filledOrders.filter(o => (o.type === 'entry' || o.type === 'ladder_entry') && o.side === 'buy');
     if (buyFills.length === 0) return 0;
 
-    const totalValue = buyFills.reduce((sum, o) => sum + (o.fillPrice * o.size), 0);
+    const totalValue = buyFills.reduce((sum, o) => sum + ((o.fillPrice ?? 0) * o.size), 0);
     const totalSize = buyFills.reduce((sum, o) => sum + o.size, 0);
     return totalSize > 0 ? totalValue / totalSize : 0;
   };
@@ -409,7 +409,8 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? honors an explicit 0 (zero-fee dry run)
     const avgEntryPrice = avgBuyPrice || getAverageEntryPrice() || roundedPrice;
     const entryNotional = roundedQty * avgEntryPrice;
-    const hasBodyBasis = bodyAssetQty > 0 && Number.isFinite(bodyCostBasis);
+    const hasBodyBasis = bodyAssetQty != null && bodyAssetQty > 0
+      && typeof bodyCostBasis === 'number' && Number.isFinite(bodyCostBasis);
     const costBasis = hasBodyBasis
       ? bodyCostBasis * (roundedQty / bodyAssetQty)
       : entryNotional + (entryNotional * feeRate);

@@ -215,8 +215,9 @@ const attributeOrphanFills = ({ cycleMap, orphanFills, liveCycleId, liveStartTs 
   const components = new Map();
   orphanFills.forEach((fill, i) => {
     const root = find(i);
-    if (!components.has(root)) components.set(root, []);
-    components.get(root).push(fill);
+    const component = components.get(root);
+    if (component) component.push(fill);
+    else components.set(root, [fill]);
   });
 
   // Pass 1: linkage (same order, then buy↔sell links) against cycled fills.
@@ -549,6 +550,7 @@ const resolveLiveCycleStartTs = (cycleMap, liveCycleId, liveCycleStartedAt) => {
   // order creation) must not drag the fold boundary back over unrelated
   // history.
   if (liveCycleStartedAt !== null) return liveCycleStartedAt;
+  /** @type {number|null} */
   let startTs = null;
   for (const fill of cycleMap.get(liveCycleId) || []) {
     const ts = Number(fill.timestamp);
@@ -621,8 +623,9 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     liveStartTs: resolveLiveCycleStartTs(cycleMap, liveCycleId, liveCycleStartedAt),
   });
   for (const { fill, cycleId } of attributed) {
-    if (!cycleMap.has(cycleId)) cycleMap.set(cycleId, []);
-    cycleMap.get(cycleId).push(fill);
+    const cycle = cycleMap.get(cycleId);
+    if (cycle) cycle.push(fill);
+    else cycleMap.set(cycleId, [fill]);
   }
   // Order-level annotations live on EVERY row of an order (TP placement,
   // body annotation and #607 consumption all write per-orderId), so a
@@ -654,8 +657,9 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     }
   }
 
+  /** @type {number|null} */
   let projectedCycleBuys = null;
-  if (liveCount > 0) {
+  if (liveCycleId && liveCount > 0) {
     const buyOrderIds = new Set();
     for (const fill of cycleMap.get(liveCycleId) || []) {
       if (fill.side === 'buy' && (includeBodyOwnedBuys || !isBodyOwnedFill(fill))) {
@@ -689,6 +693,7 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
     if (isCompletedCycle(cycleFills, cycleCompletionRatio)) completedCycleIds.push(cycleId);
   }
   let orphansFixed = attributed.length;
+  /** @type {string|null} */
   let adoptedCycleId = null;
   for (const { cycleId, fills: cycleFills } of orphanCycles) {
     orphansFixed += cycleFills.length;
@@ -725,6 +730,7 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
   // Renumber cycles only when orphan fills created new (recovered) cycle
   // IDs that need sequential numbering. Attributing orphans into existing
   // cycles creates no new IDs, so it keeps IDs stable.
+  /** @type {ReturnType<typeof buildCycleRenumberingMap>|null} */
   let renumbering = null;
   /** @type {Object<string, string>} */
   const idMap = {};
@@ -736,10 +742,10 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
       if (oldId !== newId) idMap[oldId] = newId;
     }
     for (const detail of cycleDetails) {
-      if (renumbering.idMap.has(detail.cycleId)) detail.cycleId = renumbering.idMap.get(detail.cycleId);
+      detail.cycleId = renumbering.idMap.get(detail.cycleId) ?? detail.cycleId;
     }
-    if (activeCycleId && renumbering.idMap.has(activeCycleId)) {
-      activeCycleId = renumbering.idMap.get(activeCycleId);
+    if (activeCycleId) {
+      activeCycleId = renumbering.idMap.get(activeCycleId) ?? activeCycleId;
     }
   }
 

@@ -23,13 +23,13 @@
     "pm2:logs": "pm2 logs critical-mass",
     "pm2:status": "pm2 status",
     "cli:debug": "node index.js debug",
-    "install:all": "npm install && cd admin && npm install",
+    "install:all": "npm ci && npm ci --prefix admin",
     "test": "node scripts/test.js",
     "test:browser-smoke": "node scripts/admin-react19-browser-smoke.js",
     "test:admin": "node scripts/check-install.js admin && npm test --prefix admin",
     "lint:admin": "node scripts/check-install.js admin && npm run lint --prefix admin",
     "test:all": "npm test && npm run test:admin",
-    "typecheck": "node scripts/check-install.js && tsc --noEmit -p jsconfig.json",
+    "typecheck": "node scripts/check-install.js && tsc -p jsconfig.json && tsc -p tsconfig.strict.json",
     "check": "node scripts/check.js"
   },
   "keywords": [

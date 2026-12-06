@@ -224,10 +224,10 @@
 
 /**
  * @typedef {Object} OrderFill
- * @property {string} tradeId - Trade ID
- * @property {string} orderId - Order ID
- * @property {string} productId - Product ID
- * @property {string} side - Trade side
+ * @property {string|undefined} tradeId - Trade ID
+ * @property {string|undefined} orderId - Order ID
+ * @property {string|undefined} productId - Product ID
+ * @property {string|undefined} side - Trade side
  * @property {number} price - Fill price
  * @property {number} size - Fill size in base currency
  * @property {number} sizeInQuote - Fill size in quote currency
@@ -236,7 +236,7 @@
  * @property {number} rebate - Rebate received
  * @property {number} netFee - Net fee (commission - rebate)
  * @property {string} tradeTime - ISO timestamp of trade
- * @property {string} liquidityIndicator - MAKER or TAKER
+ * @property {string|undefined} liquidityIndicator - MAKER or TAKER
  */
 
 // ============================================================================
@@ -625,7 +625,7 @@
  * @property {(orderId: string) => void} markSettled
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number}) => Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string}>} placeBodyTpOrder
- * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
+ * @property {(bodyId: string, tpOrderId?: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
  * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders

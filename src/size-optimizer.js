@@ -250,7 +250,8 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
     const newMaxUsdcDeployed = roundUSDC(limitedDeployment);
 
     // Optionally adjust max cycle buys based on historical data
-    let newMaxCycleBuys = undefined;
+    /** @type {number|undefined} */
+    let newMaxCycleBuys;
     if (config.sizeAutoCycleBuys && recentCycles.length >= 10) {
       // Use p90 steps * 1.5 as buffer, with min/max bounds
       const proposedSteps = Math.ceil(p90StepsUsed * 1.5);

@@ -32,7 +32,10 @@ const mode = process.argv[2];
 const control = process.argv[3];
 const owners = process.argv.slice(4);
 const tmp = process.env.TMPDIR;
-const ready = () => console.log('READY ' + tmp);
+const ready = () => {
+  if (process.env.ADVANCE_RUN_DEADLINE === '1') fs.writeFileSync(path.join(control, 'ready'), '');
+  console.log('READY ' + tmp);
+};
 
 // Watch the test worker and its Node test runner. The launcher and listener
 // can outlive their immediate parents, and SIGKILL can leave control in place.
@@ -99,7 +102,8 @@ if (mode === 'leak' || mode === 'fail') {
 }
 `;
 
-describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
+// These cases start real Node processes, some with a short owned-run deadline.
+describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
   /**
    * Per-test state: a private TMPDIR parent for the runners, a control directory
    * (fixture <-> test files, outside runner roots) and a launcher script.
@@ -115,10 +119,28 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     const launcher = path.join(control, 'launch.js');
     fs.writeFileSync(launcher, `
       const { runOwned } = require(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'test.js'))});
+      const killGraceMs = Number(process.env.KILL_GRACE_MS) || 10000;
+      let readiness;
+      if (process.env.ADVANCE_RUN_DEADLINE === '1') {
+        const { existsSync } = require('node:fs');
+        const { mock } = require('node:test');
+        mock.timers.enable({ apis: ['setTimeout'] });
+        // Advance the runner's deadline only after the child has installed
+        // its real signal handlers. Process startup uses the real clock.
+        readiness = setInterval(() => {
+          if (!existsSync(${JSON.stringify(path.join(control, 'ready'))})) return;
+          clearInterval(readiness);
+          mock.timers.tick(Number(process.env.CRITICAL_MASS_TEST_RUN_TIMEOUT_MS));
+          if (process.argv[2] === 'stubborn') mock.timers.tick(killGraceMs);
+        }, 10);
+      }
       runOwned({
         childArgs: [${JSON.stringify(path.join(control, 'fixture.js'))}, process.argv[2], ${JSON.stringify(control)}, ...${JSON.stringify(FIXTURE_OWNER_PIDS)}],
-        killGraceMs: Number(process.env.KILL_GRACE_MS) || 10000,
-      }).then((code) => { process.exitCode = code; });
+        killGraceMs,
+      }).then((code) => {
+        clearInterval(readiness);
+        process.exitCode = code;
+      });
     `);
 
     t.after(() => {
@@ -247,7 +269,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
 
   it('bounds a stubborn child with the whole-run deadline and removes its process group', { timeout: 10000 }, async (t) => {
     const { control, ownedRoots, start } = setup(t);
-    const run = start('stubborn', { KILL_GRACE_MS: '50', CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500' });
+    const run = start('stubborn', { KILL_GRACE_MS: '50', CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500', ADVANCE_RUN_DEADLINE: '1' });
     assert.deepEqual(await run.exit, { code: 128 + os.constants.signals.SIGKILL, signal: null });
     assert.equal(run.stderr(), 'test runner: run exceeded the 1500 ms limit\n');
     const pid = Number(fs.readFileSync(path.join(control, 'group-pid'), 'utf8'));
@@ -257,7 +279,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
 
   it('reports a failed run even when the child exits cleanly after deadline SIGTERM', { timeout: 10000 }, async (t) => {
     const { control, ownedRoots, start } = setup(t);
-    const run = start('graceful', { CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500' });
+    const run = start('graceful', { CRITICAL_MASS_TEST_RUN_TIMEOUT_MS: '1500', ADVANCE_RUN_DEADLINE: '1' });
     assert.equal(await run.signalled, true);
     fs.writeFileSync(path.join(control, 'release'), '');
     assert.deepEqual(await run.exit, { code: 1, signal: null });
@@ -324,8 +346,8 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     assert.equal(args[8], '--test-name-pattern=foo', 'Node options must precede test file paths');
     assert.ok(args.some((arg) => arg === `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`));
     assert.ok(!defaultChildArgs(['--test-reporter=spec']).some((arg) => arg.includes('quiet-reporter')));
-    const onDisk = fs.readdirSync(path.join(REPO_ROOT, 'tests')).filter((n) => n.endsWith('.test.js'));
-    assert.equal(args.filter((a) => a.endsWith('.test.js')).length, onDisk.length);
+    const explicit = parseSelection([path.join(REPO_ROOT, 'tests')]);
+    assert.deepEqual(args.filter((a) => a.endsWith('.test.js')), explicit.files);
     assert.equal(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts.test, 'node scripts/test.js');
   });
 
@@ -416,7 +438,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     const { control, ownedRoots, parent, spawned } = setup(t);
     const repo = path.join(control, 'option-repo');
     fs.mkdirSync(path.join(repo, 'scripts/lib'), { recursive: true });
-    fs.mkdirSync(path.join(repo, 'tests'));
+    fs.mkdirSync(path.join(repo, 'tests/nested'), { recursive: true });
     for (const file of ['scripts/test.js', 'scripts/check-install.js']) {
       fs.copyFileSync(path.join(REPO_ROOT, file), path.join(repo, file));
     }
@@ -426,7 +448,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
     fs.writeFileSync(path.join(repo, 'tests/quiet-console.js'), '');
     fs.copyFileSync(path.join(REPO_ROOT, 'tests/isolated-data-root.js'), path.join(repo, 'tests/isolated-data-root.js'));
     fs.writeFileSync(path.join(repo, 'tests/skip-fsync.js'), '');
-    fs.writeFileSync(path.join(repo, 'tests/selection.test.js'), `
+    fs.writeFileSync(path.join(repo, 'tests/nested/selection.test.js'), `
       const { test } = require('node:test');
       test('chosen', () => {
         // Concurrent test files must not share a data root.

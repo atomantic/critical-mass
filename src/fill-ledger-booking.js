@@ -32,6 +32,7 @@ const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, b
    */
   const getSellBooking = (orderId) => {
     if (!orderId) return null;
+    /** @type {import("./types").Fill|null} */
     let annotated = null;
     let annotatedSize = 0;
     for (const f of rowsOfOrder(orderId)) {
@@ -41,14 +42,15 @@ const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, b
     }
     if (!annotated) return null;
     const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-    const hasMarker = Number.isFinite(annotated.bodyBookedSize);
+    const marker = annotated.bodyBookedSize;
+    const hasMarker = typeof marker === 'number' && Number.isFinite(marker);
     return {
       bodyPnl: num(annotated.bodyPnl),
       bodyCostBasis: num(annotated.bodyCostBasis),
       bodyBtcQty: num(annotated.bodyBtcQty),
       bodyHoldbackAsset: num(annotated.bodyHoldbackAsset),
       bodyReservesSoldAsset: num(annotated.bodyReservesSoldAsset),
-      bookedSize: hasMarker ? annotated.bodyBookedSize : roundAsset(annotatedSize),
+      bookedSize: hasMarker ? marker : roundAsset(annotatedSize),
       hasMarker,
     };
   };
@@ -143,6 +145,7 @@ const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, b
   const getBuyOrderConsumption = (orderId) => {
     let size = 0;
     let cost = 0;
+    /** @type {Record<string, number>|null} */
     let consumedBy = null;
     let consumedCostFraction;
     let found = false;
@@ -264,7 +267,7 @@ const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, b
    */
   const claimCapitalCredit = (orderId, creditedSize, { replay = false } = {}) => {
     if (!orderId) return true;
-    const sized = Number.isFinite(creditedSize);
+    const sized = typeof creditedSize === 'number' && Number.isFinite(creditedSize);
     let matched = false;
     let credited = false;
     let creditedUpTo = -Infinity;

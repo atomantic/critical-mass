@@ -222,6 +222,7 @@ const groupFillsByOrder = (fills) => {
  * and closest in time (a body TP is placed right after its buy).
  */
 const matchBuyForSell = (sellFill, buyFills, unavailable, sizer) => {
+  /** @type {typeof buyFills[number]|null} */
   let best = null;
   for (const buy of buyFills) {
     if (unavailable.has(buy.orderId) || buy.sellOrderId) continue;

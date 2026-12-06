@@ -1,15 +1,62 @@
-# Authenticated route-load and idle-network audit
+# React 19 admin rendering
 
-Run the rendered protected shell against a disposable synthetic installation:
+The admin app uses React and React DOM 19, React Three Fiber 9, and Three.js.
+Check their renderer peer compatibility when upgrading; `admin/package.json`
+and its lockfile are the source of truth for installed versions.
+
+Drei, React Three Postprocessing, and the runtime icon package have been removed.
+The celestial renderer uses local `OrbitControlsLite`, `Html`, and `Starfield`
+components. `BloomEffect` wraps Three.js's own `EffectComposer` and
+`UnrealBloomPass` addons; icons live in `admin/src/components/icons/` with their
+upstream license. Maintain these local owners when changing rendering behavior.
+
+Charts have no third-party charting dependency. `admin/src/lib/chart-math.js`
+owns the scales, nice ticks, local-time ticks, monotone-x paths, bins and
+time formatting (ported from d3 7.9), and `admin/src/components/charts/primitives/`
+owns the axis, grid, tooltip, legend, reference-line and responsive pieces
+plus `CartesianChart`, the line/area frame the BTC price and
+scorecard charts use. BTC candles, Atomoku clouds and signal markers read
+that frame's own scales through `usePriceChartCoordinates`. The main price
+chart uses a unique index category and formats ticks/tooltips with the
+original time label, so repeated labels across days occupy distinct
+coordinates.
+
+`admin/tests/fixtures/d3-parity.json` is the frozen output of d3 and of the
+former d3 charts for flat, monotonic, spiky, two-point, one-point and empty
+fixtures (`admin/tests/fixtures/chart-series.js`); `chart-math-parity` and
+`chart-parity` hold the owned code to it within 1e-6. d3 is no longer
+installed, so the snapshot cannot be regenerated — add new fixture cases
+rather than editing the existing ones. The legacy Simple DCA chart cases were
+removed with those charts; the remaining fixtures are unchanged.
+
+Run the ordinary tests and production build:
 
 ```sh
-node scripts/perf-browser-audit.js --json > /tmp/cm-browser-performance.json
+npm test
+npm run test:admin
+npm run build
 ```
 
-Requires installed root/admin dependencies and Chrome or Chromium. The runner finds common macOS/Linux
-executables; set `CM_PERF_CHROME` to another installed executable. It never installs dependencies or downloads
-a browser. Worktree dependency links are supported. A quick `--idle-seconds 1` run exercises navigation but
-always reports **UNVERIFIED** rather than passing the 60-second performance requirement.
+For browser rendering, with Chrome/Chromium already installed:
+
+```sh
+npm run test:browser-smoke
+node scripts/perf-browser-audit.js --json
+```
+
+Set `CM_PERF_CHROME` to an installed Chrome executable if automatic discovery
+does not find one. Neither command downloads a browser. The rendering smoke
+builds a dedicated synthetic fixture in external temporary storage, binds an
+ephemeral loopback HTTP server, and uses a separate disposable browser profile.
+It checks StrictMode, repeated-label candle/cloud/signal coordinates, responsive
+resize, the actual BTC chart and candle hook, all Celestial tiers with actual
+WebGL draw calls, empty data and unmount cleanup. Missing Chrome or WebGL fails
+the smoke check. It never contacts an exchange or reads operator credentials/data.
+
+## Authenticated route-load and idle-network audit
+
+The audit requires 60 idle seconds for a performance verdict. An
+`--idle-seconds 1` run exercises navigation and reports **UNVERIFIED**.
 
 The runner builds a temporary copy of the actual UI, starts the actual gateway on an ephemeral loopback
 port, and connects three real engine IPC servers with synthetic read handlers and telemetry. It generates
@@ -70,10 +117,3 @@ Live measurements require an already authorized operator session for the install
 5. Report the browser/version, date, route sequence, idle duration, cache setting, request counts, transfer/decoded totals by redacted endpoint pattern, maximum overlap, useful-content time, and websocket aggregate totals. Note missing metrics as **UNVERIFIED** and distinguish estimates from directly displayed totals. Never save or share HAR files, request/response bodies, headers, cookies, screenshots, or traces because they may contain credentials or private records.
 
 This procedure reports observations from one existing session; it does not make live changes or establish a production-wide baseline. The fixture runner above remains synthetic and cannot produce these live measurements. Recheck route and listener behavior before comparing measurements across revisions.
-
-The dashboard and fund views above no longer use recurring data-read intervals (admin ESLint rejects `setInterval` outside reviewed UI-only timers). The AI run viewer still polls active runs with a completion-scheduled timeout. The older
-`node scripts/perf-route-audit.js` replay still issues a periodic Transactions read (`--poll-seconds`) to model
-repeated reads, which no longer reflects the UI. It is a supplemental protocol replay. It accepts an
-isolated miniature gateway or `CM_PERF_TOKEN` with `--base-url`, but does not render the shell or exercise
-real engine IPC. Even when its assertions succeed it now reports **UNVERIFIED** for end-to-end performance.
-Its HTTP response timing must not be interpreted as useful-content paint time.

@@ -74,9 +74,11 @@ const createEngineStatePersistence = ({
       positionState.macroRegime = macroRegime.getState();
     }
 
+    const executor = getOrderExecutor();
+    if (!executor.exportState) throw new Error('Dry-run executor cannot export state');
     return {
       isDryRun: true,
-      executor: getOrderExecutor().exportState(),
+      executor: executor.exportState(),
       position: { ...positionState },
       configOverrides: Object.fromEntries(DRY_RUN_CONFIG_KEYS.filter(k => config[k] !== undefined).map(k => [k, config[k]])),
       tpOptimizer: tpOptimizer.exportState(),
@@ -132,7 +134,9 @@ const createEngineStatePersistence = ({
     if (!savedState || !savedState.isDryRun) return false;
 
     // Restore executor state
-    getOrderExecutor().importState(savedState.executor);
+    const executor = getOrderExecutor();
+    if (!executor.importState) throw new Error('Dry-run executor cannot import state');
+    executor.importState(savedState.executor);
 
     // Restore position state
     if (savedState.position) {
@@ -259,7 +263,7 @@ const createEngineStatePersistence = ({
    * @returns {boolean} Whether counters were resynced
    */
   const resyncLiveCycleCountersAfterRecalc = (recalc) => {
-    if (!(recalc?.liveCycleOrphansAttributed > 0)) return false;
+    if (!((recalc?.liveCycleOrphansAttributed ?? 0) > 0)) return false;
     const before = { cycleBuys: positionState.cycleBuys, totalAsset: positionState.totalAsset };
     const rebuilt = fillLedger.rebuildPositionFromFills();
     // A recovered buy that is newer than the entry clock moves it, so the
@@ -471,13 +475,13 @@ const createEngineStatePersistence = ({
       || (pos.orphanGate && pos.orphanGate.orders && Object.keys(pos.orphanGate.orders).length > 0)
       || pos.pendingCycleResetFor
       || (pos.lifecycle && pos.lifecycle !== LIFECYCLE.ACTIVE)
-      || pos.depositedCapital > 0
-      || pos.initialCapital > 0
+      || (pos.depositedCapital ?? 0) > 0
+      || (pos.initialCapital ?? 0) > 0
       || pos.engineStartTime != null
       || pos.drawdownGuard != null
       || pos.scalingDisabled
       || pos.macroRegime != null
-      || pos._saveVersion > 0
+      || (pos._saveVersion ?? 0) > 0
     );
     if (!hasMeaningfulState) {
       logger.info(`ℹ️ [${exchange}] No saved live state or empty position`);

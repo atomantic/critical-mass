@@ -8,9 +8,30 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const exchanges = require('../../src/exchanges');
-const { syntheticFills } = require('./perf-fixture');
 const ROOT = path.resolve(__dirname, '../..');
 const FUNDS = [['coinbase', 'BTC-USDC'], ['coinbase', 'ETH-USDC'], ['gemini', 'BTCUSD'], ['cryptocom', 'CRO_USD']];
+
+function syntheticFills(count, startMs = Date.UTC(2025, 0, 1)) {
+  const fills = [];
+  for (let i = 0; i < count; i++) {
+    const cycle = Math.floor(i / 10) + 1;
+    const sell = i % 10 === 9;
+    fills.push({
+      tradeId: `synthetic-trade-${i}`,
+      orderId: `synthetic-${i}`,
+      side: sell ? 'sell' : 'buy',
+      price: 50000 + (i % 500),
+      size: 0.001,
+      quoteAmount: (50000 + (i % 500)) * 0.001,
+      fee: 0.1,
+      netFee: 0.1,
+      timestamp: startMs + i * 60000,
+      cycleId: `cycle-${cycle}`,
+    });
+  }
+  return fills;
+}
+
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const freePort = async () => {
   const server = net.createServer();

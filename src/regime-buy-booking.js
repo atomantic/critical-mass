@@ -46,12 +46,12 @@ const createBuyBooking = ({
    */
   const retireTrackedEntry = (orderId) => {
     let changed = false;
-    if (positionState.pendingEntryOrders?.length > 0) {
+    if (positionState.pendingEntryOrders?.length) {
       const before = positionState.pendingEntryOrders.length;
       positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter(e => e.orderId !== orderId);
       changed = positionState.pendingEntryOrders.length !== before;
     }
-    if (positionState.pendingLadderOrders?.length > 0) {
+    if (positionState.pendingLadderOrders?.length) {
       const before = positionState.pendingLadderOrders.length;
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);
       changed = changed || positionState.pendingLadderOrders.length !== before;
@@ -242,6 +242,8 @@ const createBuyBooking = ({
   };
 
   // Resolve bookable rows and register dedup before any body mutation or await.
+  /** @returns {{skip: 'no-fills'|'settled'|'duplicate'|'recommit'} |
+   *   {skip?: undefined, batch: import('./types').Fill[], bookedTradeIds: Set<string>, hasBookableBuyFills: boolean}} */
   const resolveBuyBookingBatch = (fillData, {
     ingestedFills, isTerminalFill, keepEntryTracked, dedupRef, fillsToAggregate,
   }) => {
@@ -300,7 +302,7 @@ const createBuyBooking = ({
       batch: bookingBatch, withheldQty, shortfall: measuredShortfall,
     } = boundRecoveredBuyRows(
       collectBuyBookingBatch(fillLedger.getFillsForOrder(fillData.orderId), ingestedFills),
-      ingestedFills, positionState.celestialBodies, fillData.orderId,
+      ingestedFills, positionState.celestialBodies ?? [], fillData.orderId,
       fillLedger.getBuyOrderConsumption(fillData.orderId)
     );
     if (withheldQty > 0) {
@@ -309,7 +311,7 @@ const createBuyBooking = ({
       });
     }
     if (bookingBatch.length === 0
-      && !isBuyAlreadyCommitted(positionState.celestialBodies, fillData.orderId)) {
+      && !isBuyAlreadyCommitted(positionState.celestialBodies ?? [], fillData.orderId)) {
       logger.info(`⏭️ [${exchange}] Buy ${fillData.orderId} holds only tranches a retired body already settled and no new fills — nothing to book`);
       return { skip: 'settled' };
     }
@@ -358,7 +360,7 @@ const createBuyBooking = ({
     // when a body owns the order, or its quantity / TP sizing loses the tranche.
     if (shouldSkipOwnedBuyRecommit({
       hasBookableRows: hasBookableBuyFills,
-      bodies: positionState.celestialBodies,
+      bodies: positionState.celestialBodies ?? [],
       orderId: fillData.orderId,
     })) {
       logger.info(`⏭️ [${exchange}] Buy ${fillData.orderId} already owned by a body and no bookable rows remain — skipping re-commit (retry after partial failure); reconcile will repair any missing TP`);
@@ -381,24 +383,24 @@ const createBuyBooking = ({
     linkBookedBuyRows, commitBuyAccounting, finishBooking,
   }) => {
     const isMerge = Boolean(mergeTarget);
+    const bodies = positionState.celestialBodies ??= [];
     let body;
-    if (isMerge) {
+    if (mergeTarget) {
       body = celestialHierarchy.mergeIntoBody(mergeTarget, newBuy, config.maxUsdcDeployed, undefined, logger);
       markReshaped(body, Date.now());
-      const idx = positionState.celestialBodies.findIndex(b => b.id === body.id);
-      if (idx !== -1) positionState.celestialBodies[idx] = body;
+      const idx = bodies.findIndex(b => b.id === body.id);
+      if (idx !== -1) bodies[idx] = body;
     } else {
       body = celestialHierarchy.createNewBody(newBuy, orderId);
-      positionState.celestialBodies = positionState.celestialBodies || [];
-      positionState.celestialBodies.push(body);
+      bodies.push(body);
     }
     const annotate = () => linkBookedBuyRows({ isBodyOwned: true, bodyId: body.id, bodyTier: body.tier });
-    if (isMerge) {
+    if (mergeTarget) {
       annotate();
-      celestialHierarchy.checkPromotions(positionState.celestialBodies, config.maxUsdcDeployed, logger);
-      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+      celestialHierarchy.checkPromotions(bodies, config.maxUsdcDeployed, logger);
+      celestialHierarchy.syncPositionState(positionState, bodies);
     } else {
-      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+      celestialHierarchy.syncPositionState(positionState, bodies);
       annotate();
     }
     commitBuyAccounting();
@@ -458,7 +460,7 @@ const createBuyBooking = ({
     // cycleBuys counts buy ORDERS filled in the cycle, and one order that
     // fills across multiple events is a single buy. A brand-new
     // order increments; an advancing partial only refreshes entry tracking.
-    const orderAlreadyOwned = isBuyAlreadyCommitted(positionState.celestialBodies, fillData.orderId);
+    const orderAlreadyOwned = isBuyAlreadyCommitted(positionState.celestialBodies ?? [], fillData.orderId);
 
     // Prepare before merge awaits; commit only once the body owns the buy.
     const commitBuyAccounting = createBuyAccountingCommit({
@@ -511,7 +513,7 @@ const createBuyBooking = ({
     const booking = resolveBuyBookingBatch(fillData, {
       ingestedFills, isTerminalFill, keepEntryTracked, dedupRef, fillsToAggregate,
     });
-    if (booking.skip) {
+    if (!('batch' in booking)) {
       if (!keepEntryTracked && ['settled', 'recommit'].includes(booking.skip)) {
         retireTrackedEntry(fillData.orderId);
         getOrderExecutor().handleOrderFill(fillData.orderId);
@@ -561,7 +563,7 @@ const createBuyBooking = ({
       let cancelResult;
       let cancellation;
       try {
-        cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, pendingSnapTp);
+        cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, pendingSnapTp ?? undefined);
         cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
       } catch (err) {
         if (pendingSnapTp && pendingMergeTpOrders.get(pendingSnapTp) === pendingSnap) {

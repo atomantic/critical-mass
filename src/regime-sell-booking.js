@@ -285,12 +285,14 @@ const isSellBookedAsBody = (existingFills) => existingFills.some(f => f.isBodyOw
  * @param {boolean} args.isTerminalFill
  * @returns {null|{ledgerTotalForOrder: number, fillGap: number, cumulativeQuantity: number,
  *   cumulativeQuote: number, recordedQuote: number, remainingQuote: number, gapPrice: number,
- *   valid: boolean, alreadyBookedFees?: number, feeDelta?: number}}
+ * } & ({valid: false, alreadyBookedFees?: never, feeDelta?: never} |
+ *   {valid: true, alreadyBookedFees: number, feeDelta: number})}
  */
 const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerminalFill }) => {
   if (!isTerminalFill) return null;
   const ledgerTotalForOrder = Number(recordedSize) || 0;
-  const fillGap = fillData.filledSize > 0 ? roundAsset(fillData.filledSize - ledgerTotalForOrder) : 0;
+  const filledSize = fillData.filledSize ?? 0;
+  const fillGap = filledSize > 0 ? roundAsset(filledSize - ledgerTotalForOrder) : 0;
   if (!(fillGap > 1e-9)) return null;
   const existingFills = loadExistingFills();
   const cumulativeQuantity = Number(fillData.filledSize);
@@ -305,11 +307,11 @@ const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerm
     || !Number.isFinite(recordedQuote) || recordedQuote < 0
     || !Number.isFinite(remainingQuote) || remainingQuote <= 0
     || !Number.isFinite(gapPrice) || gapPrice <= 0);
-  const plan = { ledgerTotalForOrder, fillGap, cumulativeQuantity, cumulativeQuote, recordedQuote, remainingQuote, gapPrice, valid };
-  if (!valid) return plan;
+  const plan = { ledgerTotalForOrder, fillGap, cumulativeQuantity, cumulativeQuote, recordedQuote, remainingQuote, gapPrice };
+  if (!valid) return { ...plan, valid: false };
   const alreadyBookedFees = existingFills.reduce((sum, f) => sum + Number(f.netFee || 0), 0);
   const feeDelta = Math.max(0, (fillData.totalFees || 0) - alreadyBookedFees);
-  return { ...plan, alreadyBookedFees, feeDelta };
+  return { ...plan, valid: true, alreadyBookedFees, feeDelta };
 };
 
 /**
@@ -319,7 +321,7 @@ const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerm
  * totalFees and netFee so ingestFill persists it (issue #210-C).
  * @param {Object} args
  * @param {{orderId: string, side: string, filledSize: number}} args.fillData
- * @param {ReturnType<typeof planTerminalFillGap>} args.gap - A valid gap plan
+ * @param {Extract<NonNullable<ReturnType<typeof planTerminalFillGap>>, {valid: true}>} args.gap - A valid gap plan
  * @param {number} args.timestamp
  * @returns {Object}
  */

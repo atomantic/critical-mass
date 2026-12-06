@@ -9,7 +9,7 @@
  *   plus CRITICAL_MASS_DATA_DIR at <root>/data (the suite never sees the live data/);
  *   the isolated-data-root preload narrows that to one subdirectory per test file
  *   process, so concurrently running files never share fixtures
- * - preserves the quiet-console preload, the tests/*.test.js selection and any
+ * - preserves the quiet-console preload, recursive backend test discovery and any
  *   extra CLI arguments, and the child's exit status. Positional file or
  *   directory arguments replace the default file list. Isolation and preloads always apply.
  * - the skip-fsync preload turns fs.fsyncSync into a descriptor check: every
@@ -25,7 +25,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { stopProcessGroup } = require('./lib/process-group');
+const { signalProcessGroup, stopProcessGroup } = require('./lib/process-group');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const ROOT_PREFIX = 'cm-test-';
@@ -39,14 +39,6 @@ const PRELOADS = [
   '--require', './tests/isolated-data-root.js',
   '--require', './tests/skip-fsync.js',
 ];
-
-/** Every tests/*.test.js, repo-relative and sorted. */
-function allTestFiles() {
-  return fs.readdirSync(path.join(REPO_ROOT, 'tests'))
-    .filter((name) => name.endsWith('.test.js'))
-    .sort()
-    .map((name) => path.join('tests', name));
-}
 
 /** Recursive *.test.js listing under an absolute directory. */
 function testFilesIn(dir) {
@@ -126,7 +118,7 @@ function defaultChildArgs(extraArgs) {
   if (!hasNodeOption(options, '--test-reporter')) {
     options.push(`--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`);
   }
-  return [...PRELOADS, '--test', ...options, ...(files.length ? files : allTestFiles())];
+  return [...PRELOADS, '--test', ...options, ...(files.length ? files : testFilesIn(path.join(REPO_ROOT, 'tests')).map(displayPath))];
 }
 
 function runTimeoutMs(childArgs) {
@@ -195,20 +187,10 @@ function runOwned(options = {}) {
     let killTimer = null;
     let finishing = false;
     let timedOut = false;
-    const killGroup = (signal) => {
-      if (!child.pid) return false;
-      try {
-        process.kill(-child.pid, signal);
-        return true;
-      } catch (error) {
-        if (error.code === 'ESRCH') return false;
-        throw error;
-      }
-    };
     const stop = (signal) => {
       if (finishing) return;
-      killGroup(signal);
-      if (!killTimer) killTimer = setTimeout(() => killGroup('SIGKILL'), killGraceMs);
+      signalProcessGroup(child.pid, signal);
+      if (!killTimer) killTimer = setTimeout(() => signalProcessGroup(child.pid, 'SIGKILL'), killGraceMs);
     };
     const deadline = timeoutMs === 0 ? null : setTimeout(() => {
       timedOut = true;

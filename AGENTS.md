@@ -34,7 +34,7 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm test -- tests/<file>.test.js` — run one test file (supports `--test-name-pattern="..."`)
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`; splits tests across `vmThreads` and `forks` in `admin/vitest.config.js`)
 - `npm run lint:admin` — ESLint on `admin/` (`--max-warnings 0`; enforces custom AST rules in `admin/eslint.config.js` banning `setInterval` network reads, raw `<button>`, literal regime fallbacks, `toFixed(8)`, etc.)
-- `npm run typecheck` — plain `tsc --noEmit -p jsconfig.json` (after the install check); it must exit 0, with no `@ts-ignore`, `@ts-nocheck` or `@ts-expect-error` to get there. Note: `jsconfig.json` currently runs with `strict: false` and excludes `tests/` and `admin/`.
+- `npm run typecheck` — runs TypeScript on application and script sources, then runs `strictNullChecks` on financial modules, shared modules and their imports via `tsconfig.strict.json`. Both checks must exit 0 without adding diagnostic suppression comments.
 - `npm run build` — build production admin UI to `admin/dist`
 - `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`)
 - **CI required checks:** `main` ruleset requires `backend-tests` and `admin` from `.github/workflows/ci.yml`. `.github/workflows/docker-check.yml` is packaging-path-filtered and optional.
@@ -80,4 +80,4 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 - **Accounting & execution:** `docs/pnl-architecture.md`, `docs/fill-ledger-sell-linkage.md`, `docs/buy-fill-booking.md`, `docs/regime-fill-read-api.md`
 - **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`, `docs/recovery-targets.md`
 - **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`
-- **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/gateway-http-dependency.md`, `docs/admin-react19-migration.md`, `docs/perf-route-audit.md`, `docs/RELEASING.md`, `UPGRADE.md`
+- **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/gateway-http-dependency.md`, `docs/admin-rendering.md`, `docs/RELEASING.md`, `UPGRADE.md`

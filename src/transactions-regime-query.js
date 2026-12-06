@@ -19,9 +19,13 @@ const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'q
  * @typedef {{success: false, statusCode: number, error: string}} QueryRejection
  */
 /**
+ * @typedef {{cycleOptionsPaged: true, cycleOffset: number, cycleLimit: number, cycleSearch: string} |
+ *   {cycleOptionsPaged?: false, cycleOffset?: never, cycleLimit?: never, cycleSearch?: never}} CycleOptions
+ */
+/**
  * @typedef {{success?: true,
  *   paged: true, page: number, pageSize: number, sortField: string, sortDir: string, side: string, cycle: string,
- *   revision?: string, cycleOptionsPaged?: true, cycleOffset?: number, cycleLimit?: number, cycleSearch?: string}} FillsQuery
+ *   revision?: string} & CycleOptions} FillsQuery
  */
 /**
  * @typedef {{success?: true, revision?: string}} AggregateQuery
@@ -50,6 +54,7 @@ function parseFillsQuery(input = {}) {
     || (input.revision !== undefined && (typeof input.revision !== 'string' || input.revision.length > 100))) {
     return badQuery('Invalid fills sort, filter or revision');
   }
+  /** @type {CycleOptions} */
   let cycleOptions = {};
   if (input.cycleOptionsPaged !== undefined && ![true, false, 'true', 'false'].includes(input.cycleOptionsPaged)) {
     return badQuery('cycleOptionsPaged must be true or false');

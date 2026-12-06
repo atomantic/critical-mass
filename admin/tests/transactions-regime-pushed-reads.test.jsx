@@ -5,9 +5,7 @@ import TransactionsRegime from '../src/components/TransactionsRegime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-// Replaces the source-text 'audit model stays aligned with the UI' test in
-// tests/perf-route-audit.test.js: Transactions reads a 100-row page and
-// re-reads on a pushed regime:changed rather than a timer.
+// Transactions reads a 100-row page and refreshes on a pushed regime:changed event.
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 afterEach(() => { vi.useRealTimers() })

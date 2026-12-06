@@ -339,9 +339,10 @@ const createSyntheticCoverage = (state) => {
     for (const sell of correction.sells) {
       for (const row of fills.values()) {
         if (row.side !== 'sell' || row.orderId !== sell.sellOrderId) continue;
+        if (row.bodyPnl != null) row.bodyPnl -= sell.costDelta;
+        if (row.bodyCostBasis == null) continue;
         row.bodyCostBasis += sell.costDelta;
-        row.bodyPnl -= sell.costDelta;
-        if (row.bodyBtcQty > 0) row.bodyAvgPrice = row.bodyCostBasis / row.bodyBtcQty;
+        if (row.bodyBtcQty != null && row.bodyBtcQty > 0) row.bodyAvgPrice = row.bodyCostBasis / row.bodyBtcQty;
       }
     }
     delete fill.buyEconomicCorrection;
@@ -423,12 +424,14 @@ const createSyntheticCoverage = (state) => {
   const indexIngestedFill = (fill, tradeId, replacements) => {
     // Identity-only reconciliations have no canonical row to index.
     if (fill.size > 1e-9) {
-      if (!orderIdIndex.has(fill.orderId)) orderIdIndex.set(fill.orderId, new Set());
-      orderIdIndex.get(fill.orderId).add(tradeId);
+      const orderTrades = orderIdIndex.get(fill.orderId);
+      if (orderTrades) orderTrades.add(tradeId);
+      else orderIdIndex.set(fill.orderId, new Set([tradeId]));
     }
     if (fill.cycleId && fill.size > 1e-9) {
-      if (!cycleIndex.has(fill.cycleId)) cycleIndex.set(fill.cycleId, new Set());
-      cycleIndex.get(fill.cycleId).add(tradeId);
+      const cycleTrades = cycleIndex.get(fill.cycleId);
+      if (cycleTrades) cycleTrades.add(tradeId);
+      else cycleIndex.set(fill.cycleId, new Set([tradeId]));
     }
     // Maintain per-order size index for O(1) watermark lookups in retry loops.
     // Round to asset precision so accumulated float error can't keep the

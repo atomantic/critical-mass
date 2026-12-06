@@ -154,12 +154,14 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const reconciledTradeIds = new Set();
   let buyCorrectionHandler = correction => applyPersistedBuyCorrection(exchange, pair, correction, getDerivedRealizedPnL());
   let sellCorrectionHandler = correction => applyPersistedSellCorrection(exchange, pair, correction, getDerivedRealizedPnL());
+  /** @type {string|null} */
   let currentCycleId = null;
   // When the live cycle began (ms), if known: set by startNewCycle() or
   // restored from the persisted positionState.activeCycleStartedAt. Null when
   // the live cycle was inferred (load() heuristic, legacy state) — only then
   // does the fill attribution boundary fall back to the cycle's earliest fill,
   // and an empty cycle has no boundary at all (issue #705).
+  /** @type {number|null} */
   let currentCycleStartedAt = null;
   let nextCycleNumber = 1;
   // True when in-memory state has been mutated since the last successful
@@ -364,8 +366,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     orderSizeIndex.clear();
     orderIdIndex.clear();
     for (const f of fills.values()) {
-      if (!orderIdIndex.has(f.orderId)) orderIdIndex.set(f.orderId, new Set());
-      orderIdIndex.get(f.orderId).add(f.tradeId);
+      const orderTrades = orderIdIndex.get(f.orderId);
+      if (orderTrades) orderTrades.add(f.tradeId);
+      else orderIdIndex.set(f.orderId, new Set([f.tradeId]));
       if (rowHasPendingCorrection(f)) pendingCorrectionIds.add(f.tradeId);
       if (isUnresolvedSyntheticCoverage(f)) syntheticOrders.add(f.orderId);
       if (f.orderId) {
@@ -465,8 +468,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       }
       // Populate cycle index
       if (fill.cycleId && fill.size > 1e-9) {
-        if (!cycleIndex.has(fill.cycleId)) cycleIndex.set(fill.cycleId, new Set());
-        cycleIndex.get(fill.cycleId).add(fill.tradeId);
+        const cycleTrades = cycleIndex.get(fill.cycleId);
+        if (cycleTrades) cycleTrades.add(fill.tradeId);
+        else cycleIndex.set(fill.cycleId, new Set([fill.tradeId]));
       }
     }
     if (negativeHoldbackRepairCount > 0 && !quiet) {
@@ -546,7 +550,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
 
     const fillsArray = Array.from(fills.values())
       .sort((a, b) => a.timestamp - b.timestamp)
-      .map(fill => (fill.formatVersion >= LEDGER_FORMAT_VERSION ? fill : { ...fill, formatVersion: LEDGER_FORMAT_VERSION }));
+      .map(fill => ((fill.formatVersion ?? 0) >= LEDGER_FORMAT_VERSION ? fill : { ...fill, formatVersion: LEDGER_FORMAT_VERSION }));
 
     atomicWriteSync(filePath, JSON.stringify(fillsArray, null, 2));
     dirtySinceLastPersist = false;
@@ -562,7 +566,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   /**
    * Ingest a fill (idempotent)
    * @param {Object} fillData - Raw fill data from exchange
-   * @param {number} [orderPlacedAt] - Optional timestamp when the order was placed (for fill time tracking)
+   * @param {number|null} [orderPlacedAt] - Optional timestamp when the order was placed (for fill time tracking)
    * @param {Object} [options]
    * @param {boolean} [options.skipPersist] - Batch ordinary fills until the caller flushes.
    *   Synthetic coverage reconciliations always persist atomically before returning.
@@ -737,6 +741,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    */
   const getFillsForOrder = (orderId) => {
     return Array.from(orderIdIndex.get(orderId) || [], tradeId => fills.get(tradeId))
+      .filter(fill => fill !== undefined)
       .sort((a, b) => a.timestamp - b.timestamp);
   };
 
@@ -935,8 +940,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
 
     // Get buy fills with fill time data
     const fillsWithTime = Array.from(fills.values())
-      .filter(f => f.side === 'buy' && f.fillTimeMs !== null && f.fillTimeMs !== undefined && f.timestamp >= cutoff)
+      .filter(f => f.side === 'buy' && f.timestamp >= cutoff)
       .map(f => f.fillTimeMs)
+      .filter(time => time != null)
       .sort((a, b) => a - b);
 
     if (fillsWithTime.length === 0) {
@@ -985,7 +991,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // `sinceDays` cutoff it approximates and keeps the 1Hz status-tick caller
   // (getState()) hitting cache on every call in between.
   const FILL_TIME_STATS_BUCKET_MS = 60 * 1000;
-  let cachedFillTimeStats = null; // { sinceDays, bucket, version, result }
+  /** @type {{sinceDays: number, bucket: number, version: number, result: ReturnType<typeof getFillTimeStatsUncached>}|null} */
+  let cachedFillTimeStats = null;
   // Test-only: counts actual (non-cached) recomputations, mirroring
   // realizedRecomputeCount above.
   let fillTimeStatsRecomputeCount = 0;
@@ -1026,6 +1033,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     // the sale forward into the new cycle.
     let earliestTs = Infinity;
     let latestTs = 0;
+    /** @type {string|null} */
     let cycleId = null;
 
     for (const fill of fillsToAggregate) {
@@ -1091,7 +1099,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     const plan = typeof activeCycleId === 'string' && /^cycle-\d+$/.test(activeCycleId)
       ? planRecalculation({
         liveCycleId: activeCycleId,
-        liveCycleStartedAt: Number.isFinite(activeCycleStartedAt) && activeCycleStartedAt > 0 ? activeCycleStartedAt : null,
+        liveCycleStartedAt: typeof activeCycleStartedAt === 'number' && Number.isFinite(activeCycleStartedAt) && activeCycleStartedAt > 0 ? activeCycleStartedAt : null,
         includeBodyOwnedBuys,
       })
       : planRecalculation({ includeBodyOwnedBuys });
@@ -1117,17 +1125,16 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     const fill = fills.get(tradeId);
     if (fill) {
       // Remove from old cycle index
-      if (fill.cycleId && cycleIndex.has(fill.cycleId)) {
-        cycleIndex.get(fill.cycleId).delete(tradeId);
-      }
+      if (fill.cycleId) cycleIndex.get(fill.cycleId)?.delete(tradeId);
       fill.cycleId = cycleId;
       fills.set(tradeId, fill);
       dirtySinceLastPersist = true;
       bumpLedgerVersion();
       // Add to new cycle index
       if (cycleId) {
-        if (!cycleIndex.has(cycleId)) cycleIndex.set(cycleId, new Set());
-        cycleIndex.get(cycleId).add(tradeId);
+        const cycleTrades = cycleIndex.get(cycleId);
+        if (cycleTrades) cycleTrades.add(tradeId);
+        else cycleIndex.set(cycleId, new Set([tradeId]));
       }
     }
   };
@@ -1191,7 +1198,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // nothing has mutated. Returns a shallow copy so a caller mutating the
   // result (there are none today, but the contract should hold regardless)
   // can't corrupt the cached value for the next reader.
-  let cachedRealized = null; // { version: number, result: object }
+  /** @type {{version: number, result: ReturnType<typeof realized.computeRealizedFromCyclePairs>}|null} */
+  let cachedRealized = null;
   // Test-only: counts actual (non-cached) recomputations so tests can prove
   // memoization without relying on wall-clock timing.
   let realizedRecomputeCount = 0;

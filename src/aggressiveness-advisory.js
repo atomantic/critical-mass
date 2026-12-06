@@ -8,6 +8,7 @@ const detectCurrentLevel = detectPresetLevel;
 // State belongs to one exchange/pair. Require the SAME current/suggested pair
 // continuously: flapping, missing data and long observation gaps restart dwell.
 const createAggressivenessAdvisory = () => {
+  /** @type {{key: string, since: number, lastSeen: number, notified: boolean}|null} */
   let candidate = null;
   return {
     reset() { candidate = null; },

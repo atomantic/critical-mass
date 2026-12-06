@@ -98,8 +98,8 @@ const drainPendingWrites = async (timeoutMs = 30_000, matches = () => true) => {
   const entries = [...pending].filter(matches);
   if (entries.length === 0) return { drained: true, pending: [] };
 
-  /** @type {NodeJS.Timeout} */
-  let timer;
+  /** @type {NodeJS.Timeout|undefined} */
+  let timer = undefined;
   const expired = new Promise((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs);
     // This timer resolves an awaited drain; it must keep the process alive

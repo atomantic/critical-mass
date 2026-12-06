@@ -322,9 +322,10 @@ const boundRecoveredBuyRows = (batch, ingestedRows, bodies, orderId, consumption
 const isFullTpExecution = (body, filledSize) => {
   if (!body || !(filledSize > 0)) return false;
   const onOrder = body.assetOnOrder || 0;
+  const assetQty = body.assetQty ?? 0;
   return onOrder > 0
     ? filledSize >= onOrder * 0.99
-    : body.assetQty > 0 && filledSize / body.assetQty >= 0.95;
+    : assetQty > 0 && filledSize / assetQty >= 0.95;
 };
 
 /**

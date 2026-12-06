@@ -33,9 +33,8 @@ export function computeFillsWithPnL(fills) {
   const { sells } = pairCycleFills(chronological)
 
   return chronological.map(fill => {
-    if (fill.side !== 'sell') return { ...fill, pnl: null, holdbackAsset: null, holdbackValue: null }
-
-    const order = sells.get(sellPairKey(fill))
+    const order = fill.side === 'sell' ? sells.get(sellPairKey(fill)) : undefined
+    if (!order) return { ...fill, pnl: null, holdbackAsset: null, holdbackValue: null }
     // This partial fill's share of its order's total sell value. Used to
     // prorate once-per-orderId totals across partial rows so the per-row
     // values sum back to the single order total (not N× it).

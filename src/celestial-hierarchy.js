@@ -115,7 +115,9 @@ const createNewBody = (newBuy, buyOrderId) => {
   // to newBuy.totalValue — undefined on a {costBasis}-shaped arg — yielding
   // `undefined + 0 = NaN` that would poison the new body's costBasis/avgPrice.
   const assetQty = newBuy.assetQty ?? newBuy.totalSize;
-  const costBasis = newBuy.costBasis ?? (newBuy.totalValue + (newBuy.totalFees || 0));
+  const { totalValue, totalFees } = newBuy;
+  const costBasis = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + (totalFees || 0));
+  if (assetQty == null || costBasis == null) throw new Error('A body buy requires an asset quantity and cost basis');
   return {
     id: generateBodyId(buyOrderId),
     tier: 'satellite',
@@ -164,6 +166,7 @@ const findMergeTarget = (bodies, newBuy, { candidateTpPrice, maxBodies, bodyCoun
   const orderBudgetFull = pendingOrderCount !== undefined && maxOpenOrders !== undefined
     && (pendingOrderCount + 1 >= maxOpenOrders);
   if (bodyCount >= maxBodies || orderBudgetFull) {
+    /** @type {CelestialBody|null} */
     let closest = null;
     let closestDist = Infinity;
     for (const body of bodies) {
@@ -180,6 +183,7 @@ const findMergeTarget = (bodies, newBuy, { candidateTpPrice, maxBodies, bodyCoun
 
   // Check each body: is new buy's candidate TP within body's tier proximity?
   // proximityScale widens (>1) or narrows (<1) the proximity window
+  /** @type {CelestialBody|null} */
   let bestTarget = null;
   let bestDistance = Infinity;
 
@@ -230,7 +234,7 @@ const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
  * @param {CelestialBody} target - Body to merge into
  * @param {BodyBuy} newBuy - Buy fill summary or a sized tranche with its cost basis
  * @param {number} maxUsdcDeployed - Maximum capital deployed
- * @param {string} buyOrderId - Order ID from the buy
+ * @param {string} [buyOrderId] - Order ID from the buy
  * @param {Object} [logger] - Context logger
  * @returns {CelestialBody} Updated body (mutated in place)
  */
@@ -241,7 +245,9 @@ const mergeIntoBody = (target, newBuy, maxUsdcDeployed, buyOrderId, logger = cel
   // yielding `undefined + 0 = NaN` that poisons the body's costBasis/avgPrice
   // (issue #191). assetQty gets the same treatment for symmetry.
   const newBtcQty = newBuy.assetQty ?? newBuy.totalSize;
-  const newCost = newBuy.costBasis ?? (newBuy.totalValue + (newBuy.totalFees || 0));
+  const { totalValue, totalFees } = newBuy;
+  const newCost = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + (totalFees || 0));
+  if (newBtcQty == null || newCost == null) throw new Error('A body buy requires an asset quantity and cost basis');
   const orderId = buyOrderId || newBuy.buyOrderId;
 
   target.assetQty = roundAsset(target.assetQty + newBtcQty);
@@ -361,7 +367,7 @@ const planBodyConsumption = (entries, bodyQty, qty, legacyConsumedFraction = () 
     if (!(size > 0)) continue;
     // The legacy lookup is only consulted for untracked tranches — the engine
     // backs it with a ledger scan.
-    const prior = Number.isFinite(entry.consumedQty)
+    const prior = typeof entry.consumedQty === 'number' && Number.isFinite(entry.consumedQty)
       ? Math.min(Math.max(entry.consumedQty, 0), size)
       : size * Math.min(Math.max(Number(legacyConsumedFraction(entry)) || 0, 0), 1);
     const rowOpen = Math.max(0, size - prior);
@@ -628,9 +634,12 @@ const buildEntryOrder = (entry, type) => ({
  * emitting phantom 'open' rows for orders that filled or were cancelled
  * while the engine was stopped. Returning null means "not tracked, can't
  * tell" → keep.
+ * @param {import('./types').RegimePositionState|null|undefined} position
+ * @param {((orderId: string) => string|null)|null} [getLiveStatus]
  */
 const buildPersistedPendingOrders = (position, getLiveStatus = null) => {
   if (!position) return [];
+  /** @type {Array<ReturnType<typeof buildBodyTpOrder>|ReturnType<typeof buildEntryOrder>>} */
   const orders = (position.celestialBodies || [])
     .filter(b => b.tpOrderId)
     .map(buildBodyTpOrder);

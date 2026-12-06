@@ -108,6 +108,18 @@ describe('terminal buy economic reconciliation (#836)', () => {
     assert.equal(position().cyclesCompleted, 0);
   });
 
+  it('keeps a late, unbooked sell row unannotated when correcting a consumed buy', () => {
+    const { ledger } = seed({ consumed: 0.4 });
+    ledger.ingestFill({ tradeId: 'late-sell', orderId: 'sale', side: 'sell', size: 0.1, price: 120 });
+    ledger.ingestFill(real('actual', 1, 110, 2));
+
+    near(ledger.getSellBooking('sale').bodyPnl, 3.2);
+    const late = ledger.getFillsForOrder('sale').find(fill => fill.tradeId === 'late-sell');
+    assert.ok(late);
+    assert.equal(late.bodyCostBasis, undefined);
+    assert.equal(late.bodyPnl, undefined);
+  });
+
   it('adjusts only the consumed cost whose sell capital watermark was credited', () => {
     const { ledger } = seed({ consumed: 0.4 });
     ledger.annotateFillsByOrderId('sale', { capitalCreditedSize: 0.2 });
