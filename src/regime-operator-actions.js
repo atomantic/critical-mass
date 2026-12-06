@@ -780,11 +780,29 @@ const createOperatorActions = ({
         message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} maxUsdcDeployed.`,
       };
     }
-    if (config.maxAssetExposure > 0 && (positionState.totalAsset || 0) >= config.maxAssetExposure) {
-      return {
-        success: false,
-        message: `Asset exposure cap reached (${positionState.totalAsset}/${config.maxAssetExposure}) — cannot rebuild ladder`,
-      };
+    if (config.maxAssetExposure > 0) {
+      const lastPrice = getMarketState()?.lastPrice || 0;
+      const minEffectiveOrderSize = config.minOrderSizeUsdc > 0
+        ? Math.min(minOrderSize, config.minOrderSizeUsdc)
+        : minOrderSize;
+      const minRungAsset = lastPrice > 0 ? minEffectiveOrderSize / lastPrice : 0;
+      const preAssetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, minRungAsset);
+      if ((positionState.totalAsset || 0) >= config.maxAssetExposure || !preAssetCheck.allowed) {
+        return {
+          success: false,
+          message: `Asset exposure cap reached (${preAssetCheck.reason || `${positionState.totalAsset}/${config.maxAssetExposure}`}) — cannot rebuild ladder`,
+        };
+      }
+    }
+    if (Number.isFinite(config.maxOpenOrders) && typeof getOrderExecutor().getPendingCounts === 'function') {
+      const pendingCounts = getOrderExecutor().getPendingCounts();
+      const nonLadderOpen = Math.max(0, (pendingCounts.total || 0) - (pendingCounts.ladderEntries || 0));
+      if (nonLadderOpen + 2 > config.maxOpenOrders) {
+        return {
+          success: false,
+          message: `Insufficient order slots for ladder: need at least 2, max=${config.maxOpenOrders}, current=${nonLadderOpen}`,
+        };
+      }
     }
 
     // Refuse before cancelling any active ladder when maxCycleBuys is already exhausted.
@@ -1008,17 +1026,18 @@ const createOperatorActions = ({
       return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
     }
 
-    // Retain any cancel-time filled rung still awaiting polling alongside the new rungs.
+    // Retain every post-sync row still awaiting booking (unbooked cancel-time
+    // fills AND knownFilledSize partials) alongside the newly placed rungs.
     const placedIds = new Set(result.orders.map((o) => o.orderId));
-    const retainedUnbooked = (positionState.pendingLadderOrders || []).filter(
-      (o) => cancelSync.unbookedFillIds.has(o.orderId) && !placedIds.has(o.orderId)
+    const retained = (positionState.pendingLadderOrders || []).filter(
+      (o) => o?.orderId && !placedIds.has(o.orderId)
     );
 
     // Update position state
     positionState.ladderActive = true;
     positionState.ladderPlacedAt = Date.now();
     positionState.ladderLowerBound = ladder.lowerBound;
-    positionState.pendingLadderOrders = [...retainedUnbooked, ...result.orders];
+    positionState.pendingLadderOrders = [...retained, ...result.orders];
 
     const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(getMarketState().lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
     logger.info(`📊 [${exchange}] ${msg}`);
@@ -1099,6 +1118,14 @@ const createOperatorActions = ({
         message: `Cancelled ${cancelled} ladder orders, but ${cancelSync.uncancelledCount} order(s) failed to cancel and remain tracked — retry cancelLadder`,
       };
     }
+
+    // No live resting rungs remain on the exchange — clear ladderActive before
+    // switching to reactive while preserving any pendingLadderOrders rows
+    // (unbooked cancel-time fills or knownFilledSize partials) for polling and
+    // startup catch-up so booking them cannot respawn a ladder (#2812).
+    positionState.ladderActive = false;
+    positionState.ladderPlacedAt = null;
+    positionState.ladderLowerBound = 0;
 
     // Switch config to reactive
     config.entryMode = 'reactive';
