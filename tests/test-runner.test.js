@@ -99,7 +99,8 @@ if (mode === 'leak' || mode === 'fail') {
 }
 `;
 
-describe('scripts/test.js runner lifecycle', { concurrency: true }, () => {
+// These cases start real Node processes, some with a short owned-run deadline.
+describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
   /**
    * Per-test state: a private TMPDIR parent for the runners, a control directory
    * (fixture <-> test files, outside runner roots) and a launcher script.

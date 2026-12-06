@@ -39,21 +39,16 @@ const { clamp, roundAsset, roundPrice } = require('./volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
 
 /**
- * @typedef {object} BodyTpPlan
- * @property {number} tpPrice
- * @property {'at_or_below_avg'|'negative_pnl'|'zero_sell_qty'|'full_qty_negative_pnl'|'dust'} [skip]
- * @property {number} [sellQty]
- * @property {number} [holdbackQty]
- * @property {number} [finalTpPct]
- * @property {ReturnType<typeof celestialHierarchy.getTierConfig>} [tierCfg]
- * @property {{sellQty: number, fullQty: number, baseMinSize: number}|null} [fullQtyFallback]
- * @property {number} [finalEstPnl]
- * @property {number} [fullPnl]
- * @property {number} [fullQty]
- * @property {number} [roundedFullQty]
- * @property {number} [baseMinSize]
- * @property {true} [dust]
- * @property {import('./recovery-targets').RecoveryState} [recovery] - Present only when the recovery branch priced the TP; placeBodyTp saves it on the body once the exchange accepts the order
+ * @typedef {{tpPrice: number} & (
+ *   {skip?: never, sellQty: number, holdbackQty: number, finalTpPct: number,
+ *     tierCfg: ReturnType<typeof celestialHierarchy.getTierConfig>,
+ *     fullQtyFallback: {sellQty: number, fullQty: number, baseMinSize: number}|null,
+ *     recovery?: import('./recovery-targets').RecoveryState} |
+ *   {skip: 'at_or_below_avg'} | {skip: 'zero_sell_qty'} |
+ *   {skip: 'negative_pnl', finalTpPct: number, finalEstPnl: number} |
+ *   {skip: 'full_qty_negative_pnl', fullQty: number, fullPnl: number} |
+ *   {skip: 'dust', dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}
+ * )} BodyTpPlan
  */
 
 /**
@@ -117,7 +112,7 @@ const createTpPlacement = ({
    * when even the floored full body is below the minimum.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {number} tpPrice - TP price
-   * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean, incrementApplied: boolean, belowMinSellQty?: number, baseMinSize?: number}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
+   * @returns {{sellQty: number, holdbackQty: number, incrementApplied: boolean} & ({fullQtyFallback: true, belowMinSellQty: number, baseMinSize: number}|{fullQtyFallback: false})|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
   const sizeBodyTpAt = (body, tpPrice) => {
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
@@ -371,32 +366,35 @@ const createTpPlacement = ({
     try {
 
     const plan = planBodyTp(body, { mergeMaxTpPct, overrideTpPct });
-    if (plan.skip === 'at_or_below_avg') {
-      logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} TP price ${fmtPrice(plan.tpPrice)} <= avgPrice ${fmtPrice(body.avgPrice)}, skipping placement to prevent negative P&L`);
-      return false;
-    }
-    if (plan.skip === 'negative_pnl') {
-      if (negativePnlLoggedPrice.get(body) !== plan.tpPrice) {
-        logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} estimated PnL $${plan.finalEstPnl.toFixed(4)} < $0.01 at TP ${fmtPrice(plan.tpPrice)} (${plan.finalTpPct.toFixed(3)}%), skipping to prevent negative P&L`);
-        negativePnlLoggedPrice.set(body, plan.tpPrice);
+    if (!('sellQty' in plan)) {
+      if (plan.skip === 'at_or_below_avg') {
+        logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} TP price ${fmtPrice(plan.tpPrice)} <= avgPrice ${fmtPrice(body.avgPrice)}, skipping placement to prevent negative P&L`);
+        return false;
       }
-      return false;
-    }
-    if (plan.skip === 'zero_sell_qty') {
-      logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} sell qty is 0 after holdback`);
-      return false;
-    }
-    if (plan.skip === 'full_qty_negative_pnl') {
-      logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} full qty ${plan.fullQty} PnL $${plan.fullPnl.toFixed(4)} < $0.01 even without holdback, skipping`);
-      return false;
-    }
-    if (plan.skip === 'dust') {
-      // Re-log only when this body's rounded qty changes (consolidation
-      // progress); otherwise a permanently-stranded dust body floods the
-      // log every cycle (#187).
-      if (dustWaitLoggedQty.get(body.id) !== plan.roundedFullQty) {
-        logger.info(`📏 [${exchange}] Body ${body.id.slice(-8)} assetQty ${plan.fullQty} (rounded ${plan.roundedFullQty}) below exchange min ${plan.baseMinSize}, waiting for consolidation`);
-        dustWaitLoggedQty.set(body.id, plan.roundedFullQty);
+      if (plan.skip === 'negative_pnl') {
+        if (negativePnlLoggedPrice.get(body) !== plan.tpPrice) {
+          logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} estimated PnL $${plan.finalEstPnl.toFixed(4)} < $0.01 at TP ${fmtPrice(plan.tpPrice)} (${plan.finalTpPct.toFixed(3)}%), skipping to prevent negative P&L`);
+          negativePnlLoggedPrice.set(body, plan.tpPrice);
+        }
+        return false;
+      }
+      if (plan.skip === 'zero_sell_qty') {
+        logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} sell qty is 0 after holdback`);
+        return false;
+      }
+      if (plan.skip === 'full_qty_negative_pnl') {
+        logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} full qty ${plan.fullQty} PnL $${plan.fullPnl.toFixed(4)} < $0.01 even without holdback, skipping`);
+        return false;
+      }
+      if (plan.skip === 'dust') {
+        // Re-log only when this body's rounded qty changes (consolidation
+        // progress); otherwise a permanently-stranded dust body floods the
+        // log every cycle (#187).
+        if (dustWaitLoggedQty.get(body.id) !== plan.roundedFullQty) {
+          logger.info(`📏 [${exchange}] Body ${body.id.slice(-8)} assetQty ${plan.fullQty} (rounded ${plan.roundedFullQty}) below exchange min ${plan.baseMinSize}, waiting for consolidation`);
+          dustWaitLoggedQty.set(body.id, plan.roundedFullQty);
+        }
+        return false;
       }
       return false;
     }
@@ -457,7 +455,7 @@ const createTpPlacement = ({
       // ALL bodies' TP orders, not just the most-recently-placed one. Without this,
       // satellite bodies created after the main body's TP leave assetOnOrder stale,
       // making the dashboard's "On Order" panel under-report by the satellite size.
-      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies ?? []);
     };
 
     let result;
@@ -536,7 +534,7 @@ const createTpPlacement = ({
             }
             if (hadNeedsTpReprice) body.needsTpReprice = prevNeedsTpReprice;
             else delete body.needsTpReprice;
-            celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+            celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies ?? []);
             if (!isDryRun) saveLiveStateGuarded('body-tp-floored-negative-pnl');
           }
           if (!hasLoadedBaseIncrement) flooredNegativePnlKey.set(body, flooredCacheKey);

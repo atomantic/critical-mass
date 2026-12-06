@@ -160,7 +160,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
   /**
    * Re-check every gated order. Never throws per entry.
    * @param {Object} args
-   * @param {(orderId: string) => Promise<Object>} args.getOrder - Raw lookup: throws on failure, not-found included
+   * @param {(orderId: string) => Promise<import('./types').OrderDetails|null>} args.getOrder - Raw lookup: throws on failure, not-found included
    * @param {() => Promise<Array<{orderId: string}>>} args.getOpenOrders - A listing marked `incomplete` proves nothing absent
    * @param {(orderId: string) => Promise<{cancelled?: boolean, filled?: boolean, filledSize?: number}>} [args.cancel] - Confirmed cancel (safeCancelOrder); omitted, cancels are not retried
    * @param {(orderId: string) => boolean} [args.isTracked] - Whether the fund now tracks the order as one of its TPs
@@ -191,7 +191,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         const result = await cancel(orderId);
         const executed = Number(result?.filledSize) || 0;
         const prior = get(orderId);
-        const filledWithoutSize = !!result?.filled && !(executed > 0) && !(prior?.maxExecuted > 0) && !prior?.filledWithoutSize;
+        const filledWithoutSize = !!result?.filled && !(executed > 0) && !((prior?.maxExecuted ?? 0) > 0) && !prior?.filledWithoutSize;
         if (executed > (prior?.maxExecuted || 0) || filledWithoutSize) {
           add(orderId, { executed, filledWithoutSize, reason: 'cancel retry found execution' });
         }
@@ -213,6 +213,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         if (!(entry.maxExecuted > 0) && !entry.filledWithoutSize) remove(orderId, 'the fund now tracks it as a TP');
         continue;
       }
+      /** @type {import('./types').OrderDetails|null} */
       let status = null;
       try {
         status = await getOrder(orderId);
@@ -236,6 +237,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         add(orderId, { executed: filledNow, filledWithoutSize, reason: entry.reason });
       }
       let terminal = !!status && isTerminalStatus(status);
+      /** @type {boolean|null} */
       let open = null;
       if (terminal) {
         open = await listedOpen(orderId);
@@ -252,7 +254,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
           { orderId, maxExecuted, status: status?.status, matchedBodyIds: current.matchedBodyIds });
         continue;
       }
-      if (!terminal || open !== false) continue; // live, or not confirmed absent
+      if (!status || !terminal || open !== false) continue; // live, or not confirmed absent
       if (current.matchedBodyIds.length === 0 && executed) {
         logger.warn(
           `⚠️ [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is ${status.status} with ${execution} while no body owned it — not booked and attributed to no body; manual review of that sale required`,

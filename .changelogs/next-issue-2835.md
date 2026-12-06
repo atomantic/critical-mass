@@ -1,2 +1,3 @@
 - Make the local check command stop its workers on interruption and discover nested backend tests.
 - Use frozen dependency installs and simplify the starter configuration and performance tooling.
+- Check financial modules for missing values and preserve unbooked sell rows during buy cost corrections.

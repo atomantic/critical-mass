@@ -478,7 +478,7 @@ export function displayBuyKeysBySell(pairing) {
     else buyKeysByBody.set(buy.bodyId, [buy.key]);
   }
   return new Map([...pairing.sells.values()].map(sell =>
-    [sell.orderId, sell.buyKeys.length ? sell.buyKeys : (buyKeysByBody.get(sell.bodyId) || [])]));
+    [sell.orderId, sell.buyKeys.length ? sell.buyKeys : ((sell.bodyId && buyKeysByBody.get(sell.bodyId)) || [])]));
 }
 
 /**

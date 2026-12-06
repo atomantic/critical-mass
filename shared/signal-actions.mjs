@@ -16,10 +16,10 @@ export const BUY_SIDE = new Set(['BUY', 'STRONG_BUY'])
 export const SELL_SIDE = new Set(['SELL', 'STRONG_SELL'])
 
 /** @param {string|null|undefined} type */
-export const isBuyType = (type) => BUY_SIDE.has(type)
+export const isBuyType = (type) => type != null && BUY_SIDE.has(type)
 
 /** @param {string|null|undefined} type */
-export const isSellType = (type) => SELL_SIDE.has(type)
+export const isSellType = (type) => type != null && SELL_SIDE.has(type)
 
 /**
  * Coarse side for fill idempotency. BUY and STRONG_BUY are the same side so a

@@ -95,7 +95,7 @@ const normalizeToMultiExchange = (config) => {
 /**
  * Extract base currency from product ID.
  * Handles all exchange formats: BTC-USDC (Coinbase), CRO_USD (Crypto.com), BTCUSD (Gemini).
- * @param {string} productId
+ * @param {string} [productId]
  * @returns {string} Base currency (e.g., 'BTC', 'ETH', 'CRO')
  */
 const getBaseCurrency = (productId) => {

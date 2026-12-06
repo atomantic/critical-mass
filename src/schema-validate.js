@@ -72,7 +72,8 @@ const validateConfigUpdate = (schema, update, { unknown = 'drop' } = {}) => {
       if (rule.maxLength !== undefined && value.length > rule.maxLength) {
         return errors.push(`${path}: must contain at most ${rule.maxLength} entries`);
       }
-      return rule.of ? value.map((entry, index) => validateValue(rule.of, entry, `${path}[${index}]`)) : value;
+      const elementRule = rule.of;
+      return elementRule ? value.map((entry, index) => validateValue(elementRule, entry, `${path}[${index}]`)) : value;
     }
     if (rule.type && typeof value !== rule.type) {
       return errors.push(`${path}: expected ${rule.type}, got ${typeof value}`);
@@ -80,8 +81,8 @@ const validateConfigUpdate = (schema, update, { unknown = 'drop' } = {}) => {
     if (typeof value === 'number' && rule.type === 'number') {
       if (!Number.isFinite(value)) return errors.push(`${path}: must be a finite number`);
       if (rule.integer && !Number.isInteger(value)) return errors.push(`${path}: must be an integer`);
-      const belowMinimum = rule.exclusiveMin ? value <= rule.min : value < rule.min;
-      if (rule.min !== undefined && belowMinimum && !(rule.allowZero && value === 0)) {
+      const belowMinimum = rule.min !== undefined && (rule.exclusiveMin ? value <= rule.min : value < rule.min);
+      if (belowMinimum && !(rule.allowZero && value === 0)) {
         const operator = rule.exclusiveMin ? '>' : '>=';
         const zeroOption = rule.allowZero ? '0 or ' : '';
         return errors.push(`${path}: must be ${zeroOption}${operator} ${rule.min}`);

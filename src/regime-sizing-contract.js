@@ -39,7 +39,7 @@ const validateMaxUsdcDeployed = (value) => (
 const validateSizingFields = (fields) => [
   validateBaseSizeUsdc(fields.baseSizeUsdc),
   validateMaxUsdcDeployed(fields.maxUsdcDeployed),
-].filter(Boolean);
+].filter(error => error !== null);
 
 module.exports = {
   BASE_SIZE_USDC_BOUNDS,

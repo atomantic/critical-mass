@@ -106,6 +106,7 @@ const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
 // when a single request fans out across many funds.
 /** @type {Record<string, any> | null} */
 let _configCache = null;
+/** @type {string|null} */
 let _configCacheKey = null;
 // Throttle the "reload failed" warning to once per failure episode. Because
 // _configCacheKey is intentionally left stale on failure (to force a retry every
@@ -178,7 +179,7 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
   _configReloadFailedLogged = false; // clean load — re-arm the failure warning
   _configCache = config;
   _configCacheKey = cacheKey;
-  return _configCache;
+  return config;
 };
 
 /**

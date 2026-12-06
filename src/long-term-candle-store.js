@@ -171,6 +171,7 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
   let lastRefresh = 0;
   /** @type {Promise<{added: number, total: number}>|null} */
   let refreshInFlight = null;
+  /** @type {NodeJS.Timeout|null} */
   let refreshTimer = null;
   let refreshGeneration = 0;
   let loaded = false;

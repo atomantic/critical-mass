@@ -27,6 +27,7 @@ const dryRunStateLogger = createContextLogger();
 const STATE_FILENAME = 'dry-run-state.json';
 const SAVE_DEBOUNCE_MS = 5000; // Debounce saves to avoid excessive disk writes
 
+/** @type {NodeJS.Timeout|null} */
 let pendingSave = null;
 let lastSaveTime = 0;
 /** @type {Map<string, {exchange: string, pair: string|undefined, state: DryRunStateSnapshot}>} */
@@ -66,7 +67,9 @@ const pendingStates = new Map();
 const STATE_VERSION = 1;
 const STALE_STATE_DAYS = 7;
 
-/** Shared envelope for normal writes and cleared state. */
+/** Shared envelope for normal writes and cleared state.
+ * @param {ExchangeDryRunState|null} [state]
+ */
 const serializeFundState = (state = null) => JSON.stringify({ version: STATE_VERSION, state }, null, 2);
 
 // Compose the key identifying a fund in logs.

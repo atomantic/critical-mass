@@ -1,0 +1,13 @@
+{
+  "extends": "./jsconfig.json",
+  "compilerOptions": {
+    "strictNullChecks": true
+  },
+  "include": [
+    "src/fill-ledger*.js",
+    "src/regime-*-booking.js",
+    "src/apy-calculator.js",
+    "src/recovery-targets.js",
+    "shared/*.mjs"
+  ]
+}

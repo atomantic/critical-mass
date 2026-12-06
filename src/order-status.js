@@ -30,13 +30,13 @@ const isFilledStatus = (order) => {
   // Coinbase can report completion before its status changes (#155). Legacy
   // callers can supply just the percentage. Explicit unknown states stay pending.
   return status === ORDER_STATUS.FILLED || ((order.status == null || status !== ORDER_STATUS.UNKNOWN)
-    && order.completionPercentage >= 100);
+    && (order.completionPercentage ?? 0) >= 100);
 };
 
 /** The exchange can report a percentage before cumulative size is populated.
  * @param {(StatusEvidence & {filledSize?: number|string})|null|undefined} order */
 const hasOrderExecution = (order) =>
-  isFilledStatus(order) || order?.completionPercentage > 0 || Number(order?.filledSize) > 0;
+  isFilledStatus(order) || (order?.completionPercentage ?? 0) > 0 || Number(order?.filledSize) > 0;
 
 /** Cancellation describes the remainder. The executed quantity still needs booking.
  * @param {StatusEvidence|null|undefined} order */

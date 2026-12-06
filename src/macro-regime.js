@@ -194,6 +194,7 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
   let lastUpdate = 0;
   let lastObservedPrice = 0;
   let candleCounts = { hourly: 0, daily: 0 };
+  /** @type {NodeJS.Timeout|null} */
   let updateTimer = null;
   let scheduledIntervalMs = 0;
   let lifecycle = 0;
@@ -205,9 +206,12 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
   // them to disk. The score is recomputed on each macro update cycle.
   /** @type {ReturnType<typeof createLongTermCandleStore>|null} */
   let longTermStore = null;
+  /** @type {{lookbackDays: number, refreshIntervalMs: number}|null} */
   let longTermOptions = null;
+  /** @type {ReturnType<typeof computeDepressionScore>|null} */
   let longTermBias = null;
   const advisory = createAggressivenessAdvisory();
+  /** @type {ReturnType<ReturnType<typeof createAggressivenessAdvisory>["observe"]>|null} */
   let suggestion = null;
 
   /**
@@ -469,10 +473,11 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
   const getRecoveryLevels = () => {
     const h200 = emas.h200;
     const ema200h = config.macroEnabled !== false && !isStale() && h200 > 0 ? h200 : null;
+    /** @type {ReturnType<typeof computeDailyRecoveryEmas>} */
     let daily = { ema20d: null, ema50d: null };
     if (longTermStore && isLongTermFresh()) {
       const candles = longTermStore.getCandles();
-      if (dailyRecoveryCache?.candles !== candles) {
+      if (!dailyRecoveryCache || dailyRecoveryCache.candles !== candles) {
         dailyRecoveryCache = { candles, emas: computeDailyRecoveryEmas(candles) };
       }
       daily = dailyRecoveryCache.emas;
@@ -580,7 +585,7 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
     const interval = config.macroUpdateIntervalMs || 300000;
     if (updateTimer && interval === scheduledIntervalMs) return;
 
-    clearInterval(updateTimer);
+    if (updateTimer) clearInterval(updateTimer);
     scheduledIntervalMs = interval;
     updateTimer = setInterval(() => {
       update().catch(err => {
@@ -628,7 +633,7 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
     advisory.reset();
     suggestion = null;
     if (updateTimer) {
-      clearInterval(updateTimer);
+      if (updateTimer) clearInterval(updateTimer);
       updateTimer = null;
     }
     stopLongTermStore();
