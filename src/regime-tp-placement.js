@@ -225,11 +225,26 @@ const createTpPlacement = ({
     // Holdback ratio (needed for fee floor calculation below)
     const holdbackRatio = Math.min((config.holdbackRatio ?? 0.5) * (tierCfg.holdbackScale || 1), 0.95);
 
-    // Minimum profit floor: TP% must clear round-trip fees + $0.01 net USDC profit.
-    // Because holdback retains BTC, only (1-h) of gross profit becomes USDC proceeds,
-    // so the required TP% = (roundTripFees + minProfit/costBasis) / (1-h)
+    // Minimum profit floor: TP% must clear unbaked buy fees + sell fee + $0.01 net USDC profit.
+    // Merged bodies already bake buy fees into avgPrice (costBasis === assetQty * avgPrice,
+    // so buyFeeGap === 0), whereas unmerged bodies keep pre-fee avgPrice (buyFeeGap > 0).
+    // Because holdback retains asset, only (1 - h) of gross profit becomes USDC proceeds,
+    // and the sell fee applies to the full sell proceeds:
+    //   assetQty * avgPrice * (1 + tp * (1 - h)) * (1 - f) >= costBasis + 0.01
+    //   => tp >= (buyFeeGap + f + 0.01 / (assetQty * avgPrice)) / ((1 - f) * (1 - h))
     const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
-    const feeFloorPct = ((2 * feeRatePerSide) + (0.01 / body.costBasis)) / (1 - holdbackRatio) * 100;
+    const notional = body.assetQty * body.avgPrice;
+    const hasNotional = Number.isFinite(notional) && notional > 0;
+    const buyFeeGap = hasNotional && Number.isFinite(body.costBasis)
+      ? Math.max(0, body.costBasis / notional - 1)
+      : feeRatePerSide;
+    const minProfitFrac = hasNotional
+      ? 0.01 / notional
+      : (body.costBasis > 0 ? 0.01 / body.costBasis : 0);
+    const netSellFactor = 1 - feeRatePerSide;
+    const feeFloorPct = netSellFactor > 0
+      ? (buyFeeGap + feeRatePerSide + minProfitFrac) / (netSellFactor * (1 - holdbackRatio)) * 100
+      : Infinity;
 
     // Holdback floor: approximate the markup needed to retain 1 satoshi from the body quantity.
     // Only applied when achievable within the tier's effective max TP —
