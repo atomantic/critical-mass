@@ -370,18 +370,18 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
     assert.equal(fullCtx.getCancelCalls(), 0);
     assert.equal(fullCtx.placed.length, 0);
 
-    // First rung breaches cap -> refused before cancelling
-    const tightCtx = makeCapEngine({ configPatch: { maxAssetExposure: 0.1 } });
-    tightCtx.eng._getPositionState().totalAsset = 0.08;
+    // First rung breaches cap even though minOrderSizeUsdc/lastPrice would fit -> refused before cancelling
+    const tightCtx = makeCapEngine({ configPatch: { maxAssetExposure: 0.4, baseSizeUsdc: 50, minOrderSizeUsdc: 5 } });
+    tightCtx.eng._getPositionState().totalAsset = 0;
     tightCtx.eng._getPositionState().ladderActive = true;
     const tightRes = await tightCtx.eng.rebuildLadder();
     assert.equal(tightRes.success, false);
     assert.match(tightRes.message, /Asset exposure cap reached/);
-    assert.equal(tightCtx.getCancelCalls(), 0, 'refuses before cancelling when smallest rung cannot fit maxAssetExposure');
+    assert.equal(tightCtx.getCancelCalls(), 0, 'refuses before cancelling when previewed first rung cannot fit maxAssetExposure');
     assert.equal(tightCtx.placed.length, 0);
   });
 
-  it('enforces maxOpenOrders identically to evaluateLadderEntry and refuses before cancel when non-ladder orders leave < 2 slots', async () => {
+  it('enforces maxOpenOrders identically to evaluateLadderEntry and refuses before cancel when previewed ladder exceeds open order slots', async () => {
     // Budget $1000 produces multiple rungs; maxOpenOrders=3 with 2 already open cannot fit >=2 rungs + 1 TP slot
     const autoCtx = makeCapEngine({ configPatch: { maxOpenOrders: 3 }, pendingTotal: 2 });
     await autoCtx.eng._test.evaluateLadderEntry();
@@ -393,13 +393,13 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
     assert.match(res.message, /Insufficient order slots/);
     assert.equal(rebuildCtx.placed.length, 0, 'rebuildLadder rejects identically when open orders exceed maxOpenOrders');
 
-    // Non-ladder orders leave < 2 slots even after existing ladder rungs cancel -> refused BEFORE cancelling
-    const preCancelSlotCtx = makeCapEngine({ configPatch: { maxOpenOrders: 3 }, pendingTotal: 2 });
+    // Non-ladder orders leave >= 2 slots (2 + 2 <= 5) yet fewer than previewed ladder + TP -> refused BEFORE cancelling
+    const preCancelSlotCtx = makeCapEngine({ configPatch: { maxOpenOrders: 5 }, pendingTotal: 2 });
     preCancelSlotCtx.eng._getPositionState().ladderActive = true;
     const preSlotRes = await preCancelSlotCtx.eng.rebuildLadder();
     assert.equal(preSlotRes.success, false);
     assert.match(preSlotRes.message, /Insufficient order slots/);
-    assert.equal(preCancelSlotCtx.getCancelCalls(), 0, 'does not cancel resting ladder when non-ladder orders leave < 2 slots');
+    assert.equal(preCancelSlotCtx.getCancelCalls(), 0, 'does not cancel resting ladder when previewed replacement exceeds maxOpenOrders');
   });
 
   it('enforces allowsMacroEntries(): refuses before cancel when sizeMult=0 and halts if macro flips to 0 mid-rebuild', async () => {
