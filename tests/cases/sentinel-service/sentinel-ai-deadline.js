@@ -44,7 +44,7 @@ describe('Sentinel per-poll AI classification deadline', () => {
     await service.forcePoll();
 
     assert.ok(Date.now() - started < 2000, 'poll must not wait on the hung classifier');
-    assert.equal(calls, 5, 'each matched item still consumes its classification attempt');
+    assert.equal(calls, 3, 'only the bounded workers should start before the deadline');
     const alerts = emitted.filter(([e]) => e === 'sentinel:alert').map(([, a]) => a);
     assert.equal(alerts.length, 5);
     for (const a of alerts) {

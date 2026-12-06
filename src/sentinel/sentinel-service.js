@@ -7,6 +7,7 @@
  */
 
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const { fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH } = require('./feed-poller');
 const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');
 const { createContextLogger } = require('../logger');
@@ -29,6 +30,8 @@ const MAX_SEEN_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const SEEN_GUID_STATE_VERSION = 2; // v1 stored SHA-256 digests of guid/source
 const MAX_SEEN_GUIDS = 10_000;
 const MAX_SEEN_KEY_LENGTH = 128;
+const MAX_CONCURRENT_AI_CLASSIFICATIONS = 3;
+const SEEN_REFRESH_SAVE_THRESHOLD_MS = 60 * 60 * 1000;
 
 // Keep head and tail so long ids that differ only in a suffix stay distinct.
 const seenGuidKey = (guid) => {
@@ -61,6 +64,8 @@ const createSentinelService = (io, deps) => {
 
   /** @type {Map<string, {ts: number, source: string|null}>} digested guid -> metadata */
   let seenGuids = new Map();
+  let seenGuidsDirtySince = 0;
+  let seenGuidsAddedSinceSave = false;
 
   // Feed acquisition health (cumulative counters persist; current* reflect the latest poll).
   let lastSuccessfulFetchAt = null;
@@ -83,6 +88,8 @@ const createSentinelService = (io, deps) => {
 
   /** Record/refresh a seen item, moving it to the newest end of the FIFO. */
   const markSeen = (seenKey, item) => {
+    if (!seenGuidsDirtySince) seenGuidsDirtySince = Date.now();
+    if (!seenGuids.has(seenKey)) seenGuidsAddedSinceSave = true;
     seenGuids.delete(seenKey);
     seenGuids.set(seenKey, { ts: Date.now(), source: seenSourceKey(item.source) });
     enforceSeenGuidBudgets();
@@ -95,6 +102,8 @@ const createSentinelService = (io, deps) => {
   const loadSeenGuids = (saved) => {
     const persisted = saved?.seenGuids;
     seenGuids = new Map();
+    seenGuidsDirtySince = 0;
+    seenGuidsAddedSinceSave = false;
     legacyDigestState = saved?.seenGuidsVersion === 1;
     if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return;
     for (const rawGuid in persisted) {
@@ -185,7 +194,7 @@ const createSentinelService = (io, deps) => {
    * @returns {Object} Alert
    */
   const buildAlert = (item, keywordResult, aiResult) => {
-    const id = crypto.randomUUID();
+    const id = randomUUID();
     return {
       id,
       title: item.title.slice(0, MAX_TITLE_LENGTH),
@@ -206,6 +215,7 @@ const createSentinelService = (io, deps) => {
 
   /** @param {import('../poll-monitor').PollContext} context */
   const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
+    const seenCountBefore = seenGuids.size;
     const fetched = normalizeFetchResult(await fetchFeeds(config.feeds || []));
     if (!isCurrent()) return;
     const items = fetched.items;
@@ -258,14 +268,21 @@ const createSentinelService = (io, deps) => {
       const deadline = new Promise(resolve => {
         timer = setTimeout(() => { controller.abort(); resolve(); }, aiClassifyDeadlineMs);
       });
-      const classifications = Promise.all(matched.map(async (c) => {
-        try {
-          const aiResult = await classifyAI(c.item, config.aiClassification, signal);
-          if (!signal.aborted) c.aiResult = aiResult ?? null;
-        } catch {
-          // Keep keyword classification for this item.
+      let nextMatch = 0;
+      const worker = async () => {
+        while (!signal.aborted) {
+          const index = nextMatch++;
+          if (index >= matched.length) return;
+          const c = matched[index];
+          try {
+            const aiResult = await classifyAI(c.item, config.aiClassification, signal);
+            if (!signal.aborted) c.aiResult = aiResult ?? null;
+          } catch {
+            // Keep keyword classification for this item.
+          }
         }
-      }));
+      };
+      const classifications = Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_AI_CLASSIFICATIONS, matched.length) }, worker));
       try {
         await Promise.race([classifications, deadline]);
       } finally {
@@ -338,7 +355,15 @@ const createSentinelService = (io, deps) => {
       });
     }
     const pruned = pruneSeenGuids(config.feeds, fetched.failures);
-    finishPoll(now, newAlerts > 0 || suppressed > 0 || pruned > 0 || fetched.failed > 0);
+    const seenChanged = seenGuids.size > seenCountBefore;
+    const seenRefreshDue = seenGuidsDirtySince > 0 && Date.now() - seenGuidsDirtySince >= SEEN_REFRESH_SAVE_THRESHOLD_MS;
+    const save = newAlerts > 0 || suppressed > 0 || pruned > 0 || fetched.failed > 0
+      || seenChanged || seenGuidsAddedSinceSave || seenRefreshDue;
+    finishPoll(now, save);
+    if (save) {
+      seenGuidsDirtySince = 0;
+      seenGuidsAddedSinceSave = false;
+    }
   };
 
   /**
