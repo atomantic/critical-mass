@@ -88,14 +88,16 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
     const since = bars.filter(c => tf === '1m' ? c.timestamp + TIMEFRAMES[tf].intervalMs > held.openedAt : c.timestamp >= held.openedAt);
     return BOUNDS.find(bound => since.some(c => (bound === 'floor' ? c.low <= held.contract.floor : c.high >= held.contract.ceiling))) ?? null;
   };
+  const coinbaseTouch = (held) => held.coinbaseTouched ??
+    (BOUNDS.find(bound => COINBASE_TOUCH_TFS.some(tf =>
+      touchedBy(held, getCoinbaseCandles(tf) || [], tf) === bound)) ?? null);
   // Higher index timeframes and substitutes are built from BTC_USD trades, whose wicks
   // the index never saw, so only its own 1m bars count.
   const indexTouch = (held) => held.indexTouched ?? touchedBy(held, (getCandles('1m') || []).filter(c => !c.substitute), '1m');
 
   /** Which bound was touched, and by whom. */
   const touched = (held) => {
-    const coinbase = BOUNDS.find(bound => COINBASE_TOUCH_TFS.some(tf =>
-      touchedBy(held, getCoinbaseCandles(tf) || [], tf) === bound));
+    const coinbase = coinbaseTouch(held);
     const index = indexTouch(held);
     const bound = BOUNDS.find(b => b === coinbase || b === index);
     if (!bound) return null;
@@ -103,12 +105,20 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
     return { bound, source: both ? 'Both' : coinbase === bound ? 'Coinbase' : 'Crypto.com index' };
   };
 
-  /** Remember an index touch: its 1m buffer holds only three hours. */
+  /** Remember index and Coinbase touches: 1m buffers hold only three hours (opening-bar touches are 1m-only). */
   const observe = () => {
     const held = read();
-    if (!held || held.indexTouched || clock() >= held.contract.expiry) return;
-    const bound = indexTouch(held);
-    if (bound) write({ ...held, indexTouched: bound });
+    if (!held || (held.indexTouched && held.coinbaseTouched) || clock() >= held.contract.expiry) return;
+    const indexTouched = held.indexTouched ?? indexTouch(held);
+    const coinbaseTouched = held.coinbaseTouched ?? coinbaseTouch(held);
+    const updated = {
+      ...held,
+      ...(indexTouched ? { indexTouched } : {}),
+      ...(coinbaseTouched ? { coinbaseTouched } : {}),
+    };
+    if (updated.indexTouched !== held.indexTouched || updated.coinbaseTouched !== held.coinbaseTouched) {
+      write(updated);
+    }
   };
 
   const decide = (held, latest, now) => {

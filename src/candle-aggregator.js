@@ -22,14 +22,21 @@ const TIMEFRAMES = {
 
 const TIMEFRAME_KEYS = Object.keys(TIMEFRAMES);
 
+const WEEK_MS = TIMEFRAMES['1w'].intervalMs;
+// Unix epoch (1970-01-01) was Thursday; offset to Monday 1970-01-05T00:00:00Z so 1w buckets align to Monday 00:00 UTC.
+const WEEK_OFFSET_MS = 4 * 86_400_000;
+
 /**
- * Floor a timestamp to the start of its candle interval
+ * Floor a timestamp to the start of its candle interval.
+ * Weekly (1w) buckets align to Monday 00:00 UTC instead of Thursday 00:00 UTC.
  * @param {number} timestamp - Unix ms timestamp
  * @param {number} intervalMs - Candle interval in milliseconds
  * @returns {number} Floored timestamp
  */
-const floorTimestamp = (timestamp, intervalMs) =>
-  Math.floor(timestamp / intervalMs) * intervalMs;
+const floorTimestamp = (timestamp, intervalMs) => {
+  const offset = intervalMs === WEEK_MS ? WEEK_OFFSET_MS : 0;
+  return Math.floor((timestamp - offset) / intervalMs) * intervalMs + offset;
+};
 
 /**
  * Create a new empty candle
@@ -107,12 +114,14 @@ const createCandleAggregator = () => {
       const intervalMs = TIMEFRAMES[tf].intervalMs;
       const candleStart = floorTimestamp(oneMinCandle.timestamp, intervalMs);
       const cur = current[tf];
+      let flushed = false;
 
       if (!cur || cur.timestamp !== candleStart) {
         // New candle period started - finalize old one if exists
         if (cur) {
           pushCandle(tf, cur);
           completed.push(tf);
+          flushed = true;
         }
         current[tf] = newCandle(oneMinCandle.open, candleStart, oneMinCandle.volume);
         const c = current[tf];
@@ -125,6 +134,14 @@ const createCandleAggregator = () => {
         if (oneMinCandle.low < cur.low) cur.low = oneMinCandle.low;
         cur.close = oneMinCandle.close;
         cur.volume += oneMinCandle.volume;
+      }
+
+      // Emit the higher-TF bucket immediately on its closing 1m bar (zero lag).
+      const active = current[tf];
+      if (active && oneMinCandle.timestamp + TIMEFRAMES['1m'].intervalMs === active.timestamp + intervalMs) {
+        pushCandle(tf, active);
+        current[tf] = null;
+        if (!flushed) completed.push(tf);
       }
     }
 
@@ -294,4 +311,4 @@ const createCandleAggregator = () => {
   return { processTick, pushMinute, getCandles, seedCandles, getCurrentCandle };
 };
 
-module.exports = { createCandleAggregator, TIMEFRAMES, TIMEFRAME_KEYS };
+module.exports = { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS };

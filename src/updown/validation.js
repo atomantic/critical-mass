@@ -1,6 +1,6 @@
 // @ts-check
 // Offline baseline validation. No adapters, credentials, network or state writes.
-const { createCandleAggregator } = require('../candle-aggregator')
+const { createCandleAggregator, floorTimestamp } = require('../candle-aggregator')
 const { createSignalEngine, ALL_SIGNAL_TFS } = require('./signal-engine')
 const { TF_MS, seedCompletedCandles } = require('./replay-candles')
 const { createPerpBook } = require('./perp-book')
@@ -27,7 +27,7 @@ function aggregateComplete(candles, interval) {
   let bucket = null
   let count = 0
   for (const c of candles) {
-    const timestamp = Math.floor(c.timestamp / interval) * interval
+    const timestamp = floorTimestamp(c.timestamp, interval)
     if (!bucket || timestamp !== bucket.timestamp) {
       if (bucket && count === interval / TF_MS['1m']) result.push(bucket)
       bucket = { ...c, timestamp }
@@ -83,7 +83,8 @@ function evaluatePolicy(candles, decisions, start, end, options) {
   for (let i = start; i < end; i++) {
     const c = candles[i], d = decisions[i - 1]
     if (!d || d.timestamp !== c.timestamp || !Number.isFinite(d.score)) throw new Error('Noncausal or invalid decision')
-    const type = buyAndHold ? 'BUY' : isBuyType(d.type) && minScore > 0 && d.source !== 'flush-setup' && d.score < minScore ? 'NEUTRAL' : d.type
+    const gateEntry = !book.isLong() && isBuyType(d.type) && minScore > 0 && d.source !== 'flush-setup' && d.score < minScore
+    const type = buyAndHold ? 'BUY' : gateEntry ? 'NEUTRAL' : d.type
     fill(type, c.open, c.timestamp)
     maxContracts = Math.max(maxContracts, book.contracts())
     if (book.isLong()) exposureMinutes++

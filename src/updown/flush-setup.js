@@ -221,10 +221,10 @@ const liveBarFeatures = (c1m, idx, c15m, c1d, params) => {
   }
   const windowCovered = windowFirst <= windowStart;
 
-  // Prior UTC day's close; only trust it when it is actually yesterday's candle.
+  // Prior UTC day's close; match this bar's own UTC day so replays crossing 00:00 UTC resolve yesterday accurately.
   const dayStart = Math.floor(ts / DAY_MS) * DAY_MS;
-  const prevDay = c1d.length > 0 ? c1d[c1d.length - 1] : null;
-  const dailyRefClose = prevDay && prevDay.timestamp === dayStart - DAY_MS ? prevDay.close : null;
+  const prevDay = c1d.find(c => c.timestamp === dayStart - DAY_MS) ?? null;
+  const dailyRefClose = prevDay ? prevDay.close : null;
 
   const closes = c1m.slice(Math.max(0, idx + 1 - params.rsiWindow), idx + 1).map(c => c.close);
 

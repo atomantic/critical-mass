@@ -6,7 +6,7 @@
  * seeds Coinbase BTC history from the public Exchange API, and feeds live IPC ticks.
  */
 
-const { createCandleAggregator } = require('./candle-aggregator');
+const { createCandleAggregator, floorTimestamp } = require('./candle-aggregator');
 const { createContextLogger } = require('./logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('./timing-constants');
 
@@ -106,7 +106,7 @@ const aggregateCandles = (sourceCandles, targetIntervalMs) => {
   if (!sourceCandles?.length) return [];
   const buckets = new Map();
   for (const c of sourceCandles) {
-    const key = Math.floor(c.timestamp / targetIntervalMs) * targetIntervalMs;
+    const key = floorTimestamp(c.timestamp, targetIntervalMs);
     const existing = buckets.get(key);
     if (existing) {
       if (c.high > existing.high) existing.high = c.high;

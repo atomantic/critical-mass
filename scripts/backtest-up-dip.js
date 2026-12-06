@@ -27,11 +27,12 @@ const { entryCost, exitProceeds } = require('../src/updown/app-pricing')
 const { pickOnGrid, DEFAULT_HALF_SPREAD } = require('../src/updown/app-quotes')
 
 const MINUTE_MS = 60_000
+const MAX_MISSING_MINUTES = 5
 const TF = { '5m': 5, '15m': 15, '1h': 60, '1d': 1440 }
 const KEEP = { '1m': 180, '5m': 180, '15m': 180, '1h': 220, '1d': 365 }
 
 /** Per-minute features, causal: index i uses candles up to and including i. */
-function buildFeatures(candles, params) {
+function buildFeatures(candles, params = UP_DIP_PARAMS) {
   const bufs = { '1m': [], '5m': [], '15m': [], '1h': [], '1d': [] }
   const open = {}
   const out = new Array(candles.length)
@@ -49,7 +50,9 @@ function buildFeatures(candles, params) {
         o.high = Math.max(o.high, c.high); o.low = Math.min(o.low, c.low); o.close = c.close
       }
     }
-    out[i] = computeUpDipFeatures(bufs, params)
+    const hour = bufs['1m'].slice(-params.dropWindowMin)
+    const missing = (c.timestamp - hour[0].timestamp) / MINUTE_MS + 1 - hour.length
+    out[i] = missing > MAX_MISSING_MINUTES ? null : computeUpDipFeatures(bufs, params)
   }
   return out
 }
@@ -82,19 +85,31 @@ const parseSpread = (raw) => {
  * @param {{decide?: (input: Parameters<typeof decideUpDip>[0], index: number) => ReturnType<typeof decideUpDip>, halfSpread?: number, pick?: typeof pickContract}} [options]
  */
 function simulate(candles, features, from, to, params, { decide = decideUpDip, halfSpread = DEFAULT_HALF_SPREAD[params.range], pick = pickContract } = {}) {
-  let pos = null, lastExitAt = null, pending = null
+  let pos = null, lastExitAt = null, pending = null, lastBarTs = null, lastClose = null
   const cycles = [], fills = []
   let realized = 0, peak = 0, maxDd = 0
-  const close = (at, proceeds, reason, price) => {
+  const close = (at, proceeds, reason, price, extra = {}) => {
     const pnl = proceeds - pos.cost
     realized += pnl
     cycles.push({ openedAt: pos.openedAt, closedAt: at, contracts: pos.contracts, cost: pos.cost, proceeds, pnl, reason,
-      entryPrice: pos.entryPrice, exitPrice: price, floor: pos.contract.floor, expiry: pos.contract.expiry })
+      entryPrice: pos.entryPrice, exitPrice: price, floor: pos.contract.floor, expiry: pos.contract.expiry, ...extra })
     pos = null
     lastExitAt = at
   }
   for (let i = from; i < to; i++) {
     const c = candles[i]
+    if (lastBarTs !== null && c.timestamp - lastBarTs > MINUTE_MS) {
+      if (pos && c.timestamp >= pos.contract.expiry) {
+        const { expiry } = pos.contract
+        // The price at expiry was missed, so use the nearer side of the gap (matches up-dip-paper.js).
+        const before = lastClose !== null && expiry - (lastBarTs + MINUTE_MS) <= c.timestamp - expiry
+        const btc = before ? lastClose : c.open
+        close(expiry, settlementProceeds(btc, pos.contract, pos.contracts), 'expiry', btc, { uncertain: true })
+        if (pending?.action !== 'ENTER') pending = null
+      }
+      // Drop stale ENTER/ADD decided before the hole; keep pending EXIT (matches up-dip-paper.js).
+      if (pending?.action !== 'EXIT') pending = null
+    }
     if (pending) {
       const px = c.open
       if (pending.action === 'EXIT' && pos) close(c.timestamp, exitProceeds(px, pos.contract, halfSpread, pos.contracts), 'exit', px)
@@ -102,7 +117,7 @@ function simulate(candles, features, from, to, params, { decide = decideUpDip, h
         const cost = entryCost(px, pending.contract, halfSpread)
         pos = { contract: pending.contract, contracts: 1, cost, lastFillPrice: px, entryPrice: px, openedAt: c.timestamp }
         fills.push({ at: c.timestamp, side: 'enter', price: px })
-      } else if (pending.action === 'ADD' && pos && px > pos.contract.floor) {
+      } else if (pending.action === 'ADD' && pos && px > pos.contract.floor && px + halfSpread < pos.contract.ceiling) {
         pos.cost += entryCost(px, pos.contract, halfSpread)
         pos.contracts++
         pos.lastFillPrice = px
@@ -116,6 +131,8 @@ function simulate(candles, features, from, to, params, { decide = decideUpDip, h
       else if (c.high >= pos.contract.ceiling) close(now, pos.contracts * (pos.contract.maxPayout - FEE_PER_CONTRACT), 'knock_out_ceiling', pos.contract.ceiling)
       else if (now >= pos.contract.expiry) close(now, settlementProceeds(c.close, pos.contract, pos.contracts), 'expiry', c.close)
     }
+    lastBarTs = c.timestamp
+    lastClose = c.close
     const mtm = realized + (pos ? markPosition(pos, c.close, halfSpread).pnl : 0)
     peak = Math.max(peak, mtm)
     maxDd = Math.max(maxDd, peak - mtm)
@@ -127,14 +144,23 @@ function simulate(candles, features, from, to, params, { decide = decideUpDip, h
 }
 
 const r2 = (n) => Math.round(n * 100) / 100
-/** Share of operator entries with a flat-book ENTER signal within ±windowMs (position state ignored). */
-function signalAgreement(candles, features, adamEntries, params, windowMs = 30 * MINUTE_MS) {
+/**
+ * Share of operator entries with a flat-book ENTER signal within ±windowMs (position state ignored).
+ * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
+ * @param {Array<Parameters<typeof decideUpDip>[0]['features']>} features
+ * @param {number[]} adamEntries
+ * @param {import('../src/updown/up-dip-setup').UpDipParams} params
+ * @param {{windowMs?: number, halfSpread?: number, pick?: typeof pickContract | ((price: number, now: number, params: any) => any)} | number} [options]
+ */
+function signalAgreement(candles, features, adamEntries, params, options = {}) {
+  const opts = typeof options === 'number' ? { windowMs: options } : options
+  const { windowMs = 30 * MINUTE_MS, halfSpread = DEFAULT_HALF_SPREAD[params.range], pick = pickContract } = opts
   let hits = 0
   for (const a of adamEntries) {
     let lo = 0, hi = candles.length - 1
     while (lo < hi) { const m = (lo + hi) >> 1; if (candles[m].timestamp < a - windowMs) lo = m + 1; else hi = m }
     for (let i = lo; i < candles.length && candles[i].timestamp <= a + windowMs; i++) {
-      if (decideUpDip({ features: features[i], position: null, now: candles[i].timestamp + MINUTE_MS, halfSpread: 0, params }).action === 'ENTER') { hits++; break }
+      if (decideUpDip({ features: features[i], position: null, now: candles[i].timestamp + MINUTE_MS, halfSpread, params, pick }).action === 'ENTER') { hits++; break }
     }
   }
   return hits
@@ -216,8 +242,8 @@ function main(argv, log = console.log) {
     to: new Date(candles[iTo - 1].timestamp).toISOString(), labels: labelTrades(candles, features, cycles).stats }
 
   const run = (params) => ({
-    train: { ...summarize(simulate(candles, features, iFrom, iSplit, params, options), inRange(iFrom, iSplit)), adamEntriesWithSignal: signalAgreement(candles, features, inRange(iFrom, iSplit), params) },
-    test: { ...summarize(simulate(candles, features, iSplit, iTo, params, options), inRange(iSplit, iTo)), adamEntriesWithSignal: signalAgreement(candles, features, inRange(iSplit, iTo), params) },
+    train: { ...summarize(simulate(candles, features, iFrom, iSplit, params, options), inRange(iFrom, iSplit)), adamEntriesWithSignal: signalAgreement(candles, features, inRange(iFrom, iSplit), params, options) },
+    test: { ...summarize(simulate(candles, features, iSplit, iTo, params, options), inRange(iSplit, iTo)), adamEntriesWithSignal: signalAgreement(candles, features, inRange(iSplit, iTo), params, options) },
   })
   if (searchGrid) {
     // Selection uses TRAIN only; test numbers are reported for the train-selected params.
