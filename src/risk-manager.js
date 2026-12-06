@@ -201,8 +201,8 @@ const createRiskManager = (exchange, config, productId) => {
       if (peakEquity !== null) {
         applyCapitalBaseChange(capitalBase);
       }
-      if ((peakEquity === null || peakEquity <= 0) && Number.isFinite(capitalBase) && capitalBase > 0) {
-        peakEquity = capitalBase;
+      if ((peakEquity === null || peakEquity <= 0) && Number.isFinite(capitalBase) && capitalBase !== 0) {
+        peakEquity = Math.abs(capitalBase);
         lastCapitalBase = capitalBase;
       }
       if (peakEquity !== null && peakEquity > 0) {
@@ -564,11 +564,13 @@ const createRiskManager = (exchange, config, productId) => {
  *
  * Explicit deposits win via the shared resolveDepositedCapital precedence
  * (position-tracked, then config, then legacy originalCapital); otherwise we
- * derive principal as max(0, roundUSDC(maxUsdcDeployed − realizedPnL)).
- * `creditCapitalGrowth()` (live and dry-run TP fills) updates `maxUsdcDeployed`
- * by `+pnl` on every realized sell, so `maxUsdcDeployed` already embeds
- * cumulative `realizedPnL` while `maxUsdcDeployed − realizedPnL` is constant
- * principal — avoiding double-counting `realizedPnL` in `computeFundEquity()`.
+ * derive the net capital base as `roundUSDC(maxUsdcDeployed − realizedPnL)`
+ * (unclamped). `creditCapitalGrowth()` (live and dry-run TP fills) updates
+ * `maxUsdcDeployed` by `+pnl` on every realized sell, so `maxUsdcDeployed`
+ * already embeds cumulative `realizedPnL` while `maxUsdcDeployed − realizedPnL`
+ * stays constant across sells — and can be negative when withdrawn profits
+ * exceed original deposits, preserving `capitalBase + realizedPnL === maxUsdcDeployed`
+ * in `computeFundEquity()`.
  *
  * @param {Object} position - Position state
  * @param {Object} config - Regime config
@@ -582,7 +584,7 @@ const resolveDrawdownCapitalBase = (position, config) => {
   if (!Number.isFinite(maxUsdc)) return 0;
   const rawRealized = Number(position?.realizedPnL);
   const realizedPnL = Number.isFinite(rawRealized) ? rawRealized : 0;
-  return Math.max(0, roundUSDC(maxUsdc - realizedPnL));
+  return roundUSDC(maxUsdc - realizedPnL) || 0;
 };
 
 /**
