@@ -6,6 +6,10 @@
  * rebalancing orders). Each manual trade pairs a sell with a recovery buy,
  * and the system monitors the buy order until it fills.
  *
+ * Also records exchange orders the operator has identified as outside this
+ * fund (`externalOrders`). The drift sweep skips those even when the ledger
+ * holds a slice of the order, so a manual fill does not keep warning.
+ *
  * State is persisted to data/<exchange>/<pair>/manual-trades.json.
  */
 
@@ -59,6 +63,18 @@ const { findInvalidManualTradesReason } = require('../storage/persisted-payload-
  * @property {'pending'|'committed'} phase
  * @property {number} createdAt
  * @property {number|null} committedAt
+ */
+
+/**
+ * An exchange order the operator identified as outside this fund. The drift
+ * sweep skips it even when the ledger already holds part of the order.
+ * @typedef {Object} ExternalOrder
+ * @property {string} orderId
+ * @property {string} note
+ * @property {number} recordedAt
+ * @property {string} [clientOrderId]
+ * @property {number} [exchangeSize]
+ * @property {number} [ledgerSize]
  */
 
 /**
@@ -209,6 +225,8 @@ const createManualTradeStore = (exchange, pair) => {
   const trades = new Map();
   /** @type {Set<string>} orderIds dismissed from the unaccounted fills view */
   const dismissedFillOrderIds = new Set();
+  /** @type {Map<string, ExternalOrder>} orders known to be outside this fund */
+  const externalOrders = new Map();
 
   const persist = () => {
     const filePath = getStorePath(exchange, pair);
@@ -218,6 +236,7 @@ const createManualTradeStore = (exchange, pair) => {
     const data = {
       trades: Array.from(trades.values()),
       dismissedFillOrderIds: Array.from(dismissedFillOrderIds),
+      externalOrders: Array.from(externalOrders.values()),
     };
     atomicWriteSync(filePath, JSON.stringify(data, null, 2));
   };
@@ -250,6 +269,7 @@ const createManualTradeStore = (exchange, pair) => {
       // Build locally and commit only after the whole file validates.
       const loadedTrades = [];
       const loadedDismissed = [];
+      const loadedExternal = [];
       if (Array.isArray(raw.trades)) {
         for (const t of raw.trades) {
           if (!t.tradeType) t.tradeType = 'sell_first';
@@ -263,12 +283,19 @@ const createManualTradeStore = (exchange, pair) => {
       if (Array.isArray(raw.dismissedFillOrderIds)) {
         loadedDismissed.push(...raw.dismissedFillOrderIds);
       }
+      if (Array.isArray(raw.externalOrders)) {
+        for (const row of raw.externalOrders) {
+          if (row && typeof row.orderId === 'string' && row.orderId.trim()) loadedExternal.push(row);
+        }
+      }
       for (const t of loadedTrades) trades.set(t.id, t);
       for (const id of loadedDismissed) dismissedFillOrderIds.add(id);
-      logger.info(`📋 [${exchange}] Loaded ${trades.size} manual trades, ${dismissedFillOrderIds.size} dismissed fills`, {
+      for (const row of loadedExternal) externalOrders.set(row.orderId, row);
+      logger.info(`📋 [${exchange}] Loaded ${trades.size} manual trades, ${dismissedFillOrderIds.size} dismissed fills, ${externalOrders.size} external orders`, {
         filePath,
         tradeCount: trades.size,
         dismissedFillCount: dismissedFillOrderIds.size,
+        externalOrderCount: externalOrders.size,
       });
     } catch (err) {
       // The next persist() would overwrite the file with an empty store.
@@ -816,6 +843,75 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
+   * Whether this exchange order was recorded as outside the fund.
+   * @param {string} orderId
+   * @returns {boolean}
+   */
+  const isExternalOrder = (orderId) => externalOrders.has(orderId);
+
+  /**
+   * Orders recorded as outside this fund, in recording order.
+   * @returns {ExternalOrder[]}
+   */
+  const getExternalOrders = () => Array.from(externalOrders.values());
+
+  /**
+   * Remember exchange orders that are not this fund's. Idempotent per orderId:
+   * a later record overlays the fields it supplies and keeps the rest.
+   * @param {Array<Partial<ExternalOrder>>} rows
+   * @returns {ExternalOrder[]}
+   */
+  const recordExternalOrders = (rows) => {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    /** @type {Map<string, ExternalOrder>} */
+    const staged = new Map();
+    /** @type {ExternalOrder[]} */
+    const recorded = [];
+    for (const row of rows) {
+      if (!row || typeof row.orderId !== 'string' || !row.orderId.trim()) {
+        throw new Error('external order requires a string orderId');
+      }
+      /** @type {Partial<ExternalOrder>} */
+      const existing = staged.get(row.orderId) || externalOrders.get(row.orderId) || {};
+      /** @type {ExternalOrder} */
+      const next = {
+        ...existing,
+        orderId: row.orderId,
+        note: typeof row.note === 'string' ? row.note : (typeof existing.note === 'string' ? existing.note : ''),
+        recordedAt: Number.isFinite(row.recordedAt)
+          ? row.recordedAt
+          : (Number.isFinite(existing.recordedAt) ? existing.recordedAt : Date.now()),
+      };
+      const clientOrderId = typeof row.clientOrderId === 'string' && row.clientOrderId
+        ? row.clientOrderId
+        : existing.clientOrderId;
+      if (typeof clientOrderId === 'string' && clientOrderId) next.clientOrderId = clientOrderId;
+      if (Number.isFinite(row.exchangeSize)) next.exchangeSize = row.exchangeSize;
+      else if (Number.isFinite(existing.exchangeSize)) next.exchangeSize = existing.exchangeSize;
+      if (Number.isFinite(row.ledgerSize)) next.ledgerSize = row.ledgerSize;
+      else if (Number.isFinite(existing.ledgerSize)) next.ledgerSize = existing.ledgerSize;
+      staged.set(row.orderId, next);
+      recorded.push(next);
+    }
+    /** @type {Map<string, ExternalOrder | undefined>} */
+    const prior = new Map();
+    for (const [orderId, next] of staged) {
+      prior.set(orderId, externalOrders.get(orderId));
+      externalOrders.set(orderId, next);
+    }
+    try {
+      persist();
+    } catch (err) {
+      for (const [orderId, prev] of prior) {
+        if (prev === undefined) externalOrders.delete(orderId);
+        else externalOrders.set(orderId, prev);
+      }
+      throw err;
+    }
+    return recorded;
+  };
+
+  /**
    * Get all manual trades
    * @returns {ManualTrade[]}
    */
@@ -904,6 +1000,9 @@ const createManualTradeStore = (exchange, pair) => {
     refreshBuyTotals,
     dismissFills,
     isFillDismissed,
+    isExternalOrder,
+    getExternalOrders,
+    recordExternalOrders,
     getAll,
     getPendingBodyIntents,
     getPendingRecoveryIntents,

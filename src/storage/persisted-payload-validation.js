@@ -181,18 +181,28 @@ const describeType = (value) => (value === null ? 'null' : Array.isArray(value) 
  * Pure shape check shared by the manual-trade store loader, the startup
  * recovery-buy exclusion and restore validation. Legacy empty documents
  * (`{}`, no `trades`/`dismissedFillOrderIds`) stay valid; unknown fields pass.
+ * `externalOrders`, when present, is an array of objects that each name an
+ * exchange order the operator recorded as outside this fund.
  * @param {unknown} doc - JSON-parsed manual-trades.json
  * @returns {string | null} reason the store would quarantine it, else null
  */
 const findInvalidManualTradesReason = (doc) => {
   if (!isPlainObject(doc)) return `did not parse to an object (got ${describeType(doc)})`;
-  const { trades, dismissedFillOrderIds } = /** @type {any} */ (doc);
+  const { trades, dismissedFillOrderIds, externalOrders } = /** @type {any} */ (doc);
   if (trades != null) {
     if (!Array.isArray(trades)) return `has a non-array trades container (got ${describeType(trades)})`;
     if (trades.some(row => !isPlainObject(row))) return 'contains an unreadable trade row';
   }
   if (dismissedFillOrderIds != null && !Array.isArray(dismissedFillOrderIds)) {
     return `has a non-array dismissedFillOrderIds container (got ${describeType(dismissedFillOrderIds)})`;
+  }
+  if (externalOrders != null) {
+    if (!Array.isArray(externalOrders)) {
+      return `has a non-array externalOrders container (got ${describeType(externalOrders)})`;
+    }
+    if (externalOrders.some(row => !isPlainObject(row) || typeof row.orderId !== 'string' || !row.orderId.trim())) {
+      return 'externalOrders contains a row without a string orderId';
+    }
   }
   return null;
 };

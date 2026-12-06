@@ -43,7 +43,7 @@ require.cache[adaptersPath] = /** @type {any} */ ({
   children: [],
 });
 delete require.cache[require.resolve('../src/ledger/sync-fills')];
-const { getUnaccountedFills } = require('../src/ledger/sync-fills');
+const { getUnaccountedFills, ledgerCoversExchangeSize } = require('../src/ledger/sync-fills');
 
 const fakeFillLedger = {
   getAllFills: () => [],
@@ -118,5 +118,90 @@ describe('getUnaccountedFills with converted DCA orders', () => {
     assert.equal(result.unaccountedCount, 1);
     assert.deepEqual(result.unaccountedOrders.map(({ orderId, fills }) =>
       [orderId, fills.map(({ tradeId }) => tradeId)]), [['ordinary', ['ordinary-second']]]);
+  });
+});
+
+describe('getUnaccountedFills size coverage and external orders', () => {
+  const timestamp = Date.parse('2026-05-03T23:01:09.849Z');
+  const fill = (tradeId, orderId, size, extra = {}) => ({
+    tradeId, orderId, side: 'buy', timestamp, price: 100, size, quoteAmount: size * 100, fee: 0, ...extra,
+  });
+  const ledgerOf = (rows) => ({
+    getAllFills: () => rows,
+    hasProcessedTrade: (tradeId) => rows.some((row) => row.tradeId === tradeId),
+    getFillCount: () => rows.length,
+  });
+
+  it('drops an order whose ledger size already covers the exchange, including a different trade id', async ({ mock }) => {
+    const ledgerRows = [fill('synthetic-order-1', 'order-1', 1)];
+    const exchangeFills = [fill('real-trade', 'order-1', 1), fill('extra', 'order-gap', 0.8)];
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+
+    const covered = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: '2026-01-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(covered.success, true);
+    assert.equal(covered.unaccountedCount, 1);
+    assert.deepEqual(covered.unaccountedOrders.map(order => order.orderId), ['order-gap']);
+  });
+
+  it('still reports the unmatched fills when the exchange size exceeds the ledger', async ({ mock }) => {
+    const ledgerRows = [fill('booked', 'partial', 0.2)];
+    const exchangeFills = [fill('booked', 'partial', 0.2), fill('missing', 'partial', 0.8)];
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+
+    const result = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: '2026-01-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(result.unaccountedCount, 1);
+    assert.equal(result.unaccountedOrders[0].orderId, 'partial');
+    assert.deepEqual(result.unaccountedOrders[0].fills.map(row => row.tradeId), ['missing']);
+    assert.equal(result.unaccountedOrders[0].totalBtc, 0.8);
+  });
+
+  it('drops a doubled ledger and an order recorded as outside the fund', async ({ mock }) => {
+    const ledgerRows = [fill('synth', 'doubled', 1), fill('real', 'doubled', 1), fill('slice', 'manual', 0.1)];
+    const exchangeFills = [
+      fill('exchange-doubled', 'doubled', 1),
+      fill('manual-rest', 'manual', 0.9),
+    ];
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+    const store = { isFillDismissed: () => false, isExternalOrder: (orderId) => orderId === 'manual' };
+
+    const result = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), store, {
+      startDate: '2026-01-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(result.unaccountedCount, 0);
+    assert.deepEqual(result.unaccountedOrders, []);
+  });
+
+  it('does not let a pre-startDate ledger fill mask a missing fill inside the scan window', async ({ mock }) => {
+    const beforeStart = Date.parse('2026-04-01T00:00:00Z');
+    const afterStart = Date.parse('2026-05-03T23:01:09.849Z');
+    const ledgerRows = [fill('old-fill', 'split-order', 0.6, { timestamp: beforeStart })];
+    const exchangeFills = [fill('new-missing', 'split-order', 0.4, { timestamp: afterStart })];
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+
+    const result = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: '2026-05-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(result.unaccountedCount, 1);
+    assert.equal(result.unaccountedOrders[0].orderId, 'split-order');
+    assert.deepEqual(result.unaccountedOrders[0].fills.map(row => row.tradeId), ['new-missing']);
+  });
+
+  it('requires a positive finite ledger size before treating sub-satoshi fills as covered', () => {
+    assert.equal(ledgerCoversExchangeSize(0, 4e-9), false);
+    assert.equal(ledgerCoversExchangeSize(Infinity, Infinity), false);
+    assert.equal(ledgerCoversExchangeSize(Number.NaN, 1), false);
+    assert.equal(ledgerCoversExchangeSize(0.999999996, 1), true);
   });
 });

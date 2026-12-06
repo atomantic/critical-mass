@@ -11,6 +11,21 @@ const { getAdapter } = require('../adapters');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 
+/**
+ * Ledger base size already accounts for this order when it covers the exchange
+ * size at asset precision. Synthetic coverage rows and a ledger that recorded
+ * the same order twice then stop looking like missing fills. A real shortfall
+ * (exchange size still larger) stays unaccounted. Compared after rounding so
+ * float dust below one satoshi is not a gap.
+ * @param {number} ledgerSize
+ * @param {number} exchangeSize
+ * @returns {boolean}
+ */
+const ledgerCoversExchangeSize = (ledgerSize, exchangeSize) =>
+  Number.isFinite(ledgerSize) && Number.isFinite(exchangeSize)
+  && ledgerSize > 0 && exchangeSize > 0
+  && roundAsset(ledgerSize) >= roundAsset(exchangeSize);
+
 /** Group an array of fill objects by orderId into a Map */
 const groupFillsByOrder = (fills) => {
   const map = new Map();
@@ -57,17 +72,52 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
 
   const exchangeFills = indexFillsByTradeId(normalizedFills);
 
-  // Convert DCA books whole orders under stand-in trade IDs.
+  // Convert DCA books whole orders under stand-in trade IDs. Ledger and
+  // exchange sizes are summed per order within the scan window so a later
+  // check can drop an order whose recorded base size already covers the
+  // exchange, even when the trade ids differ (synthetic coverage, fill-prefix
+  // rows, a doubled book), without letting an earlier pre-startDate ledger
+  // fill mask a missing fill inside the window.
   const convertedOrderIds = new Set();
+  /** @type {Map<string, number>} */
+  const ledgerSizeByOrder = new Map();
   for (const fill of fillLedger.getAllFills()) {
     if (isDcaConversionFill(fill)) convertedOrderIds.add(fill.orderId);
+    if (
+      fill?.orderId
+      && Number.isFinite(fill.size)
+      && (exchangeFills.has(fill.tradeId) || !Number.isFinite(fill.timestamp) || fill.timestamp >= startTimestampMs)
+    ) {
+      ledgerSizeByOrder.set(fill.orderId, (ledgerSizeByOrder.get(fill.orderId) || 0) + fill.size);
+    }
+  }
+  /** @type {Map<string, number>} */
+  const exchangeSizeByOrder = new Map();
+  for (const exFill of exchangeFills.values()) {
+    if (exFill?.orderId && Number.isFinite(exFill.size)) {
+      exchangeSizeByOrder.set(exFill.orderId, (exchangeSizeByOrder.get(exFill.orderId) || 0) + exFill.size);
+    }
   }
 
-  // Filter out fills already in ledger and dismissed fills
+  // A store from an older build, or a test fake, may not know about external
+  // orders. Missing the method is "none recorded", not a crash.
+  const isExternalOrder = (orderId) => !!(
+    manualTradeStore
+    && typeof manualTradeStore.isExternalOrder === 'function'
+    && manualTradeStore.isExternalOrder(orderId)
+  );
+
+  // Filter out fills already in the ledger, dismissed fills, orders the
+  // operator recorded as outside this fund, and orders the ledger already
+  // covers by size.
   const unaccounted = [];
   for (const [tid, exFill] of exchangeFills) {
     if (convertedOrderIds.has(exFill.orderId) || fillLedger.hasProcessedTrade(tid)) continue;
     if (manualTradeStore && manualTradeStore.isFillDismissed(exFill.orderId)) continue;
+    if (isExternalOrder(exFill.orderId)) continue;
+    const ledgerSize = ledgerSizeByOrder.get(exFill.orderId) || 0;
+    const exchangeSize = exchangeSizeByOrder.get(exFill.orderId) || 0;
+    if (ledgerCoversExchangeSize(ledgerSize, exchangeSize)) continue;
     unaccounted.push(exFill);
   }
 
@@ -106,4 +156,4 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   };
 };
 
-module.exports = { getUnaccountedFills };
+module.exports = { getUnaccountedFills, ledgerCoversExchangeSize };

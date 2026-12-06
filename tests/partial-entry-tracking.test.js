@@ -442,6 +442,26 @@ describe('ledger drift ownership classification', () => {
     assert.deepEqual(lookups, [], 'a dismissed order is never fetched');
   });
 
+  it('does not count an order recorded as outside the fund, even when the ledger holds a slice', async () => {
+    const lookups = [];
+    const eng = makeSweepEngine(
+      async (id) => { lookups.push(id); return { clientOrderId: ownTag() }; },
+      { getManualTradeStore: () => ({ isFillDismissed: () => false, isExternalOrder: id => id === 'manual-1' }) },
+    );
+    eng.getFillLedger().ingestFill({
+      tradeId: 'manual-slice', orderId: 'manual-1', side: 'buy', size: 0.004, price: 2500,
+      quoteAmount: 10, netFee: 0, timestamp: Date.now(),
+    });
+    stubbedExchangeFills = [missingFill('manual-1')];
+
+    await eng._test.sweepLedgerDrift();
+
+    const drift = eng._test.getFillDrift();
+    assert.equal(drift.fills, 0);
+    assert.equal(drift.own.orders, 0);
+    assert.deepEqual(lookups, [], 'an external order is never fetched');
+  });
+
   it('classifies orders the ledger or fund state already references without an exchange lookup', async () => {
     const lookups = [];
     const eng = makeSweepEngine(async (id) => { lookups.push(id); return { clientOrderId: null }; });
