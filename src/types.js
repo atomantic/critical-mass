@@ -187,7 +187,7 @@
  * @property {number} filledValue - Value of filled amount
  * @property {number} averageFilledPrice - Average fill price
  * @property {number} completionPercentage - Percentage completed
- * @property {number} totalFees - Total fees for order
+ * @property {number} [totalFees] - Total fees for order (undefined when exchange status omits it)
  * @property {string} createdTime - ISO timestamp when order was created
  * @property {string|null} [clientOrderId] - Client order id the order was placed with
  *   (Coinbase/Gemini `client_order_id`, Crypto.com `client_oid`); null when absent

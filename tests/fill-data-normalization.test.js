@@ -15,6 +15,8 @@
 //   `freezePartialSellFill` / `cancelOrder`.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
@@ -25,6 +27,8 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => {};
 
 const { createRegimeEngine } = require('../src/regime-engine');
+const { createOrderExecutor } = require('../src/order-executor');
+const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { normalizeOrderStatusToFillData } = require('../src/regime-pure-helpers');
 const { drainPendingWrites } = require('../src/pending-writes');
 
@@ -445,4 +449,72 @@ describe('Offline full-TP startup recovery avoids freezePartialSellFill (#2808)'
       near(pos.realizedPnL, 8.55, 'realized USD P&L accounts for prorated cost and totalFees');
     });
   }
+});
+
+describe('Adapter and executor omit-fee preservation (#2808)', () => {
+  it('Crypto.com adapter leaves omitted order fees undefined so offline full-TP recovery fails closed', async (t) => {
+    const clock = useVirtualClock(t);
+    const keysPath = path.join(isolatedData.root, 'cdc-keys.json');
+    fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
+    const originalFetch = global.fetch;
+    let orderInfo = {
+      order_id: 'cdc-real-tp',
+      instrument_name: 'BTC_USDT',
+      side: 'SELL',
+      status: 'FILLED',
+      quantity: '0.01',
+      cumulative_quantity: '0.01',
+      cumulative_value: '510',
+      avg_price: '51000',
+      create_time: Date.now() - 2000,
+      update_time: Date.now() - 1000,
+    };
+    global.fetch = async (_url, options) => {
+      const req = JSON.parse(options.body);
+      let result;
+      if (req.method === 'private/get-open-orders') result = { data: [] };
+      else if (req.method === 'private/get-order-detail') result = { order_info: orderInfo };
+      else if (req.method === 'private/get-trades') result = { data: [] };
+      else throw new Error(`Unexpected method ${req.method}`);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
+    };
+    try {
+      const adapter = createCryptocomAdapter(keysPath);
+      const omitted = await clock.run(adapter.getOrder('cdc-real-tp'));
+      assert.equal(omitted.totalFees, undefined, 'omitted fee fields must not coerce to 0');
+
+      const body = makeBody('cdc-real-b', 50000, 0.01, 'cdc-real-tp');
+      const eng = makeEngine({ exchange: 'cryptocom', bodies: [body], adapter });
+      await clock.run(eng._test.checkOfflineOrderFills());
+
+      assert.equal(eng.getFillLedger().getFillsForOrder('cdc-real-tp').length, 0, 'must not book synthetic $0-fee sell');
+      assert.equal(eng._getPositionState().celestialBodies.length, 1, 'body retained until trades confirm fees');
+      assert.equal(eng._getPositionState().realizedPnL, 0);
+
+      // Explicit zero fee and positive fee still parse numerically
+      orderInfo = { ...orderInfo, cumulative_fee: '0' };
+      assert.equal((await clock.run(adapter.getOrder('cdc-real-tp'))).totalFees, 0);
+      orderInfo = { ...orderInfo, cumulative_fee: '0.25' };
+      assert.equal((await clock.run(adapter.getOrder('cdc-real-tp'))).totalFees, 0.25);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('safeCancelOrder and cancelBodyTpOrder preserve omitted totalFees as undefined instead of fabricating 0', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = {
+      cancelOrder: async () => ({ success: false }),
+      getOrder: async () => ({
+        status: 'CANCELLED', side: 'SELL', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000,
+      }),
+    };
+    const exec = createOrderExecutor('cryptocom', { maxPositionSize: 1000, feeRate: 0.001 }, adapter, 'BTC-USDT', {});
+    exec.restoreBodyTpOrder('body-omit-fee', 'tp-omit-fee', 0.01, 51000);
+
+    const result = await clock.run(exec.cancelBodyTpOrder('body-omit-fee'));
+    assert.equal(result.cancelled, true);
+    assert.equal(result.filledSize, 0.004);
+    assert.equal(result.totalFees, undefined, 'omitted totalFees must stay undefined across cancel booking');
+  });
 });

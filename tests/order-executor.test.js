@@ -839,7 +839,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
             filledSize: 0,
             filledValue: 0,
             averageFilledPrice: 0,
-            totalFees: 0,
+            totalFees: undefined,
           });
           assert.equal(getOrderCalls, 1, 'terminal status should resolve on its first read');
         });
@@ -931,7 +931,7 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
       filledSize: 0,
       filledValue: 0,
       averageFilledPrice: 0,
-      totalFees: 0,
+      totalFees: undefined,
     });
 
     const pollExec = createOrderExecutor('coinbase', baseConfig(), { getOrder: async () => status }, 'BTC-USDC', {});
