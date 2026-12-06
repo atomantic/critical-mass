@@ -51,15 +51,26 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
  * )} BodyTpPlan
  */
 
+/** @typedef {import('./regime-engine-context').RegimeEngineCore} RegimeEngineCore */
+/** @typedef {Pick<import('./types').OrderExecutor, 'placeBodyTpOrder'|'cancelBodyTpOrder'>} TpPlacementExecutor */
+/** @typedef {Pick<import('./types').RegimeStrategyConfig, 'tpMinPercent'|'tpMaxPercent'|'tpMult'|
+ *   'feeRate'|'holdbackRatio'|'recoveryTargetsEnabled'|'recoveryStrandedPct'|'longTermBiasEnabled'>} TpPlacementConfig */
+/** @typedef {Pick<RegimeEngineCore, 'exchange'|'baseCurrency'|'isDryRun'|'logger'|
+ *   'positionState'|'fillLedger'|'getPriceIncrement'> & {
+ *   config: TpPlacementConfig,
+ *   positionSizer: Pick<RegimeEngineCore['positionSizer'], 'calculateTakeProfitSize'>,
+ *   getOrderExecutor: () => TpPlacementExecutor,
+ *   orphanGate?: Pick<RegimeEngineCore['orphanGate'], 'blocks'|'describeFor'|'add'>
+ * }} TpPlacementCore */
 /**
  * @typedef {object} TpPlacementDeps
- * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks' | 'describeFor' | 'add'>}} core
- * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
- * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
+ * @property {TpPlacementCore} core
+ * @property {Pick<ReturnType<typeof import('./regime-detector').createRegimeDetector>, 'getMode'>} regimeDetector
+ * @property {() => {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels}|null} getMacroRegime
  * @property {Set<string>} tpPlacementInFlight
  * @property {Map<string, number>} dustWaitLoggedQty
- * @property {() => import('./types').MarketState} getMarketState
- * @property {() => import('./types').ProductIncrements} getProductDetails
+ * @property {() => Pick<import('./types').MarketState, 'recentSwing'|'lastPrice'>} getMarketState
+ * @property {() => Pick<import('./types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null} getProductDetails
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
  */
 
@@ -120,10 +131,10 @@ const createTpPlacement = ({
       body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
     );
     const productDetails = getProductDetails();
-    const parsedIncrement = parseFloat(productDetails?.baseIncrement);
+    const parsedIncrement = parseFloat(productDetails?.baseIncrement ?? '');
     const hasBaseIncrement = Number.isFinite(parsedIncrement) && parsedIncrement > 0;
     const baseIncrement = hasBaseIncrement ? parsedIncrement : 0.00000001;
-    const parsedMinSize = parseFloat(productDetails?.baseMinSize);
+    const parsedMinSize = parseFloat(productDetails?.baseMinSize ?? '');
     const hasBaseMinSize = Number.isFinite(parsedMinSize) && parsedMinSize > 0;
     const effectiveMinSize = hasBaseMinSize ? parsedMinSize : (hasBaseIncrement ? parsedIncrement : 0);
 
@@ -399,7 +410,7 @@ const createTpPlacement = ({
       return false;
     }
     const { tpPrice, sellQty, holdbackQty, tierCfg } = plan;
-    const parsedBaseIncrement = parseFloat(getProductDetails()?.baseIncrement);
+    const parsedBaseIncrement = parseFloat(getProductDetails()?.baseIncrement ?? '');
     const hasLoadedBaseIncrement = Number.isFinite(parsedBaseIncrement) && parsedBaseIncrement > 0;
     const flooredCacheKey = `${tpPrice}:${body.assetQty}:${body.costBasis}`;
     if (!hasLoadedBaseIncrement && flooredNegativePnlKey.get(body) === flooredCacheKey) {

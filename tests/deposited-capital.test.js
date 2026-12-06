@@ -31,6 +31,7 @@ describe('resolveDepositedCapital', () => {
 });
 
 describe('APY and drawdown share one principal (#2517)', () => {
+  /** @type {[string, {depositedCapital?: number}, {depositedCapital: number}, number][]} */
   const cases = [
     ['deposit ($5k -> $10k)', { depositedCapital: 10_000 }, { depositedCapital: 5000 }, 10_000],
     ['withdrawal ($10k -> $4k)', { depositedCapital: 4000 }, { depositedCapital: 10_000 }, 4000],

@@ -262,14 +262,17 @@ describe('fill-ledger synthetic coverage (issue #1613)', () => {
     });
 
     it('plans without mutating the ledger state it reads', () => {
+      /** @type {import('../src/types').Fill} */
       const seed = { tradeId: 'synthetic-o', orderId: 'o', side: 'buy', size: 0.02, price: 2000,
         quoteAmount: 40, fee: 0.04, netFee: 0.04, rebate: 0, timestamp: 1, cycleId: null,
-        syntheticCoverage: { orderId: 'o' } };
+        feeAsset: 'USD', liquidityIndicator: 'MAKER', ingestedAt: 1,
+        syntheticCoverage: {} };
       const fills = new Map([[seed.tradeId, seed]]);
       const syntheticOrders = new Set(['o']);
       const before = JSON.stringify([...fills]);
       const reported = Object.freeze({ tradeId: 'real', orderId: 'o', side: 'buy', size: 0.01,
-        price: 2000, quoteAmount: 20, fee: 0.02, netFee: 0.02, rebate: 0, timestamp: 2, cycleId: null });
+        price: 2000, quoteAmount: 20, fee: 0.02, netFee: 0.02, rebate: 0, timestamp: 2, cycleId: null,
+        feeAsset: 'USD', liquidityIndicator: 'MAKER', ingestedAt: 2 });
       const plan = coverage.reconcileSyntheticCoverage(reported, { fills, syntheticOrders });
       assert.equal(plan.mode, 'replace');
       assert.equal(plan.replacements[0].residual.size, 0.01);

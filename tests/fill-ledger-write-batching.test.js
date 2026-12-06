@@ -22,7 +22,7 @@ const isolatedData = createIsolatedDataDir('cm-ledger-write-batching-test');
 // required (it destructures updateRegimeConfig at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createFillLedger } = require('../src/fill-ledger');

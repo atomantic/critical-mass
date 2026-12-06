@@ -34,8 +34,10 @@ after(() => {
 
 const PAIR = 'BTC-USDC';
 
+/** @returns {import('../src/types').Fill} */
 const fill = (tradeId, side, orderId, size, price, timestamp, cycleId, extra = {}) => ({
-  tradeId, side, orderId, size, price, quoteAmount: size * price, fee: 0.1, netFee: 0.1, rebate: 0, timestamp, cycleId, ...extra,
+  tradeId, side, orderId, size, price, quoteAmount: size * price, fee: 0.1, netFee: 0.1, rebate: 0, timestamp, cycleId,
+  feeAsset: 'USD', liquidityIndicator: 'MAKER', ingestedAt: timestamp, ...extra,
 });
 
 /**

@@ -1,0 +1,1 @@
+- Typecheck the backend accounting, risk, and order-status regression tests alongside the application.

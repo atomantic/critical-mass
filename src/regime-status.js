@@ -113,7 +113,7 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
  * @param {string} exchange
  * @param {string} pair
  * @param {Object} [options]
- * @param {{lastPrice?: number}|null} [options.market] - Live market snapshot to embed; when omitted or still unpriced, `market.lastPrice` falls back to the most recent fill price and `market.stale` is set
+ * @param {{lastPrice?: number, bid?: number}|null} [options.market] - Live market snapshot to embed; when omitted or still unpriced, `market.lastPrice` falls back to the most recent fill price and `market.stale` is set
  * @param {Object|null} [options.regime] - Live regime-detector snapshot to embed (e.g. from a still-running market-data service); when omitted, falls back to the persisted regime state
  * @param {(orderId: string) => string|null} [options.getOrderStatus] - Live order-status lookup passed through to `buildPersistedPendingOrders` so persisted TPs already known filled/cancelled are dropped rather than shown as phantom rows
  * @param {'STOPPED'|'ENGINE_DOWN'} [options.mode='STOPPED'] - `health.mode`: a clean operator/engine stop vs. an unreachable engine process

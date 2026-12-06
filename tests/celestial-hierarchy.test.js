@@ -1060,6 +1060,7 @@ describe('shared/celestial-tiers.mjs', () => {
   });
 
   it('classifies at the 1/2/5/15/30/40/50/75% boundaries and keeps Infinity on the last tier', () => {
+    /** @type {[number, string][]} */
     const cases = [[0.99, 'satellite'], [1, 'asteroid'], [2, 'moon'], [30, 'hypergiant'], [39.99, 'hypergiant'],
       [40, 'nebula'], [50, 'galaxy'], [74.99, 'galaxy'], [75, 'black_hole'], [500, 'black_hole']];
     for (const [pct, name] of cases) {

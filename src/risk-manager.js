@@ -24,7 +24,8 @@ const { resolveDepositedCapital } = require('./deposited-capital');
 /**
  * Create risk manager instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig} config - Configuration
+ * @param {Pick<RegimeStrategyConfig, 'maxAssetExposure' | 'maxUsdcDeployed' | 'maxCycleBuys' |
+ *   'cycleResetHours' | 'maxDrawdownPercent' | 'drawdownResetHours'>} config - Configuration
  * @param {string} [productId] - Product ID (e.g. BTC-USDC, CRO_USD)
  * @returns {Object} Risk manager instance
  */

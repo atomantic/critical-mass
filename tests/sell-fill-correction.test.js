@@ -55,8 +55,9 @@ const seedBookedSell = () => {
   ledger.claimCapitalCredit('sell', 0.02);
   ledger.persist();
 
-  regimeStateStore.saveRegimeState({ activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
-    celestialBodies: [], appliedSellCorrections: [] }, {}, EXCHANGE, null, null, PAIR);
+  regimeStateStore.saveRegimeState({ ...regimeStateStore.createInitialRegimePositionState(),
+    activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
+    celestialBodies: [], appliedSellCorrections: [] }, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
   return ledger;
 };
 
@@ -66,7 +67,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
     fundPaths.getExchangeDataDir = exchange => path.join(root, exchange);
     config = { ...originalGetRegimeConfig(EXCHANGE, PAIR), maxUsdcDeployed: 1000 };
     configUtils.getRegimeConfig = () => ({ ...config });
-    configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; };
+    configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; return configUtils.loadConfig(); };
   });
 
   afterEach(() => {
@@ -159,6 +160,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
             throw new Error('injected config fault');
           }
           config = { ...config, ...updates };
+          return configUtils.loadConfig();
         };
       } else {
         let ledgerWrites = 0;
@@ -177,7 +179,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
       assert.throws(() => ledger.ingestFill(actual), new RegExp(`injected ${target} fault`));
       assert.equal(injected, true);
       fs.renameSync = originalRename;
-      configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; };
+      configUtils.updateRegimeConfig = (_exchange, _pair, updates) => { config = { ...config, ...updates }; return configUtils.loadConfig(); };
 
       ledger = createLedger();
       assert.equal(ledger.ingestFill(actual).ingested, false,

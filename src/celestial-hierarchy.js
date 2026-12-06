@@ -634,7 +634,10 @@ const buildEntryOrder = (entry, type) => ({
  * emitting phantom 'open' rows for orders that filled or were cancelled
  * while the engine was stopped. Returning null means "not tracked, can't
  * tell" → keep.
- * @param {import('./types').RegimePositionState|null|undefined} position
+ * @param {{celestialBodies?: Partial<CelestialBody>[],
+ *   pendingEntryOrders?: Partial<NonNullable<import('./types').RegimePositionState['pendingEntryOrders']>[number]>[],
+ *   pendingLadderOrders?: Partial<NonNullable<import('./types').RegimePositionState['pendingLadderOrders']>[number]>[]
+ * }|null|undefined} position
  * @param {((orderId: string) => string|null)|null} [getLiveStatus]
  */
 const buildPersistedPendingOrders = (position, getLiveStatus = null) => {

@@ -385,6 +385,7 @@ describe('calculateApyMetrics', () => {
   });
 
   it('prices a legacy core holding and avoids counting a modern body snapshot twice', () => {
+    /** @type {ReturnType<typeof basePositionState> & {totalAsset: number, totalCostBasis: number, depositedCapital: number, celestialBodies?: {assetQty: number, costBasis: number}[]}} */
     const position = { ...basePositionState(), engineStartTime: Date.now() - MS_PER_DAY,
       totalAsset: 2, totalCostBasis: 180, depositedCapital: 200 };
     const metrics = () => calculateApyMetrics(position, baseConfig(), { lastPrice: 100 });
