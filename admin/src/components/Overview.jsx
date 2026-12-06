@@ -4,7 +4,7 @@ import LoadingState from './ui/LoadingState'
 import CelestialMiniature from './celestial/CelestialMiniature'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
-import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
+import { formatUsd, formatQuote, formatPrice, formatAsset } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
@@ -398,7 +398,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             {totals.reservesPriceUnknown ? 'Price unavailable' : formatUsd(totals.realized, { signed: true })}
           </div>
           {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-            <div key={quote} className="text-xs text-white font-mono truncate">{formatUsd(amounts.realized)} {quote}</div>
+            <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.realized, quote, { includeUnit: true })}</div>
           ))}
           {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
             <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatUsd(usd)})</div>
@@ -420,7 +420,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatUsd(totalAnnualLiquid)}/yr`}
               </div>
               {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-                <div key={quote} className="text-xs text-white font-mono truncate">{formatUsd(amounts.annual)} {quote}</div>
+                <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
               ))}
               {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
                 <div key={asset} className="text-xs text-orange-400 font-mono truncate">
@@ -571,7 +571,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         </div>
         <div className="min-w-0">
           <div className="text-xs text-gray-400">Unrealized P&L</div>
-          <div className={`font-mono truncate ${pnlColorClass(card.unrealizedPnL)}`}>
+          <div className={`font-mono truncate ${card.totalAssetQty > 0 && card.lastPrice > 0 ? pnlColorClass(card.unrealizedPnL) : 'text-gray-400'}`}>
             {card.totalAssetQty > 0 && card.lastPrice > 0
               ? formatUsd(card.unrealizedPnL, { signed: true })
               : '-'}
@@ -591,7 +591,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           <div className={`font-mono ${card.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(card.realizedPnL)}`}>
             {card.reservesPriceUnknown ? 'Price unavailable' : formatUsd(card.realizedPnL, { signed: true })}
           </div>
-          <div className="text-xs text-white font-mono truncate">{formatUsd(card.realizedUsdcPnL)} {card.quoteCurrency}</div>
+          <div className="text-xs text-white font-mono truncate">{formatQuote(card.realizedUsdcPnL, card.quoteCurrency, { includeUnit: true })}</div>
           {card.realizedAssetPnL !== 0 && (
             <div className="text-xs text-orange-400">{signedPrefix(card.realizedAssetPnL)}{formatAsset(card.realizedAssetPnL)} {card.baseCurrency} ({card.priceUnknown ? 'price unavailable' : formatUsd(card.reservesValue)})</div>
           )}
@@ -602,7 +602,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             {card.priceUnknown ? 'Price unavailable' : formatUsd(card.totalReturn, { signed: true })}
           </div>
           <div className="text-xs text-gray-400 mt-1">Total-return APY</div>
-          <div className={`font-mono ${pnlColorClass(card.estimatedApy)}`}>
+          <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : card.projectionReady ? pnlColorClass(card.estimatedApy) : 'text-gray-400'}`}>
             {card.priceUnknown ? 'Price unavailable' : card.projectionReady ? `${card.estimatedApy.toFixed(1)}%${card.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}
           </div>
         </div>
@@ -627,7 +627,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               <div className="font-mono text-xs text-green-400 truncate">
                 {formatUsd(card.estimatedDailyUsdc + (card.estimatedDailyAsset * card.lastPrice))}
               </div>
-              <div className="text-white text-2xs font-mono truncate">{formatUsd(card.estimatedDailyUsdc)} {card.quoteCurrency}</div>
+              <div className="text-white text-2xs font-mono truncate">{formatQuote(card.estimatedDailyUsdc, card.quoteCurrency, { includeUnit: true })}</div>
               {card.estimatedDailyAsset !== 0 && (
                 <div className="text-orange-400 text-2xs font-mono truncate">
                   {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset, card.baseCurrency)} ({formatUsd(card.estimatedDailyAsset * card.lastPrice)})
@@ -639,7 +639,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               <div className="font-mono text-xs text-cyan-400 truncate">
                 {formatUsd((card.estimatedDailyUsdc * 365) + (card.estimatedDailyAsset * 365 * card.lastPrice))}/yr
               </div>
-              <div className="text-white text-2xs font-mono truncate">{formatUsd(card.estimatedDailyUsdc * 365)} {card.quoteCurrency}</div>
+              <div className="text-white text-2xs font-mono truncate">{formatQuote(card.estimatedDailyUsdc * 365, card.quoteCurrency, { includeUnit: true })}</div>
               {card.estimatedDailyAsset !== 0 && (
                 <div className="text-orange-400 text-2xs font-mono truncate">
                   {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset * 365, card.baseCurrency)} ({formatUsd(card.estimatedDailyAsset * 365 * card.lastPrice)})

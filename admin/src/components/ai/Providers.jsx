@@ -465,7 +465,7 @@ function ProviderForm({ provider, onClose, onSave }) {
   const enabledCheckboxId = useId()
 
   return (
-    <ModalDialog onClose={onClose} labelledBy={headingId} maxWidthClassName="max-w-lg">
+    <ModalDialog onClose={onClose} dismissible={!pending} labelledBy={headingId} maxWidthClassName="max-w-lg">
       <div>
         <h2 id={headingId} className="text-xl font-bold text-white mb-4">
           {provider ? 'Edit Provider' : 'Add Provider'}
@@ -562,7 +562,7 @@ function ProviderForm({ provider, onClose, onSave }) {
           </label>
 
           <div className="flex justify-end gap-3 pt-4">
-            <Button variant="quiet" onClick={onClose}>
+            <Button variant="quiet" onClick={onClose} disabled={pending}>
               Cancel
             </Button>
             <Button type="submit" disabled={pending}>

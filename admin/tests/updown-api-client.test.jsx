@@ -39,3 +39,20 @@ it('renders signal history from status without making a second request', () => {
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(api.calls).toHaveLength(0)
 })
+
+it('shows signed positive unrealized P&L and rejects blank or non-positive PositionTracker submits', () => {
+  const api = mockApi(['PUT /api/updown/position'], async () => Response.json({ success: true }))
+  const { unmount } = render(<PositionTracker {...trackerProps} />)
+  expect(screen.getByText(/\+\$0\.02 \(\+1\.00%\)/)).toBeTruthy()
+  unmount()
+
+  render(<PositionTracker initialPosition={null} currentPrice={101} priceFresh />)
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.getByRole('alert').textContent).toMatch(/entry price/i)
+  expect(api.calls).toHaveLength(0)
+
+  fireEvent.change(screen.getByLabelText('Entry Price ($)'), { target: { value: '97500' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.getByRole('alert').textContent).toMatch(/contracts/i)
+  expect(api.calls).toHaveLength(0)
+})

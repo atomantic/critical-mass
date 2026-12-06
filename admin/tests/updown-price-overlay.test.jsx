@@ -123,4 +123,17 @@ describe('PriceChart overlay toggle', () => {
     fireEvent.click(toggle)
     for (const props of latestCharts()) expect(props.overlay).toBeUndefined()
   })
+
+  it('uses canonical TF sentiment thresholds matching TimeframeGrid for chart header badges', () => {
+    render(<PriceChart priceSource="coinbase" indicators={{ '1m': { score: 20 }, '5m': { score: -20 } }} />)
+    const charts = latestCharts()
+    const oneMin = charts.find(c => c.defaultInterval === '1m')
+    const fiveMin = charts.find(c => c.defaultInterval === '5m')
+    const { container: c1 } = render(oneMin.headerLabel)
+    expect(c1.textContent).toContain('BUY')
+    expect(c1.querySelector('.text-green-400')?.textContent).toBe('BUY')
+    const { container: c5 } = render(fiveMin.headerLabel)
+    expect(c5.textContent).toContain('SELL')
+    expect(c5.querySelector('.text-red-400')?.textContent).toBe('SELL')
+  })
 })

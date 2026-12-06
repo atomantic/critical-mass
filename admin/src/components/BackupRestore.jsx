@@ -179,9 +179,8 @@ function BackupRestore() {
         )
         reload()
       } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
-        // Nothing was written. Keep the dialog open and offer the override.
+        // Nothing was written. Keep the dialog open and surface the blocking writers inline.
         blocked = data.unconfirmed || []
-        notify('error', data.error || 'Restore blocked: writers did not confirm shutdown')
       } else {
         notify('error', data.error || describeMutationFailure(result, 'Fund-state restore failed'))
       }
@@ -242,9 +241,8 @@ function BackupRestore() {
           ].join(' '),
         )
       } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
-        // Nothing was written. Keep the target selected and offer the override.
+        // Nothing was written. Keep the target selected and surface the blocking writers inline.
         blocked = data.unconfirmed || []
-        notify('error', data.error || 'Restore blocked: writers did not confirm shutdown')
       } else if (data.code === 'fund-removal-unacknowledged') {
         // Nothing was written. Surfaces if the removal set changed server-side
         // since the preflight ran. Reopening the dialog loads the new list.

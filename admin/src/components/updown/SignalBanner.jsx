@@ -1,7 +1,7 @@
 import { formatUsd, formatDuration } from '../../utils/format.mjs'
 import { useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, CircleDot, Clock } from '../icons'
-import { getActionLabel } from '../../constants/signals'
+import { resolveDisplayAction } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 const BANNER_COLORS = {
@@ -40,10 +40,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
   const type = liveReady ? (indicators?.type || signal?.type || 'NEUTRAL') : null
   const score = indicators?.score ?? signal?.score ?? 0
   const confidence = indicators?.confidence ?? signal?.confidence ?? 0
-  const held = indicators?.perp || signal?.perp || position
-  const action = liveReady
-    ? (indicators?.action || signal?.action || getActionLabel(type, held))
-    : null
+  const { action, fromManualPosition } = resolveDisplayAction({ liveReady, type, indicators, signal, position })
   const Icon = action ? (SIGNAL_ICONS[action] || Minus) : Clock
 
   const trendFilter = indicators?.trendFilter
@@ -84,6 +81,14 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
           <span className={`text-lg font-bold whitespace-nowrap ${labelColor}`}>
             {actionLabel}
           </span>
+          {fromManualPosition && (
+            <span
+              className="px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-purple-900/50 text-purple-300 border border-purple-700/40 whitespace-nowrap"
+              title="Action reflects your manual Perp Long Position tracker"
+            >
+              Tracker
+            </span>
+          )}
           {liveReady && (
             <div className="flex items-center gap-2 min-w-0 max-w-full" title={`Heuristic signal strength: ${confPct.toFixed(0)}% — indicator agreement, not a calibrated probability`}>
               <div className="w-20 shrink-0 bg-gray-700 rounded-full h-2.5">

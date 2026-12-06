@@ -106,3 +106,26 @@ it('filters unsupported CLI samples and only submits API sample providers', asyn
   await waitFor(() => expect(screen.queryByText('Supported API sample')).toBeNull())
   expect(api.calls.filter(call => call.method === 'POST')).toHaveLength(1)
 })
+
+it('locks the ProviderForm modal against Cancel and Escape while saving', async () => {
+  let resolveSave
+  stubProviders({
+    'POST /api/providers': () => new Promise(resolve => { resolveSave = () => resolve(Response.json({})) }),
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialogEl = screen.getByRole('dialog', { name: 'Add Provider' })
+  const dialog = within(dialogEl)
+  change(dialog, 'Name *', 'Slow provider')
+  change(dialog, 'Endpoint *', 'https://api.example.test/v1')
+  fireEvent.click(dialog.getByRole('button', { name: 'Create' }))
+
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Saving...' }).disabled).toBe(true))
+  expect(dialog.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
+  const cancelEvent = new Event('cancel', { cancelable: true })
+  dialogEl.dispatchEvent(cancelEvent)
+  expect(cancelEvent.defaultPrevented).toBe(true)
+
+  resolveSave()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})

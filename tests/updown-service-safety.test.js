@@ -420,8 +420,31 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(repeated.map(c => c.name), ['weights:0', 'compute', 'updown:indicators'])
     assert.equal(repeated.at(-1).payload.action, 'HOLD')
     assert.equal(service.getTradeContext().latestSignal.action, 'HOLD')
+    assert.equal(service.getStatus().action, 'HOLD', 'live status action reflects perpBook.actionFor rather than stale history OPEN')
     assert.equal(service.getStatus().perp.contracts, 1, 'same-side repeats must not fill')
     assert.deepEqual(service.getStatus().signalHistory, [row])
+  })
+
+  it('computes getStatus().action from live perpBook after reload instead of stale history OPEN', async t => {
+    const openRow = { type: 'BUY', action: 'OPEN', filled: true, score: 30, confidence: 0.5, timestamp: CYCLE_START, price: 100 }
+    const { service } = await cycleHarness(t, {
+      saved: {
+        signalHistory: [openRow],
+        perpBook: {
+          contractSizeBtc: 0.01,
+          lots: [{ entryPrice: 100, executionPrice: 100.02, entryFee: 0.5, entryTs: CYCLE_START, action: 'OPEN' }],
+          realizedPnl: 0,
+          hasLegacyRealizedPnl: false,
+          closedTrades: [],
+          totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0 },
+          maxContracts: 1,
+          lastSide: 'BUY',
+          open: true,
+        },
+      },
+    })
+    assert.equal(service.getStatus().latestSignal.action, 'OPEN')
+    assert.equal(service.getStatus().action, 'HOLD')
   })
 
   for (const age of [299_999, 300_000]) {

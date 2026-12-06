@@ -29,3 +29,27 @@ it('formats the elapsed duration for a real past entry time', () => {
   expect(tile().textContent).toContain('2h 15m')
   expect(tile().textContent).not.toContain('No entries yet')
 })
+
+it('does not flash ▲ on initial render when prevPrice is null or undefined, and reflects real moves', () => {
+  const { rerender } = render(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 65000 }} position={{}} config={{}} prevPrice={null} health={{}} regime={{}}
+  />)
+  expect(screen.queryByText('▲')).toBeNull()
+  expect(screen.queryByText('▼')).toBeNull()
+  expect(screen.getByText('$65,000.00').className).toContain('text-white')
+
+  rerender(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 65000 }} position={{}} config={{}} prevPrice={undefined} health={{}} regime={{}}
+  />)
+  expect(screen.queryByText('▲')).toBeNull()
+
+  rerender(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 65100 }} position={{}} config={{}} prevPrice={65000} health={{}} regime={{}}
+  />)
+  expect(screen.getByText('▲').className).toContain('text-green-400')
+
+  rerender(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 64900 }} position={{}} config={{}} prevPrice={65100} health={{}} regime={{}}
+  />)
+  expect(screen.getByText('▼').className).toContain('text-red-400')
+})

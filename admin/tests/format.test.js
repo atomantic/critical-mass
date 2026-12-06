@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { formatUsd, formatPrice, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
+import { formatUsd, formatQuote, isUsdQuote, formatPrice, getPriceDecimals, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
 
 describe('formatUsd', () => {
   it('renders placeholder for null/non-finite', () => {
@@ -49,6 +49,37 @@ describe('formatPrice', () => {
   it('renders a missing price as a placeholder, not $0.00', () => {
     expect(formatPrice(undefined)).toBe('---')
     expect(formatPrice(null)).toBe('---')
+  })
+})
+
+describe('getPriceDecimals', () => {
+  it('matches formatPrice precision tiers including 8 decimals below $0.01', () => {
+    expect(getPriceDecimals(65000)).toBe(2)
+    expect(getPriceDecimals(100)).toBe(2)
+    expect(getPriceDecimals(12.34)).toBe(4)
+    expect(getPriceDecimals(1)).toBe(4)
+    expect(getPriceDecimals(0.085)).toBe(5)
+    expect(getPriceDecimals(0.01)).toBe(5)
+    expect(getPriceDecimals(0.00123456)).toBe(8)
+    expect(getPriceDecimals(0.00001234)).toBe(8)
+    expect(getPriceDecimals(0)).toBe(2)
+    expect(getPriceDecimals(null)).toBe(2)
+    expect(getPriceDecimals(undefined)).toBe(2)
+  })
+})
+
+describe('formatQuote / isUsdQuote', () => {
+  it('uses $ for USD-pegged quotes and omits $ for non-USD quotes', () => {
+    expect(isUsdQuote('USD')).toBe(true)
+    expect(isUsdQuote('USDC')).toBe(true)
+    expect(isUsdQuote('USDT')).toBe(true)
+    expect(isUsdQuote('EUR')).toBe(false)
+    expect(isUsdQuote('GBP')).toBe(false)
+    expect(formatQuote(12.5, 'USDC', { includeUnit: true })).toBe('$12.50 USDC')
+    expect(formatQuote(12.5, 'EUR', { includeUnit: true })).toBe('12.50 EUR')
+    expect(formatQuote(-12.5, 'EUR', { signed: true })).toBe('-12.50')
+    expect(formatQuote(12.5, 'EUR', { signed: true })).toBe('+12.50')
+    expect(formatQuote(undefined, 'EUR')).toBe('---')
   })
 })
 

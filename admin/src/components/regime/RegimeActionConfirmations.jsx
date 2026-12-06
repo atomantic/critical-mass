@@ -78,8 +78,7 @@ export function ResetCycleConfirmation({ open, busy, cycleBuys, maxCycleBuys, on
   )
 }
 
-// No in-flight flag: the handler closes the dialog before it posts.
-export function ResumeDrawdownConfirmation({ open, onClose, onConfirm }) {
+export function ResumeDrawdownConfirmation({ open, busy = false, error = '', onClose, onConfirm }) {
   if (!open) return null
   return (
     <ConfirmDialog
@@ -87,7 +86,10 @@ export function ResumeDrawdownConfirmation({ open, onClose, onConfirm }) {
       title="Resume from Drawdown Pause"
       description="Resume trading from the drawdown pause? This resets the peak equity to current levels."
       confirmLabel="Resume Trading"
+      busyLabel="Resuming…"
       confirmVariant="success"
+      busy={busy}
+      error={error}
       onClose={onClose}
       onConfirm={onConfirm}
     />

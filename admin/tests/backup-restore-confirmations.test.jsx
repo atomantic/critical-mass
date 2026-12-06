@@ -124,6 +124,8 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
 
   expect(await screen.findByText(/coinbase · ipc-timeout/)).toBeTruthy()
   const dialog = screen.getByRole('dialog')
+  // Blocking writers are surfaced inline inside the open dialog, not via a background toast.
+  expect(screen.queryByText('writers still running')).toBeNull()
   expect(within(dialog).getByRole('button', { name: 'Retry Restore' })).toBeTruthy()
   const force = within(dialog).getByRole('button', { name: 'Force Restore Anyway' })
   expect(within(dialog).getByText(/Force only after verifying/)).toBeTruthy()
@@ -172,6 +174,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
   expect(await screen.findByText(/gemini · no-ack/)).toBeTruthy()
+  expect(screen.queryByText(/Restore blocked: writers did not confirm shutdown/)).toBeNull()
   expect(writes).toHaveLength(1)
   expect(writes[0].url).toBe(`/api/backups/${FILENAME}/restore`)
   expect(screen.getByRole('button', { name: 'Retry Restore' })).toBeTruthy()

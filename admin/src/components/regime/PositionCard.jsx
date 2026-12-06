@@ -110,25 +110,34 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             <CapitalAdjust apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
             <span>Total-return APY: {priceUnknown ? 'Price unavailable' : projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
-            <span>Running: {apy.elapsedDays?.toFixed(1)}d</span>
-            <span>{apy.cyclesPerDay?.toFixed(1)} cycles/day</span>
+            <span>Running: {Number.isFinite(apy.elapsedDays) ? `${apy.elapsedDays.toFixed(1)}d` : '—'}</span>
+            <span>{Number.isFinite(apy.cyclesPerDay) ? `${apy.cyclesPerDay.toFixed(1)} cycles/day` : '—'}</span>
           </div>
-          {projectionReady && !priceUnknown && <div className="grid grid-cols-2 gap-2">
-            <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0">
-              <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
-              <div className="flex flex-col font-mono text-xs min-w-0">
-                <span className="text-green-400">{formatUsd(apy.estimatedDailyUsdc || 0)} + <span className="text-orange-400">{formatAsset(apy.estimatedDailyAsset || 0)}</span></span>
-                <span className="text-green-400">= {formatUsd((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0))}</span>
+          {projectionReady && !priceUnknown && (() => {
+            const dailyUsdc = apy.estimatedDailyUsdc || 0
+            const dailyAsset = apy.estimatedDailyAsset || 0
+            const dailyOp = dailyAsset < 0 ? '-' : '+'
+            const absDailyAsset = Math.abs(dailyAsset)
+            const assetClass = dailyAsset < 0 ? 'text-amber-400' : 'text-orange-400'
+            return (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0">
+                  <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
+                  <div className="flex flex-col font-mono text-xs min-w-0">
+                    <span className="text-green-400">{formatUsd(dailyUsdc)} {dailyOp} <span className={assetClass}>{formatAsset(absDailyAsset, asset)}</span></span>
+                    <span className="text-green-400">= {formatUsd(dailyUsdc + dailyAsset * (market.lastPrice || 0))}</span>
+                  </div>
+                </div>
+                <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0">
+                  <div className="text-cyan-400/70 text-2xs">Annual realized run rate</div>
+                  <div className="flex flex-col font-mono text-xs min-w-0">
+                    <span className="text-green-400">{formatUsd(dailyUsdc * 365)} {dailyOp} <span className={assetClass}>{formatAsset(absDailyAsset * 365, asset)}</span></span>
+                    <span className="text-cyan-400">= {formatUsd((dailyUsdc + dailyAsset * (market.lastPrice || 0)) * 365)}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0">
-              <div className="text-cyan-400/70 text-2xs">Annual realized run rate</div>
-              <div className="flex flex-col font-mono text-xs min-w-0">
-                <span className="text-green-400">{formatUsd((apy.estimatedDailyUsdc || 0) * 365)} + <span className="text-orange-400">{formatAsset((apy.estimatedDailyAsset || 0) * 365)} {asset}</span></span>
-                <span className="text-cyan-400">= {formatUsd(((apy.estimatedDailyUsdc || 0) + (apy.estimatedDailyAsset || 0) * (market.lastPrice || 0)) * 365)}</span>
-              </div>
-            </div>
-          </div>}
+            )
+          })()}
         </div>
       )}
 

@@ -23,7 +23,16 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   })
   const [liveFills, setLiveFills] = useState([])
   const [fillAggregates, setFillAggregates] = useState(null)
-  const prevPriceRef = useRef(null)
+  const fundKey = `${exchange}${pairQuery}`
+  const lastPrice = status?.market?.lastPrice
+  const validLastPrice = Number.isFinite(lastPrice) && lastPrice > 0 ? lastPrice : null
+  const [priceTrack, setPriceTrack] = useState(() => ({ fundKey, current: validLastPrice, prev: null }))
+  if (priceTrack.fundKey !== fundKey) {
+    setPriceTrack({ fundKey, current: validLastPrice, prev: null })
+  } else if (validLastPrice !== null && validLastPrice !== priceTrack.current) {
+    setPriceTrack({ fundKey, current: validLastPrice, prev: priceTrack.current })
+  }
+  const prevPrice = priceTrack.fundKey === fundKey ? priceTrack.prev : null
   // Per-mount ownership fence for fills reads (#508). Initial load, the live
   // fill marker refresh and action handlers all refetch fills concurrently; only
   // the newest read may commit, so a slow older response cannot resurrect a
@@ -42,7 +51,6 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // buffer still feeds the chart). Only candles older than the live buffer's
   // first point are kept, and the result is sorted, so candle points never
   // overlap or reorder live points.
-  const fundKey = `${exchange}${pairQuery}`
   const readCandles = useCallback(async options => {
     const result = await apiGet(`/api/${exchange}/candles${pairQuery}&granularity=ONE_MINUTE&limit=60`, options)
     const candles = result.ok ? result.data?.candles : null
@@ -87,14 +95,6 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
       setConfig(prev => prev ? shareStructure(prev, { ...prev, ...status.config }) : status.config)
     }
   }, [status?.config])
-
-  // Track previous price for animation
-  useEffect(() => {
-    if (status?.market?.lastPrice) {
-      prevPriceRef.current = status.market.lastPrice
-    }
-  }, [status?.market?.lastPrice])
-
 
   // Each resource keeps its last good snapshot independently. An unsuccessful
   // owned read records an error without replacing that snapshot with empty data.
@@ -168,5 +168,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPriceRef, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

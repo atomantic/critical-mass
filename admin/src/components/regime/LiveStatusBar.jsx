@@ -7,7 +7,10 @@ import CurrentRegimeCard from './CurrentRegimeCard'
 import EntryModeCard from './EntryModeCard'
 
 function LivePriceTicker({ price, prevPrice }) {
-  const direction = price > prevPrice ? 'up' : price < prevPrice ? 'down' : 'none'
+  const hasComparison = Number.isFinite(price) && Number.isFinite(prevPrice)
+  const direction = hasComparison
+    ? (price > prevPrice ? 'up' : price < prevPrice ? 'down' : 'none')
+    : 'none'
   const directionColors = {
     up: 'text-green-400',
     down: 'text-red-400',

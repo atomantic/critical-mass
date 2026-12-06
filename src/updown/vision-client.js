@@ -130,6 +130,113 @@ const parseExtractedResponse = (aiResponse) => {
   return sanitizeExtractedFields(raw);
 };
 
+const NEW_YORK_TZ = 'America/New_York';
+const NEW_YORK_PARTS_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: NEW_YORK_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+const MONTH_INDEX = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+
+const EXPLICIT_TZ_RE = /(?:Z|UTC|GMT|[ECMP][DS]T|[+-]\d{2}:?\d{2})\s*$/i;
+const ISO_WALL_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i;
+const MONTH_NAME_WALL_RE = /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i;
+
+/**
+ * Format an instant in America/New_York and interpret those wall-clock parts as UTC ms.
+ * @param {number} ms
+ * @returns {number}
+ */
+const nyWallClockAsUtcMs = (ms) => {
+  const parts = NEW_YORK_PARTS_FMT.formatToParts(ms);
+  /** @type {Record<string, number>} */
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value);
+  }
+  return Date.UTC(map.year, map.month - 1, map.day, map.hour, map.minute, map.second);
+};
+
+/**
+ * Convert an America/New_York wall-clock date/time to UTC epoch milliseconds.
+ * @param {{year: number, month: number, day: number, hour: number, minute: number, second: number}} parts
+ * @returns {number}
+ */
+const newYorkWallClockToUtcMs = ({ year, month, day, hour, minute, second }) => {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return NaN;
+  }
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second);
+  const check = new Date(utcGuess);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) {
+    return NaN;
+  }
+  const first = utcGuess + (utcGuess - nyWallClockAsUtcMs(utcGuess));
+  return first + (utcGuess - nyWallClockAsUtcMs(first));
+};
+
+/**
+ * Parse a screenshot `expiresOn` string into UTC epoch milliseconds.
+ * Explicit timezone suffixes are respected verbatim; timezone-less strings
+ * (such as "Feb 28, 2026 at 1:00:00 AM") are interpreted in America/New_York
+ * so the result never depends on the server's local timezone.
+ * @param {string} raw
+ * @returns {number}
+ */
+const parseExpiresOn = (raw) => {
+  const normalized = raw.trim().replace(/\s+at\s+/i, ' ');
+  if (!normalized) return NaN;
+  if (EXPLICIT_TZ_RE.test(normalized)) {
+    return Date.parse(normalized);
+  }
+  let year; let month; let day; let hourStr; let minuteStr; let secondStr; let meridiem;
+  const iso = normalized.match(ISO_WALL_RE);
+  if (iso) {
+    [, year, month, day, hourStr, minuteStr, secondStr, meridiem] = iso;
+    year = Number(year);
+    month = Number(month);
+    day = Number(day);
+  } else {
+    const named = normalized.match(MONTH_NAME_WALL_RE);
+    if (!named) return NaN;
+    const [, monthName, dayStr, yearStr] = named;
+    month = MONTH_INDEX[monthName.toLowerCase()];
+    if (!month) return NaN;
+    year = Number(yearStr);
+    day = Number(dayStr);
+    [, , , , hourStr, minuteStr, secondStr, meridiem] = named;
+  }
+  let hour = hourStr ? Number(hourStr) : 0;
+  const minute = minuteStr ? Number(minuteStr) : 0;
+  const second = secondStr ? Number(secondStr) : 0;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return NaN;
+    const upper = meridiem.toUpperCase();
+    if (upper === 'AM') hour = hour === 12 ? 0 : hour;
+    else hour = hour === 12 ? 12 : hour + 12;
+  }
+  return newYorkWallClockToUtcMs({ year, month, day, hour, minute, second });
+};
+
 /**
  * Add `expiryMs` / `expiryISO` to the extracted fields from either the
  * relative "Expires in Xd Xh Ym" or absolute "Expires on Feb 28, 2026 at ..."
@@ -154,7 +261,7 @@ const applyExpiry = (extracted, now = Date.now()) => {
     }
   }
   if (!extracted.expiryMs && typeof extracted.expiresOn === 'string' && extracted.expiresOn) {
-    const ms = new Date(extracted.expiresOn.replace(' at ', ' ')).getTime();
+    const ms = parseExpiresOn(extracted.expiresOn);
     if (Number.isFinite(ms)) {
       extracted.expiryMs = ms;
       extracted.expiryISO = new Date(ms).toISOString();

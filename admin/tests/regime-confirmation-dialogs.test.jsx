@@ -56,17 +56,24 @@ it('Roll Up confirms with the body id', () => {
   expect(onConfirm).toHaveBeenCalledWith('b1')
 })
 
-it('drawdown-resume stays labelled and always dismissible (no in-flight guard)', () => {
+it('drawdown-resume gates on busy, blocks Escape while pending, and renders inline errors', () => {
   const onClose = vi.fn()
   const onConfirm = vi.fn()
-  render(<ResumeDrawdownConfirmation open onClose={onClose} onConfirm={onConfirm} />)
+  const { rerender } = render(<ResumeDrawdownConfirmation open onClose={onClose} onConfirm={onConfirm} />)
   const dialog = screen.getByRole('dialog', { name: 'Resume from Drawdown Pause' })
   expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(false)
-  const cancel = new Event('cancel', { cancelable: true })
-  dialog.dispatchEvent(cancel)
-  expect(cancel.defaultPrevented).toBe(false)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Resume Trading' }))
   expect(onConfirm).toHaveBeenCalledTimes(1)
+
+  rerender(<ResumeDrawdownConfirmation open busy onClose={onClose} onConfirm={onConfirm} />)
+  expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
+  expect(within(dialog).getByRole('button', { name: 'Resuming…' }).disabled).toBe(true)
+  const cancel = new Event('cancel', { cancelable: true })
+  dialog.dispatchEvent(cancel)
+  expect(cancel.defaultPrevented).toBe(true)
+
+  rerender(<ResumeDrawdownConfirmation open busy={false} error="Fund equity is depleted ($0.00)" onClose={onClose} onConfirm={onConfirm} />)
+  expect(within(dialog).getByRole('alert').textContent).toBe('Fund equity is depleted ($0.00)')
   fireEvent.click(dialog)
   expect(onClose).toHaveBeenCalledTimes(1)
 })
