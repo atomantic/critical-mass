@@ -22,6 +22,8 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 Object.assign(pathsModule, { DATA_DIR, BACKUP_DIR });
 
 const {
+  snapshotBackup,
+  finalizeBackup,
   createBackup,
   listBackups,
   deleteBackup,
@@ -30,7 +32,7 @@ const {
   getNewestBackupTimeAsync,
 } = require('../src/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
-const { isRestoreSkippedPath } = require('../src/backup-common');
+const { isRestoreSkippedPath, spawnAsync } = require('../src/backup-common');
 const { GLOBAL_DEFAULTS } = require('../src/config-utils');
 Object.assign(pathsModule, originalPaths);
 after(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
@@ -1100,5 +1102,118 @@ describe('backup-service — unrestorable archives never displace usable recover
     legacy('backup-2022-01-01T00-00-00-legacy-bad.zip', '[1]');
     assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename),
       ['backup-2021-01-01T00-00-00-legacy-ok.zip', current]);
+  });
+});
+
+describe('backup-service — telemetry exclusion and two-phase finalization (#2823)', () => {
+  const root = path.join(DATA_DIR, 'telemetry-fixture');
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const seedInstall = () => {
+    const dataDir = path.join(root, 'data');
+    const baseConfigFile = path.join(root, 'base.json');
+    const paths = { dataDir, baseConfigFile };
+    const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(baseConfigFile, JSON.stringify({
+      exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC', enabled: true } } } },
+    }));
+    const writeRel = (rel, contents) => {
+      const full = path.join(dataDir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, contents);
+    };
+    // Live trading, fund, and UpDown files that MUST be preserved
+    writeRel('coinbase/BTC-USDC/fill-ledger.json', JSON.stringify(ledgerOf('t1')));
+    writeRel('coinbase/BTC-USDC/regime-state.json', JSON.stringify(fixturePayload('regime-state.json', { generation: 1 })));
+    writeRel('updown-state.json', JSON.stringify({ version: 1 }));
+    writeRel('updown-trades.json', JSON.stringify([]));
+    writeRel('updown/app-quotes.json', JSON.stringify({ quotes: [] }));
+    writeRel('updown/up-dip-held.json', JSON.stringify({ held: null }));
+    writeRel('updown/up-dip-paper.json', JSON.stringify({ balance: 1000 }));
+    writeRel('updown/up-dip-paper-shadow.json', JSON.stringify({ balance: 1000 }));
+    // Disposable telemetry that MUST be excluded by default
+    writeRel('btc-feed/seconds-2026-01-01.jsonl', '{"ts":1,"price":50000}\n');
+    writeRel('btc-feed/index-2026-01-01.jsonl', '{"ts":1,"value":50000}\n');
+    writeRel('btc-feed/nested/deep.jsonl', '{"ts":2}\n');
+    writeRel('updown/archive/paper-2026-01-01.json', '{"archived":true}');
+    writeRel('updown/archive/source-coinbase-123/updown-state.json', '{"old":true}');
+    return { paths, dataDir };
+  };
+
+  it('excludes btc-feed/** and updown/archive/** by default while preserving fund and live UpDown state', async () => {
+    const { paths, dataDir } = seedInstall();
+    const result = await createBackup({ paths });
+    assert.equal(result.success, true, result.error);
+
+    const entries = listZipEntries(path.join(dataDir, 'backups', result.filename));
+    assert.equal(entries.some((e) => e === 'btc-feed' || e.startsWith('btc-feed/')), false,
+      `btc-feed must be excluded by default, got: ${entries.join(', ')}`);
+    assert.equal(entries.some((e) => e === 'updown/archive' || e.startsWith('updown/archive/')), false,
+      `updown/archive must be excluded by default, got: ${entries.join(', ')}`);
+    for (const preserved of [
+      'backup-manifest.json',
+      'coinbase/BTC-USDC/fill-ledger.json',
+      'coinbase/BTC-USDC/regime-state.json',
+      'updown-state.json',
+      'updown-trades.json',
+      'updown/app-quotes.json',
+      'updown/up-dip-held.json',
+      'updown/up-dip-paper.json',
+      'updown/up-dip-paper-shadow.json',
+    ]) {
+      assert.ok(entries.includes(preserved), `expected ${preserved} in archive, got: ${entries.join(', ')}`);
+    }
+  });
+
+  it('supports opt-in includeTelemetry to archive btc-feed/** and updown/archive/**', async () => {
+    const { paths, dataDir } = seedInstall();
+    const result = await createBackup({ includeTelemetry: true, paths });
+    assert.equal(result.success, true, result.error);
+
+    const entries = listZipEntries(path.join(dataDir, 'backups', result.filename));
+    assert.ok(entries.includes('btc-feed/seconds-2026-01-01.jsonl'));
+    assert.ok(entries.includes('btc-feed/nested/deep.jsonl'));
+    assert.ok(entries.includes('updown/archive/paper-2026-01-01.json'));
+    assert.ok(entries.includes('updown/archive/source-coinbase-123/updown-state.json'));
+  });
+
+  it('snapshotBackup + finalizeBackup deletes staging zip and preserves existing backups when validation fails', async () => {
+    const { paths, dataDir } = seedInstall();
+    const backupsDir = path.join(dataDir, 'backups');
+    const existing = await createBackup({ paths });
+    assert.equal(existing.success, true, existing.error);
+    const existingBytes = fs.readFileSync(path.join(backupsDir, existing.filename));
+
+    // Corrupt a payload so snapshotBackup succeeds (zip -r completes) and
+    // finalizeBackup rejects the archive during validation.
+    fs.writeFileSync(path.join(dataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), '{"fills":[]}');
+    const snapped = await snapshotBackup({ paths });
+    assert.equal(snapped.success, true);
+    assert.equal(fs.existsSync(snapped.snapshot.zipPath), true, 'staging zip exists between snapshot and finalize');
+
+    const finalized = await finalizeBackup(snapped.snapshot);
+    assert.equal(finalized.success, false);
+    assert.match(finalized.error, /Backup validation failed/);
+    assert.equal(fs.existsSync(snapped.snapshot.zipPath), false, 'staging zip is deleted on failure');
+    assert.deepEqual(fs.readdirSync(backupsDir), [existing.filename], 'existing backups remain untouched');
+    assert.deepEqual(fs.readFileSync(path.join(backupsDir, existing.filename)), existingBytes);
+  });
+
+  it('spawnAsync enforces an optional maxBytes limit on stdout and stderr', async () => {
+    const within = await spawnAsync(process.execPath, ['-e', 'process.stdout.write("12345")'], { maxBytes: 5 });
+    assert.equal(within.error, undefined);
+    assert.equal(within.status, 0);
+    assert.equal(within.stdout.toString(), '12345');
+
+    const overStdout = await spawnAsync(process.execPath, ['-e', 'process.stdout.write("x".repeat(4096))'], { maxBytes: 100 });
+    assert.equal(overStdout.status, null);
+    assert.equal(overStdout.error?.code, 'ERR_CHILD_PROCESS_MAX_BYTES');
+    assert.match(overStdout.error?.message || '', /stdout exceeded maxBytes \(100\)/);
+
+    const overStderr = await spawnAsync(process.execPath, ['-e', 'process.stderr.write("e".repeat(4096))'], { maxBytes: 100 });
+    assert.equal(overStderr.status, null);
+    assert.equal(overStderr.error?.code, 'ERR_CHILD_PROCESS_MAX_BYTES');
+    assert.match(overStderr.error?.message || '', /stderr exceeded maxBytes \(100\)/);
   });
 });

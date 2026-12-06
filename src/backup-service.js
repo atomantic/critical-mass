@@ -143,13 +143,25 @@ const pruneArchiveValidityCache = (liveKeys) => {
 };
 
 /**
- * Create a backup of all data files
- * @param {Object} options
- * @param {boolean} [options.includePriceCache=false] - Include price cache files (~45MB per exchange)
- * @param {{dataDir?: string, baseConfigFile?: string}} [options.paths] - Path overrides (tests)
- * @returns {Promise<{ success: boolean, filename?: string, sizeBytes?: number, error?: string }>}
+ * @typedef {Object} BackupSnapshot
+ * @property {string} zipPath - Staging archive path inside backupsDir
+ * @property {string} filename - Final published archive filename
+ * @property {Object} manifest - Configuration snapshot manifest built under writer quiescence
+ * @property {ReturnType<typeof resolvePaths>} paths - Resolved backup paths
  */
-const createBackup = async ({ includePriceCache = false, paths: pathOverrides } = {}) => {
+
+/**
+ * Snapshot phase of archive creation: read the effective configuration and run
+ * `zip -r` of live `data/` into a hidden staging archive. This is the only
+ * phase that reads live mutable files and therefore the only phase that needs
+ * live engines and gateway writers paused.
+ * @param {Object} [options]
+ * @param {boolean} [options.includePriceCache=false] - Include price cache files (~45MB per exchange)
+ * @param {boolean} [options.includeTelemetry=false] - Include disposable telemetry (btc-feed/**, updown/archive/**)
+ * @param {{dataDir?: string, baseConfigFile?: string}} [options.paths] - Path overrides (tests)
+ * @returns {Promise<{ success: true, snapshot: BackupSnapshot } | { success: false, error: string }>}
+ */
+const snapshotBackup = async ({ includePriceCache = false, includeTelemetry = false, paths: pathOverrides } = {}) => {
   const paths = resolvePaths(pathOverrides);
   ensureBackupsDir(paths.backupsDir);
 
@@ -168,60 +180,98 @@ const createBackup = async ({ includePriceCache = false, paths: pathOverrides } 
   const filename = `backup-${timestamp}-${id}.zip`;
   const zipPath = path.join(paths.backupsDir, `.backup-${id}.tmp.zip`);
 
-  // Create zip from data directory
-  const result = await spawnAsync('zip', [
-    '-r',               // Recursive
-    '-q',               // Quiet
-    '-ws',              // A single wildcard cannot cross path components
-    zipPath,
-    '.',                // Current directory (data/)
-    ...buildZipExcludeArgs({ includePriceCache }),
-  ], { cwd: paths.dataDir });
+  try {
+    // Create zip from data directory
+    const result = await spawnAsync('zip', [
+      '-r',               // Recursive
+      '-q',               // Quiet
+      '-ws',              // A single wildcard cannot cross path components
+      zipPath,
+      '.',                // Current directory (data/)
+      ...buildZipExcludeArgs({ includePriceCache, includeTelemetry }),
+    ], { cwd: paths.dataDir });
 
-  // zip exits 12 when the live data directory contains no entries after the
-  // exclusions. That is a valid backup: appendManifest creates the archive
-  // containing the portable configuration snapshot below.
-  const noDataFiles = !result.error && result.status === 12;
-  if (result.error || (result.status !== 0 && !noDataFiles)) {
-    const error = result.error
-      ? result.error.message
-      : (result.stderr ? result.stderr.toString().trim() : 'Unknown zip error');
+    // zip exits 12 when the live data directory contains no entries after the
+    // exclusions. That is a valid backup: appendManifest creates the archive
+    // containing the portable configuration snapshot below.
+    const noDataFiles = !result.error && result.status === 12;
+    if (result.error || (result.status !== 0 && !noDataFiles)) {
+      const error = result.error
+        ? result.error.message
+        : (result.stderr ? result.stderr.toString().trim() : 'Unknown zip error');
+      fs.rmSync(zipPath, { force: true });
+      return { success: false, error };
+    }
+  } catch (error) {
     fs.rmSync(zipPath, { force: true });
-    return { success: false, error };
+    return { success: false, error: error.message };
   }
 
-  const appended = await appendManifest(zipPath, manifest);
-  if (!appended.success) {
-    // A manifest-less archive is exactly the bug #430 fixes — don't keep one.
-    fs.rmSync(zipPath, { force: true });
-    return { success: false, error: appended.error };
-  }
+  return { success: true, snapshot: { zipPath, filename, manifest, paths } };
+};
 
-  const validation = await validateBackupArchiveAsync(zipPath);
-  if (!validation.ok) {
-    fs.rmSync(zipPath, { force: true });
-    return { success: false, error: `Backup validation failed: ${validation.error}` };
-  }
-
+/**
+ * Finalize phase of archive creation: append the manifest, deep-validate the
+ * staging archive, durably flush and publish it into backupsDir, and seed the
+ * validity cache. Safe to run after live trading engines and gateway writers
+ * have resumed; on any failure the staging archive is deleted and existing
+ * backups remain untouched.
+ * @param {BackupSnapshot} snapshot
+ * @returns {Promise<{ success: boolean, filename?: string, sizeBytes?: number, error?: string }>}
+ */
+const finalizeBackup = async (snapshot) => {
+  const { zipPath, filename, manifest, paths } = snapshot;
   const publishedPath = path.join(paths.backupsDir, filename);
   let published = false;
   try {
-    fs.chmodSync(zipPath, 0o600);
-    fsyncFile(zipPath);
-    fs.renameSync(zipPath, publishedPath);
-    published = true;
-    fsyncDir(paths.backupsDir);
-    // backups/ may have been created by this call.
-    fsyncDir(paths.dataDir);
+    const appended = await appendManifest(zipPath, manifest);
+    if (!appended.success) {
+      // A manifest-less archive is exactly the bug #430 fixes — don't keep one.
+      fs.rmSync(zipPath, { force: true });
+      return { success: false, error: appended.error };
+    }
+
+    const validation = await validateBackupArchiveAsync(zipPath);
+    if (!validation.ok) {
+      fs.rmSync(zipPath, { force: true });
+      return { success: false, error: `Backup validation failed: ${validation.error}` };
+    }
+
+    try {
+      fs.chmodSync(zipPath, 0o600);
+      fsyncFile(zipPath);
+      fs.renameSync(zipPath, publishedPath);
+      published = true;
+      fsyncDir(paths.backupsDir);
+      // backups/ may have been created by this call.
+      fsyncDir(paths.dataDir);
+    } catch (error) {
+      fs.rmSync(published ? publishedPath : zipPath, { force: true });
+      return { success: false, error: `Failed to publish backup archive: ${error.message}` };
+    }
+
+    const stats = fs.statSync(publishedPath);
+    // Validated just above (the async check) — listing must not re-test it.
+    archiveValidityCache.set(archiveValidityKey(publishedPath, stats), true);
+    return { success: true, filename, sizeBytes: stats.size };
   } catch (error) {
     fs.rmSync(published ? publishedPath : zipPath, { force: true });
-    return { success: false, error: `Failed to publish backup archive: ${error.message}` };
+    return { success: false, error: `Failed to finalize backup archive: ${error.message}` };
   }
+};
 
-  const stats = fs.statSync(path.join(paths.backupsDir, filename));
-  // Validated just above (the async check) — listing must not re-test it.
-  archiveValidityCache.set(archiveValidityKey(publishedPath, stats), true);
-  return { success: true, filename, sizeBytes: stats.size };
+/**
+ * Create a backup of all data files (snapshot + finalize in one call).
+ * @param {Object} [options]
+ * @param {boolean} [options.includePriceCache=false] - Include price cache files (~45MB per exchange)
+ * @param {boolean} [options.includeTelemetry=false] - Include disposable telemetry (btc-feed/**, updown/archive/**)
+ * @param {{dataDir?: string, baseConfigFile?: string}} [options.paths] - Path overrides (tests)
+ * @returns {Promise<{ success: boolean, filename?: string, sizeBytes?: number, error?: string }>}
+ */
+const createBackup = async ({ includePriceCache = false, includeTelemetry = false, paths: pathOverrides } = {}) => {
+  const snapped = await snapshotBackup({ includePriceCache, includeTelemetry, paths: pathOverrides });
+  if (snapped.success === false) return snapped;
+  return finalizeBackup(snapped.snapshot);
 };
 
 /**
@@ -351,6 +401,8 @@ const getNewestBackupTimeAsync = async () => {
 };
 
 module.exports = {
+  snapshotBackup,
+  finalizeBackup,
   createBackup,
   createFundStateBackup,
   listBackups,

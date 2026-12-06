@@ -15,16 +15,22 @@ const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
     newest: backups.getNewestBackupTimeAsync,
     run: async (config) => {
       log('INFO', '💾 Running scheduled backup...');
-      return runBackup('full archive', async () => {
-        const result = await backups.createBackup({ includePriceCache: config.includePriceCache });
-        if (!result.success) return result;
-        log('INFO', `💾 Scheduled backup created: ${result.filename} (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`);
-        const pruneResult = await backups.pruneBackups(config.maxBackups);
-        if (pruneResult.pruned > 0) {
-          log('INFO', `💾 Pruned ${pruneResult.pruned} old backups, ${pruneResult.remaining} remaining`);
-        }
-        return result;
-      });
+      return runBackup(
+        'full archive',
+        () => backups.snapshotBackup({ includePriceCache: config.includePriceCache }),
+        {
+          finalize: async (snapped) => {
+            const result = await backups.finalizeBackup(snapped.snapshot);
+            if (!result.success) return result;
+            log('INFO', `💾 Scheduled backup created: ${result.filename} (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`);
+            const pruneResult = await backups.pruneBackups(config.maxBackups);
+            if (pruneResult.pruned > 0) {
+              log('INFO', `💾 Pruned ${pruneResult.pruned} old backups, ${pruneResult.remaining} remaining`);
+            }
+            return result;
+          },
+        },
+      );
     },
   },
   fundState: {

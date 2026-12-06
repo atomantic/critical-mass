@@ -212,7 +212,7 @@ const describeLayoutTranslation = async ({ zipPath, archive, snapshot, destinati
     entries,
     rootTranslation,
     readEntry: async (entry) => {
-      const result = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))]);
+      const result = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))], { maxBytes: ROOT_COMPARE_MAX_BYTES });
       return result.error || result.status !== 0 || result.stdout.length > ROOT_COMPARE_MAX_BYTES ? null : result.stdout;
     },
   })];

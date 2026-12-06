@@ -28,24 +28,43 @@ const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = 
 };
 
 describe('backup scheduler', () => {
-  it('prunes a successful scheduled archive inside its maintenance window and preserves a failed result', async () => {
-    for (const success of [true, false]) {
+  it('releases engine pause before finalizing and pruning a scheduled archive, and skips finalize/prune on failure', async () => {
+    for (const scenario of ['success', 'snapshot-fails', 'finalize-fails']) {
       const calls = [];
-      const result = success ? { success, filename: 'archive.zip', sizeBytes: 42 } : { success, error: 'disk full' };
+      const snapResult = scenario === 'snapshot-fails'
+        ? { success: false, error: 'zip failed' }
+        : { success: true, snapshot: { zipPath: '/tmp/.backup-1.tmp.zip', filename: 'archive.zip' } };
+      const finalResult = scenario === 'finalize-fails'
+        ? { success: false, error: 'validation failed' }
+        : { success: true, filename: 'archive.zip', sizeBytes: 42 };
       const kinds = createBackupKinds({
         log() {},
-        runBackup: async (name, copy) => {
+        runBackup: async (name, copy, { finalize } = {}) => {
           calls.push(['begin', name]);
-          try { return await copy(); } finally { calls.push('release'); }
+          let out;
+          try { out = await copy(); } finally { calls.push('release-pause'); }
+          try {
+            if (out?.success && typeof finalize === 'function') out = await finalize(out);
+            return out;
+          } finally {
+            calls.push('release-lock');
+          }
         },
         backups: {
-          createBackup: async (options) => { calls.push(options); return result; },
+          snapshotBackup: async (options) => { calls.push(['snapshot', options]); return snapResult; },
+          finalizeBackup: async (snapshot) => { calls.push(['finalize', snapshot.filename]); return finalResult; },
           pruneBackups: async (limit) => { calls.push(['prune', limit]); return { pruned: 0 }; },
         },
       });
-      assert.equal(await kinds.archive.run({ includePriceCache: true, maxBackups: 7 }), result);
+      const expected = scenario === 'snapshot-fails' ? snapResult : finalResult;
+      assert.equal(await kinds.archive.run({ includePriceCache: true, maxBackups: 7 }), expected);
       assert.deepEqual(calls, [
-        ['begin', 'full archive'], { includePriceCache: true }, ...(success ? [['prune', 7]] : []), 'release',
+        ['begin', 'full archive'],
+        ['snapshot', { includePriceCache: true }],
+        'release-pause',
+        ...(scenario === 'snapshot-fails' ? [] : [['finalize', 'archive.zip']]),
+        ...(scenario === 'success' ? [['prune', 7]] : []),
+        'release-lock',
       ]);
     }
   });

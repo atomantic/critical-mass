@@ -42,11 +42,13 @@ const ROOT_COMPARE_MAX_BYTES = 512 * 1024 * 1024;
  * stderr}), so callers keep the same exit-code and error handling.
  * @param {string} command
  * @param {string[]} args
- * @param {{cwd?: string, timeout?: number}} [options]
+ * @param {{cwd?: string, timeout?: number, maxBytes?: number}} [options]
  */
-const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS } = {}) => new Promise((resolve) => {
+const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS, maxBytes } = {}) => new Promise((resolve) => {
   const out = [];
   const err = [];
+  let outBytes = 0;
+  let errBytes = 0;
   let settled = false;
   const finish = (result) => {
     if (settled) return;
@@ -59,8 +61,24 @@ const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS } = {}) => 
     child.kill('SIGKILL');
     finish({ status: null, error: new Error(`${command} timed out after ${timeout}ms`) });
   }, timeout);
-  child.stdout.on('data', (chunk) => out.push(chunk));
-  child.stderr.on('data', (chunk) => err.push(chunk));
+  const acceptChunk = (stream, chunk) => {
+    if (settled) return false;
+    if (Number.isFinite(maxBytes)) {
+      const next = stream === 'stdout' ? (outBytes += chunk.length) : (errBytes += chunk.length);
+      if (next > maxBytes) {
+        child.kill('SIGKILL');
+        const error = Object.assign(
+          new Error(`${command} ${stream} exceeded maxBytes (${maxBytes})`),
+          { code: 'ERR_CHILD_PROCESS_MAX_BYTES' },
+        );
+        finish({ status: null, error });
+        return false;
+      }
+    }
+    return true;
+  };
+  child.stdout.on('data', (chunk) => { if (acceptChunk('stdout', chunk)) out.push(chunk); });
+  child.stderr.on('data', (chunk) => { if (acceptChunk('stderr', chunk)) err.push(chunk); });
   child.on('error', (error) => finish({ status: null, error }));
   child.on('close', (status) => finish({ status, error: undefined }));
 });
@@ -139,11 +157,12 @@ const NON_PORTABLE_ARTIFACTS = [
  */
 const RETIRED_FUND_STATE_FILENAMES = ['closed-trades.json'];
 
-const buildZipExcludeArgs = ({ includePriceCache }) => {
+const buildZipExcludeArgs = ({ includePriceCache = false, includeTelemetry = false } = {}) => {
   const patterns = NON_PORTABLE_ARTIFACTS.flatMap(({ zip }) => zip);
   // With zip -ws, the single wildcards match only <exchange>/<pair>/<name>.
   patterns.push(...RETIRED_FUND_STATE_FILENAMES.map((name) => `*/*/${name}`));
   if (!includePriceCache) patterns.push('**-price-cache**.json', '**/**-price-cache**.json');
+  if (!includeTelemetry) patterns.push('btc-feed/**', 'updown/archive/**');
   return patterns.flatMap((pattern) => ['-x', pattern]);
 };
 
