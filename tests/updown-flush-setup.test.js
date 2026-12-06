@@ -261,4 +261,33 @@ describe('signal engine publishes the flush setup', () => {
     assert.equal(atEntry.flushSetup.phase, 'active')
     assert.equal(atEntry.type, 'NO_TRADE_ZONE')
   })
+
+  it('publishes NEUTRAL close when an open flush setup exits inside the no-trade zone', () => {
+    const series = buildSeries()
+    const { enteredAt, exit } = replayFlushSetup(series).entries[0]
+    let now = D0 + 25 * 60 * MIN - 90 * MIN
+    const view = { getCandles: (tf) => liveView(series, now).getCandles(tf) }
+    const engine = createSignalEngine(view, { now: () => now })
+    // Enter outside the 6h no-trade zone, then cross into the zone before the target exit.
+    const expiry = enteredAt + 6 * 60 * MIN + 2 * MIN
+    assert.ok(exit.at > enteredAt + 2 * MIN && exit.at < expiry, 'exit occurs inside the 6h no-trade zone')
+    let heldLong = null
+    const types = new Map()
+    for (; now <= exit.at; now += MIN) {
+      const result = engine.computeSignals(expiry, null, heldLong)
+      types.set(now, result)
+      if (result.type === 'BUY') heldLong = { direction: 'up' }
+      else if (result.type === 'NEUTRAL' || result.type === 'SELL' || result.type === 'STRONG_SELL') heldLong = null
+    }
+    assert.equal(types.get(enteredAt).type, 'BUY')
+    assert.equal(types.get(enteredAt).noTradeZone, false)
+    const duringNtz = types.get(exit.at - MIN)
+    assert.equal(duringNtz.noTradeZone, true)
+    assert.equal(duringNtz.type, 'NO_TRADE_ZONE')
+    const atExit = types.get(exit.at)
+    assert.equal(atExit.noTradeZone, true)
+    assert.equal(atExit.type, 'NEUTRAL')
+    assert.equal(atExit.source, 'flush-setup')
+    assert.equal(atExit.flushSetup.lastExit.reason, 'target')
+  })
 })

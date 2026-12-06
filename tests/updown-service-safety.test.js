@@ -494,6 +494,24 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.equal(service.getStatus().perp.contracts, 0)
   })
 
+  it('requests both exit sides when perpBook is long while a manual DOWN position is saved', async t => {
+    const downPos = { direction: 'down', entryPrice: 100, contracts: 1 }
+    const { service, cycle } = await cycleHarness(t, { saved: { position: downPos } })
+    cycle({ type: 'BUY', score: 30 })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const ntz = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(ntz.find(c => c.name === 'compute').payload.position, { direction: 'both' })
+    assert.equal(service.getStatus().perp.contracts, 1)
+
+    const exit = cycle({ type: 'SELL', score: -30, noTradeZone: true })
+    assert.equal(exit.find(c => c.name === 'recordPerpFill').payload.action, 'CLOSE')
+    assert.equal(service.getStatus().perp.contracts, 0)
+
+    const afterClose = cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    assert.deepEqual(afterClose.find(c => c.name === 'compute').payload.position, downPos)
+  })
+
   it('NO_TRADE_ZONE does not break consecutive-type history debounce', async t => {
     const { service, cycle } = await cycleHarness(t)
     cycle()
