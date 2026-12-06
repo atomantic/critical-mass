@@ -127,6 +127,13 @@ it.each([
   expect(heading.classList.contains('text-2xl')).toBe(true)
 })
 
+it('links the Systems showcase from the top navigation', async () => {
+  await mount('/')
+  const links = await screen.findAllByRole('link', { name: 'Systems' })
+  expect(links.length).toBeGreaterThan(0)
+  for (const link of links) expect(link.getAttribute('href')).toBe('/systems')
+})
+
 it('requires a nonempty pair when building a fund query', () => {
   expect(() => pairQuery(undefined)).toThrow('pair is required')
   expect(() => pairQuery('')).toThrow('pair is required')
