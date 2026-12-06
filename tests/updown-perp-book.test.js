@@ -157,6 +157,8 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
       return { published: out.type, ...book.applySignal(out.type, price, now) }
     }
 
+    // Confirm STRONG_BUY across MIN_ENTER_MS so a single 5s spike from flat does not open.
+    assert.equal(applyStabilized('STRONG_BUY', 35, 100_000, 1_000 - MIN_ENTER_MS).action, 'HOLD')
     assert.equal(applyStabilized('STRONG_BUY', 35, 100_000, 1_000).action, 'OPEN')
     assert.equal(book.contracts(), 1)
 

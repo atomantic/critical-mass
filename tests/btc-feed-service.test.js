@@ -183,6 +183,23 @@ describe('BTC feed consumers', () => {
     tick(120_000);
     assert.deepEqual(service.getLatest().coinbase, { value: 101, at: T0 + 1000 });
   });
+
+  it('hands only accepted Coinbase trades to subscribeCoinbaseTrades and contains subscriber errors (#2819)', (t) => {
+    const { service, trades, trade, live, logs } = setup(t);
+    const seen = [];
+    service.subscribeCoinbaseTrades(() => { throw new Error('coinbase consumer bug'); });
+    const unsubscribe = service.subscribeCoinbaseTrades((tr) => seen.push([tr.price, tr.size]));
+    live();
+    trade(trades[0], { tradeId: 'cb-1', price: 62_000, size: 0.75 });
+    // Duplicate and late trades are rejected by second-bars and must not reach subscribers.
+    trade(trades[0], { tradeId: 'cb-1', price: 62_000, size: 0.75 });
+    trade(trades[0], { tradeId: 'cb-2', price: 61_000, size: 1.0, timestamp: Date.now() - 20_000 });
+    assert.deepEqual(seen, [[62_000, 0.75]]);
+    assert.match(logs.warn[0], /coinbase consumer bug/);
+    unsubscribe();
+    trade(trades[0], { tradeId: 'cb-3', price: 62_100, size: 0.5 });
+    assert.equal(seen.length, 1);
+  });
 });
 
 describe('BTC feed Crypto.com trades', () => {

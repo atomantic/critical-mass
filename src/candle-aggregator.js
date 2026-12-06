@@ -160,6 +160,9 @@ const createCandleAggregator = () => {
     const intervalMs = TIMEFRAMES['1m'].intervalMs;
     const candleStart = floorTimestamp(timestamp, intervalMs);
     const cur1m = current['1m'];
+    // Never rewind current['1m'] backwards when an out-of-order late trade lands
+    // from an already-finalized minute.
+    if (cur1m && candleStart < cur1m.timestamp) return completedTimeframes;
 
     if (!cur1m || cur1m.timestamp !== candleStart) {
       // New 1m candle - finalize old one

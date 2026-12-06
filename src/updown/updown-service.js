@@ -42,6 +42,11 @@ const STATE_FORMAT_VERSION = UPDOWN_STATE_FORMAT_VERSION;
 const SIGNAL_INTERVAL_MS = 5_000;
 const TICK_THROTTLE_MS = 1_000;
 const PRICE_STALE_MS = 30_000;
+const TICK_SHORT_WINDOW_MS = 10_000;
+const TICK_LONG_WINDOW_MS = 30_000;
+const TICK_BUFFER_WINDOW_MS = 60_000;
+const TICK_BUFFER_MAX_SIZE = 3_000;
+const ZERO_TICK_MOMENTUM = Object.freeze({ direction: 'neutral', magnitude: 0, velocity: 0 });
 /** The scorecard samples the live result only while the 5s cycle keeps it current. */
 const SAMPLE_FRESH_MS = 3 * SIGNAL_INTERVAL_MS;
 const MAX_SIGNAL_HISTORY = 100;
@@ -59,6 +64,62 @@ const codedError = (message, code) => Object.assign(new Error(message), { code }
 const isFreshPrice = (price, lastTickAt, now = Date.now(), maxAgeMs = PRICE_STALE_MS) =>
   Number.isFinite(price) && price > 0 && Number.isFinite(lastTickAt) &&
   lastTickAt > 0 && now - lastTickAt >= 0 && now - lastTickAt <= maxAgeMs;
+
+/**
+ * Compute tick-level momentum over fixed elapsed time windows (10s short / 30s long),
+ * independent of feed tick rate. Returns neutral/0 when the buffer is stale or sparse.
+ * @param {Array<{price: number, timestamp: number}>} ticks
+ * @param {number} [now]
+ * @returns {{direction: string, magnitude: number, velocity: number}}
+ */
+const computeTickMomentum = (ticks, now = Date.now()) => {
+  if (!ticks || ticks.length < 3) return { ...ZERO_TICK_MOMENTUM };
+
+  const latest = ticks[ticks.length - 1];
+  if (!Number.isFinite(latest?.timestamp) || now - latest.timestamp > TICK_SHORT_WINDOW_MS) {
+    return { ...ZERO_TICK_MOMENTUM };
+  }
+
+  const shortCutoff = now - TICK_SHORT_WINDOW_MS;
+  const longCutoff = now - TICK_LONG_WINDOW_MS;
+
+  let shortFirst = null;
+  let longFirst = null;
+  let shortCount = 0;
+  let longCount = 0;
+  for (let i = ticks.length - 1; i >= 0; i--) {
+    const tick = ticks[i];
+    if (!Number.isFinite(tick?.timestamp)) continue;
+    if (tick.timestamp < longCutoff) break;
+    longFirst = tick;
+    longCount++;
+    if (tick.timestamp >= shortCutoff) {
+      shortFirst = tick;
+      shortCount++;
+    }
+  }
+
+  if (shortCount < 2 || longCount < 2 || !shortFirst || !longFirst) {
+    return { ...ZERO_TICK_MOMENTUM };
+  }
+
+  const shortDir = latest.price - shortFirst.price;
+  const longDir = latest.price - longFirst.price;
+
+  const magnitude = Math.abs(shortDir) / (shortFirst.price || 1) * 10000; // basis points
+  const timeDelta = (latest.timestamp - shortFirst.timestamp) / 1000;
+  const velocity = timeDelta > 0 ? shortDir / timeDelta : 0;
+
+  let direction = 'neutral';
+  if (shortDir > 0 && longDir > 0) direction = 'up';
+  else if (shortDir < 0 && longDir < 0) direction = 'down';
+
+  return {
+    direction,
+    magnitude: Math.round(magnitude * 100) / 100,
+    velocity: Math.round(velocity * 100) / 100,
+  };
+};
 
 /**
  * Adjust the composite score while preserving the engine's multi-factor confidence.
@@ -133,7 +194,6 @@ const createUpDownService = (io, deps) => {
   const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
-  const TICK_BUFFER_SIZE = 60;
   const tickBuffer = []; // { price, timestamp }
   let lastPrice = 0;
   let lastTickAt = 0;
@@ -338,38 +398,6 @@ const createUpDownService = (io, deps) => {
   };
 
   /**
-   * Compute tick-level momentum from the raw tick ring buffer
-   * @returns {{direction: string, magnitude: number, velocity: number}}
-   */
-  const computeTickMomentum = () => {
-    if (tickBuffer.length < 3) return { direction: 'neutral', magnitude: 0, velocity: 0 };
-
-    const shortWindow = tickBuffer.slice(-10);
-    const longWindow = tickBuffer.slice(-30);
-
-    const shortDir = shortWindow.length >= 2
-      ? shortWindow[shortWindow.length - 1].price - shortWindow[0].price
-      : 0;
-    const longDir = longWindow.length >= 2
-      ? longWindow[longWindow.length - 1].price - longWindow[0].price
-      : 0;
-
-    const magnitude = Math.abs(shortDir) / (shortWindow[0]?.price || 1) * 10000; // basis points
-    const timeDelta = (shortWindow[shortWindow.length - 1]?.timestamp - shortWindow[0]?.timestamp) / 1000;
-    const velocity = timeDelta > 0 ? shortDir / timeDelta : 0;
-
-    let direction = 'neutral';
-    if (shortDir > 0 && longDir > 0) direction = 'up';
-    else if (shortDir < 0 && longDir < 0) direction = 'down';
-
-    return {
-      direction,
-      magnitude: Math.round(magnitude * 100) / 100,
-      velocity: Math.round(velocity * 100) / 100,
-    };
-  };
-
-  /**
    * The other venue's latest tick, for the chart overlay.
    * @returns {{source: string, price: number, at: number} | null}
    */
@@ -412,18 +440,21 @@ const createUpDownService = (io, deps) => {
     const tickTimestamp = Number.isFinite(Number(timestamp)) ? Number(timestamp) : now;
     scorecard.observePrice?.(numericPrice, tickTimestamp);
 
-    // Buffer all raw ticks for momentum computation
+    // Buffer raw ticks over a bounded time window for fixed-window momentum computation
     tickBuffer.push({ price: numericPrice, timestamp: tickTimestamp });
-    if (tickBuffer.length > TICK_BUFFER_SIZE) {
-      tickBuffer.splice(0, tickBuffer.length - TICK_BUFFER_SIZE);
+    const pruneBefore = tickTimestamp - TICK_BUFFER_WINDOW_MS;
+    let drop = 0;
+    while (drop < tickBuffer.length && (tickBuffer[drop].timestamp < pruneBefore || tickBuffer.length - drop > TICK_BUFFER_MAX_SIZE)) {
+      drop++;
     }
+    if (drop > 0) tickBuffer.splice(0, drop);
 
     // Throttled tick emission to updown room (max 1/sec)
     if (now - lastTickEmit >= TICK_THROTTLE_MS) {
       lastTickEmit = now;
       const timeRemaining = contract.expiry ? Math.max(0, contract.expiry - now) : null;
       const pnl = computePnL();
-      const tickMomentum = computeTickMomentum();
+      const tickMomentum = computeTickMomentum(tickBuffer, now);
       io.to('updown').emit('updown:tick', {
         price: numericPrice,
         timestamp: now,
@@ -540,7 +571,7 @@ const createUpDownService = (io, deps) => {
     // Tick momentum confirmation — adjust composite score post-computation.
     // Must not create or cancel a published type: 5s tick boosts were shoving
     // HOLD (14.5) across the BUY line as a fake 18.3 print.
-    const tickMomentum = computeTickMomentum();
+    const tickMomentum = computeTickMomentum(tickBuffer, now);
     applyTickMomentumAdjustment(result, tickMomentum, heldForSignals);
 
     lastSignalResult = result;
@@ -1059,4 +1090,11 @@ const createUpDownService = (io, deps) => {
   };
 };
 
-module.exports = { createUpDownService, isFreshPrice, PRICE_STALE_MS };
+module.exports = {
+  createUpDownService,
+  isFreshPrice,
+  computeTickMomentum,
+  PRICE_STALE_MS,
+  TICK_SHORT_WINDOW_MS,
+  TICK_LONG_WINDOW_MS,
+};

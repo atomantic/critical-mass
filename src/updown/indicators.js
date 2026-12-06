@@ -196,10 +196,11 @@ const calculateBollingerBands = (closes, period = 20, mult = 2) => {
  * Same algorithm as calculateRSI but returns the full series
  * @param {number[]} closes - Array of closing prices (oldest first)
  * @param {number} [period=14] - RSI period
- * @returns {number[]} Array of RSI values (first `period` values are 0)
+ * @returns {(number|null)[]} Array of RSI values (first `period` warmup values are null)
  */
 const calculateRSISeries = (closes, period = 14) => {
-  const result = new Array(closes?.length ?? 0).fill(0);
+  /** @type {(number|null)[]} */
+  const result = new Array(closes?.length ?? 0).fill(null);
   if (!closes || closes.length < period + 1) return result;
 
   let avgGain = 0;

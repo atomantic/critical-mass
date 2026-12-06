@@ -177,21 +177,23 @@ const scoreVWAP = (price, vwap, atr, trendBias = 'neutral') => {
   if (!atr || atr < 0.001 || !vwap || vwap <= 0) return 0;
   const distance = (price - vwap) / atr;
   if (trendBias === 'bullish') {
-    // Price above VWAP is normal in uptrends — reduce penalty slope and cap
-    if (distance > 2) return -20;
-    if (distance < -2) return 70;
-    return Math.round(-10 * distance);
+    // Price above VWAP is normal in uptrends — gentle slope (-10) and cap (-20);
+    // dips below VWAP ramp continuously at -35/ATR to the +70 cap at -2 ATR.
+    if (distance >= 2) return -20;
+    if (distance <= -2) return 70;
+    return Math.round((distance < 0 ? -35 : -10) * distance) || 0;
   }
   if (trendBias === 'bearish') {
-    // Price below VWAP is normal in downtrends — reduce reward slope and cap
-    if (distance < -2) return 20;
-    if (distance > 2) return -70;
-    return Math.round(-10 * distance);
+    // Price below VWAP is normal in downtrends — gentle slope (-10) and cap (+20);
+    // rallies above VWAP ramp continuously at -35/ATR to the -70 cap at +2 ATR.
+    if (distance <= -2) return 20;
+    if (distance >= 2) return -70;
+    return Math.round((distance > 0 ? -35 : -10) * distance) || 0;
   }
   // neutral: original mean-reversion logic
-  if (distance < -2) return 70;
-  if (distance > 2) return -70;
-  return Math.round(-35 * distance);
+  if (distance <= -2) return 70;
+  if (distance >= 2) return -70;
+  return Math.round(-35 * distance) || 0;
 };
 
 // --- Feature 4: Momentum Acceleration scoring ---
@@ -669,7 +671,7 @@ const computeTimeframeSignals = (candles, weights, trendBias = 'neutral') => {
   const currentPrice = closes[closes.length - 1];
 
   const rsiSeries = calculateRSISeries(closes);
-  const rsi = closes.length >= 15 ? rsiSeries.at(-1) : null;
+  const rsi = closes.length >= 15 ? (rsiSeries.at(-1) ?? null) : null;
   const stoch = calculateStochastic(candles);
   const { histogramSeries: macdHistSeries, ...macd } = calculateMACDWithHistogramSeries(closes);
   const bb = calculateBollingerBands(closes);
@@ -1033,7 +1035,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     const rawPublished = resolveNoTradeZoneType(gatedType, noTradeZone, heldPosition);
     const roundedScore = Math.round(compositeScore * 100) / 100;
     const stabilized = stabilizeSignal(
-      { rawType: rawPublished, score: roundedScore, now },
+      { rawType: rawPublished, score: roundedScore, now, trendGateOpen: trendGate.open },
       stabilityState,
     );
     stabilityState = stabilized.state;
@@ -1129,6 +1131,7 @@ module.exports = {
   resolveActionLabel,
   scoreRSI,
   scoreBollinger,
+  scoreVWAP,
   scoreMomentumAcceleration,
   computeTrendFilter,
   applyConfluenceFilter,

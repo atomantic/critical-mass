@@ -67,6 +67,9 @@ const createFeature = (ctx, built) => {
     upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow }),
   });
   btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
+  btcFeedService.subscribeCoinbaseTrades?.(({ price, size, timestamp }) => {
+    candleCache?.processTrade?.('coinbase', price, timestamp, size);
+  });
 
   // Paper-only Up dip recommendations (no order paths): Crypto.com index candles, the app's
   // spread and listed contracts, with Coinbase as a second witness for bound touches.
