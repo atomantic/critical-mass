@@ -627,6 +627,83 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     }
   });
 
+  it('sets ladderActive=true when a mid-placement close() retains an uncancelled rung, and restores/cancels saved rungs even if ladderActive was false', async () => {
+    const pair = '__test2810_r2_inactive_rung__';
+    let placeSeq = 0;
+    let releaseFirstVerify;
+    const firstVerifyReady = new Promise((resolve) => { releaseFirstVerify = resolve; });
+    let continueSecondRung;
+    const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
+    const cancelledIds = [];
+    let allowCancel = false;
+
+    const adapter = {
+      getProductIncrements: async () => null,
+      getCurrentPrice: async () => 100,
+      loadCredentials: () => ({}),
+      getCandles: async () => { throw new Error('offline (test)'); },
+      getAccountBalance: async () => ({ available: 100_000, hold: 0 }),
+      placeLimitBuy: async () => ({ success: true, orderId: `stuck-mid-${placeSeq++}` }),
+      getOpenOrders: async () => [
+        { orderId: 'stuck-mid-0', side: 'BUY', price: 98, size: 1, filledSize: 0, status: 'OPEN' },
+      ],
+      getOrder: async (orderId) => {
+        if (allowCancel && cancelledIds.includes(orderId)) {
+          return { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' };
+        }
+        if (orderId === 'stuck-mid-0' && !allowCancel && placeSeq === 1) {
+          releaseFirstVerify();
+          await gateSecondRung;
+        }
+        return { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' };
+      },
+      cancelOrder: async (orderId) => {
+        if (!allowCancel) return { success: false, error: 'exchange timeout' };
+        cancelledIds.push(orderId);
+        return { success: true };
+      },
+      getOrderFills: async () => [],
+      getFills: async () => [],
+    };
+
+    const { eng } = makeLiveEngine(pair, adapter);
+    const health = eng._test.getHealth();
+    health.mode = 'ACTIVE';
+    health.reason = null;
+
+    // ladderActive starts false; close() arrives mid-placement and cancel fails.
+    assert.equal(eng._getPositionState().ladderActive, false);
+    const placement = eng._test.evaluateLadderEntry();
+    await firstVerifyReady;
+
+    assert.equal(eng.close('drain mid-placement fail').success, true);
+    const sweep = eng._test.getCloseCancelSweep();
+    continueSecondRung();
+    await placement;
+    await sweep;
+
+    assert.deepEqual(eng._getPositionState().pendingLadderOrders.map(o => o.orderId), ['stuck-mid-0']);
+    assert.equal(eng._getPositionState().ladderActive, true, 'ladderActive must be true whenever an uncancelled rung remains');
+    assert.equal(loadRegimeState('coinbase', pair)?.position?.ladderActive, true);
+
+    // Simulate a legacy/corrupted saved state where ladderActive was false while
+    // pendingLadderOrders still held the rung; startup's drain sweep must still
+    // restore it into the executor and cancel it instead of skipping it.
+    const saved = loadRegimeState('coinbase', pair);
+    saved.position.ladderActive = false;
+    saveFundRegimeState('coinbase', pair, { position: saved.position, regime: saved.regime || createInitialRegimeState() });
+
+    allowCancel = true;
+    const { eng: restarted } = makeLiveEngine(pair, adapter);
+    restarted._test.setRunning(false);
+    const startRes = await restarted.start();
+    assert.equal(startRes.success, true);
+    assert.equal(startRes.autoClosed, true);
+    assert.deepEqual(cancelledIds, ['stuck-mid-0']);
+    assert.equal(restarted._getPositionState().lifecycle, LIFECYCLE.CLOSED);
+    assert.deepEqual(restarted._getPositionState().pendingLadderOrders, []);
+  });
+
   it('keeps cancelAllEntries() excluding ladder_entry orders (reactive flash-cancel invariant)', async () => {
     const pair = '__test2810_flash_invariant__';
     const cancelledIds = [];

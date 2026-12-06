@@ -28,8 +28,9 @@ const LIFECYCLE = Object.freeze({
 
 /**
  * Single definition of the DRAINING -> CLOSED auto-close rule: a draining
- * fund with no asset and no celestial bodies is closed. Mutates `position`
- * (lifecycle, lifecycleChangedAt, lifecycleClosedCycle); callers persist.
+ * fund with no asset, no celestial bodies, and no resting buy orders is
+ * closed. Mutates `position` (lifecycle, lifecycleChangedAt,
+ * lifecycleClosedCycle); callers persist.
  * @param {Partial<import('./types').RegimePositionState>|null} position
  * @param {number} [now]
  * @returns {boolean} true if the position was transitioned to CLOSED
@@ -37,7 +38,10 @@ const LIFECYCLE = Object.freeze({
 const closeDrainedEmptyPosition = (position, now = Date.now()) => {
   if (!position || position.lifecycle !== LIFECYCLE.DRAINING) return false;
   const hasPosition = (position.totalAsset || 0) > 0 || (position.celestialBodies || []).length > 0;
-  if (hasPosition) return false;
+  const hasRestingBuys = (position.pendingEntryOrders?.length || 0) > 0
+    || (position.pendingLadderOrders?.length || 0) > 0
+    || position.ladderActive === true;
+  if (hasPosition || hasRestingBuys) return false;
   position.lifecycle = LIFECYCLE.CLOSED;
   position.lifecycleChangedAt = now;
   position.lifecycleClosedCycle = position.cyclesCompleted || 0;
