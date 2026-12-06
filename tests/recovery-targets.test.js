@@ -167,6 +167,11 @@ describe('decideRecoveryAction', () => {
     const levels = { ema200h: 56000, ema20d: 56200, ema50d: 57000, asOf: 1 };
     assert.deepEqual(decideRecoveryAction({ ...base, levels, recovery, restingTpPrice: 56500 }), { kind: 'none' });
   });
+  it('does not pin to floor when floor rises past targetPrice while own EMA is still above floor', () => {
+    const recovery = rec({ source: 'ema200h', targetPrice: 51500 });
+    assert.deepEqual(decideRecoveryAction({ ...base, levels: LEVELS, floor: 51600, recovery, restingTpPrice: 51500 }), { kind: 'none' });
+    assert.deepEqual(decideRecoveryAction({ ...base, levels: { ...LEVELS, ema200h: null }, floor: 51600, recovery, restingTpPrice: 51500 }), { kind: 'none' });
+  });
 });
 
 describe('reshape', () => {
