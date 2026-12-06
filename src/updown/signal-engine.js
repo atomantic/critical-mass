@@ -584,7 +584,7 @@ const applyUpOnlyGate = (rawType, trendGateOpen, heldPosition = null) => {
   return rawType;
 };
 
-// resolveActionLabel lives in signal-actions.js (OPEN / ADD / HOLD / CLOSE).
+// resolveActionLabel lives in signal-actions.js (OPEN / HOLD / CLOSE).
 
 
 // --- Feature 3: Volume Surge Multiplier ---

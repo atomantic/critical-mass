@@ -37,7 +37,7 @@ const data = [0, 1, 2, 3].map(chartIndex => ({
   haOpen: 104 + chartIndex, haClose: 106 + chartIndex, haHigh: 108 + chartIndex, haLow: 102 + chartIndex,
   atomokuLead1: 109 + chartIndex, atomokuLead2: 103 + chartIndex,
   atomokuConv: 107 + chartIndex, atomokuBase: 105 + chartIndex,
-  signalChange: { type: ['OPEN', 'ADD', 'CLOSE', 'HOLD'][chartIndex] },
+  signalChange: { type: ['OPEN', 'CLOSE', 'HOLD', 'OPEN'][chartIndex] },
 }))
 const celestial = { enabled: true, bodies: TIER_ORDER.map((tier, i) => ({
   id: 'fixture-' + tier, tier, costBasis: 1000 / (i + 1), assetQty: 0.01, tpPrice: 51000,

@@ -154,7 +154,7 @@ export default function ScorecardAnalysis() {
                 ? s.perpRealizedPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
                 : null}
               subtext={data.perpAnalysis?.hasLegacyRealizedPnl ? 'Includes pre-cost history'
-                : s.perpRounds ? `${s.perpRounds} closed rounds` : '0.01 BTC / Open or Add'}
+                : s.perpRounds ? `${s.perpRounds} closed rounds` : '0.01 BTC / Open'}
             />
             <StatCard
               label="Perp Win Rate"

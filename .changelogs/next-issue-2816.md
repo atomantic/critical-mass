@@ -1,0 +1,1 @@
+- Fixed UpDown entering the 6-hour no-trade zone erroneously closing open perp paper longs (`NO_TRADE_ZONE` now resolves to `HOLD` while long, keeping the position open until a genuine `SELL`/`STRONG_SELL` or expiry), and aligned the perp paper book and UpDown dashboard copy around the single-lot `OPEN / HOLD / CLOSE` model (#2816).

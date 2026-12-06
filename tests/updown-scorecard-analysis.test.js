@@ -208,7 +208,7 @@ describe('shared outcome interpretation', () => {
     assert.deepEqual(analysis.heatmap.rsi['5m'], { correct: 0, total: 3, accuracy: 0 })
     assert.deepEqual(analysis.heatmap.rsi['1m'], { correct: 0, total: 0, accuracy: null })
     assert.deepEqual(analysis.weightEvolution, [{ ts: '2026-09-07T10:00:00Z', rsi: 0.2 }])
-    assert.deepEqual(analysis.perpAnalysis, { opens: 1, adds: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
+    assert.deepEqual(analysis.perpAnalysis, { opens: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
     assert.equal(analysis.summary.perpRealizedPnl, 1)
     assert.equal(analysis.summary.bestTimeframe, '5m')
     assert.equal(analysis.summary.bestWindow, '5m')

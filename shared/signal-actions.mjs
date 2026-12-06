@@ -3,13 +3,14 @@
  * Canonical implementation of UpDown signal action resolution for both Node.js and Vite.
  * Used by both server (src/updown/) and client (admin/src/).
  *
- * Operator-facing actions for the UP-only perp-long predictor.
- * Internal engine types stay BUY / NEUTRAL / SELL (hysteresis, gates, journals).
- * The dashboard prints Open / Add / Hold / Close:
- *   BUY while flat  → OPEN
- *   BUY while long  → ADD
- *   any non-BUY while long → CLOSE  (lost the long thesis, including NEUTRAL)
- *   anything else   → HOLD  (flat + SELL is stand-aside, not a short)
+ * Operator-facing actions for the UP-only single-lot perp-long predictor.
+ * Internal engine types stay BUY / NEUTRAL / SELL / NO_TRADE_ZONE (hysteresis, gates, journals).
+ * The dashboard prints Open / Hold / Close:
+ *   NO_TRADE_ZONE               → HOLD   (do not open; keep an open long until SELL or expiry)
+ *   BUY while flat              → OPEN
+ *   BUY while long              → HOLD   (single-lot: already long, do not pyramid)
+ *   other non-BUY while long    → CLOSE  (lost the long thesis, including NEUTRAL)
+ *   anything else               → HOLD   (flat + SELL is stand-aside, not a short)
  */
 
 export const BUY_SIDE = new Set(['BUY', 'STRONG_BUY'])
@@ -49,11 +50,12 @@ export const isHeldLong = (held) => {
 /**
  * @param {string|null|undefined} type
  * @param {boolean|{direction?: string, contracts?: number}|null|undefined} [held]
- * @returns {'OPEN' | 'ADD' | 'HOLD' | 'CLOSE'}
+ * @returns {'OPEN' | 'HOLD' | 'CLOSE'}
  */
 export const resolveAction = (type, held = null) => {
   const long = isHeldLong(held)
-  if (isBuyType(type)) return long ? 'ADD' : 'OPEN'
+  if (type === 'NO_TRADE_ZONE') return 'HOLD'
+  if (isBuyType(type)) return long ? 'HOLD' : 'OPEN'
   if (long) return 'CLOSE'
   return 'HOLD'
 }
@@ -61,24 +63,25 @@ export const resolveAction = (type, held = null) => {
 /**
  * Operator-facing label for UI display. Reconciles diverged contracts:
  * - null/undefined type yields 'CALCULATING...'
- * - already-resolved action string ('OPEN'|'ADD'|'HOLD'|'CLOSE') passes through unchanged
+ * - already-resolved action string ('OPEN'|'HOLD'|'CLOSE') passes through unchanged
  * - otherwise resolves via resolveAction
- * NO_TRADE_ZONE is HOLD (do not open/add); a SELL that survived the no-trade-zone
- * filter is already type=SELL and maps to CLOSE when long.
+ * NO_TRADE_ZONE is HOLD (do not open; keep an existing long open); a SELL that
+ * survived the no-trade-zone filter is already type=SELL and maps to CLOSE when long.
  * @param {string|null|undefined} type
  * @param {boolean|{direction?: string, contracts?: number}|null|undefined} [held]
  * @returns {string}
  */
 export const resolveActionLabel = (type, held = null) => {
   if (!type) return 'CALCULATING...'
-  if (type === 'OPEN' || type === 'ADD' || type === 'HOLD' || type === 'CLOSE') return type
+  if (type === 'OPEN' || type === 'HOLD' || type === 'CLOSE') return type
   return resolveAction(type, held)
 }
 
 /**
- * Relabel a chronological-or-not history of engine types as Open/Add/Hold/Close
- * using a virtual long/flat book. A BUY after OPEN (no CLOSE yet) is HOLD: the book
- * buys nothing on a same-side repeat. An entry that records only `action: 'ADD'` keeps it.
+ * Relabel a chronological-or-not history of engine types as Open/Hold/Close
+ * using a virtual single-lot long/flat book. A BUY after OPEN (no CLOSE yet)
+ * or a NO_TRADE_ZONE while long is HOLD: the book does not pyramid and stays
+ * open through the no-trade zone.
  * @param {Array<{type?: string, action?: string, timestamp?: number, filled?: boolean}>} entries
  * @returns {Array<Object>} new array, original objects not mutated
  */
@@ -93,8 +96,7 @@ export const labelHistoryActions = (entries) => {
     const type = e?.type
       || (e?.action === 'CLOSE' ? 'SELL' : e?.action === 'HOLD' ? 'NEUTRAL' : (e?.action === 'OPEN' || e?.action === 'ADD') ? 'BUY' : 'NEUTRAL')
     const resolved = resolveAction(type, long)
-    const action = typeof e?.filled === 'boolean' ? e.action
-      : resolved === 'ADD' && e?.type ? 'HOLD' : resolved
+    const action = typeof e?.filled === 'boolean' ? e.action : resolved
     if (e?.filled !== false) {
       if (action === 'OPEN' || action === 'ADD') long = true
       else if (action === 'CLOSE') long = false

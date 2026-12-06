@@ -243,7 +243,7 @@ const createUpDownService = (io, deps) => {
     if (saved.perpBook) {
       perpBook.hydrate(saved.perpBook);
     }
-    // Relabel the log for the dashboard, but do not treat historical OPEN/ADD
+    // Relabel the log for the dashboard, but do not treat historical OPEN
     // as a live position. Paper P&L starts from the persisted book only.
     if (signalHistory.length > 0) {
       const labeled = labelHistoryActions(signalHistory)
@@ -505,20 +505,22 @@ const createUpDownService = (io, deps) => {
     }
 
     // Feature 8: Pass scorecard metrics for horizon prediction.
-    // Pass the held position so NO_TRADE_ZONE surfaces exit signals (issue #108).
-    const result = signalEngine.computeSignals(contract.expiry, metrics, position);
+    // Pass the held position (or an open perp book long) so NO_TRADE_ZONE
+    // surfaces SELL/STRONG_SELL exit signals (issue #108 / #2816).
+    const heldForSignals = position || (perpBook.isLong() ? { direction: 'up' } : null);
+    const result = signalEngine.computeSignals(contract.expiry, metrics, heldForSignals);
 
     // Tick momentum confirmation — adjust composite score post-computation.
     // Must not create or cancel a published type: 5s tick boosts were shoving
     // HOLD (14.5) across the BUY line as a fake 18.3 print.
     const tickMomentum = computeTickMomentum();
-    applyTickMomentumAdjustment(result, tickMomentum, position);
+    applyTickMomentumAdjustment(result, tickMomentum, heldForSignals);
 
     lastSignalResult = result;
     lastSignalAt = now;
 
-    // Paper-trade the published type against the 0.01-BTC-per-contract perp book. Same-side
-    // repeats (BUY staying BUY) do not pyramid; a new BUY after HOLD adds.
+    // Paper-trade the published type against the single-lot 0.01-BTC perp book.
+    // BUY while already long and NO_TRADE_ZONE while long are HOLD (no fill).
     const fillResult = lastPrice > 0
       ? perpBook.applySignal(result.type, lastPrice, result.timestamp)
       : { action: perpBook.actionFor(result.type), fill: null, trade: null };
