@@ -47,6 +47,7 @@ const trimRecord = (record, keepTimeframes) => {
       indicatorResults: record.indicatorResults,
       tfResults: record.tfResults,
       contractOutcome: record.contractOutcome,
+      contractRange: record.contractRange,
       perpCorrect: record.perpCorrect,
     }];
   }

@@ -77,6 +77,22 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
     assert.equal(counts.asyncReads, 1)
   })
 
+  it('keeps a multi-day outcome in its range when the prediction is outside the query', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const prediction = { type: 'prediction', id: 'multi-day', compositeDirection: 'up', contract: { range: 2000 } }
+    const settlement = outcome('multi-day', { window: 'contract', contractRange: 2000, contractOutcome: 'win', compositeCorrect: null, perpCorrect: null })
+    fs.writeFileSync(path.join(journalDir, '2026-09-05.jsonl'), JSON.stringify(prediction) + '\n')
+    fs.writeFileSync(path.join(journalDir, DATE + '.jsonl'), JSON.stringify(settlement) + '\n')
+
+    const { call } = loadRoute(dir)
+    for (const result of [await call(), await call()]) {
+      assert.deepEqual(result.contractAnalysis.byRange, { 2000: { wins: 1, losses: 0, total: 1, accuracy: 100 } })
+    }
+  })
+
   it('serves an unchanged repeat request without re-reading and re-reads once the journal grows', async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-route-'))
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }))

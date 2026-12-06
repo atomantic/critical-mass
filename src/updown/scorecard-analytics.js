@@ -142,17 +142,19 @@ const buildIndicatorTimeframeHeatmap = (
 /**
  * Build hourly accuracy buckets from outcomes
  * @param {Array<Object>} outcomes
+ * @param {(outcome: Object) => boolean|null} getCorrect
  * @returns {Array<Object>}
  */
-const buildAccuracyOverTime = (outcomes) => {
+const buildAccuracyOverTime = (outcomes, getCorrect) => {
   const hourlyBuckets = {};
   for (const o of outcomes) {
-    if (o.compositeCorrect == null) continue;
+    const correct = getCorrect(o);
+    if (correct == null) continue;
     const hour = (o.predictionTs ?? o.ts)?.slice(0, 13); // YYYY-MM-DDTHH
     if (!hour) continue;
     if (!hourlyBuckets[hour]) hourlyBuckets[hour] = { correct: 0, total: 0 };
     hourlyBuckets[hour].total++;
-    if (o.compositeCorrect) hourlyBuckets[hour].correct++;
+    if (correct) hourlyBuckets[hour].correct++;
   }
   return Object.entries(hourlyBuckets)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -319,6 +321,7 @@ const buildSummaryStats = (outcomes) => {
   return {
     accuracy: overallAccuracy,
     perpDirectionalAccuracy,
+    perpDirectionalOutcomes: perpOutcomes.length,
     bestIndicator,
     worstIndicator,
     bestTimeframe,
@@ -353,7 +356,7 @@ const buildWindowAndContractStats = (outcomes, predictionById, perpFills) => {
   for (const o of contractOutcomes) {
     // Find matching prediction for range info
     const pred = predictionById.get(o.predictionId);
-    const range = pred?.contract?.range ?? 'unknown';
+    const range = o.contractRange ?? pred?.contract?.range ?? 'unknown';
     if (!contractByRange[range]) contractByRange[range] = { wins: 0, losses: 0, total: 0 };
     contractByRange[range].total++;
     if (o.contractOutcome === 'win') contractByRange[range].wins++;
@@ -413,7 +416,8 @@ const buildScorecardAnalysis = (journalRecords) => {
   const weights = records.filter(r => r.type === 'weights');
   const perpFills = records.filter(r => r.type === 'perp_fill');
 
-  const accuracyOverTime = buildAccuracyOverTime(outcomes);
+  const accuracyOverTime = buildAccuracyOverTime(outcomes, o => o.compositeCorrect);
+  const perpAccuracyOverTime = buildAccuracyOverTime(outcomes, resolvePerpCorrect);
   const heatmap = buildIndicatorTimeframeHeatmap(predictions, outcomes, INDICATORS, ALL_TFS);
   const indicatorAccuracyOverTime = buildIndicatorAccuracyOverTime(outcomes);
   const weightEvolution = weights.map(w => ({
@@ -432,6 +436,7 @@ const buildScorecardAnalysis = (journalRecords) => {
       timeframes: [...ALL_TFS],
     },
     accuracyOverTime,
+    perpAccuracyOverTime,
     heatmap,
     indicatorAccuracyOverTime,
     weightEvolution,
@@ -441,6 +446,7 @@ const buildScorecardAnalysis = (journalRecords) => {
     summary: {
       accuracy: summaryStats.accuracy,
       perpDirectionalAccuracy: summaryStats.perpDirectionalAccuracy,
+      perpDirectionalOutcomes: summaryStats.perpDirectionalOutcomes,
       predictions: predictions.filter(p => p.compositeDirection === 'up').length,
       outcomes: outcomes.filter(o => o.compositeCorrect != null).length,
       bestIndicator: summaryStats.bestIndicator,

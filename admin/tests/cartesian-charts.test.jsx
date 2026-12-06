@@ -182,7 +182,7 @@ describe('BTCPriceChart', () => {
 describe('ScorecardAnalysis charts', () => {
   it('names the heatmap table and exposes its headers and sample counts', async () => {
     const analysis = {
-      summary: { predictions: 10, outcomes: 4 },
+      summary: { predictions: 10, outcomes: 4, perpDirectionalOutcomes: 3, perpDirectionalAccuracy: 55 },
       catalog: { indicators: [{ key: 'rsi', label: 'RSI' }], timeframes: ['1m', '5m', '15m'] },
       heatmap: { rsi: {
         '1m': { correct: 2, total: 3, accuracy: 66.7 },
@@ -216,7 +216,7 @@ describe('ScorecardAnalysis charts', () => {
     const analysis = {
       summary: { predictions: 10, outcomes: 4 },
       catalog: { indicators: [{ key: 'rsi', label: 'RSI' }, { key: 'macd', label: 'MACD' }], timeframes: ['1m'] },
-      accuracyOverTime: [
+      perpAccuracyOverTime: [
         { hour: '2026-10-18T09', accuracy: 40 },
         { hour: '2026-10-18T10', accuracy: 55 },
         { hour: '2026-10-18T11', accuracy: 70 },
@@ -233,10 +233,11 @@ describe('ScorecardAnalysis charts', () => {
     }
     mockApi([scorecardRoute(7)], async () => Response.json(analysis))
     const { container } = render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
-    await screen.findByText('Accuracy Over Time')
+    await screen.findByText('Perp Directional Accuracy Over Time')
+    expect(screen.getByText('3 scored windows')).toBeInTheDocument()
     await waitFor(() => expect(container.querySelectorAll('svg.cartesian-chart')).toHaveLength(3))
 
-    const names = ['Accuracy Over Time', 'Indicator Accuracy Trends', 'Weight Evolution']
+    const names = ['Perp Directional Accuracy Over Time', 'Indicator Accuracy Trends', 'Weight Evolution']
     const [accuracy, trends, weights] = names.map(name => screen.getByRole('application', {
       name: `${name} chart: use the left and right arrow keys to inspect samples`,
     }).parentElement)

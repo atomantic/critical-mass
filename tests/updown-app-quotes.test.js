@@ -146,7 +146,9 @@ describe('spread in force', () => {
     clock = NOW + 24 * HOUR;
     assert.deepEqual(quotes.halfSpread(2000), { value: 35, source: 'default', capturedAt: null, ageMs: null });
   });
-  it('defaults $500 ranges to no spread', () => assert.equal(make().halfSpread(500).value, 0));
+  it('uses the conservative $500 estimate without a fresh quote', () => {
+    assert.deepEqual(make().halfSpread(500), { value: 10, source: 'default', capturedAt: null, ageMs: null });
+  });
   it('never mixes the two ranges', () => {
     const quotes = make();
     quotes.record({ source: 'manual', range: 500, shown: 61140, up: 61150, down: 61130, floor: 60900 });
@@ -204,7 +206,7 @@ describe('status', () => {
     quotes.record(MANUAL);
     const s = quotes.getStatus();
     assert.equal(s.spread[2000].value, 49);
-    assert.equal(s.spread[500].value, 0);
+    assert.equal(s.spread[500].value, 10);
     assert.equal(s.listingSeen, true);
     assert.equal(s.last.floor, 60200);
   });
