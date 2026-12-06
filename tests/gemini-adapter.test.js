@@ -749,3 +749,55 @@ describe('Gemini private response validation', () => {
     assert.equal(order.createdTime, new Date(1750000000000).toISOString());
   });
 });
+
+describe('Gemini cancelOrder refusal contract (issue #2809)', () => {
+  it('resolves { success: false } for non-auth order-state refusals', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const cases = [
+      { ok: true, status: 200, statusText: 'OK', body: { order_id: '555', is_cancelled: false, is_live: false } },
+      { ok: false, status: 400, statusText: 'Bad Request', body: { result: 'error', reason: 'OrderNotFound', message: 'Order 555 could not be found' } },
+      { ok: false, status: 404, statusText: 'Not Found', body: { result: 'error', reason: 'OrderNotFound', message: 'Not Found' } },
+      { ok: true, status: 200, statusText: 'OK', body: { result: 'error', reason: 'OrderNotFound', message: 'Order 555 could not be found' } },
+      { ok: false, status: 400, statusText: 'Bad Request', body: { result: 'error', reason: 'OrderAlreadyFilled', message: 'Order is already filled' } },
+      { ok: false, status: 400, statusText: 'Bad Request', body: { result: 'error', reason: 'OrderAlreadyCancelled', message: 'Order is already cancelled' } },
+      { ok: false, status: 400, statusText: 'Bad Request', body: { result: 'error', reason: 'OrderNotLive', message: 'Order is not live' } },
+    ];
+
+    for (const c of cases) {
+      global.fetch = async () => ({
+        ok: c.ok,
+        status: c.status,
+        statusText: c.statusText,
+        text: async () => JSON.stringify(c.body),
+      });
+      const result = await clock.run(adapter.cancelOrder('555'));
+      assert.deepEqual(result, { success: false }, `expected { success: false } for ${JSON.stringify(c.body)} (HTTP ${c.status})`);
+    }
+  });
+
+  it('still rejects auth denials, rate limits, maintenance, server errors, and transport failures', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const rejections = [
+      { ok: false, status: 401, statusText: 'Unauthorized', body: { result: 'error', reason: 'InvalidApiKey', message: 'Invalid API key' }, match: { status: 401 } },
+      { ok: false, status: 403, statusText: 'Forbidden', body: { result: 'error', reason: 'Forbidden', message: 'IP address not whitelisted' }, match: { status: 403 } },
+      { ok: false, status: 429, statusText: 'Too Many Requests', body: { result: 'error', reason: 'RateLimit', message: 'Rate limit exceeded' }, match: { status: 429 } },
+      { ok: true, status: 200, statusText: 'OK', body: { result: 'error', reason: 'Maintenance', message: 'Try again later' }, match: { status: 200 } },
+      { ok: false, status: 503, statusText: 'Service Unavailable', body: { result: 'error', reason: 'Unavailable', message: 'Service Unavailable' }, match: { status: 503 } },
+    ];
+
+    for (const r of rejections) {
+      global.fetch = async () => ({
+        ok: r.ok,
+        status: r.status,
+        statusText: r.statusText,
+        text: async () => JSON.stringify(r.body),
+      });
+      await assert.rejects(clock.run(adapter.cancelOrder('555')), r.match);
+    }
+
+    global.fetch = async () => { throw new Error('ECONNRESET'); };
+    await assert.rejects(clock.run(adapter.cancelOrder('555')), { status: 'network' });
+  });
+});

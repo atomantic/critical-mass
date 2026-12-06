@@ -85,3 +85,56 @@ describe('Crypto.com shared limit-order placement', () => {
     assert.equal(fetchCount, 0);
   });
 });
+
+describe('Crypto.com cancelOrder refusal contract (issue #2809)', () => {
+  it('resolves { success: false } for non-auth order-state refusals', async () => {
+    const adapter = createCryptocomAdapter(keysPath);
+    const cases = [
+      { ok: true, status: 200, statusText: 'OK', body: { code: 316, message: 'NO_ACTIVE_ORDER' } },
+      { ok: false, status: 500, statusText: 'Internal Server Error', body: { code: 316, message: 'NO_ACTIVE_ORDER' } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 40401, message: 'NOT_FOUND' } },
+      { ok: false, status: 404, statusText: 'Not Found', body: { message: 'Not Found' } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 20001, message: 'ORDER_ALREADY_FILLED' } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 20002, message: 'ORDER_ALREADY_CANCELLED' } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 309, message: 'INVALID_ORDER_STATUS' } },
+    ];
+
+    for (const c of cases) {
+      global.fetch = async () => ({
+        ok: c.ok,
+        status: c.status,
+        statusText: c.statusText,
+        text: async () => JSON.stringify(c.body),
+      });
+      const result = await adapter.cancelOrder('order-123');
+      assert.deepEqual(result, { success: false }, `expected { success: false } for ${JSON.stringify(c.body)} (HTTP ${c.status})`);
+    }
+  });
+
+  it('still rejects auth denials, rate limits, generic server errors, and transport failures', async () => {
+    const adapter = createCryptocomAdapter(keysPath);
+    const rejections = [
+      { ok: true, status: 200, statusText: 'OK', body: { code: 40101, message: 'UNAUTHORIZED' }, match: { code: 40101 } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 40103, message: 'IP_ILLEGAL' }, match: { code: 40103 } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 40104, message: 'BAD_API_KEY_STATUS' }, match: { code: 40104 } },
+      { ok: false, status: 401, statusText: 'Unauthorized', body: { message: 'Unauthorized' }, match: { status: 401 } },
+      { ok: false, status: 403, statusText: 'Forbidden', body: { message: 'Forbidden' }, match: { status: 403 } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 42901, message: 'TOO_MANY_REQUESTS' }, match: { status: 429 } },
+      { ok: false, status: 503, statusText: 'Service Unavailable', body: { message: 'Service Unavailable' }, match: { status: 503 } },
+      { ok: true, status: 200, statusText: 'OK', body: { code: 10001, message: 'SYS_ERROR' }, match: { code: 10001 } },
+    ];
+
+    for (const r of rejections) {
+      global.fetch = async () => ({
+        ok: r.ok,
+        status: r.status,
+        statusText: r.statusText,
+        text: async () => JSON.stringify(r.body),
+      });
+      await assert.rejects(() => adapter.cancelOrder('order-123'), r.match);
+    }
+
+    global.fetch = async () => { throw new Error('socket hang up'); };
+    await assert.rejects(() => adapter.cancelOrder('order-123'), { status: 'network' });
+  });
+});

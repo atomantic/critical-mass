@@ -1,0 +1,1 @@
+- Fix filled-during-cancel recovery on Crypto.com and Gemini when an order cancel request rejects, keeping buy merges, roll-ups, TP replacements, and ladder rebuild capital reservations intact (#2809).

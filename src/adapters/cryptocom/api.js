@@ -18,6 +18,7 @@ const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 const { createIncrementsCache } = require('../increments-cache');
+const { isAuthDeniedError } = require('../../health-monitor');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -639,14 +640,35 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   };
 
   /**
+   * Non-auth order-state refusals from `private/cancel-order` (already filled,
+   * already cancelled, inactive, or not found). Resolve `{ success: false }`
+   * per the CancelResult contract so callers inspect `getOrder()` without
+   * tripping health-monitor REST error counters; auth denials, rate limits,
+   * transport errors, and generic server errors still reject.
+   * @param {any} err
+   * @returns {boolean}
+   */
+  const isCancelOrderStateRefusal = (err) => {
+    if (!err || isAuthDeniedError(err) || err.status === 429 || err.status === 'network') return false;
+    if (err.orderNotFound) return true;
+    const text = `${err.responseData?.message || ''} ${err.message || ''}`;
+    return /no[_\s-]*active[_\s-]*order|order[_\s-]*(?:not[_\s-]*(?:found|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed|inactive)|inactive)|invalid[_\s-]*order[_\s-]*status/i.test(text);
+  };
+
+  /**
    * Cancel an order
    * @param {string} orderId - Order ID
    * @returns {Promise<CancelResult>} Cancel result
    */
   adapter.cancelOrder = async (orderId) => {
-    await makePrivateRequest('private/cancel-order', {
-      order_id: orderId,
-    });
+    try {
+      await makePrivateRequest('private/cancel-order', {
+        order_id: orderId,
+      });
+    } catch (err) {
+      if (isCancelOrderStateRefusal(err)) return { success: false };
+      throw err;
+    }
 
     // If no error thrown, cancellation was submitted successfully
     // Note: Crypto.com cancel is async, actual cancellation confirmed via order events
