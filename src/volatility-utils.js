@@ -224,20 +224,15 @@ const calculateMomentum = (candles, shortPeriod = 1, longPeriod = 5) => {
   const shortReturn = (current - shortAgo) / shortAgo;
   const longReturn = (current - longAgo) / longAgo;
 
-  // Check if both align in direction
-  const shortUp = shortReturn > 0;
-  const longUp = longReturn > 0;
-
-  if (shortUp !== longUp) {
-    // Mixed signals
+  // Require both periods to move strictly in the same direction. A flat
+  // return is not evidence of either an uptrend or a downtrend.
+  if ((shortReturn > 0 && longReturn > 0) || (shortReturn < 0 && longReturn < 0)) {
+    const direction = shortReturn > 0 ? 'up' : 'down';
+    const magnitude = Math.abs(longReturn * current);
+    return { magnitude, direction };
+  } else {
     return { magnitude: 0, direction: 'neutral' };
   }
-
-  // Both aligned - take magnitude from longer period
-  const magnitude = Math.abs(longReturn * current);
-  const direction = longUp ? 'up' : 'down';
-
-  return { magnitude, direction };
 };
 
 /**
