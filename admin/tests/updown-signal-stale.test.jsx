@@ -114,4 +114,23 @@ it('collapses repeated HOLD rows in SignalPanel history and preserves prior OPEN
   expect(screen.getAllByText('OPEN')).toHaveLength(2)
   expect(screen.getAllByText('HOLD')).toHaveLength(1)
   expect(screen.getAllByText('CLOSE')).toHaveLength(1)
+
+  // If status catches up with a newer CLOSE (bypassing live socket events), a subsequent
+  // live HOLD is still recorded immediately rather than suppressed by an older live HOLD.
+  const updatedHistory = [
+    ...signalHistory.slice(0, 3),
+    { type: 'BUY', action: 'OPEN', filled: true, confidence: 0.9, timestamp: 1_700_000_008_000 },
+    { type: 'SELL', action: 'CLOSE', filled: true, confidence: 0.75, timestamp: 1_700_000_009_000 },
+  ]
+  rerender(
+    <SignalPanel
+      signal={{ type: 'NEUTRAL', action: 'HOLD', filled: false, confidence: 0.3, timestamp: 1_700_000_010_000 }}
+      signalHistory={updatedHistory}
+      indicators={null}
+      position={null}
+    />,
+  )
+  expect(screen.getAllByText('HOLD')).toHaveLength(2)
+  expect(screen.getAllByText('CLOSE')).toHaveLength(2)
+  expect(screen.getByText('S 30%')).toBeTruthy()
 })

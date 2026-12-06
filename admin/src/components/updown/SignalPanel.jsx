@@ -17,17 +17,30 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
   // Keep newly emitted signals visible while the next status payload catches up.
   const [liveSignals, setLiveSignals] = useState([])
 
+  const latestLoaded = useMemo(() => {
+    const loaded = Array.isArray(signalHistory) ? signalHistory : []
+    return loaded.reduce((latest, entry) => {
+      const ts = Number(entry?.timestamp) || 0
+      return !latest || ts >= (Number(latest.timestamp) || 0) ? entry : latest
+    }, null)
+  }, [signalHistory])
+
   useEffect(() => {
     if (!signal?.timestamp) return
     if (signal.type === 'NO_TRADE_ZONE' && !signal.filled) return
     setLiveSignals(prev => {
       if (prev.some(h => h.timestamp === signal.timestamp)) return prev
-      // Do not let repeated non-fill signals of the same action (e.g. HOLD)
-      // grow the live buffer while the tab stays open.
-      if (!signal.filled && signal.action && prev[0]?.action === signal.action) return prev
+      // Compare against whichever known entry (live buffer or loaded status)
+      // is more recent so repeated non-fill signals (e.g. HOLD) cannot grow
+      // liveSignals, while a fresh HOLD after a loaded OPEN/CLOSE still lands.
+      const prevTop = prev[0] ?? null
+      const latestKnown = prevTop && (!latestLoaded || (Number(prevTop.timestamp) || 0) >= (Number(latestLoaded.timestamp) || 0))
+        ? prevTop
+        : latestLoaded
+      if (!signal.filled && signal.action && latestKnown?.action === signal.action) return prev
       return [signal, ...prev].slice(0, 50)
     })
-  }, [signal])
+  }, [signal, latestLoaded])
 
   const labeledHistory = useMemo(() => {
     const loaded = Array.isArray(signalHistory) ? signalHistory : []
