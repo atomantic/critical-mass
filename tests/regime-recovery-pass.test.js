@@ -576,6 +576,73 @@ describe('collapse phase', () => {
     assert.equal(getCollapseRetryAfter(), 0);
     assert.deepEqual(warnings, []);
   });
+
+  it('adopts floor in place when EMA falls below floor within retargetPct and prevents invalid auto-collapse', async () => {
+    // Issue #2839 Body A / Body B scenario:
+    // Body A: floor = $100.00, restingTpPrice = $100.50, retargetPct = 1.5%, stale source = 'ema200h'.
+    // ema200h drops to $60; Body B strands at ema200h ($60). Body A must adopt source: 'floor'
+    // without cancel/replace churn, persist it, and never merge with Body B.
+    const bodyA = body('A', {
+      avgPrice: 99.50, tpPrice: 100.50, costBasis: 1000,
+      recovery: rec({ source: 'ema200h', targetPrice: 100.50 }),
+    });
+    const bodyB = body('B', {
+      avgPrice: 55, tpPrice: 60, costBasis: 200,
+      recovery: rec({ source: 'ema200h', targetPrice: 60 }),
+    });
+    const levels = { ema200h: 60, ema20d: 80, ema50d: 90, asOf: 1 };
+    const { runRecoveryPass, calls } = make({
+      bodies: [bodyA, bodyB],
+      levels,
+      lastPrice: 48,
+      floors: { A: 100.00, B: 55.50 },
+    });
+
+    const events = await captureTradeEvents(async () => {
+      const result = await runRecoveryPass();
+      assert.deepEqual(result, { adopted: ['A'], retargeted: [], collapsed: null });
+    });
+
+    assert.deepEqual(bodyA.recovery, { source: 'floor', targetPrice: 100.50, strandedAt: 900_000, updatedAt: 1_000_000 });
+    assert.deepEqual(bodyB.recovery, rec({ source: 'ema200h', targetPrice: 60 }));
+    assert.deepEqual(calls.cancel, [], 'no TP cancel/replace churn when floor is within retargetPct');
+    assert.deepEqual(calls.place, [], 'no TP re-place when floor is within retargetPct');
+    assert.deepEqual(calls.merge, [], 'floor-pinned Body A must not collapse with EMA-targeted Body B');
+    assert.equal(calls.saves, 1, 'updated floor source is persisted before collapse phase');
+    assert.deepEqual(events.map((e) => [e.type, e.data.bodyId, e.data.source, e.data.kind]), [
+      ['body_recovery_target', 'A', 'floor', 'adopt'],
+    ]);
+
+    // Subsequent pass is a no-op (no repeated adopt or state save churn).
+    const second = await runRecoveryPass();
+    assert.deepEqual(second, { adopted: [], retargeted: [], collapsed: null });
+    assert.equal(calls.saves, 1);
+    assert.deepEqual(calls.merge, []);
+  });
+
+  it('adopts floor in place when resting TP already sits at floor and EMA falls below it', async () => {
+    const bodyA = body('A', {
+      avgPrice: 99.50, tpPrice: 100.00, costBasis: 1000,
+      recovery: rec({ source: 'ema200h', targetPrice: 100.00 }),
+    });
+    const bodyB = body('B', {
+      avgPrice: 55, tpPrice: 60, costBasis: 200,
+      recovery: rec({ source: 'ema200h', targetPrice: 60 }),
+    });
+    const { runRecoveryPass, calls } = make({
+      bodies: [bodyA, bodyB],
+      levels: { ema200h: 60, ema20d: 80, ema50d: 90, asOf: 1 },
+      lastPrice: 48,
+      floors: { A: 100.00, B: 55.50 },
+    });
+
+    const result = await runRecoveryPass();
+    assert.deepEqual(result, { adopted: ['A'], retargeted: [], collapsed: null });
+    assert.equal(bodyA.recovery.source, 'floor');
+    assert.equal(bodyA.recovery.targetPrice, 100.00);
+    assert.deepEqual([calls.cancel, calls.place, calls.merge], [[], [], []]);
+    assert.equal(calls.saves, 1);
+  });
 });
 
 describe('events', () => {

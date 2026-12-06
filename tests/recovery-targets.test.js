@@ -59,6 +59,9 @@ describe('tracking', () => {
   it('parks at the floor when its level sinks below it', () => {
     assert.deepEqual(trackTarget({ recovery: rec(), levels: { ema200h: 50000, ema20d: 58000, ema50d: 66000 }, floor: 51600 }),
       { source: 'floor', targetPrice: 51600 });
+    // Even when targetPrice already sits exactly on the floor, sinking below it still transitions to 'floor'.
+    assert.deepEqual(trackTarget({ recovery: rec({ targetPrice: 51600 }), levels: { ema200h: 50000, ema20d: 58000, ema50d: 66000 }, floor: 51600 }),
+      { source: 'floor', targetPrice: 51600 });
   });
   it('switches to a lower level that clears the floor', () => {
     const recovery = rec({ source: 'ema50d', targetPrice: 66400 });
@@ -135,6 +138,35 @@ describe('decideRecoveryAction', () => {
     assert.deepEqual(decideRecoveryAction({ ...base, levels: { ...LEVELS, ema20d: null }, recovery: pending, restingTpPrice: 66400 }),
       { kind: 'none' });
   });
+  it('adopts floor in place when its EMA drops below floor within retargetPct', () => {
+    // Body A: floor = $100.00, restingTpPrice = $100.50, retargetPct = 1.5%, ema200h drops to $60.
+    const bodyARecovery = rec({ source: 'ema200h', targetPrice: 100.50 });
+    const levels = { ema200h: 60, ema20d: 80, ema50d: 90, asOf: 1 };
+    const action = decideRecoveryAction({
+      ...base, avgPrice: 99.50, lastPrice: 50, floor: 100.00, levels, recovery: bodyARecovery, restingTpPrice: 100.50,
+    });
+    assert.deepEqual(action, {
+      kind: 'adopt',
+      recovery: { source: 'floor', targetPrice: 100.50, strandedAt: 10, updatedAt: 99 },
+    });
+    // Subsequent pass with source already 'floor' is a no-op (no repeated adopt churn).
+    assert.deepEqual(decideRecoveryAction({
+      ...base, avgPrice: 99.50, lastPrice: 50, floor: 100.00, levels, recovery: action.recovery, restingTpPrice: 100.50,
+    }), { kind: 'none' });
+    // Also transitions to 'floor' when restingTpPrice already sits right on the floor.
+    assert.deepEqual(decideRecoveryAction({
+      ...base, avgPrice: 99.50, lastPrice: 50, floor: 100.00, levels,
+      recovery: rec({ source: 'ema200h', targetPrice: 100.00 }), restingTpPrice: 100.00,
+    }), {
+      kind: 'adopt',
+      recovery: { source: 'floor', targetPrice: 100.00, strandedAt: 10, updatedAt: 99 },
+    });
+  });
+  it('does not adopt on EMA-to-EMA drift inside retargetPct above the floor', () => {
+    const recovery = rec({ source: 'ema50d', targetPrice: 56500 });
+    const levels = { ema200h: 56000, ema20d: 56200, ema50d: 57000, asOf: 1 };
+    assert.deepEqual(decideRecoveryAction({ ...base, levels, recovery, restingTpPrice: 56500 }), { kind: 'none' });
+  });
 });
 
 describe('reshape', () => {
@@ -173,6 +205,11 @@ describe('collapse grouping', () => {
     assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1),
       body('b', 'ema200h', 56500, 2, { recovery: rec({ reshapePending: true }) })]), null);
     assert.equal(pickCollapseGroup([body('a', 'ema200h', 56500, 1), body('b', 'ema200h', 56500, 2, { tpOrderId: null })]), null);
+  });
+  it('never merges a floor-pinned body with an active EMA-targeted body', () => {
+    const bodyA = body('A', 'floor', 100.50, 1000);
+    const bodyB = body('B', 'ema200h', 60, 200);
+    assert.equal(pickCollapseGroup([bodyA, bodyB]), null);
   });
 });
 
