@@ -8,9 +8,18 @@ const { JOURNAL_WRITE_LABEL } = require('./updown/scorecard');
 const { createGatewayWriters } = require('./gateway-writers');
 const { createContextLogger } = require('./logger');
 
-/** Manual and scheduled backups share the restore lock and fail closed. */
+/**
+ * Manual and scheduled backups share the restore lock and fail closed.
+ *
+ * Engine pauses, stopped-fund market-data WebSockets, and gateway writers are
+ * held strictly around `create` (the snapshot phase that reads live files).
+ * When an optional `finalize` callback is supplied (manifest append, deep
+ * archive validation, publication, retention pruning), live engines and
+ * gateway writers are released BEFORE `finalize` runs while the outer
+ * maintenance lock stays held so concurrent backups/restores cannot overlap.
+ */
 const performBackup = async ({
-  kind, create, exchangeIPCMap = {}, configuredExchanges = [], gatewayWriters = [],
+  kind, create, finalize, exchangeIPCMap = {}, configuredExchanges = [], gatewayWriters = [],
   drainPendingWrites, logger, timeoutMs = DEFAULT_STOP_TIMEOUT_MS, drainTimeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
 }) => {
   const reason = `backup ${kind}`;
@@ -28,39 +37,51 @@ const performBackup = async ({
     return Promise.resolve().then(() => ipc.request(channel, payload, exchange, timeoutMs));
   };
   try {
-    for (const exchange of configuredExchanges) {
-      // Include even timed-out opens/pauses in cleanup: the engine may still
-      // execute a request after the caller lost its acknowledgement.
-      opened.push(exchange);
-      const ack = await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: true, kind: 'backup', reason, ttlMs: ENGINE_MAINTENANCE_TTL_MS });
-      if (ack?.success !== true || !ack.maintenance || ack.maintenance.reason !== reason || (ack.maintenance.kind !== undefined && ack.maintenance.kind !== 'backup')) throw new Error(`Engine ${exchange} did not confirm its maintenance window`);
-      paused.push(exchange);
-      const quiet = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_PAUSE);
-      if (quiet?.success !== true || quiet.quiesced !== true) throw new Error(`Engine ${exchange} did not confirm quiescence`);
+    try {
+      for (const exchange of configuredExchanges) {
+        // Include even timed-out opens/pauses in cleanup: the engine may still
+        // execute a request after the caller lost its acknowledgement.
+        opened.push(exchange);
+        const ack = await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: true, kind: 'backup', reason, ttlMs: ENGINE_MAINTENANCE_TTL_MS });
+        if (ack?.success !== true || !ack.maintenance || ack.maintenance.reason !== reason || (ack.maintenance.kind !== undefined && ack.maintenance.kind !== 'backup')) throw new Error(`Engine ${exchange} did not confirm its maintenance window`);
+        paused.push(exchange);
+        const quiet = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_PAUSE);
+        if (quiet?.success !== true || quiet.quiesced !== true) throw new Error(`Engine ${exchange} did not confirm quiescence`);
+      }
+      for (const writer of gatewayWriters) {
+        writers.push(writer);
+        await writer.stop();
+      }
+      const drain = await drainPendingWrites(drainTimeoutMs);
+      if (!drain?.drained) throw new Error('Gateway writers did not confirm quiescence');
+      copying = true;
+      result = await create();
+      if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup returned no success acknowledgement' };
+    } catch (err) {
+      result = { success: false, code: copying ? 'backup-failed' : 'writers-not-quiesced', error: err.message };
+      logger.error(`Backup ${kind} failed: ${err.message}`, { action: 'create-backup', kind });
+    } finally {
+      for (const exchange of paused.reverse()) {
+        const ack = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_RESUME).catch((err) => ({ success: false, error: err.message }));
+        if (ack?.success !== true) warnings.push(`Engine ${exchange} failed to resume after backup`);
+      }
+      for (const exchange of opened.reverse()) {
+        await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: false }).catch((err) => warnings.push(`Engine ${exchange} maintenance release failed: ${err.message}`));
+      }
+      for (const writer of writers.reverse()) {
+        await Promise.resolve().then(() => writer.resume()).catch((err) => warnings.push(`${writer.name} failed to resume: ${err.message}`));
+      }
     }
-    for (const writer of gatewayWriters) {
-      writers.push(writer);
-      await writer.stop();
+    if (result?.success === true && typeof finalize === 'function') {
+      try {
+        result = await finalize(result);
+        if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup finalization returned no success acknowledgement' };
+      } catch (err) {
+        result = { success: false, code: 'backup-failed', error: err.message };
+        logger.error(`Backup ${kind} finalization failed: ${err.message}`, { action: 'create-backup', kind });
+      }
     }
-    const drain = await drainPendingWrites(drainTimeoutMs);
-    if (!drain?.drained) throw new Error('Gateway writers did not confirm quiescence');
-    copying = true;
-    result = await create();
-    if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup returned no success acknowledgement' };
-  } catch (err) {
-    result = { success: false, code: copying ? 'backup-failed' : 'writers-not-quiesced', error: err.message };
-    logger.error(`Backup ${kind} failed: ${err.message}`, { action: 'create-backup', kind });
   } finally {
-    for (const exchange of paused.reverse()) {
-      const ack = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_RESUME).catch((err) => ({ success: false, error: err.message }));
-      if (ack?.success !== true) warnings.push(`Engine ${exchange} failed to resume after backup`);
-    }
-    for (const exchange of opened.reverse()) {
-      await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: false }).catch((err) => warnings.push(`Engine ${exchange} maintenance release failed: ${err.message}`));
-    }
-    for (const writer of writers.reverse()) {
-      await Promise.resolve().then(() => writer.resume()).catch((err) => warnings.push(`${writer.name} failed to resume: ${err.message}`));
-    }
     endMaintenance();
   }
   if (warnings.length) {
@@ -76,8 +97,8 @@ const performBackup = async ({
 const createGatewayBackupRunner = ({
   exchangeIPCMap, featureWriters, configuredExchanges = getConfiguredExchanges,
   drainWrites = drainPendingWrites, logger = createContextLogger({ module: 'backup-coordinator' }),
-}) => (kind, create, { stopGatewayWriters = true } = {}) => performBackup({
-  kind, create, exchangeIPCMap,
+}) => (kind, create, { stopGatewayWriters = true, finalize = undefined } = {}) => performBackup({
+  kind, create, finalize, exchangeIPCMap,
   configuredExchanges: configuredExchanges().filter((name) => exchangeIPCMap[name]),
   drainPendingWrites: stopGatewayWriters ? drainWrites
     : (timeoutMs) => drainWrites(timeoutMs, (entry) => entry.label !== JOURNAL_WRITE_LABEL),

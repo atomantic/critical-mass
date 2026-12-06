@@ -1,0 +1,1 @@
+- Manual and scheduled backups now resume live trading engines and market-data streams immediately after archiving live data, running archive validation and retention pruning afterward, and exclude disposable `btc-feed/` and `updown/archive/` telemetry from default daily archives.

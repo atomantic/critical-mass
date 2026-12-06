@@ -48,7 +48,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   const exchangeIPCMap = { coinbase: {
     isConnected: () => !disconnected,
     request: async (channel, payload, exchange, pair) => {
-      events.push(channel);
+      events.push(channel === 'engine:maintenance' ? `${channel}:${payload.active}` : channel);
       if (channel === IPC_CHANNELS.REGIME_CONVERT_DCA) return convertDca(payload, exchange, pair);
       if (channel === 'engine:maintenance') return { success: true, maintenance: payload.active ? { reason: payload.reason } : null };
       if (channel === 'engine:backup-resume' && resumeFails) return { success: false };
@@ -87,28 +87,36 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     },
     featureWriters: gateway.features.writers,
   });
-  const backupKinds = createBackupKinds({
-    runBackup, log() {},
-    backups: { ...backup, createFundStateBackup: (options) => {
+  const fakeBackupService = {
+    ...backup,
+    snapshotBackup: (options) => {
+      copies++;
+      events.push('archive');
+      return createFails ? { success: false, error: 'Synthetic archive failure' } : backup.snapshotBackup({ ...options, paths });
+    },
+    finalizeBackup: (snapshot) => {
+      events.push('finalize');
+      return backup.finalizeBackup(snapshot);
+    },
+    pruneBackups: async () => {
+      prunes++;
+      events.push('prune');
+      pruneEntered.resolve();
+      if (pausePrune) await finishPrune.promise;
+      if (pruneFails) throw new Error('Synthetic retention failure');
+      return { pruned: 0, remaining: 1 };
+    },
+    createFundStateBackup: (options) => {
       events.push('fund-state');
       return backup.createFundStateBackup({ ...options, paths });
-    } },
+    },
+  };
+  const backupKinds = createBackupKinds({
+    runBackup, log() {},
+    backups: fakeBackupService,
   });
   const routeModule = loadWithFakes('routes/settings-routes', {
-    'backup-service': () => ({ ...backup,
-      createBackup: (options) => {
-        copies++;
-        events.push('archive');
-        return createFails ? { success: false, error: 'Synthetic archive failure' } : backup.createBackup({ ...options, paths });
-      },
-      pruneBackups: async () => {
-        prunes++;
-        pruneEntered.resolve();
-        if (pausePrune) await finishPrune.promise;
-        if (pruneFails) throw new Error('Synthetic retention failure');
-        return { pruned: 0, remaining: 1 };
-      },
-    }),
+    'backup-service': () => fakeBackupService,
     'config-utils': (actual) => ({ ...actual,
       getBackupConfig: () => ({ maxBackups: 7, includePriceCache: false }),
       getConfiguredExchanges: () => ['coinbase'],
@@ -137,6 +145,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   return { paths, fundDir, events, write, invoke, invokeRoute, copies: () => copies, prunes: () => prunes,
     drainEntered: drainEntered.promise,
     pruneEntered: pruneEntered.promise, finishPrune: finishPrune.resolve,
+    archiveJob: backupKinds.archive,
     fundStateJob: backupKinds.fundState,
     pendingWriter: async () => {
       const gate = deferred();
@@ -253,6 +262,10 @@ describe('manual backups use the server writer-quiescence gate', () => {
     assert.match(racing.body.error, /backup manual archive/);
     assert.equal(w.copies(), 1);
     assert.equal(w.prunes(), 1);
+    // Engines and gateway writers must ALREADY have resumed before pruning began.
+    assert.ok(w.events.includes('engine:backup-resume'), 'live engines must resume before pruneBackups');
+    assert.ok(w.events.includes('engine:maintenance:false'), 'engine maintenance window must close before pruneBackups');
+    assert.ok(w.events.includes('start:updown'), 'gateway writers must resume before pruneBackups');
     w.finishPrune();
     assert.equal((await response).body.success, true);
     assert.equal(maintenance.isMaintenanceActive(), false);
@@ -311,6 +324,58 @@ describe('manual backups use the server writer-quiescence gate', () => {
     assert.equal(w.prunes(), 0);
     assert.ok(w.events.includes('engine:backup-resume'));
     assert.ok(w.events.includes('start:updown'));
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+
+  for (const mode of ['manual', 'scheduled']) {
+    it(`${mode} full archive releases live engine holds and gateway writers before validation and pruning (#2823)`, async (t) => {
+      const w = setup(t);
+      w.write('regime-state.json', 1);
+      const outcome = mode === 'manual'
+        ? (await w.invoke()).body
+        : await w.archiveJob.run({ includePriceCache: false, maxBackups: 7 });
+      assert.equal(outcome.success, true, JSON.stringify(outcome));
+
+      const pauseIdx = w.events.indexOf('engine:backup-pause');
+      const snapshotIdx = w.events.indexOf('archive');
+      const resumeIdx = w.events.indexOf('engine:backup-resume');
+      const maintCloseIdx = w.events.indexOf('engine:maintenance:false');
+      const finalizeIdx = w.events.indexOf('finalize');
+      const pruneIdx = w.events.indexOf('prune');
+      assert.ok(pauseIdx >= 0 && pauseIdx < snapshotIdx, `pause before snapshot: ${w.events.join(', ')}`);
+      assert.ok(snapshotIdx < resumeIdx, `snapshot before engine resume: ${w.events.join(', ')}`);
+      assert.ok(resumeIdx < maintCloseIdx, `engine resume before maintenance window close: ${w.events.join(', ')}`);
+      assert.ok(maintCloseIdx < finalizeIdx, `engine maintenance close before finalize (manifest+validate+publish): ${w.events.join(', ')}`);
+      assert.ok(finalizeIdx < pruneIdx, `finalize before prune: ${w.events.join(', ')}`);
+      for (const writer of ['start:updown', 'start:arbitrage', 'start:paper', 'start:shadow']) {
+        const idx = w.events.indexOf(writer);
+        assert.ok(idx > snapshotIdx && idx < finalizeIdx, `${writer} must resume before finalize: ${w.events.join(', ')}`);
+      }
+      assert.equal(maintenance.isMaintenanceActive(), false);
+    });
+  }
+
+  it('deletes the staging zip and leaves existing backups untouched when post-release validation fails (#2823)', async (t) => {
+    const w = setup(t);
+    w.write('regime-state.json', 1);
+    const first = await w.invoke();
+    assert.equal(first.statusCode, 200, JSON.stringify(first.body));
+    const backupsDir = path.join(w.paths.dataDir, 'backups');
+    const existingBytes = fs.readFileSync(path.join(backupsDir, first.body.filename));
+
+    // Plant an unresolved DCA import journal so snapshotBackup zips it cleanly
+    // while engines are paused, and post-release finalizeBackup rejects it.
+    fs.writeFileSync(path.join(w.fundDir, '.dca-import-journal.json'), JSON.stringify({ version: 1, status: 'publishing', entries: [] }));
+    w.events.length = 0;
+
+    const failed = await w.invoke();
+    assert.equal(failed.statusCode, 500);
+    assert.equal(failed.body.code, 'backup-failed');
+    assert.match(failed.body.error, /DCA import was unresolved/);
+    assert.ok(w.events.indexOf('engine:backup-resume') < w.events.indexOf('finalize'), 'engines resumed before post-release validation failed');
+    assert.equal(w.prunes(), 1, 'failed validation must not run pruneBackups');
+    assert.deepEqual(fs.readdirSync(backupsDir), [first.body.filename], 'staging zip removed and prior archive untouched');
+    assert.deepEqual(fs.readFileSync(path.join(backupsDir, first.body.filename)), existingBytes);
     assert.equal(maintenance.isMaintenanceActive(), false);
   });
 });

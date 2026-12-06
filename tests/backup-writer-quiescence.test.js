@@ -105,6 +105,55 @@ describe('scheduled backup maintenance windows', () => {
     assert.equal(result.success, false);
     assert.deepEqual(events, ['engine:maintenance:true', 'engine:backup-pause:', 'copy', 'engine:backup-resume:', 'engine:maintenance:false']);
   });
+  it('releases engine holds and gateway writers before finalize while keeping the outer lock serialized (#2823)', async () => {
+    const events = [];
+    const client = ipc(); const base = client.request;
+    client.request = (channel, payload) => { events.push(`${channel}:${payload?.active ?? ''}`); return base(channel, payload); };
+    const writer = { name: 'synthetic', stop: () => events.push('stop:writer'), resume: () => events.push('resume:writer') };
+    let lockDuringFinalize = false;
+    const result = await run({
+      exchangeIPCMap: { coinbase: client },
+      gatewayWriters: [writer],
+      create: () => { events.push('snapshot'); return { success: true, snapshot: { id: 1 } }; },
+      finalize: async (snapped) => {
+        lockDuringFinalize = maintenance.isMaintenanceActive();
+        events.push(`finalize:${snapped.snapshot.id}`);
+        return { success: true, filename: 'backup-1.zip', sizeBytes: 123 };
+      },
+    });
+    assert.deepEqual(result, { success: true, filename: 'backup-1.zip', sizeBytes: 123 });
+    assert.equal(lockDuringFinalize, true, 'outer lock stays held during finalize to serialize overlapping backups/restores');
+    assert.equal(maintenance.isMaintenanceActive(), false);
+    assert.deepEqual(events, [
+      'engine:maintenance:true', 'engine:backup-pause:', 'stop:writer',
+      'snapshot',
+      'engine:backup-resume:', 'engine:maintenance:false', 'resume:writer',
+      'finalize:1',
+    ]);
+  });
+  it('skips finalize when snapshot fails and surfaces finalize failures plus resume warnings cleanly (#2823)', async () => {
+    let finalizeCalls = 0;
+    const failedSnap = await run({
+      create: () => ({ success: false, error: 'zip failed' }),
+      finalize: () => { finalizeCalls++; return { success: true }; },
+    });
+    assert.equal(failedSnap.success, false);
+    assert.equal(finalizeCalls, 0);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+
+    const warnClient = ipc(); const base = warnClient.request;
+    warnClient.request = (channel, payload) => channel === 'engine:backup-resume' ? Promise.resolve({ success: false }) : base(channel, payload);
+    const failedFinalize = await run({
+      exchangeIPCMap: { coinbase: warnClient },
+      create: () => ({ success: true, snapshot: {} }),
+      finalize: () => { throw new Error('validation exploded'); },
+    });
+    assert.equal(failedFinalize.success, false);
+    assert.equal(failedFinalize.code, 'backup-failed');
+    assert.equal(failedFinalize.error, 'validation exploded');
+    assert.deepEqual(failedFinalize.warnings, ['Engine coinbase failed to resume after backup']);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
 });
 
 describe('pending-write parking for the backup drain (#1945)', () => {
