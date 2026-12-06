@@ -469,6 +469,19 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.deepEqual(await notifier.sendTest(), { success: false, error: 'socket hang up' });
   });
 
+  it('uses draft Telegram settings for one test and leaves the saved test destination intact', async () => {
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+
+    assert.deepEqual(await notifier.sendTest({ botToken: '123:fixture-other-token', chatId: 'draft-chat' }), { success: true });
+    assert.deepEqual(await notifier.sendTest({ chatId: 'draft-chat-2' }), { success: true });
+    assert.deepEqual(await notifier.sendTest(), { success: true });
+    assert.match(calls[0].url, /bot123:fixture-other-token\/sendMessage$/);
+    assert.equal(calls[1].url, calls[2].url);
+    assert.deepEqual(calls.map(call => call.body.chat_id), ['draft-chat', 'draft-chat-2', 'chat-1']);
+  });
+
   // issue #2493 — the Sentinel producer previously wrapped its headline in
   // Markdown bold markers, which the flood-style event escape rendered as
   // literal \*NEWS ALERT\* on Telegram. The marker-free headline must survive

@@ -13,21 +13,25 @@ afterEach(() => { vi.clearAllMocks() })
 const held = { contract: { floor: 59800, ceiling: 61800, expiryDate: '2026-11-28' }, contracts: 1, cost: 751.99, entryPrice: 61300, pnl: 33.52,
   decision: { action: 'EXIT', reasons: ['up 4.46% of cost after fees'] } }
 
-it('saves a fill with the ceiling derived from the range', async () => {
+const contract = { stop: '59800', target: '61800', range: '2000', direction: 'Up', expiry: '2099-11-28T09:00:00Z' }
+
+it('uses the saved Up contract bounds and expiry when tracking a fill', async () => {
   api.put.mockResolvedValue({ ok: true, data: { success: true } })
   const onChange = vi.fn()
-  render(<UpDipHeld held={null} onChange={onChange} />)
-  fireEvent.change(screen.getByLabelText(/floor/i), { target: { value: '59800' } })
+  render(<UpDipHeld held={null} contract={contract} onChange={onChange} />)
+  expect(screen.queryByLabelText(/floor/i)).toBeNull()
+  expect(screen.queryByLabelText(/range/i)).toBeNull()
   fireEvent.change(screen.getByLabelText(/contracts/i), { target: { value: '1' } })
   fireEvent.change(screen.getByLabelText(/total cost/i), { target: { value: '751.99' } })
   fireEvent.click(screen.getByRole('button', { name: /track/i }))
   await waitFor(() => expect(onChange).toHaveBeenCalled())
-  expect(api.put).toHaveBeenCalledWith('/api/updown/up-dip/held', { floor: 59800, ceiling: 61800, contracts: 1, cost: 751.99 })
+  expect(api.put).toHaveBeenCalledWith('/api/updown/up-dip/held', { floor: 59800, ceiling: 61800, expiry: Date.parse(contract.expiry), contracts: 1, cost: 751.99 })
 })
 
 it('shows the server reason when a fill is rejected', async () => {
   api.put.mockResolvedValue({ ok: false, data: { error: 'contracts must be a whole number of at least 1' } })
-  render(<UpDipHeld held={null} onChange={() => {}} />)
+  render(<UpDipHeld held={null} contract={contract} onChange={() => {}} />)
+  fireEvent.change(screen.getByLabelText(/total cost/i), { target: { value: '751.99' } })
   fireEvent.click(screen.getByRole('button', { name: /track/i }))
   expect((await screen.findByRole('alert')).textContent).toContain('contracts must be')
 })

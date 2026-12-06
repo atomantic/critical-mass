@@ -2,7 +2,7 @@ import React from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
-import { renderFundConfig } from './fixtures/renderFundConfig'
+import AggressivenessPresets from '../src/components/AggressivenessPresets'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
 
@@ -13,28 +13,25 @@ const initialPresets = {
   aggressive: { kFactor: 1.2 },
   maximum: { kFactor: 1.4 },
 }
-const config = { productId: 'BTC-USD', regime: { enabled: false, minOrderSizeUsdc: 5 } }
 const response = (status, body) => jsonReply(body, status)
 const editConservativeFactor = () => {
   fireEvent.click(screen.getByRole('button', { name: /Conservative/ }))
   fireEvent.change(screen.getByLabelText('k Factor'), { target: { value: '1.1' } })
 }
 
-describe('ConfigEditor preset save lifecycle', () => {
-  it('locks only preset controls while saving and adopts the confirmed snapshot on success', async () => {
+describe('Global preset save lifecycle', () => {
+  it('locks preset controls while saving and adopts the confirmed snapshot on success', async () => {
     const save = deferred()
     const fetchMock = vi.fn(async (url, options = {}) => {
       if (String(url).includes('/presets/aggressiveness') && options.method === 'GET') return response(200, { presets: initialPresets })
       if (String(url).includes('/presets/aggressiveness')) return save.promise
-      if (options.method === 'PUT') return response(200, { success: true, applied: true, config })
       return response(200, {})
     })
     mockApi([
       'GET /api/presets/aggressiveness',
-      'PUT /api/coinbase/config',
       'PUT /api/presets/aggressiveness',
     ], fetchMock)
-    await renderFundConfig(render, config)
+    render(<AggressivenessPresets />)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()
@@ -51,13 +48,8 @@ describe('ConfigEditor preset save lifecycle', () => {
     // already false while the save is still pending.
     expect(factor.disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Discard' }).matches(':disabled')).toBe(true)
-    expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Saving...' }))
     expect(fetchMock.mock.calls.filter(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')).toHaveLength(1)
-
-    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url, options]) => String(url).includes('/config') && options.method === 'PUT')).toHaveLength(1))
 
     const request = fetchMock.mock.calls.find(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')
     const confirmed = { ...initialPresets, conservative: { kFactor: 1.1, minIntervalMs: 90000 } }
@@ -83,7 +75,7 @@ describe('ConfigEditor preset save lifecycle', () => {
       }
       return response(200, {})
     })
-    await renderFundConfig(render, config)
+    render(<AggressivenessPresets />)
 
     await screen.findByRole('button', { name: /Conservative/ })
     editConservativeFactor()

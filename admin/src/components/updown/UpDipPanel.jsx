@@ -3,10 +3,9 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
 import { TrendingUp } from '../icons'
-import UpDipHeld from './UpDipHeld'
 import AppQuoteForm from './AppQuoteForm'
 import ResetBookButton from './ResetBookButton'
-import { formatSpread, formatUsd, formatDateTime } from '../../utils/format.mjs'
+import { formatSpread, formatUsd, formatDateTime, formatDuration } from '../../utils/format.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 // Paper-only: shows what the Up dip setup would do and how its paper book is
@@ -27,7 +26,6 @@ const k = (v) => `${(v / 1000).toFixed(1)}k`
 const FEE_PER_SIDE = 1.99
 /** Dollars a $2,000 contract moves per BTC dollar. */
 const SLOPE = 0.5
-const age = (ms) => (ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_000))}m` : `${Math.round(ms / 3_600_000)}h`)
 const LISTING_LABEL = { legacy: ', any $100 floor', grid: ', listed floors only' }
 
 function SourceGap({ label, gap }) {
@@ -42,7 +40,7 @@ function Costs({ quotes }) {
   return (
     <div data-testid="up-dip-costs" className="text-2xs text-gray-300 mb-2 space-y-0.5">
       <div>
-        Spread {formatSpread(spread.value)} a side ({spread.source === 'quote' ? `your quote, ${age(spread.ageMs)} old` : 'default: no quote in 24h'})
+        Spread {formatSpread(spread.value)} a side ({spread.source === 'quote' ? `your quote, ${formatDuration(spread.ageMs, 'age')} old` : 'default: no quote in 24h'})
         {' · '}Round trip {formatUsd(roundTrip)} a contract{last && ` (${((100 * roundTrip) / (SLOPE * (last.up - last.floor) + FEE_PER_SIDE)).toFixed(1)}% of cost)`}
       </div>
       {!quotes.listingSeen && <div className="text-amber-300">No contract seen this week: record a quote to paper-trade</div>}
@@ -208,10 +206,9 @@ function UpDipPanel({ data, error, load }) {
       {error && (
         <RetryBanner variant="inline" className="justify-between mb-2 text-xs" message={error} onRetry={load} size="xs" />
       )}
-      {!data && !error && <LoadingState message="Loading held contract…" className="text-xs py-2" />}
+      {!data && !error && <LoadingState message="Loading Up Dip…" className="text-xs py-2" />}
       {data?.quotes && <Costs quotes={data.quotes} />}
       {data?.quotes && <AppQuoteForm last={data.quotes.lastRecorded} onRecorded={load} />}
-      {data && data.held !== undefined && <UpDipHeld held={data.held} onChange={load} />}
     </div>
     <details className="bg-gray-800 rounded-lg border border-gray-700">
     <summary className="min-h-11 px-4 py-3 cursor-pointer text-sm font-semibold">Up Dip paper books</summary>

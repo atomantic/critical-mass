@@ -12,7 +12,7 @@ const isDocumentVisible = () =>
  * unavailable only tab visibility is tracked (the element is assumed in view).
  * The element must be mounted together with the calling component.
  */
-export function useCanvasActive(ref) {
+function useCanvasActive(ref) {
   const [inView, setInView] = useState(
     () => typeof IntersectionObserver === 'undefined'
   )

@@ -48,6 +48,15 @@ const parseHeld = (body, now) => {
   if (!(Number.isInteger(contracts) && contracts >= 1)) return { error: 'contracts must be a whole number of at least 1' };
   if (!(cost > 0)) return { error: 'cost must be a positive number' };
   const expiry = nextExpiryMs(now); // every imported app trade used the next Saturday expiry
+  if (body?.expiry != null) {
+    // Screenshot countdowns estimate the time to the nearest minute and can
+    // be captured before analysis. Match the weekly date, then use the
+    // canonical exchange expiry for exit advice.
+    const expiryDay = (ms) => Math.floor(ms / 86_400_000);
+    if (expiryDay(parseFiniteNumber(body.expiry)) !== expiryDay(expiry)) {
+      return { error: 'Contract expiry date must match the upcoming Saturday expiry' };
+    }
+  }
   const maxPayout = maxPayoutForRange(range);
   // The BTC price this cost implies: catches a per-contract cost entered as a total, or a wrong floor.
   const entryPrice = floor + (cost / contracts - FEE_PER_CONTRACT) * range / maxPayout;

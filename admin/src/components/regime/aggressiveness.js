@@ -25,10 +25,3 @@ export const detectAggressivenessLevel = (config, presets) => {
   if (!config || !presets) return null
   return detectPresetLevel(config, presets) ?? 'custom'
 }
-
-// Format interval in human readable form
-export const formatInterval = (ms) => {
-  if (ms >= 3600000) return `${ms / 3600000}hr`
-  if (ms >= 60000) return `${ms / 60000}min`
-  return `${ms / 1000}s`
-}

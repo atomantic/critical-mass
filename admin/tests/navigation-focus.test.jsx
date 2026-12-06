@@ -56,7 +56,7 @@ it('updates the fund header immediately on pushed auto-close and reopen', async 
     status: { isRunning: true, lifecycle: { lifecycle: 'draining' } },
   }))
   render(<BrowserRouter><App /></BrowserRouter>)
-  await screen.findByText('DRAINING')
+  await screen.findByText('Draining')
   const subNav = within(screen.getByRole('navigation', { name: 'Fund views' }))
   expect(subNav.getByRole('button', { name: 'Stop' })).toBeTruthy()
   const pushState = lifecycle => socket.emit('regime:state', {
@@ -64,11 +64,11 @@ it('updates the fund header immediately on pushed auto-close and reopen', async 
   })
   act(() => pushState('closed'))
   expect(screen.getByRole('button', { name: 'Reopen' })).toBeTruthy()
-  expect(subNav.getByText('CLOSED')).toBeTruthy()
-  expect(subNav.queryByText('DRAINING')).toBeNull()
+  expect(subNav.getByText('Closed')).toBeTruthy()
+  expect(subNav.queryByText('Draining')).toBeNull()
   act(() => pushState('active'))
   expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy()
-  expect(subNav.getByText('Stopped')).toBeTruthy()
+  expect(subNav.getByText('Off')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull()
   expect(fetch.mock.calls.filter(([url]) => url.includes('/regime/status'))).toHaveLength(1)
 })

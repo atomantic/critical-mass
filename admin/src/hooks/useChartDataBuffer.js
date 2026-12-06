@@ -4,14 +4,14 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 export const MAX_RETENTION_MS = 60 * 60 * 1000
 
 // Minimum interval between data points (to prevent over-sampling)
-export const MIN_SAMPLE_INTERVAL_MS = 1000
+const MIN_SAMPLE_INTERVAL_MS = 1000
 
 // Hard cap on array length as safety net (1 hour at 1 sample/sec = 3600, add buffer)
-export const MAX_POINTS = 4000
+const MAX_POINTS = 4000
 
 // Flush accumulated ref data to React state at this interval (ms).
 // Keeps render frequency independent of WebSocket tick rate.
-export const FLUSH_INTERVAL_MS = 5000
+const FLUSH_INTERVAL_MS = 5000
 
 function toValidTimestamp(val) {
   if (typeof val === 'number') return Number.isFinite(val) ? val : null

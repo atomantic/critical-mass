@@ -11,6 +11,45 @@ const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapt
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
 
+function parseKeys(exchange, body) {
+  let keysData;
+  if (exchange === 'coinbase') {
+    if (typeof body.name !== 'string' || typeof body.privateKey !== 'string') {
+      const errorDetail = (body.apiKey || body.apiSecret)
+        ? ' (Coinbase Advanced API / CDP keys are required, not regular Coinbase API keys)'
+        : '';
+      return { error: `name and privateKey are required for Coinbase${errorDetail}` };
+    }
+    const name = body.name.trim();
+    const privateKey = body.privateKey.trim();
+    if (name.length > MAX_CREDENTIAL_LENGTH || privateKey.length > MAX_CREDENTIAL_LENGTH) {
+      return { error: 'Credential fields exceed the maximum allowed length' };
+    }
+    if (!privateKey.includes('-----BEGIN')) {
+      return { error: "This private key isn't an ECDSA key in PEM format. In the Coinbase Developer Platform, create a new API key with the signature algorithm set to ECDSA (under Advanced settings), then paste the private key that starts with -----BEGIN EC PRIVATE KEY-----." };
+    }
+    keysData = { name, privateKey };
+    if (!validateCoinbaseKeys(keysData)) {
+      return { error: 'Invalid Coinbase credential shape: name must be at least 10 characters and privateKey must be PEM' };
+    }
+  } else {
+    if (typeof body.apiKey !== 'string' || typeof body.apiSecret !== 'string') {
+      return { error: 'apiKey and apiSecret are required' };
+    }
+    const apiKey = body.apiKey.trim();
+    const apiSecret = body.apiSecret.trim();
+    if (apiKey.length > MAX_CREDENTIAL_LENGTH || apiSecret.length > MAX_CREDENTIAL_LENGTH) {
+      return { error: 'Credential fields exceed the maximum allowed length' };
+    }
+    keysData = { apiKey, apiSecret };
+    if (!validateStandardExchangeKeys(keysData)) {
+      return { error: 'Invalid credential shape: apiKey and apiSecret must each be at least 10 characters' };
+    }
+  }
+
+  return { keys: keysData };
+}
+
 const getAdapterConfiguredState = (exchange) => {
   try {
     const { getAdapter } = require('../adapters');
@@ -64,42 +103,9 @@ module.exports = (app, deps) => {
     const { exchange } = req.params;
     const body = req.body || {};
 
-    let keysData;
-    if (exchange === 'coinbase') {
-      if (typeof body.name !== 'string' || typeof body.privateKey !== 'string') {
-        const errorDetail = (body.apiKey || body.apiSecret)
-          ? ' (Coinbase Advanced API / CDP keys are required, not regular Coinbase API keys)'
-          : '';
-        return res.status(400).json({ success: false, error: `name and privateKey are required for Coinbase${errorDetail}` });
-      }
-      const name = body.name.trim();
-      const privateKey = body.privateKey.trim();
-      if (name.length > MAX_CREDENTIAL_LENGTH || privateKey.length > MAX_CREDENTIAL_LENGTH) {
-        return res.status(400).json({ success: false, error: 'Credential fields exceed the maximum allowed length' });
-      }
-      if (!privateKey.includes('-----BEGIN')) {
-        return res.status(400).json({ success: false, error: "This private key isn't an ECDSA key in PEM format. In the Coinbase Developer Platform, create a new API key with the signature algorithm set to ECDSA (under Advanced settings), then paste the private key that starts with -----BEGIN EC PRIVATE KEY-----." });
-      }
-      keysData = { name, privateKey };
-      if (!validateCoinbaseKeys(keysData)) {
-        return res.status(400).json({ success: false, error: 'Invalid Coinbase credential shape: name must be at least 10 characters and privateKey must be PEM' });
-      }
-    } else {
-      if (typeof body.apiKey !== 'string' || typeof body.apiSecret !== 'string') {
-        return res.status(400).json({ success: false, error: 'apiKey and apiSecret are required' });
-      }
-      const apiKey = body.apiKey.trim();
-      const apiSecret = body.apiSecret.trim();
-      if (apiKey.length > MAX_CREDENTIAL_LENGTH || apiSecret.length > MAX_CREDENTIAL_LENGTH) {
-        return res.status(400).json({ success: false, error: 'Credential fields exceed the maximum allowed length' });
-      }
-      keysData = { apiKey, apiSecret };
-      if (!validateStandardExchangeKeys(keysData)) {
-        return res.status(400).json({ success: false, error: 'Invalid credential shape: apiKey and apiSecret must each be at least 10 characters' });
-      }
-    }
-
-    keysData = { ...keysData, createdAt: new Date().toISOString() };
+    const parsed = parseKeys(exchange, body);
+    if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
+    const keysData = { ...parsed.keys, createdAt: new Date().toISOString() };
     const keysPath = getExchangeKeysPath(exchange);
     writeJSON(keysPath, keysData);
     keysLogger(exchange, '/api/:exchange/keys').info(`ℹ️ 🔑 [${exchange}] API keys configured`, {
@@ -114,19 +120,35 @@ module.exports = (app, deps) => {
   // Test connection for an exchange
   app.post('/api/:exchange/test-connection', async (req, res) => {
     const { exchange } = req.params;
-    const { getAdapter } = require('../adapters');
-
-    const adapter = getAdapter(exchange);
+    const { createAdapter, getAdapter } = require('../adapters');
+    const draft = req.body?.keys;
+    let adapter;
+    if (draft !== undefined) {
+      const parsed = parseKeys(exchange, draft ?? {});
+      if (parsed.error) return res.status(400).json({ success: false, exchange, error: parsed.error });
+      const keys = parsed.keys;
+      adapter = createAdapter(exchange);
+      // The balance query signs with this request's credentials. Cached
+      // adapters and the on-disk keys remain available to running funds.
+      adapter.loadCredentials = () => ({
+        apiKey: keys.name ?? keys.apiKey,
+        apiSecret: keys.privateKey ?? keys.apiSecret,
+      });
+    } else {
+      adapter = getAdapter(exchange);
+    }
     const exchangeConfig = getFundConfig(exchange);
     const productId = exchangeConfig.productId || '';
     const quoteCurrency = getQuoteCurrency(productId);
 
-    if (!adapter.hasValidKeys()) {
+    if (draft === undefined && !adapter.hasValidKeys()) {
       return res.status(400).json({ success: false, exchange, error: 'API keys not configured or invalid. Please save valid API keys first.' });
     }
 
     const balance = await adapter.getAccountBalance(quoteCurrency).catch(err => {
-      return { _error: err.message || 'Connection failed' };
+      return { _error: draft === undefined
+        ? err.message || 'Connection failed'
+        : 'The exchange could not verify these keys. Check the credentials and account permissions.' };
     });
 
     if (balance._error) {

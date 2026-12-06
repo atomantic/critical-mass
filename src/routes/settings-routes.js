@@ -121,7 +121,16 @@ module.exports = (app, deps) => {
   });
 
   app.post('/api/notifications/test', (req, res, next) => {
-    notifier.sendTest()
+    const draft = req.body?.telegram;
+    if (draft !== undefined) {
+      const { value, errors } = validateConfigUpdate(NOTIFICATION_CONFIG_SCHEMA, { telegram: draft }, { unknown: 'error' });
+      if (errors.length > 0) return sendValidationErrors(res, errors);
+      if (isMaskedSecret(value.telegram?.botToken)) delete value.telegram.botToken;
+      return notifier.sendTest(value.telegram)
+        .then(result => res.json(result))
+        .catch(next);
+    }
+    return notifier.sendTest()
       .then(result => res.json(result))
       .catch(next);
   });

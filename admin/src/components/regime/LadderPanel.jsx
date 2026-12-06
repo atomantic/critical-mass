@@ -1,3 +1,4 @@
+import { REGIME_FIELDS, REGIME_FIELD_RULES } from '../../../../shared/regime-fields.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import LoadingState from '../ui/LoadingState'
@@ -8,249 +9,151 @@ import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
-import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 
-/**
- * RegimeDashboard "Rebuild Ladder" toggle + settings/preview panel. Owns its
- * own expand state, draft edits and in-flight flags; the parent only
- * supplies fetched config/status and the shared refetch/toast
- * callbacks.
- *
- * Rendered as a single unit (toggle button + panel) on its own line below
- * the Open Orders header, above `<OpenOrdersTable>` — deliberately NOT
- * inside the header's buttons row, so opening it never shifts the Cancel
- * Ladder / Collapse All / order-filter controls that stay in that row. Only
- * the toggle button is gated by `entryMode === 'ladder' && isRunning`; the
- * settings/preview panel's own visibility is independent of that guard.
- */
-function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus }) {
-  const athDropId = useId()
-  const spacingModeId = useId()
-  const sizeModeId = useId()
-  const minSpacingId = useId()
-  const [showLadderPanel, setShowLadderPanel] = useState(false)
-  const [previewResult, setLadderPreview] = useState(null)
-  // Raw in-progress text for the numeric ladder inputs, so clearing the field to
-  // retype doesn't commit/persist 0 (mirrors ConfigEditor's FormInput draft pattern).
-  const [ladderNumberDraft, setLadderNumberDraft] = useState({})
-  const [placingLadder, setPlacingLadder] = useState(false)
-  // Why Place is (un)available. 'ready' is the ONLY state that enables it, and
-  // is entered solely when a preview for the CURRENT generation has loaded:
-  // loading | saving | editing | ready | failed | rejected | notApplied | previewFailed
-  const [panelState, setPanelState] = useState('loading')
-  const [blockMessage, setBlockMessage] = useState('')
+const LADDER_FIELDS = REGIME_FIELDS.filter(({ key }) => [
+  'ladderMaxAthDropPct', 'ladderSpacingMode', 'ladderSizeMode', 'ladderMinSpacingPct',
+].includes(key))
 
-  // Synchronous gate (refs, so rapid clicks before React commits are still
-  // blocked). Opening, closing and editing invalidate the old preview,
-  // including when a save from an earlier edit is still running.
-  const [previewRequest] = useState(createRequestOwner)
-  const saveChain = useRef(Promise.resolve())
-  const queuedWrites = useRef(0)
-  const failed = useRef(false) // false or the save error kind; all failures block Place
-  const blockReason = useRef('')
-  const placing = useRef(false)
-  const requestedSettings = useRef(null)
-  const previewGen = useRef(-1) // generation with a preview that has orders to place
-
-  const saved = {
-    ladderMaxAthDropPct: config?.ladderMaxAthDropPct ?? fieldValue(status?.config, 'ladderMaxAthDropPct'),
-    ladderSpacingMode: config?.ladderSpacingMode ?? fieldValue(status?.config, 'ladderSpacingMode'),
-    ladderSizeMode: config?.ladderSizeMode ?? fieldValue(status?.config, 'ladderSizeMode'),
-    ladderMinSpacingPct: config?.ladderMinSpacingPct ?? fieldValue(status?.config, 'ladderMinSpacingPct'),
+function parseSettings(draft) {
+  const settings = {}
+  for (const { key } of LADDER_FIELDS) {
+    const rule = REGIME_FIELD_RULES[key]
+    const value = draft[key]
+    if (rule.type === 'number') {
+      const number = value.trim() ? Number(value) : NaN
+      if (!Number.isFinite(number) || number < rule.min || number > rule.max) return null
+      settings[key] = number
+    } else {
+      if (!rule.enum.includes(value)) return null
+      settings[key] = value
+    }
   }
-  const { draft: ladderEdits, setField, dirty, saving, reset, submit, getDraftState } = useDraftConfig({
+  return settings
+}
+
+function confirmedLadderFields(regime, submitted) {
+  return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, String(regime?.[key] ?? submitted[key])]))
+}
+
+function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus }) {
+  const [open, setOpen] = useState(false)
+  const [preview, setPreview] = useState(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [placingLadder, setPlacingLadder] = useState(false)
+  const placing = useRef(false)
+  const [previewRequest] = useState(createRequestOwner)
+  const runningLadder = status?.config?.entryMode === 'ladder' && status?.isRunning
+
+  const saved = Object.fromEntries(LADDER_FIELDS.map(({ key }) =>
+    [key, String(config?.[key] ?? fieldValue(status?.config, key))]))
+  const { draft, setField, dirty, saving, reset, submit, getDraftState } = useDraftConfig({
     saved,
-    save: persist,
     scope: `${exchange}${pairQuery}`,
-    allowEditsDuringSave: true,
-    feedback(type, message) {
-      if (failed.current === 'notApplied') {
-        addToast?.({ type: 'error', title: 'Not Applied', message: blockReason.current })
-      } else if (type === 'error') {
-        addToast?.({ type, title: failed.current === 'rejected' ? 'Ladder settings not saved' : 'Save Failed', message })
-      } else {
-        addToast?.({ type, message })
+    async save(values, baseline) {
+      const updates = Object.fromEntries(Object.entries(parseSettings(values))
+        .filter(([key]) => values[key] !== baseline[key]))
+      const result = await saveFundConfig(exchange, pairQuery, { regime: updates })
+      if (result.kind === 'applied' || result.kind === 'notApplied') {
+        await Promise.all([fetchConfig?.(), fetchStatus?.()])
+        if (result.kind === 'applied') {
+          addToast?.({ type: 'success', message: 'Settings saved.' })
+          return confirmedLadderFields(result.config?.regime, values)
+        }
+        setSaveError('Saved, but the live engine did not apply it. Restart the engine before placing.')
+        return confirmedLadderFields(result.config?.regime, values)
       }
+      throw new Error(result.message)
+    },
+    feedback(type, message) {
+      if (type === 'error') setSaveError(message)
     },
   })
-  const settingsKey = JSON.stringify(ladderEdits)
-  const ladderPreview = requestedSettings.current === settingsKey ? previewResult : null
-  const canPlaceNow = () => {
-    const form = getDraftState()
-    return !placing.current && !failed.current && !form.dirty && queuedWrites.current === 0 &&
-      previewRequest.owns(previewGen.current) && requestedSettings.current === JSON.stringify(form.draft)
-  }
-
-  const fetchLadderPreview = useCallback(async (myGen) => {
-    const form = getDraftState()
-    if (!previewRequest.owns(myGen) || failed.current || form.dirty) return
-    const settingsAtRequest = JSON.stringify(form.draft)
-    requestedSettings.current = settingsAtRequest
-    setPanelState('loading')
-    try {
-      const result = await apiGet(`/api/${exchange}/regime/preview-ladder${pairQuery}`, { signal: previewRequest.getSignal() })
-      if (result.status === 0) throw new Error(result.error || 'Network error')
-      const data = result.data ?? {}
-      if (!previewRequest.owns(myGen) || settingsAtRequest !== JSON.stringify(getDraftState().draft)) return
-      if (result.ok && data.success) {
-        previewGen.current = (data.preview?.levels?.length ?? 0) > 0 ? myGen : -1
-        setLadderPreview(data.preview)
-        setPanelState('ready')
-      } else {
-        setLadderPreview(null)
-        setPanelState('previewFailed')
-        addToast?.({ type: 'error', title: 'Preview Failed', message: result.error || describeActionFailure(result.status, data) })
-      }
-    } catch (err) {
-      if (!previewRequest.owns(myGen)) return
-      setLadderPreview(null)
-      setPanelState('previewFailed')
-      addToast?.({ type: 'error', title: 'Preview Failed', message: err.message })
-    }
-  }, [addToast, exchange, getDraftState, pairQuery, previewRequest])
+  const draftKey = JSON.stringify(draft)
+  const settings = parseSettings(draft)
+  const ladderPreview = preview?.key === draftKey ? preview.data : null
+  const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
+  const canPlace = runningLadder && !dirty && !saving && !saveError && hasLadderLevels
 
   useEffect(() => () => previewRequest.invalidate(), [exchange, pairQuery, previewRequest])
 
-  // Invalidate the shown preview's authority to place, then reload it.
-  const refreshPreview = useCallback(() => {
-    const myGen = previewRequest.claim()
-    setLadderPreview(null)
-    return fetchLadderPreview(myGen)
-  }, [fetchLadderPreview, previewRequest])
-
-  useEffect(() => {
-    if (showLadderPanel && !dirty && !saving && queuedWrites.current === 0 &&
-        requestedSettings.current != null && requestedSettings.current !== settingsKey) {
-      refreshPreview()
-    }
-  }, [dirty, refreshPreview, saving, settingsKey, showLadderPanel])
-
-  // Apply only the fields captured by this queued request. The draft hook
-  // keeps newer edits while the server acknowledges these settings.
-  async function persist(submitted, _baseline, edits) {
-    let problem
-    try {
-      const result = await saveFundConfig(exchange, pairQuery, { regime: edits })
-      if (result.kind === 'applied') {
-        await fetchConfig?.()
-        return submitted
-      }
-      problem = result
-    } catch (error) {
-      problem = describeConfigSaveError(null, error)
-    }
-
-    const { kind, message } = problem
-    failed.current = kind
-    blockReason.current = message
-    previewGen.current = -1
-    setLadderPreview(null)
-    setPanelState(kind)
-    if (kind === 'notApplied') {
-      setBlockMessage('Saved, but the live engine did not apply it. Restart the engine before placing.')
-      return submitted
-    }
-    setBlockMessage(kind === 'rejected'
-      ? `Not saved: ${message.replace(/\.$/, '')}. Change the value or Revert.`
-      : `Not saved: ${message}. Retry or Revert before placing.`)
-    throw new Error(message)
-  }
-
-  const saveLadderEdits = (edits = getDraftState().draft) => {
-    if (placing.current || (failed.current && failed.current !== 'rejected')) return
-    const myGen = previewRequest.claim()
-    setLadderPreview(null)
-    if (failed.current === 'rejected') {
-      edits = { ...getDraftState().draft, ...edits }
-      failed.current = false
-      setBlockMessage('')
-    }
-    setPanelState('saving')
-    queuedWrites.current++
-    saveChain.current = saveChain.current.then(async () => {
-      try {
-        if (failed.current) return
-        const ok = await submit({ patch: edits, context: edits })
-        if (ok && previewRequest.owns(myGen) && !failed.current && !getDraftState().dirty) await fetchLadderPreview(myGen)
-      } finally {
-        queuedWrites.current--
-      }
-    })
-  }
-
-  const editNumber = (key, raw) => {
-    if (placing.current) return
+  const clearPreview = () => {
     previewRequest.invalidate()
-    setLadderPreview(null)
-    if (!failed.current) setPanelState('editing')
-    setLadderNumberDraft(previous => ({ ...previous, [key]: raw }))
-    const value = parseFloat(raw)
-    if (Number.isFinite(value)) setField(key, value)
+    setPreview(null)
+    setPreviewLoading(false)
+    setPreviewError('')
   }
 
-  const commitNumber = (key, event) => {
-    if (event?.relatedTarget?.hasAttribute('data-draft-discard')) return
-    if (ladderNumberDraft[key] == null) return
-    setLadderNumberDraft(previous => ({ ...previous, [key]: undefined }))
-    const { draft, baseline, dirty } = getDraftState()
-    if (!failed.current && draft[key] === baseline[key]) {
-      if (!dirty && queuedWrites.current === 0) refreshPreview()
-      return
+  const refreshPreview = async () => {
+    const form = getDraftState()
+    const input = parseSettings(form.draft)
+    if (!input || !runningLadder || form.saving || placing.current) return
+    const key = JSON.stringify(form.draft)
+    const query = new URLSearchParams(pairQuery)
+    if (form.dirty) Object.entries(input).forEach(([name, value]) => query.set(name, value))
+    const suffix = query.size ? `?${query}` : ''
+    const generation = previewRequest.claim()
+    setPreview(null)
+    setPreviewLoading(true)
+    setPreviewError('')
+    try {
+      const result = await apiGet(`/api/${exchange}/regime/preview-ladder${suffix}`, { signal: previewRequest.getSignal() })
+      if (!previewRequest.owns(generation) || key !== JSON.stringify(getDraftState().draft)) return
+      if (!result.ok || !result.data?.preview) throw new Error(result.error || 'Preview unavailable')
+      const live = result.data.status?.config
+      if (!form.dirty && live) {
+        const matches = Object.entries(input).every(([name, value]) => live[name] === value)
+        if (!matches) throw new Error('The engine is using different ladder settings. Refresh the fund or restart the engine if the saved settings have not applied.')
+        setSaveError('')
+      }
+      setPreview({ key, data: result.data.preview })
+    } catch (error) {
+      if (previewRequest.owns(generation)) setPreviewError(error.message)
+    } finally {
+      if (previewRequest.owns(generation)) setPreviewLoading(false)
     }
-    saveLadderEdits({ [key]: draft[key] })
   }
 
-  const changeSelect = (key, value) => {
-    if (placing.current) return
+  const edit = (key, value) => {
+    clearPreview()
     setField(key, value)
-    saveLadderEdits({ [key]: value })
   }
 
-  const handleSave = () => {
-    const { draft, baseline, dirty } = getDraftState()
-    if (!dirty || queuedWrites.current) return
-    const edits = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== baseline[key]))
-    saveLadderEdits(edits)
+  const handleSave = async () => {
+    if (!settings || !dirty || saving || placing.current) return
+    clearPreview()
+    setSaveError('')
+    if (await submit()) await refreshPreview()
   }
 
-  const handleRetry = () => {
-    if (placing.current) return
-    failed.current = false
-    setBlockMessage('')
-    setLadderNumberDraft({})
-    saveLadderEdits()
-  }
-
-  const handleRevert = () => {
-    if (placing.current || queuedWrites.current) return
-    failed.current = false
-    setBlockMessage('')
-    setLadderNumberDraft({})
+  const discard = () => {
+    clearPreview()
+    setSaveError('')
     reset()
-    refreshPreview()
   }
 
   const handlePlaceLadder = async () => {
-    if (!canPlaceNow()) return
+    const form = getDraftState()
+    if (placing.current || !canPlace || form.dirty || form.saving || preview.key !== JSON.stringify(form.draft)) return
     placing.current = true
     setPlacingLadder(true)
     try {
-      const result = await apiPost(`/api/${exchange}/regime/rebuild-ladder${pairQuery}`)
+      const result = await apiPost(`/api/${exchange}/regime/rebuild-ladder${pairQuery}`, { settings })
       if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         addToast?.({ type: 'success', title: 'Ladder Placed', message: data.message })
         fetchStatus?.()
-        previewRequest.invalidate()
-        previewGen.current = -1
-        setShowLadderPanel(false)
-        setLadderPreview(null)
+        clearPreview()
+        setOpen(false)
       } else {
         addToast?.({ type: 'error', title: 'Ladder Failed', message: result.error || describeActionFailure(result.status, data) })
+        clearPreview()
         if (data.status) fetchStatus?.()
       }
     } catch (err) {
@@ -262,82 +165,48 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   }
 
   const handleToggle = () => {
-    if (placing.current) return
-    const opening = !showLadderPanel
-    setShowLadderPanel(opening)
-    const myGen = previewRequest.claim() // closing also supersedes in-flight previews
-    previewGen.current = -1
-    setLadderPreview(null)
-    if (opening) {
-      if (queuedWrites.current === 0) {
-        reset()
-        failed.current = false
-        setBlockMessage('')
-        setLadderNumberDraft({})
-      }
-      setPanelState('loading')
-      // A save still in flight from before the panel was closed must settle first.
-      saveChain.current.then(() => previewRequest.owns(myGen) && fetchLadderPreview(myGen))
-    }
+    if (placing.current || saving) return
+    setOpen(!open)
+    clearPreview()
+    if (!open) refreshPreview()
   }
-
-  // Only the TOGGLE BUTTON is gated by entryMode/isRunning — matching the
-  // pre-extraction behavior, where the settings/preview panel rendered
-  // independently of that condition (`{showLadderPanel && ladderEdits && (...)}`
-  // had no entryMode/isRunning check of its own). Gating the whole component
-  // behind that condition would hide an already-open panel the instant
-  // isRunning/entryMode flips via a status update, without the operator ever
-  // clicking "Close" — and since returning null doesn't reset local state,
-  // the panel would silently reappear with stale preview data later.
-  const showToggle = status?.config?.entryMode === 'ladder' && status?.isRunning
-
-  const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
 
   return (
     <>
-      {showToggle && (
+      {(runningLadder || open) && (
         <Button
-          onClick={handleToggle}
+          onClick={handleToggle} disabled={saving || placingLadder}
           variant="primary" size="xs"
         >
-          {showLadderPanel ? 'Close' : 'Rebuild Ladder'}
+          {open ? 'Close' : 'Rebuild Ladder'}
         </Button>
       )}
-      {showLadderPanel && ladderEdits && (
+      {open && (
         <div className="mb-4 p-3 bg-indigo-900/20 border border-indigo-700/50 rounded-lg space-y-3">
           <div className="text-xs font-medium text-indigo-300">Ladder Settings</div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <FormInput id={athDropId} label="ATH Drop %" hint="Range: 10–95" inputMode="decimal"
-              value={ladderNumberDraft.ladderMaxAthDropPct ?? ladderEdits.ladderMaxAthDropPct}
-              onChange={value => editNumber('ladderMaxAthDropPct', value)}
-              onBlur={event => commitNumber('ladderMaxAthDropPct', event)} disabled={placingLadder} />
-            <FormSelect id={spacingModeId} label="Spacing Mode" value={ladderEdits.ladderSpacingMode}
-              disabled={placingLadder} onChange={value => changeSelect('ladderSpacingMode', value)}
-              options={[
-                { value: 'linear', label: 'Linear' }, { value: 'sqrt', label: 'Sqrt' }, { value: 'exponential', label: 'Exponential' },
-              ]} />
-            <FormSelect id={sizeModeId} label="Size Mode" value={ladderEdits.ladderSizeMode}
-              disabled={placingLadder} onChange={value => changeSelect('ladderSizeMode', value)}
-              options={[
-                { value: 'flat', label: 'Flat' }, { value: 'linear', label: 'Linear' },
-                { value: 'sqrt', label: 'Sqrt' }, { value: 'fibonacci', label: 'Fibonacci' },
-              ]} />
-            <FormInput id={minSpacingId} label="Min Spacing %" hint="Range: 0.01–5" inputMode="decimal"
-              value={ladderNumberDraft.ladderMinSpacingPct ?? ladderEdits.ladderMinSpacingPct}
-              onChange={value => editNumber('ladderMinSpacingPct', value)}
-              onBlur={event => commitNumber('ladderMinSpacingPct', event)} disabled={placingLadder} />
+          <fieldset disabled={saving || placingLadder} className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {LADDER_FIELDS.map(({ key }) => {
+              const labels = {
+                ladderMaxAthDropPct: 'ATH Drop %', ladderMinSpacingPct: 'Min Spacing %',
+                ladderSpacingMode: 'Spacing Mode', ladderSizeMode: 'Size Mode',
+              }
+              const rule = REGIME_FIELD_RULES[key]
+              const props = { label: labels[key], value: draft[key], onChange: value => edit(key, value) }
+              return rule.type === 'number'
+                ? <FormInput key={key} {...props} inputMode="decimal" hint={`Range: ${rule.min}–${rule.max}`} />
+                : <FormSelect key={key} {...props} options={rule.enum.map(value => ({
+                  value, label: value.charAt(0).toUpperCase() + value.slice(1),
+                }))} />
+            })}
+          </fieldset>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={refreshPreview} disabled={!runningLadder || !settings || previewLoading || saving || placingLadder}
+              variant="secondary" size="compact-xs">{dirty ? 'Preview Draft' : 'Refresh Preview'}</Button>
+            <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
+              discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />
           </div>
-          <SaveBar
-            dirty={dirty}
-            saving={saving || panelState === 'saving'}
-            disabled={placingLadder || panelState === 'notApplied' || panelState === 'failed'}
-            discardDisabled={placingLadder}
-            showDiscard={panelState !== 'notApplied'}
-            discardLabel={panelState === 'failed' || panelState === 'rejected' ? 'Revert' : 'Discard'}
-            onSave={handleSave}
-            onDiscard={handleRevert}
-            size="compact-xs"
-          />
+          {!settings && <p role="status" className="text-xs text-amber-300">Enter values within the indicated ranges.</p>}
+          {saveError && <p role="alert" className="text-xs text-red-400">{saveError}</p>}
           {/* Preview */}
           {ladderPreview ? (
             <div className="space-y-2">
@@ -375,7 +244,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                   </div>
                   <Button
                     onClick={handlePlaceLadder}
-                    disabled={placingLadder || panelState !== 'ready'}
+                    disabled={placingLadder || !canPlace}
                     variant="primary" size="compact-xs"
                   >
                     {placingLadder ? 'Placing...' : `Place ${plural(ladderPreview.levelCount, 'Order')}`}
@@ -388,37 +257,12 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 </p>
               )}
             </div>
-          ) : (
-            <div className="text-xs text-gray-400" role="status" aria-busy={panelState === 'loading' || panelState === 'saving'}>
-              {panelState === 'saving' && 'Saving settings...'}
-              {panelState === 'editing' && 'Leave the field to save before placing.'}
-              {panelState === 'loading' && <LoadingState as="span" role="none" message="Loading preview..." />}
-              {panelState === 'previewFailed' && (
-                <RetryBanner
-                  variant="inline"
-                  role="none"
-                  message="Preview unavailable. Placement is blocked."
-                  onRetry={refreshPreview}
-                  retryLabel="Retry preview"
-                  buttonVariant="link"
-                  size="inline"
-                />
-              )}
-              {panelState === 'failed' && (
-                <RetryBanner
-                  variant="inline"
-                  role="none"
-                  message={blockMessage}
-                  onRetry={handleRetry}
-                  buttonVariant="link"
-                  size="inline"
-                />
-              )}
-              {['rejected', 'notApplied'].includes(panelState) && (
-                <span className="text-red-400">{blockMessage}{' '}</span>
-              )}
-            </div>
-          )}
+          ) : previewLoading ? (
+            <LoadingState as="span" message="Loading preview..." className="text-xs" />
+          ) : previewError ? (
+            <RetryBanner variant="inline" message={previewError} onRetry={refreshPreview}
+              retryLabel="Retry preview" buttonVariant="link" size="inline" />
+          ) : null}
         </div>
       )}
     </>

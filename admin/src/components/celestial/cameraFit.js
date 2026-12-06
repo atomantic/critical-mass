@@ -6,7 +6,7 @@
 
 // Existing preview viewpoint: looking at the origin from [0, 8, 12].
 export const DEFAULT_CAMERA_DIRECTION = [0, 8, 12]
-export const DEFAULT_FOV = 45
+const DEFAULT_FOV = 45
 const DEFAULT_ASPECT = 16 / 10
 const DEFAULT_MIN_DISTANCE = 4
 const DEFAULT_MAX_DISTANCE = 40

@@ -15,14 +15,14 @@ const regimeConfig = { productId: 'BTC-USD', dryRun: false, regime: { enabled: f
 const writes = (method) => fetch.mock.calls.filter(([url, o]) => o?.method === method && !String(url).includes('presets'))
 
 describe('ConfigEditor shared write gate (#455)', () => {
-  it('a pending full save locks every fund-config control, a second Save starts no second write, and presets stay editable', async () => {
+  it('a pending full save locks every fund-config control, a second Save starts no second write, and presets stay off the fund route', async () => {
     const put = deferred()
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => {
       if (String(url).includes('presets')) return response(200, { presets })
       return o.method === 'PUT' ? put.promise : response(200, {})
     })
     await renderFundConfig(render, regimeConfig)
-    await screen.findByRole('button', { name: /Conservative/ })
+    expect(screen.queryByText('Global Aggressiveness Presets')).toBeNull()
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '9' } })
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     fireEvent.click(save)
@@ -35,9 +35,6 @@ describe('ConfigEditor shared write gate (#455)', () => {
     fireEvent.click(save)
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(writes('PUT')).toHaveLength(1)
-    // Global preset editing is outside the gate.
-    fireEvent.click(screen.getByRole('button', { name: /Conservative/ }))
-    expect(screen.getByLabelText('k Factor').matches(':disabled')).toBe(false)
     await act(async () => put.resolve(response(200, { success: true, applied: true })))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Dry Run' }).disabled).toBe(false))
     expect(screen.getByLabelText('Min Order Size ($)').matches(':disabled')).toBe(false)

@@ -76,7 +76,7 @@ function createEntry(exchange, pair) {
 }
 
 // Next status after a compact gateway event or confirmed lifecycle action.
-export function applyStatusPatch(previous, { regimeRunning, dryRun, lifecycle, engineDown = false }) {
+function applyStatusPatch(previous, { regimeRunning, dryRun, lifecycle, engineDown = false }) {
   const isRunning = !engineDown && (regimeRunning ?? previous?.isRunning ?? false)
   const next = isRunning ? { ...previous } : Object.fromEntries(
     STOPPED_STATUS_FIELDS.filter(field => previous && field in previous).map(field => [field, previous[field]]),

@@ -1,33 +1,33 @@
 const { describe, it, before } = require('node:test')
 const assert = require('node:assert/strict')
 
-let formatCountdown, TF_ORDER
+let formatDuration, TF_ORDER
 
 before(async () => {
-  ;({ formatCountdown } = await import('../../../admin/src/utils/countdown.mjs'))
+  ;({ formatDuration } = await import('../../../admin/src/utils/format.mjs'))
   ;({ TF_ORDER } = await import('../../../admin/src/utils/timeframes.mjs'))
 })
 
-describe('formatCountdown', () => {
+describe('formatDuration', () => {
   it('compact style spans days, hours, minutes and seconds', () => {
-    assert.equal(formatCountdown(0), 'now')
-    assert.equal(formatCountdown(-5), 'now')
-    assert.equal(formatCountdown(NaN), 'now')
-    assert.equal(formatCountdown(5000), '5s')
-    assert.equal(formatCountdown(65000), '1m 5s')
-    assert.equal(formatCountdown(3725000), '1h 2m 5s')
-    assert.equal(formatCountdown(((26 * 60) + 4) * 60000), '1d 2h 4m')
+    assert.equal(formatDuration(0, 'compact'), 'now')
+    assert.equal(formatDuration(-5, 'compact'), 'now')
+    assert.equal(formatDuration(NaN, 'compact'), 'now')
+    assert.equal(formatDuration(5000, 'compact'), '5s')
+    assert.equal(formatDuration(65000, 'compact'), '1m 5s')
+    assert.equal(formatDuration(3725000, 'compact'), '1h 2m 5s')
+    assert.equal(formatDuration(((26 * 60) + 4) * 60000, 'compact'), '1d 2h 4m')
   })
 
   it('clock style is zero-padded HH:MM:SS', () => {
-    assert.equal(formatCountdown(0, 'clock'), '00:00:00')
-    assert.equal(formatCountdown(3725000, 'clock'), '01:02:05')
+    assert.equal(formatDuration(0, 'clock'), '00:00:00')
+    assert.equal(formatDuration(3725000, 'clock'), '01:02:05')
   })
 
   it('minutes style is M:SS', () => {
-    assert.equal(formatCountdown(undefined, 'minutes'), '0:00')
-    assert.equal(formatCountdown(65000, 'minutes'), '1:05')
-    assert.equal(formatCountdown(3725000, 'minutes'), '62:05')
+    assert.equal(formatDuration(undefined, 'minutes'), '0:00')
+    assert.equal(formatDuration(65000, 'minutes'), '1:05')
+    assert.equal(formatDuration(3725000, 'minutes'), '62:05')
   })
 })
 

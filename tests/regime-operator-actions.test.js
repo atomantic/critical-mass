@@ -5,7 +5,7 @@
 // accessors for the bindings the engine reassigns. Engine-level behavior stays
 // covered by the merge, ladder, cycle-reset, import and recalc suites that
 // drive a real engine.
-const { describe, it } = require('node:test');
+const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { createOperatorActions } = require('../src/regime-operator-actions');
 const { createEngineLocks } = require('../src/engine-locks');
@@ -197,10 +197,23 @@ describe('createOperatorActions (issue #1978)', () => {
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
-    assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100]]);
+    assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100, undefined]]);
     assert.equal(res.preview.currentPrice, 123);
     assert.equal(res.preview.exchangeBalance, 250);
     assert.equal(res.preview.levelCount, 1);
+  });
+
+  it('passes draft ladder settings to preview and refuses rebuild when live settings differ', async () => {
+    const buildLadderFromMarket = mock.fn(() => ({ levels: [] }));
+    const { api, live } = make({ buildLadderFromMarket });
+    live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
+    const settings = { ladderSpacingMode: 'linear' };
+    assert.equal((await api.previewLadder(settings)).success, true);
+    assert.deepEqual(buildLadderFromMarket.mock.calls[0].arguments.at(-1), settings);
+    const rebuild = await api.rebuildLadder(settings);
+    assert.equal(rebuild.success, false);
+    assert.match(rebuild.message, /Live ladder settings changed/);
+    assert.equal(buildLadderFromMarket.mock.calls.length, 1);
   });
 
   it('extendBody holds one in-flight slot per body until the TP is re-placed', async () => {

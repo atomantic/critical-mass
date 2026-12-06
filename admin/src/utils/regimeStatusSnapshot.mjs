@@ -20,8 +20,8 @@ export const STOPPED_STATUS_FIELDS = [
 // generation when the request starts, so a socket emit that lands while it is
 // in flight (e.g. the stopped status right after Stop) beats its response.
 let generation = 0
-export const nextRegimeStatusSeq = () => ++generation
-export const EMPTY_SNAPSHOT = Object.freeze({ status: null, seq: 0 })
+const nextRegimeStatusSeq = () => ++generation
+const EMPTY_SNAPSHOT = Object.freeze({ status: null, seq: 0 })
 
 // A stopped payload is complete, so it replaces the snapshot, and so does any
 // payload that changes the running state. Only running → running emits merge;

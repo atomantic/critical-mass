@@ -179,6 +179,7 @@ export default function SentinelDashboard() {
   const configWriteBlocked = configWritePending || configUncertain
   const [confirmation, setConfirmation] = useState(null)
   const [confirmationError, setConfirmationError] = useState('')
+  const [loadingClearCounts, setLoadingClearCounts] = useState(false)
 
   // New feed form
   const [newFeedName, setNewFeedName] = useState('')
@@ -322,6 +323,8 @@ export default function SentinelDashboard() {
   }
 
   const requestClearAll = async () => {
+    if (loadingClearCounts) return
+    setLoadingClearCounts(true)
     setConfirmationError('')
     // Clear deletes every severity, so count the unfiltered collection.
     try {
@@ -331,6 +334,8 @@ export default function SentinelDashboard() {
       setConfirmation({ kind: 'alerts', count: all.length, active: all.filter(alert => !alert.dismissed).length })
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
+    } finally {
+      setLoadingClearCounts(false)
     }
   }
 
@@ -480,6 +485,7 @@ export default function SentinelDashboard() {
         </form>
       </div>
 
+      {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
       {confirmationError && <p role="alert" className="text-red-300">{confirmationError}</p>}
 
       {/* Alerts */}
@@ -499,8 +505,8 @@ export default function SentinelDashboard() {
               <option value="info">Info</option>
             </select>
             {allAlerts?.length > 0 && (
-              <Button onClick={requestClearAll} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
-                Clear all alerts
+              <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
+                {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
               </Button>
             )}
           </div>

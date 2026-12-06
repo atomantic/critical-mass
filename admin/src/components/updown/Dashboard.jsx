@@ -382,7 +382,7 @@ export default function UpDownDashboard() {
               />
             }}
           </LiveTick>
-          <ContractSetup initialContract={status?.contract} />
+          <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
             {tick => {
               const { currentPrice, priceFresh } = liveMarket(tick, status)

@@ -3,7 +3,7 @@ import { parseExpiry } from './parseExpiry.mjs'
 
 export const INTERVALS = [1, 5, 15, 30]
 export const RANGES = [300, 900, 3600]
-export const MAX_CANDLES = 300
+const MAX_CANDLES = 300
 export const MOVE_SECONDS = [10, 30, 60]
 
 const AMBER_MS = 3_000

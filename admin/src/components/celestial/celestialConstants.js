@@ -98,7 +98,7 @@ export const RING_OPACITY = {
 export const STELLAR_TIERS = new Set(['sun', 'hypergiant'])
 
 // Base body scale — sqrt curve from percentage of max capital, range [0.15, 2.0]
-export const BASE_BODY_SCALE = 0.15
+const BASE_BODY_SCALE = 0.15
 
 /**
  * Calculate body visual size from percentage of max capital

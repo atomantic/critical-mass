@@ -1,9 +1,7 @@
-import { formatPrice } from '../../utils/format.mjs'
+import { formatPrice, formatDuration } from '../../utils/format.mjs'
 import React, { useState, useEffect } from 'react'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
-import { formatCountdown } from '../../utils/countdown.mjs'
-import { formatDuration } from './regimeFormat'
 import EntryStatusCard from './EntryStatusCard'
 import CurrentRegimeCard from './CurrentRegimeCard'
 import EntryModeCard from './EntryModeCard'
@@ -48,7 +46,7 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
       <div className="bg-gray-900 rounded-sm p-1.5">
         <div className="text-2xs text-gray-400 mb-0.5">{label}</div>
         <div className="flex items-center gap-1">
-          <span className="text-sm font-mono text-cyan-400">{formatCountdown(remaining, 'minutes')}</span>
+          <span className="text-sm font-mono text-cyan-400">{formatDuration(remaining, 'minutes')}</span>
           {remaining === 0 && <span className="text-2xs text-yellow-400 animate-pulse">Ready</span>}
         </div>
         {total && (

@@ -13,7 +13,7 @@ import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
  * optional `filter(payload)` drops events for other funds. Callbacks are read
  * through refs, so only the lists restart it.
  */
-export function useRealtimeRefresh({ events = [], rooms = [], enabled = true, minIntervalMs = 0, filter, onRefresh }) {
+function useRealtimeRefresh({ events = [], rooms = [], enabled = true, minIntervalMs = 0, filter, onRefresh }) {
   const refreshRef = useRef(onRefresh)
   const filterRef = useRef(filter)
   refreshRef.current = onRefresh

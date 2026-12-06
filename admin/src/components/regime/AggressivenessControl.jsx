@@ -1,10 +1,11 @@
+import { formatDuration } from '../../utils/format.mjs'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { CONFIG_FIELD_LABELS, describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useState, useMemo } from 'react'
-import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams, formatInterval } from './aggressiveness'
+import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams } from './aggressiveness'
 
 export default function AggressivenessControl({ config, exchange, pairQuery, onConfigUpdate, presets, presetsLoading = false, presetsError, retryPresets, addToast }) {
   const [updating, setUpdating] = useState(false)
@@ -129,19 +130,19 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
             <div className="flex justify-between">
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.minIntervalMs}</span>
               <span className={config?.minIntervalMs !== previewParams.minIntervalMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatInterval(previewParams.minIntervalMs)}
+                {formatDuration(previewParams.minIntervalMs, 'interval')}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.maxIntervalMs}</span>
               <span className={config?.maxIntervalMs !== previewParams.maxIntervalMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatInterval(previewParams.maxIntervalMs)}
+                {formatDuration(previewParams.maxIntervalMs, 'interval')}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.orderStaleMs}</span>
               <span className={config?.orderStaleMs !== previewParams.orderStaleMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatInterval(previewParams.orderStaleMs)}
+                {formatDuration(previewParams.orderStaleMs, 'interval')}
               </span>
             </div>
             <div className="flex justify-between">

@@ -237,8 +237,8 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
    * @param {boolean} markdown - Send with parse_mode Markdown
    * @returns {Promise<{ok: boolean, retryable?: boolean, retryAfterMs?: number, plainTextRetry?: boolean, status?: number|string, desc?: string}>}
    */
-  const attemptTelegramSend = async (text, markdown) => {
-    const url = `${TELEGRAM_API}${config.telegram.botToken}/sendMessage`;
+  const attemptTelegramSend = async (text, markdown, telegram = config.telegram) => {
+    const url = `${TELEGRAM_API}${encodeURIComponent(telegram.botToken).replace('%3A', ':')}/sendMessage`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), NOTIFIER_REQUEST_TIMEOUT_MS);
     try {
@@ -246,7 +246,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: config.telegram.chatId,
+          chat_id: telegram.chatId,
           text,
           ...(markdown && { parse_mode: 'Markdown' }),
           disable_web_page_preview: true,
@@ -639,17 +639,18 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
 
   /**
    * Send a test notification
+   * @param {{botToken?: string, chatId?: string}} [draft]
    * @returns {Promise<{success: boolean, error?: string}>}
    */
-  const sendTest = () => trackSend((async () => {
-    config = getNotificationConfig();
+  const sendTest = (draft) => trackSend((async () => {
+    const telegram = { ...getNotificationConfig().telegram, ...draft };
 
-    if (!config.telegram.botToken || !config.telegram.chatId) {
+    if (!telegram.botToken || !telegram.chatId) {
       return { success: false, error: 'Bot token and chat ID are required' };
     }
 
-    const result = await attemptTelegramSend('🧪 *Critical Mass* - Test notification\nTelegram integration is working!', true);
-    return result.ok ? { success: true } : { success: false, error: result.desc };
+    const result = await attemptTelegramSend('🧪 *Critical Mass* - Test notification\nTelegram integration is working!', true, telegram);
+    return result.ok ? { success: true } : { success: false, error: draft ? 'Telegram rejected the test or could not be reached. Check the bot token and chat ID.' : result.desc };
   })());
 
   /**
