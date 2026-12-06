@@ -188,4 +188,23 @@ describe('gateway shutdown owns admitted work', () => {
     const gateway = config.apps.find((app) => app.name === 'critical-mass');
     assert.ok(gateway.kill_timeout > SHUTDOWN_TIMEOUT_MS);
   });
+
+  it('stopProducers runs all stops synchronously and awaits async producer flushes', async () => {
+    const { stopProducers } = require('../src/gateway-features');
+    const flush = deferred();
+    const order = [];
+    const result = stopProducers([
+      ['first', () => { order.push('first'); }],
+      ['async-flush', () => {
+        order.push('flush-start');
+        return flush.promise.then(() => { order.push('flush-done'); });
+      }],
+      ['last', () => { order.push('last'); }],
+    ]);
+    assert.deepEqual(order, ['first', 'flush-start', 'last'], 'all stop() calls initiate synchronously in order');
+    assert.equal(typeof result?.then, 'function');
+    flush.resolve();
+    await result;
+    assert.deepEqual(order, ['first', 'flush-start', 'last', 'flush-done']);
+  });
 });

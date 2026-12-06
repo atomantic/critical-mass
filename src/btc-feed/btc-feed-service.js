@@ -299,7 +299,7 @@ const createBtcFeedService = (io, {
     for (const source of sources) source.close();
     if (recordSeconds) {
       flushSeconds(true);
-      seconds.flush?.();
+      return seconds.flush?.();
     }
   };
 

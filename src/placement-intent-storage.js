@@ -256,6 +256,27 @@ const recordPlacementIntentAsync = async (descriptor) => {
   return intent;
 };
 
+/**
+ * Atomically verify no blocking placement intents exist and persist a new
+ * intent under one async lock acquisition. Prevents a concurrent caller from
+ * marking an intent unresolved between the pre-check and the persist write
+ * across an `await` boundary. Callers should flush deferred removals beforehand
+ * so they never re-enter the lock.
+ * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('./types').DcaSellCoverage}} descriptor
+ * @returns {Promise<{blocked: true, blocking: Array<Object>} | {blocked: false, intent: Object}>}
+ */
+const recordPlacementIntentIfUnblockedAsync = async (descriptor) => {
+  const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLockAsync(file, () => {
+    const existing = loadPlacementIntentsFresh(file);
+    const blocking = existing.filter(isBlockingPlacementIntent);
+    if (blocking.length > 0) return { blocked: /** @type {const} */ (true), blocking };
+    savePlacementIntents([...existing, intent], exchange, pair);
+    return { blocked: /** @type {const} */ (false), intent };
+  });
+};
+
 const applyIntentPatchLocked = (file, exchange, pair, intentId, patch) => {
   const intents = loadPlacementIntentsFresh(file);
   const index = intents.findIndex(i => i?.id === intentId);
@@ -531,6 +552,7 @@ module.exports = {
   savePlacementIntents,
   recordPlacementIntent,
   recordPlacementIntentAsync,
+  recordPlacementIntentIfUnblockedAsync,
   updatePlacementIntent,
   updatePlacementIntentAsync,
   markPlacementIntentUnresolved,
