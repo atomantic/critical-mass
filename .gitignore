@@ -12,6 +12,7 @@ admin/dist/
 tmp-*
 *.png
 !docs/*.png
+!umbrel/gallery/*.png
 .ghostty-theme
 .claude/
 .antigravitycli/

@@ -13,6 +13,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const { PORTS } = require('../ecosystem.config.cjs');
 
@@ -86,5 +87,32 @@ describe('Umbrel packaging contract', () => {
     assert.equal(contract.manifestPort, PORTS.API, 'umbrel-app.yml port must match the gateway port');
     assert.equal(contract.composeOverridesPort, false,
       'docker-compose.yml must not override PORT; the proxy contract relies on the image default');
+  });
+
+  it('references tracked files for the gallery screenshots hosted on main', () => {
+    const gallery = capture(read('umbrel/umbrel-app.yml'), /^gallery:\s*\n((?:  - [^\n]+\n)+)/m,
+      'gallery in umbrel/umbrel-app.yml');
+    const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
+      cwd: REPO_ROOT, encoding: 'utf8',
+    }).split('\0'));
+
+    for (const entry of gallery.trimEnd().split('\n')) {
+      const url = new URL(entry.trim().slice(2));
+      assert.equal(url.origin, 'https://raw.githubusercontent.com');
+      const file = capture(decodeURIComponent(url.pathname),
+        /^\/atomantic\/critical-mass\/main\/(.+)$/, 'repository file on main');
+      assert.ok(tracked.has(file), `gallery screenshot must be tracked: ${file}`);
+      assert.ok(fs.statSync(path.join(REPO_ROOT, file)).isFile(), `gallery screenshot is missing: ${file}`);
+    }
+  });
+
+  it('bounds Docker stdout and stderr logs for the web service', () => {
+    const web = capture(read('umbrel/docker-compose.yml'),
+      /^  web:[ \t]*\n((?:^ {4}[^\n]*\n|^\n)*)/m, 'web service');
+    const logging = capture(web, /^    logging:[ \t]*\n((?:^ {6}[^\n]*\n)+)/m, 'web logging');
+    assert.match(logging, /^      driver: json-file$/m);
+    const options = capture(logging, /^      options:[ \t]*\n((?:^ {8}[^\n]*\n)+)/m, 'web logging options');
+    assert.match(options, /^        max-size: "10m"$/m);
+    assert.match(options, /^        max-file: "5"$/m);
   });
 });
