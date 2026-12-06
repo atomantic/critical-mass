@@ -20,8 +20,8 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const MAX_QUOTES = 500;
 const RANGES = [2000, 500];
-/** BTC dollars a side when no quote is fresh: the median of past fills. */
-const DEFAULT_HALF_SPREAD = { 2000: 35, 500: 0 };
+/** BTC dollars a side without a fresh quote: $35 from past fills, scaled to $500 and rounded up. */
+const DEFAULT_HALF_SPREAD = { 2000: 35, 500: 10 };
 const QUOTE_FRESH_MS = DAY_MS;
 const MAX_HALF_SPREAD = 200;
 /** Every $2000 quote seen had a spread; a smaller one is a misread and would hide the cost. */

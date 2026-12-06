@@ -1,0 +1,2 @@
+- UpDown now includes app entry spreads in contract scores, estimates a $10 half-spread for $500 contracts without a fresh quote, and settles predictions at the first knockout.
+- Scorecard Analysis keeps settlement ranges across dates and shows matching perp accuracy counts and trends. Adaptive weights adjust more gradually, and live metrics report the latest recorded signal.

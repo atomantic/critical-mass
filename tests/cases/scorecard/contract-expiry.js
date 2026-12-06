@@ -67,6 +67,53 @@ describe('contract scorecard settles at configured expiry', () => {
     assert.equal(buildContractOutcomeRecord({ ...prediction, price: 120 }, 125, opts), null, 'entry already outside the range')
   })
 
+  it('prices the entry spread in both directions, with a default for older snapshots', () => {
+    const opts = { ts: new Date(expiry).toISOString() }
+    const up = {
+      ...makePrediction(expiry),
+      price: 61_000,
+      contract: { expiry, target: 62_000, stop: 60_000, range: 2000, direction: 'up' },
+    }
+    const down = { ...up, contract: { ...up.contract, target: 60_000, stop: 62_000, direction: 'down' } }
+    assert.equal(buildContractOutcomeRecord(up, 61_030, opts).contractOutcome, 'loss')
+    assert.equal(buildContractOutcomeRecord(down, 60_970, opts).contractOutcome, 'loss')
+    assert.equal(buildContractOutcomeRecord(up, 61_045, opts).contractOutcome, 'win')
+    assert.equal(buildContractOutcomeRecord({
+      ...up, contract: { ...up.contract, halfSpread: 50 },
+    }, 61_045, opts).contractOutcome, 'loss')
+  })
+
+  it('snapshots the observed entry spread before the quote changes', async (t) => {
+    const now = Date.parse('2026-01-01T00:00:00.000Z')
+    t.mock.timers.enable({ apis: ['Date'], now })
+    const records = []
+    const expiry = now + 60_000
+    const contract = { target: 61_250, stop: 60_750, range: 500, direction: 'up', expiry }
+    let halfSpread = 25
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit() {} }) },
+      scorecardDir: '/dev/null/updown-scorecard',
+      lastPriceFn: () => 61_000,
+      contractFn: () => contract,
+      getContractHalfSpread: range => {
+        assert.equal(range, 500)
+        return halfSpread
+      },
+      journalWriter: async record => { records.push(record) },
+    })
+    t.after(() => scorecard.stop())
+    await scorecard.start(() => null)
+    scorecard.recordPrediction({ type: 'STRONG_BUY', score: 50 }, 'signal_change')
+    assert.deepEqual(scorecard.getMetrics().lastPrediction, {
+      ts: new Date(now).toISOString(), price: 61_000, direction: 'up', signalType: 'STRONG_BUY',
+    })
+    halfSpread = 0
+    scorecard.observePrice(61_020, expiry)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(records.find(r => r.type === 'prediction').contract.halfSpread, 25)
+    assert.equal(records.find(r => r.window === 'contract').contractOutcome, 'loss')
+  })
+
   it('uses the first price at or after expiry and does not duplicate a settled contract', () => {
     const prediction = makePrediction(expiry)
     const before = { type: 'prediction', id: 'before', ts: new Date(expiry - 1_000).toISOString(), price: 95, compositeDirection: 'neutral' }
@@ -107,6 +154,19 @@ describe('contract scorecard settles at configured expiry', () => {
     ])
     const { elapsed: [settlement] } = planContractRecovery(journal, expiry)
     assert.equal(settlement.knockout, 'stop')
+  })
+
+  it('recovers a queued prediction whose clock slightly leads the recorded first touch', () => {
+    const queued = { ...makePrediction(expiry), ts: new Date(predictionTs + 62_000).toISOString() }
+    const marker = {
+      type: 'contract_knockout', ts: new Date(predictionTs + 60_000).toISOString(),
+      price: 90, contract: queued.contract,
+    }
+    const now = predictionTs + 90_000
+    const plan = planContractRecovery(collectRecoveryJournal([queued, marker], now), now)
+    assert.equal(plan.pending.length, 0)
+    assert.equal(plan.elapsed.length, 1)
+    assert.equal(plan.elapsed[0].knockout, 'stop')
   })
 
   it('keeps a knocked-out listing closed after restart even when the original entries aged out', () => {

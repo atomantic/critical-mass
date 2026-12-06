@@ -162,9 +162,9 @@ export default function ScorecardAnalysis() {
               subtext={data.perpAnalysis ? `${data.perpAnalysis.wins}W / ${data.perpAnalysis.losses}L` : null}
             />
             <StatCard
-              label="Directional Accuracy"
+              label="Perp Directional Accuracy"
               value={s.perpDirectionalAccuracy != null ? `${s.perpDirectionalAccuracy}%` : null}
-              subtext={`${s.outcomes} options-style outcomes`}
+              subtext={s.perpDirectionalOutcomes != null ? `${s.perpDirectionalOutcomes} scored windows` : null}
             />
             <StatCard label="Predictions" value={s.predictions} />
             <StatCard
@@ -174,13 +174,13 @@ export default function ScorecardAnalysis() {
           </div>
 
           {/* Accuracy Over Time */}
-          {data.accuracyOverTime?.length > 0 && (
+          {data.perpAccuracyOverTime?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-sm font-semibold mb-3">Accuracy Over Time</h2>
+              <h2 className="text-sm font-semibold mb-3">Perp Directional Accuracy Over Time</h2>
               <div className="h-48">
                 <CartesianChart
-                  ariaLabel="Accuracy Over Time chart"
-                  data={data.accuracyOverTime}
+                  ariaLabel="Perp Directional Accuracy Over Time chart"
+                  data={data.perpAccuracyOverTime}
                   height="100%"
                   grid={GRID}
                   xAxis={HOUR_X_AXIS}

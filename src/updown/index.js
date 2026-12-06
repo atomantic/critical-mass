@@ -41,6 +41,16 @@ const createFeature = (ctx, built) => {
     DATA_DIR,
     logger: createContextLogger({ module: 'cryptocom-candles' }),
   });
+  // Share the app's recorded spreads between scorecard entries and the Up-dip books.
+  const upDipLogger = createContextLogger({ module: 'up-dip' });
+  const appQuotes = createAppQuotes({
+    statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
+    readJSON,
+    writeJSON,
+    getLatest: btcFeedService.getLatest,
+    logger: upDipLogger,
+  });
+  const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const updownService = createUpDownService(io, {
     exchangeIPCMap, readJSON, writeJSON, DATA_DIR,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
@@ -52,6 +62,7 @@ const createFeature = (ctx, built) => {
     },
     setPriceSource: setUpDownPriceSource,
     isMaintenanceActive,
+    getContractHalfSpread: getUpDipHalfSpread,
     // Built below; read when a reset is requested.
     upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow }),
   });
@@ -59,15 +70,6 @@ const createFeature = (ctx, built) => {
 
   // Paper-only Up dip recommendations (no order paths): Crypto.com index candles, the app's
   // spread and listed contracts, with Coinbase as a second witness for bound touches.
-  const upDipLogger = createContextLogger({ module: 'up-dip' });
-  const appQuotes = createAppQuotes({
-    statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
-    readJSON,
-    writeJSON,
-    getLatest: btcFeedService.getLatest,
-    logger: upDipLogger,
-  });
-  const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const getCoinbaseCandles = (tf) => (candleCache.isSeeded('coinbase') ? candleCache.getCandles('coinbase', tf) : []);
   const upDipArchiveDir = path.join(DATA_DIR, 'updown', 'archive');
   // The operator's own contract, entered by hand: exit advice only, no order paths.

@@ -104,6 +104,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
  * @param {typeof createSignalEngine} [deps.createSignalEngine] - signal engine factory (tests)
+ * @param {(range: number) => number|undefined} [deps.getContractHalfSpread] - app quote spread
  * @param {typeof createScorecard} [deps.createScorecard] - scorecard factory (tests)
  * @returns {Object}
  */
@@ -162,6 +163,7 @@ const createUpDownService = (io, deps) => {
     io,
     lastPriceFn: () => isFreshPrice(lastPrice, lastTickAt) ? lastPrice : null,
     contractFn: () => contract,
+    getContractHalfSpread: deps.getContractHalfSpread,
     recentTicksFn: () => tickBuffer,
     perpBook,
     scorecardDir,
