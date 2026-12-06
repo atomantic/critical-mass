@@ -903,6 +903,43 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     const [reconciled] = await clock.run(adapter.getReconciliationFills('BTC-USD', createdMs));
     assert.ok(Math.abs(reconciled.fee - 6) < 1e-12);
     assert.equal(reconciled.feeCurrency, 'USD');
+
+    // Symbols whose base ends in 'G' (e.g. PAXGUSD) must split as PAXG/USD,
+    // not PAX/GUSD (which would misclassify a USD fee as a third currency).
+    const paxgUsdFeeTrade = makeTrade({
+      tid: 2004,
+      order_id: 703,
+      symbol: 'paxgusd',
+      type: 'Buy',
+      price: '2500.00',
+      amount: '0.2',
+      fee_amount: '1.25',
+      fee_currency: 'USD',
+      timestampms: createdMs + 1000,
+    });
+    const paxgBaseFeeTrade = makeTrade({
+      tid: 2005,
+      order_id: 704,
+      symbol: 'paxgusd',
+      type: 'Buy',
+      price: '2500.00',
+      amount: '0.2',
+      fee_amount: '0.001',
+      fee_currency: 'PAXG',
+      timestampms: createdMs + 1000,
+    });
+    installFetchMock((endpoint, payload) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: payload.order_id, symbol: 'PAXGUSD', timestampms: createdMs, executed_amount: '0.2' };
+      }
+      if (endpoint === '/v1/mytrades') return [paxgUsdFeeTrade, paxgBaseFeeTrade];
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const [paxgUsdFill] = await clock.run(adapter.getOrderFills('703'));
+    assert.equal(paxgUsdFill.netFee, 1.25);
+    const [paxgBaseFill] = await clock.run(adapter.getOrderFills('704'));
+    assert.ok(Math.abs(paxgBaseFill.netFee - 2.5) < 1e-12);
   });
 
   it('converts third-currency fees via ticker and fails closed with feePriceUnavailable when unavailable', async (t) => {

@@ -1,5 +1,8 @@
 // @ts-check
-const GEMINI_QUOTES = ['GUSD', 'USDC', 'USDT', 'USD', 'EUR', 'GBP', 'SGD', 'BTC', 'ETH'];
+// Match config-schema.js quote suffixes: never match 'GUSD' before 'USD',
+// otherwise base assets ending in 'G' (e.g. PAXGUSD, OMGUSD, USDGUSD) would
+// mis-split into PAX/GUSD instead of PAXG/USD.
+const GEMINI_QUOTES = ['USDC', 'USDT', 'USD', 'EUR', 'GBP', 'SGD', 'BTC', 'ETH'];
 
 /**
  * Convert a standard product ID to a Gemini symbol.
