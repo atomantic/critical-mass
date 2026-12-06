@@ -389,4 +389,22 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     assert.deepEqual(agg.processTick(50, 500, 99), []);
     assert.equal(agg.getCandles('1m')[0].volume, 2);
   });
+
+  it('prevents trades older than seededAsOf from overwriting a promoted 1m REST close (#2819)', () => {
+    const agg = createCandleAggregator();
+    const bucketStart = 300_000;
+    const fetchedAt = 320_000;
+    agg.seedCandles('1m', [
+      { open: 100, high: 102, low: 99, close: 101, volume: 10, timestamp: bucketStart },
+    ], fetchedAt, { boundaryInclusive: true, seededAsOf: fetchedAt });
+
+    // Late trade from 5s before the REST fetch must not overwrite close 101.
+    agg.processTick(98, fetchedAt - 5_000, 0);
+    assert.equal(agg.getCurrentCandle('1m').close, 101);
+    assert.equal(agg.getCurrentCandle('1m').low, 98);
+
+    // Newer trade after fetchedAt updates close.
+    agg.processTick(103, fetchedAt + 2_000, 1);
+    assert.equal(agg.getCurrentCandle('1m').close, 103);
+  });
 });
