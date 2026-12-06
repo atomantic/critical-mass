@@ -464,14 +464,16 @@ const createEntryEvaluator = ({
     const assetQty = positionSizer.calculateBTCQuantity(sizing.sizeUsdc, getMarketState().bid);
     const riskCheck = riskManager.canPlaceEntry(positionState, assetQty, sizing.sizeUsdc);
 
-    // Handle cycle buys auto-reset (time-based reset after being at max limit)
+    if (!reportEntryRiskCheck(riskCheck)) return;
+
+    // Handle cycle buys auto-reset (time-based reset after being at max limit).
+    // Runs only after the risk check passes so a drawdown pause or exposure cap
+    // never resets cycleBuys while entries are blocked (mirrors ladder mode).
     if (riskCheck.shouldResetCycleBuys) {
       logger.info(`🔄 [${exchange}] Cycle buys auto-reset triggered, resetting buys ${positionState.cycleBuys} -> 0`);
       // Record the ledger's buy count so a restart's re-derive keeps the reset (#2487)
       applyCycleBuysAutoReset(positionState, fillLedger);
     }
-
-    if (!reportEntryRiskCheck(riskCheck)) return;
 
     // Check for zero/budget-exhausted (with spam protection)
     if (sizing.sizeUsdc <= 0) {
