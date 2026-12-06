@@ -2,14 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const intervalUtils = require('../src/interval-utils');
-const { normalizeConfig } = intervalUtils;
-
-describe('interval-utils exports', () => {
-  it('keeps only normalizeConfig', () => {
-    assert.deepEqual(Object.keys(intervalUtils), ['normalizeConfig']);
-  });
-});
+const { normalizeIntervalConfig: normalizeConfig } = require('../src/config-utils');
 
 // ============================================================================
 // normalizeConfig

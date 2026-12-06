@@ -11,6 +11,22 @@ const pathsModule = require('./paths');
 const { jsonReadError } = require('./json-diagnostics');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, deepMerge, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');
 const { isPlainObject } = require('./value-guards');
+const { createContextLogger } = require('./logger');
+
+const configReloadLogger = createContextLogger({ module: 'config-utils' });
+
+/**
+ * @param {ReturnType<typeof import('./json-diagnostics').jsonReadError>} diagnostic
+ * @param {string} configFile
+ */
+const reportReloadFailure = (diagnostic, configFile) => {
+  configReloadLogger.warn(`⚠️ [config] reload failed (${diagnostic.message}) — STILL USING LAST-GOOD CONFIG; repair ${configFile}`, {
+    error: diagnostic.message,
+    code: diagnostic.code,
+    configFile,
+    usingLastGoodConfig: true,
+  });
+};
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const EXAMPLE_CONFIG_FILE = path.join(__dirname, '..', 'config.example.json');
@@ -305,4 +321,5 @@ module.exports = {
   loadConfigReadOnly,
   loadConfig,
   getDefaultPair,
+  reportReloadFailure,
 };

@@ -13,8 +13,7 @@ const {
 
 /**
  * @typedef {object} BuyBookingDeps
- * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedBuyFills
+ * @property {Omit<import('./regime-engine-context').FundContext, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').FundContext['orphanGate'], 'blocks'>}} ctx
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
@@ -28,13 +27,13 @@ const {
  * @param {BuyBookingDeps} deps
  */
 const createBuyBooking = ({
-  core: {
+  ctx: {
     exchange, baseCurrency, config, logger, positionState, fillLedger,
-    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    pendingMergeTpOrders, recentlyProcessedBuyFills, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     saveLiveState, cancelBodyTpForReplace, placeBodyTp,
     orphanGate = { blocks: () => false },
   },
-  recentlyProcessedBuyFills, completeMergeSnapshot,
+  completeMergeSnapshot,
   bookMergeTpCancelExecution, placeBodyTpWithRetry, sizeBodyTpAt, calculateDynamicTpPercent,
 }) => {
   /**

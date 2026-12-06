@@ -14,10 +14,10 @@ const { createInitialRegimePositionState } = require('../src/regime-state-store'
 const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { createNewBody } = require('../src/celestial-hierarchy');
 
-/** @typedef {import('../src/regime-reconcile').ReconcileCore} ReconcileCore */
+/** @typedef {import('../src/regime-reconcile').ReconcileContext} ReconcileContext */
 /** @typedef {import('../src/regime-reconcile').ReconcileLoopDeps} ReconcileLoopDeps */
 /** @typedef {import('./helpers/exchange-adapter-fixture').AdapterFixture} AdapterFixture */
-/** @typedef {Partial<ReconcileCore & Omit<ReconcileLoopDeps, 'core'|'recentlyProcessedFills'>>} FixtureOverrides */
+/** @typedef {Partial<Omit<ReconcileContext, 'recentlyProcessedFills'> & Omit<ReconcileLoopDeps, 'ctx'> & {recentlyProcessedFills: Set<string>}>} FixtureOverrides */
 
 /** @param {{id: string, tpOrderId: string} & Partial<import('../src/celestial-hierarchy').CelestialBody>} overrides */
 const bodyFixture = (overrides) => {
@@ -62,7 +62,6 @@ const make = (overrides = {}) => {
     engineLocks,
     sizeBodyTpAt: /** @type {ReconcileLoopDeps['sizeBodyTpAt']} */ (() => ({ sellQty: 1, holdbackQty: 0, fullQtyFallback: false, incrementApplied: true })),
     recentlyProcessedFills: new Set(), incompleteFillRetries: new Map(),
-    getIsRunning: () => live.isRunning,
     getAdapter: () => exchangeAdapterFixture(live.adapter),
     getOrderExecutor: () => live.orderExecutor,
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
@@ -77,14 +76,18 @@ const make = (overrides = {}) => {
     ...overrides,
   };
   const {
-    healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
+    healthMonitor,
     restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill, knownTpCancelExecution,
     bookTpCancelExecution, reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
     retryOrphanRectification, sizeBodyTpAt,
-    ...core
+    ...ctxRest
   } = deps;
+  const ctx = {
+    ...ctxRest,
+    get isRunning() { return 'isRunning' in overrides ? overrides.isRunning : live.isRunning; },
+  };
   const api = createReconcileLoop({
-    core, healthMonitor, recentlyProcessedFills, incompleteFillRetries, getIsRunning,
+    ctx, healthMonitor,
     restoredEntryStaleMs, stampKnownFilledSize, handleOrderFill,
     knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt, reconcilePendingPlacements,
     completeOwedCycleReset, recheckOrphanGate, retryOrphanRectification,

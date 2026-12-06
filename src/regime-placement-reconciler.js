@@ -10,8 +10,8 @@
  * the engine-lock acquisition at its call sites (reconcileTick and the
  * `regime:reconcile-placement-intent` IPC handler).
  *
- * `getPositionState`, `getOrderExecutor` and `getAdapter` are accessors because
- * the engine reassigns those bindings (state reloads, executor swaps).
+ * `ctx` (FundContext) provides `positionState` (stable identity across
+ * `replacePositionState`), `getOrderExecutor` and `getAdapter`.
  */
 
 const {
@@ -36,19 +36,17 @@ const PLACEMENT_EVIDENCE_INTERVAL_MS = 5 * 60_000;
 
 /**
  * @typedef {object} PlacementReconcilerDeps
- * @property {Pick<import('./regime-engine-context').RegimeEngineCore, 'exchange'|'pair'|'productId'|'isDryRun'|'getOrderExecutor'|'getAdapter'|'fillLedger'|'logger'|'saveLiveState'>} core
- * @property {() => import('./types').RegimePositionState} getPositionState
+ * @property {Pick<import('./regime-engine-context').FundContext, 'exchange'|'pair'|'productId'|'isDryRun'|'positionState'|'getOrderExecutor'|'getAdapter'|'fillLedger'|'logger'|'saveLiveState'>} ctx
  */
 
 /**
  * @param {PlacementReconcilerDeps} deps
  */
 const createPlacementReconciler = ({
-  core: {
-    exchange, pair, productId, isDryRun, getOrderExecutor, getAdapter, fillLedger, logger,
+  ctx: {
+    exchange, pair, productId, isDryRun, positionState, getOrderExecutor, getAdapter, fillLedger, logger,
     saveLiveState,
   },
-  getPositionState,
 }) => {
   // Rate limit for the "placements blocked by an unresolved intent" log line.
   let placementBlockLoggedAt = 0;
@@ -105,7 +103,6 @@ const createPlacementReconciler = ({
   };
 
   const adoptEntryPlacement = (intent, found) => {
-    const positionState = getPositionState();
     const adopted = getOrderExecutor().adoptPlacement(found, intent);
     if (!positionState.pendingEntryOrders) positionState.pendingEntryOrders = [];
     if (!positionState.pendingEntryOrders.some(e => e.orderId === found.orderId)) {
@@ -122,7 +119,6 @@ const createPlacementReconciler = ({
   };
 
   const adoptLadderPlacement = (intent, found) => {
-    const positionState = getPositionState();
     const adopted = getOrderExecutor().adoptPlacement(found, intent);
     positionState.pendingLadderOrders ||= [];
     if (!positionState.pendingLadderOrders.some(o => o.orderId === found.orderId)) {
@@ -149,7 +145,6 @@ const createPlacementReconciler = ({
    * @returns {PlacementAdoption}
    */
   const adoptBodyTpPlacement = (intent, found) => {
-    const positionState = getPositionState();
     const body = (positionState.celestialBodies || []).find(b => b.id === intent.bodyId);
     if (!body) return { success: false, error: 'No position owner exists for this placement; the intent remains unresolved' };
     if (body.tpOrderId && body.tpOrderId !== found.orderId) return { success: false, error: 'The position already owns another TP; reconcile the exchange orders before adopting this placement' };

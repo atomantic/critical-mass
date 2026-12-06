@@ -63,7 +63,6 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     getAdapter: () => adapter,
     getOrderExecutor: () => executor,
     getPriceIncrement: () => 0.01,
-    getProductDetails: () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     restoredEntryStaleMs: () => 60_000,
     calculateDynamicTpPercent: () => 1,
@@ -87,16 +86,16 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
   };
   const {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger: coreFillLedger,
-    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    pendingMergeTpOrders, completedMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     cancelBodyTpForReplace, placeBodyTp, orphanGate, saveLiveState,
     ...specific
   } = deps;
-  const core = {
+  const ctx = {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger: coreFillLedger,
-    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    pendingMergeTpOrders, completedMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     cancelBodyTpForReplace, placeBodyTp, orphanGate, saveLiveState,
   };
-  return { api: createStartupRecovery({ core, ...specific }), calls, positionState, fillLedger: coreFillLedger, executor, setAdapter: (v) => { adapter = v; } };
+  return { api: createStartupRecovery({ ctx, ...specific }), calls, positionState, fillLedger: coreFillLedger, executor, setAdapter: (v) => { adapter = v; } };
 };
 
 describe('createStartupRecovery (issue #1601)', () => {

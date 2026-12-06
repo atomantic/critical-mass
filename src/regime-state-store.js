@@ -9,7 +9,7 @@
  */
 
 const { createInitialCelestialState, migrateFromLegacy } = require('./celestial-hierarchy');
-const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
+const { DEFAULT_MAX_USDC_DEPLOYED } = require('./config-schema');
 const fundStateStorage = require('./fund-state-storage');
 const { getRegimeStateFile, saveRegimeState } = fundStateStorage;
 

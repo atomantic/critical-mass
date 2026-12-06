@@ -28,11 +28,15 @@ const makeHarness = (assetQty, baseMinSize = '0.29', { baseIncrement = '0.01', a
     'trade-events': (actual) => ({ ...actual, tradeEvents: { emitTradeEvent: (...args) => events.push(args[3]) } }),
   });
   const { placeBodyTp, planBodyTp, sizeBodyTpAt } = createTpPlacement({
-    core: {
+    ctx: {
       exchange: 'test', baseCurrency: 'TEST', isDryRun: false, config, positionSizer,
       logger: { info: message => logs.push(message), warn() {} },
       positionState: { celestialBodies: [body] },
       fillLedger: { annotateFillsByOrderIds: (...args) => annotations.push(args) },
+      tpPlacementInFlight: inFlight,
+      marketState: { recentSwing: 0, lastPrice: avgPrice },
+      macroRegime: null,
+      productDetails: { baseMinSize, baseIncrement },
       getOrderExecutor: () => ({
         // The trailing options bag carries the ownership handoff, not order shape.
         placeBodyTpOrder: async (...args) => {
@@ -47,10 +51,7 @@ const makeHarness = (assetQty, baseMinSize = '0.29', { baseIncrement = '0.01', a
       orphanGate: { blocks: () => false, describeFor: () => '' },
     },
     // A zero swing makes the dynamic TP percent the configured minimum.
-    regimeDetector: { getMode: () => 'RANGE' }, getMacroRegime: () => null,
-    tpPlacementInFlight: inFlight, dustWaitLoggedQty: new Map(),
-    getMarketState: () => ({ recentSwing: 0, lastPrice: avgPrice }),
-    getProductDetails: () => ({ baseMinSize, baseIncrement }),
+    regimeDetector: { getMode: () => 'RANGE' },
     saveLiveStateGuarded: () => true,
   });
   return { body, calls, logs, events, annotations, inFlight, placeBodyTp, planBodyTp, sizeBodyTpAt, positionSizer };

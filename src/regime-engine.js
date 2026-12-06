@@ -61,7 +61,7 @@ const { createStartupRecovery } = require('./regime-startup-recovery');
 const { createOperatorActions } = require('./regime-operator-actions');
 const { createReconcileLoop } = require('./regime-reconcile');
 const { createOrphanGate } = require('./orphan-gate');
-const { createEntryEvaluator, CAP_ALERT_LABELS } = require('./regime-entry');
+const { createEntryEvaluator } = require('./regime-entry');
 const { createTpPlacement } = require('./regime-tp-placement');
 const { createRecoveryPass } = require('./regime-recovery-pass');
 const { handBackRecoveryBodies } = require('./recovery-targets');
@@ -70,7 +70,7 @@ const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('./shared-utils');
 const { createContextLogger } = require('./logger');
-const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
+const { DEFAULT_MAX_USDC_DEPLOYED } = require('./config-schema');
 const { createEngineLocks, FILL_DRAIN_MS } = require('./engine-locks');
 const { classifyResetSupersession, selectCarryForwardBuys } = require('./regime-cycle-reset');
 const { createTtlStore } = require('./ttl-store');
@@ -159,7 +159,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // per-tick caller cannot flood the log.
   const LOOKUP_WARN_INTERVAL_MS = 60_000;
   const lookupWarnedAt = new Map();
-  /** @type {import('./regime-engine-context').RegimeEngineCore['lookupOrNull']} */
+  /** @type {import('./regime-engine-context').FundContext['lookupOrNull']} */
   const lookupOrNull = (label, subject, lookup) => lookup.catch(err => {
     const key = `${label}:${subject}`;
     const now = Date.now();
@@ -294,7 +294,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const riskManager = createRiskManager(exchange, config, productId);
 
   // State (initialized before executor so dry-run can reference marketState)
-  let marketState = createInitialMarketState();
+  const marketState = createInitialMarketState();
   const tradeWindow = createTradeWindow(3 * 60 * 1000);
   Object.defineProperty(marketState, 'trades', { enumerable: false, get: tradeWindow.getTrades });
   const positionState = createInitialPositionState();
@@ -316,17 +316,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   /** @type {import('./types').ProductIncrements|null} */
   let productDetails = null; // Cached from start() (or the metrics-tick retry) for min-order-size checks
 
-  // Entry-block kinds (risk-manager reason prefixes, e.g. 'drawdown_paused')
-  // already logged for the current block episode. Entries are evaluated on
-  // every tick, so a persistent block would otherwise log several times a
-  // second. A kind is forgotten once a check no longer reports it.
-  let loggedEntryBlockKinds = new Set();
-  // Track if budget exhausted warning has been logged (to avoid log spam)
-  let budgetExhaustedWarningLogged = false;
-  // Cap types (CAP_ALERT_LABELS keys) currently blocking entries and already
-  // announced as cap_reached. A type leaves the set as soon as an entry check
-  // no longer reports it, so re-entering that cap alerts again (issue #1030).
-  let announcedCaps = new Set();
   // Notifications advertise an HOURLY summary; the summary log itself runs on
   // every metrics tick, so the event is throttled separately.
   let lastHourlySummaryEventAt = Date.now();
@@ -527,6 +516,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Bumped by every stop(). A writer parked at the backup fence compares it
   // after the park to tell whether the engine was stopped meanwhile.
   let stopGeneration = 0;
+  // Number of cycle turnovers resetCycleLocked has performed. A reset with a
+  // captured baseline compares it (not the cycle id, which an operator
+  // recalculation can rename) to tell whether an earlier reset closed its cycle.
+  let cycleResetGeneration = 0;
+  // Whether the latest metrics candle fetch failed (a degraded exchange); the
+  // recovery pass holds off until a fetch succeeds.
+  let lastMetricsFetchFailed = false;
   // Entry admission (#1009). An entry evaluation captures this generation
   // before its balance preflight; stop() and close() bump it synchronously and
   // a successful start opens a fresh one, so an evaluation still awaiting the
@@ -690,15 +686,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     isTracked: isAttachedBodyTp,
   });
 
-  // Transition-only logging guards (#187). These states persist across many
-  // updateMetrics cycles (a body lacking a TP, a sub-min "dust" body waiting to
-  // consolidate, a low-balance entry pause), so logging them every ~60s cycle
-  // floods the log with identical lines. We log on state CHANGE only — control
-  // flow / trading behavior is unchanged; the placement/entry attempts still run
-  // every cycle so the state recovers the moment it can.
+  // Transition-only logging guard (#187) for bodies currently lacking a TP.
   let lastTpNeedKey = null;            // sorted body-ids currently lacking a TP
-  const dustWaitLoggedQty = new Map(); // bodyId -> last-logged sub-min rounded qty
-  let lowBalancePauseLogged = false;   // true while inside an already-logged low-balance pause
 
   // Race 3: Merge-snapshot maps for fills arriving after body removal during merges
   // tpOrderId → body snapshot (active during merge operation)
@@ -956,11 +945,22 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
   };
 
-  // Late-bound callbacks are read only when a satellite invokes them.
-  /** @satisfies {import('./regime-engine-context').RegimeEngineCore} */
-  const core = {
+  // Cohesive per-fund context passed to every satellite. Live mutable runtime
+  // fields are exposed as read-only getters so satellites read current state
+  // without per-field closure thunks.
+  /** @satisfies {import('./regime-engine-context').FundContext} */
+  const fundContext = {
     exchange, pair, productId, baseCurrency, fundLabel, isDryRun, config, logger,
-    positionState, fillLedger, positionSizer, engineLocks, orphanGate, pendingMergeTpOrders,
+    positionState, marketState, fillLedger, positionSizer, engineLocks, orphanGate,
+    tpPlacementInFlight, pendingMergeTpOrders, completedMergeTpOrders,
+    recentlyProcessedFills, recentlyProcessedBuyFills, recentlyProcessedSellFills,
+    incompleteFillRetries,
+    get isRunning() { return isRunning; },
+    get macroRegime() { return macroRegime; },
+    get productDetails() { return productDetails; },
+    get cycleResetGeneration() { return cycleResetGeneration; },
+    get flashCancelSweep() { return flashCancelSweep; },
+    get lastMetricsFetchFailed() { return lastMetricsFetchFailed; },
     getAdapter: () => adapter,
     getOrderExecutor: () => orderExecutor,
     getPriceIncrement: () => priceIncrement,
@@ -968,6 +968,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     saveLiveState: () => saveLiveState(),
     placeBodyTp: (body) => placeBodyTp(body),
     cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
+    clearDustWaitLog: (bodyId) => clearDustWaitLog(bodyId),
   };
 
   // State persistence (dry-run + live save/load, SIGUSR1 reload, realized-P&L refresh).
@@ -979,11 +980,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     refreshRealizedFromCyclePairs, syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
     saveLiveState, saveLiveStateGuarded, reloadStateFromDisk, loadLiveState, flushDeferredSave,
   } = createEngineStatePersistence({
-    core,
+    ctx: fundContext,
     replacePositionState, createInitialPositionState,
     tpOptimizer, sizeOptimizer, regimeDetector, healthMonitor,
-    getMacroRegime: () => macroRegime,
-    tpPlacementInFlight,
     isExtendInFlight: () => isExtendInFlight(),
     persistEpisodeState: () => persistEpisodeState(),
     restoreEpisodeState: (saved) => restoreEpisodeState(saved),
@@ -1514,13 +1513,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
   };
 
-  const { recoverUnbookedOwnedEntryTranches, sealLegacyClosure } = createEntryTrancheRecovery({ core });
+  const { recoverUnbookedOwnedEntryTranches, sealLegacyClosure } = createEntryTrancheRecovery({ ctx: fundContext });
 
   // The booking paths call back into fill dispatch for execution discovered
   // during a TP cancel. Late calls also read the active placement functions.
   const { handleBuyOrderFill, retireTrackedEntry } = createBuyBooking({
-    core,
-    recentlyProcessedBuyFills, completeMergeSnapshot,
+    ctx: fundContext,
+    completeMergeSnapshot,
     bookMergeTpCancelExecution: (body, snapshot, execution, context) =>
       bookMergeTpCancelExecution(body, snapshot, execution, context),
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
@@ -1529,9 +1528,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   });
   const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
     createFillHandler({
-      core,
+      ctx: fundContext,
       FillValidationError,
-      isBodyTpSellOrder, fencedWrite, handleBuyOrderFill, completeMergeSnapshot, completedMergeTpOrders,
+      isBodyTpSellOrder, fencedWrite, handleBuyOrderFill, completeMergeSnapshot,
       handleSellOrderFill: (fillData, dedupRef, keepEntryTracked, evidence) =>
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
@@ -1679,8 +1678,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const restoreEpisodeState = (saved) => {
     if (!saved) return;
     hydrateDrawdownState(saved.drawdownGuard);
-    announcedCaps = new Set(Array.isArray(saved.announcedCaps)
-      ? saved.announcedCaps.filter(key => Object.hasOwn(CAP_ALERT_LABELS, key)) : []);
+    entryEvaluator.restoreAnnouncedCaps(saved.announcedCaps);
     if (typeof saved.lastHourlySummaryEventAt === 'number' && Number.isFinite(saved.lastHourlySummaryEventAt)) {
       lastHourlySummaryEventAt = saved.lastHourlySummaryEventAt;
     }
@@ -1689,7 +1687,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   /** Mirror all restart-sensitive episodes on every save, including shutdown. */
   const persistEpisodeState = () => {
     persistDrawdownState();
-    positionState.announcedCaps = [...announcedCaps];
+    positionState.announcedCaps = entryEvaluator.getAnnouncedCaps();
     positionState.lastHourlySummaryEventAt = lastHourlySummaryEventAt;
   };
 
@@ -1728,10 +1726,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (result.isPaused !== wasPaused && !isDryRun) saveLiveStateGuarded('drawdown-guard');
     return result;
   };
-
-  // Whether the latest metrics candle fetch failed (a degraded exchange); the
-  // recovery pass holds off until a fetch succeeds.
-  let lastMetricsFetchFailed = false;
 
   /**
    * Update volatility metrics via REST API
@@ -2227,21 +2221,15 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
   // per-body TP (sized after the tier holdback) with its single retry, and
-  // placeTakeProfitOrder, which places every body's missing TP. The in-flight
-  // placement guard and the dust-wait log map are the engine's own, passed by
-  // reference. Built here, after every collaborator it captures is declared
-  // and before the dry-run fill handlers, the reconcile loop, startup recovery
-  // and the operator actions, which all take these functions.
+  // placeTakeProfitOrder, which places every body's missing TP. Owns the
+  // dust-wait log throttle (`dustWaitLoggedQty`) internally.
   const {
     calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
     planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    clearDustWaitLog, getDustWaitLoggedQty, setDustWaitLoggedQty,
   } = createTpPlacement({
-    core,
+    ctx: fundContext,
     regimeDetector,
-    getMacroRegime: () => macroRegime,
-    tpPlacementInFlight, dustWaitLoggedQty,
-    getMarketState: () => marketState,
-    getProductDetails: () => productDetails,
     saveLiveStateGuarded,
   });
 
@@ -2308,12 +2296,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     });
   };
 
-  /**
-   * Number of cycle turnovers resetCycleLocked has performed. A reset with a
-   * captured baseline compares it (not the cycle id, which an operator
-   * recalculation can rename) to tell whether an earlier reset closed its cycle.
-   */
-  let cycleResetGeneration = 0;
   // The generation that closed each cycle. An operator turnover can supersede
   // a queued TP reset without making that TP close a duplicate, and a later TP
   // can close a different cycle before an earlier timed-out reset returns, so
@@ -2400,14 +2382,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     positionState.anchorPrice = 0;
     positionState.scalingDisabled = false;
     positionState.scalingDisabledReason = null;
-    loggedEntryBlockKinds = new Set();
-    budgetExhaustedWarningLogged = false;
-    announcedCaps = new Set();
-    // Reset the low-balance pause throttle on cycle reset too (not only on the
-    // funded-entry path): an earlier guard (risk/budget) can return before the
-    // balance preflight, so without this a recovered-then-redrained wallet could
-    // suppress the next distinct low-balance episode's log (#187 review).
-    lowBalancePauseLogged = false;
+    entryEvaluator.resetCycleLatches();
 
     // Position totals come only from the remaining bodies (zeros when none).
     const bodies = positionState.celestialBodies || [];
@@ -2540,9 +2515,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Set up dry-run callbacks now that all functions are defined
   if (isDryRun) {
     const { onBuyFill, onSellFill } = createDryRunFillHandlers({
-      core,
+      ctx: fundContext,
       celestialHierarchy, tradeEvents,
-      getPositionState: () => positionState,
       resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
       saveDryRunState, resaveAfterSizeOptimizerDryRun,
       roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
@@ -2917,9 +2891,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Sell settlement shares the engine's ledger, fill dedup and merge snapshots.
   // Read the active executor on demand so startup and test swaps stay visible.
   const { handleSellOrderFill } = createSellFillBooking({
-    core,
+    ctx: fundContext,
     callbacks,
-    recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
     isBodyTpSellOrder, bookTpCancelExecution,
     recordBodyFillForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
     resetCycle, getState,
@@ -2929,8 +2902,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const {
     reconcilePlacementIntent, recoverPlacementIntent, reconcilePendingPlacements, blockingPlacementIntents,
   } = createPlacementReconciler({
-    core,
-    getPositionState: () => positionState,
+    ctx: fundContext,
   });
 
   // The reconcile loop (regime-reconcile): one pass and the steps it dispatches,
@@ -2942,10 +2914,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     catchUpTerminalEntry, reconcileEntryFills, sweepOrphanedSavedOrders,
     reconcileBodyTps, reconcileTick,
   } = createReconcileLoop({
-    core,
+    ctx: fundContext,
     healthMonitor,
-    recentlyProcessedFills, incompleteFillRetries,
-    getIsRunning: () => isRunning,
     restoredEntryStaleMs, stampKnownFilledSize,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt,
     reconcilePendingPlacements, completeOwedCycleReset, recheckOrphanGate,
@@ -2956,10 +2926,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Built here, after every collaborator it captures is declared; startImpl
   // only reaches it once start() runs, after the factory has returned.
   const startupRecovery = createStartupRecovery({
-    core,
+    ctx: fundContext,
     replacePositionState, createInitialPositionState,
-    completedMergeTpOrders,
-    getProductDetails: () => productDetails,
     restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
     planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
@@ -3096,7 +3064,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // the stale peak/pause right back into the fresh state (issue #742).
       riskManager.resetDrawdown();
       riskManager.resetCycleTracking();
-      announcedCaps.clear();
+      entryEvaluator.clearAnnouncedCaps();
       lastHourlySummaryEventAt = Date.now();
       // Clear saved state file
       dryRunState.clearState(exchange, pair);
@@ -3207,31 +3175,16 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   // Entry evaluation (regime-entry): the mode-aware trigger, the reactive and
-  // ladder entry paths and executeEntry. handleTicker still decides when an
-  // evaluation runs and wraps it in the backup fence; the entry and ladder
-  // locks and the admission captures are the engine's own. The log / alert
-  // latches stay here (a cycle reset clears them, the episode state persists
-  // announcedCaps), so the evaluator reads and replaces them through accessors.
-  // Built here, after every collaborator it captures is declared.
-  const { evaluateEntryTrigger, evaluateLadderEntry } = createEntryEvaluator({
-    core,
+  // ladder entry paths and executeEntry. Owns its log / alert latches
+  // internally; cycle reset and episode persistence call its latch methods.
+  const entryEvaluator = createEntryEvaluator({
+    ctx: fundContext,
     exchangeConfig, fundEventData,
     healthMonitor, tailEvents, regimeDetector, riskManager, ladderCalculator,
-    getMacroRegime: () => macroRegime,
-    getMarketState: () => marketState,
-    getCycleResetGeneration: () => cycleResetGeneration,
-    getFlashCancelSweep: () => flashCancelSweep,
-    getLoggedEntryBlockKinds: () => loggedEntryBlockKinds,
-    setLoggedEntryBlockKinds: (v) => { loggedEntryBlockKinds = v; },
-    getBudgetExhaustedWarningLogged: () => budgetExhaustedWarningLogged,
-    setBudgetExhaustedWarningLogged: (v) => { budgetExhaustedWarningLogged = v; },
-    getAnnouncedCaps: () => announcedCaps,
-    setAnnouncedCaps: (v) => { announcedCaps = v; },
-    getLowBalancePauseLogged: () => lowBalancePauseLogged,
-    setLowBalancePauseLogged: (v) => { lowBalancePauseLogged = v; },
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
   });
+  const { evaluateEntryTrigger, evaluateLadderEntry } = entryEvaluator;
 
   // Operator-triggered actions (position update/recalc, roll-up / Collapse All,
   // cycle reset, TP edits, ladder preview/rebuild/cancel, body inject/extend).
@@ -3244,14 +3197,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
-    core,
+    ctx: fundContext,
     callbacks,
     riskManager, ladderCalculator,
-    getMacroRegime: () => macroRegime,
-    dustWaitLoggedQty, tpPlacementInFlight,
-    getIsRunning: () => isRunning,
-    getMarketState: () => marketState,
-    getCycleResetGeneration: () => cycleResetGeneration,
     captureEntryAdmission, getState, getStatus,
     bookMergeTpCancelExecution, completeMergeSnapshot,
     placeBodyTpWithRetry,
@@ -3264,15 +3212,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // bodies' sells, then auto-collapse one same-target group. Run by
   // reconcileThenEnsureTp after each live reconcile tick.
   const { runRecoveryPass } = createRecoveryPass({
-    core, planBodyTp,
-    getMacroRegime: () => macroRegime,
-    getMarketState: () => marketState,
-    tpPlacementInFlight,
+    ctx: fundContext,
+    planBodyTp,
     // Forwarded: createOperatorActions types its actions as bare Functions.
     manualMergeBody: (bodyId, opts) => manualMergeBody(bodyId, opts),
-    getIsRunning: () => isRunning,
     isSafeMode: () => healthMonitor.getState().mode === 'SAFE',
-    didLastMetricsFetchFail: () => lastMetricsFetchFailed,
   });
 
   fillLedger.setBuyCorrectionHandler(correction => {
@@ -3425,8 +3369,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       getIncompleteFillRetryCount: (dedupKey) => incompleteFillRetries.get(dedupKey) || 0,
       getFlags: () => ({ isRunning, dustMergeRetryAfter, ...engineLocks.getFlags() }),
       consolidateDustBodies,
-      getDustWaitLoggedQty: () => new Map(dustWaitLoggedQty),
-      setDustWaitLoggedQtyForTest: (bodyId, qty) => dustWaitLoggedQty.set(bodyId, qty),
+      getDustWaitLoggedQty,
+      setDustWaitLoggedQtyForTest: setDustWaitLoggedQty,
       mergeBody: _mergeBodyImpl,
       handleOrderFill,
       handlePolledFill: (orderId, status) => liveCallbacks.onFillDetected(orderId, status),
@@ -3485,9 +3429,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       ensureTakeProfitPlaced,
       planBodyTp,
       placeBodyTp,
-      recheckOrphanGate,
       refreshDrawdownGuard,
-      getOrderExecutor: core.getOrderExecutor,
+      getOrderExecutor: fundContext.getOrderExecutor,
       resetCycle: () => resetCycle(),
       // A reset that timed out on the ladder lock and proceeded unserialised.
       resetCycleUnserialised: (opts = {}) => resetCycleLocked(null, opts.resetKind || 'close'),

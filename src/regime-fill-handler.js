@@ -38,14 +38,13 @@ const cancelPartialFillOrder = async (deps, orderId) => {
 
 /**
  * @typedef {object} FillHandlerDeps
- * @property {Pick<import('./regime-engine-context').RegimeEngineCore, 'exchange'|'productId'|'baseCurrency'|'fundLabel'|'logger'|'positionState'|'fillLedger'|'getAdapter'|'getOrderExecutor'|'saveLiveState'> & {engineLocks: Pick<import('./regime-engine-context').RegimeEngineCore['engineLocks'], 'withFillGate'>, orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {Pick<import('./regime-engine-context').FundContext, 'exchange'|'productId'|'baseCurrency'|'fundLabel'|'logger'|'positionState'|'fillLedger'|'completedMergeTpOrders'|'getAdapter'|'getOrderExecutor'|'saveLiveState'> & {engineLocks: Pick<import('./regime-engine-context').FundContext['engineLocks'], 'withFillGate'>, orphanGate?: Pick<import('./regime-engine-context').FundContext['orphanGate'], 'blocks'>}} ctx
  * @property {typeof import('./fill-ledger').FillValidationError} FillValidationError
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {<T>(label: string, run: () => Promise<T>) => Promise<T>} fencedWrite
  * @property {ReturnType<typeof import('./regime-buy-booking').createBuyBooking>['handleBuyOrderFill']} handleBuyOrderFill
  * @property {ReturnType<typeof import('./regime-sell-fill').createSellFillBooking>['handleSellOrderFill']} handleSellOrderFill
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
  */
 
 /**
@@ -56,14 +55,14 @@ const cancelPartialFillOrder = async (deps, orderId) => {
  * @param {FillHandlerDeps} deps
  */
 const createFillHandler = ({
-  core: {
+  ctx: {
     exchange, productId, baseCurrency, fundLabel, logger, positionState, engineLocks, fillLedger,
-    getAdapter, getOrderExecutor, saveLiveState,
+    completedMergeTpOrders, getAdapter, getOrderExecutor, saveLiveState,
     orphanGate = { blocks: () => false },
   },
   FillValidationError,
   isBodyTpSellOrder, fencedWrite,
-  handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot, completedMergeTpOrders,
+  handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot,
 }) => {
   /** orderId -> filled size last deferred, so the deferral logs once per advance */
   const gatedPartialLogged = new Map();

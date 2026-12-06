@@ -7,12 +7,13 @@ const { getBaseCurrency, getQuoteCurrency } = require('../src/config-utils');
 // Evaluate the actual entrypoint, allowing only inert producers: no adapters,
 // migrations, credentials, network or data writes can escape this sandbox.
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
-const runCli = async (argv, productId = 'BTC-USDC', { layoutCurrent = true } = {}) => {
+const runCli = async (argv, productId = 'BTC-USDC', { layoutCurrent = true, funds = null } = {}) => {
   const output = [];
   const errors = [];
   const calls = [];
   let exitCode = 0;
-  const config = { productId, enabled: true, dryRun: true, totalAllocation: 100 };
+  const fundList = funds || [{ exchange: 'coinbase', pair: productId, productId, enabled: true, dryRun: true, totalAllocation: 100 }];
+  const configuredExchanges = [...new Set(fundList.map(f => f.exchange))];
   const modules = {
     './src/runtime-env': { loadRuntimeEnv: () => {} },
     './src/layout-preflight': { guardCurrentLayout: () => {
@@ -27,8 +28,13 @@ const runCli = async (argv, productId = 'BTC-USDC', { layoutCurrent = true } = {
         getProductIncrements: async pid => ({ id: pid, status: 'online' }),
       }),
     },
-    './src/config-utils': { getConfiguredExchanges: () => ['coinbase'],
-      getExchangeConfig: () => config, getBaseCurrency, getQuoteCurrency },
+    './src/config-utils': {
+      getConfiguredExchanges: () => configuredExchanges,
+      getConfiguredFunds: () => fundList.map(({ exchange, pair }) => ({ exchange, pair })),
+      getFundConfig: (exchange, pair) => fundList.find(f => f.exchange === exchange && (!pair || f.pair === pair)) || fundList[0],
+      getBaseCurrency,
+      getQuoteCurrency,
+    },
   };
   vm.runInNewContext(source, {
     require: name => { assert.ok(Object.hasOwn(modules, name), `Unexpected require: ${name}`); return modules[name]; },
@@ -98,4 +104,42 @@ test('debug stops before any output when the layout preflight fails', async () =
   assert.equal(exitCode, 1);
   assert.deepEqual(calls, [['layout-preflight']]);
   assert.ok(!output.includes('Debug: Account Information'));
+});
+
+test('debug inspects all configured funds on a multi-fund exchange and deduplicates shared currencies', async () => {
+  const { output, errors, exitCode } = await runCli(['debug', '--exchange', 'coinbase'], 'BTC-USDC', {
+    funds: [
+      { exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', dryRun: false },
+      { exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', dryRun: true },
+      { exchange: 'coinbase', pair: 'SOL-USD', productId: 'SOL-USD', dryRun: true },
+    ],
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(exitCode, 0);
+  assert.equal(output.match(/--- USDC Balance ---/g)?.length, 1);
+  assert.equal(output.match(/--- USD Balance ---/g)?.length, 1);
+  assert.ok(output.includes('--- BTC Balance ---'));
+  assert.ok(output.includes('--- ETH Balance ---'));
+  assert.ok(output.includes('--- SOL Balance ---'));
+  assert.ok(output.includes('--- Product: BTC-USDC ---'));
+  assert.ok(output.includes('--- Product: ETH-USDC ---'));
+  assert.ok(output.includes('--- Product: SOL-USD ---'));
+});
+
+test('exchanges lists every fund on a multi-fund exchange', async () => {
+  const { output, exitCode } = await runCli(['exchanges'], 'BTC-USDC', {
+    funds: [
+      { exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', dryRun: false },
+      { exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', dryRun: true },
+    ],
+  });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(output.split('\n').filter(Boolean), [
+    '=== Configured Exchanges ===',
+    'coinbase:',
+    '  Product [BTC-USDC]: BTC-USDC',
+    '  Dry-Run [BTC-USDC]: false',
+    '  Product [ETH-USDC]: ETH-USDC',
+    '  Dry-Run [ETH-USDC]: true',
+  ]);
 });

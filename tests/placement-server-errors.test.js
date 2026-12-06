@@ -213,9 +213,9 @@ for (const c of cases) {
           const position = {};
           const handedOff = [];
           const reconciler = createPlacementReconciler({
-            getPositionState: () => position,
-            core: {
+            ctx: {
               exchange: c.name, pair: product, productId: product, isDryRun: false,
+              positionState: position,
               getAdapter: () => adapter,
               getOrderExecutor: () => ({ capabilities: { liveReconciliation: true },
                 adoptPlacement: (found) => {

@@ -79,11 +79,7 @@ const make = (overrides = {}) => {
     cycleResetGeneration: 0,
     flashCancelSweep: null,
     blockingIntents: [],
-    // The latches the engine owns and clears on a cycle reset.
-    loggedEntryBlockKinds: new Set(),
-    budgetExhaustedWarningLogged: false,
-    announcedCaps: new Set(),
-    lowBalancePauseLogged: false,
+    macroRegime: null,
   };
   const riskCheck = { allowed: true, reason: '' };
   const deps = {
@@ -99,7 +95,6 @@ const make = (overrides = {}) => {
     healthMonitor: { canPlaceEntry: () => ({ allowed: true }) },
     tailEvents: { canPlaceEntry: () => ({ allowed: true }) },
     regimeDetector: { allowsEntries: () => true, getMode: () => 'HARVEST' },
-    getMacroRegime: () => null,
     positionSizer: {
       calculateEntrySize: () => { calls.push('calculateEntrySize'); return { sizeUsdc: 10 }; },
       calculateBTCQuantity: (sizeUsdc, price) => sizeUsdc / price,
@@ -113,18 +108,7 @@ const make = (overrides = {}) => {
     ladderCalculator: { getSummary: () => 'summary' },
     getAdapter: () => live.adapter,
     getOrderExecutor: () => live.orderExecutor,
-    getMarketState: () => live.marketState,
     getPriceIncrement: () => live.priceIncrement,
-    getCycleResetGeneration: () => live.cycleResetGeneration,
-    getFlashCancelSweep: () => live.flashCancelSweep,
-    getLoggedEntryBlockKinds: () => live.loggedEntryBlockKinds,
-    setLoggedEntryBlockKinds: (v) => { live.loggedEntryBlockKinds = v; },
-    getBudgetExhaustedWarningLogged: () => live.budgetExhaustedWarningLogged,
-    setBudgetExhaustedWarningLogged: (v) => { live.budgetExhaustedWarningLogged = v; },
-    getAnnouncedCaps: () => live.announcedCaps,
-    setAnnouncedCaps: (v) => { live.announcedCaps = v; },
-    getLowBalancePauseLogged: () => live.lowBalancePauseLogged,
-    setLowBalancePauseLogged: (v) => { live.lowBalancePauseLogged = v; },
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     blockingPlacementIntents: () => live.blockingIntents,
     captureEntryAdmission: () => { calls.push('captureEntryAdmission'); return () => true; },
@@ -136,24 +120,33 @@ const make = (overrides = {}) => {
     },
     abandonLadderPlacedAcrossReset: async (generation, label) => { calls.push(['abandonLadderPlacedAcrossReset', generation, label]); return false; },
     saveLiveState: () => { calls.push('saveLiveState'); },
+    macroRegime: undefined,
     ...overrides,
   };
   const {
     exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
+    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger, macroRegime: macroOver,
     ...specific
   } = deps;
-  const core = {
+  if (macroOver !== undefined) live.macroRegime = macroOver;
+  const ctx = {
     exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
     getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
+    get marketState() { return live.marketState; },
+    get macroRegime() { return live.macroRegime; },
+    get cycleResetGeneration() { return live.cycleResetGeneration; },
+    get flashCancelSweep() { return live.flashCancelSweep; },
   };
-  return { api: createEntryEvaluator({ core, ...specific }), calls, logs, positionState, live, locks, riskCheck };
+  return { api: createEntryEvaluator({ ctx, ...specific }), calls, logs, positionState, live, locks, riskCheck };
 };
 
 describe('createEntryEvaluator (issue #1980)', () => {
   it('exposes the engine-facing entry points and the cap alert labels', () => {
     const { api } = make();
-    assert.deepEqual(Object.keys(api).sort(), ['evaluateEntryTrigger', 'evaluateLadderEntry']);
+    assert.deepEqual(Object.keys(api).sort(), [
+      '_test', 'clearAnnouncedCaps', 'evaluateEntryTrigger', 'evaluateLadderEntry',
+      'getAnnouncedCaps', 'resetCycleLatches', 'restoreAnnouncedCaps',
+    ]);
     assert.deepEqual(CAP_ALERT_LABELS, {
       asset_cap_exceeded: 'Asset', usdc_cap_exceeded: 'USDC', cycle_buys_limit_reached: 'Cycle buys',
     });
@@ -231,12 +224,11 @@ describe('createEntryEvaluator (issue #1980)', () => {
       await api.evaluateEntryTrigger();
       await api.evaluateEntryTrigger();
       assert.equal(logs.filter(([, message]) => message.includes('Entry blocked')).length, 1);
-      assert.deepEqual([...live.announcedCaps], ['usdc_cap_exceeded']);
-      assert.deepEqual([...live.loggedEntryBlockKinds], ['usdc_cap_exceeded']);
+      assert.deepEqual(api.getAnnouncedCaps(), ['usdc_cap_exceeded']);
+      assert.deepEqual([...api._test.getLoggedEntryBlockKinds()], ['usdc_cap_exceeded']);
       assert.equal(capEvents.length, 1);
-      // The engine clears the latches on a cycle reset: the same cap alerts and logs again.
-      live.announcedCaps = new Set();
-      live.loggedEntryBlockKinds = new Set();
+      // Clearing the latches on a cycle reset lets the same cap alert and log again.
+      api.resetCycleLatches();
       await api.evaluateEntryTrigger();
       assert.equal(logs.filter(([, message]) => message.includes('Entry blocked')).length, 2);
       assert.equal(capEvents.length, 2);
@@ -245,22 +237,22 @@ describe('createEntryEvaluator (issue #1980)', () => {
       riskCheck.allowed = true;
       riskCheck.reason = '';
       await api.evaluateEntryTrigger();
-      assert.equal(live.announcedCaps.size, 0);
-      assert.equal(live.loggedEntryBlockKinds.size, 0);
+      assert.equal(api.getAnnouncedCaps().length, 0);
+      assert.equal(api._test.getLoggedEntryBlockKinds().size, 0);
     } finally {
       tradeEvents.off('trade', onTrade);
     }
   });
 
   it('an exhausted budget logs once until the engine clears the latch', async () => {
-    const { api, logs, live } = make({
+    const { api, logs } = make({
       positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 0 }), calculateBTCQuantity: () => 0 },
     });
     await api.evaluateEntryTrigger();
     await api.evaluateEntryTrigger();
     assert.equal(logs.filter(([, message]) => message.includes('Budget exhausted')).length, 1);
-    assert.equal(live.budgetExhaustedWarningLogged, true);
-    live.budgetExhaustedWarningLogged = false;
+    assert.equal(api._test.getBudgetExhaustedWarningLogged(), true);
+    api.resetCycleLatches();
     await api.evaluateEntryTrigger();
     assert.equal(logs.filter(([, message]) => message.includes('Budget exhausted')).length, 2);
   });
@@ -284,7 +276,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
     const { api, calls, logs, live } = make();
     live.adapter = { getAccountBalance: async () => ({ available: 0.5 }) };
     await api.evaluateEntryTrigger();
-    assert.equal(live.lowBalancePauseLogged, true);
+    assert.equal(api._test.getLowBalancePauseLogged(), true);
     assert.equal(logs.filter(([, message]) => message.includes('below min order')).length, 1);
     assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
   });
@@ -318,7 +310,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
   it('halts automatic entries at zero macro size, including a halt during preflight', async () => {
     let sizeMult = 0;
     const macroRegime = { getMultipliers: () => ({ sizeMult, tpMult: 1, offsetMult: 1 }) };
-    const { api, calls, live } = make({ getMacroRegime: () => macroRegime });
+    const { api, calls, live } = make({ macroRegime });
     await api.evaluateEntryTrigger();
     await api.evaluateLadderEntry();
     assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'getAccountBalance'));
@@ -388,7 +380,7 @@ describe('reactive entry budget clamp (issue #2520)', () => {
     const ctx = make({
       config,
       riskManager: realRisk(config),
-      getMacroRegime: () => ({ getMode: () => 'ACCUMULATION', getMultipliers: () => ({ sizeMult: macroMult, tpMult: 1, offsetMult: 1 }) }),
+      macroRegime: { getMode: () => 'ACCUMULATION', getMultipliers: () => ({ sizeMult: macroMult, tpMult: 1, offsetMult: 1 }) },
       positionSizer: { calculateEntrySize: () => ({ sizeUsdc: sizerSize }), calculateBTCQuantity: (usdc, price) => usdc / price },
     });
     Object.assign(ctx.positionState, positionPatch);
@@ -460,7 +452,7 @@ describe('ladder entry risk caps (issue #2520)', () => {
     positionState.cycleBuys = 3;
     await api.evaluateLadderEntry();
     assert.equal(placedRungs(calls), 2);
-    assert.equal(live.announcedCaps.size, 0);
+    assert.equal(api.getAnnouncedCaps().length, 0);
   });
 
   it('places nothing and alerts once when the cycle buys limit is reached', async () => {

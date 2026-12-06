@@ -478,7 +478,7 @@ describe('a drained writer cannot resurrect its pre-restore snapshot', () => {
 describe('settings route is wired to the quiescence gate', () => {
   const { upDipLifecycle } = require('../src/updown/gateway-lifecycle');
   const { feedWriters } = require('../src/btc-feed');
-  const { createGatewayWriters } = require('../src/gateway-writers');
+  const { createGatewayWriters } = require('../src/gateway-features');
   const restoreWriters = (writers) => () => createGatewayWriters(writers(), { reloadOnResume: true });
   const configUtils = require('../src/config-utils');
   const registerSettingsRoutes = require('../src/routes/settings-routes');

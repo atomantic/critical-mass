@@ -17,17 +17,19 @@ const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop };
 
 const makePersistence = ({ isDryRun, positionState, config = {}, executor = {}, ledgerDerived }) => createEngineStatePersistence(/** @type {any} */ ({
-  core: {
+  ctx: {
     exchange: 'coinbase', pair: 'BTC-USDC', baseCurrency: 'BTC', fundLabel: 'x', isDryRun, config, logger,
     positionState,
     fillLedger: { getDerivedRealizedPnL: () => ledgerDerived },
     engineLocks: { isBackupFenced: () => false },
+    tpPlacementInFlight: new Set(),
+    macroRegime: null,
     getOrderExecutor: () => executor,
   },
   replacePositionState: noop, createInitialPositionState: () => ({}),
   tpOptimizer: { exportState: () => ({}) }, sizeOptimizer: { exportState: () => ({}) },
-  regimeDetector: {}, getMacroRegime: () => null, healthMonitor: {},
-  tpPlacementInFlight: new Set(), isExtendInFlight: () => false,
+  regimeDetector: {}, healthMonitor: {},
+  isExtendInFlight: () => false,
   persistEpisodeState: noop, restoreEpisodeState: noop,
 }));
 

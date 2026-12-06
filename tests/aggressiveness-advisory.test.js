@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/aggressiveness-advisory');
+const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/macro-regime');
 const { validateRegimeConfig } = require('../src/config-validator');
 const { validateConfigUpdate } = require('../src/schema-validate');
 const { NOTIFICATION_CONFIG_SCHEMA } = require('../src/config-settings/notification');

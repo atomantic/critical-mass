@@ -23,12 +23,11 @@ const { createIPCClient } = require('./ipc/ipc-client');
 const { forwardIPCEvent } = require('./ipc/realtime-proxy');
 const { createRealtimeBus } = require('./realtime-bus');
 const { createGatewayBackupRunner } = require('./backup-coordinator');
-const { createGatewayWriters } = require('./gateway-writers');
 const { trackPendingWrite } = require('./pending-writes');
 const { maintenanceGuard } = require('./restore-maintenance');
 const { createCandleCache } = require('./candle-cache');
 const { createProviderStore } = require('./ai/provider-store');
-const { createGatewayFeatures, stopProducers } = require('./gateway-features');
+const { createGatewayFeatures, createGatewayWriters, stopProducers } = require('./gateway-features');
 const { createRuntimeHealthMonitor } = require('./runtime-health');
 const { createOperatorAuth } = require('./operator-auth');
 const { resolveListenHosts, createCorsMiddleware, createSecurityHeadersMiddleware, bindGatewayListeners, watchTailscaleListeners } = require('./gateway-listen');
@@ -37,7 +36,27 @@ const { resolveIpcPort } = require('./ipc-port-defaults');
 const { PORTS, apps: pm2Apps } = require('../ecosystem.config.cjs');
 const { createLogRotator, getPm2LogPaths } = require('./log-rotator');
 const { createGatewayShutdown, closeGatewayListeners } = require('./gateway-shutdown');
-const { tightenCredentialFileModes } = require('./credential-permissions');
+
+const IGNORED_CHMOD_ERRORS = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM']);
+
+/** Tighten existing credential files without making startup depend on chmod support. */
+const tightenCredentialFileModes = (dataDir = DATA_DIR) => {
+  const files = [
+    ...exchanges.map(({ name }) => `${name}-keys.json`),
+    'providers.json',
+    'operator-auth.json',
+    'config.json',
+  ];
+  for (const filename of files) {
+    const file = path.join(dataDir, filename);
+    if (!fs.existsSync(file)) continue;
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch (error) {
+      if (!IGNORED_CHMOD_ERRORS.has(/** @type {NodeJS.ErrnoException} */ (error).code || '')) throw error;
+    }
+  }
+};
 
 /**
  * Ordered gateway feature factories. Shared sources register before the
@@ -423,4 +442,4 @@ const createGateway = () => {
   return { app, features, shutdownRoutes, stopProducers: stopFeatureProducers, start, shutdown: gatewayShutdown.shutdown, notifier };
 };
 
-module.exports = { createGateway, GATEWAY_FEATURES };
+module.exports = { createGateway, GATEWAY_FEATURES, tightenCredentialFileModes };

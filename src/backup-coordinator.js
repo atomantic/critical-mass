@@ -5,7 +5,7 @@ const { ENGINE_MAINTENANCE_TTL_MS, DEFAULT_STOP_TIMEOUT_MS, DEFAULT_DRAIN_TIMEOU
 const { getConfiguredExchanges } = require('./config-utils');
 const { drainPendingWrites } = require('./pending-writes');
 const { JOURNAL_WRITE_LABEL } = require('./updown/scorecard');
-const { createGatewayWriters } = require('./gateway-writers');
+const { createGatewayWriters } = require('./gateway-features');
 const { createContextLogger } = require('./logger');
 
 /**

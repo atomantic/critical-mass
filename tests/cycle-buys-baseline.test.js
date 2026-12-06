@@ -105,8 +105,13 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
       maxUsdcDeployed: 1_000_000, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
       maxCycleBuys: 100,
     };
-    const core = {
+    const ctx = {
       exchange: 'coinbase', productId: 'BTC-USD', isDryRun: false, config, logger: noopLogger, positionState,
+      marketState: { spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null },
+      macroRegime: null,
+      cycleResetGeneration: 0,
+      flashCancelSweep: null,
       engineLocks: createEngineLocks({ logWarn() {} }),
       positionSizer: {
         calculateEntrySize: () => ({ sizeUsdc: 10 }),
@@ -123,23 +128,13 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
       saveLiveState: () => {},
       fillLedger,
     };
-    const live = { loggedEntryBlockKinds: new Set(), announcedCaps: new Set() };
     const api = createEntryEvaluator({
-      core, exchangeConfig: { minOrderSize: 0 }, fundEventData: { pair: 'BTC-USD' },
+      ctx, exchangeConfig: { minOrderSize: 0 }, fundEventData: { pair: 'BTC-USD' },
       healthMonitor: { canPlaceEntry: () => ({ allowed: true }) },
       tailEvents: { canPlaceEntry: () => ({ allowed: true }) },
       regimeDetector: { allowsEntries: () => true, getMode: () => 'HARVEST' },
-      getMacroRegime: () => null,
       riskManager,
       ladderCalculator: { getSummary: () => 'summary' },
-      getMarketState: () => ({ spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
-        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null }),
-      getCycleResetGeneration: () => 0, getFlashCancelSweep: () => null,
-      getLoggedEntryBlockKinds: () => live.loggedEntryBlockKinds,
-      setLoggedEntryBlockKinds: (v) => { live.loggedEntryBlockKinds = v; },
-      getBudgetExhaustedWarningLogged: () => false, setBudgetExhaustedWarningLogged: () => {},
-      getAnnouncedCaps: () => live.announcedCaps, setAnnouncedCaps: (v) => { live.announcedCaps = v; },
-      getLowBalancePauseLogged: () => false, setLowBalancePauseLogged: () => {},
       blockingPlacementIntents: () => [],
       captureEntryAdmission: () => () => true, captureReactiveEntryAdmission: () => () => true,
       getAllocatedCapital: () => 0,

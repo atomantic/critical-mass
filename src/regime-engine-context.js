@@ -44,9 +44,14 @@
  */
 
 /**
- * Collaborators shared across the regime engine's satellites. Accessors read
- * the current instance so startup and test swaps are visible to every caller.
- * @typedef {object} RegimeEngineCore
+ * Cohesive per-fund context shared across the regime engine and its satellites.
+ * Holds fund identity, config, durable/runtime state, shared caches/dedup
+ * stores, locks, and live runtime views so satellites do not take dozens of
+ * per-field closure thunks. Live mutable fields (`isRunning`, `macroRegime`,
+ * `productDetails`, `cycleResetGeneration`, `flashCancelSweep`,
+ * `lastMetricsFetchFailed`) are read through `ctx.<field>` on demand rather
+ * than destructured at factory creation time.
+ * @typedef {object} FundContext
  * @property {string} exchange
  * @property {string} pair
  * @property {string} productId
@@ -56,11 +61,24 @@
  * @property {import('./types').RegimeStrategyConfig} config
  * @property {ReturnType<typeof import('./logger').createContextLogger>} logger
  * @property {import('./types').RegimePositionState} positionState
+ * @property {import('./types').MarketState} marketState
  * @property {ReturnType<typeof import('./fill-ledger').createFillLedger>} fillLedger
  * @property {ReturnType<typeof import('./position-sizer').createPositionSizer>} positionSizer
  * @property {ReturnType<typeof import('./engine-locks').createEngineLocks>} engineLocks
  * @property {ReturnType<typeof import('./orphan-gate').createOrphanGate>} orphanGate
+ * @property {Set<string>} tpPlacementInFlight
  * @property {Map<string, MergeSnapshot>} pendingMergeTpOrders
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedFills
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedBuyFills
+ * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedSellFills
+ * @property {Map<string, number>} incompleteFillRetries
+ * @property {boolean} isRunning
+ * @property {ReturnType<typeof import('./macro-regime').createMacroRegime>|null} macroRegime
+ * @property {import('./types').ProductIncrements|null} productDetails
+ * @property {number} cycleResetGeneration
+ * @property {Promise<void>|null} flashCancelSweep
+ * @property {boolean} lastMetricsFetchFailed
  * @property {() => import('./types').ExchangeAdapter} getAdapter
  * @property {() => import('./types').OrderExecutor} getOrderExecutor
  * @property {() => number} getPriceIncrement
@@ -68,6 +86,9 @@
  * @property {() => void} saveLiveState
  * @property {(body: CelestialBody) => Promise<boolean>} placeBodyTp
  * @property {(body: CelestialBody, context: string) => Promise<'cancelled'|'filled'|'unresolved'|'booked'|'booking_failed'>} cancelBodyTpForReplace
+ * @property {(bodyId: string) => void} clearDustWaitLog
  */
+
+/** @typedef {FundContext} RegimeEngineCore */
 
 module.exports = {};

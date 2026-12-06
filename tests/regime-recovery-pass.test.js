@@ -38,15 +38,15 @@ const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
  */
 /**
  * @typedef {Record<string, unknown> & {
- *   config?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore['config']>,
- *   core?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore>,
- *   locks?: Partial<import('../src/regime-recovery-pass').RecoveryPassCore['engineLocks']>
+ *   config?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext['config']>,
+ *   core?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext>,
+ *   locks?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext['engineLocks']>
  * }} RecoveryFixtureOverrides
  */
 /** @param {{bodies?: import('../src/celestial-hierarchy').CelestialBody[], levels?: typeof LEVELS,
  * lastPrice?: number, floors?: Record<string, number>, over?: RecoveryFixtureOverrides}} [options] */
 const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, over = {} } = {}) => {
-  const { config: configOver, core: coreOver, locks: locksOver, ...depsOver } = over;
+  const { config: configOver, core: coreOver, locks: locksOver, tpPlacementInFlight, ...depsOver } = over;
   const clock = { t: 1_000_000 };
   const calls = { cancel: [], place: [], merge: [], getOrder: [], saves: 0 };
   const core = {
@@ -54,6 +54,11 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
     config: { recoveryTargetsEnabled: true, recoveryStrandedPct: 10, recoveryRetargetPct: 1.5, ...configOver },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     positionState: { celestialBodies: bodies },
+    marketState: { lastPrice },
+    macroRegime: { getRecoveryLevels: () => levels },
+    tpPlacementInFlight: /** @type {Set<string>} */ (tpPlacementInFlight) || new Set(),
+    isRunning: true,
+    lastMetricsFetchFailed: false,
     engineLocks: { isMutatingPosition: () => false, withReconcileLock: (fn) => fn(), withMergeLock: (fn) => fn(), ...locksOver },
     orphanGate: { blocks: () => false },
     getAdapter: () => ({ getOrder: async (id) => { calls.getOrder.push(id); return { filledSize: 0 }; } }),
@@ -64,18 +69,13 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
     ...coreOver,
   };
   const pass = createRecoveryPass({
-    core,
+    ctx: core,
     planBodyTp: (b) => ({
       tpPrice: floors[b.id], sellQty: b.assetQty, holdbackQty: 0, finalTpPct: 0,
       tierCfg: getTierConfig(b.tier), fullQtyFallback: null,
     }),
-    getMacroRegime: () => ({ getRecoveryLevels: () => levels }),
-    getMarketState: () => ({ lastPrice }),
-    tpPlacementInFlight: new Set(),
     manualMergeBody: async (id, { targetId, label }) => { calls.merge.push([id, { targetId, label }]); return { success: true, message: 'merged' }; },
-    getIsRunning: () => true,
     isSafeMode: () => false,
-    didLastMetricsFetchFail: () => false,
     now: () => clock.t,
     ...depsOver,
   });
@@ -89,18 +89,16 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
  * goInactive() as a racing operator save or engine stop would.
  */
 const makeGoingInactive = (stop, { over, ...opts }) => {
-  let running = true;
   const warnings = [];
   const goInactive = () => {
     if (stop === 'setting off') harness.core.config.recoveryTargetsEnabled = false;
-    else running = false;
+    else harness.core.isRunning = false;
   };
   const { core: coreOver = {}, ...depsOver } = over(goInactive);
   const harness = make({
     ...opts,
     over: {
       ...depsOver,
-      getIsRunning: () => running,
       core: { logger: { info: () => {}, warn: (m) => warnings.push(m) }, ...coreOver },
     },
   });
@@ -298,10 +296,10 @@ describe('guards', () => {
   const GUARDS = [
     ['disabled', { over: { config: { recoveryTargetsEnabled: false } } }],
     ['dry-run', { over: { core: { isDryRun: true } } }],
-    ['not-running', { over: { getIsRunning: () => false } }],
+    ['not-running', { over: { core: { isRunning: false } } }],
     ['busy', { over: { locks: { isMutatingPosition: () => true } } }],
     ['safe-mode', { over: { isSafeMode: () => true } }],
-    ['metrics-fetch-failed', { over: { didLastMetricsFetchFail: () => true } }],
+    ['metrics-fetch-failed', { over: { core: { lastMetricsFetchFailed: true } } }],
     ['no-levels', { levels: NO_LEVELS }],
     ['no-price', { lastPrice: 0 }],
   ];
@@ -324,7 +322,7 @@ describe('guards', () => {
       const harness = make({ ...workload(), ...opts });
       assertInert(harness, await harness.runRecoveryPass(), reason);
     }
-    const withoutMacro = make({ ...workload(), over: { getMacroRegime: () => null } });
+    const withoutMacro = make({ ...workload(), over: { core: { macroRegime: null } } });
     assertInert(withoutMacro, await withoutMacro.runRecoveryPass(), 'no-levels');
   });
 

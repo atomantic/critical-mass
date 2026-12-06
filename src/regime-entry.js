@@ -18,18 +18,13 @@
  * (`blockingPlacementIntents`). Sizing, the risk-cap check, the balance
  * preflight and the executor call run in the same order.
  *
- * `positionState` is passed directly: the engine keeps one object identity
- * (replacePositionState, #1594). `getAdapter`, `getOrderExecutor`,
- * `getPriceIncrement`, `getCycleResetGeneration` and `getFlashCancelSweep`
- * are accessors because the engine reassigns those bindings (tests swapping
- * the exchange deps, product details, each cycle reset, each flash-cancel
- * sweep); `getMarketState` reads the engine's `let` binding the same way the
- * operator actions do. The log / alert latches
- * (`loggedEntryBlockKinds`, `budgetExhaustedWarningLogged`, `announcedCaps`,
- * `lowBalancePauseLogged`) stay in the engine, which clears them on a cycle
- * reset and persists `announcedCaps` with the episode state; they are read and
- * replaced here through `get*` / `set*` pairs. The insufficient-funds cooldown
- * deadline is used by nothing else, so it lives here.
+ * `ctx` (FundContext) holds fund identity, config, durable/runtime state,
+ * caches, locks, and live runtime views (`ctx.marketState`, `ctx.macroRegime`,
+ * `ctx.cycleResetGeneration`, `ctx.flashCancelSweep`). The entry log / alert
+ * latches (`loggedEntryBlockKinds`, `budgetExhaustedWarningLogged`,
+ * `announcedCaps`, `lowBalancePauseLogged`) and insufficient-funds cooldown
+ * live here in their owning module; the engine resets them on cycle turnover
+ * and reads/restores `announcedCaps` with persisted episode state.
  */
 
 const { getQuoteCurrency } = require('./config-utils');
@@ -56,40 +51,29 @@ const CAP_ALERT_LABELS = {
 };
 
 /**
- * @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore
+ * @typedef {import('./regime-engine-context').FundContext} FundContext
  * @typedef {Pick<import('./types').OrderExecutor, 'getPendingCounts'|'placeEntryBid'|'placeLadderOrders'>} EntryExecutor
- * @typedef {Pick<EngineCore, 'exchange'|'productId'|'isDryRun'|'config'|'logger'|'positionState'|
- *   'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'fillLedger'> & {
+ * @typedef {Pick<FundContext, 'exchange'|'productId'|'isDryRun'|'config'|'logger'|'positionState'|
+ *   'marketState'|'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'fillLedger'|
+ *   'macroRegime'|'cycleResetGeneration'|'flashCancelSweep'> & {
  *   getAdapter: () => {getAccountBalance: (currency: string) => Promise<{available: number}>},
  *   getOrderExecutor: () => EntryExecutor,
- *   positionSizer: Pick<EngineCore['positionSizer'], 'calculateBTCQuantity'> & {
- *     calculateEntrySize: (...args: Parameters<EngineCore['positionSizer']['calculateEntrySize']>) => {sizeUsdc: number}
+ *   positionSizer: Pick<FundContext['positionSizer'], 'calculateBTCQuantity'> & {
+ *     calculateEntrySize: (...args: Parameters<FundContext['positionSizer']['calculateEntrySize']>) => {sizeUsdc: number}
  *   }
- * }} EntryCore
+ * }} EntryContext
  */
 
 /**
  * @typedef {object} EntryEvaluatorDeps
- * @property {EntryCore} core
+ * @property {EntryContext} ctx
  * @property {Pick<import('./types').ExchangeConfig, 'minOrderSize'>} exchangeConfig
  * @property {{pair: string}} fundEventData
  * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
  * @property {ReturnType<typeof import('./tail-events').createTailEventsMonitor>} tailEvents
  * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
- * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
  * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
  * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
- * @property {() => import('./types').MarketState} getMarketState
- * @property {() => number} getCycleResetGeneration
- * @property {() => Promise<void>|null} getFlashCancelSweep
- * @property {() => Set<string>} getLoggedEntryBlockKinds
- * @property {(kinds: Set<string>) => void} setLoggedEntryBlockKinds
- * @property {() => boolean} getBudgetExhaustedWarningLogged
- * @property {(logged: boolean) => void} setBudgetExhaustedWarningLogged
- * @property {() => Set<string>} getAnnouncedCaps
- * @property {(caps: Set<string>) => void} setAnnouncedCaps
- * @property {() => boolean} getLowBalancePauseLogged
- * @property {(logged: boolean) => void} setLowBalancePauseLogged
  * @property {() => ReturnType<typeof import('./placement-intent-storage').getBlockingPlacementIntents>} blockingPlacementIntents
  * @property {() => () => boolean} captureEntryAdmission
  * @property {() => () => boolean} captureReactiveEntryAdmission
@@ -101,27 +85,27 @@ const CAP_ALERT_LABELS = {
 
 /**
  * @param {EntryEvaluatorDeps} deps
- * @returns {{evaluateEntryTrigger: Function, evaluateLadderEntry: Function}}
  */
 const createEntryEvaluator = ({
-  core: {
-    exchange, productId, isDryRun, config, logger, positionState, engineLocks, positionSizer,
-    getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull, saveLiveState, fillLedger,
-  },
+  ctx,
   exchangeConfig, fundEventData,
-  healthMonitor, tailEvents, regimeDetector, getMacroRegime, riskManager, ladderCalculator,
-  getMarketState, getCycleResetGeneration, getFlashCancelSweep,
-  // Log / alert latches owned by the engine (cleared on a cycle reset)
-  getLoggedEntryBlockKinds, setLoggedEntryBlockKinds,
-  getBudgetExhaustedWarningLogged, setBudgetExhaustedWarningLogged,
-  getAnnouncedCaps, setAnnouncedCaps,
-  getLowBalancePauseLogged, setLowBalancePauseLogged,
+  healthMonitor, tailEvents, regimeDetector, riskManager, ladderCalculator,
   blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
   // Ladder helpers shared with the operator's ladder rebuild
   getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   abandonLadderPlacedDuringDrain = async () => false,
-  // State persistence (regime-state-persistence)
 }) => {
+  const {
+    exchange, productId, isDryRun, config, logger, positionState,
+    engineLocks, positionSizer, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, saveLiveState, fillLedger,
+  } = ctx;
+
+  // Log / alert latches owned by entry evaluation (cleared on cycle reset).
+  let loggedEntryBlockKinds = new Set();
+  let budgetExhaustedWarningLogged = false;
+  let announcedCaps = new Set();
+  let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
 
   /**
@@ -141,14 +125,13 @@ const createEntryEvaluator = ({
     // operations all keep running; only NEW entries are held.
     if (blockingPlacementIntents().length > 0) return;
 
-    const marketState = getMarketState();
-    const autoSwitch = getLadderAutoSwitch(config, marketState);
+    const autoSwitch = getLadderAutoSwitch(config, ctx.marketState);
     if (config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
       const { volExpansion, threshold } = autoSwitch;
-      logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${marketState.realizedVol.toFixed(4)} baseline=${marketState.volBaseline.toFixed(4)})`);
+      logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${ctx.marketState.realizedVol.toFixed(4)} baseline=${ctx.marketState.volBaseline.toFixed(4)})`);
     }
 
-    const effectiveMode = resolveEffectiveEntryMode(config, marketState, positionState);
+    const effectiveMode = resolveEffectiveEntryMode(config, ctx.marketState, positionState);
     if (effectiveMode === 'ladder') {
       await evaluateLadderEntry();
     } else {
@@ -166,7 +149,7 @@ const createEntryEvaluator = ({
     if (positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE) return;
     // A flash-cancel sweep is pulling reactive bids (#1028): placing one now
     // would race it. The next tick after the sweep settles re-evaluates.
-    if (getFlashCancelSweep()) return;
+    if (ctx.flashCancelSweep) return;
     const isAdmitted = captureReactiveEntryAdmission();
 
     // Don't place a new reactive entry if there's already a pending entry OR a
@@ -199,10 +182,10 @@ const createEntryEvaluator = ({
 
     // Calculate price move from anchor
     const priceMove = positionState.anchorPrice > 0
-      ? Math.abs(getMarketState().lastPrice - positionState.anchorPrice)
+      ? Math.abs(ctx.marketState.lastPrice - positionState.anchorPrice)
       : Infinity;
 
-    const volTrigger = getMarketState().atr1m > 0 && priceMove >= config.kFactor * getMarketState().atr1m;
+    const volTrigger = ctx.marketState.atr1m > 0 && priceMove >= config.kFactor * ctx.marketState.atr1m;
     const timeTrigger = timeSinceLastEntry >= config.maxIntervalMs;
 
     if (volTrigger || timeTrigger) {
@@ -296,9 +279,9 @@ const createEntryEvaluator = ({
 
       // Quick sanity check - need at least 1 order worth of budget
       if (remainingBudget < config.baseSizeUsdc) {
-        if (!getBudgetExhaustedWarningLogged()) {
+        if (!budgetExhaustedWarningLogged) {
           logger.info(`ℹ️ [${exchange}] Insufficient budget for ladder: $${remainingBudget.toFixed(2)} available (${quoteCurrency}=${availableQuote.toFixed(2)}) < $${config.baseSizeUsdc}`);
-          setBudgetExhaustedWarningLogged(true);
+          budgetExhaustedWarningLogged = true;
         }
         return;
       }
@@ -308,7 +291,7 @@ const createEntryEvaluator = ({
           exchange,
           config,
           positionState,
-          marketState: getMarketState(),
+          marketState: ctx.marketState,
           priceIncrement: getPriceIncrement(),
           remainingBudget,
           riskManager,
@@ -321,9 +304,9 @@ const createEntryEvaluator = ({
         });
         if (!plan.admitted) {
           if (plan.riskCheck) reportEntryRiskCheck(plan.riskCheck);
-          else if (plan.reason === 'empty_ladder' && !getBudgetExhaustedWarningLogged()) {
+          else if (plan.reason === 'empty_ladder' && !budgetExhaustedWarningLogged) {
             logger.info(`ℹ️ [${exchange}] Ladder build produced 0 levels for budget $${remainingBudget.toFixed(2)}`);
-            setBudgetExhaustedWarningLogged(true);
+            budgetExhaustedWarningLogged = true;
           }
           return;
         }
@@ -335,7 +318,7 @@ const createEntryEvaluator = ({
         logger.info(`📊 [${exchange}] Building ladder: ${ladderCalculator.getSummary(ladder)}`);
 
         // Place ladder orders
-        const generationAtPlace = getCycleResetGeneration();
+        const generationAtPlace = ctx.cycleResetGeneration;
         const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
         if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder placement')) return;
         if (await abandonLadderPlacedDuringDrain(result.orders, 'Ladder placement')) return;
@@ -353,11 +336,11 @@ const createEntryEvaluator = ({
         positionState.ladderLowerBound = ladder.lowerBound;
         positionState.pendingLadderOrders = result.orders;
 
-        logger.info(`📊 [${exchange}] Ladder placed: ${result.orders.length} levels from ${fmtPrice(getMarketState().lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`);
+        logger.info(`📊 [${exchange}] Ladder placed: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`);
 
         tradeEvents.emitTradeEvent('ladder_placed', exchange, `${result.orders.length} levels to ${fmtPrice(ladder.lowerBound)}`, {
           levels: result.orders.length,
-          topPrice: getMarketState().lastPrice,
+          topPrice: ctx.marketState.lastPrice,
           bottomPrice: ladder.lowerBound,
           lowerBoundPct: ladder.lowerBoundPct,
           totalBudget: ladder.totalBudget,
@@ -389,11 +372,11 @@ const createEntryEvaluator = ({
       }
     }
     for (const [capKey, { current, limit }] of blocking) {
-      if (!getAnnouncedCaps().has(capKey)) {
+      if (!announcedCaps.has(capKey)) {
         tradeEvents.capReached(exchange, CAP_ALERT_LABELS[capKey], current, limit, fundEventData);
       }
     }
-    setAnnouncedCaps(new Set(blocking.keys()));
+    announcedCaps = new Set(blocking.keys());
   };
 
   /**
@@ -407,17 +390,17 @@ const createEntryEvaluator = ({
     const reason = riskCheck.allowed ? '' : String(riskCheck.reason);
     announceCapTransitions(reason);
     if (riskCheck.allowed) {
-      setLoggedEntryBlockKinds(new Set());
+      loggedEntryBlockKinds = new Set();
       return true;
     }
     // Log once per block episode: only when a new block kind appears, not on
     // every tick while the same caps/pauses persist (values like the drawdown
     // % drift tick to tick, so key on the kind, not the full reason).
     const kinds = new Set(reason.split(',').map((part) => part.trim().split(':')[0]));
-    if ([...kinds].some((kind) => !getLoggedEntryBlockKinds().has(kind))) {
+    if ([...kinds].some((kind) => !loggedEntryBlockKinds.has(kind))) {
       logger.warn(`⚠️ [${exchange}] Entry blocked: ${reason}`);
     }
-    setLoggedEntryBlockKinds(kinds);
+    loggedEntryBlockKinds = kinds;
     return false;
   };
 
@@ -433,7 +416,7 @@ const createEntryEvaluator = ({
     logger.info(`⏸️ [${exchange}] Insufficient funds — pausing entries for ${cooldownMs / 1000}s`);
   };
 
-  const allowsMacroEntries = () => allowsMacroLadderEntries(getMacroRegime);
+  const allowsMacroEntries = () => allowsMacroLadderEntries(() => ctx.macroRegime);
 
   /**
    * Execute entry
@@ -449,11 +432,11 @@ const createEntryEvaluator = ({
       regime,
       cycleBuys: positionState.cycleBuys,
       totalCostBasis: positionState.totalCostBasis,
-      currentPrice: getMarketState().bid,
+      currentPrice: ctx.marketState.bid,
       avgCostBasis: positionState.avgCostBasis,
     });
 
-    const macroRegime = getMacroRegime();
+    const macroRegime = ctx.macroRegime;
     // Apply macro regime size multiplier, then the minimum-size floor / last-order rule
     const macroMult = macroRegime ? macroRegime.getMultipliers() : { sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.0 };
     if (macroMult.sizeMult === 0) return;
@@ -468,7 +451,7 @@ const createEntryEvaluator = ({
     if (autoMult.active && remainingBudget >= minSize) sizing.sizeUsdc = Math.min(sizing.sizeUsdc, remainingBudget);
 
     // Check risk caps
-    const assetQty = positionSizer.calculateBTCQuantity(sizing.sizeUsdc, getMarketState().bid);
+    const assetQty = positionSizer.calculateBTCQuantity(sizing.sizeUsdc, ctx.marketState.bid);
     const riskCheck = riskManager.canPlaceEntry(positionState, assetQty, sizing.sizeUsdc);
 
     if (!reportEntryRiskCheck(riskCheck)) return;
@@ -484,9 +467,9 @@ const createEntryEvaluator = ({
 
     // Check for zero/budget-exhausted (with spam protection)
     if (sizing.sizeUsdc <= 0) {
-      if (!getBudgetExhaustedWarningLogged()) {
+      if (!budgetExhaustedWarningLogged) {
         logger.info(`ℹ️ [${exchange}] Budget exhausted`);
-        setBudgetExhaustedWarningLogged(true);
+        budgetExhaustedWarningLogged = true;
       }
       return;
     }
@@ -507,13 +490,13 @@ const createEntryEvaluator = ({
       // Log once per low-balance episode, not on every cooldown re-trigger — the
       // pause re-fires each cycle while the wallet stays underfunded (#187). The
       // flag resets below once an entry can be funded again.
-      if (!getLowBalancePauseLogged()) {
+      if (!lowBalancePauseLogged) {
         logger.info(`⏸️ [${exchange}] Wallet ${quoteCurrency} balance $${(availableQuote || 0).toFixed(2)} below min order $${minSize} — pausing entries for ${cooldownMs / 1000}s`);
-        setLowBalancePauseLogged(true);
+        lowBalancePauseLogged = true;
       }
       return;
     }
-    setLowBalancePauseLogged(false);
+    lowBalancePauseLogged = false;
     sizing.sizeUsdc = budget.sizeUsdc;
 
     // A stop/close that landed during the balance await closes admission (#1009).
@@ -523,19 +506,19 @@ const createEntryEvaluator = ({
     }
 
     // Dynamic offset based on momentum direction, scaled by the macro offset multiplier
-    const momentumDirection = getMarketState().momentum?.direction || 'neutral';
+    const momentumDirection = ctx.marketState.momentum?.direction || 'neutral';
     const effectiveOffsetBps = entryOffsetBps(momentumDirection, config, macroMult);
 
     // Give the bid time proportional to how far below mid it rests: a deep
     // momentum-down bid on the fixed orderStaleMs timer gets cancelled long
     // before price can plausibly reach it (~8% fill at 18bps/120s), defeating
     // the catch-the-dip intent. Floor orderStaleMs, cap maxIntervalMs.
-    const entryStaleMs = computeAdaptiveStaleMs(effectiveOffsetBps, getMarketState().atr1m, getMarketState().lastPrice, config);
+    const entryStaleMs = computeAdaptiveStaleMs(effectiveOffsetBps, ctx.marketState.atr1m, ctx.marketState.lastPrice, config);
 
     // Place entry with dynamic offset
     let result;
     try {
-      result = await getOrderExecutor().placeEntryBid(sizing.sizeUsdc, getMarketState().bid, getMarketState().ask, 0, effectiveOffsetBps, entryStaleMs, { isAdmitted });
+      result = await getOrderExecutor().placeEntryBid(sizing.sizeUsdc, ctx.marketState.bid, ctx.marketState.ask, 0, effectiveOffsetBps, entryStaleMs, { isAdmitted });
     } catch (err) {
       if (isInsufficientFundsMessage(err.message) || err.status === 406) {
         logInsufficientFundsPause();
@@ -560,7 +543,7 @@ const createEntryEvaluator = ({
     // was pending: the order is live on the exchange and must reconcile.
     if (result.success) {
       positionState.lastEntryTime = Date.now();
-      positionState.anchorPrice = getMarketState().lastPrice;
+      positionState.anchorPrice = ctx.marketState.lastPrice;
 
       // Persist entry order to state for recovery across restarts
       if (!isDryRun) {
@@ -597,7 +580,44 @@ const createEntryEvaluator = ({
     }
   };
 
-  return { evaluateEntryTrigger, evaluateLadderEntry };
+  /** Reset per-cycle log / alert latches on cycle turnover. */
+  const resetCycleLatches = () => {
+    loggedEntryBlockKinds = new Set();
+    budgetExhaustedWarningLogged = false;
+    announcedCaps = new Set();
+    // Reset the low-balance pause throttle on cycle reset too (not only on the
+    // funded-entry path): an earlier guard (risk/budget) can return before the
+    // balance preflight, so without this a recovered-then-redrained wallet could
+    // suppress the next distinct low-balance episode's log (#187 review).
+    lowBalancePauseLogged = false;
+  };
+
+  /** @returns {string[]} */
+  const getAnnouncedCaps = () => [...announcedCaps];
+
+  /** @param {unknown} saved */
+  const restoreAnnouncedCaps = (saved) => {
+    announcedCaps = new Set(Array.isArray(saved)
+      ? saved.filter(key => Object.hasOwn(CAP_ALERT_LABELS, key))
+      : []);
+  };
+
+  const clearAnnouncedCaps = () => { announcedCaps.clear(); };
+
+  return {
+    evaluateEntryTrigger,
+    evaluateLadderEntry,
+    resetCycleLatches,
+    getAnnouncedCaps,
+    restoreAnnouncedCaps,
+    clearAnnouncedCaps,
+    _test: {
+      getLoggedEntryBlockKinds: () => new Set(loggedEntryBlockKinds),
+      getBudgetExhaustedWarningLogged: () => budgetExhaustedWarningLogged,
+      getAnnouncedCaps: () => new Set(announcedCaps),
+      getLowBalancePauseLogged: () => lowBalancePauseLogged,
+    },
+  };
 };
 
 module.exports = { createEntryEvaluator, CAP_ALERT_LABELS };

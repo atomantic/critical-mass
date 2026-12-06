@@ -21,8 +21,26 @@ const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-conversion-transaction');
 const placementIntentStorage = require('../placement-intent-storage');
-const { validateUnaccountedFillsStartDate } = require('../unaccounted-fills-start-date');
 const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
+
+/**
+ * Validate the operator-selected lower bound before an IPC scan reserves a
+ * job slot or reaches an authenticated exchange adapter. No lookback ceiling:
+ * a long-running fund may legitimately scan more than a year of history, and
+ * the scan route is POST-only so a cross-site page cannot start one.
+ * @param {unknown} startDate
+ * @returns {{success: true, startTimestampMs: number}|{success: false, error: string}}
+ */
+const validateUnaccountedFillsStartDate = (startDate) => {
+  if (typeof startDate !== 'string' || !startDate.trim()) {
+    return { success: false, error: 'startDate is required' };
+  }
+  const startTimestampMs = new Date(startDate).getTime();
+  if (!Number.isFinite(startTimestampMs)) {
+    return { success: false, error: 'Invalid startDate format' };
+  }
+  return { success: true, startTimestampMs };
+};
 
 /** Upper bound on joining the standalone consumer before an import; matches the start handover fence. */
 const CONVERSION_FENCE_TIMEOUT_MS = 30_000;
@@ -613,4 +631,4 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 };
 
-module.exports = { registerRegimeIpcHandlers };
+module.exports = { registerRegimeIpcHandlers, validateUnaccountedFillsStartDate };

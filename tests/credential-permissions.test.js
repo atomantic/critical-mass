@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { tightenCredentialFileModes } = require('../src/credential-permissions');
+const { tightenCredentialFileModes } = require('../src/gateway-app');
 const exchanges = require('../src/exchanges');
 
 describe('credential file permissions', () => {
