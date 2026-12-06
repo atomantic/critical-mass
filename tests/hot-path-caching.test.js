@@ -318,7 +318,7 @@ describe('realtime-bus idle serialization (#2825)', () => {
   it('performs zero JSON.stringify for regime:status when connected clients are not subscribed to the room, and serializes once when multiple clients are subscribed', async (t) => {
     const server = http.createServer();
     const bus = createRealtimeBus({ httpServer: server });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
     const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
     t.after(async () => {
       await bus.close();
@@ -518,7 +518,7 @@ describe('GET /api/:exchange/candles candleCache integration (#2825)', () => {
     app.use(express.json());
     require('../src/routes/exchange-routes')(app, { exchangeIPCMap: {}, candleCache });
     const server = http.createServer(app);
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
     const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
     t.after(() => new Promise((resolve) => { server.close(() => resolve(undefined)); server.closeAllConnections?.(); }));
     return `http://127.0.0.1:${port}`;
