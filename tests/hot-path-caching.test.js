@@ -120,7 +120,7 @@ describe('hot-path config caching (#2825)', () => {
     assert.equal(configUtils.isDryRunFund('coinbase', 'BTC-USDC'), true, 'mutating loadConfig() must not affect cache');
   });
 
-  it('invalidates the cached config when data/config.json changes on disk (size or mtime)', () => {
+  it('invalidates the cached config when data/config.json changes on disk (size, mtime, or atomic inode replacement)', () => {
     assert.equal(configUtils.isDryRunFund('coinbase', 'BTC-USDC'), true);
 
     // Change size & content on disk.
@@ -131,6 +131,18 @@ describe('hot-path config caching (#2825)', () => {
 
     assert.equal(configUtils.isDryRunFund('coinbase', 'BTC-USDC'), false);
     assert.equal(configUtils.getRegimeConfig('coinbase', 'BTC-USDC').maxUsdcDeployed, 2500);
+
+    // Same-size atomic rename-replace with identical mtime still invalidates via inode change.
+    const before = fs.statSync(userConfigFile);
+    const sameSize = completeConfig();
+    sameSize.exchanges.coinbase.pairs['BTC-USDC'].dryRun = false;
+    sameSize.exchanges.coinbase.pairs['BTC-USDC'].regime.maxUsdcDeployed = 3500;
+    const tmpReplace = `${userConfigFile}.tmp-replace`;
+    fs.writeFileSync(tmpReplace, JSON.stringify(sameSize, null, 2));
+    fs.utimesSync(tmpReplace, before.atime, before.mtime);
+    fs.renameSync(tmpReplace, userConfigFile);
+    assert.equal(fs.statSync(userConfigFile).size, before.size);
+    assert.equal(configUtils.getRegimeConfig('coinbase', 'BTC-USDC').maxUsdcDeployed, 3500);
   });
 });
 
