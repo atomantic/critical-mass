@@ -2004,14 +2004,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       );
     };
 
-    // getAccountBalance is ACCOUNT-wide, not fund-scoped. With two funds on one
-    // exchange sharing a base currency, the sibling's holdings read as this
-    // fund's coverage gap, so the invariant is unsound and the check is skipped
-    // rather than allowed to cry wolf every sweep.
+    // getAccountBalance is ACCOUNT-wide, not fund-scoped. When the operator
+    // declared that the account trades or holds this asset outside the fund,
+    // or two funds on one exchange share a base currency (the sibling's
+    // holdings read as this fund's gap), the invariant is unsound and the check
+    // is skipped rather than allowed to cry wolf every sweep.
     const sharingBase = getConfiguredFunds()
       .filter(f => f.exchange === exchange && getBaseCurrency(f.pair) === baseCurrency);
-    if (sharingBase.length > 1) {
-      positionCoverage = { checkedAt: Date.now(), skipped: `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`, ...ledgerCoverage };
+    const skipped = config.outsideAccountActivity ? 'outside account activity'
+      : sharingBase.length > 1 ? `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`
+        : null;
+    if (skipped) {
+      positionCoverage = { checkedAt: Date.now(), skipped, ...ledgerCoverage };
       reportLedgerGap();
       return;
     }
@@ -2089,7 +2093,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    *
    * Each unaccounted order is classified own / foreign / unknown (see
    * fill-drift-classifier.js): the fund's own missed fills are published under
-   * `fillDrift.own` and logged at warn; foreign activity stays at info.
+   * `fillDrift.own` and logged at warn; foreign activity stays at info, and is
+   * not logged at all when the fund sets `outsideAccountActivity`.
    * Dismissed Manual Trades orders, orders recorded as outside this fund, and
    * orders whose ledger size already covers the exchange size are excluded.
    * Still read-only.
@@ -2153,7 +2158,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
 
     const otherOrders = [...classified.foreign, ...classified.unknown];
-    if (otherOrders.length > 0) {
+    if (otherOrders.length > 0 && !config.outsideAccountActivity) {
       // The exchange history is account-wide, so manual trades and other bots
       // on this product land here too — expected, hence info rather than warn.
       const other = netDrift(otherOrders);
