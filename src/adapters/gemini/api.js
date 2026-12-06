@@ -306,7 +306,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       const market = `${feeCurrency}-${quote}`;
       try {
         if (feeCurrency !== base && !rates.has(market)) {
-          rates.set(market, await fetchTickerPrice(`${feeCurrency}${quote}`.toLowerCase(), market, signal));
+          let marketRate;
+          try {
+            marketRate = await fetchTickerPrice(`${feeCurrency}${quote}`.toLowerCase(), market, signal);
+          } catch (directErr) {
+            signal?.throwIfAborted();
+            // Gemini only lists one orientation for many pairs (e.g. btcusd, not usdbtc).
+            // Fall back to the inverse ticker when the direct pair is unavailable.
+            try {
+              const inversePrice = await fetchTickerPrice(`${quote}${feeCurrency}`.toLowerCase(), `${quote}-${feeCurrency}`, signal);
+              marketRate = 1 / inversePrice;
+            } catch {
+              throw directErr;
+            }
+          }
+          rates.set(market, marketRate);
         }
         const rate = feeCurrency === base ? trade.price : rates.get(market);
         if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError('gemini', market, rate);

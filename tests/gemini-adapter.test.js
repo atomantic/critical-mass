@@ -1012,6 +1012,13 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
           text: async () => JSON.stringify({ last: tickerPrice }),
         };
       }
+      if (endpoint === '/v1/pubticker/usdbtc') {
+        return {
+          ok: false, status: 404, statusText: 'Not Found',
+          json: async () => ({ reason: 'NotFound' }),
+          text: async () => JSON.stringify({ reason: 'NotFound' }),
+        };
+      }
       throw new Error(`unexpected endpoint ${endpoint}`);
     };
 
@@ -1022,6 +1029,36 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     const [reconciled] = await clock.run(adapter.getReconciliationFills('ETH-USD', createdMs));
     assert.ok(Math.abs(reconciled.fee - 10) < 1e-12);
     assert.equal(reconciled.feeCurrency, 'USD');
+
+    // Inverse-ticker fallback: USD fee on ETHBTC converts via 1 / btcusd when usdbtc is 404.
+    const ethBtcTrade = makeTrade({
+      tid: 2010,
+      order_id: 710,
+      symbol: 'ethbtc',
+      type: 'Buy',
+      price: '0.05',
+      amount: '1',
+      fee_amount: '5.00',
+      fee_currency: 'USD',
+      timestampms: createdMs + 1000,
+    });
+    const origFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      const endpoint = new URL(url).pathname;
+      if (endpoint === '/v1/order/status') {
+        return {
+          ok: true, status: 200, statusText: 'OK',
+          text: async () => JSON.stringify({ order_id: 710, symbol: 'ETHBTC', timestampms: createdMs, executed_amount: '1' }),
+        };
+      }
+      if (endpoint === '/v1/mytrades') {
+        return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify([ethBtcTrade]) };
+      }
+      return origFetch(url, opts);
+    };
+    const [inverseFill] = await clock.run(adapter.getOrderFills('710'));
+    assert.ok(Math.abs(inverseFill.netFee - 0.0001) < 1e-12); // $5 / $50,000 = 0.0001 BTC
+    global.fetch = origFetch;
 
     // Unavailable conversion rate fails closed with incompleteFills + feePriceUnavailable.
     tickerPrice = null;
