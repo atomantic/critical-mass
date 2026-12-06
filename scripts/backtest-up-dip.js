@@ -41,13 +41,19 @@ function buildFeatures(candles, params = UP_DIP_PARAMS) {
     bufs['1m'].push(c)
     if (bufs['1m'].length > KEEP['1m']) bufs['1m'].shift()
     for (const [tf, mins] of Object.entries(TF)) {
-      const start = Math.floor(c.timestamp / (mins * MINUTE_MS)) * mins * MINUTE_MS
+      const intervalMs = mins * MINUTE_MS
+      const start = Math.floor(c.timestamp / intervalMs) * intervalMs
       const o = open[tf]
       if (!o || o.timestamp !== start) {
         if (o) { bufs[tf].push(o); if (bufs[tf].length > KEEP[tf]) bufs[tf].shift() }
         open[tf] = { timestamp: start, open: c.open, high: c.high, low: c.low, close: c.close }
       } else {
         o.high = Math.max(o.high, c.high); o.low = Math.min(o.low, c.low); o.close = c.close
+      }
+      if (open[tf] && c.timestamp + MINUTE_MS === open[tf].timestamp + intervalMs) {
+        bufs[tf].push(open[tf])
+        if (bufs[tf].length > KEEP[tf]) bufs[tf].shift()
+        open[tf] = null
       }
     }
     const hour = bufs['1m'].slice(-params.dropWindowMin)

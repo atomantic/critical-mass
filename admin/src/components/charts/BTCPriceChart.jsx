@@ -4,6 +4,7 @@ import { formatBTCPrice } from '../../utils/format.mjs'
 import { memo, useMemo } from 'react'
 import { BarChart3 } from '../icons'
 import useCandleData from '../../hooks/useCandleData'
+import { floorBucketTimestamp } from '../../utils/candleSync.mjs'
 import { AXIS_TICK, GRID } from './chartUtils'
 import { BTC_TOOLTIP_STYLE } from './chartStyles'
 import { CartesianChart } from './primitives/CartesianChart'
@@ -91,7 +92,7 @@ function BTCPriceChart({
     const byBucket = new Map()
     for (const closes of [overlayCloses, overlay.closes]) {
       for (const { timestamp, close } of closes ?? EMPTY_ARRAY) {
-        if (close > 0) byBucket.set(Math.floor(timestamp / bucketMs) * bucketMs, close)
+        if (close > 0) byBucket.set(floorBucketTimestamp(timestamp, bucketMs), close)
       }
     }
     return byBucket

@@ -10,7 +10,7 @@ import {
 import { createSharedGet } from '../utils/sharedGet'
 import computeHeikinAshi from '../utils/computeHeikinAshi'
 import { createCandleLabelCache } from '../utils/candleLabels.mjs'
-import { syncChartData } from '../utils/candleSync.mjs'
+import { syncChartData, floorBucketTimestamp } from '../utils/candleSync.mjs'
 
 const BAR_INTERVAL_MS = {
   '1m': 60_000,
@@ -277,7 +277,7 @@ export default function useCandleData(exchange, options) {
     // Group source candles into display buckets
     const bucketSourceGroups = new Map()
     for (const sc of sortedSourceCandles) {
-      const bKey = Math.floor(sc.timestamp / bucketMs) * bucketMs
+      const bKey = floorBucketTimestamp(sc.timestamp, bucketMs)
       let group = bucketSourceGroups.get(bKey)
       if (!group) {
         group = []
@@ -307,7 +307,7 @@ export default function useCandleData(exchange, options) {
     const liveGroups = new Map()
     const sortedLive = [...liveObservationsMapRef.current.values()].sort((a, b) => a.timestamp - b.timestamp)
     for (const lo of sortedLive) {
-      const bKey = Math.floor(lo.timestamp / bucketMs) * bucketMs
+      const bKey = floorBucketTimestamp(lo.timestamp, bucketMs)
       let group = liveGroups.get(bKey)
       if (!group) {
         group = []
@@ -337,7 +337,7 @@ export default function useCandleData(exchange, options) {
     }
 
     // Compute indicator series on canonical source candles
-    const candleBucketKeys = sortedSourceCandles.map(c => Math.floor(c.timestamp / bucketMs) * bucketMs)
+    const candleBucketKeys = sortedSourceCandles.map(c => floorBucketTimestamp(c.timestamp, bucketMs))
     const bollinger = computeBollingerSeries(sortedSourceCandles)
     const vwap = computeVWAPSeries(sortedSourceCandles)
     const wants = wantedOverlaysRef.current
@@ -400,7 +400,7 @@ export default function useCandleData(exchange, options) {
     const batchAggregated = new Map()
     for (const c of candles) {
       const ts = c.timestamp != null ? c.timestamp : (c.time < 1e11 ? c.time * 1000 : c.time)
-      const sourceKey = Math.floor(ts / bucketMs) * bucketMs
+      const sourceKey = floorBucketTimestamp(ts, bucketMs)
       const vol = c.volume || 0
       const b = batchAggregated.get(sourceKey)
       if (b) {
@@ -580,7 +580,7 @@ export default function useCandleData(exchange, options) {
     }
     evictOldest(liveMap, LIVE_OBSERVATION_CAP)
 
-    const bKey = Math.floor(now / bucketMs) * bucketMs
+    const bKey = floorBucketTimestamp(now, bucketMs)
     const sourceMap = sourceCandlesMapRef.current
     const map = bucketsRef.current
 

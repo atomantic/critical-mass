@@ -88,12 +88,17 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
     const since = bars.filter(c => tf === '1m' ? c.timestamp + TIMEFRAMES[tf].intervalMs > held.openedAt : c.timestamp >= held.openedAt);
     return BOUNDS.find(bound => since.some(c => (bound === 'floor' ? c.low <= held.contract.floor : c.high >= held.contract.ceiling))) ?? null;
   };
-  const coinbaseTouch = (held) => held.coinbaseTouched ??
-    (BOUNDS.find(bound => COINBASE_TOUCH_TFS.some(tf =>
-      touchedBy(held, getCoinbaseCandles(tf) || [], tf) === bound)) ?? null);
+  const pickTouch = (stored, live) => (stored === 'floor' || live === 'floor' ? 'floor' : live ?? stored ?? null);
+  const coinbaseTouch = (held) => pickTouch(
+    held.coinbaseTouched,
+    BOUNDS.find(bound => COINBASE_TOUCH_TFS.some(tf => touchedBy(held, getCoinbaseCandles(tf) || [], tf) === bound)) ?? null,
+  );
   // Higher index timeframes and substitutes are built from BTC_USD trades, whose wicks
   // the index never saw, so only its own 1m bars count.
-  const indexTouch = (held) => held.indexTouched ?? touchedBy(held, (getCandles('1m') || []).filter(c => !c.substitute), '1m');
+  const indexTouch = (held) => pickTouch(
+    held.indexTouched,
+    touchedBy(held, (getCandles('1m') || []).filter(c => !c.substitute), '1m'),
+  );
 
   /** Which bound was touched, and by whom. */
   const touched = (held) => {
@@ -108,9 +113,9 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
   /** Remember index and Coinbase touches: 1m buffers hold only three hours (opening-bar touches are 1m-only). */
   const observe = () => {
     const held = read();
-    if (!held || (held.indexTouched && held.coinbaseTouched) || clock() >= held.contract.expiry) return;
-    const indexTouched = held.indexTouched ?? indexTouch(held);
-    const coinbaseTouched = held.coinbaseTouched ?? coinbaseTouch(held);
+    if (!held || (held.indexTouched === 'floor' && held.coinbaseTouched === 'floor') || clock() >= held.contract.expiry) return;
+    const indexTouched = held.indexTouched === 'floor' ? 'floor' : indexTouch(held);
+    const coinbaseTouched = held.coinbaseTouched === 'floor' ? 'floor' : coinbaseTouch(held);
     const updated = {
       ...held,
       ...(indexTouched ? { indexTouched } : {}),
