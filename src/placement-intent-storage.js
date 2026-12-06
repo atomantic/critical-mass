@@ -165,7 +165,7 @@ const updatePlacementIntent = (exchange, pair, intentId, patch) =>
  * @param {string} exchange - Exchange name
  * @param {string|undefined} pair - Pair name
  * @param {string} intentId - Intent id
- * @param {{clientOrderId?: string|null, reason?: string|null, orderId?: string|null}} [details] - What we know about the dispatch
+ * @param {{clientOrderId?: string|null, reason?: string|null, orderId?: string|null, baseSize?: number}} [details] - What we know about the dispatch
  * @returns {Object|null} Updated intent, or null when it no longer exists
  */
 const markPlacementIntentUnresolved = (exchange, pair, intentId, details = {}) =>
@@ -174,6 +174,7 @@ const markPlacementIntentUnresolved = (exchange, pair, intentId, details = {}) =
     clientOrderId: details.clientOrderId ?? null,
     reason: details.reason ?? null,
     ...(details.orderId ? { orderId: details.orderId } : {}),
+    ...(Number.isFinite(details.baseSize) && details.baseSize > 0 ? { baseSize: details.baseSize } : {}),
   });
 
 /**

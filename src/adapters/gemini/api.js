@@ -468,6 +468,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       totalFees: 0, // Gemini fees are deducted from proceeds, need to calculate separately
       createdTime: toIsoTimestamp(result),
       clientOrderId: result.client_order_id || null,
+      ...(Number.isFinite(originalAmount) && originalAmount > 0 ? { originalSize: originalAmount } : {}),
     };
   };
 

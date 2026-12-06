@@ -29,6 +29,7 @@
  * The negative-P&L log throttle is used by nothing else, so it lives here.
  */
 
+const { classifyBodyTpCancellation } = require('./cancellation-result');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('./trade-events');
@@ -498,9 +499,15 @@ const createTpPlacement = ({
           `🚫 [${exchange}] Body ${body.id.slice(-8)} accepted TP ${result.orderId.slice(0, 8)} floored to ${placedQty} ${baseCurrency} yields $${estAcceptedPnl.toFixed(4)} < $0.01 — cancelling to prevent negative P&L`,
           { bodyId: body.id, orderId: result.orderId, plannedQty: sellQty, placedQty, tpPrice, estAcceptedPnl }
         );
+        /** @type {Awaited<ReturnType<import('./types').OrderExecutor['cancelBodyTpOrder']>> & {error?: string}} */
         const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, result.orderId)
           .catch(err => ({ cancelled: false, filled: false, filledSize: 0, error: err.message }));
-        if (cancelResult.cancelled && !(cancelResult.filledSize > 0)) {
+        const outcome = classifyBodyTpCancellation(cancelResult);
+        if (!isAttached()) {
+          handleDetachedCancelResult(body, result.orderId, cancelResult);
+          return false;
+        }
+        if (outcome === 'cancelled') {
           if (body.tpOrderId === result.orderId) {
             body.tpOrderId = null;
             body.tpPrice = 0;
@@ -517,11 +524,23 @@ const createTpPlacement = ({
           if (!hasLoadedBaseIncrement) flooredNegativePnlKey.set(body, flooredCacheKey);
           return false;
         }
-        if (!isAttached()) return false;
+        adoptTpOrder(result.orderId, placedQty);
+        linkBodyBuysToTp(body, result.orderId);
+        if (outcome === 'cancelled_with_execution' || (outcome === 'filled' && Number(cancelResult.filledSize) > 0)) {
+          body.pendingTpCancelExecution = {
+            orderId: result.orderId,
+            filledSize: cancelResult.filledSize,
+            filledValue: cancelResult.filledValue || 0,
+            averageFilledPrice: cancelResult.averageFilledPrice || 0,
+            ...(cancelResult.totalFees != null && { totalFees: cancelResult.totalFees }),
+          };
+        }
+        if (!isDryRun) saveLiveStateGuarded(`body-tp-floored-cancel-${outcome}`);
         logger.warn(
-          `⚠️ [${exchange}] Body ${body.id.slice(-8)} underwater TP ${result.orderId.slice(0, 8)} cancel was not clean (cancelled=${!!cancelResult.cancelled}, filled=${!!cancelResult.filled}, filledSize=${cancelResult.filledSize || 0}) — retaining ownership for fill booking/reconcile`,
-          { bodyId: body.id, orderId: result.orderId, placedQty, tpPrice }
+          `⚠️ [${exchange}] Body ${body.id.slice(-8)} underwater TP ${result.orderId.slice(0, 8)} cancel outcome=${outcome} (filledSize=${cancelResult.filledSize || 0}) — retaining ownership for fill booking/reconcile`,
+          { bodyId: body.id, orderId: result.orderId, outcome, placedQty, tpPrice, filledSize: cancelResult.filledSize || 0 }
         );
+        return false;
       }
 
       const actualHoldbackQty = Math.max(0, roundAsset(body.assetQty - placedQty));
@@ -555,20 +574,8 @@ const createTpPlacement = ({
     }
   };
 
-  /**
-   * Cancel a TP the exchange accepted for a body that left celestialBodies
-   * while the placement was in flight. It belongs to no body, so nothing is
-   * booked. An unresolved cancel gates the order with no candidate body: it
-   * blocks nothing, and the reconcile tick retries the cancel and releases
-   * the entry once the order is confirmed closed.
-   * @param {Object} body - The detached body
-   * @param {string} orderId - The accepted order
-   */
-  const cancelDetachedBodyTp = async (body, orderId) => {
+  const handleDetachedCancelResult = (body, orderId, result) => {
     const id8 = orderId.slice(0, 8);
-    /** @type {Awaited<ReturnType<import('./types').OrderExecutor['cancelBodyTpOrder']>> & {error?: string}} */
-    const result = await getOrderExecutor().cancelBodyTpOrder(body.id, orderId)
-      .catch(err => ({ cancelled: false, filled: false, filledSize: 0, error: err.message }));
     if (result.cancelled && !(result.filledSize > 0)) {
       logger.info(`🧹 [${exchange}] Body ${body.id.slice(-8)} left the position while its TP ${id8} was being placed — cancelled the orphaned order`, { bodyId: body.id, orderId });
       return;
@@ -582,6 +589,22 @@ const createTpPlacement = ({
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} left the position while its TP ${id8} was being placed — orphan cancel ${unresolved ? 'unresolved; gated so the reconcile tick retries it' : `found ${result.filledSize} ${baseCurrency} executed (owned by no body, not booked)`}`,
       { bodyId: body.id, orderId, cancelled: !!result.cancelled, filled: !!result.filled, filledSize: result.filledSize || 0, error: result.error }
     );
+  };
+
+  /**
+   * Cancel a TP the exchange accepted for a body that left celestialBodies
+   * while the placement was in flight. It belongs to no body, so nothing is
+   * booked. An unresolved cancel gates the order with no candidate body: it
+   * blocks nothing, and the reconcile tick retries the cancel and releases
+   * the entry once the order is confirmed closed.
+   * @param {Object} body - The detached body
+   * @param {string} orderId - The accepted order
+   */
+  const cancelDetachedBodyTp = async (body, orderId) => {
+    /** @type {Awaited<ReturnType<import('./types').OrderExecutor['cancelBodyTpOrder']>> & {error?: string}} */
+    const result = await getOrderExecutor().cancelBodyTpOrder(body.id, orderId)
+      .catch(err => ({ cancelled: false, filled: false, filledSize: 0, error: err.message }));
+    handleDetachedCancelResult(body, orderId, result);
   };
 
   /**

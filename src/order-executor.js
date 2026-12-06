@@ -947,32 +947,39 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
       if (result.success) {
         const adapterBaseSize = 'baseSize' in result ? result.baseSize : undefined;
-        const baseSize = Number.isFinite(adapterBaseSize) && adapterBaseSize > 0
+        const hasAdapterBaseSize = Number.isFinite(adapterBaseSize) && adapterBaseSize > 0;
+        const reconciledWithoutSize = 'reconciled' in result && result.reconciled === true && !hasAdapterBaseSize;
+        const baseSize = hasAdapterBaseSize
           ? roundAsset(adapterBaseSize)
-          : roundedQty;
-        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${baseSize} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`, {
+          : (reconciledWithoutSize ? undefined : roundedQty);
+        const trackedSize = baseSize ?? roundedQty;
+        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${trackedSize} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`, {
           bodyId,
           orderId: result.orderId,
           orderType: 'body_tp',
-          assetQty: baseSize,
+          assetQty: trackedSize,
           baseCurrency,
           price: roundedPrice,
         });
         orderState.trackBodyTp(bodyId, {
           tpOrderId: result.orderId,
-          assetQty: baseSize,
+          assetQty: trackedSize,
           tpPrice: roundedPrice,
         });
 
         pendingOrders.set(result.orderId, {
           type: 'body_tp',
           price: roundedPrice,
-          size: baseSize,
-          sizeUsdc: baseSize * roundedPrice,
+          size: trackedSize,
+          sizeUsdc: trackedSize * roundedPrice,
           placedAt: Date.now(),
         });
 
-        return { success: true, orderId: result.orderId, baseSize };
+        return {
+          success: true,
+          orderId: result.orderId,
+          ...(baseSize === undefined ? {} : { baseSize }),
+        };
       }
 
       return { success: false, errorMessage: result.errorMessage || 'Body TP order failed' };
@@ -1093,8 +1100,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * Adoption is idempotent: an order id already tracked is reported as such and
    * never registered twice (the intent row is what makes it exactly-once, but a
    * duplicate here would double-count a fill, so it is refused outright).
-   * @param {{orderId: string, price?: number, size?: number}} order - Order found on the exchange
-   * @param {{action?: string, price?: number, size?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}} intent - The intent it satisfies
+   * @param {{orderId: string, price?: number, size?: number, originalSize?: number}} order - Order found on the exchange
+   * @param {{action?: string, price?: number, size?: number, baseSize?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}} intent - The intent it satisfies
    * @returns {{tracked: boolean, message: string}} What was done
    */
   const adoptPlacement = (order, intent) => {
@@ -1110,7 +1117,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     }
 
     const price = intent?.price ?? order?.price ?? 0;
-    const size = intent?.size ?? order?.size ?? 0;
+    const size = (Number.isFinite(order?.originalSize) && order.originalSize > 0 ? order.originalSize : null)
+      ?? (Number.isFinite(intent?.baseSize) && intent.baseSize > 0 ? intent.baseSize : null)
+      ?? intent?.size
+      ?? order?.size
+      ?? 0;
     const placedAt = intent?.createdAt ?? Date.now();
 
     if (type === 'body_tp') {

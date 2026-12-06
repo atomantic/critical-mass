@@ -191,6 +191,7 @@
  * @property {string} createdTime - ISO timestamp when order was created
  * @property {string|null} [clientOrderId] - Client order id the order was placed with
  *   (Coinbase/Gemini `client_order_id`, Crypto.com `client_oid`); null when absent
+ * @property {number} [originalSize] - Original base quantity placed on the exchange, when reported
  */
 
 /**
@@ -637,7 +638,7 @@
  * @property {(multiplier: number) => void} [setStaleTimeoutMultiplier]
  * @property {() => Array<any>} [getPendingOrdersList]
  * @property {() => number} [getEffectiveStaleMs]
- * @property {(found: {orderId: string, price?: number, size?: number}, intent: {action?: string, price?: number, size?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}) => {tracked: boolean, message: string}} [adoptPlacement]
+ * @property {(found: {orderId: string, price?: number, size?: number, originalSize?: number}, intent: {action?: string, price?: number, size?: number, baseSize?: number, sizeUsdc?: number, staleMs?: number, bodyId?: string, ladderIndex?: number, createdAt?: number}) => {tracked: boolean, message: string}} [adoptPlacement]
  * @property {true} [isDryRun] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkTpFills] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkEntryFills] - Dry-run executor only

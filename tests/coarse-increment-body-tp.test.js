@@ -298,6 +298,123 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
     await eng._test.placeTakeProfitOrder();
     assert.equal(placed.length, 1, 'no repeat place/cancel churn while baseIncrement stays unloaded');
   });
+
+  it('persists pendingTpCancelExecution and retains ownership when cancelling an underwater TP reports execution', async () => {
+    const pair = nextPair();
+    const product = { baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' };
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    eng.updateConfig({ tpMinPercent: 1, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+    eng._test.setRunning(true);
+    eng._test.setProductDetails(null);
+
+    const adapter = {
+      name: 'coinbase',
+      getOpenOrders: async () => [],
+      placeLimitSell: async (_productId, baseAmount, price, opts) => {
+        const prepared = prepareLimitOrder(product, baseAmount, price);
+        return {
+          success: true,
+          orderId: 'tp-partial-cancel',
+          clientOrderId: opts.clientOrderId,
+          status: 'OPEN',
+          baseSize: prepared.roundedAmount,
+          limitPrice: prepared.roundedPrice,
+        };
+      },
+      cancelOrder: async () => ({ success: true }),
+      getOrder: async () => ({
+        status: 'CANCELLED',
+        filledSize: 10,
+        filledValue: 101,
+        averageFilledPrice: 10.10,
+        totalFees: 0.101,
+      }),
+    };
+    eng._test.setAdapter(adapter);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    executors.push(exec);
+    eng._test.setOrderExecutor(exec);
+
+    const pos = eng._getPositionState();
+    const body = makeBody({ id: 'b-partial-cancel', assetQty: 50.9, avgPrice: 10, costBasis: 509 });
+    pos.celestialBodies = [body];
+    pos.totalAsset = 50.9;
+    pos.totalCostBasis = 509;
+
+    await eng._test.placeTakeProfitOrder();
+    assert.equal(body.tpOrderId, 'tp-partial-cancel', 'ownership is retained after cancel-with-execution');
+    assert.equal(body.assetOnOrder, 50);
+    assert.deepEqual(body.pendingTpCancelExecution, {
+      orderId: 'tp-partial-cancel',
+      filledSize: 10,
+      filledValue: 101,
+      averageFilledPrice: 10.10,
+      totalFees: 0.101,
+    });
+    const persisted = loadFundRegimeState('coinbase', pair)?.position?.celestialBodies?.find((b) => b.id === 'b-partial-cancel');
+    assert.equal(persisted?.pendingTpCancelExecution?.filledSize, 10);
+  });
+
+  it('propagates originalSize from ambiguous placement reconciliation and intent recovery into body.assetOnOrder', async () => {
+    const pair = nextPair();
+    let onAcceptedPayload = null;
+    const adapter = {
+      name: 'coinbase',
+      placeLimitSell: async (_productId, _baseAmount, _price, opts) => {
+        throw Object.assign(new Error('network timeout'), { unknownOutcome: true, clientOrderId: opts.clientOrderId });
+      },
+      findOrderByClientOrderId: async (clientOrderId) => ({
+        orderId: 'tp-reconciled-50',
+        productId: pair,
+        side: 'SELL',
+        status: 'OPEN',
+        filledSize: 0,
+        filledValue: 0,
+        averageFilledPrice: 0,
+        completionPercentage: 0,
+        createdTime: new Date().toISOString(),
+        clientOrderId,
+        originalSize: 50,
+      }),
+    };
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    executors.push(exec);
+
+    const res = await exec.placeBodyTpOrder(50.65, 10.20, 'body-rec-1', 10, {
+      onAccepted: (accepted) => { onAcceptedPayload = accepted; },
+    });
+    assert.equal(res.success, true);
+    assert.equal(res.orderId, 'tp-reconciled-50');
+    assert.equal(res.baseSize, 50);
+    assert.equal(onAcceptedPayload?.baseSize, 50);
+    assert.equal(exec.getPendingOrdersList().find((o) => o.orderId === 'tp-reconciled-50')?.size, 50);
+
+    // When a reconciled lookup omits originalSize, placeBodyTpOrder must not fabricate baseSize from roundedQty.
+    adapter.findOrderByClientOrderId = async (clientOrderId) => ({
+      orderId: 'tp-reconciled-nosize',
+      productId: pair,
+      side: 'SELL',
+      status: 'OPEN',
+      filledSize: 0,
+      filledValue: 0,
+      averageFilledPrice: 0,
+      completionPercentage: 0,
+      createdTime: new Date().toISOString(),
+      clientOrderId,
+    });
+    const noSizeRes = await exec.placeBodyTpOrder(50.65, 10.20, 'body-rec-2', 10);
+    assert.equal(noSizeRes.success, true);
+    assert.equal(noSizeRes.baseSize, undefined);
+
+    // Intent adoption uses found.originalSize / intent.baseSize rather than pre-floor intent.size.
+    const adopted = exec.adoptPlacement(
+      { orderId: 'tp-intent-adopt', originalSize: 50 },
+      { action: 'body_tp', bodyId: 'body-rec-3', price: 10.20, size: 50.65, createdAt: Date.now() },
+    );
+    assert.equal(adopted.tracked, true);
+    assert.equal(exec.getPendingOrdersList().find((o) => o.orderId === 'tp-intent-adopt')?.size, 50);
+  });
 });
 
 describe('coarse baseIncrement 100% TP fill classification, holdback booking, and orphan reconcile (#2811)', () => {
