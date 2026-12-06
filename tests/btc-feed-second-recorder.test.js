@@ -69,16 +69,27 @@ describe('second recorder', () => {
     assert.equal(batches.length, 0);
   });
 
-  it('pause queues without writing and resume flushes in order as one batch', async () => {
+  it('pause flushes pre-pause buffered lines before resolving, holds post-pause lines, and resume flushes them', async () => {
     const { recorder, batches } = make();
+    recorder.record({ t: T, coinbase: 100.5, index: null, btcUsd: 101 });
+    recorder.record({ t: T + 1000, coinbase: 101, index: null, btcUsd: null });
+    assert.equal(batches.length, 0, 'lines are buffered before pause');
+
     await recorder.pause();
-    recorder.record({ t: T, coinbase: 1, index: null, btcUsd: null });
-    recorder.record({ t: T + 1000, coinbase: 2, index: null, btcUsd: null });
-    assert.equal(batches.length, 0);
+    assert.equal(batches.length, 1, 'pause drains pre-pause buffer before resolving');
+    assert.deepEqual(parseBatchLines(batches).map(([, l]) => JSON.parse(l).coinbase), [100.5, 101]);
+
+    // Lines arriving while paused must stay queued (even across a repeated pause/flush).
+    recorder.record({ t: T + 2000, coinbase: 1, index: null, btcUsd: null });
+    recorder.record({ t: T + 3000, coinbase: 2, index: null, btcUsd: null });
+    await recorder.pause();
+    await recorder.flush();
+    assert.equal(batches.length, 1, 'no writes occur while paused');
+
     recorder.resume();
     await recorder.flush();
-    assert.equal(batches.length, 1);
-    assert.deepEqual(parseBatchLines(batches).map(([, l]) => JSON.parse(l).coinbase), [1, 2]);
+    assert.equal(batches.length, 2);
+    assert.deepEqual(parseBatchLines(batches).map(([, l]) => JSON.parse(l).coinbase), [100.5, 101, 1, 2]);
   });
 
   it('a failed batch append warns and does not prevent subsequent flushes', async () => {
