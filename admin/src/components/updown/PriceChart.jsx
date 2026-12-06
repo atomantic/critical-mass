@@ -6,19 +6,18 @@ import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import { isFreshTick } from './position-tracker-math'
 import { OTHER_PRICE_SOURCE, PRICE_SOURCE_LABELS, PRICE_SOURCE_SHORT_LABELS } from '../../constants/priceSources'
 
-const LEFT_TFS = [
+const PRIMARY_TF = { interval: '1m', range: '1h' }
+const SECONDARY_TFS = [
   { interval: '3m', range: '3h' },
   { interval: '5m', range: '6h' },
   { interval: '10m', range: '12h' },
   { interval: '15m', range: '1d' },
-]
-
-const RIGHT_TFS = [
   { interval: '30m', range: '1d' },
   { interval: '1h', range: '3d' },
   { interval: '2h', range: '3d' },
   { interval: '4h', range: '7d' },
   { interval: '1d', range: '30d' },
+  { interval: '1w', range: '52w' },
 ]
 
 const SIGNAL_COLORS = {
@@ -101,6 +100,9 @@ const TimeframePriceChart = memo(function TimeframePriceChart({
   label, signal, signalColor, interval, range, subscribeTicks, referenceLines,
   signalAnnotations, candleCount, priceSource, overlay, weekly = false,
 }) {
+  const headerLabel = useMemo(() => (
+    <><span className="text-white font-bold">{label}:</span> <span className={signalColor}>{signal}</span> <span className="text-gray-400 font-normal" title={PRICE_SOURCE_LABELS[priceSource]}>· {PRICE_SOURCE_SHORT_LABELS[priceSource]}</span></>
+  ), [label, signal, signalColor, priceSource])
   return (
     <BTCPriceChart
       ariaLabel={`BTC ${label} price chart`}
@@ -116,7 +118,7 @@ const TimeframePriceChart = memo(function TimeframePriceChart({
       signalAnnotations={signalAnnotations}
       maxBucketsOverride={candleCount}
       height={weekly ? 180 : 220}
-      headerLabel={<><span className="text-white font-bold">{label}:</span> <span className={signalColor}>{signal}</span> <span className="text-gray-400 font-normal" title={PRICE_SOURCE_LABELS[priceSource]}>· {PRICE_SOURCE_SHORT_LABELS[priceSource]}</span></>}
+      headerLabel={headerLabel}
     />
   )
 })
@@ -124,6 +126,7 @@ const TimeframePriceChart = memo(function TimeframePriceChart({
 export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', indicators, weeklyTrend, dailySMA, contract, signalAnnotations }) {
   const chartHeadingId = useId()
   const candleCountId = useId()
+  const [secondaryInterval, setSecondaryInterval] = useState('5m')
   const [candleCount, setCandleCount] = useState(null)
   const overlaySource = OTHER_PRICE_SOURCE[priceSource]
   const overlayLabel = PRICE_SOURCE_LABELS[overlaySource]
@@ -183,15 +186,18 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
     return lines
   }, [dailySMA?.sma50, dailySMA?.sma100, dailySMA?.sma200])
 
+  const secondary = SECONDARY_TFS.find(tf => tf.interval === secondaryInterval)
   const renderChart = (tf) => {
+    const weekly = tf.interval === '1w'
+    const weeklyBias = weeklyTrend?.weeklyBias || 'neutral'
     const tfScore = indicators?.[tf.interval]?.score ?? 0
     const tfSignal = tfScoreToSignal(tfScore)
     return (
       <TimeframePriceChart
         key={tf.interval}
-        label={tf.interval}
-        signal={tfSignal.replace(/_/g, ' ')}
-        signalColor={SIGNAL_COLORS[tfSignal]}
+        label={weekly ? '1W' : tf.interval}
+        signal={weekly ? weeklyBias.toUpperCase() : tfSignal.replace(/_/g, ' ')}
+        signalColor={weekly ? WEEKLY_SIGNAL_COLORS[weeklyBias] || WEEKLY_SIGNAL_COLORS.neutral : SIGNAL_COLORS[tfSignal]}
         subscribeTicks={sourceTicks}
         priceSource={priceSource}
         overlay={overlay}
@@ -199,14 +205,11 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
         range={tf.range}
         referenceLines={tf.interval === '5m' ? referenceLines : tf.interval === '1d' ? dailySMALines : EMPTY_LINES}
         signalAnnotations={signalAnnotations}
-        candleCount={candleCount}
+        candleCount={weekly ? undefined : candleCount}
+        weekly={weekly}
       />
     )
   }
-
-  const weeklyBias = weeklyTrend?.weeklyBias || 'neutral'
-  const weeklyColor = WEEKLY_SIGNAL_COLORS[weeklyBias] || WEEKLY_SIGNAL_COLORS.neutral
-  const weeklyLabel = weeklyBias.toUpperCase()
 
   return (
     <section aria-labelledby={chartHeadingId} className="space-y-2">
@@ -235,29 +238,17 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
           Show {overlayLabel}
         </Button>
       </div>
-      {/* 1-minute chart — full width */}
-      {renderChart({ interval: '1m', range: '1h' })}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div className="space-y-2">
-          {LEFT_TFS.map(renderChart)}
-        </div>
-        <div className="space-y-2">
-          {RIGHT_TFS.map(renderChart)}
-        </div>
+      {renderChart(PRIMARY_TF)}
+      <div role="group" aria-label="Secondary chart timeframe" className="flex flex-wrap gap-1">
+        {SECONDARY_TFS.map(({ interval }) => (
+          <Button key={interval} onClick={() => setSecondaryInterval(interval)}
+            aria-pressed={secondaryInterval === interval}
+            variant={secondaryInterval === interval ? 'primary' : 'secondary'} size="xs">
+            {interval}
+          </Button>
+        ))}
       </div>
-      {/* Weekly macro chart — full width at bottom */}
-      <TimeframePriceChart
-        label="1W"
-        signal={weeklyLabel}
-        signalColor={weeklyColor}
-        subscribeTicks={sourceTicks}
-        priceSource={priceSource}
-        overlay={overlay}
-        interval="1w"
-        range="52w"
-        signalAnnotations={signalAnnotations}
-        weekly
-      />
+      {renderChart(secondary)}
     </section>
   )
 }

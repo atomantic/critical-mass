@@ -485,10 +485,11 @@ describe('ledger drift ownership classification', () => {
       if (failing.has(id)) throw new Error('lookup failed');
       return { clientOrderId: ownTag() };
     });
-    // Newest first: the 20 failing orders sort ahead of the 5 older, healthy ones.
+    // Pin the relative timestamps so the first sweep sees failing orders first.
+    const now = Date.now();
     stubbedExchangeFills = [
-      ...Array.from({ length: 20 }, (_, i) => missingFill(`new-${i}`)),
-      ...Array.from({ length: 5 }, (_, i) => missingFill(`old-${i}`)),
+      ...Array.from({ length: 20 }, (_, i) => ({ ...missingFill(`new-${i}`), timestamp: now })),
+      ...Array.from({ length: 5 }, (_, i) => ({ ...missingFill(`old-${i}`), timestamp: now - 1000 })),
     ];
 
     await eng._test.sweepLedgerDrift();

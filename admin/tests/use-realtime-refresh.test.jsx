@@ -19,7 +19,7 @@ async function mount(props) {
   const view = render(<Probe {...props} onRefresh={onRefresh} />)
   // Let the real client's initial connection arrive before observing later events.
   await act(async () => {})
-  onRefresh.mockClear()
+  expect(onRefresh).not.toHaveBeenCalled()
   return { realtime, view, onRefresh }
 }
 
@@ -57,7 +57,7 @@ it('ignores events the filter rejects', async () => {
 it('throttles event bursts to one leading and one trailing refresh, counting the mount-time read', async () => {
   const { realtime, onRefresh } = await mount({ events: ['a:changed'], minIntervalMs: 1000 })
   act(() => { vi.advanceTimersByTime(1000) })
-  onRefresh.mockClear()
+  expect(onRefresh).not.toHaveBeenCalled()
   act(() => { vi.advanceTimersByTime(1000) })
   realtime.emit('a:changed')
   realtime.emit('a:changed')

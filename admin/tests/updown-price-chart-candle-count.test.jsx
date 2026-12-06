@@ -93,6 +93,8 @@ describe('PriceChart source', () => {
   it('chart headers carry a short source label, with the full name as its title', () => {
     render(<PriceChart priceSource="cryptocom" />)
     for (const interval of INTERVALS) {
+      if (interval !== '1m') fireEvent.click(screen.getByRole('button', { name: interval, exact: true }))
+      expect(screen.getAllByTestId(/^btc-price-chart-/)).toHaveLength(2)
       const header = screen.getByTestId(`header-${interval}`)
       expect(header.textContent).toContain('· CDC idx')
       expect(header.textContent).not.toContain('Crypto.com index')
@@ -104,6 +106,8 @@ describe('PriceChart source', () => {
     lastProps.instances = []
     render(<PriceChart priceSource="coinbase" />)
     for (const interval of INTERVALS) {
+      if (interval !== '1m') fireEvent.click(screen.getByRole('button', { name: interval, exact: true }))
+      expect(screen.getAllByTestId(/^btc-price-chart-/)).toHaveLength(2)
       const header = screen.getByTestId(`header-${interval}`)
       expect(header.textContent).toContain('· CB')
       expect(header.textContent).not.toContain('CDC')

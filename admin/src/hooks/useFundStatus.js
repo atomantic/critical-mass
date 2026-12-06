@@ -13,7 +13,7 @@ const statusRoom = (exchange, pair) => pair
 const fundKey = (exchange, pair) => JSON.stringify([exchange, pair || ''])
 const EMPTY_VIEW = Object.freeze({ status: null, loading: true, error: null, stale: false, unreachable: false, socketStatus: null })
 const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
-const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, error: null })
+const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null })
 const readView = entry => entry?.view ?? EMPTY_VIEW
 const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
@@ -32,6 +32,8 @@ function createEntry(exchange, pair) {
         isDryRun: Boolean(status?.isDryRun),
         lifecycle: status?.lifecycle?.lifecycle || 'active',
         engineDown: Boolean(status?.engineDown),
+        statusSilent: isSilent,
+        marketStale: Boolean(status?.engineDown && status?.market?.stale),
         error: probeError,
       }
       // Price ticks update dashboard data without changing the shell snapshot.
@@ -48,7 +50,7 @@ function createEntry(exchange, pair) {
     },
   })
 
-  // Only full-status consumers need market ticks and the silence watchdog.
+  // Consumers that need silence detection share the same stream and watchdog.
   // The shell on its own continues to follow compact state events.
   entry.openStream = () => {
     if (entry.closeStream) return
@@ -126,7 +128,7 @@ function useFundStatusView(exchange, pair, read, stream) {
   }, [exchange, pair, key, stream])
 
   const getSnapshot = useCallback(() =>
-    exchange ? read(entries.get(key)) : stream ? INACTIVE_VIEW : EMPTY_HEADER, [exchange, key, read, stream])
+    exchange ? read(entries.get(key)) : read === readHeader ? EMPTY_HEADER : INACTIVE_VIEW, [exchange, key, read])
   const view = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const reload = useCallback(options => {
     const entry = entries.get(key)
@@ -140,7 +142,7 @@ export function useFundStatus(exchange, pair) {
   return { ...view, reload }
 }
 
-export function useFundHeaderStatus(exchange, pair) {
-  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, false)
+export function useFundHeaderStatus(exchange, pair, { watch = false } = {}) {
+  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, watch)
   return { header, reload }
 }

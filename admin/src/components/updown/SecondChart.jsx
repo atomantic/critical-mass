@@ -92,14 +92,15 @@ function SecondChart({ contract, held }) {
   const indexStale = freshness(ages.index) === 'stale'
   const price = bars.at(-1)?.close ?? null
   const indexValue = indexStale ? null : index.at(-1)?.value ?? null
-  const moves = priceMoves(bars, { stale })
+  const moves = useMemo(() => priceMoves(bars, { stale }), [bars, stale])
   const gap = stale || price === null || indexValue === null ? null : price - indexValue
   const bounds = contractBounds(held, contract, nowMs ?? 0)
   // Which price the app knocks out on is not established, so both are shown.
   const distances = (level) => `index ${signed(indexValue === null ? null : level - indexValue)} / Coinbase ${signed(stale || price === null ? null : level - price)}`
 
   // The clock ticks twice a second; slots only need to move when a slot boundary passes.
-  const slotNow = nowMs === null ? null : Math.floor(nowMs / 1000) * 1000
+  const slotMs = interval * 1000
+  const slotNow = nowMs === null ? null : Math.floor(nowMs / slotMs) * slotMs
   const slots = useMemo(
     () => (slotNow === null ? [] : buildSlots({ bars, index, interval, range, nowMs: slotNow })),
     [bars, index, interval, range, slotNow],

@@ -131,8 +131,15 @@ describe('Overview cards', () => {
     await settle()
     await screen.findAllByText(/60,000/)
     const before = { ...renders.cards }
-    await pushStatus('coinbase', runningStatus(61000))
-    await screen.findAllByText(/61,000/)
+    vi.useFakeTimers()
+    try {
+      await pushStatus('coinbase', runningStatus(61000))
+      expect(screen.queryByText(/61,000/)).toBeNull()
+      await act(async () => vi.advanceTimersByTimeAsync(1000))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(screen.getByText(/61,000/)).toBeTruthy()
     expect(renders.cards['/coinbase/BTC-USDC']).toBeGreaterThan(before['/coinbase/BTC-USDC'])
     expect(renders.cards['/gemini/BTC-USDC']).toBe(before['/gemini/BTC-USDC'])
   })

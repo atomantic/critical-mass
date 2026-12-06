@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { getRealtimeClient } from '../lib/realtime'
+import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 
 /**
  * Re-read data when the gateway says it changed, instead of on a timer (#1880).
@@ -49,13 +49,13 @@ export function useRealtimeRefresh({ events = [], rooms = [], enabled = true, mi
     }
     for (const name of eventNames) socket.on(name, onEvent)
     for (const room of roomNames) socket.subscribe(room)
-    socket.on('connect', schedule)
+    const stopReconnect = subscribeToReconnect(socket, schedule)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       clearTimeout(timer)
       for (const name of eventNames) socket.off(name, onEvent)
       for (const room of roomNames) socket.unsubscribe(room)
-      socket.off('connect', schedule)
+      stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [eventKey, roomKey, enabled, minIntervalMs])

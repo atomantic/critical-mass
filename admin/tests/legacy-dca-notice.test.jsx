@@ -131,7 +131,7 @@ it('a resolved placement tells the app banner to re-read its inventory', async (
 })
 
 describe('app Simple DCA banner', () => {
-  const renderBanner = (props = {}) => render(<BrowserRouter><LegacyDcaBanner {...props} /></BrowserRouter>)
+  const renderBanner = () => render(<BrowserRouter><LegacyDcaBanner /></BrowserRouter>)
 
   it('lists one row per affected fund, each linking to its dashboard', async () => {
     mockApi({
@@ -192,10 +192,10 @@ describe('app Simple DCA banner', () => {
     expect(api.fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('re-reads the inventory after a conversion and when the selected fund changes', async () => {
+  it('re-reads the inventory after a conversion and retains the result on navigation', async () => {
     let funds = [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 1, sells: 0, pendingBuy: 0, placements: 0 }]
     const api = mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds }) })
-    const { rerender } = renderBanner({ fundKey: 'coinbase/BTC-USDC' })
+    renderBanner()
     expect(await screen.findByRole('link', { name: 'coinbase/BTC-USDC' })).toBeTruthy()
 
     funds = []
@@ -204,8 +204,12 @@ describe('app Simple DCA banner', () => {
     expect(api.fetch).toHaveBeenCalledTimes(2)
 
     funds = [{ exchange: 'gemini', pair: 'ETHUSD', orders: 0, sells: 1, pendingBuy: 0, placements: 0 }]
-    rerender(<BrowserRouter><LegacyDcaBanner fundKey="gemini/ETHUSD" /></BrowserRouter>)
-    expect(await screen.findByRole('link', { name: 'gemini/ETHUSD' })).toBeTruthy()
-    expect(api.fetch).toHaveBeenCalledTimes(3)
+    await act(async () => {
+      window.history.pushState(null, '', '/gemini/ETHUSD')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(screen.queryByRole('link', { name: 'gemini/ETHUSD' })).toBeNull()
+    expect(api.fetch).toHaveBeenCalledTimes(2)
+    window.history.replaceState(null, '', '/')
   })
 })
