@@ -505,18 +505,18 @@ const scoreToSignalDynamic = (score, atrRatio) => {
  * Resolve the displayed signal type in (and out of) the no-trade zone.
  * Outside the zone the raw signal stands. Inside it, entries are suppressed
  * (NO_TRADE_ZONE) UNLESS the raw signal is an exit for a held position
- * (up→SELL/STRONG_SELL, down→BUY/STRONG_BUY) — masking those is exactly when
- * riding to settlement costs 100% (issue #108). Pure + exported for testing.
+ * (up→SELL/STRONG_SELL, down→BUY/STRONG_BUY, both→either) — masking those is
+ * exactly when riding to settlement costs 100% (issue #108). Pure + exported for testing.
  * @param {string} rawType - scoreToSignalDynamic output
  * @param {boolean} noTradeZone
- * @param {{direction?: 'up'|'down'}|null} heldPosition
+ * @param {{direction?: 'up'|'down'|'both'}|null} heldPosition
  * @returns {string}
  */
 const resolveNoTradeZoneType = (rawType, noTradeZone, heldPosition) => {
   if (!noTradeZone) return rawType;
   const dir = heldPosition?.direction;
-  if (dir === 'up' && (rawType === 'SELL' || rawType === 'STRONG_SELL')) return rawType;
-  if (dir === 'down' && (rawType === 'BUY' || rawType === 'STRONG_BUY')) return rawType;
+  if ((dir === 'up' || dir === 'both') && (rawType === 'SELL' || rawType === 'STRONG_SELL')) return rawType;
+  if ((dir === 'down' || dir === 'both') && (rawType === 'BUY' || rawType === 'STRONG_BUY')) return rawType;
   return 'NO_TRADE_ZONE';
 };
 
@@ -577,7 +577,7 @@ const computeTrendGate = (trendFilter, timeframes) => {
  */
 const applyUpOnlyGate = (rawType, trendGateOpen, heldPosition = null) => {
   // Issue #108: a BUY while holding DOWN is an EXIT, not a new long — never gate it.
-  if (heldPosition?.direction === 'down' && (rawType === 'BUY' || rawType === 'STRONG_BUY')) {
+  if ((heldPosition?.direction === 'down' || heldPosition?.direction === 'both') && (rawType === 'BUY' || rawType === 'STRONG_BUY')) {
     return rawType;
   }
   if (!trendGateOpen && (rawType === 'BUY' || rawType === 'STRONG_BUY')) return 'NEUTRAL';
@@ -1050,9 +1050,12 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
       type = 'BUY';
       source = 'flush-setup';
       stabilityState = { publishedType: 'BUY', publishedAt: flushState.enteredAt ?? now, pendingType: null, pendingSince: 0 };
-    } else if (flushEvents.includes('exited') && isBuyType(type)) {
+    } else if (
+      flushEvents.includes('exited') &&
+      (isBuyType(type) || (type === 'NO_TRADE_ZONE' && (heldPosition?.direction === 'up' || heldPosition?.direction === 'both')))
+    ) {
       // Take the bounce: the setup's exit closes the long even if the
-      // composite would keep holding it.
+      // composite would keep holding it or NO_TRADE_ZONE is masking it.
       type = 'NEUTRAL';
       source = 'flush-setup';
       stabilityState = { publishedType: 'NEUTRAL', publishedAt: now, pendingType: null, pendingSince: 0 };

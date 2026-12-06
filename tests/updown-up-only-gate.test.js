@@ -80,6 +80,8 @@ describe('applyUpOnlyGate', () => {
   it('does not swallow a BUY that is the exit for a held DOWN position when the gate is closed', () => {
     assert.equal(applyUpOnlyGate('BUY', false, { direction: 'down' }), 'BUY');
     assert.equal(applyUpOnlyGate('STRONG_BUY', false, { direction: 'down' }), 'STRONG_BUY');
+    assert.equal(applyUpOnlyGate('BUY', false, { direction: 'both' }), 'BUY');
+    assert.equal(applyUpOnlyGate('STRONG_BUY', false, { direction: 'both' }), 'STRONG_BUY');
   });
 });
 

@@ -29,6 +29,14 @@ describe('resolveNoTradeZoneType (issue #108)', () => {
     assert.equal(resolveNoTradeZoneType('STRONG_BUY', true, { direction: 'down' }), 'STRONG_BUY');
   });
 
+  it('surfaces both exit sides when holding an open perp long and a manual DOWN position', () => {
+    assert.equal(resolveNoTradeZoneType('SELL', true, { direction: 'both' }), 'SELL');
+    assert.equal(resolveNoTradeZoneType('STRONG_SELL', true, { direction: 'both' }), 'STRONG_SELL');
+    assert.equal(resolveNoTradeZoneType('BUY', true, { direction: 'both' }), 'BUY');
+    assert.equal(resolveNoTradeZoneType('STRONG_BUY', true, { direction: 'both' }), 'STRONG_BUY');
+    assert.equal(resolveNoTradeZoneType('NEUTRAL', true, { direction: 'both' }), 'NO_TRADE_ZONE');
+  });
+
   it('still masks a signal that points WITH the held position (would be an entry, not an exit)', () => {
     // Holding UP and seeing BUY is not an exit — stay masked.
     assert.equal(resolveNoTradeZoneType('STRONG_BUY', true, { direction: 'up' }), 'NO_TRADE_ZONE');

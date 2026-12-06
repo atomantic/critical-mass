@@ -505,9 +505,15 @@ const createUpDownService = (io, deps) => {
     }
 
     // Feature 8: Pass scorecard metrics for horizon prediction.
-    // Pass the held position (or an open perp book long) so NO_TRADE_ZONE
-    // surfaces SELL/STRONG_SELL exit signals (issue #108 / #2816).
-    const heldForSignals = position || (perpBook.isLong() ? { direction: 'up' } : null);
+    // Pass the held position (and any open perp book long) so NO_TRADE_ZONE
+    // surfaces exit signals for both the paper book and manual tracker (issue #108 / #2816).
+    const upExit = perpBook.isLong() || position?.direction === 'up';
+    const downExit = position?.direction === 'down';
+    const heldForSignals = upExit && downExit
+      ? { direction: 'both' }
+      : upExit
+        ? (position?.direction === 'up' ? position : { direction: 'up' })
+        : (position ?? null);
     const result = signalEngine.computeSignals(contract.expiry, metrics, heldForSignals);
 
     // Tick momentum confirmation — adjust composite score post-computation.
