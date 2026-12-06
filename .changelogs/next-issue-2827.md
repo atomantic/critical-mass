@@ -1,0 +1,3 @@
+- Fixed concurrent valid `Authorization: Bearer` API requests hitting `429 Too many authentication attempts` and repeatedly running `scrypt` by caching verified Bearer digests in memory and coalescing concurrent cold-cache checks while keeping invalid guesses rate-limited.
+- Fixed configured `CORS_ORIGINS` origins failing with `403` on session-authenticated HTTP requests and `401` on `/realtime` WebSocket upgrades so HTTP API and realtime origin checks match the CORS allowlist consistently.
+- Fixed fresh-install operator password setup under `npm run dev` (`http://localhost:5571`) by preserving the browser `Host` header and removing `xfwd` header injection from Vite's dev proxy.
