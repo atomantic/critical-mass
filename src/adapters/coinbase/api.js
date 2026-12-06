@@ -10,7 +10,7 @@ const {
   toOrderFill, toReconciliationFill,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
-const { finiteFloat, sleep: defaultSleep } = require('../../shared-utils');
+const { finiteFloat, parseFiniteNumber, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../paths');
 const { createIncrementsCache } = require('../increments-cache');
@@ -47,6 +47,11 @@ const RECONCILIATION_MAX_PAGES = 10000;
 // Cursors are opaque tokens and can contain =, +, /.
 const cursorPath = (basePath, cursor) => cursor ? `${basePath}&cursor=${encodeURIComponent(cursor)}` : basePath;
 const trimCursor = (value) => typeof value === 'string' ? value.trim() : '';
+// List Fills omits has_next and uses an explicit empty cursor string at EOF;
+// a page missing both has_next and cursor is truncated/malformed, not EOF.
+const isLegacyFillsLastPage = (hasNext, cursor) =>
+  hasNext === undefined && typeof cursor === 'string' && !cursor.trim();
+const SPOT_ACCOUNT_TYPES = new Set(['ACCOUNT_TYPE_CRYPTO', 'ACCOUNT_TYPE_FIAT']);
 
 /**
  * @param {any} raw
@@ -59,9 +64,17 @@ const parseTrade = (raw) => {
   const sizeInQuote = raw.size_in_quote === true || raw.size_in_quote === 'true';
   const size = sizeInQuote && price > 0 ? rawSize / price : rawSize;
   const tradeTime = raw.trade_time;
-  const commission = parseFloat(raw.commission || 0);
+  const commission = finiteFloat(raw.commission);
   const commissionDetail = raw.commission_detail_total || {};
-  const totalCommission = commissionDetail.total_commission;
+  const rebate = finiteFloat(commissionDetail.rebate);
+  const parsedTotalCommission = parseFiniteNumber(commissionDetail.total_commission);
+  // buildFill and fill-ledger compute netFee = totalCommission - rebate, so
+  // totalCommission must remain gross commission when Coinbase sends a zeroed
+  // placeholder ("0" / "0.00") while raw.commission is non-zero. If a rebate
+  // offsets raw.commission, netFee cleanly nets to 0 instead of double-subtracting.
+  const totalCommission = Number.isFinite(parsedTotalCommission) && (parsedTotalCommission !== 0 || commission === 0)
+    ? parsedTotalCommission
+    : commission;
   return {
     tradeId: raw.trade_id,
     orderId: raw.order_id,
@@ -71,8 +84,8 @@ const parseTrade = (raw) => {
     size,
     sizeInQuote: sizeInQuote ? rawSize : price * size,
     commission,
-    totalCommission: totalCommission ? parseFloat(totalCommission) : commission,
-    rebate: parseFloat(commissionDetail.rebate || 0),
+    totalCommission,
+    rebate,
     tradeTime,
     timestamp: new Date(tradeTime).getTime(),
     liquidityIndicator: raw.liquidity_indicator,
@@ -298,18 +311,23 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       return { available: 0, hold: 0, total: 0 };
     }
 
-    // Prefer: non-vault with balance > default > any non-vault > first found
-    const account = allMatchingAccounts.find(a =>
-      a.type === 'ACCOUNT_TYPE_CRYPTO' &&
-      (parseFloat(a.available_balance?.value || 0) > 0 || parseFloat(a.hold?.value || 0) > 0)
-    ) || allMatchingAccounts.find(a => a.default === true)
-      || allMatchingAccounts.find(a => a.type === 'ACCOUNT_TYPE_CRYPTO')
+    const isSpotAccount = (a) => SPOT_ACCOUNT_TYPES.has(a.type);
+    const hasPositiveBalance = (a) =>
+      finiteFloat(a.available_balance?.value) > 0 || finiteFloat(a.hold?.value) > 0;
+
+    // Prefer: default trading portfolio (spot first) > funded spot (crypto/fiat) > any spot > first found
+    const account = allMatchingAccounts.find(a => a.default === true && isSpotAccount(a))
+      || allMatchingAccounts.find(a => a.default === true)
+      || allMatchingAccounts.find(a => isSpotAccount(a) && hasPositiveBalance(a))
+      || allMatchingAccounts.find(a => isSpotAccount(a))
       || allMatchingAccounts[0];
 
+    const available = finiteFloat(account.available_balance?.value);
+    const hold = finiteFloat(account.hold?.value);
     return {
-      available: parseFloat(account.available_balance?.value || 0),
-      hold: parseFloat(account.hold?.value || 0),
-      total: parseFloat(account.available_balance?.value || 0) + parseFloat(account.hold?.value || 0),
+      available,
+      hold,
+      total: available + hold,
     };
   };
 
@@ -634,6 +652,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         onMissingHasNext: 'stop',
         onBudget: 'throw',
         readCursor: trimCursor,
+        isLegacyLastPage: isLegacyFillsLastPage,
         errorFor: ({ reason, cursor }) => incompleteFillsError(`Coinbase order fills pagination failed for order ${orderId}: ${{
           'malformed-page': 'malformed fills page',
           'missing-cursor': 'missing continuation cursor',
@@ -672,7 +691,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       allowMalformedHasNext: true,
       readCursor: value => value ? String(value) : '',
       // List Fills omits has_next and uses an explicit empty cursor at EOF.
-      isLegacyLastPage: (hasNext, cursor) => hasNext === undefined && typeof cursor === 'string' && !cursor.trim(),
+      isLegacyLastPage: isLegacyFillsLastPage,
       errorFor: () => new Error(`Coinbase reconciliation cursor repeated for ${normalizedProductId}; refusing to return incomplete fills`),
     });
     if (stoppedAt === 'malformed-page') {

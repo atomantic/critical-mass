@@ -76,18 +76,24 @@ const toOrderFill = (trade) => {
  * @param {NormalizedTrade} trade
  * @returns {import('../types').ReconciliationFill}
  */
-const toReconciliationFill = (trade) => ({
-  tradeId: trade.tradeId,
-  orderId: trade.orderId,
-  side: /** @type {'buy'|'sell'} */ (trade.side?.toLowerCase()),
-  price: trade.price,
-  size: trade.size,
-  quoteAmount: trade.sizeInQuote ?? trade.price * trade.size,
-  fee: trade.commission,
-  feeCurrency: trade.feeCurrency,
-  timestamp: trade.timestamp,
-  liquidityIndicator: trade.liquidityIndicator,
-});
+const toReconciliationFill = (trade) => {
+  const totalCommission = trade.totalCommission ?? trade.commission;
+  const rebate = trade.rebate ?? 0;
+  const netFee = trade.netFee ?? (totalCommission - rebate);
+  return {
+    tradeId: trade.tradeId,
+    orderId: trade.orderId,
+    side: /** @type {'buy'|'sell'} */ (trade.side?.toLowerCase()),
+    price: trade.price,
+    size: trade.size,
+    quoteAmount: trade.sizeInQuote ?? trade.price * trade.size,
+    fee: netFee,
+    ...(rebate ? { rebate } : {}),
+    feeCurrency: trade.feeCurrency,
+    timestamp: trade.timestamp,
+    liquidityIndicator: trade.liquidityIndicator,
+  };
+};
 
 /**
  * Skip absent or repeated trade IDs before reading the remaining raw fields.

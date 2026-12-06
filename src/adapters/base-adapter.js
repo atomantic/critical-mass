@@ -216,16 +216,23 @@ const collectOrderFillsWithRetry = async ({
   delayMs = FILL_SCAN_RETRY_DELAY_MS,
   sleep = defaultSleep,
 }) => {
+  if (!Number.isFinite(expected) || expected < 0) {
+    throw Object.assign(
+      new Error(`${label} getOrderFills: invalid executed quantity for ${orderId}: ${expected}`),
+      { incompleteFills: true }
+    );
+  }
+
   let matching;
   let totalMatched;
   for (let attempt = 0; ; attempt++) {
     matching = await fetchMatching();
     totalMatched = matching.reduce((sum, row) => sum + sumOf(row), 0);
-    if (totalMatched >= expected - 1e-9 || attempt >= retries) break;
+    if ((Number.isFinite(totalMatched) && totalMatched >= expected - 1e-9) || attempt >= retries) break;
     await awaitAndAccountQueuedTime(sleep(delayMs));
   }
 
-  if (totalMatched < expected - 1e-9) {
+  if (!Number.isFinite(totalMatched) || totalMatched < expected - 1e-9) {
     throw Object.assign(
       new Error(`${label} getOrderFills: fills incomplete for ${orderId}: ${totalMatched} of ${expected}`),
       { incompleteFills: true }

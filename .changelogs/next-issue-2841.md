@@ -1,0 +1,3 @@
+- Fix Coinbase account balance selection to prefer the default trading portfolio over secondary dust accounts, include fiat accounts (`USD`/`EUR`/`GBP`), and guard against `NaN` balances.
+- Fix Coinbase order-fill pagination to fail closed on truncated pages missing both `has_next` and `cursor`, preserve fees when `total_commission` is `"0"`/`"0.00"`, and carry net fees and rebates consistently into reconciliation fills.
+- Fix Gemini order-fill validation to reject missing or non-numeric `executed_amount`, convert non-quote trade fees into quote currency (failing closed when a conversion price is unavailable), and respect explicit `USDC` balances before falling back to `USD`.

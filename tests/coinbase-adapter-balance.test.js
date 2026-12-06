@@ -158,3 +158,75 @@ describe('coinbase getAccountBalance pagination (issue #208C)', () => {
     assert.equal(bal.available, 2);
   });
 });
+
+describe('coinbase getAccountBalance account selection & numeric safety (#2841)', () => {
+  it('prefers the default trading portfolio over a secondary non-default dust account', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({
+      accounts: [
+        makeAccount('USDC', '0.0001', { default: false }),
+        makeAccount('USDC', '2500.50', { default: true, hold: { value: '100.25' } }),
+      ],
+      has_next: false,
+    }));
+
+    const bal = await adapter.getAccountBalance('USDC');
+    assert.deepEqual(bal, { available: 2500.5, hold: 100.25, total: 2600.75 });
+  });
+
+  it('still selects the default trading portfolio when it has zero balance and a secondary portfolio has dust', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({
+      accounts: [
+        makeAccount('BTC', '0.00001', { default: false }),
+        makeAccount('BTC', '0', { default: true }),
+      ],
+      has_next: false,
+    }));
+
+    const bal = await adapter.getAccountBalance('BTC');
+    assert.deepEqual(bal, { available: 0, hold: 0, total: 0 });
+  });
+
+  it('supports ACCOUNT_TYPE_FIAT accounts (USD/EUR/GBP) and prefers them over vaults', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({
+      accounts: [
+        makeAccount('USD', '9999', { type: 'ACCOUNT_TYPE_VAULT', default: false }),
+        makeAccount('USD', '450.75', { type: 'ACCOUNT_TYPE_FIAT', default: false, hold: { value: '50.25' } }),
+      ],
+      has_next: false,
+    }));
+
+    const bal = await adapter.getAccountBalance('USD');
+    assert.deepEqual(bal, { available: 450.75, hold: 50.25, total: 501 });
+
+    // And prefers default fiat over non-default fiat with balance.
+    installFetchMock(() => ({
+      accounts: [
+        makeAccount('EUR', '10', { type: 'ACCOUNT_TYPE_FIAT', default: false }),
+        makeAccount('EUR', '500', { type: 'ACCOUNT_TYPE_FIAT', default: true }),
+      ],
+      has_next: false,
+    }));
+
+    const eur = await adapter.getAccountBalance('EUR');
+    assert.deepEqual(eur, { available: 500, hold: 0, total: 500 });
+  });
+
+  it('never propagates NaN from non-numeric balance fields', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({
+      accounts: [
+        makeAccount('BTC', 'NaN', { default: true, hold: { value: 'not-a-number' } }),
+      ],
+      has_next: false,
+    }));
+
+    const bal = await adapter.getAccountBalance('BTC');
+    assert.deepEqual(bal, { available: 0, hold: 0, total: 0 });
+    assert.ok(Number.isFinite(bal.available));
+    assert.ok(Number.isFinite(bal.hold));
+    assert.ok(Number.isFinite(bal.total));
+  });
+});
