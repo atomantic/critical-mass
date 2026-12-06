@@ -12,6 +12,7 @@ export const routePaths = {
   keys: '/:exchange/:pair/keys',
   notifications: '/notifications',
   backups: '/backups',
+  systems: '/systems',
   ai: '/ai',
   logs: '/:exchange/:pair/logs',
   gateway: '/gateway',
@@ -36,6 +37,7 @@ export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/
 export const NotificationsConfig = lazyRoute(routePaths.notifications, () => import('./components/NotificationsConfig'))
 export const BackupRestore = lazyRoute(routePaths.backups, () => import('./components/BackupRestore'))
 export const RegimeDashboard = lazyRoute(routePaths.fund, () => import('./components/RegimeDashboard'))
+export const Systems = lazyRoute(routePaths.systems, () => import('./components/Systems'))
 export const AIProviders = lazyRoute(routePaths.ai, () => import('./components/ai/Providers'))
 export const GatewayAccess = lazyRoute(routePaths.gateway, () => import('./components/GatewayAccess'))
 export const UpDownDashboard = lazyRoute(routePaths.updown, () => import('./components/updown/Dashboard'))

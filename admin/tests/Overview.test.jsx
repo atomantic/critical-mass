@@ -256,7 +256,7 @@ it('weights total-return APY by deposits and separates the realized run rate fro
   expect(screen.getAllByText('if sold now')).toHaveLength(1)
 })
 
-it('shows each fund card\'s celestial system as a 2D miniature (no WebGL) and omits the removed showcase link', async () => {
+it('shows each fund card\'s celestial system as a 2D miniature (no WebGL)', async () => {
   const withBodies = status(100, 0)
   withBodies.celestial = { bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }, { id: 'b', tier: 'planet', costBasis: 40 }] }
   replyToApi.mockResolvedValue(Response.json({ status: withBodies }))
@@ -265,7 +265,6 @@ it('shows each fund card\'s celestial system as a 2D miniature (no WebGL) and om
   expect(miniature.tagName.toLowerCase()).toBe('svg')
   expect(document.querySelector('canvas')).toBeNull()
   expect(screen.queryByLabelText('Celestial bodies by tier')).toBeNull()
-  expect(screen.queryByRole('link', { name: /Celestial visualization showcase/i })).toBeNull()
 })
 
 describe('Overview read failures', () => {
