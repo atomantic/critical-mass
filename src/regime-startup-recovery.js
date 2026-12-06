@@ -28,7 +28,7 @@ const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('./order-status');
 const { isIncomplete } = require('./adapters/base-adapter');
 const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
-const { buildPartialFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('./orphan-sell-rectifier');
 const { isEngineClientOrderId } = require('./engine-client-order-id');
@@ -160,7 +160,7 @@ const createStartupRecovery = ({
           // logging and moving on is the correct degradation (mirrors the
           // reconcile loop's terminal guard, issue #99).
           try {
-            await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', orderStatus));
+            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', orderStatus));
           } catch (err) {
             logger.error(
               `❌ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} offline partial-fill recovery failed: ${err.message} — retrying on next reconcile`,
@@ -208,7 +208,7 @@ const createStartupRecovery = ({
           // inline — also picks up the cycle reset when
           // this was the last body, which the old inline path omitted entirely.
           try {
-            await handleOrderFill(buildPartialFillData(body.tpOrderId, 'sell', orderStatus));
+            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', orderStatus));
           } catch (err) {
             logger.error(
               `❌ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} offline full-fill recovery failed: ${err.message} — retrying on next reconcile`,
@@ -239,9 +239,7 @@ const createStartupRecovery = ({
           // monolithic TP — creates/merges the proper celestial body and places
           // its dynamic TP, keeping the hierarchy in sync with position state.
           try {
-            await handleOrderFill(buildPartialFillData(orderId, 'buy', orderStatus, {
-              status: full ? 'FILLED' : orderStatus.status,
-              isPartialFill: !full,
+            await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'buy', orderStatus, {
               placedAt: getOrderExecutor().getOrderPlacedAt(orderId),
             }));
           } catch (err) {
@@ -335,7 +333,7 @@ const createStartupRecovery = ({
           .some(f => f.side === 'buy' && f.orderId === order.orderId);
         const cycleBuysBefore = positionState.cycleBuys;
         try {
-          await handleOrderFill(buildPartialFillData(order.orderId, 'buy', order, {
+          await handleOrderFill(normalizeOrderStatusToFillData(order.orderId, 'buy', order, {
             ...fillArgs,
             filledSize: legacyRows.reduce((sum, f) => sum + Number(f.size || 0), 0),
             confirmedFills: legacyRows,
@@ -346,7 +344,7 @@ const createStartupRecovery = ({
           }
         }
       }
-      await handleOrderFill(buildPartialFillData(order.orderId, 'buy', order, fillArgs));
+      await handleOrderFill(normalizeOrderStatusToFillData(order.orderId, 'buy', order, fillArgs));
     } catch (err) {
       logger.error(`❌ [${exchange}] Could not book offline partial fills for ${label} ${order.orderId}: ${err.message} — will pick them up on the next reconcile/poll`, {
         orderId: order.orderId,

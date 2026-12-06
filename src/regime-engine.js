@@ -74,7 +74,7 @@ const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
 const { createEngineLocks, FILL_DRAIN_MS } = require('./engine-locks');
 const { classifyResetSupersession, selectCarryForwardBuys } = require('./regime-cycle-reset');
 const { createTtlStore } = require('./ttl-store');
-const { buildPartialFillData, makeFillDedupKey, resolveEntryBudget, isBuyAlreadyCommitted, isUnsettledBuyRow, collectBuyBookingBatch, measureUnbookedOrderQty, boundRecoveredBuyRows, isFullTpExecution, pruneStaleTpCancelMarkers, isStrandedDustBody, shouldSkipBuyRecommit } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, makeFillDedupKey, resolveEntryBudget, isBuyAlreadyCommitted, isUnsettledBuyRow, collectBuyBookingBatch, measureUnbookedOrderQty, boundRecoveredBuyRows, isFullTpExecution, pruneStaleTpCancelMarkers, isStrandedDustBody, shouldSkipBuyRecommit } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
@@ -1447,14 +1447,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         const fullyFilled = isFilledStatus(data);
         logger.warn(`⚠️ [${exchange}] WS ${data.status} ${data.orderId} with ${data.filledSize} ${fullyFilled ? 'full' : 'partial'} fill — routing through handleOrderFill before dropping tracking`);
         orderExecutor.markSettled(data.orderId);
-        await handleOrderFill(fullyFilled
-          ? { ...data, status: 'FILLED', isPartialFill: false }
-          : buildPartialFillData(data.orderId, data.side, data));
+        await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data));
       }
       orderExecutor.handleOrderCancel(data.orderId);
       retireTrackedEntry(data.orderId);
     } else if (isFilledStatus(data)) {
-      await handleOrderFill({ ...data, status: 'FILLED' });
+      await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data));
     }
   };
 
@@ -2501,17 +2499,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // Convert status to the format handleOrderFill expects. isPartialFill
       // must propagate so handleOrderFill's cancelPartialFillOrder guard
       // (and partial-fill branch dedup) fires for polling-detected partials.
-      const fillData = {
-        orderId,
-        side: status.side,
-        status: status.status || 'FILLED',
-        filledSize: status.filledSize,
-        filledValue: status.filledValue,
-        averageFilledPrice: status.averageFilledPrice,
-        totalFees: status.totalFees,
+      const fillData = normalizeOrderStatusToFillData(orderId, status.side, status, {
+        ...(!status.status && !isFilledStatus(status) && { status: 'FILLED' }),
         placedAt: status.placedAt, // Passed from order executor for fill time tracking
         isPartialFill: status.isPartialFill === true,
-      };
+      });
       // handleOrderFill awaits network and persistence work. On failure,
       // DELETE this outer polling dedup key so a still-pending order (a
       // partial fill) is re-detected and re-processed by the next reconcile's

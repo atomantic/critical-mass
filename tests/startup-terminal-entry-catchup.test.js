@@ -4,7 +4,7 @@
 // startup's catch-up pass for saved pending entries that went terminal while
 // the engine was offline.
 //
-// startImpl() calls handleOrderFill(buildPartialFillData(...)) for each saved
+// startImpl() calls handleOrderFill(normalizeOrderStatusToFillData(...)) for each saved
 // entry no longer open on the exchange, to ingest fills it missed while
 // down. getOrderFills now rejects (issue #679) instead of silently returning
 // a partial/empty set on a failed lookup or an incomplete match — far more

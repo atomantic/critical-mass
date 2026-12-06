@@ -1,8 +1,8 @@
 // @ts-check
 
 const { classifyBodyTpCancellation } = require('./cancellation-result');
-const { fmtCurrency: fmtPrice, isFilledStatus, isTerminalStatus, isOrderConfirmedAbsent, sleep } = require('./shared-utils');
-const { buildPartialFillData, isFullTpExecution } = require('./regime-pure-helpers');
+const { fmtCurrency: fmtPrice, isTerminalStatus, isOrderConfirmedAbsent, parseFiniteNumber, sleep } = require('./shared-utils');
+const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
 const { planTerminalFillGap, buildSyntheticGapFill } = require('./regime-sell-booking');
 const { FILL_RETRY_DELAY_MS } = require('./timing-constants');
 const { createContextLogger } = require('./logger');
@@ -197,8 +197,10 @@ const createFillHandler = ({
         );
       }
       // Crypto.com order status supplies an amount without a reliable quote
-      // denomination. Only trade rows can establish a nonzero fee's value.
-      if (exchange === 'cryptocom' && Number(fillData.totalFees || 0) !== 0) {
+      // denomination, and omitted fee metadata must fail closed rather than
+      // synthesize a $0-fee fill. Only explicit zero fees allow fallback;
+      // missing, invalid, or nonzero fees must wait for real trade rows.
+      if (exchange === 'cryptocom' && (fillData.totalFees == null || parseFiniteNumber(fillData.totalFees) !== 0)) {
         throw Object.assign(
           new Error(`[${exchange}] Trade fees unconfirmed for terminal order ${fillData.orderId} — leaving fill gap retryable`),
           { incompleteFills: true },
@@ -285,9 +287,7 @@ const createFillHandler = ({
     }
     // The sell may have advanced or fully filled while cancellation was in flight.
     const knownFilledSize = fillData.filledSize || 0;
-    fillData = buildPartialFillData(fillData.orderId, 'sell', cancellation.order, {
-      isPartialFill: !isFilledStatus(cancellation.order),
-      totalFees: cancellation.order.totalFees,
+    fillData = normalizeOrderStatusToFillData(fillData.orderId, 'sell', cancellation.order, {
       source: fillData.source,
     });
     // Some exchanges omit cumulative filledSize on a CANCELLED status (the
@@ -577,7 +577,7 @@ const createFillHandler = ({
     filledSize: execution.filledSize,
     filledValue: execution.filledValue || 0,
     averageFilledPrice: execution.averageFilledPrice || 0,
-    totalFees: execution.totalFees || 0,
+    ...(execution.totalFees != null && { totalFees: execution.totalFees }),
   });
 
   /**
@@ -608,12 +608,13 @@ const createFillHandler = ({
     // Merge snapshots classify their own final fills and require the
     // exchange-confirmed fill set even for a full execution.
     const executedFullTp = !merge && isFullTpExecution(body, execution.filledSize);
-    const fillData = buildPartialFillData(orderId, 'sell', {
+    const fillData = normalizeOrderStatusToFillData(orderId, 'sell', {
       status: executedFullTp ? 'FILLED' : 'CANCELLED',
       filledSize: execution.filledSize,
       filledValue: execution.filledValue,
       averageFilledPrice: execution.averageFilledPrice,
-    }, { totalFees: execution.totalFees || 0, ...(executedFullTp && { isPartialFill: false }) });
+      totalFees: execution.totalFees,
+    });
     try {
       if (nested) {
         // Already inside a fill (fill gate held) or a roll-up (merge lock

@@ -8,7 +8,7 @@
  */
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
-const { floorToIncrement } = require('./shared-utils');
+const { floorToIncrement, isFilledStatus } = require('./shared-utils');
 
 /** @typedef {{entryMode?: string, ladderAutoSwitch?: boolean, ladderAutoSwitchVolMult?: number}} EntryModeConfig */
 /** @typedef {Pick<import('./types').MarketState, 'realizedVol'|'volBaseline'>} EntryVolatility */
@@ -42,31 +42,45 @@ const resolveEffectiveEntryMode = (config, marketState, positionState) => {
 };
 
 /**
- * Shape an adapter `getOrder` result into the `fillData` payload that
- * `handleOrderFill` consumes. Centralizes parseFloat coercion of numeric
- * fields so every catch-up site treats missing/string values identically.
- * Defaults `isPartialFill: true` since every caller in this file uses it
- * for catch-up routes; pass `{ isPartialFill: false }` (or `placedAt`,
- * `status`) via extras to override.
+ * Shape an adapter `getOrder` / WebSocket / cancel status into the canonical
+ * `fillData` payload that `handleOrderFill` consumes. Centralizes numeric
+ * coercion and fee/quote preservation so every fill-ingestion path treats
+ * missing, zero, or string values identically.
+ *
+ * - `filledValue` and `totalFees` preserve absence (`undefined`) rather than
+ *   coercing to `0`, so terminal-gap pricing can fall back to
+ *   `filledSize * averageFilledPrice` and Crypto.com's fee guard fails closed
+ *   when fee metadata is missing.
+ * - `status` normalizes to `'FILLED'` and `isPartialFill` defaults to `false`
+ *   when `isFilledStatus(orderStatus)` is true (including Coinbase
+ *   `completionPercentage >= 100` before status flips, #155); otherwise
+ *   `isPartialFill` defaults to `true`. Pass `overrides` to override any field
+ *   (e.g. `placedAt`, `source`, `filledSize`, `confirmedFills`).
  * @param {string} orderId
- * @param {'buy'|'sell'} side
- * @param {{status: string, filledSize?: number|string, filledValue?: number|string, averageFilledPrice?: number|string}} orderStatus
- * @param {Object} [extras] Field overrides merged onto the result
- * @returns {Object} fillData for handleOrderFill
+ * @param {string} side
+ * @param {{status?: string, completionPercentage?: number, filledSize?: number|string, filledValue?: number|string, averageFilledPrice?: number|string, totalFees?: number|string}} orderStatus
+ * @param {Object} [overrides] Field overrides merged onto the result
+ * @returns {import('./regime-engine-context').RegimeFillData} fillData for handleOrderFill
  */
-const buildPartialFillData = (orderId, side, orderStatus, extras = {}) => ({
-  orderId,
-  side,
-  status: orderStatus.status,
-  filledSize: parseFloat(String(orderStatus.filledSize || 0)),
-  // Preserve absence so terminal fallback can derive cumulative quote from
-  // the average and the resolved quantity (including a saved high-water mark).
-  // Explicit zero or malformed quote remains present and fails validation.
-  filledValue: orderStatus.filledValue == null ? undefined : parseFloat(String(orderStatus.filledValue)),
-  averageFilledPrice: parseFloat(String(orderStatus.averageFilledPrice || 0)),
-  isPartialFill: true,
-  ...extras,
-});
+const normalizeOrderStatusToFillData = (orderId, side, orderStatus, overrides = {}) => {
+  const filled = isFilledStatus(orderStatus);
+  return {
+    orderId,
+    side,
+    status: filled ? 'FILLED' : orderStatus.status,
+    filledSize: parseFloat(String(orderStatus.filledSize || 0)),
+    // Preserve absence so terminal fallback can derive cumulative quote from
+    // the average and the resolved quantity (including a saved high-water mark).
+    // Explicit zero or malformed quote remains present and fails validation.
+    filledValue: orderStatus.filledValue == null ? undefined : parseFloat(String(orderStatus.filledValue)),
+    averageFilledPrice: parseFloat(String(orderStatus.averageFilledPrice || 0)),
+    // Preserve absence so Crypto.com fails closed on unknown fees and Coinbase
+    // terminal fallback books the order's actual cumulative fee delta.
+    totalFees: orderStatus.totalFees == null ? undefined : parseFloat(String(orderStatus.totalFees)),
+    isPartialFill: !filled,
+    ...overrides,
+  };
+};
 
 /**
  * Build the shared in-memory dedup key used by WS and polling fill callbacks.
@@ -434,7 +448,7 @@ const shouldSkipBuyRecommit = (ingestedCount, bodies, orderId) =>
 module.exports = {
   getLadderAutoSwitch,
   resolveEffectiveEntryMode,
-  buildPartialFillData,
+  normalizeOrderStatusToFillData,
   makeFillDedupKey,
   resolveEntryBudget,
   isInsufficientFundsMessage,
