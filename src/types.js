@@ -623,7 +623,7 @@
  * @property {(orderId: string, orderData: any) => void} restorePendingOrder
  * @property {(orderId: string) => void} markSettled
  * @property {(orderId: string) => number|null} getOrderPlacedAt
- * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number}) => Promise<{success: boolean, orderId?: string, errorMessage?: string}>} placeBodyTpOrder
+ * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number}) => Promise<{success: boolean, orderId?: string, baseSize?: number, errorMessage?: string}>} placeBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking

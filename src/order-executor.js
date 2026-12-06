@@ -917,8 +917,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {number} tpPrice - Take-profit price
    * @param {string} bodyId - Celestial body ID
    * @param {number} [_avgBuyPrice] - Dry-run executor only; positional parity
-   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null}) => void|Promise<void>)|null}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
-   * @returns {Promise<{success: boolean, orderId?: string, errorMessage?: string}>}
+   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number}) => void|Promise<void>)|null}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
+   * @returns {Promise<{success: boolean, orderId?: string, baseSize?: number, errorMessage?: string}>}
    */
   const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, _avgBuyPrice, { onAccepted = null } = {}) => {
     const release = await acquireBodyTpMutex(bodyId);
@@ -946,29 +946,33 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       );
 
       if (result.success) {
-        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${roundedQty} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`, {
+        const adapterBaseSize = 'baseSize' in result ? result.baseSize : undefined;
+        const baseSize = Number.isFinite(adapterBaseSize) && adapterBaseSize > 0
+          ? roundAsset(adapterBaseSize)
+          : roundedQty;
+        logger.info(`✅ [${exchange}] Body TP placed: orderId=${result.orderId} ${baseSize} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`, {
           bodyId,
           orderId: result.orderId,
           orderType: 'body_tp',
-          assetQty: roundedQty,
+          assetQty: baseSize,
           baseCurrency,
           price: roundedPrice,
         });
         orderState.trackBodyTp(bodyId, {
           tpOrderId: result.orderId,
-          assetQty: roundedQty,
+          assetQty: baseSize,
           tpPrice: roundedPrice,
         });
 
         pendingOrders.set(result.orderId, {
           type: 'body_tp',
           price: roundedPrice,
-          size: roundedQty,
-          sizeUsdc: roundedQty * roundedPrice,
+          size: baseSize,
+          sizeUsdc: baseSize * roundedPrice,
           placedAt: Date.now(),
         });
 
-        return { success: true, orderId: result.orderId };
+        return { success: true, orderId: result.orderId, baseSize };
       }
 
       return { success: false, errorMessage: result.errorMessage || 'Body TP order failed' };
