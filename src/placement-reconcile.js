@@ -127,7 +127,7 @@ const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
 
 /**
  * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null,
- *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number}) => void|Promise<void>)|null}} PlaceOptions
+ *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
  */
 
 /**

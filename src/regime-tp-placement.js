@@ -424,14 +424,23 @@ const createTpPlacement = ({
     const resolvePlacedSize = (baseSize) => (
       Number.isFinite(baseSize) && baseSize > 0 ? roundAsset(baseSize) : sellQty
     );
+    const resolvePlacedPrice = (limitPrice) => (
+      Number.isFinite(limitPrice) && limitPrice > 0 ? limitPrice : tpPrice
+    );
+    const isUnderwaterPlacement = (placedQty, placedPrice) => (
+      (placedQty < sellQty || placedPrice + 1e-12 < tpPrice)
+      && placedQty * placedPrice * (1 - feeRatePerSide) - body.costBasis < 0.01
+    );
     const hadRecovery = 'recovery' in body;
     const prevRecovery = body.recovery;
     const hadManualTpPct = 'manualTpPct' in body;
     const prevManualTpPct = body.manualTpPct;
+    const hadNeedsTpReprice = 'needsTpReprice' in body;
+    const prevNeedsTpReprice = body.needsTpReprice;
     const isAttached = () => (positionState.celestialBodies || []).includes(body);
-    const adoptTpOrder = (orderId, placedSize = sellQty) => {
+    const adoptTpOrder = (orderId, placedSize = sellQty, placedPrice = tpPrice) => {
       body.tpOrderId = orderId;
-      body.tpPrice = tpPrice;
+      body.tpPrice = placedPrice;
       body.assetOnOrder = placedSize;
       // A recovery-priced TP saves its target with the order the exchange accepted.
       // A manual target set while this placement was in flight wins. If the
@@ -440,7 +449,7 @@ const createTpPlacement = ({
       if (plan.recovery && body.manualTpPct == null) {
         body.recovery = plan.recovery;
         if (config.recoveryTargetsEnabled !== true && handBackRecoveryBodies([body]) > 0) {
-          logger.info(`🔧 [${exchange}] Recovery Targets off: body ${body.id.slice(-8)} keeps its sell at ${fmtPrice(tpPrice)} as a manual target`, { bodyId: body.id });
+          logger.info(`🔧 [${exchange}] Recovery Targets off: body ${body.id.slice(-8)} keeps its sell at ${fmtPrice(placedPrice)} as a manual target`, { bodyId: body.id });
         }
       }
 
@@ -468,9 +477,14 @@ const createTpPlacement = ({
         // Guarded: the order is already resting, so a failed save must not
         // turn it into a pending placement the executor stops tracking; the
         // failure counts toward the health monitor's persistence limit instead.
-        onAccepted: isDryRun ? null : ({ orderId, baseSize }) => {
+        onAccepted: isDryRun ? null : ({ orderId, baseSize, limitPrice }) => {
           if (!isAttached()) return;
-          adoptTpOrder(orderId, resolvePlacedSize(baseSize));
+          const acceptedQty = resolvePlacedSize(baseSize);
+          const acceptedPrice = resolvePlacedPrice(limitPrice);
+          adoptTpOrder(orderId, acceptedQty, acceptedPrice);
+          if (isUnderwaterPlacement(acceptedQty, acceptedPrice)) {
+            body.needsTpReprice = true;
+          }
           saveLiveStateGuarded('body-tp-placed');
         },
       });
@@ -489,15 +503,17 @@ const createTpPlacement = ({
 
     if (result.success) {
       const placedQty = resolvePlacedSize(result.baseSize);
-      const estAcceptedPnl = placedQty * tpPrice * (1 - feeRatePerSide) - body.costBasis;
-      // When productDetails.baseIncrement was unloaded during planning, the adapter
-      // may floor sellQty down far enough to break the $0.01 cash-recovery floor.
-      // onAccepted already persisted ownership (crash-safe); cancel cleanly if
-      // unexecuted, otherwise retain ownership so reconcile/polling books any fill.
-      if (placedQty < sellQty && estAcceptedPnl < 0.01) {
+      const placedPrice = resolvePlacedPrice(result.limitPrice);
+      const estAcceptedPnl = placedQty * placedPrice * (1 - feeRatePerSide) - body.costBasis;
+      // When productDetails increments were unloaded during planning, the adapter
+      // may floor sellQty or tpPrice far enough to break the $0.01 cash-recovery
+      // floor. onAccepted already persisted ownership (with needsTpReprice=true
+      // for crash safety); cancel cleanly if unexecuted, otherwise retain
+      // ownership so reconcile/polling books any fill or retries the cancel.
+      if (isUnderwaterPlacement(placedQty, placedPrice)) {
         logger.warn(
-          `🚫 [${exchange}] Body ${body.id.slice(-8)} accepted TP ${result.orderId.slice(0, 8)} floored to ${placedQty} ${baseCurrency} yields $${estAcceptedPnl.toFixed(4)} < $0.01 — cancelling to prevent negative P&L`,
-          { bodyId: body.id, orderId: result.orderId, plannedQty: sellQty, placedQty, tpPrice, estAcceptedPnl }
+          `🚫 [${exchange}] Body ${body.id.slice(-8)} accepted TP ${result.orderId.slice(0, 8)} floored to ${placedQty} ${baseCurrency} @ ${fmtPrice(placedPrice)} yields $${estAcceptedPnl.toFixed(4)} < $0.01 — cancelling to prevent negative P&L`,
+          { bodyId: body.id, orderId: result.orderId, plannedQty: sellQty, placedQty, plannedPrice: tpPrice, placedPrice, estAcceptedPnl }
         );
         /** @type {Awaited<ReturnType<import('./types').OrderExecutor['cancelBodyTpOrder']>> & {error?: string}} */
         const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, result.orderId)
@@ -518,44 +534,52 @@ const createTpPlacement = ({
               if (hadManualTpPct) body.manualTpPct = prevManualTpPct;
               else delete body.manualTpPct;
             }
+            if (hadNeedsTpReprice) body.needsTpReprice = prevNeedsTpReprice;
+            else delete body.needsTpReprice;
             celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
             if (!isDryRun) saveLiveStateGuarded('body-tp-floored-negative-pnl');
           }
           if (!hasLoadedBaseIncrement) flooredNegativePnlKey.set(body, flooredCacheKey);
           return false;
         }
-        adoptTpOrder(result.orderId, placedQty);
+        adoptTpOrder(result.orderId, placedQty, placedPrice);
         linkBodyBuysToTp(body, result.orderId);
-        if (outcome === 'cancelled_with_execution' || (outcome === 'filled' && Number(cancelResult.filledSize) > 0)) {
+        if (outcome === 'unresolved') {
+          body.needsTpReprice = true;
+        } else {
+          if (hadNeedsTpReprice) body.needsTpReprice = prevNeedsTpReprice;
+          else delete body.needsTpReprice;
+        }
+        if (outcome === 'cancelled_with_execution') {
           body.pendingTpCancelExecution = {
             orderId: result.orderId,
             filledSize: cancelResult.filledSize,
-            filledValue: cancelResult.filledValue || 0,
-            averageFilledPrice: cancelResult.averageFilledPrice || 0,
+            ...(Number(cancelResult.filledValue) > 0 && { filledValue: cancelResult.filledValue }),
+            ...(Number(cancelResult.averageFilledPrice) > 0 && { averageFilledPrice: cancelResult.averageFilledPrice }),
             ...(cancelResult.totalFees != null && { totalFees: cancelResult.totalFees }),
           };
         }
         if (!isDryRun) saveLiveStateGuarded(`body-tp-floored-cancel-${outcome}`);
         logger.warn(
           `⚠️ [${exchange}] Body ${body.id.slice(-8)} underwater TP ${result.orderId.slice(0, 8)} cancel outcome=${outcome} (filledSize=${cancelResult.filledSize || 0}) — retaining ownership for fill booking/reconcile`,
-          { bodyId: body.id, orderId: result.orderId, outcome, placedQty, tpPrice, filledSize: cancelResult.filledSize || 0 }
+          { bodyId: body.id, orderId: result.orderId, outcome, placedQty, placedPrice, filledSize: cancelResult.filledSize || 0 }
         );
         return false;
       }
 
       const actualHoldbackQty = Math.max(0, roundAsset(body.assetQty - placedQty));
-      adoptTpOrder(result.orderId, placedQty);
+      adoptTpOrder(result.orderId, placedQty, placedPrice);
       linkBodyBuysToTp(body, result.orderId);
 
-      logger.info(`${tierCfg.emoji} [${exchange}] Body TP placed (${body.tier}): ${placedQty} ${baseCurrency} @ ${fmtPrice(tpPrice)} (holdback=${actualHoldbackQty.toFixed(6)} ${baseCurrency}, body=${body.id.slice(-8)})`);
+      logger.info(`${tierCfg.emoji} [${exchange}] Body TP placed (${body.tier}): ${placedQty} ${baseCurrency} @ ${fmtPrice(placedPrice)} (holdback=${actualHoldbackQty.toFixed(6)} ${baseCurrency}, body=${body.id.slice(-8)})`);
 
-      tradeEvents.emitTradeEvent('body_tp_placed', exchange, `${tierCfg.emoji} ${placedQty} ${baseCurrency} @ ${fmtPrice(tpPrice)}`, {
+      tradeEvents.emitTradeEvent('body_tp_placed', exchange, `${tierCfg.emoji} ${placedQty} ${baseCurrency} @ ${fmtPrice(placedPrice)}`, {
         bodyId: body.id,
         bodyTier: body.tier,
         assetQty: body.assetQty,
         costBasis: body.costBasis,
         avgPrice: body.avgPrice,
-        tpPrice,
+        tpPrice: placedPrice,
         sellQty: placedQty,
         holdbackQty: actualHoldbackQty,
       });
