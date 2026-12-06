@@ -81,7 +81,7 @@ function parseAggregateQuery(input = {}) {
   return input.revision === undefined ? {} : { revision: input.revision };
 }
 
-function createTransactionsReadView(readFills, readRevision) {
+function createTransactionsReadView(readFills, readRevision, baseCurrency = '') {
   let snapshot;
   let recomputations = 0;
   const queries = new Map();
@@ -113,7 +113,7 @@ function createTransactionsReadView(readFills, readRevision) {
       if (!result) {
         const filtered = snapshot.rows.filter(row => (query.side === 'all' || row.side === query.side)
           && (query.cycle === 'all' || (row.cycleId || 'current') === query.cycle));
-        result = { rows: sortFills(filtered, query.sortField, query.sortDir), summary: summarizeFills(filtered) };
+        result = { rows: sortFills(filtered, query.sortField, query.sortDir), summary: summarizeFills(filtered, baseCurrency) };
         // Bound retained sort/filter variants as well as the response rows.
         if (queries.size >= 8) queries.delete(queries.keys().next().value);
         queries.set(key, result);
@@ -146,7 +146,7 @@ function createTransactionsReadView(readFills, readRevision) {
       // Check at the ledger owner, before enrichment or IPC serialization.
       if (query.revision === revision) return { unchanged: true, revision };
       const current = currentSnapshot();
-      if (!current.aggregates) current.aggregates = { ...aggregateRegimeFills(current.fills), revision: current.revision };
+      if (!current.aggregates) current.aggregates = { ...aggregateRegimeFills(current.fills, baseCurrency), revision: current.revision };
       return current.aggregates;
     },
     getRecomputeCount: () => recomputations,

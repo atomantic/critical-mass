@@ -1,1 +1,0 @@
-- The **Systems** celestial showcase is back in the top navigation, after Backups.

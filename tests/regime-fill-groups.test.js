@@ -142,7 +142,7 @@ test('60 price updates reuse history; fills, cycle selection and remount invalid
   const memoSource = source.slice(source.indexOf('  const filteredFills = useMemo'), source.indexOf('  // Derive the most recent cycle ID'));
   assert.ok(memoSource.includes('historicalFillGroups'));
   const reserveSource = source.match(/const reservesUsd = .*\n/)[0];
-  const run = new Function('useMemo', 'deriveRegimeFillGroups', 'searchRegimeFillGroups', 'compareCycleGroupsByRecency', 'fillAggregates', 'liveFills', 'showAllCycles', 'fillSearchId', 'status', `
+  const run = new Function('useMemo', 'deriveRegimeFillGroups', 'searchRegimeFillGroups', 'compareCycleGroupsByRecency', 'fillAggregates', 'liveFills', 'showAllCycles', 'fillSearchId', 'status', 'asset', `
     ${memoSource}
     const { totalHoldback } = searchedFillGroups;
     const { market: { lastPrice }, apy: { reservesValue } } = status;
@@ -161,7 +161,7 @@ test('60 price updates reuse history; fills, cycle selection and remount invalid
     cursor = 0;
     // Give the server fixture a distinct mark to catch client recomputation.
     const status = { market: { lastPrice: price }, apy: { reservesValue: price + 7 } };
-    return run(useMemo, (...args) => { calls++; return utils.deriveRegimeFillGroups(...args); }, utils.searchRegimeFillGroups, utils.compareCycleGroupsByRecency, aggregates, snapshot, all, search, status);
+    return run(useMemo, (...args) => { calls++; return utils.deriveRegimeFillGroups(...args); }, utils.searchRegimeFillGroups, utils.compareCycleGroupsByRecency, aggregates, snapshot, all, search, status, 'BTC');
   };
   const first = render(100);
   for (let i = 1; i <= 60; i++) {
@@ -353,27 +353,44 @@ test('#2602: an annotated untrackedSell duplicate TP adds nothing to Filled Orde
   assert.equal(server.untrackedSellQty, 1);
 });
 
-test('a base-asset fee reduces reserves on the server and in Filled Orders; a quote fee does not', async () => {
-  const { deriveRegimeFillGroups } = await load();
-  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
-  const { computeRealizedFromCyclePairs } = require('../src/ledger/fill-ledger-realized');
-  const { summarizeFills } = require('../shared/transactions-regime-page.mjs');
-  const feeBuy = buy('b', { size: 544, price: 0.09, quoteAmount: 48.96, feeAsset: 'CRO', netFee: -0.2176, fee: -0.2176, sellOrderId: 's' });
-  const quoteBuy = { ...feeBuy, feeAsset: 'USD' };
-  const s = sell('s', { size: 544, price: 0.1, quoteAmount: 54.4, isBodyOwned: true, bodyPnl: 1, bodyHoldbackAsset: 10 });
-  const serverFee = computeRealizedFromCyclePairs([feeBuy, s]);
-  const serverQuote = computeRealizedFromCyclePairs([quoteBuy, s]);
-  assert.equal(serverFee.realizedPnL, serverQuote.realizedPnL);
-  assert.ok(Math.abs(serverFee.realizedAssetPnL - (serverQuote.realizedAssetPnL - 0.2176)) < 1e-9);
-  assert.ok(Math.abs(serverFee.ledgerNetAsset - (serverQuote.ledgerNetAsset - 0.2176)) < 1e-9);
-  const groups = deriveRegimeFillGroups([feeBuy, s]);
-  assert.ok(Math.abs(groups.totalHoldback - serverFee.realizedAssetPnL) < 1e-9);
-  assert.equal(groups.cycleGroups[0].totalHoldback, groups.totalHoldback);
-  assert.ok(Math.abs(aggregateRegimeFills([feeBuy, s]).totalHoldback - serverFee.realizedAssetPnL) < 1e-9);
-  const summary = summarizeFills([feeBuy, s].map(f => ({
-    ...f, pnl: f.side === 'sell' ? 1 : null, holdbackAsset: f.side === 'sell' ? 10 : null,
-  })));
-  assert.ok(Math.abs(summary.totalHoldbackBtc - (10 - 0.2176)) < 1e-9);
+test('base-asset fees reconcile between Position, Filled Orders, and Transactions', async () => {
+  const { deriveRegimeFillGroups, searchRegimeFillGroups } = await load();
+  const { createFillLedger } = require('../src/ledger/fill-ledger');
+  const createLedger = (productId, feeAsset, fee) => {
+    const ledger = createFillLedger('fee-denomination', productId, productId, { quiet: true });
+    ledger.startNewCycle();
+    ledger.ingestFill({
+      tradeId: 'b', orderId: 'b', side: 'buy', price: 0.09, size: 544,
+      commissionAsset: feeAsset, netFee: fee,
+    });
+    ledger.ingestFill({ tradeId: 's', orderId: 's', side: 'sell', price: 0.1, size: 534 });
+    ledger.annotateFillsByOrderId('b', { sellOrderId: 's' });
+    ledger.annotateFillsByOrderId('s', { isBodyOwned: true, bodyPnl: 1, bodyHoldbackAsset: 10 });
+    return ledger;
+  };
+  const cases = [
+    { productId: 'CRO-USD', base: 'CRO', feeAsset: 'CRO', fee: -0.2176, reserves: 9.7824 },
+    { productId: 'ETH-BTC', base: 'ETH', feeAsset: 'BTC', fee: 0.00002, reserves: 10 },
+    { productId: 'ETH-USD', base: 'ETH', feeAsset: 'CRO', fee: -0.2176, reserves: 10 },
+    { productId: 'USDC-USD', base: 'USDC', feeAsset: undefined, fee: 0.00002, reserves: 10 },
+  ];
+  for (const { productId, base, feeAsset, fee, reserves } of cases) {
+    const ledger = createLedger(productId, feeAsset, fee);
+    const server = ledger.getDerivedRealizedPnL();
+    assert.equal(server.realizedPnL, 1, productId);
+    const aggregate = ledger.getFillAggregates();
+    const groups = deriveRegimeFillGroups(aggregate.detailFills, base);
+    const searched = searchRegimeFillGroups(groups, 's');
+    const page = ledger.getFillPage({ paged: true });
+    for (const total of [
+      server.realizedAssetPnL, server.ledgerNetAsset, aggregate.totalHoldback,
+      aggregate.cycles[0].totalHoldback, aggregate.fillCycleGroups[0].totalHoldback,
+      groups.totalHoldback, groups.cycleGroups[0].totalHoldback, searched.totalHoldback,
+      page.summary.totalHoldbackBtc,
+    ]) {
+      assert.ok(Math.abs(total - reserves) < 1e-9, `${productId}: ${total} != ${reserves}`);
+    }
+  }
 });
 
 test('deriveRegimeCumulativePnl derives chronological points matching totalPnl and cycle-pairing model', async () => {

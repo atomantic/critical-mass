@@ -1,1 +1,0 @@
-- Restored the fund dashboard's three-column layout with the 3D Celestial System above the Position card, along with the 3D fund-card previews on Overview and the `/systems` page. The volatility, optimizer, regime and price-chart panels are no longer hidden in a collapsed section.

@@ -1,2 +1,0 @@
-- Preserve order fee totals across all fill-ingestion, reconciliation, and startup recovery paths so Coinbase fallback fills book actual fees and Crypto.com waits for trade-level fee confirmation whenever order fee metadata is missing or non-zero.
-- Recover offline fully-filled take-profit orders directly as full fills on startup instead of routing them through partial-sell cancellation and re-verification.

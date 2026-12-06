@@ -1,1 +1,0 @@
-- Refresh stopped-fund transaction views after new fills are persisted and avoid redundant fill-ledger loading.

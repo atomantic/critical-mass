@@ -1,1 +1,0 @@
-- Fix deposited capital resolution so setting `$0` (auto-derive) or withdrawing principal to `$0` no longer reverts to stale starting capital, and edits to deposited capital on a stopped fund take effect immediately and persist on restart.

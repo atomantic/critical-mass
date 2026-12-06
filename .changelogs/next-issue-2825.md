@@ -1,1 +1,0 @@
-- Reduced gateway and engine CPU and disk I/O overhead by caching read-only config snapshots, placement intents, exchange API credentials (including parsed Coinbase signing keys), avoiding idle realtime WebSocket serialization, and serving fresh Coinbase BTC chart candles from the in-memory candle cache.

@@ -182,7 +182,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // overwrite the recoverable file with only post-start fills, silently
   // discarding history.
   let hasLoadedSuccessfully = false;
-  const baseCurrency = getBaseCurrency(productId);
+  const baseCurrency = getBaseCurrency(productId || pair);
   const fmtPrice = fmtCurrency;
 
   // Monotonic counter bumped on every mutation to `fills` (or to metadata
@@ -200,6 +200,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const transactionsReadView = createTransactionsReadView(
     () => Array.from(fills.values()),
     () => `${ledgerInstance}:${ledgerVersion}`,
+    baseCurrency,
   );
   const bumpLedgerVersion = () => {
     ledgerVersion += 1;
@@ -1106,7 +1107,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     return {
       cyclesCompleted: plan.cycleDetails.length,
       cycleDetails: plan.cycleDetails,
-      plannedRealized: realized.computeRealizedFromCyclePairs(plan.plannedRows),
+      plannedRealized: realized.computeRealizedFromCyclePairs(plan.plannedRows, baseCurrency),
       orphansFixed: plan.orphansFixed,
       orphansAttributed: plan.attributed.length,
       liveCycleOrphansAttributed: plan.liveCycleOrphansAttributed,
@@ -1207,7 +1208,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     if (cachedRealized && cachedRealized.version === ledgerVersion) {
       return { ...cachedRealized.result };
     }
-    const result = realized.computeRealizedFromCyclePairs(fills);
+    const result = realized.computeRealizedFromCyclePairs(fills, baseCurrency);
     realizedRecomputeCount += 1;
     cachedRealized = { version: ledgerVersion, result };
     return { ...result };

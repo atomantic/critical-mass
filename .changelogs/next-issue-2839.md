@@ -1,1 +1,0 @@
-- Fixed Recovery Targets leaving a stale EMA source on a stranded body when its EMA fell below the profitable floor within `recoveryRetargetPct`, preventing invalid auto-collapse merges with active EMA-targeted bodies (#2839).

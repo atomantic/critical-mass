@@ -12,6 +12,8 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { FakeWebSocket, installFakeWebSocket } = require('./helpers/fake-websocket');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
+const { createHealthMonitor } = require('../src/engine/health-monitor');
 
 const restoreWebSocket = installFakeWebSocket();
 after(restoreWebSocket);
@@ -20,19 +22,22 @@ const { createGeminiWebSocketFeed } = require('../src/adapters/gemini/websocket'
 
 /**
  * Create + open a feed, returning the socket and a getter for the latest
- * ticker. Mock timers are enabled so the heartbeat interval never fires real
- * timers (otherwise the feed leaks a 30s interval and hangs the test process).
+ * ticker. Mock timers keep the heartbeat from running on the real clock.
  * @param {import('node:test').TestContext} t
+ * @param {() => void} [recordTickerUpdate]
  */
-const openFeed = (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+const openFeed = (t, recordTickerUpdate) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 100_000 });
   FakeWebSocket.instances = [];
   const emitted = [];
   const trades = [];
   const feed = createGeminiWebSocketFeed('gemini', {
     productId: 'BTC-USD',
     publicOnly: true,
-    onTicker: (tk) => { emitted.push(tk); },
+    onTicker: (tk) => {
+      emitted.push(tk);
+      recordTickerUpdate?.();
+    },
     onTrade: (trade) => { trades.push(trade); },
   });
   feed.connect();
@@ -59,17 +64,24 @@ describe('Gemini bookTicker top of book (issue #144)', () => {
     assert.deepEqual(request.params, ['btcusd@bookTicker', 'btcusd@trade']);
   });
 
-  it('emits the quote from a bookTicker and ignores a size-only update', (t) => {
-    const { sock, ticker, tickers } = openFeed(t);
+  it('keeps market data healthy while valid book tickers change only in size', (t) => {
+    const health = createHealthMonitor('gemini', REGIME_DEFAULTS);
+    const { sock, ticker, tickers } = openFeed(t, health.recordTickerUpdate);
+    health.recordWsStatus(true);
 
     book(sock, { b: '100', a: '101', c: '100.5' });
     assert.equal(ticker().bid, 100);
     assert.equal(ticker().ask, 101);
     assert.equal(ticker().price, 100.5);
 
-    // Quantity changed, prices did not. Entry pricing does not care.
+    t.mock.timers.tick(20_000);
     book(sock, { b: '100', B: '4', a: '101', A: '9', c: '100.5' });
-    assert.equal(tickers().length, 1);
+    t.mock.timers.tick(20_000);
+    assert.equal(tickers().length, 2);
+    assert.equal(health.checkHealth({ openOrderCount: 0 }).mode, 'ACTIVE');
+
+    t.mock.timers.tick(11_000);
+    assert.equal(health.checkHealth({ openOrderCount: 0 }).reason, 'stale_data:31s');
   });
 
   it('follows a new best bid and ask instead of keeping the old top', (t) => {

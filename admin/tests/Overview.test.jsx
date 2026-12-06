@@ -22,7 +22,12 @@ vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
-  default: ({ celestial }) => <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />,
+  default: ({ celestial }) => {
+    if (celestial.bodies.some(body => body.id === 'unavailable-webgl')) {
+      throw new Error('Error creating WebGL context')
+    }
+    return <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />
+  },
 }))
 
 const exchangeList = [
@@ -264,6 +269,22 @@ it('shows each fund card\'s celestial system in 3D', async () => {
   const visualization = await screen.findByTestId('celestial-visualization')
   expect(visualization.dataset.bodies).toBe('2')
   expect(screen.queryByLabelText('Celestial bodies by tier')).toBeNull()
+})
+
+it('keeps fund links and other visualizations available when one card cannot render 3D', async () => {
+  replyToApi.mockImplementation(async url => Response.json({
+    status: {
+      ...status(100, 0),
+      celestial: { bodies: [{ id: url.includes('/coinbase/') ? 'unavailable-webgl' : 'b', tier: 'sun' }] },
+    },
+  }))
+  render(<Overview funds={exchangeList} fundsLoaded />, { onCaughtError: () => {} })
+
+  const alert = await screen.findByRole('alert')
+  expect(within(alert).getByText('Celestial visualization unavailable')).toBeTruthy()
+  expect(screen.getByRole('link', { name: /coinbase.*BTC-USDC/i })).toBeTruthy()
+  expect(screen.getByRole('link', { name: /gemini.*ETH-USDC/i })).toBeTruthy()
+  expect(await screen.findByTestId('celestial-visualization')).toBeTruthy()
 })
 
 describe('Overview read failures', () => {

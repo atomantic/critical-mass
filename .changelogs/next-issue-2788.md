@@ -1,1 +1,0 @@
-- Read UpDown signal history from the status payload and removed the duplicate history request.

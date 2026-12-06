@@ -1,1 +1,0 @@
-- Guard the BTC Crypto.com trade feed against future-timestamped trades so clock skew or corrupt timestamps cannot stall live trade updates, volume coverage, or watchdog recovery, and flush pending 1-second price records when the feed stops (#2821).
