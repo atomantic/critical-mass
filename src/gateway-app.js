@@ -63,6 +63,12 @@ const createGateway = () => {
   const app = express();
   const server = http.createServer(app);
   const PORT = process.env.PORT || PORTS.API;
+  // Exact credentialed CORS origins. Remote gateway pages are same-origin and do
+  // not need a CORS grant; any cross-origin UI must be listed in full.
+  const CORS_ORIGINS = (process.env.CORS_ORIGINS || `http://localhost:${PORT},http://localhost:5571`)
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
   // With no OPERATOR_BOOTSTRAP_SECRET the gateway binds loopback only, and a
   // direct local browser can enroll the first password. A configured secret
   // (Docker, Umbrel, remote binds) is required for enrollment instead.
@@ -72,6 +78,7 @@ const createGateway = () => {
     writeJSON,
     bootstrapSecret: process.env.OPERATOR_BOOTSTRAP_SECRET,
     bootstrapSecretFile: process.env.OPERATOR_BOOTSTRAP_SECRET_FILE,
+    allowedOrigins: CORS_ORIGINS,
     // Every attached listener shares the bus and its disconnect cleanup.
     onPasswordChanged: () => {
       io.disconnectSockets();
@@ -82,13 +89,10 @@ const createGateway = () => {
   const ALLOW_REMOTE_LISTEN = operatorAuth.hasPassword() || operatorAuth.hasRemoteBootstrap();
   const LISTEN_HOSTS = resolveListenHosts(process.env.HOST, undefined, { allowRemote: ALLOW_REMOTE_LISTEN });
 
-  // Exact credentialed CORS origins. Remote gateway pages are same-origin and do
-  // not need a CORS grant; any cross-origin UI must be listed in full.
-  const CORS_ORIGINS = (process.env.CORS_ORIGINS || `http://localhost:${PORT},http://localhost:5571`).split(',').map(s => s.trim());
-
   // Admin realtime bus (src/realtime-bus.js). Upgrades are refused while the
   // gateway drains and need an operator session or bearer password from this
-  // gateway's own origin; inbound client events are dropped while stopping.
+  // gateway's own origin or a configured CORS_ORIGINS entry; inbound client
+  // events are dropped while stopping.
   const io = createRealtimeBus({
     httpServer: server,
     authorize: operatorAuth.authorizeUpgrade,

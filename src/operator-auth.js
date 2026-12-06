@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { signJwt, verifyHs256Jwt } = require('./jwt');
 const { jsonReadError } = require('./json-diagnostics');
-const { isLoopbackHost } = require('./gateway-listen');
+const { isGatewayOrigin, isLoopbackHost } = require('./gateway-listen');
 const { log } = require('./logger');
 const { httpError } = require('./routes/route-utils');
 
@@ -13,6 +13,7 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_BYTES = 256;
 const ATTEMPT_WINDOW_MS = 60_000;
 const MAX_ATTEMPTS = 5;
+const BEARER_CACHE_TTL_MS = 60_000;
 const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
 const BOOTSTRAP_HEADER = 'x-operator-bootstrap';
 // Any of these means a proxy is in front, so the socket peer is not the client.
@@ -38,10 +39,14 @@ const timingSafeEqual = (left, right) => {
   return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 };
 
-const requestOriginMatches = (req, { websocket = false } = {}) => {
+const requestOriginMatches = (req, { websocket = false, allowedOrigins = [] } = {}) => {
   const getHeader = (name) => (typeof req?.get === 'function' ? req.get(name) : req?.headers?.[name]) || '';
   const origin = getHeader('origin');
   if (!origin) return true;
+  if (!URL.canParse(origin)) return false;
+  const parsed = new URL(origin);
+  if (parsed.origin !== origin) return false;
+  if (allowedOrigins.length > 0 && isGatewayOrigin(origin, allowedOrigins)) return true;
   const hostHeader = getHeader('x-forwarded-host') || getHeader('host');
   const expectedHost = hostHeader.split(',')[0].trim();
   let forwardedProto = getHeader('x-forwarded-proto').split(',')[0].trim().toLowerCase();
@@ -51,10 +56,7 @@ const requestOriginMatches = (req, { websocket = false } = {}) => {
     if (forwardedProto === 'wss') forwardedProto = 'https';
   }
   const expectedProtocol = forwardedProto || req?.protocol || (req?.socket?.encrypted ? 'https' : 'http');
-  if (!URL.canParse(origin)) return false;
-  const parsed = new URL(origin);
-  return parsed.origin === origin
-    && parsed.protocol === `${expectedProtocol}:`
+  return parsed.protocol === `${expectedProtocol}:`
     && parsed.host.toLowerCase() === expectedHost.toLowerCase();
 };
 
@@ -147,9 +149,10 @@ const authFileUnreadableError = () => ({
  * @param {Function} [opts.writeJSON]
  * @param {string} [opts.bootstrapSecret]
  * @param {string} [opts.bootstrapSecretFile] Deleted once a password is enrolled
+ * @param {string[]} [opts.allowedOrigins] Explicit credentialed CORS origins allowed in addition to same-origin
  * @param {Function} [opts.onPasswordChanged] Called after successful credential persistence
  * @param {Function} [opts.onSessionsRevoked] Called after sign-out bumps the session epoch
- * @param {() => number} [opts.now] Clock for the failed-attempt window
+ * @param {() => number} [opts.now] Clock for the failed-attempt window and Bearer cache TTL
  */
 const createOperatorAuth = ({
   authFile = null,
@@ -157,21 +160,39 @@ const createOperatorAuth = ({
   writeJSON = null,
   bootstrapSecret = '',
   bootstrapSecretFile = '',
+  allowedOrigins = [],
   onPasswordChanged = null,
   onSessionsRevoked = null,
   now = Date.now,
 } = {}) => {
+  const normalizedAllowedOrigins = Array.isArray(allowedOrigins)
+    ? allowedOrigins.map((origin) => String(origin || '').trim()).filter(Boolean)
+    : [];
+  const originMatches = (req, { websocket = false } = {}) => requestOriginMatches(req, {
+    websocket,
+    allowedOrigins: normalizedAllowedOrigins,
+  });
+
   // Single operator: one process-wide budget of failed credential checks per
-  // window. A budget slot is reserved before hashing (so parallel guesses
-  // cannot all pass the check) and refunded when the credential is correct.
+  // window. A budget slot is reserved before hashing distinct candidates (so
+  // parallel wrong guesses cannot all pass the check) and refunded on match.
   let window = { count: 0, expires: 0 };
-  const reserveAttempt = () => {
+  const refreshWindow = () => {
     const time = now();
     if (time >= window.expires) window = { count: 0, expires: time + ATTEMPT_WINDOW_MS };
-    if (window.count >= MAX_ATTEMPTS) {
-      const retryAfter = String(Math.max(1, Math.ceil((window.expires - time) / 1000)));
-      throw httpError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
-    }
+    return time;
+  };
+  const rateLimitError = (time) => {
+    const retryAfter = String(Math.max(1, Math.ceil((window.expires - time) / 1000)));
+    return httpError(429, 'Too many authentication attempts; retry later', { 'Retry-After': retryAfter });
+  };
+  const checkAttemptLimit = () => {
+    const time = refreshWindow();
+    if (window.count >= MAX_ATTEMPTS) throw rateLimitError(time);
+  };
+  const reserveAttempt = () => {
+    const time = refreshWindow();
+    if (window.count >= MAX_ATTEMPTS) throw rateLimitError(time);
     window.count += 1;
     return window;
   };
@@ -257,16 +278,39 @@ const createOperatorAuth = ({
     return Boolean(claims) && claims.ep === sessionEpoch();
   };
 
-  const passwordMatches = async (password) => {
-    if (!password || !record?.salt || !record?.hash) return false;
-    const expected = record;
-    const hash = await hashPassword(password, expected.salt);
-    return record === expected && timingSafeEqual(hash, expected.hash);
+  // Short-lived in-memory digest of the verified Bearer secret, keyed to the
+  // active password record and sessionEpoch with a per-process HMAC key.
+  // Concurrent valid Bearer calls reuse either the cached digest or the single
+  // in-flight scrypt check instead of burning scrypt CPU or rate-limit slots.
+  const bearerCacheKey = crypto.randomBytes(32);
+  let verifiedBearer = null;
+  const inflightBearer = new Map();
+
+  const computeBearerDigest = (password, targetRecord, epoch) => crypto
+    .createHmac('sha256', bearerCacheKey)
+    .update(`${targetRecord.salt}\0${targetRecord.hash}\0${targetRecord.updatedAt || ''}\0${epoch}\0`)
+    .update(password)
+    .digest();
+
+  const matchesVerifiedBearer = (digest, targetRecord, epoch, time) => Boolean(
+    verifiedBearer
+    && verifiedBearer.record === targetRecord
+    && verifiedBearer.epoch === epoch
+    && time < verifiedBearer.expiresAt
+    && crypto.timingSafeEqual(digest, verifiedBearer.digest)
+  );
+
+  const passwordMatches = async (password, targetRecord = record) => {
+    if (!password || !targetRecord?.salt || !targetRecord?.hash) return false;
+    const hash = await hashPassword(password, targetRecord.salt);
+    return record === targetRecord && timingSafeEqual(hash, targetRecord.hash);
   };
 
   const persist = (next) => {
     if (authFile && writeJSON) writeJSON(authFile, next);
     record = next;
+    verifiedBearer = null;
+    inflightBearer.clear();
   };
 
   const authenticate = async (headers = {}, attemptReserved = false) => {
@@ -274,12 +318,40 @@ const createOperatorAuth = ({
 
     const bearer = readBearerToken(headers.authorization);
     if (bearer) {
-      // Reserve before the KDF so every credential entry point shares the same
-      // budget. Successful automation does not accumulate failed guesses.
-      const attempt = attemptReserved ? null : reserveAttempt();
-      if (await passwordMatches(bearer)) {
-        if (attempt) attempt.count -= 1;
-        return { source: 'bearer' };
+      checkPasswordSize(bearer);
+      const expected = record;
+      const epoch = sessionEpoch();
+      const digest = computeBearerDigest(bearer, expected, epoch);
+      const digestKey = digest.toString('hex');
+
+      const existing = inflightBearer.get(digestKey);
+      if (existing && existing.record === expected && existing.epoch === epoch) {
+        const matched = await existing.promise;
+        if (matched && record === expected && sessionEpoch() === epoch) {
+          return { source: 'bearer' };
+        }
+        if (!attemptReserved) reserveAttempt();
+      } else {
+        if (!attemptReserved) checkAttemptLimit();
+        if (matchesVerifiedBearer(digest, expected, epoch, now())) {
+          return { source: 'bearer' };
+        }
+        // Reserve before the KDF so every credential entry point shares the same
+        // budget. Successful automation does not accumulate failed guesses.
+        const attempt = attemptReserved ? null : reserveAttempt();
+        const verification = passwordMatches(bearer, expected).finally(() => {
+          if (inflightBearer.get(digestKey)?.promise === verification) {
+            inflightBearer.delete(digestKey);
+          }
+        });
+        inflightBearer.set(digestKey, { record: expected, epoch, promise: verification });
+        if (await verification) {
+          if (attempt && attempt.count > 0) attempt.count -= 1;
+          if (record === expected && sessionEpoch() === epoch) {
+            verifiedBearer = { record: expected, epoch, digest, expiresAt: now() + BEARER_CACHE_TTL_MS };
+            return { source: 'bearer' };
+          }
+        }
       }
     }
 
@@ -291,7 +363,7 @@ const createOperatorAuth = ({
   const requireAuth = async (req, res, next) => {
     const auth = await authenticate(req.headers, req.operatorAttemptReserved);
     if (!auth) return res.status(401).json({ success: false, error: 'Operator authentication required' });
-    if (auth.source === 'session' && !requestOriginMatches(req)) {
+    if (auth.source === 'session' && !originMatches(req)) {
       return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
     }
     req.operator = { role: 'operator', authSource: auth.source };
@@ -300,11 +372,11 @@ const createOperatorAuth = ({
 
   // Realtime bus upgrade check (src/realtime-bus.js): the same session cookie
   // or bearer password as requireAuth. A browser always sends Origin on a
-  // WebSocket handshake, and it must name this gateway — the same rule as a
-  // session-authenticated API request, so another page cannot ride the
-  // operator's cookie.
+  // WebSocket handshake, and it must name this gateway or an explicitly
+  // configured CORS origin — the same rule as a session-authenticated API
+  // request, so another page cannot ride the operator's cookie.
   const authorizeUpgrade = async (req) => {
-    if (!requestOriginMatches(req, { websocket: true })) return false;
+    if (!originMatches(req, { websocket: true })) return false;
     return Boolean(await authenticate(req.headers));
   };
 
@@ -323,7 +395,7 @@ const createOperatorAuth = ({
   const registerSessionRoutes = (app) => {
     app.get('/api/auth/session', async (req, res) => {
       const auth = await authenticate(req.headers, req.operatorAttemptReserved);
-      if (auth?.source === 'session' && !requestOriginMatches(req)) {
+      if (auth?.source === 'session' && !originMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       if (auth?.source === 'session') setSessionCookie(req, res);
@@ -361,7 +433,7 @@ const createOperatorAuth = ({
         return res.status(403).json({ success: false, error: 'Initial operator setup requires loopback access or a valid bootstrap secret' });
       }
       const auth = await authenticate(req.headers, req.operatorAttemptReserved);
-      if (auth?.source === 'session' && !requestOriginMatches(req)) {
+      if (auth?.source === 'session' && !originMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       // A bearer token already proves knowledge of the current password (it IS the
@@ -393,7 +465,7 @@ const createOperatorAuth = ({
 
     app.delete('/api/auth/session', async (req, res) => {
       const auth = await authenticate(req.headers, req.operatorAttemptReserved);
-      if (auth?.source === 'session' && !requestOriginMatches(req)) {
+      if (auth?.source === 'session' && !originMatches(req)) {
         return res.status(403).json({ success: false, error: 'Request origin is not authorized' });
       }
       // Only a valid session may revoke: bump the epoch so a copied cookie dies too.
@@ -420,6 +492,7 @@ const createOperatorAuth = ({
 module.exports = {
   COOKIE_NAME,
   BOOTSTRAP_HEADER,
+  BEARER_CACHE_TTL_MS,
   MIN_BOOTSTRAP_SECRET_LENGTH,
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_BYTES,
@@ -428,4 +501,5 @@ module.exports = {
   isLoopbackRequest,
   parseCookies,
   readBearerToken,
+  requestOriginMatches,
 };

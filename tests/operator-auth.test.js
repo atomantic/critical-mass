@@ -8,12 +8,14 @@ const os = require('os');
 const path = require('path');
 
 const {
+  BEARER_CACHE_TTL_MS,
   BOOTSTRAP_HEADER,
   createOperatorAuth,
   isLoopbackRequest,
   MIN_BOOTSTRAP_SECRET_LENGTH,
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_BYTES,
+  requestOriginMatches,
   SESSION_TTL_SECONDS,
 } = require('../src/operator-auth');
 const { signJwt } = require('../src/jwt');
@@ -356,6 +358,80 @@ describe('operator authentication bootstrap', () => {
       assert.equal(reached.providers, 1);
     }, { corsMiddleware });
   });
+
+  it('allows fresh-install loopback enrollment through a Vite dev proxy preserving localhost Host and Origin', async () => {
+    const authFile = tmpAuthFile();
+    const devHost = 'localhost:5571';
+    const devOrigin = `http://${devHost}`;
+    const tailscaleHost = 'operator.tailnet.ts.net:5571';
+    const tailscaleOrigin = `http://${tailscaleHost}`;
+    const rawRequest = (baseUrl, { method = 'GET', pathname, headers = {}, body = null }) => new Promise((resolve, reject) => {
+      const target = new URL(baseUrl);
+      const req = http.request({
+        hostname: target.hostname,
+        port: target.port,
+        path: pathname,
+        method,
+        headers,
+      }, (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          json: () => JSON.parse(raw),
+        }));
+      });
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
+    await withServer({ authFile, readJSON, writeJSON, allowedOrigins: [devOrigin] }, async ({ auth, baseUrl, reached }) => {
+      // A remote Tailscale Host through the dev server must still require a bootstrap secret.
+      const remoteSession = await rawRequest(baseUrl, {
+        pathname: '/api/auth/session',
+        headers: { Host: tailscaleHost },
+      });
+      assert.equal(remoteSession.json().bootstrapSecretRequired, true);
+      const remoteEnroll = await rawRequest(baseUrl, {
+        method: 'PUT',
+        pathname: '/api/auth/password',
+        headers: { Host: tailscaleHost, Origin: tailscaleOrigin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal(remoteEnroll.status, 403);
+
+      // Local Vite dev proxy preserves Host: localhost:5571 without injecting x-forwarded-* headers.
+      const devSession = await rawRequest(baseUrl, {
+        pathname: '/api/auth/session',
+        headers: { Host: devHost },
+      });
+      assert.equal(devSession.json().bootstrapRequired, true);
+      assert.equal(devSession.json().bootstrapSecretRequired, false);
+
+      const enrolled = await rawRequest(baseUrl, {
+        method: 'PUT',
+        pathname: '/api/auth/password',
+        headers: { Host: devHost, Origin: devOrigin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal(enrolled.status, 200);
+      const cookie = enrolled.headers['set-cookie'][0].split(';')[0];
+
+      const apiRes = await rawRequest(baseUrl, {
+        pathname: '/api/providers',
+        headers: { Host: devHost, Origin: devOrigin, Cookie: cookie },
+      });
+      assert.equal(apiRes.status, 200);
+      assert.equal(reached.providers, 1);
+      assert.equal(await auth.authorizeUpgrade({
+        headers: { host: devHost, origin: devOrigin, cookie },
+        socket: { remoteAddress: '127.0.0.1' },
+      }), true);
+    });
+  });
 });
 
 describe('operator password set from the admin panel', () => {
@@ -681,6 +757,95 @@ describe('operator authentication boundary', () => {
     // A page on another origin cannot open the bus even with valid credentials.
     assert.equal(await invoke({ authorization: `Bearer ${PASSWORD}`, origin: 'https://attacker.invalid' }), false);
   });
+
+  it('honors configured CORS_ORIGINS across session HTTP APIs and /realtime upgrades while keeping bootstrap loopback-only', async () => {
+    const authFile = tmpAuthFile();
+    const allowedOrigin = 'https://ui.example.ts.net';
+    const hostileOrigin = 'https://attacker.invalid';
+    const allowedOrigins = [allowedOrigin];
+    const corsMiddleware = createCorsMiddleware(allowedOrigins);
+
+    // Unauthenticated cross-origin bootstrap remains blocked even when listed in allowedOrigins.
+    await withServer({ authFile, readJSON, writeJSON, allowedOrigins }, async ({ baseUrl }) => {
+      const enroll = await fetch(`${baseUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Origin: allowedOrigin },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal(enroll.status, 403);
+      assert.equal(fs.existsSync(authFile), false);
+    }, { corsMiddleware });
+
+    seedPassword(authFile);
+    await withServer({ authFile, readJSON, writeJSON, allowedOrigins }, async ({ auth, baseUrl, reached }) => {
+      const login = await fetch(`${baseUrl}/api/auth/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: allowedOrigin },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get('set-cookie').split(';')[0];
+
+      // Configured CORS origin succeeds across session-authenticated HTTP endpoints.
+      const providerRes = await fetch(`${baseUrl}/api/providers`, {
+        headers: { Cookie: cookie, Origin: allowedOrigin },
+      });
+      assert.equal(providerRes.status, 200);
+      assert.equal(providerRes.headers.get('access-control-allow-origin'), allowedOrigin);
+      assert.equal(providerRes.headers.get('access-control-allow-credentials'), 'true');
+
+      const runRes = await fetch(`${baseUrl}/api/runs`, {
+        method: 'POST',
+        headers: { Cookie: cookie, Origin: allowedOrigin, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(runRes.status, 202);
+
+      const sessionRes = await fetch(`${baseUrl}/api/auth/session`, {
+        headers: { Cookie: cookie, Origin: allowedOrigin },
+      });
+      assert.equal(sessionRes.status, 200);
+      assert.equal((await sessionRes.json()).authenticated, true);
+
+      // Unlisted origin is still rejected on HTTP endpoints.
+      const deniedHttp = await fetch(`${baseUrl}/api/providers`, {
+        headers: { Cookie: cookie, Origin: hostileOrigin },
+      });
+      assert.equal(deniedHttp.status, 403);
+      assert.equal(reached.providers, 1);
+      assert.equal(reached.runs, 1);
+
+      // Configured CORS origin matches consistently on /realtime WebSocket upgrades.
+      const host = new URL(baseUrl).host;
+      assert.equal(await auth.authorizeUpgrade({
+        headers: { host, origin: allowedOrigin, cookie },
+        socket: { remoteAddress: '127.0.0.1' },
+      }), true);
+      assert.equal(await auth.authorizeUpgrade({
+        headers: { host, origin: allowedOrigin, authorization: `Bearer ${PASSWORD}` },
+        socket: { remoteAddress: '127.0.0.1' },
+      }), true);
+      assert.equal(await auth.authorizeUpgrade({
+        headers: { host, origin: hostileOrigin, cookie },
+        socket: { remoteAddress: '127.0.0.1' },
+      }), false);
+      assert.equal(await auth.authorizeUpgrade({
+        headers: { host, origin: 'null', cookie },
+        socket: { remoteAddress: '127.0.0.1' },
+      }), false);
+
+      // requestOriginMatches enforces exact origin serialization even with allowedOrigins.
+      assert.equal(requestOriginMatches({ headers: { host, origin: allowedOrigin } }, { allowedOrigins }), true);
+      assert.equal(requestOriginMatches({ headers: { host, origin: `${allowedOrigin}/path` } }, { allowedOrigins }), false);
+
+      // Sign-out also honors configured CORS origin.
+      const signOut = await fetch(`${baseUrl}/api/auth/session`, {
+        method: 'DELETE',
+        headers: { Cookie: cookie, Origin: allowedOrigin },
+      });
+      assert.equal(signOut.status, 204);
+    }, { corsMiddleware });
+  });
 });
 
 describe('operator password change CSRF and reauthentication', () => {
@@ -928,6 +1093,116 @@ describe('operator authentication resource bounds', () => {
       await responses;
       assert.equal((await first).status, 200);
       assert.deepEqual(await second, { source: 'bearer' });
+    });
+  });
+
+  it('serves 20 concurrent valid Bearer requests on a cold cache with one scrypt call and zero 429s', async (t) => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    let time = 1000;
+    const originalScrypt = crypto.scrypt;
+    const scryptSpy = t.mock.method(crypto, 'scrypt', (...args) => originalScrypt(...args));
+
+    await withServer({ authFile, readJSON, writeJSON, now: () => time }, async ({ baseUrl, reached }) => {
+      const headers = { Authorization: `Bearer ${PASSWORD}` };
+
+      // 20 concurrent cold-cache requests coalesce onto a single scrypt verification.
+      const coldBatch = await Promise.all(
+        Array.from({ length: 20 }, () => fetch(`${baseUrl}/api/providers`, { headers }))
+      );
+      assert.deepEqual(coldBatch.map((r) => r.status), Array(20).fill(200));
+      assert.equal(reached.providers, 20);
+      assert.equal(scryptSpy.mock.callCount(), 1);
+
+      // 20 more concurrent warm-cache requests do not invoke scrypt again.
+      const warmBatch = await Promise.all(
+        Array.from({ length: 20 }, () => fetch(`${baseUrl}/api/providers`, { headers }))
+      );
+      assert.deepEqual(warmBatch.map((r) => r.status), Array(20).fill(200));
+      assert.equal(reached.providers, 40);
+      assert.equal(scryptSpy.mock.callCount(), 1);
+
+      // After the short-lived cache TTL expires, the next valid request re-verifies once.
+      time += BEARER_CACHE_TTL_MS;
+      const refreshed = await fetch(`${baseUrl}/api/providers`, { headers });
+      assert.equal(refreshed.status, 200);
+      assert.equal(scryptSpy.mock.callCount(), 2);
+    });
+  });
+
+  it('invalidates the verified Bearer cache on password change and sign-out', async (t) => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    let time = 1000;
+    const originalScrypt = crypto.scrypt;
+    const scryptSpy = t.mock.method(crypto, 'scrypt', (...args) => originalScrypt(...args));
+
+    await withServer({ authFile, readJSON, writeJSON, now: () => time }, async ({ baseUrl }) => {
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${PASSWORD}` } })).status, 200);
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${PASSWORD}` } })).status, 200);
+      assert.equal(scryptSpy.mock.callCount(), 1);
+
+      // Changing the password invalidates the cached old Bearer immediately.
+      const changed = await send(baseUrl, '/api/auth/password', 'PUT', { password: NEW_PASSWORD }, {
+        Authorization: `Bearer ${PASSWORD}`,
+      });
+      assert.equal(changed.status, 200);
+      const countAfterChange = scryptSpy.mock.callCount();
+
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${PASSWORD}` } })).status, 401);
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${NEW_PASSWORD}` } })).status, 200);
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${NEW_PASSWORD}` } })).status, 200);
+      assert.equal(scryptSpy.mock.callCount(), countAfterChange + 2);
+
+      // Sign-out bumps sessionEpoch and invalidates the cached Bearer digest.
+      const cookie = changed.headers.get('set-cookie').split(';')[0];
+      const signedOut = await fetch(`${baseUrl}/api/auth/session`, {
+        method: 'DELETE',
+        headers: { Cookie: cookie, Origin: baseUrl },
+      });
+      assert.equal(signedOut.status, 204);
+      const countAfterSignOut = scryptSpy.mock.callCount();
+
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${NEW_PASSWORD}` } })).status, 200);
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${NEW_PASSWORD}` } })).status, 200);
+      assert.equal(scryptSpy.mock.callCount(), countAfterSignOut + 1);
+    });
+  });
+
+  it('keeps concurrent invalid Bearer guesses and locked-out cached Bearer credentials rate-limited', async (t) => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    let time = 1000;
+    const originalScrypt = crypto.scrypt;
+    const scryptSpy = t.mock.method(crypto, 'scrypt', (...args) => originalScrypt(...args));
+
+    await withServer({ authFile, readJSON, writeJSON, now: () => time }, async ({ baseUrl }) => {
+      // Prime the valid Bearer cache first.
+      assert.equal((await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${PASSWORD}` } })).status, 200);
+      assert.equal(scryptSpy.mock.callCount(), 1);
+
+      // 10 concurrent identical invalid guesses coalesce scrypt but still exhaust the 5-attempt budget.
+      const identicalWrong = await Promise.all(
+        Array.from({ length: 10 }, () => fetch(`${baseUrl}/api/providers`, { headers: { Authorization: 'Bearer wrong-password' } }))
+      );
+      const identicalStatuses = identicalWrong.map((r) => r.status).sort((a, b) => a - b);
+      assert.deepEqual(identicalStatuses, [...Array(5).fill(401), ...Array(5).fill(429)]);
+      assert.equal(scryptSpy.mock.callCount(), 2);
+
+      // Even a previously cached valid Bearer token is blocked while the window is locked out.
+      const lockedOut = await fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer ${PASSWORD}` } });
+      assert.equal(lockedOut.status, 429);
+      assert.equal(lockedOut.headers.get('retry-after'), '60');
+
+      // Advance window: 10 concurrent distinct invalid guesses hit 5x 401 and 5x 429 with 5 scrypt calls.
+      time += 60_000;
+      const beforeDistinct = scryptSpy.mock.callCount();
+      const distinctWrong = await Promise.all(
+        Array.from({ length: 10 }, (_, i) => fetch(`${baseUrl}/api/providers`, { headers: { Authorization: `Bearer wrong-${i}` } }))
+      );
+      const distinctStatuses = distinctWrong.map((r) => r.status).sort((a, b) => a - b);
+      assert.deepEqual(distinctStatuses, [...Array(5).fill(401), ...Array(5).fill(429)]);
+      assert.equal(scryptSpy.mock.callCount(), beforeDistinct + 5);
     });
   });
 

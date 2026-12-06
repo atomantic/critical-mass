@@ -1,24 +1,62 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
-describe('Vite dev server host allowlist', () => {
+const require = createRequire(import.meta.url)
+
+describe('Vite dev server host allowlist and local auth proxy', () => {
+  let apiServer
+  let bus
+  let authFile
   let server
   let baseUrl
+  let vitePort
+  let prevApiPort
 
   beforeAll(async () => {
+    const express = require('../../node_modules/express')
+    const { createOperatorAuth } = require('../../src/operator-auth')
+    const { createRealtimeBus } = require('../../src/realtime-bus')
+    const { readJSON, writeJSON } = require('../../src/shared-utils')
+
+    authFile = path.join(os.tmpdir(), `vite-dev-auth-${process.pid}-${Date.now()}.json`)
+    const app = express()
+    const auth = createOperatorAuth({ authFile, readJSON, writeJSON })
+    app.use(express.json())
+    auth.registerSessionRoutes(app)
+    app.use('/api', auth.requireAuth)
+    app.get('/api/protected', (_req, res) => res.json({ ok: true }))
+
+    apiServer = http.createServer(app)
+    bus = createRealtimeBus({ httpServer: apiServer, authorize: auth.authorizeUpgrade })
+    await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve))
+    const apiPort = apiServer.address().port
+
+    prevApiPort = process.env.VITE_API_PORT
+    process.env.VITE_API_PORT = String(apiPort)
     server = await createServer({
       configFile: 'vite.config.js',
       server: { host: '127.0.0.1', port: 0, strictPort: false },
     })
     await server.listen()
     const address = server.httpServer.address()
-    baseUrl = `http://127.0.0.1:${address.port}`
+    vitePort = address.port
+    baseUrl = `http://127.0.0.1:${vitePort}`
   })
 
   afterAll(async () => {
+    if (prevApiPort === undefined) delete process.env.VITE_API_PORT
+    else process.env.VITE_API_PORT = prevApiPort
     await server?.close()
+    await bus?.close()
+    apiServer?.closeAllConnections?.()
+    await new Promise((resolve) => (apiServer?.listening ? apiServer.close(resolve) : resolve()))
+    if (authFile) fs.rmSync(authFile, { force: true })
   })
 
   it('blocks arbitrary hosts while allowing local and Tailscale MagicDNS hosts', async () => {
@@ -38,5 +76,50 @@ describe('Vite dev server host allowlist', () => {
 
     const magicDns = await request('operator.tailnet.ts.net')
     expect(magicDns).toBe(200)
+  })
+
+  it('allows fresh-install operator password enrollment over the /api proxy without forwarding headers', async () => {
+    const devOrigin = `http://localhost:${vitePort}`
+    const devBase = `http://localhost:${vitePort}`
+
+    const sessionRes = await fetch(`${devBase}/api/auth/session`)
+    expect(sessionRes.status).toBe(200)
+    expect(await sessionRes.json()).toEqual({
+      authenticated: false,
+      required: true,
+      bootstrapRequired: true,
+      bootstrapSecretRequired: false,
+    })
+
+    const enrollRes = await fetch(`${devBase}/api/auth/password`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Origin: devOrigin },
+      body: JSON.stringify({ password: 'vite-dev-password-1' }),
+    })
+    expect(enrollRes.status).toBe(200)
+    const cookie = enrollRes.headers.get('set-cookie')?.split(';')[0]
+    expect(cookie).toContain('critical_mass_operator=')
+
+    const protectedRes = await fetch(`${devBase}/api/protected`, {
+      headers: { Cookie: cookie, Origin: devOrigin },
+    })
+    expect(protectedRes.status).toBe(200)
+    expect(await protectedRes.json()).toEqual({ ok: true })
+
+    // Verify /realtime WebSocket upgrade succeeds through the same Vite proxy.
+    const opened = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://localhost:${vitePort}/realtime`, {
+        headers: { Cookie: cookie, Origin: devOrigin },
+      })
+      ws.addEventListener('message', ({ data }) => {
+        const frame = JSON.parse(String(data))
+        if (frame.t === 'open') {
+          ws.close()
+          resolve(frame)
+        }
+      })
+      ws.addEventListener('error', () => reject(new Error('realtime upgrade failed')))
+    })
+    expect(opened.t).toBe('open')
   })
 })
