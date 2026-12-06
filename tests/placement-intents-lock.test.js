@@ -117,4 +117,51 @@ describe('placement intents cross-process lock', () => {
     assert.equal(removed?.id, intent.id);
     assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), []);
   });
+
+  it('placeWithUnknownReconcile re-checks blocking intents under the async lock before submitting', async () => {
+    const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
+    const { tryLock } = require('../src/file-lock');
+    const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
+    const lock = `${file}.lock`;
+    const release = tryLock(lock);
+    assert.ok(release);
+
+    let placeCalled = false;
+    const placementPromise = placeWithUnknownReconcile(
+      /** @type {any} */ ({ name: EXCHANGE, findOrderByClientOrderId: async () => null }),
+      PAIR,
+      async () => {
+        placeCalled = true;
+        return { success: true, orderId: 'should-not-submit', status: 'OPEN', clientOrderId: null, baseSize: 1, limitPrice: 100 };
+      },
+      { intent: { exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 1 } },
+    );
+
+    // While placementPromise is awaiting the lock, another writer persists an unresolved intent.
+    setTimeout(() => {
+      placementIntents.savePlacementIntents([{
+        id: 'concurrent-unresolved',
+        instanceId: 'other-instance',
+        status: placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED,
+        exchange: EXCHANGE,
+        pair: PAIR,
+        action: 'body_tp',
+        clientOrderId: 'coid-1',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }], EXCHANGE, PAIR);
+      release();
+    }, 15);
+
+    const result = await placementPromise;
+    assert.equal(placeCalled, false, 'order must not be submitted when an unresolved intent appeared during lock wait');
+    assert.equal(result.success, false);
+    assert.equal(result.pending, true);
+    assert.equal(result.blockedByIntentId, 'concurrent-unresolved');
+    assert.deepEqual(
+      placementIntents.loadPlacementIntents(EXCHANGE, PAIR).map(i => i.id),
+      ['concurrent-unresolved'],
+      'blocked placement must not append its own dispatching intent',
+    );
+  });
 });

@@ -724,12 +724,28 @@ describe('BTC feed lifecycle', () => {
     assert.match(logs.warn[0], /disk full/);
   });
 
-  it('flushes buffered second recorder writes on stop', (t) => {
-    const { service, secondCalls } = setup(t);
+  it('flushes buffered second recorder writes on stop and returns the flush promise', async (t) => {
+    let finishFlush;
+    const flushDone = new Promise((resolve) => { finishFlush = resolve; });
+    let flushed = false;
+    const { service } = setup(t, {
+      deps: {
+        createSecondRecorder: () => ({
+          record: () => {},
+          flush: async () => { await flushDone; flushed = true; },
+          pause: async () => {},
+          resume: () => {},
+          prune: async () => 0,
+        }),
+      },
+    });
     service.start();
-    secondCalls.length = 0;
-    service.stop();
-    assert.deepEqual(secondCalls, ['flush']);
+    const stopPromise = service.stop();
+    assert.equal(typeof stopPromise?.then, 'function', 'stop() must return the flush promise so shutdown awaits it');
+    assert.equal(flushed, false);
+    finishFlush();
+    await stopPromise;
+    assert.equal(flushed, true);
   });
 
   it('skips second-bar recording and pruning when recordSeconds is false', (t) => {

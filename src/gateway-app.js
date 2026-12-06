@@ -129,9 +129,8 @@ const createGateway = () => {
   // Each producer is stopped on its own, so one failing to persist its state
   // (e.g. a full disk) still lets the others persist and stop; any failure is
   // rethrown so the shutdown reports it.
-  const stopFeatureProducers = () => {
+  const stopFeatureProducers = () =>
     stopProducers([...features.stopSteps(), ['log streams', () => activeLogStreams.stopAll()]]);
-  };
   const gatewayShutdown = createGatewayShutdown({
     cancelSchedules: () => {
       gatewayShutdown.track(logRotator.stop());

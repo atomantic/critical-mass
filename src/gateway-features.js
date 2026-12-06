@@ -6,7 +6,7 @@
  * @typedef {object} Producer
  * @property {string} name
  * @property {() => void} start
- * @property {() => void} stop
+ * @property {() => unknown} stop
  * @property {() => FeatureWriter[]} writers Fresh descriptors for each backup or restore.
  */
 /**
@@ -16,13 +16,27 @@
  * }} GatewayFeature
  */
 
-/** Run every synchronous producer stop, including those following a failed persistence attempt.
- * @param {Array<readonly [string, () => void]>} steps */
+/** Run every producer stop synchronously (even after an earlier throw) and await any returned flush promises.
+ * @param {Array<readonly [string, () => unknown]>} steps
+ * @returns {void | Promise<void>} */
 const stopProducers = (steps) => {
   const failures = [];
+  /** @type {Promise<void>[]} */
+  const pending = [];
   for (const [name, stop] of steps) {
-    try { stop(); }
-    catch (err) { failures.push(`${name}: ${err.message}`); }
+    try {
+      const result = stop();
+      if (result && typeof (/** @type {PromiseLike<unknown>} */ (result)).then === 'function') {
+        pending.push(Promise.resolve(result).then(() => {}, (err) => { failures.push(`${name}: ${err.message}`); }));
+      }
+    } catch (err) {
+      failures.push(`${name}: ${err.message}`);
+    }
+  }
+  if (pending.length) {
+    return Promise.all(pending).then(() => {
+      if (failures.length) throw new Error(failures.join('; '));
+    });
   }
   if (failures.length) throw new Error(failures.join('; '));
 };

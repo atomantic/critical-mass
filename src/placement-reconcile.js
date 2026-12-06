@@ -4,7 +4,7 @@ const { isCancelledStatus, hasOrderExecution } = require('./order-status');
 const { sleep } = require('./shared-utils');
 const {
   getBlockingPlacementIntents,
-  recordPlacementIntentAsync,
+  recordPlacementIntentIfUnblockedAsync,
   updatePlacementIntentAsync,
   markPlacementIntentUnresolvedAsync,
   retainPlacementIntentInProcess,
@@ -126,7 +126,7 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
 const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
 
 /**
- * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentAsync>[0]|null,
+ * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentIfUnblockedAsync>[0]|null,
  *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
  */
 
@@ -183,39 +183,46 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   const exchange = intentScope?.exchange;
   const pair = intentScope?.pair;
 
+  /** @param {Array<any>} blocking @returns {PlacementPending} */
+  const refuseBlockedPlacement = (blocking) => {
+    const [oldest] = blocking;
+    const message = `unresolved placement intent ${oldest.id} (${oldest.action ?? 'order'}) must be reconciled by an operator before this fund places another order`;
+    logger.error(`🚫 Placement refused — ${blocking.length} unresolved placement intent(s) on this fund; oldest is ${oldest.action ?? 'order'} ${oldest.id}`, {
+      blockedByIntentId: oldest.id,
+      blockedByAction: oldest.action ?? null,
+      pendingIntents: blocking.length,
+      clientOrderId: oldest.clientOrderId ?? null,
+    });
+    return { success: false, pending: true, blockedByIntentId: oldest.id, pendingIntents: blocking.length, errorMessage: message };
+  };
+
   // ---------------------------------------------------------------------
   // 1. Refuse to dispatch while an earlier intent for this fund is unresolved.
   //    This is the durable half of the guard: the record lives on disk, so a
   //    restarted process refuses just as a running one does, and the refusal
   //    is central — it holds no matter which caller (entry, TP, ladder level,
-  //    DCA buy, Fibonacci sell) reaches this funnel.
+  //    DCA buy, Fibonacci sell) reaches this funnel. Deferred removals are
+  //    flushed here before acquiring the write lock in step 2.
   // ---------------------------------------------------------------------
   if (intentScope) {
     const blocking = getBlockingPlacementIntents(exchange, pair);
-    if (blocking.length > 0) {
-      const [oldest] = blocking;
-      const message = `unresolved placement intent ${oldest.id} (${oldest.action ?? 'order'}) must be reconciled by an operator before this fund places another order`;
-      logger.error(`🚫 Placement refused — ${blocking.length} unresolved placement intent(s) on this fund; oldest is ${oldest.action ?? 'order'} ${oldest.id}`, {
-        blockedByIntentId: oldest.id,
-        blockedByAction: oldest.action ?? null,
-        pendingIntents: blocking.length,
-        clientOrderId: oldest.clientOrderId ?? null,
-      });
-      return { success: false, pending: true, blockedByIntentId: oldest.id, pendingIntents: blocking.length, errorMessage: message };
-    }
+    if (blocking.length > 0) return refuseBlockedPlacement(blocking);
   }
 
   // ---------------------------------------------------------------------
-  // 2. Persist the intent BEFORE dispatch. A crash between the POST leaving
-  //    this process and the response arriving would otherwise leave no record
-  //    at all (entry tracking only starts on success), and the next tick would
-  //    commit the same capital a second time. A persistence failure must
-  //    therefore PREVENT the submission rather than be logged past.
+  // 2. Persist the intent BEFORE dispatch, re-checking for blocking intents
+  //    under the same lock so an unresolved intent written while waiting for
+  //    the async lock still blocks submission. A crash between the POST
+  //    leaving this process and the response arriving would otherwise leave
+  //    no record at all (entry tracking only starts on success), and the next
+  //    tick would commit the same capital a second time. A persistence failure
+  //    must therefore PREVENT the submission rather than be logged past.
   // ---------------------------------------------------------------------
   let intent = null;
   if (intentScope) {
+    let recorded;
     try {
-      intent = await recordPlacementIntentAsync({ ...intentScope, productId });
+      recorded = await recordPlacementIntentIfUnblockedAsync({ ...intentScope, productId });
     } catch (err) {
       logger.error(`🚫 Placement not submitted — could not persist the placement intent: ${err.message}`, {
         action: intentScope.action ?? null,
@@ -223,6 +230,8 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
       });
       return { success: false, intentPersistenceFailed: true, errorMessage: `placement intent could not be persisted (${err.message}); order not submitted` };
     }
+    if (recorded.blocked) return refuseBlockedPlacement(recorded.blocking);
+    intent = recorded.intent;
   }
 
   /** Drop the intent — the outcome is now definitively known. */
