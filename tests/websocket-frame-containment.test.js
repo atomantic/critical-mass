@@ -51,10 +51,10 @@ const MALFORMED = {
     { result: { channel: 'trade.BTC_USD', data: [null, 'x'] } },
   ],
   gemini: [
-    { type: 'l2_updates', changes: [null, 5, ['buy', '99', '1']] }, // null entry in changes
-    { type: 'l2_updates', changes: { not: 'an array' }, trades: 'nope' },
-    { type: 'l2_updates', changes: [], trades: [null, 3] },
-    { type: 'trade', price: '100', quantity: '1', side: null },
+    { s: 'btcusd', b: null, a: 'nope' },
+    { s: 'btcusd', b: '99', a: { not: 'a price' } },
+    { s: 'btcusd', p: '100', q: null, m: 'nope' },
+    { s: 'btcusd', p: '100', q: '1', m: false, t: null },
   ],
   coinbase: [
     { channel: 'ticker', events: [null, { type: 'update', tickers: [null, 'x'] }] }, // null event
@@ -82,7 +82,7 @@ for (const exchange of ['cryptocom', 'gemini', 'coinbase']) {
 describe('market-data callback that throws', () => {
   const FRAMES = {
     cryptocom: JSON.stringify({ result: { channel: 'trade.BTC_USD', data: [{ d: 1, p: '1', q: '1', s: 'BUY' }] } }),
-    gemini: JSON.stringify({ type: 'trade', tid: 1, price: '100', quantity: '1', side: 'buy' }),
+    gemini: JSON.stringify({ s: 'btcusd', t: 1, p: '100', q: '1', m: false }),
     coinbase: JSON.stringify({ channel: 'market_trades', events: [{ type: 'update', trades: [{ product_id: 'BTC-USD', trade_id: '1', price: '1', size: '1', side: 'BUY', time: '2026-01-01T00:00:00Z' }] }] }),
   };
 

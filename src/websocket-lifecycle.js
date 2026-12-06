@@ -31,7 +31,7 @@ const tagFrameError = (error, channel, failSafe = false) => {
  * in the feed; callbacks and delayed work may only act on their own live socket.
  *
  * Liveness is judged on inbound traffic. Every feed guarantees periodic frames
- * (Coinbase `heartbeats` channel, Gemini `heartbeat`, Crypto.com
+ * (Coinbase `heartbeats` channel, Gemini `ping` / `bookTicker`, Crypto.com
  * `public/heartbeat`), so a socket that stays silent for MAX_SILENT_INTERVALS
  * heartbeat intervals is dead (NAT timeout, sleep, partition) even though the
  * runtime still reports it open. It is terminated so the usual close →
@@ -41,7 +41,7 @@ const tagFrameError = (error, channel, failSafe = false) => {
  */
 const createWebSocketLifecycle = ({
   url, exchange, logger, config, subscribe, handleMessage,
-  name = 'WebSocket', subscribeDelay = 0, onOpen = () => {},
+  name = 'WebSocket', subscribeDelay = 0, onOpen = () => {}, onHeartbeat = null,
 }) => {
   let session = null;
   let shouldReconnect = true;
@@ -102,6 +102,7 @@ const createWebSocketLifecycle = ({
         current.socket.terminate();
         return;
       }
+      if (onHeartbeat) onHeartbeat(current.socket);
       current.silentIntervals++;
     }, HEARTBEAT_INTERVAL);
   };
