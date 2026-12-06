@@ -269,7 +269,9 @@ test('#2840: partially consumed buy keeps openQty while remainder sell is restin
 
   const redirAnnotated = pairCycleFills([
     buy('B-ann', { size: 2, quoteAmount: 200, sellOrderId: 'S-resting', bodyId: 'body-a', consumedCostFraction: 0.5 }),
+    buy('B-ann-fresh', { size: 1.5, quoteAmount: 150, sellOrderId: 'S-resting', bodyId: 'body-a' }),
     sell('S-a', { size: 1, quoteAmount: 110, bodyId: 'body-a', bodyPnl: 10, bodyHoldbackAsset: 0 }),
   ]);
   assert.equal(redirAnnotated.buys.get('B-ann')?.openQty, 1);
+  assert.equal(redirAnnotated.buys.get('B-ann-fresh')?.openQty, 1.5);
 });
