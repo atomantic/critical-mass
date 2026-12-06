@@ -42,7 +42,7 @@ const {
   fenceMarketDataService,
 } = require('./market-data-service');
 const { getChartDataBuffer, getChartData, removeChartDataBuffer, shutdownAllBuffers, resumeAllBuffers, removeAllChartDataBuffers } = require('./chart-data-buffer');
-const { createFillLedger } = require('./fill-ledger');
+const { createFillLedger, getFillLedgerPath } = require('./fill-ledger');
 const { parseFillsQuery } = require('./transactions-regime-query');
 const { createManualTradeImporter } = require('./manual-trade-import');
 const { createUnaccountedFillsJobs } = require('./unaccounted-fills-jobs');
@@ -149,30 +149,41 @@ const runEngine = ({ proc = process } = {}) => {
   /** @type {Map<string, Object>} Active regime engines keyed by `${exchange}::${pair}` */
   const regimeEngines = new Map();
 
-  /** @type {Map<string, Object>} Cached standalone fill ledgers keyed by `${exchange}::${pair}` */
+  /** @type {Map<string, {ledger: Object, mtimeMs: number, size: number}>} Cached standalone fill ledgers keyed by `${exchange}::${pair}` */
   const standaloneLedgers = new Map();
 
   const getStandaloneLedger = (exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
-    if (!standaloneLedgers.has(key)) {
-      const fundConfig = getFundConfig(exchange, resolvedPair);
-      // createFillLedger throws on cold-start corruption (refuses to boot
-      // empty so a subsequent persist can't overwrite a recoverable file).
-      // Log full detail (absolute path + parser error) server-side and throw
-      // a sanitized message — the IPC framework propagates this back to
-      // clients, so we keep filesystem internals out of the API surface.
-      let ledger;
-      try {
-        ledger = createFillLedger(exchange, fundConfig?.productId, resolvedPair);
-      } catch (err) {
-        engineLogger(exchange, resolvedPair).error(`❌ [${exchange}/${resolvedPair}] Fill ledger init failed: ${err.message}`, { error: err.message });
-        throw new Error(`Fill ledger init failed for ${exchange}/${resolvedPair} — see engine logs for details`);
+    const filePath = getFillLedgerPath(exchange, resolvedPair);
+    let mtimeMs = 0;
+    let size = 0;
+    try {
+      const stat = fs.statSync(filePath);
+      mtimeMs = stat.mtimeMs;
+      size = stat.size;
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        engineLogger(exchange, resolvedPair).error(`❌ [${exchange}/${resolvedPair}] Fill ledger stat failed: ${err.message}`, { error: err.message });
+        throw new Error(`Fill ledger read failed for ${exchange}/${resolvedPair} — see engine logs for details`);
       }
-      ledger.load();
-      standaloneLedgers.set(key, ledger);
     }
-    return standaloneLedgers.get(key);
+    const cached = standaloneLedgers.get(key);
+    if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.ledger;
+
+    const fundConfig = getFundConfig(exchange, resolvedPair);
+    // createFillLedger loads the ledger during construction and refuses a
+    // corrupt cold-start file so a later persist cannot overwrite recovery data.
+    // Log full detail server-side and keep filesystem internals out of IPC.
+    let ledger;
+    try {
+      ledger = createFillLedger(exchange, fundConfig?.productId, resolvedPair);
+    } catch (err) {
+      engineLogger(exchange, resolvedPair).error(`❌ [${exchange}/${resolvedPair}] Fill ledger init failed: ${err.message}`, { error: err.message });
+      throw new Error(`Fill ledger init failed for ${exchange}/${resolvedPair} — see engine logs for details`);
+    }
+    standaloneLedgers.set(key, { ledger, mtimeMs, size });
+    return ledger;
   };
 
   const invalidateStandaloneLedger = (exchange, pair) => {
