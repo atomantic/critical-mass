@@ -39,13 +39,25 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
   }, [initialPosition])
 
   const handleSave = async () => {
+    const parsedEntry = Number(entryPrice)
+    const parsedContracts = Number(amount)
+    if (!String(entryPrice).trim() || !Number.isFinite(parsedEntry) || parsedEntry <= 0) {
+      setError('Enter a valid positive entry price.')
+      setConfirmation('')
+      return
+    }
+    if (!String(amount).trim() || !Number.isFinite(parsedContracts) || parsedContracts <= 0) {
+      setError('Enter a valid positive number of contracts.')
+      setConfirmation('')
+      return
+    }
     setSaving(true)
     setError('')
     setConfirmation('')
     try {
       const res = await apiPut('/api/updown/position', {
-        entryPrice: Number(entryPrice),
-        contracts: Number(amount),
+        entryPrice: parsedEntry,
+        contracts: parsedContracts,
         direction: 'up',
       })
       if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to save tracker'))
@@ -103,7 +115,7 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
             <div className="flex justify-between text-xs">
               <span className="text-gray-400">Unrealized P&L</span>
               <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                {formatUsd(pnl)} ({signedPrefix(pnlPct)}{pnlPct?.toFixed(2)}%)
+                {formatUsd(pnl, { signed: true })} ({signedPrefix(pnlPct)}{pnlPct?.toFixed(2)}%)
               </span>
             </div>
           </div>

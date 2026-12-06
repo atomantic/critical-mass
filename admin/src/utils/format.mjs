@@ -32,6 +32,36 @@ export function formatUsd(value, {
   })}`
 }
 
+const USD_QUOTE_CURRENCIES = new Set(['USD', 'USDC', 'USDT', 'USDS', 'BUSD', 'DAI', 'PYUSD', 'GUSD'])
+
+export function isUsdQuote(quoteCurrency) {
+  return !quoteCurrency || USD_QUOTE_CURRENCIES.has(String(quoteCurrency).toUpperCase())
+}
+
+/**
+ * Format an amount in a pair's quote currency: USD-pegged quotes use `$` via
+ * formatUsd, while non-USD quotes (EUR, GBP, BTC, etc.) omit the dollar sign.
+ */
+export function formatQuote(value, quoteCurrency = 'USD', {
+  signed = false,
+  decimals = 2,
+  maxDecimals = decimals,
+  includeUnit = false,
+} = {}) {
+  if (!Number.isFinite(value)) return '---'
+  if (isUsdQuote(quoteCurrency)) {
+    const formatted = formatUsd(value, { signed, decimals, maxDecimals })
+    return includeUnit && quoteCurrency ? `${formatted} ${quoteCurrency}` : formatted
+  }
+  const sign = value < 0 ? '-' : signed ? '+' : ''
+  const abs = Math.abs(value)
+  const formatted = `${sign}${abs.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: maxDecimals,
+  })}`
+  return includeUnit && quoteCurrency ? `${formatted} ${quoteCurrency}` : formatted
+}
+
 // A half-spread in BTC dollars: whole dollars stay whole.
 export const formatSpread = (value) => formatUsd(value, { decimals: Number.isInteger(value) ? 0 : 2 })
 
@@ -87,13 +117,16 @@ export function formatPrice(value) {
   return formatUsd(value, { decimals: 5, maxDecimals: 8 })
 }
 
-// Decimal count for rounding a price typed into the Set-TP editor (2/4/5 by
-// magnitude). This is an input precision, not a display style: shown prices go
-// through formatPrice.
+// Decimal count for rounding a price typed into the Set-TP editor (2/4/5/8 by
+// magnitude, matching formatPrice). This is an input precision, not a display
+// style: shown prices go through formatPrice.
 export function getPriceDecimals(price) {
-  if (!price || price >= 100) return 2
-  if (price >= 1) return 4
-  return 5
+  if (!Number.isFinite(price) || price === 0) return 2
+  const abs = Math.abs(price)
+  if (abs >= 100) return 2
+  if (abs >= 1) return 4
+  if (abs >= 0.01) return 5
+  return 8
 }
 
 // Base-asset quantity, 8 decimals. Pass `currency` to append a unit suffix (omit/empty for a bare number).

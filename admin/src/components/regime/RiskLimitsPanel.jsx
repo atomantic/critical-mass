@@ -1,6 +1,6 @@
 import Card from '../ui/Card'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
-import { formatUsd, formatAsset } from '../../utils/format.mjs'
+import { formatQuote, formatAsset, isUsdQuote } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
@@ -45,12 +45,12 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
               // A $0 cap is valid (it blocks every buy), so size the bar without dividing by it.
               const pctOfMax = amount => (max > 0 ? (amount / max) * 100 : (amount > 0 ? 100 : 0))
               return <>
-                <div className="text-xs text-white font-mono">{formatUsd(total)}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({formatUsd(filled)} + {formatUsd(committed)} pending)</span>}</div>
+                <div className="text-xs text-white font-mono">{formatQuote(total, quoteCurrency)}{committed > 0 && <span className="text-indigo-400 text-2xs"> ({formatQuote(filled, quoteCurrency)} + {formatQuote(committed, quoteCurrency)} pending)</span>}</div>
                 <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1 flex">
                   <div className="h-full bg-blue-500 transition-all" style={{ width: `${Math.min(100, pctOfMax(filled))}%` }} />
                   {committed > 0 && <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100 - pctOfMax(filled), pctOfMax(committed))}%` }} />}
                 </div>
-                <div className="text-2xs text-gray-400">/ ${max}</div>
+                <div className="text-2xs text-gray-400">/ {isUsdQuote(quoteCurrency) ? `$${max}` : `${max} ${quoteCurrency}`}</div>
               </>
             })()}
           </div>

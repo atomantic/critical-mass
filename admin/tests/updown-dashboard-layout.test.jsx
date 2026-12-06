@@ -123,6 +123,24 @@ it('annotates and plays audio for consecutive fills once per event', async () =>
   expect(start).toHaveBeenCalledTimes(2)
 })
 
+it('does not crash when AudioContext throws on fill alert', async () => {
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+  ], async () => Response.json({ running: true, priceSource: 'coinbase' }))
+  vi.stubGlobal('AudioContext', class {
+    constructor() { throw new Error('AudioContext blocked by autoplay policy') }
+  })
+  const dashboard = () => <BrowserRouter><UpDownDashboard /></BrowserRouter>
+  const { rerender } = render(dashboard())
+  await screen.findByRole('link', { name: 'Analysis' })
+  fireEvent.click(screen.getByRole('button', { name: /enable audio/i }))
+  socket.signal = { type: 'BUY', action: 'OPEN', filled: true, timestamp: 500 }
+  expect(() => rerender(dashboard())).not.toThrow()
+  expect(screen.getByLabelText('Chart annotations').textContent).toBe('OPEN:500')
+})
+
 it('uses one Up Dip read for both the dashboard chart and panel', async () => {
   const held = { contract: { floor: 59800, ceiling: 61800 } }
   mockApi([

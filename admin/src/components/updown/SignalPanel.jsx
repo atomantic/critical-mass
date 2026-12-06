@@ -1,7 +1,7 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import { useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
-import { signalBadgeColors, getSignalIcon, getActionLabel, labelHistoryActions } from '../../constants/signals'
+import { signalBadgeColors, getSignalIcon, resolveDisplayAction, labelHistoryActions } from '../../constants/signals'
 
 function ConfidenceBar({ value }) {
   const pct = Math.max(0, Math.min(100, (value ?? 0) * 100))
@@ -39,10 +39,7 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
   const type = liveReady ? (indicators?.type || signal?.type || 'NEUTRAL') : null
   const liveScore = liveReady ? indicators?.score ?? signal?.score : null
   const liveConfidence = indicators?.confidence ?? signal?.confidence
-  const held = indicators?.perp || signal?.perp || position
-  const action = liveReady
-    ? (indicators?.action || signal?.action || getActionLabel(type, held))
-    : null
+  const { action, fromManualPosition } = resolveDisplayAction({ liveReady, type, indicators, signal, position })
   const colors = action ? (signalBadgeColors[action] || signalBadgeColors.HOLD) : 'bg-gray-500/10 border-gray-500/20 text-gray-400'
   const Icon = action ? getSignalIcon(action) : Minus
   const labeledHistory = useMemo(() => {
@@ -63,6 +60,14 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
           <div className="flex items-center gap-2">
             <Icon size={18} />
             <span className="text-lg font-bold">{action || 'CALCULATING...'}</span>
+            {fromManualPosition && (
+              <span
+                className="px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-purple-900/50 text-purple-300 border border-purple-700/40 whitespace-nowrap"
+                title="Action reflects your manual Perp Long Position tracker"
+              >
+                Tracker
+              </span>
+            )}
           </div>
           {type && liveConfidence != null && (
             <span className="text-xs font-mono whitespace-nowrap" title="Heuristic signal strength, not a calibrated win probability">

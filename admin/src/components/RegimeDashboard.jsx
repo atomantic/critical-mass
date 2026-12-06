@@ -59,7 +59,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
   const {
-    status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPriceRef,
+    status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const {
@@ -68,7 +68,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   } = useDcaConversion({ exchange, pairQuery, isRunning, addToast, fetchStatus, fetchFills })
   const {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
-    setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm, resumingAuth,
+    setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm,
+    resumingDrawdown, drawdownResumeError, resumingAuth,
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
@@ -146,27 +147,29 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           {/* Live Status Bar */}
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar asset={asset} market={market} position={position} config={config}
-              prevPrice={prevPriceRef.current} health={health} regime={regime} celestial={status?.celestial}
+              prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
               macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
           </PanelErrorBoundary>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Position */}
-            <PositionCard
-              position={position}
-              apy={apy}
-              market={market}
-              celestial={status?.celestial}
-              config={config}
-              asset={asset}
-              isDryRun={isDryRun}
-              dryRunState={dryRunState}
-              exchange={exchange}
-              pairQuery={pairQuery}
-              fetchConfig={fetchConfig}
-              fetchStatus={fetchStatus}
-              addToast={addToast}
-            />
+            <PanelErrorBoundary title="Position">
+              <PositionCard
+                position={position}
+                apy={apy}
+                market={market}
+                celestial={status?.celestial}
+                config={config}
+                asset={asset}
+                isDryRun={isDryRun}
+                dryRunState={dryRunState}
+                exchange={exchange}
+                pairQuery={pairQuery}
+                fetchConfig={fetchConfig}
+                fetchStatus={fetchStatus}
+                addToast={addToast}
+              />
+            </PanelErrorBoundary>
 
             {/* Risk Limits */}
             <PanelErrorBoundary title="Risk limits">
@@ -174,7 +177,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             </PanelErrorBoundary>
             {/* Configuration Summary */}
             <PanelErrorBoundary title="Configuration summary">
-              <ConfigurationSummary config={config} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
+              <ConfigurationSummary config={config} quoteCurrency={quoteCurrency} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
             </PanelErrorBoundary>
           </div>
 
@@ -413,6 +416,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       />
       <ResumeDrawdownConfirmation
         open={drawdownResumeConfirm}
+        busy={resumingDrawdown}
+        error={drawdownResumeError}
         onClose={() => setDrawdownResumeConfirm(false)}
         onConfirm={handleResumeDrawdown}
       />
@@ -422,7 +427,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onClose={() => setRollUpConfirm(null)}
         onConfirm={handleRollUp}
       />
-      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} onClearManual={handleClearManualTp} priceDecimals={priceDecimals} />
+      <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} onClearManual={handleClearManualTp} priceDecimals={priceDecimals} quoteCurrency={quoteCurrency} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}
         busy={converting}

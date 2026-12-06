@@ -5,6 +5,7 @@ import BTCPriceChart from '../charts/BTCPriceChart'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import { isFreshTick } from './position-tracker-math'
 import { OTHER_PRICE_SOURCE, PRICE_SOURCE_LABELS, PRICE_SOURCE_SHORT_LABELS } from '../../constants/priceSources'
+import { tfScoreToSignal } from '../../utils/timeframes.mjs'
 
 const PRIMARY_TF = { interval: '1m', range: '1h' }
 const SECONDARY_TFS = [
@@ -26,14 +27,6 @@ const SIGNAL_COLORS = {
   NEUTRAL: 'text-gray-400',
   SELL: 'text-red-400',
   STRONG_SELL: 'text-red-400',
-}
-
-const tfScoreToSignal = (score) => {
-  if (score > 45) return 'STRONG_BUY'
-  if (score > 25) return 'BUY'
-  if (score < -45) return 'STRONG_SELL'
-  if (score < -25) return 'SELL'
-  return 'NEUTRAL'
 }
 
 const WEEKLY_SIGNAL_COLORS = {

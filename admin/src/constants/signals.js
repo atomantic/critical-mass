@@ -1,5 +1,6 @@
 import { TrendingUp, TrendingDown, Minus, CircleDot } from '../components/icons'
 import {
+  isHeldLong,
   resolveAction,
   resolveActionLabel as getActionLabel,
   labelHistoryActions,
@@ -31,4 +32,20 @@ const signalIcons = {
 
 export const getSignalIcon = (type) => signalIcons[type] || Minus
 
-export { resolveAction, getActionLabel, labelHistoryActions }
+/**
+ * Resolve the operator-facing action for SignalBanner / SignalPanel.
+ * When the operator has an active manual position in PositionTracker, resolve
+ * against that manual position instead of letting the paper perpBook override it.
+ */
+export const resolveDisplayAction = ({ liveReady, type, indicators, signal, position }) => {
+  if (!liveReady) return { action: null, fromManualPosition: false }
+  if (isHeldLong(position)) {
+    return { action: getActionLabel(type, position), fromManualPosition: true }
+  }
+  return {
+    action: indicators?.action || signal?.action || getActionLabel(type, indicators?.perp || signal?.perp),
+    fromManualPosition: false,
+  }
+}
+
+export { isHeldLong, resolveAction, getActionLabel, labelHistoryActions }

@@ -136,8 +136,7 @@ export default function UpDownDashboard() {
   // After a perp reset, the indicator packet and tick received before it still hold the old book.
   // Ignore those two objects only: the next packet of either kind is post-reset and live again.
   const [staleIndicators, setStaleIndicators] = useState(null)
-  const staleTick = useRef(null)
-  const latestTick = useRef(null)
+  const [staleTick, setStaleTick] = useState(null)
   // Flatten indicators.timeframes[tf].indicators into indicators[tf] for child components
   const indicators = useMemo(() => {
     if (!rawIndicators?.timeframes) return null
@@ -196,16 +195,23 @@ export default function UpDownDashboard() {
 
     // Audio alert for Open / Close
     if (audioEnabled && isFillAction) {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)()
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.frequency.value = action === 'CLOSE' ? 440 : 880
-      gain.gain.value = 0.1
-      osc.start()
-      osc.stop(ctx.currentTime + 0.2)
-      osc.onended = () => ctx.close()
+      const AudioCtx = window.AudioContext || window.webkitAudioContext
+      if (AudioCtx) {
+        try {
+          const ctx = new AudioCtx()
+          const osc = ctx.createOscillator()
+          const gain = ctx.createGain()
+          osc.connect(gain)
+          gain.connect(ctx.destination)
+          osc.frequency.value = action === 'CLOSE' ? 440 : 880
+          gain.gain.value = 0.1
+          osc.start()
+          osc.stop(ctx.currentTime + 0.2)
+          osc.onended = () => { ctx.close?.().catch?.(() => {}) }
+        } catch {
+          // AudioContext may be unavailable or blocked by browser autoplay policy.
+        }
+      }
     }
   }, [signal, audioEnabled])
 
@@ -393,9 +399,8 @@ export default function UpDownDashboard() {
           <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
               {tick => {
-                latestTick.current = tick
-                const livePerp = (rawIndicators && rawIndicators === staleIndicators ? null : rawIndicators?.perp) || (tick && tick === staleTick.current ? null : tick?.perp)
-                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(rawIndicators); staleTick.current = latestTick.current; fetchStatus() }} />
+                const livePerp = (rawIndicators && rawIndicators === staleIndicators ? null : rawIndicators?.perp) || (tick && tick === staleTick ? null : tick?.perp)
+                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(rawIndicators); setStaleTick(tick); fetchStatus() }} />
               }}
             </LiveTick>
           </Disclosure>

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, ChevronsUp, ChevronsDown } from '../icons'
-import { TF_ORDER } from '../../utils/timeframes.mjs'
+import { TF_ORDER, getTfDirection } from '../../utils/timeframes.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 const MACD_MIN_CANDLES = 35
@@ -17,12 +17,6 @@ const TF_TOOLTIPS = {
   '5m': '5-minute — primary signal timeframe (contributes 30% to composite)',
   '3m': '3-minute — quick momentum (contributes 15% to composite)',
   '1m': '1-minute — fastest signal (contributes 10% to composite)',
-}
-
-const getDirection = (score) => {
-  if (score > 15) return 'up'
-  if (score < -15) return 'down'
-  return 'neutral'
 }
 
 const DIRECTION_CONFIG = {
@@ -47,7 +41,7 @@ export default function TimeframeGrid({ indicators, tickMomentum }) {
       return {
         key,
         score: data.score ?? 0,
-        direction: getDirection(data.score ?? 0),
+        direction: getTfDirection(data.score ?? 0),
         candleCount: data.candleCount ?? 0,
         volumeSurge: data.indicators?.volumeSurge ?? null,
         divergence: data.indicators?.divergence ?? null,

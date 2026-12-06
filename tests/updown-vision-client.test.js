@@ -96,9 +96,23 @@ describe('applyExpiry', () => {
     assert.equal(out.expiryISO, new Date(out.expiryMs).toISOString());
   });
 
-  it('falls back to an absolute expiresOn date', () => {
-    const out = applyExpiry({ expiresOn: 'Feb 28, 2026 at 1:00:00 AM' }, now);
-    assert.equal(out.expiryMs, new Date('Feb 28, 2026 1:00:00 AM').getTime());
+  it('parses timezone-less expiresOn in America/New_York across EST, EDT, and DST transitions', () => {
+    // Winter (EST = UTC-5): Feb 28, 2026 01:00:00 America/New_York -> 06:00:00Z
+    const est = applyExpiry({ expiresOn: 'Feb 28, 2026 at 1:00:00 AM' }, now);
+    assert.equal(est.expiryMs, Date.UTC(2026, 1, 28, 6, 0, 0));
+    assert.equal(est.expiryISO, '2026-02-28T06:00:00.000Z');
+
+    // Summer (EDT = UTC-4): Jul 4, 2026 04:00:00 America/New_York -> 08:00:00Z
+    const edt = applyExpiry({ expiresOn: 'Jul 4, 2026 at 4:00:00 AM' }, now);
+    assert.equal(edt.expiryMs, Date.UTC(2026, 6, 4, 8, 0, 0));
+
+    // Spring-forward DST day (Mar 8, 2026 03:00:00 EDT -> 07:00:00Z)
+    const dst = applyExpiry({ expiresOn: 'Mar 8, 2026 at 3:00:00 AM' }, now);
+    assert.equal(dst.expiryMs, Date.UTC(2026, 2, 8, 7, 0, 0));
+
+    // Explicit timezone suffix is preserved verbatim.
+    const explicit = applyExpiry({ expiresOn: '2026-02-28T09:00:00Z' }, now);
+    assert.equal(explicit.expiryMs, Date.UTC(2026, 1, 28, 9, 0, 0));
   });
 
   it('does not override a relative expiry with expiresOn, and ignores unparseable input', () => {

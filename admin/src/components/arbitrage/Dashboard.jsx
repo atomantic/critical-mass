@@ -2,7 +2,7 @@ import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
-import { FormInput } from '../ui/FormControls'
+import { DurationInput, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
@@ -294,7 +294,6 @@ export default function ArbitrageDashboard() {
       if (!result.ok) {
         const message = describeMutationFailure(result, 'Could not clear history')
         setClearHistoryError(message)
-        notify('error', message)
         return
       }
       setClearHistoryOpen(false)
@@ -414,9 +413,11 @@ export default function ArbitrageDashboard() {
                 <FormInput key={key} label={label} type="number" rawNumber step={step} value={draft[key]}
                   onChange={value => setField(key, value)} />
               ))}
-              <FormInput label="Poll every (seconds)" density="standard" type="number" step={5}
-                value={Math.round(Number(draft.pollIntervalMs) / 1000)}
-                onChange={value => setField('pollIntervalMs', value * 1000)} />
+              <DurationInput
+                label="Poll every"
+                value={draft.pollIntervalMs}
+                onChange={value => setField('pollIntervalMs', value)}
+              />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {Object.entries(draft.venues || {}).map(([id, v]) => (

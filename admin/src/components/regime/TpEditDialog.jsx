@@ -1,7 +1,7 @@
 import { inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
-import { formatPrice } from '../../utils/format.mjs'
+import { formatPrice, isUsdQuote } from '../../utils/format.mjs'
 
 // Set-TP-target editor for one celestial body (by % above average cost, or by
 // limit price). Bespoke rather than a ConfirmDialog: initial focus belongs on
@@ -10,7 +10,7 @@ import { formatPrice } from '../../utils/format.mjs'
 // (null while closed); `setTp` is its setter, so the dialog needs no per-field
 // callbacks. The initial-focus marker is used when the dialog opens. React's
 // autoFocus handles inputs mounted by a mode switch while it is open.
-export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2 }) {
+export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2, quoteCurrency = 'USD' }) {
   if (!tp) return null
   const close = () => setTp(null)
   return (
@@ -73,9 +73,9 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
         </div>
       ) : (
         <div className="mb-1">
-          <label htmlFor="tp-edit-price-input" className="text-gray-400 text-xs block mb-1">Limit sell price (USD)</label>
+          <label htmlFor="tp-edit-price-input" className="text-gray-400 text-xs block mb-1">Limit sell price ({quoteCurrency})</label>
           <div className="flex items-center gap-2">
-            <span className="text-gray-400 text-sm">$</span>
+            <span className="text-gray-400 text-sm">{isUsdQuote(quoteCurrency) ? '$' : quoteCurrency}</span>
             <input
               id="tp-edit-price-input"
               type="number"

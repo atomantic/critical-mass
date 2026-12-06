@@ -113,3 +113,30 @@ it('keeps mixed-fund overview quote totals and card suffixes distinct', async ()
     expect(screen.getAllByText(`$730.00 ${quote}`).length).toBe(2)
   }
 })
+
+it('omits $ for non-USD quote pairs in Overview and RiskLimitsPanel and keeps awaiting APY neutral gray', async () => {
+  const exchanges = [{ name: 'coinbase', pair: 'BTC-EUR', productId: 'BTC-EUR' }]
+  mockApi(['GET /api/coinbase/regime/status?pair=BTC-EUR'], async () => Response.json({
+    status: {
+      position: { realizedPnL: 12, totalCostBasis: 100 },
+      market: { lastPrice: 100 },
+      apy: { elapsedDays: 0.2, projectionReady: false, capitalBasis: 100, realizedReturn: 12, totalReturn: 12, estimatedDailyUsdc: 2, estimatedApy: 0 },
+      isRunning: true,
+    },
+  }))
+  const { unmount } = render(<Overview funds={exchanges} fundsLoaded refreshFunds={async () => exchanges} />)
+  expect((await screen.findAllByText('12.00 EUR')).length).toBe(2)
+  expect(screen.queryByText('$12.00 EUR')).toBeNull()
+  const weightedApyValue = screen.getByText('Deposit-weighted total-return APY').nextElementSibling
+  expect(weightedApyValue.textContent).toBe('—')
+  expect(weightedApyValue.className).toContain('text-gray-400')
+  expect(weightedApyValue.className).not.toContain('text-green-400')
+  const cardApyValue = screen.getByText('Awaiting 24h')
+  expect(cardApyValue.className).toContain('text-gray-400')
+  unmount()
+
+  render(<RiskLimitsPanel quoteCurrency="EUR" risk={{}} position={{ totalCostBasis: 250 }} config={{ maxUsdcDeployed: 1000 }} asset="BTC" />)
+  expect(screen.getByText('250.00')).toBeTruthy()
+  expect(screen.getByText('/ 1000 EUR')).toBeTruthy()
+  expect(screen.queryByText(/\$1000/)).toBeNull()
+})

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
@@ -6,7 +6,14 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const [rollUpConfirm, setRollUpConfirm] = useState(null)
   const [rollingUp, setRollingUp] = useState(false)
   const [collapseAllConfirm, setCollapseAllConfirm] = useState(false)
-  const [drawdownResumeConfirm, setDrawdownResumeConfirm] = useState(false)
+  const [drawdownResumeConfirm, setDrawdownResumeConfirmState] = useState(false)
+  const [resumingDrawdown, setResumingDrawdown] = useState(false)
+  const [drawdownResumeError, setDrawdownResumeError] = useState('')
+  const resumingDrawdownRef = useRef(false)
+  const setDrawdownResumeConfirm = useCallback((open) => {
+    setDrawdownResumeError('')
+    setDrawdownResumeConfirmState(open)
+  }, [])
   const [resumingAuth, setResumingAuth] = useState(false)
   const [collapsingAll, setCollapsingAll] = useState(false)
   const [resetCycleConfirm, setResetCycleConfirm] = useState(false)
@@ -32,16 +39,26 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const failureMessage = (result, data) => result.error || describeActionFailure(result.status, data)
   // Resume from drawdown pause (confirmed via modal — project forbids window.confirm)
   const handleResumeDrawdown = async () => {
-    setDrawdownResumeConfirm(false)
+    if (resumingDrawdownRef.current) return
+    resumingDrawdownRef.current = true
+    setResumingDrawdown(true)
+    setDrawdownResumeError('')
     try {
       const result = await post('resume-drawdown')
-      if (result.ok) await fetchStatus()
-      // Surface the engine's actual reason (e.g. "Fund equity is depleted ($0.00)
-      // — cannot re-base the drawdown peak") instead of a bare HTTP status —
-      // that reason is the whole point of a failed resume attempt.
-      else addToast({ type: 'error', title: 'Resume failed', message: failureMessage(result, result.data) })
+      if (result.ok) {
+        await fetchStatus()
+        setDrawdownResumeConfirm(false)
+      } else {
+        // Keep the modal open and surface the engine's actual reason inline
+        // (e.g. "Fund equity is depleted ($0.00) — cannot re-base the drawdown peak")
+        // instead of firing a hidden toast behind the native <dialog>.
+        setDrawdownResumeError(failureMessage(result, result.data))
+      }
     } catch (err) {
-      addToast({ type: 'error', title: 'Resume failed', message: err.message || 'Network error' })
+      setDrawdownResumeError(err.message || 'Network error')
+    } finally {
+      resumingDrawdownRef.current = false
+      setResumingDrawdown(false)
     }
   }
 
@@ -133,8 +150,8 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setResetCycleConfirm(false)
     }
   }
-  // Shared post / busy flag / error / toast / refresh handling for the TP edit modal's actions.
-  const postBodyTpChange = async (endpoint, payload, failureTitle) => {
+  // Shared post / busy flag / inline error / refresh handling for the TP edit modal's actions.
+  const postBodyTpChange = async (endpoint, payload) => {
     setSettingTp(true)
     setTpError('')
     try {
@@ -147,13 +164,12 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       } else {
         // Keep the modal open on failure so the operator can retry — the old TP
         // is still resting on the exchange, so silently closing misled them.
+        // Surface the failure inline inside the dialog (toasts sit behind <dialog>).
         setTpError(failureMessage(result, data))
-        addToast({ type: 'error', title: failureTitle, message: failureMessage(result, data) })
         if (data.status) fetchStatus()
       }
     } catch (err) {
       setTpError(err.message)
-      addToast({ type: 'error', title: failureTitle, message: err.message })
     } finally {
       setSettingTp(false)
     }
@@ -166,17 +182,16 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     if (mode === 'price' && value <= (tpEditModal.avgPrice || 0)) {
       // Mirror the "Set Price" button's disabled guard: never allow a TP at or below avg cost.
       setTpError('Limit price must be above average cost')
-      addToast({ type: 'error', title: 'Set TP failed', message: 'Limit price must be above average cost' })
       return
     }
     const payload = mode === 'pct' ? { bodyId: tpEditModal.bodyId, tpPct: value } : { bodyId: tpEditModal.bodyId, limitPrice: value }
-    await postBodyTpChange('set-body-tp', payload, 'Set TP failed')
+    await postBodyTpChange('set-body-tp', payload)
   }
 
   // Hand a manually targeted body's sell back to the engine's automatic target.
   const handleClearManualTp = async () => {
     if (settingTp) return
-    await postBodyTpChange('clear-body-tp', { bodyId: tpEditModal.bodyId }, 'Use automatic target failed')
+    await postBodyTpChange('clear-body-tp', { bodyId: tpEditModal.bodyId })
   }
 
   const handleCancelLadder = () => {
@@ -206,7 +221,8 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
 
   return {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
-    setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm, resumingAuth,
+    setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm,
+    resumingDrawdown, drawdownResumeError, resumingAuth,
     collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,

@@ -84,11 +84,16 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
 
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
+  const pollInput = screen.getByLabelText('Poll every')
+  expect(pollInput.value).toBe('1')
+  expect(screen.getByLabelText('Poll every unit').value).toBe('min')
+  fireEvent.change(screen.getByLabelText('Poll every unit'), { target: { value: 's' } })
+  fireEvent.change(pollInput, { target: { value: '45' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
   await waitFor(() => {
     const put = fetch.mock.calls.find(([url, o]) => url === '/api/arbitrage/config' && o?.method === 'PUT')
     expect(put).toBeTruthy()
-    expect(JSON.parse(put[1].body)).toEqual({ alertMinNetBps: 75 })
+    expect(JSON.parse(put[1].body)).toEqual({ alertMinNetBps: 75, pollIntervalMs: 45000 })
   })
 })
 
@@ -268,6 +273,8 @@ it('shows a failed history clear inline in the open dialog and clears it on retr
   fireEvent.click(within(dialog).getByRole('button', { name: 'Clear History' }))
   const alert = await within(dialog).findByRole('alert')
   expect(alert.textContent).toContain('Disk full')
+  // Error is shown only inline inside the open dialog, never as a second background toast.
+  expect(screen.getAllByText(/Disk full/)).toHaveLength(1)
   failDelete = false
   const retry = Promise.withResolvers()
   replyToApi.mockImplementationOnce(() => retry.promise)

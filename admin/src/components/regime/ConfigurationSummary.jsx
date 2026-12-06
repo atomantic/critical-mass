@@ -1,10 +1,11 @@
 import Card from '../ui/Card'
 import React from 'react'
+import { isUsdQuote } from '../../utils/format.mjs'
 import AggressivenessControl from './AggressivenessControl'
 import { ConfigTooltip } from './RegimeHelp'
 import { CONFIG_TOOLTIPS } from './regimeTooltips'
 
-function ConfigurationSummary({ config, exchange, pairQuery, fetchConfig, presets, presetsLoading, presetsError, retryPresets, addToast }) {
+function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pairQuery, fetchConfig, presets, presetsLoading, presetsError, retryPresets, addToast }) {
   return (
     <>
       {config && (
@@ -36,7 +37,11 @@ function ConfigurationSummary({ config, exchange, pairQuery, fetchConfig, preset
             <div>
               <span className="text-gray-400">Base Size<ConfigTooltip tip={CONFIG_TOOLTIPS.baseSize} align="left" /></span>
               <div className="flex items-center gap-1">
-                <span className="text-white">${config.baseSizeUsdc}</span>
+                <span className="text-white">
+                  {Number.isFinite(config.baseSizeUsdc)
+                    ? (isUsdQuote(quoteCurrency) ? `$${config.baseSizeUsdc}` : `${config.baseSizeUsdc} ${quoteCurrency}`)
+                    : '—'}
+                </span>
                 {config.sizeAutoManaged && (
                   <span className="px-1 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">Auto</span>
                 )}
@@ -52,16 +57,20 @@ function ConfigurationSummary({ config, exchange, pairQuery, fetchConfig, preset
             </div>
             <div>
               <span className="text-gray-400">Min Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.minInterval} align="left" /></span>
-              <div className="text-white">{config.minIntervalMs / 1000}s</div>
+              <div className="text-white">{Number.isFinite(config.minIntervalMs) ? `${config.minIntervalMs / 1000}s` : '—'}</div>
             </div>
             <div>
               <span className="text-gray-400">Max Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.maxInterval} /></span>
-              <div className="text-white">{config.maxIntervalMs / 60000}m</div>
+              <div className="text-white">{Number.isFinite(config.maxIntervalMs) ? `${config.maxIntervalMs / 60000}m` : '—'}</div>
             </div>
             <div>
               <span className="text-gray-400">TP Range<ConfigTooltip tip={CONFIG_TOOLTIPS.tpRange} align="right" /></span>
               <div className="flex items-center gap-1">
-                <span className="text-white">{config.tpMinPercent?.toFixed(4)}% - {config.tpMaxPercent?.toFixed(4)}%</span>
+                <span className="text-white">
+                  {Number.isFinite(config.tpMinPercent) && Number.isFinite(config.tpMaxPercent)
+                    ? `${config.tpMinPercent.toFixed(4)}% - ${config.tpMaxPercent.toFixed(4)}%`
+                    : '—'}
+                </span>
                 {config.tpAutoManaged && (
                   <span className="px-1 py-0.5 bg-cyan-900/50 text-cyan-400 text-xs rounded-sm">Auto</span>
                 )}

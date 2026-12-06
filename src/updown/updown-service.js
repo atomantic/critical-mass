@@ -758,7 +758,7 @@ const createUpDownService = (io, deps) => {
       latestSignal,
       signalHistory: signalHistory.slice(-100),
       scorecard: scorecard.getMetrics(),
-      action: latestSignal?.action || perpBook.actionFor(latestSignal?.type),
+      action: perpBook.actionFor(lastSignalResult?.type ?? latestSignal?.type),
       perp: perpSnap,
       priceSource: active?.name ?? null,
       stateSource,

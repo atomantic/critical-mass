@@ -2,6 +2,7 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
+import ConfigurationSummary from '../src/components/regime/ConfigurationSummary'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -663,5 +664,32 @@ describe('RegimeDashboard candle backfill', () => {
     await waitFor(() => expect(screen.queryByText('Loading price history...')).toBeNull())
     expect(screen.queryByText(/Price history unavailable/)).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('ConfigurationSummary formatting guards', () => {
+  it('renders em-dash instead of NaNs/NaNm when intervals are missing and omits $ for non-USD quote pairs', () => {
+    render(<ConfigurationSummary config={{ baseSizeUsdc: 50, kFactor: 0.6, entryOffsetBps: 5, cautionScale: 0.5, trendScale: 0, maxCycleBuys: 3 }} quoteCurrency="EUR" />)
+    expect(document.body.textContent).not.toContain('NaN')
+    expect(screen.getByText('50 EUR')).toBeTruthy()
+    expect(screen.queryByText('$50')).toBeNull()
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3)
+  })
+})
+
+describe('RegimeDashboard LivePriceTicker initial load', () => {
+  it('does not flash ▲ on initial fund load and only shows direction after a real price move', async () => {
+    await renderDashboard()
+    expect(screen.queryByText('▲')).toBeNull()
+    expect(screen.queryByText('▼')).toBeNull()
+
+    act(() => {
+      socket.emit('regime:status', {
+        exchange: 'coinbase',
+        pair: 'BTC-USDC',
+        status: { ...fixture.status, market: { ...fixture.status.market, lastPrice: 60500 } },
+      })
+    })
+    expect(await screen.findByText('▲')).toBeTruthy()
   })
 })

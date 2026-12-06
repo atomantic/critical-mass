@@ -3,6 +3,7 @@ import { beforeEach, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import PositionCard from '../src/components/regime/PositionCard'
+import { getPriceDecimals } from '../src/utils/format.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Sub-dollar pairs (e.g. CRO_USD) must keep their price precision across the
@@ -12,10 +13,10 @@ beforeEach(() => {
   fakeRealtime({ shared: true, startConnected: true })
 })
 
-function TpHarness({ initial, priceDecimals }) {
+function TpHarness({ initial, priceDecimals, quoteCurrency }) {
   const [tp, setTp] = useState(initial)
   return <>
-    <TpEditDialog tp={tp} setTp={setTp} busy={false} onSubmit={() => {}} priceDecimals={priceDecimals} />
+    <TpEditDialog tp={tp} setTp={setTp} busy={false} onSubmit={() => {}} priceDecimals={priceDecimals} quoteCurrency={quoteCurrency} />
     <output data-testid="state">{JSON.stringify(tp)}</output>
   </>
 }
@@ -53,6 +54,22 @@ it('defaults to 2-decimal pricing when no precision is supplied', () => {
   render(<TpHarness initial={baseTp} />)
   fireEvent.change(screen.getByLabelText('Take-profit % above avg cost'), { target: { value: '5' } })
   expect(tpState().priceValue).toBe('0.09')
+})
+
+it('preserves 8 decimals for sub-cent prices via getPriceDecimals', () => {
+  const decimals = getPriceDecimals(0.00123456)
+  expect(decimals).toBe(8)
+  render(<TpHarness initial={{ ...baseTp, avgPrice: 0.00123456, priceValue: '0.00123456' }} priceDecimals={decimals} />)
+  fireEvent.change(screen.getByLabelText('Take-profit % above avg cost'), { target: { value: '2' } })
+  expect(tpState().priceValue).toBe('0.00125925')
+  expect(screen.getByText('= $0.00125925')).toBeTruthy()
+})
+
+it('labels and prefixes non-USD quote currencies in Limit Price mode without hardcoding $', () => {
+  render(<TpHarness initial={{ ...baseTp, mode: 'price' }} priceDecimals={5} quoteCurrency="EUR" />)
+  expect(screen.getByLabelText('Limit sell price (EUR)')).toBeTruthy()
+  expect(screen.getByText('EUR')).toBeTruthy()
+  expect(screen.queryByText('$')).toBeNull()
 })
 
 const positionFixture = (realizedAssetPnL) => ({
@@ -120,4 +137,38 @@ it('marks the position values unavailable when held inventory has no price', () 
   )
   expect(screen.getByText('Current Value').nextElementSibling.textContent).toBe('Price unavailable')
   expect(screen.getByText('Combined Value').nextElementSibling.textContent).toBe('Price unavailable')
+})
+
+it('colors undefined unrealized P&L neutral gray and formats daily/annual run rate with asset unit and clean negative sign', () => {
+  render(
+    <PositionCard
+      position={{ totalAsset: 0, totalCostBasis: 0, realizedAssetPnL: 0 }}
+      apy={{
+        engineStartTime: 1,
+        capitalBasis: 1000,
+        elapsedDays: 5,
+        cyclesPerDay: 2,
+        realizedReturn: 10,
+        totalReturn: 10,
+        estimatedDailyUsdc: 4,
+        estimatedDailyAsset: -0.001,
+      }}
+      market={{ lastPrice: 100 }}
+      config={{}}
+      asset="BTC"
+      isDryRun={false}
+      exchange="coinbase"
+      pairQuery="?pair=BTC-USDC"
+    />,
+  )
+  const unrealized = screen.getByText('Unrealized P&L').nextElementSibling
+  expect(unrealized.className).toContain('text-gray-400')
+  expect(unrealized.className).not.toContain('text-red-400')
+  const daily = screen.getByText('Daily realized run rate').parentElement.textContent
+  expect(daily).toContain('0.00100000 BTC')
+  expect(daily).not.toContain('+ -')
+  expect(daily).toContain('$4.00 - 0.00100000 BTC')
+  const annual = screen.getByText('Annual realized run rate').parentElement.textContent
+  expect(annual).not.toContain('+ -')
+  expect(annual).toContain('0.36500000 BTC')
 })
