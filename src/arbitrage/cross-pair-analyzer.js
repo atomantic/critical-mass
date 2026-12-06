@@ -32,6 +32,7 @@ const { convertThroughBook, midRate, midPrice, spreadBps, isUsableBook } = requi
 
 /** Books wider than this do not set the venue reference price. */
 const REFERENCE_MAX_SPREAD_BPS = 200;
+const MAX_BOOK_SKEW_MS = 5_000;
 
 const DEFAULT_SIZE_GRID_USD = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
 
@@ -147,24 +148,38 @@ const round = (value, digits = 2) => Number.isFinite(value) ? Number(value.toFix
  * @param {string} args.venue
  * @param {VenuePlan} args.plan
  * @param {Record<string, Book>} args.books - by market symbol
+ * @param {Record<string, number>} [args.bookFetchedAt] - receipt times by market symbol
  * @param {number} [args.feeBps=0] - taker fee per (non-parity) leg
  * @param {Record<string, number>} [args.externalHomePerUnit] - reference FX: home currency per 1 unit (e.g. { CAD: 0.71 })
  * @param {number} [args.notionalUsd=1000] - the size every route is quoted at
  * @param {number[]} [args.sizeGridUsd] - sizes scanned for the best executable size
  * @param {number} [args.minEdgeBps=0] - net edge a size must clear to count as profitable
+ * @param {number} [args.minAlertNotionalUsd] - minimum size eligible for an alert
  * @returns {Object}
  */
 const analyzeVenue = ({
   venue,
   plan,
   books,
+  bookFetchedAt,
   feeBps = 0,
   externalHomePerUnit = {},
   notionalUsd = 1000,
   sizeGridUsd = DEFAULT_SIZE_GRID_USD,
   minEdgeBps = 0,
+  minAlertNotionalUsd = 0,
 }) => {
   const { home, asset } = plan;
+  const booksAlign = (symbols) => {
+    if (!bookFetchedAt) return true;
+    const timestamps = symbols.map((symbol) => bookFetchedAt[symbol]);
+    return timestamps.every(Number.isFinite)
+      && Math.max(...timestamps) - Math.min(...timestamps) <= MAX_BOOK_SKEW_MS;
+  };
+  const comparedSymbols = new Map();
+  const alertSizes = minAlertNotionalUsd > 0
+    ? [...new Set([...sizeGridUsd, minAlertNotionalUsd])].sort((a, b) => a - b)
+    : sizeGridUsd;
   const pairs = plan.assetMarkets.map((market) => {
     const book = books[market.symbol];
     const path = plan.paths[market.quote] || null;
@@ -248,6 +263,10 @@ const analyzeVenue = ({
   for (const pair of pairs) {
     const market = plan.assetMarkets.find((m) => m.symbol === pair.symbol);
     const book = books[pair.symbol];
+    const conversionSymbols = pair.executable
+      ? plan.paths[market.quote].filter((leg) => !leg.market.synthetic).map((leg) => leg.market.symbol)
+      : [];
+    comparedSymbols.set(pair.symbol, [pair.symbol, ...conversionSymbols]);
     pair.priceBasis = null;
     pair.buyPrice = null;
     pair.sellPrice = null;
@@ -260,8 +279,8 @@ const analyzeVenue = ({
       const path = plan.paths[market.quote];
       const bought = simulateLegs(notionalUsd, [...path, { market, from: market.quote, to: asset }], books, feeBps);
       const sold = simulateLegs(referenceSize, [{ market, from: asset, to: market.quote }, ...reversePath(path)], books, feeBps);
-      if (bought && bought.out > 0) pair.buyPrice = round(notionalUsd / bought.out);
-      if (sold && sold.out > 0) pair.sellPrice = round(sold.out / referenceSize);
+      if (bought && !bought.exhausted && bought.out > 0) pair.buyPrice = round(notionalUsd / bought.out);
+      if (sold && !sold.exhausted && sold.out > 0) pair.sellPrice = round(sold.out / referenceSize);
       pair.depthLimited = Boolean(bought?.exhausted || sold?.exhausted);
       pair.priceBasis = 'executable';
     } else if (isUsableBook(book) && pair.homePerQuote) {
@@ -273,7 +292,8 @@ const analyzeVenue = ({
   // Edge against the best executable price on any OTHER pair of the venue:
   // sell here and buy back elsewhere, or buy here and sell elsewhere.
   for (const pair of pairs) {
-    const others = pairs.filter((p) => p !== pair && p.priceBasis === 'executable');
+    const others = pairs.filter((p) => p !== pair && p.priceBasis === 'executable'
+      && booksAlign([...comparedSymbols.get(pair.symbol), ...comparedSymbols.get(p.symbol)]));
     const bestBuyElsewhere = Math.min(...others.map((p) => p.buyPrice).filter(Number.isFinite));
     const bestSellElsewhere = Math.max(...others.map((p) => p.sellPrice).filter(Number.isFinite));
     const sellEdge = Number.isFinite(pair.sellPrice) && Number.isFinite(bestBuyElsewhere) ? ((pair.sellPrice - bestBuyElsewhere) / bestBuyElsewhere) * 10_000 : null;
@@ -297,13 +317,14 @@ const analyzeVenue = ({
         { market: sell, from: asset, to: sell.quote },
         ...reversePath(plan.paths[sell.quote]),
       ];
+      if (!booksAlign(legs.filter((leg) => !leg.market.synthetic).map((leg) => leg.market.symbol))) continue;
       const quote = (size, fee) => {
         const result = simulateLegs(size, legs, books, fee);
         if (!result || !(result.out > 0)) return null;
         return {
           notionalUsd: size,
-          netBps: round(((result.out - size) / size) * 10_000, 1),
-          profitUsd: round(result.out - size),
+          netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
+          profitUsd: result.exhausted ? null : round(result.out - size),
           exhausted: result.exhausted,
         };
       };
@@ -312,13 +333,15 @@ const analyzeVenue = ({
       if (!atNotional || !gross) continue;
 
       let best = null;
+      let alertBest = null;
       let largestProfitableUsd = null;
-      for (const size of sizeGridUsd) {
+      for (const size of alertSizes) {
         const q = quote(size, feeBps);
         if (!q || q.exhausted) break;
         if (q.netBps < minEdgeBps || q.profitUsd <= 0) continue;
         largestProfitableUsd = size;
         if (!best || q.profitUsd > best.profitUsd) best = q;
+        if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;
       }
 
       routes.push({
@@ -335,11 +358,12 @@ const analyzeVenue = ({
         grossBps: gross.netBps,
         atNotional,
         best,
+        alertBest: alertBest && { ...alertBest, grossBps: quote(alertBest.notionalUsd, 0)?.netBps ?? null },
         largestProfitableUsd,
       });
     }
   }
-  routes.sort((a, b) => (b.best?.profitUsd ?? -Infinity) - (a.best?.profitUsd ?? -Infinity) || b.atNotional.netBps - a.atNotional.netBps);
+  routes.sort((a, b) => (b.best?.profitUsd ?? -Infinity) - (a.best?.profitUsd ?? -Infinity) || (b.atNotional.netBps ?? -Infinity) - (a.atNotional.netBps ?? -Infinity));
 
   return {
     venue,

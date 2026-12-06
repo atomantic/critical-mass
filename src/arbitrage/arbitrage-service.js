@@ -127,13 +127,18 @@ const createArbitrageService = (io, deps) => {
       });
       /** @type {Record<string, any>} */
       const books = {};
+      /** @type {Record<string, number>} */
+      const bookFetchedAt = {};
+      const assetSymbols = new Set(plan.assetMarkets.map((market) => market.symbol));
+      const symbols = [...plan.requiredSymbols.filter((symbol) => !assetSymbols.has(symbol)), ...assetSymbols];
       let first = true;
-      for (const symbol of plan.requiredSymbols) {
+      for (const symbol of symbols) {
         if (!first && source.minRequestSpacingMs) await sleep(source.minRequestSpacingMs);
         if (!isCurrent()) return result;
         first = false;
         try {
           books[symbol] = await source.fetchBook(symbol, config.bookDepth);
+          bookFetchedAt[symbol] = now();
         } catch (err) {
           result.failedBooks.push({ symbol, error: err.message });
         }
@@ -142,10 +147,12 @@ const createArbitrageService = (io, deps) => {
         venue: id,
         plan,
         books,
+        bookFetchedAt,
         feeBps: venueConfig.takerFeeBps,
         externalHomePerUnit: referenceFx.rates,
         notionalUsd: config.notionalUsd,
         minEdgeBps: config.alertMinNetBps,
+        minAlertNotionalUsd: config.minAlertNotionalUsd,
       });
       // A venue whose BTC books all failed has nothing to say this poll.
       result.ok = plan.assetMarkets.length > 0 && plan.assetMarkets.some((m) => books[m.symbol]);
@@ -176,11 +183,11 @@ const createArbitrageService = (io, deps) => {
     const found = [];
     const bestByAnomaly = new Map();
     for (const route of analysis.routes) {
-      const best = route.best;
-      if (!best || best.netBps < config.alertMinNetBps || best.notionalUsd < config.minAlertNotionalUsd) continue;
+      const best = route.alertBest;
+      if (!best) continue;
       const anomaly = anomalousPair(analysis, route);
       const existing = bestByAnomaly.get(anomaly);
-      if (!existing || best.profitUsd > existing.best.profitUsd) bestByAnomaly.set(anomaly, route);
+      if (!existing || best.profitUsd > existing.alertBest.profitUsd) bestByAnomaly.set(anomaly, route);
     }
     for (const [anomaly, route] of bestByAnomaly) {
       const pair = analysis.pairs.find((p) => p.symbol === anomaly);
@@ -196,10 +203,10 @@ const createArbitrageService = (io, deps) => {
           buyPair: route.buyPair,
           sellPair: route.sellPair,
           legs: route.legs,
-          netBps: route.best.netBps,
-          grossBps: route.grossBps,
-          notionalUsd: route.best.notionalUsd,
-          profitUsd: route.best.profitUsd,
+          netBps: route.alertBest.netBps,
+          grossBps: route.alertBest.grossBps,
+          notionalUsd: route.alertBest.notionalUsd,
+          profitUsd: route.alertBest.profitUsd,
           largestProfitableUsd: route.largestProfitableUsd,
           deviationBps: pair?.deviationBps ?? null,
           impliedMid: pair?.impliedMid ?? null,
@@ -341,6 +348,12 @@ const createArbitrageService = (io, deps) => {
         });
       }
     }
+    // Restored open episodes start with zero misses and count this poll too.
+    for (const alert of alerts) {
+      if (alert.status === 'open' && !conditions.has(alert.key) && observedVenues.has(alert.venue)) {
+        conditions.set(alert.key, { hits: 0, misses: 0 });
+      }
+    }
     for (const [key, streak] of conditions) {
       if (present.has(key)) continue;
       const venue = key.split(':')[1];
@@ -357,10 +370,6 @@ const createArbitrageService = (io, deps) => {
         emitAlert(open);
       }
       if (!open || open.status === 'closed') conditions.delete(key);
-    }
-    // Episodes left open by a restart, with no streak entry, close the same way.
-    for (const open of alerts.filter((a) => a.status === 'open' && !conditions.has(a.key) && observedVenues.has(a.venue))) {
-      conditions.set(open.key, { hits: 0, misses: 1 });
     }
     return changed;
   };
