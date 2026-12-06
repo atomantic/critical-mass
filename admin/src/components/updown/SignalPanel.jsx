@@ -1,7 +1,7 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import { useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
-import { signalBadgeColors, getSignalIcon, resolveDisplayAction, labelHistoryActions } from '../../constants/signals'
+import { signalBadgeColors, getSignalIcon, resolveDisplayAction, compactHistoryActions } from '../../constants/signals'
 
 function ConfidenceBar({ value }) {
   const pct = Math.max(0, Math.min(100, (value ?? 0) * 100))
@@ -17,21 +17,36 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
   // Keep newly emitted signals visible while the next status payload catches up.
   const [liveSignals, setLiveSignals] = useState([])
 
+  const latestLoaded = useMemo(() => {
+    const loaded = Array.isArray(signalHistory) ? signalHistory : []
+    return loaded.reduce((latest, entry) => {
+      const ts = Number(entry?.timestamp) || 0
+      return !latest || ts >= (Number(latest.timestamp) || 0) ? entry : latest
+    }, null)
+  }, [signalHistory])
+
   useEffect(() => {
     if (!signal?.timestamp) return
+    if (signal.type === 'NO_TRADE_ZONE' && !signal.filled) return
     setLiveSignals(prev => {
-      const exists = prev.some(h => h.timestamp === signal.timestamp)
-      if (exists) return prev
+      if (prev.some(h => h.timestamp === signal.timestamp)) return prev
+      // Compare against whichever known entry (live buffer or loaded status)
+      // is more recent so repeated non-fill signals (e.g. HOLD) cannot grow
+      // liveSignals, while a fresh HOLD after a loaded OPEN/CLOSE still lands.
+      const prevTop = prev[0] ?? null
+      const latestKnown = prevTop && (!latestLoaded || (Number(prevTop.timestamp) || 0) >= (Number(latestLoaded.timestamp) || 0))
+        ? prevTop
+        : latestLoaded
+      if (!signal.filled && signal.action && latestKnown?.action === signal.action) return prev
       return [signal, ...prev].slice(0, 50)
     })
-  }, [signal])
+  }, [signal, latestLoaded])
 
-  const history = useMemo(() => {
+  const labeledHistory = useMemo(() => {
     const loaded = Array.isArray(signalHistory) ? signalHistory : []
     const loadedStamps = new Set(loaded.map(h => h.timestamp))
-    return [...liveSignals.filter(h => !loadedStamps.has(h.timestamp)), ...loaded]
-      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-      .slice(0, 50)
+    const merged = [...liveSignals.filter(h => !loadedStamps.has(h.timestamp)), ...loaded]
+    return compactHistoryActions(merged).reverse().slice(0, 50)
   }, [liveSignals, signalHistory])
 
   // Show loading state until live indicators arrive to avoid displaying stale signals
@@ -42,10 +57,6 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
   const { action, fromManualPosition } = resolveDisplayAction({ liveReady, type, indicators, signal, position })
   const colors = action ? (signalBadgeColors[action] || signalBadgeColors.HOLD) : 'bg-gray-500/10 border-gray-500/20 text-gray-400'
   const Icon = action ? getSignalIcon(action) : Minus
-  const labeledHistory = useMemo(() => {
-    const labeled = labelHistoryActions(history)
-    return labeled.slice().sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
-  }, [history])
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">

@@ -106,3 +106,31 @@ export const labelHistoryActions = (entries) => {
   }
   return byIndex
 }
+
+/**
+ * Label history entries with operator-facing actions (Open / Hold / Close) and
+ * keep only action changes (plus explicit fills), dropping consecutive repeats
+ * of the same action (such as repeated HOLD rows) while retaining the first
+ * timestamp when the signal changed.
+ * Returns entries in chronological order (oldest first).
+ * @template {{type?: string, action?: string, timestamp?: number, filled?: boolean}} Entry
+ * @param {Entry[]|null} entries
+ * @returns {Array<Omit<Entry, 'action'> & {action: string|undefined}>}
+ */
+export const compactHistoryActions = (entries) => {
+  if (!Array.isArray(entries) || entries.length === 0) return []
+  const labeled = labelHistoryActions(entries)
+  const chronological = labeled
+    .map((e, i) => ({ e, i, ts: Number(e?.timestamp) || 0 }))
+    .sort((a, b) => a.ts - b.ts || a.i - b.i)
+  /** @type {Array<Omit<Entry, 'action'> & {action: string|undefined}>} */
+  const compacted = []
+  for (const { e } of chronological) {
+    const prev = compacted.length > 0 ? compacted[compacted.length - 1] : null
+    const action = e.action || 'HOLD'
+    if (e.filled === true || !prev || (prev.action || 'HOLD') !== action) {
+      compacted.push(e)
+    }
+  }
+  return compacted
+}

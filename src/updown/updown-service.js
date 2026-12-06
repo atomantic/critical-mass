@@ -18,7 +18,7 @@ const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createPerpBook, livePerpCosts } = require('./perp-book');
 const { UPDOWN_STATE_FORMAT_VERSION } = require('../storage/persisted-payload-validation');
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('./perp-contract');
-const { labelHistoryActions } = require('./signal-actions');
+const { compactHistoryActions } = require('./signal-actions');
 const { createContextLogger } = require('../logger');
 const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
 const { drainPendingWrites } = require('../storage/pending-writes');
@@ -50,7 +50,6 @@ const ZERO_TICK_MOMENTUM = Object.freeze({ direction: 'neutral', magnitude: 0, v
 /** The scorecard samples the live result only while the 5s cycle keeps it current. */
 const SAMPLE_FRESH_MS = 3 * SIGNAL_INTERVAL_MS;
 const MAX_SIGNAL_HISTORY = 100;
-const SIGNAL_DEBOUNCE_MS = 5 * 60 * 1000; // 5 min minimum between same-type history entries
 /** getStatus().candleCounts keys, in their published order. */
 const CANDLE_COUNT_TIMEFRAMES = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'];
 /** Each source's overlay partner: the other venue. */
@@ -310,10 +309,6 @@ const createUpDownService = (io, deps) => {
           signalHistory.push(s);
         }
       }
-      // Trim to max size
-      if (signalHistory.length > MAX_SIGNAL_HISTORY) {
-        signalHistory.splice(0, signalHistory.length - MAX_SIGNAL_HISTORY);
-      }
     }
     if (saved.stability) {
       signalEngine.setStabilityState(saved.stability);
@@ -324,12 +319,13 @@ const createUpDownService = (io, deps) => {
     if (saved.perpBook) {
       perpBook.hydrate(saved.perpBook);
     }
-    // Relabel the log for the dashboard, but do not treat historical OPEN
-    // as a live position. Paper P&L starts from the persisted book only.
+    // Relabel the log for the dashboard and collapse consecutive same-action
+    // rows so prior OPEN/CLOSE entries are not buried under repeated HOLDs.
+    // Paper P&L starts from the persisted book only.
     if (signalHistory.length > 0) {
-      const labeled = labelHistoryActions(signalHistory)
-      signalHistory.length = 0
-      signalHistory.push(...labeled)
+      const compacted = compactHistoryActions(signalHistory);
+      signalHistory.length = 0;
+      signalHistory.push(...compacted.slice(-MAX_SIGNAL_HISTORY));
     }
     updownLogger.info(`ℹ️ 📊 UpDown state loaded contract=${!!saved.contract} position=${!!saved.position} stability=${saved.stability?.publishedType || 'none'} perp=${perpBook.snapshot().contracts} open=${perpBook.isLong()}`, {
       action: 'load-state',
@@ -470,17 +466,14 @@ const createUpDownService = (io, deps) => {
   };
 
   /**
-   * Append a type change to the bounded journal, retaining consecutive-type debounce.
+   * Append an action transition (or fill) to the bounded journal, skipping
+   * consecutive non-fill repeats of the same action (e.g. repeated HOLDs).
    */
   const appendSignalHistory = (result, action, price, filled) => {
-    // Retain all fills. Debounce consecutive same-type changes with no fill.
-    // (BUY→NEUTRAL→BUY is NOT debounced — the intervening signal makes it meaningful)
     if (result.type !== 'NO_TRADE_ZONE' || filled) {
       const lastEntry = signalHistory.length > 0 ? signalHistory[signalHistory.length - 1] : null;
-      const isConsecutiveDuplicate = lastEntry &&
-        lastEntry.type === result.type &&
-        (result.timestamp - lastEntry.timestamp) < SIGNAL_DEBOUNCE_MS;
-      if (filled || !isConsecutiveDuplicate) {
+      const isRepeatedAction = !filled && lastEntry != null && (lastEntry.action || 'HOLD') === action;
+      if (!isRepeatedAction) {
         signalHistory.push({
           type: result.type,
           action,

@@ -60,3 +60,77 @@ it('keeps PriceChart and TimeframeGrid aligned on canonical TF sentiment thresho
   expect(screen.getByText('+20').className).toContain('text-green-400')
   expect(screen.getByText('-20').className).toContain('text-red-400')
 })
+
+it('collapses repeated HOLD rows in SignalPanel history and preserves prior OPEN/CLOSE signals across live HOLD updates', () => {
+  const signalHistory = [
+    { type: 'BUY', action: 'OPEN', filled: true, confidence: 0.8, timestamp: 1_700_000_001_000 },
+    { type: 'SELL', action: 'CLOSE', filled: true, confidence: 0.7, timestamp: 1_700_000_002_000 },
+    { type: 'NEUTRAL', action: 'HOLD', filled: false, confidence: 0.2, timestamp: 1_700_000_003_000 },
+    { type: 'SELL', action: 'HOLD', filled: false, confidence: 0.35, timestamp: 1_700_000_004_000 },
+    { type: 'STRONG_SELL', action: 'HOLD', filled: false, confidence: 0.45, timestamp: 1_700_000_005_000 },
+  ]
+  const { rerender } = render(
+    <SignalPanel signal={null} signalHistory={signalHistory} indicators={null} position={null} />,
+  )
+
+  expect(screen.getAllByText('HOLD')).toHaveLength(1)
+  expect(screen.getAllByText('CLOSE')).toHaveLength(1)
+  expect(screen.getAllByText('OPEN')).toHaveLength(1)
+  expect(screen.getByText('S 20%')).toBeTruthy()
+  expect(screen.queryByText('S 35%')).toBeNull()
+  expect(screen.queryByText('S 45%')).toBeNull()
+
+  // Simulate repeated live HOLD and NO_TRADE_ZONE socket events; none should repeat HOLD or evict OPEN/CLOSE.
+  rerender(
+    <SignalPanel
+      signal={{ type: 'NO_TRADE_ZONE', action: 'HOLD', filled: false, confidence: 0.1, timestamp: 1_700_000_006_000 }}
+      signalHistory={signalHistory}
+      indicators={null}
+      position={null}
+    />,
+  )
+  rerender(
+    <SignalPanel
+      signal={{ type: 'SELL', action: 'HOLD', filled: false, confidence: 0.55, timestamp: 1_700_000_007_000 }}
+      signalHistory={signalHistory}
+      indicators={null}
+      position={null}
+    />,
+  )
+  expect(screen.getAllByText('HOLD')).toHaveLength(1)
+  expect(screen.getAllByText('CLOSE')).toHaveLength(1)
+  expect(screen.getAllByText('OPEN')).toHaveLength(1)
+  expect(screen.queryByText('S 55%')).toBeNull()
+
+  // A real signal change (OPEN) appears immediately.
+  rerender(
+    <SignalPanel
+      signal={{ type: 'BUY', action: 'OPEN', filled: true, confidence: 0.9, timestamp: 1_700_000_008_000 }}
+      signalHistory={signalHistory}
+      indicators={null}
+      position={null}
+    />,
+  )
+  expect(screen.getAllByText('OPEN')).toHaveLength(2)
+  expect(screen.getAllByText('HOLD')).toHaveLength(1)
+  expect(screen.getAllByText('CLOSE')).toHaveLength(1)
+
+  // If status catches up with a newer CLOSE (bypassing live socket events), a subsequent
+  // live HOLD is still recorded immediately rather than suppressed by an older live HOLD.
+  const updatedHistory = [
+    ...signalHistory.slice(0, 3),
+    { type: 'BUY', action: 'OPEN', filled: true, confidence: 0.9, timestamp: 1_700_000_008_000 },
+    { type: 'SELL', action: 'CLOSE', filled: true, confidence: 0.75, timestamp: 1_700_000_009_000 },
+  ]
+  rerender(
+    <SignalPanel
+      signal={{ type: 'NEUTRAL', action: 'HOLD', filled: false, confidence: 0.3, timestamp: 1_700_000_010_000 }}
+      signalHistory={updatedHistory}
+      indicators={null}
+      position={null}
+    />,
+  )
+  expect(screen.getAllByText('HOLD')).toHaveLength(2)
+  expect(screen.getAllByText('CLOSE')).toHaveLength(2)
+  expect(screen.getByText('S 30%')).toBeTruthy()
+})

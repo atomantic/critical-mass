@@ -1,0 +1,1 @@
+- UpDown signal history now logs signal changes only instead of repeating consecutive HOLD entries, keeping prior OPEN and CLOSE signals visible.

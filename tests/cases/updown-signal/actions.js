@@ -9,6 +9,7 @@ const {
   resolveAction,
   resolveActionLabel,
   labelHistoryActions,
+  compactHistoryActions,
   BUY_SIDE,
   SELL_SIDE,
 } = require('../../../shared/signal-actions.mjs')
@@ -235,6 +236,65 @@ describe('signal-actions — unified UpDown action resolution', () => {
       assert.equal(result[1].action, 'HOLD')
       // BUY processed second when flat → OPEN
       assert.equal(result[0].action, 'OPEN')
+    })
+  })
+
+  describe('compactHistoryActions — change-only signal history', () => {
+    it('returns empty array for empty or null input', () => {
+      assert.deepEqual(compactHistoryActions([]), [])
+      assert.deepEqual(compactHistoryActions(null), [])
+    })
+
+    it('collapses consecutive HOLD entries across NEUTRAL, SELL, and STRONG_SELL while flat, keeping the earliest timestamp', () => {
+      const result = compactHistoryActions([
+        { type: 'BUY', timestamp: 1000, filled: true, action: 'OPEN' },
+        { type: 'SELL', timestamp: 2000, filled: true, action: 'CLOSE' },
+        { type: 'NEUTRAL', timestamp: 3000, filled: false, action: 'HOLD' },
+        { type: 'SELL', timestamp: 4000, filled: false, action: 'HOLD' },
+        { type: 'STRONG_SELL', timestamp: 5000, filled: false, action: 'HOLD' },
+        { type: 'NEUTRAL', timestamp: 6000, filled: false, action: 'HOLD' },
+      ])
+      assert.deepEqual(
+        result.map(r => [r.action, r.timestamp]),
+        [['OPEN', 1000], ['CLOSE', 2000], ['HOLD', 3000]],
+      )
+    })
+
+    it('collapses repeated HOLDs while long (BUY/STRONG_BUY) and keeps transitions', () => {
+      const result = compactHistoryActions([
+        { type: 'BUY', timestamp: 1000 },
+        { type: 'STRONG_BUY', timestamp: 2000 },
+        { type: 'BUY', timestamp: 3000 },
+        { type: 'SELL', timestamp: 4000 },
+        { type: 'NEUTRAL', timestamp: 5000 },
+        { type: 'SELL', timestamp: 6000 },
+        { type: 'BUY', timestamp: 7000 },
+      ])
+      assert.deepEqual(
+        result.map(r => [r.action, r.timestamp]),
+        [['OPEN', 1000], ['HOLD', 2000], ['CLOSE', 4000], ['HOLD', 5000], ['OPEN', 7000]],
+      )
+    })
+
+    it('handles newest-first input and returns chronological order', () => {
+      const result = compactHistoryActions([
+        { type: 'SELL', timestamp: 4000, filled: false, action: 'HOLD' },
+        { type: 'NEUTRAL', timestamp: 3000, filled: false, action: 'HOLD' },
+        { type: 'SELL', timestamp: 2000, filled: true, action: 'CLOSE' },
+        { type: 'BUY', timestamp: 1000, filled: true, action: 'OPEN' },
+      ])
+      assert.deepEqual(
+        result.map(r => [r.action, r.timestamp]),
+        [['OPEN', 1000], ['CLOSE', 2000], ['HOLD', 3000]],
+      )
+    })
+
+    it('always preserves explicit fills even if the action repeats', () => {
+      const result = compactHistoryActions([
+        { type: 'BUY', timestamp: 1000, filled: true, action: 'OPEN' },
+        { type: 'BUY', timestamp: 2000, filled: true, action: 'OPEN' },
+      ])
+      assert.deepEqual(result.map(r => r.timestamp), [1000, 2000])
     })
   })
 

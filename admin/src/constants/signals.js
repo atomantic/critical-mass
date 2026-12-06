@@ -4,6 +4,7 @@ import {
   resolveAction,
   resolveActionLabel as getActionLabel,
   labelHistoryActions,
+  compactHistoryActions,
 } from '../../../shared/signal-actions.mjs'
 
 export const signalBadgeColors = {
@@ -48,4 +49,4 @@ export const resolveDisplayAction = ({ liveReady, type, indicators, signal, posi
   }
 }
 
-export { isHeldLong, resolveAction, getActionLabel, labelHistoryActions }
+export { isHeldLong, resolveAction, getActionLabel, labelHistoryActions, compactHistoryActions }

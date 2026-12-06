@@ -470,14 +470,14 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.equal(service.getStatus().action, 'HOLD')
   })
 
-  for (const age of [299_999, 300_000]) {
-    it(`resumed legacy history (no published type) at age ${age}ms preserves the strict debounce boundary`, async t => {
+  for (const age of [299_999, 300_000, 3_600_000]) {
+    it(`resumed legacy history (no published type) at age ${age}ms does not append a duplicate HOLD`, async t => {
       const old = historyRow('NEUTRAL', CYCLE_START + 5_000 - age)
       const { service, cycle } = await cycleHarness(t, { saved: { signalHistory: [old] } })
       const calls = cycle()
       assert.deepEqual(calls.map(c => c.name), ['compute', 'persist', 'updown:indicators', 'prediction', 'updown:signal'])
-      assert.deepEqual(service.getStatus().signalHistory, age < 300_000 ? [old] : [old, unfilledHistoryRow('NEUTRAL', CYCLE_START + 5_000)])
-      assert.deepEqual(calls.find(c => c.name === 'persist').payload.signalHistory, service.getStatus().signalHistory)
+      assert.deepEqual(service.getStatus().signalHistory, [old])
+      assert.deepEqual(calls.find(c => c.name === 'persist').payload.signalHistory, [old])
     })
 
     it(`resumed same-type history at age ${age}ms continues silently from the published type`, async t => {
@@ -488,6 +488,41 @@ describe('UpDown cycle history and side-effect characterization', () => {
       assert.deepEqual(service.getStatus().signalHistory, [old])
     })
   }
+
+  it('does not repeat HOLD when internal signal types oscillate while flat or long', async t => {
+    const { service, cycle } = await cycleHarness(t)
+    cycle({ type: 'NEUTRAL' })
+    cycle({ type: 'SELL', score: -20 })
+    cycle({ type: 'STRONG_SELL', score: -35 })
+    cycle({ type: 'NEUTRAL' })
+    assert.deepEqual(service.getStatus().signalHistory.map(r => [r.type, r.action]), [['NEUTRAL', 'HOLD']])
+
+    cycle({ type: 'BUY', score: 25 })
+    cycle({ type: 'STRONG_BUY', score: 40 })
+    cycle({ type: 'BUY', score: 25 })
+    cycle({ type: 'SELL', score: -25 })
+    cycle({ type: 'NEUTRAL' })
+    cycle({ type: 'SELL', score: -20 })
+    assert.deepEqual(
+      service.getStatus().signalHistory.map(r => [r.type, r.action]),
+      [['NEUTRAL', 'HOLD'], ['BUY', 'OPEN'], ['STRONG_BUY', 'HOLD'], ['SELL', 'CLOSE'], ['NEUTRAL', 'HOLD']],
+    )
+  })
+
+  it('compacts pre-existing consecutive HOLD rows when loading persisted state', async t => {
+    const savedHistory = [
+      { type: 'BUY', action: 'OPEN', filled: true, score: 30, confidence: 0.5, timestamp: 1_000, price: 100 },
+      { type: 'SELL', action: 'CLOSE', filled: true, score: -25, confidence: 0.5, timestamp: 2_000, price: 101 },
+      { type: 'NEUTRAL', action: 'HOLD', filled: false, score: 0, confidence: 0.1, timestamp: 3_000, price: 101 },
+      { type: 'SELL', action: 'HOLD', filled: false, score: -20, confidence: 0.4, timestamp: 4_000, price: 100 },
+      { type: 'NEUTRAL', action: 'HOLD', filled: false, score: 0, confidence: 0.1, timestamp: 5_000, price: 100 },
+    ]
+    const { service } = await cycleHarness(t, { saved: { signalHistory: savedHistory } })
+    assert.deepEqual(
+      service.getStatus().signalHistory.map(r => [r.action, r.timestamp]),
+      [['OPEN', 1_000], ['CLOSE', 2_000], ['HOLD', 3_000]],
+    )
+  })
 
   it('publishes a resumed same-type BUY fill without duplicating the prediction', async t => {
     const { cycle } = await cycleHarness(t, { saved: { stability: { publishedType: 'BUY' } } })
@@ -562,10 +597,11 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(afterClose.find(c => c.name === 'compute').payload.position, downPos)
   })
 
-  it('NO_TRADE_ZONE does not break consecutive-type history debounce', async t => {
+  it('NO_TRADE_ZONE does not cause a duplicate HOLD even after 5+ minutes', async t => {
     const { service, cycle } = await cycleHarness(t)
     cycle()
     cycle({ type: 'NO_TRADE_ZONE', noTradeZone: true })
+    t.mock.timers.tick(600_000)
     const calls = cycle()
     assert.deepEqual(service.getStatus().signalHistory, [unfilledHistoryRow('NEUTRAL', CYCLE_START + 5_000)])
     assert.deepEqual(calls.map(c => c.name), ['compute', 'persist', 'updown:indicators', 'prediction', 'updown:signal'])
@@ -586,7 +622,15 @@ describe('UpDown cycle history and side-effect characterization', () => {
   })
 
   it('retains the newest 100 history rows on insertion', async t => {
-    const history = Array.from({ length: 100 }, (_, i) => historyRow('NEUTRAL', CYCLE_START - (100 - i) * 300_000))
+    const history = Array.from({ length: 100 }, (_, i) => ({
+      type: i % 2 === 0 ? 'BUY' : 'SELL',
+      action: i % 2 === 0 ? 'OPEN' : 'CLOSE',
+      filled: true,
+      score: i % 2 === 0 ? 30 : -30,
+      confidence: 0,
+      timestamp: CYCLE_START - (100 - i) * 300_000,
+      price: 100,
+    }))
     const { service, cycle } = await cycleHarness(t, { saved: { signalHistory: history } })
     const calls = cycle()
     const expected = [...history.slice(1), unfilledHistoryRow('NEUTRAL', CYCLE_START + 5_000)]
