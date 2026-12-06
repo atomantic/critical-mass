@@ -399,8 +399,17 @@ const createCandleAggregator = () => {
       }
     }
     // Record the 1m REST boundary volume from THIS seed so later higher-tf seeds can
-    // deduct it (comparable REST value, immune to live ticker-volume corruption).
+    // deduct it (comparable REST value, immune to live ticker-volume corruption), and
+    // pin the completed 1m tail timestamps so late trades cannot rewrite its REST open/close.
     if (timeframe === '1m') {
+      const tail = buffers['1m'][buffers['1m'].length - 1];
+      if (tail) {
+        last1mOpenTs = tail.timestamp;
+        last1mCloseTs = tail.timestamp + TIMEFRAMES['1m'].intervalMs;
+      } else {
+        last1mOpenTs = Infinity;
+        last1mCloseTs = -Infinity;
+      }
       boundary1mSeed = isInProgress ? { timestamp: newest.timestamp, volume: newest.volume } : null;
     }
   };

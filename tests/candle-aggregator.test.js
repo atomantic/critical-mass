@@ -407,4 +407,20 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     agg.processTick(103, fetchedAt + 2_000, 1);
     assert.equal(agg.getCurrentCandle('1m').close, 103);
   });
+
+  it('pins completed 1m seed tail timestamps so late trades cannot rewrite its REST open/close (#2819)', () => {
+    const agg = createCandleAggregator();
+    // Seed a completed 1m tail @ 240_000 and an in-progress 1m @ 300_000.
+    agg.seedCandles('1m', [
+      { open: 100, high: 105, low: 98, close: 104, volume: 10, timestamp: 240_000 },
+      { open: 104, high: 106, low: 103, close: 105, volume: 3, timestamp: 300_000 },
+    ], 310_000, { boundaryInclusive: true, seededAsOf: 310_000 });
+
+    // Late trade landing inside the seeded completed tail @ 240_000 must NOT rewrite its REST open/close.
+    agg.processTick(99, 240_000 + 30_000, 0);
+    const tail = agg.getCandles('1m').at(-1);
+    assert.equal(tail.timestamp, 240_000);
+    assert.equal(tail.open, 100);
+    assert.equal(tail.close, 104);
+  });
 });

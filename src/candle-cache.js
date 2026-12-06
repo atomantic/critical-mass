@@ -200,16 +200,19 @@ const createCandleCache = ({
   // While a live trade stream feeds real per-trade volume via processTrade(),
   // suppress rolling-24h volume deltas from processTick() for that exchange so
   // live candles keep exact trade volume and never drop to 0 on 24h window rolloff.
-  // Keep lastVolume24h refreshed from tickers during the active stream (tracking
-  // tradeVolumeSinceBaseline) so a fallback after a >30s trade-stream outage
-  // captures the outage delta without double-counting already-booked trades.
+  // Keep lastVolume24h refreshed only by volume booked via processTrade, and settle
+  // any unbooked excess that persists past TRADE_GAP_MS (second-bars' 10s acceptance
+  // window) or on resume after a >10s gap without letting tickers disturb trade OHLC.
   const TRADE_STREAM_ACTIVE_MS = 30_000;
+  const TRADE_GAP_MS = 10_000;
   /** @type {Map<string, number>} */
   const lastTradeAt = new Map();
   /** @type {Map<string, number>} */
   const tradeVolumeSinceBaseline = new Map();
   /** @type {Set<string>} */
   const oweFallback = new Set();
+  /** Timestamp when persistent unbooked ticker excess was first seen while streamActive. @type {Map<string, number>} */
+  const excessSinceAt = new Map();
   /** Timestamp immediately after the last 1m REST fetch per exchange; trades older than this are already in REST volume. @type {Map<string, number>} */
   const seeded1mAsOf = new Map();
 
@@ -252,6 +255,7 @@ const createCandleCache = ({
       lastVolume24h.delete(exchange);
       tradeVolumeSinceBaseline.delete(exchange);
       oweFallback.delete(exchange);
+      excessSinceAt.delete(exchange);
     }
     let totalSeeded = 0;
 
@@ -421,9 +425,10 @@ const createCandleCache = ({
       // so a later fallback cannot diff against a stale pre-stream total.
       lastVolume24h.delete(exchange);
       tradeVolumeSinceBaseline.delete(exchange);
-    } else if (timestamp - prevTrade > TRADE_STREAM_ACTIVE_MS) {
-      // Resuming after a trade-stream gap: keep the pre-gap baseline and let the next
-      // processTick recover any unbooked volume traded during the outage.
+      excessSinceAt.delete(exchange);
+    } else if (timestamp - prevTrade > TRADE_GAP_MS) {
+      // Resuming after a trade-stream gap longer than second-bars' 10s acceptance window:
+      // keep the pre-gap baseline and let the next processTick settle any unbooked volume.
       oweFallback.add(exchange);
     }
     if (prevTrade === undefined || timestamp > prevTrade) {
@@ -460,15 +465,37 @@ const createCandleCache = ({
         if (prev === undefined || volume24h < prev) {
           lastVolume24h.set(exchange, volume24h);
           tradeVolumeSinceBaseline.set(exchange, 0);
+          excessSinceAt.delete(exchange);
         } else {
           const booked = Math.min(volume24h - prev, counted);
-          lastVolume24h.set(exchange, prev + booked);
-          tradeVolumeSinceBaseline.set(exchange, counted - booked);
+          let nextPrev = prev + booked;
+          const remCounted = counted - booked;
+          const excess = volume24h - nextPrev;
+          if (excess > 0) {
+            const firstAt = excessSinceAt.get(exchange);
+            if (firstAt === undefined) {
+              excessSinceAt.set(exchange, timestamp);
+            } else if (timestamp - firstAt >= TRADE_GAP_MS) {
+              // Unbooked volume persisted beyond the 10s late-trade window: settle it
+              // onto the current candle using its existing close so ticker price cannot disturb OHLC.
+              const agg = getOrCreate(exchange);
+              const settlePrice = agg.getCurrentCandle('1m')?.close ?? price;
+              agg.processTick(settlePrice, timestamp, excess);
+              nextPrev += excess;
+              excessSinceAt.delete(exchange);
+            }
+          } else {
+            excessSinceAt.delete(exchange);
+          }
+          lastVolume24h.set(exchange, nextPrev);
+          tradeVolumeSinceBaseline.set(exchange, remCounted);
         }
       }
       return;
     }
+    const settlingGapOnActiveStream = streamActive && oweFallback.has(exchange);
     oweFallback.delete(exchange);
+    excessSinceAt.delete(exchange);
     const agg = getOrCreate(exchange);
     const prev = lastVolume24h.get(exchange);
     const alreadyCounted = tradeVolumeSinceBaseline.get(exchange) || 0;
@@ -482,6 +509,13 @@ const createCandleCache = ({
     // 0 increment when there's no baseline yet (first tick / post-reseed), no usable reading
     // this tick, or the rolling window shrank (day rollover / reconnect).
     const incremental = (prev === undefined || !(volume24h > 0)) ? 0 : Math.max(0, volume24h - prev - alreadyCounted);
+    if (settlingGapOnActiveStream) {
+      if (incremental > 0) {
+        const settlePrice = agg.getCurrentCandle('1m')?.close ?? price;
+        agg.processTick(settlePrice, timestamp, incremental);
+      }
+      return;
+    }
     agg.processTick(price, timestamp, incremental);
   };
 
@@ -547,6 +581,7 @@ const createCandleCache = ({
     lastTradeAt.clear();
     tradeVolumeSinceBaseline.clear();
     oweFallback.clear();
+    excessSinceAt.clear();
     seeded1mAsOf.clear();
     seededTimeframes.clear();
     cacheLogger('all').info(`ℹ️ Candle cache invalidated: dropped ${cleared} aggregator(s), reseeding`, {
